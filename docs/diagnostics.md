@@ -219,7 +219,7 @@ must contain only `const app = await NestFactory.create(RootModule);` and
 ```
 error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
-   = help: M0 supports `NestFactory.create(AppModule)` and `app.listen(port)` only
+   = help: only `NestFactory.create(AppModule)` and `app.listen(port)` are supported in bootstrap yet
 ```
 
 Other messages: ``options to `NestFactory.create()` are not supported yet``,

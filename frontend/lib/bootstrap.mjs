@@ -7,7 +7,7 @@ import ts from 'typescript';
 import { Code } from './diagnostics.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
 
-const UNSUPPORTED_HELP = 'M0 supports `NestFactory.create(AppModule)` and `app.listen(port)` only';
+const UNSUPPORTED_HELP = 'only `NestFactory.create(AppModule)` and `app.listen(port)` are supported in bootstrap yet';
 
 /** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
 export function readBootstrap({ checker, entryFile }, bag) {

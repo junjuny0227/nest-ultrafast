@@ -39,6 +39,7 @@ M1, request input and handler logic:
   subclasses), literals, template literals, property reads, `+`, `===`, `!==`, `&&`,
   `||`, `??`, `!`, `?:`, `String()`, `Number()` and `JSON.stringify()`. They compile to
   Rust over a runtime value type that keeps JavaScript's semantics.
+
 M2, dependency injection:
 
 - `@Injectable()` class providers and constructor injection by type (the token
