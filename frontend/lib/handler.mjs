@@ -1,11 +1,15 @@
-// Handler bodies: the supported JavaScript subset, read into IR statements and
+// Method bodies: the supported JavaScript subset, read into IR statements and
 // expressions (crates/nest-ultrafast-translate/src/ir.rs). Anything outside the subset is
 // an NU0004 diagnostic at its location, never an approximation.
 //
-// The subset: `const`, `if`/`else`, blocks, `return`, `throw new <Nest HttpException>(...)`;
-// literals, template literals, handler parameters and consts, property access with a
-// constant key, `+`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-`/`+`, `?:`, array and
-// object literals, and the calls `String(x)`, `Number(x)` and `JSON.stringify(x)`.
+// The subset: `const`, `let`, `if`/`else`, blocks, `return`, expression statements,
+// `throw new <Nest HttpException>(...)`; literals, template literals, parameters and
+// locals, `this.field`, `this.method(...)`, `this.dependency.method(...)`, `await`,
+// property access with a constant key, assignment (`=`, `+=`, `-=`) and `++`/`--`,
+// `+ - * / %`, `< <= > >=`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-`/`+`, `?:`,
+// array literals, object literals with spread, the array methods `push`, `find`,
+// `findIndex`, `filter` and `map` (with an arrow function), and the calls `String(x)`,
+// `Number(x)` and `JSON.stringify(x)`.
 
 import ts from 'typescript';
 
@@ -13,7 +17,7 @@ import { Code } from './diagnostics.mjs';
 import { packageExport, resolveSymbol } from './symbols.mjs';
 
 /**
- * Property names that some value a handler can hold inherits (`toString`,
+ * Property names that some value a method can hold inherits (`toString`,
  * `constructor`, `toUpperCase`, ...). The runtime only models own properties, so these
  * are rejected rather than read as `undefined`. `length` is modelled.
  */
@@ -25,6 +29,14 @@ export const INHERITED_NAMES = new Set(
 
 const BINARY = new Map([
   [ts.SyntaxKind.PlusToken, ['binary', '+']],
+  [ts.SyntaxKind.MinusToken, ['binary', '-']],
+  [ts.SyntaxKind.AsteriskToken, ['binary', '*']],
+  [ts.SyntaxKind.SlashToken, ['binary', '/']],
+  [ts.SyntaxKind.PercentToken, ['binary', '%']],
+  [ts.SyntaxKind.LessThanToken, ['binary', '<']],
+  [ts.SyntaxKind.LessThanEqualsToken, ['binary', '<=']],
+  [ts.SyntaxKind.GreaterThanToken, ['binary', '>']],
+  [ts.SyntaxKind.GreaterThanEqualsToken, ['binary', '>=']],
   [ts.SyntaxKind.EqualsEqualsEqualsToken, ['binary', '===']],
   [ts.SyntaxKind.ExclamationEqualsEqualsToken, ['binary', '!==']],
   [ts.SyntaxKind.AmpersandAmpersandToken, ['logical', '&&']],
@@ -32,11 +44,24 @@ const BINARY = new Map([
   [ts.SyntaxKind.QuestionQuestionToken, ['logical', '??']],
 ]);
 
+const ASSIGNMENT = new Map([
+  [ts.SyntaxKind.EqualsToken, '='],
+  [ts.SyntaxKind.PlusEqualsToken, '+='],
+  [ts.SyntaxKind.MinusEqualsToken, '-='],
+]);
+
 const UNARY = new Map([
   [ts.SyntaxKind.ExclamationToken, '!'],
   [ts.SyntaxKind.MinusToken, '-'],
   [ts.SyntaxKind.PlusToken, '+'],
 ]);
+
+const UPDATE = new Map([
+  [ts.SyntaxKind.PlusPlusToken, '++'],
+  [ts.SyntaxKind.MinusMinusToken, '--'],
+]);
+
+const ARRAY_METHODS = new Set(['push', 'find', 'findIndex', 'filter', 'map']);
 
 class Unsupported extends Error {
   constructor(node, message, help) {
@@ -47,29 +72,54 @@ class Unsupported extends Error {
 }
 
 /**
- * Reads a handler body. `locals` maps the symbols of the handler's parameters to their
- * names. Returns the IR statements, or null after reporting diagnostics.
+ * Reads a method body. `params` are the method's parameters as `[symbol, name]`;
+ * `owner` describes the class (see collect.mjs `classInfo`); `route` says whether
+ * Nest calls the method as a route handler (it awaits what the handler returns).
+ * Returns the IR statements, or null after reporting diagnostics.
  */
-export function compileHandler({ program, checker }, method, locals, bag) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false } = {}) {
   if (method.asteriskToken) {
-    bag.at(method, Code.HANDLER_BODY, 'generator handlers are not supported');
+    bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
   }
-  const compiler = new Compiler(program, checker, new Map(locals));
-  try {
-    return compiler.statements(method.body?.statements ?? []);
-  } catch (error) {
-    if (!(error instanceof Unsupported)) throw error;
-    bag.at(error.node, Code.HANDLER_BODY, error.message, error.help ? { help: error.help } : undefined);
-    return null;
-  }
+  const async = (ts.getModifiers(method) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
+  const compiler = new Compiler(program, checker, owner, { async, route });
+  for (const [symbol, name] of params) compiler.declare(symbol, name);
+  return compiler.run(bag, () => compiler.statements(method.body?.statements ?? []));
+}
+
+/** Reads a field initializer: an expression without `this` and without locals. */
+export function compileInitializer({ program, checker }, expression, bag) {
+  const compiler = new Compiler(program, checker, null, { async: false, route: false });
+  return compiler.run(bag, () => compiler.expression(expression));
 }
 
 class Compiler {
-  constructor(program, checker, locals) {
+  constructor(program, checker, owner, fn) {
     this.program = program;
     this.checker = checker;
-    this.locals = locals;
+    this.owner = owner;
+    this.fn = fn;
+    /** symbol -> { name, depth } */
+    this.locals = new Map();
+    /** How many arrow functions deep the code being read is. */
+    this.depth = 0;
+    /** The expression being read may be the promise of an async method. */
+    this.promiseOk = false;
+  }
+
+  run(bag, read) {
+    try {
+      return read();
+    } catch (error) {
+      if (!(error instanceof Unsupported)) throw error;
+      bag.at(error.node, Code.HANDLER_BODY, error.message, error.help ? { help: error.help } : undefined);
+      return null;
+    }
+  }
+
+  declare(symbol, name) {
+    this.locals.set(symbol, { name, depth: this.depth });
   }
 
   statements(list) {
@@ -81,7 +131,11 @@ class Compiler {
     if (ts.isEmptyStatement(node)) return [];
     if (ts.isBlock(node)) return [{ kind: 'block', body: this.statements(node.statements) }];
     if (ts.isReturnStatement(node)) {
-      return [{ kind: 'return', value: node.expression ? this.expression(node.expression) : null }];
+      if (!node.expression) return [{ kind: 'return', value: null }];
+      // Nest awaits what a route handler returns, and so does whoever awaits an async
+      // method: both may return the promise of an async method as it is.
+      this.promiseOk = this.depth === 0 && (this.fn.async || this.fn.route);
+      return [{ kind: 'return', value: this.expression(node.expression) }];
     }
     if (ts.isIfStatement(node)) {
       return [
@@ -93,8 +147,9 @@ class Compiler {
         },
       ];
     }
-    if (ts.isVariableStatement(node)) return this.constants(node);
+    if (ts.isVariableStatement(node)) return this.variables(node);
     if (ts.isThrowStatement(node)) return [this.throwStatement(node)];
+    if (ts.isExpressionStatement(node)) return [{ kind: 'expression', value: this.expression(node.expression) }];
     throw new Unsupported(node, `${describeStatement(node)} statements are not supported yet`, SUBSET_HELP);
   }
 
@@ -102,21 +157,21 @@ class Compiler {
     return ts.isBlock(node) ? this.statements(node.statements) : this.statement(node);
   }
 
-  constants(node) {
-    if (!(node.declarationList.flags & ts.NodeFlags.Const)) {
-      throw new Unsupported(node, 'only `const` declarations are supported yet', SUBSET_HELP);
-    }
+  variables(node) {
+    const flags = node.declarationList.flags;
+    const kind = flags & ts.NodeFlags.Const ? 'const' : flags & ts.NodeFlags.Let ? 'let' : null;
+    if (!kind) throw new Unsupported(node, 'only `const` and `let` declarations are supported', SUBSET_HELP);
     return node.declarationList.declarations.map((declaration) => {
       if (!ts.isIdentifier(declaration.name)) {
         throw new Unsupported(declaration.name, 'destructuring is not supported yet');
       }
-      if (!declaration.initializer) {
+      if (kind === 'const' && !declaration.initializer) {
         throw new Unsupported(declaration, 'a `const` needs an initializer');
       }
       const name = asciiName(declaration.name);
-      const value = this.expression(declaration.initializer);
-      this.locals.set(resolveSymbol(this.checker, declaration.name), name);
-      return { kind: 'const', name, value };
+      const value = declaration.initializer ? this.expression(declaration.initializer) : null;
+      this.declare(resolveSymbol(this.checker, declaration.name), name);
+      return kind === 'const' ? { kind, name, value } : { kind, name, value };
     });
   }
 
@@ -152,7 +207,7 @@ class Compiler {
 
   /** The class is HttpException or extends it (as declared in @nestjs/common). */
   isHttpException(identifier) {
-    let type = this.checker.getTypeAtLocation(identifier);
+    const type = this.checker.getTypeAtLocation(identifier);
     const construct = type.getConstructSignatures()[0];
     if (!construct) return false;
     for (let instance = construct.getReturnType(); instance; ) {
@@ -167,6 +222,8 @@ class Compiler {
 
   expression(node) {
     node = unwrap(node);
+    const promiseOk = this.promiseOk;
+    this.promiseOk = false;
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return this.string(node, node.text);
     if (ts.isNumericLiteral(node)) return { kind: 'number', value: String(Number(node.text)) };
     if (ts.isBigIntLiteral(node)) throw new Unsupported(node, 'BigInt values cannot be serialized by Nest');
@@ -178,7 +235,7 @@ class Compiler {
       case ts.SyntaxKind.NullKeyword:
         return { kind: 'null' };
       case ts.SyntaxKind.ThisKeyword:
-        throw new Unsupported(node, '`this` is not supported yet', 'M1 translates handlers that use their parameters; providers come with dependency injection');
+        throw new Unsupported(node, this.owner ? THIS_USE : '`this` is not supported here', this.owner ? THIS_HELP : undefined);
     }
     if (ts.isIdentifier(node)) return this.identifier(node);
     if (ts.isPropertyAccessExpression(node)) return this.member(node);
@@ -191,6 +248,10 @@ class Compiler {
       };
     }
     if (ts.isBinaryExpression(node)) {
+      const assignment = ASSIGNMENT.get(node.operatorToken.kind);
+      if (assignment) {
+        return { kind: 'assign', target: this.target(node.left), op: assignment, value: this.expression(node.right) };
+      }
       const operator = BINARY.get(node.operatorToken.kind);
       if (!operator) {
         throw new Unsupported(node.operatorToken, `the \`${node.operatorToken.getText()}\` operator is not supported yet`, SUBSET_HELP);
@@ -198,8 +259,12 @@ class Compiler {
       const [kind, op] = operator;
       return { kind, op, left: this.expression(node.left), right: this.expression(node.right) };
     }
-    if (ts.isPrefixUnaryExpression(node)) {
-      const op = UNARY.get(node.operator);
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      const update = UPDATE.get(node.operator);
+      if (update) {
+        return { kind: 'update', target: this.target(node.operand), op: update, prefix: ts.isPrefixUnaryExpression(node) };
+      }
+      const op = ts.isPrefixUnaryExpression(node) ? UNARY.get(node.operator) : null;
       if (!op) throw new Unsupported(node, `the \`${ts.tokenToString(node.operator)}\` operator is not supported yet`, SUBSET_HELP);
       return { kind: 'unary', op, operand: this.expression(node.operand) };
     }
@@ -223,8 +288,17 @@ class Compiler {
       };
     }
     if (ts.isObjectLiteralExpression(node)) return this.object(node);
-    if (ts.isCallExpression(node)) return this.call(node);
-    if (ts.isAwaitExpression(node)) throw new Unsupported(node, '`await` is not supported yet', SUBSET_HELP);
+    if (ts.isCallExpression(node)) return this.call(node, promiseOk);
+    if (ts.isAwaitExpression(node)) {
+      // Everything a translated method can await is already settled (there is no I/O),
+      // and nothing else runs meanwhile (see crates/nest-ultrafast-runtime/src/realm.rs):
+      // `await x` is `x`.
+      this.promiseOk = true;
+      return this.expression(node.expression);
+    }
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
+      throw new Unsupported(node, 'functions are supported only as the callback of `find`, `findIndex`, `filter` and `map`', SUBSET_HELP);
+    }
     throw new Unsupported(node, 'this expression is not supported yet', SUBSET_HELP);
   }
 
@@ -242,14 +316,14 @@ class Compiler {
 
   identifier(node) {
     const symbol = resolveSymbol(this.checker, node);
-    if (this.locals.has(symbol)) return { kind: 'local', name: this.locals.get(symbol) };
+    if (this.locals.has(symbol)) return { kind: 'local', name: this.locals.get(symbol).name };
     if (this.isGlobal(symbol)) {
       if (node.text === 'undefined') return { kind: 'undefined' };
       if (node.text === 'NaN') return { kind: 'number', value: 'NaN' };
       if (node.text === 'Infinity') return { kind: 'number', value: 'Infinity' };
     }
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return { kind: 'undefined' };
-    throw new Unsupported(node, `\`${node.text}\` is not a handler parameter or a \`const\` of the handler`, SUBSET_HELP);
+    throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
   }
 
   /** Declared by the TypeScript default library (`NaN`, `String`, `JSON`, ...). */
@@ -261,24 +335,67 @@ class Compiler {
   member(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
+    if (isThis(node.expression)) return this.thisMember(node, node.name.text);
     return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
   }
 
   element(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
-    const key = unwrap(node.argumentExpression);
-    let property;
-    if (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) property = key.text;
-    else if (ts.isNumericLiteral(key)) property = String(Number(key.text));
-    else throw new Unsupported(key, 'only constant keys are supported in `object[key]` yet', SUBSET_HELP);
-    return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(key, property) };
+    if (isThis(node.expression)) throw new Unsupported(node, THIS_USE, THIS_HELP);
+    const property = this.constantKey(node.argumentExpression);
+    return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
+  }
+
+  constantKey(node) {
+    const key = unwrap(node);
+    if (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) return key.text;
+    if (ts.isNumericLiteral(key)) return String(Number(key.text));
+    throw new Unsupported(key, 'only constant keys are supported in `object[key]` yet', SUBSET_HELP);
+  }
+
+  /** `this.name` read as a value: a field. */
+  thisMember(node, name) {
+    const owner = this.owner;
+    if (!owner) throw new Unsupported(node, '`this` is not supported here');
+    if (owner.fields.has(name)) return { kind: 'field', name };
+    if (owner.deps.has(name)) {
+      throw new Unsupported(node, `\`this.${name}\` is an injected provider: only its methods can be called (\`this.${name}.method()\`)`, THIS_HELP);
+    }
+    if (owner.methods.has(name)) throw new Unsupported(node, `\`this.${name}\` can only be called`, THIS_HELP);
+    throw new Unsupported(node, `\`${name}\` is not a field of \`${owner.name}\``, THIS_HELP);
   }
 
   propertyName(node, name) {
-    if (INHERITED_NAMES.has(name)) {
+    if (INHERITED_NAMES.has(name) || name === '__proto__') {
       throw new Unsupported(node, `\`${name}\` is inherited from a JavaScript prototype; reading it is not supported`);
     }
     return name;
+  }
+
+  /** What an assignment or `++`/`--` writes to. */
+  target(node) {
+    node = unwrap(node);
+    if (ts.isIdentifier(node)) {
+      const local = this.locals.get(resolveSymbol(this.checker, node));
+      if (!local) throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
+      if (local.depth < this.depth) {
+        throw new Unsupported(node, 'assigning a variable of the enclosing method inside a callback is not supported yet', SUBSET_HELP);
+      }
+      return { kind: 'local', name: local.name };
+    }
+    if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.name)) {
+      if (isThis(node.expression)) {
+        const name = node.name.text;
+        if (!this.owner?.fields.has(name)) this.thisMember(node, name);
+        return { kind: 'field', name };
+      }
+      return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
+    }
+    if (ts.isElementAccessExpression(node) && !node.questionDotToken && !isThis(node.expression)) {
+      const property = this.constantKey(node.argumentExpression);
+      return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
+    }
+    throw new Unsupported(node, 'only variables, `this.field` and `object.property` can be assigned', SUBSET_HELP);
   }
 
   object(node) {
@@ -288,17 +405,19 @@ class Compiler {
         if (property.objectAssignmentInitializer) throw new Unsupported(property, 'this property is not supported');
         // `{ id }`: the value is the variable `id`, not the property symbol.
         const symbol = this.checker.getShorthandAssignmentValueSymbol(property);
-        const value = this.locals.has(symbol) ? { kind: 'local', name: this.locals.get(symbol) } : this.identifier(property.name);
-        properties.push({ key: this.objectKey(property.name, property.name.text), value });
+        const value = this.locals.has(symbol) ? { kind: 'local', name: this.locals.get(symbol).name } : this.identifier(property.name);
+        properties.push({ kind: 'property', key: this.objectKey(property.name, property.name.text), value });
       } else if (ts.isPropertyAssignment(property)) {
         const name = property.name;
         let key;
         if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) key = name.text;
         else if (ts.isNumericLiteral(name)) key = String(Number(name.text));
         else throw new Unsupported(name, 'computed and private property names are not supported yet');
-        properties.push({ key: this.objectKey(name, key), value: this.expression(property.initializer) });
+        properties.push({ kind: 'property', key: this.objectKey(name, key), value: this.expression(property.initializer) });
+      } else if (ts.isSpreadAssignment(property)) {
+        properties.push({ kind: 'spread', value: this.expression(property.expression) });
       } else {
-        throw new Unsupported(property, 'only `key: value` and shorthand properties are supported in object literals yet');
+        throw new Unsupported(property, 'only `key: value`, shorthand and spread properties are supported in object literals yet');
       }
     }
     return { kind: 'object', properties };
@@ -309,9 +428,34 @@ class Compiler {
     return this.string(node, key).value;
   }
 
-  call(node) {
+  call(node, promiseOk) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional calls are not supported');
+    for (const arg of node.arguments) {
+      if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+    }
     const callee = unwrap(node.expression);
+    if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && !callee.questionDotToken) {
+      const name = callee.name.text;
+      const receiver = unwrap(callee.expression);
+      // `this.method(...)`
+      if (isThis(receiver) && this.owner?.methods.has(name)) {
+        return this.methodCall(node, { kind: 'this' }, this.owner.declaration, this.owner.methods.get(name), promiseOk);
+      }
+      // `this.dependency.method(...)`
+      if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
+        const dependency = receiver.name.text;
+        if (this.owner?.deps.has(dependency)) {
+          const target = this.owner.deps.get(dependency);
+          const method = target && findMethod(target, name);
+          if (!method) {
+            throw new Unsupported(callee.name, `\`${name}\` is not a method of \`${target?.name?.text ?? dependency}\` that can be called here`, THIS_HELP);
+          }
+          return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method, promiseOk);
+        }
+      }
+      // `array.push(...)`, `array.find((x) => ...)`, ...
+      if (ARRAY_METHODS.has(name) && this.isArray(receiver)) return this.arrayCall(node, callee, name);
+    }
     let name = null;
     if (ts.isIdentifier(callee) && ['String', 'Number'].includes(callee.text) && this.isGlobal(resolveSymbol(this.checker, callee))) {
       name = callee.text;
@@ -324,23 +468,100 @@ class Compiler {
     ) {
       name = 'JSON.stringify';
     }
-    if (!name) {
-      // `this.service.method()` is about providers, not calls: report `this`.
-      let root = callee;
-      while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) root = unwrap(root.expression);
-      if (root.kind === ts.SyntaxKind.ThisKeyword) this.expression(root);
-      throw new Unsupported(node, 'calls are not supported yet, except `String(x)`, `Number(x)` and `JSON.stringify(x)`', SUBSET_HELP);
-    }
-    if (node.arguments.length > 1 || node.arguments.some(ts.isSpreadElement)) {
+    if (!name) throw new Unsupported(node, 'this call is not supported yet', SUBSET_HELP);
+    if (node.arguments.length > 1) {
       throw new Unsupported(node, `only \`${name}(value)\` with one argument is supported`);
     }
     return { kind: 'call', callee: name, args: node.arguments.map((arg) => this.expression(arg)) };
   }
+
+  /** A call of a method of the application: the promise of an async one must be awaited or returned. */
+  methodCall(node, receiver, targetClass, method, promiseOk) {
+    const async = (ts.getModifiers(method) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
+    if (async && !promiseOk) {
+      throw new Unsupported(
+        node,
+        `\`${method.name.getText()}\` is async: its promise must be awaited or returned here`,
+        'an unawaited rejected promise would crash Node, which nest-ultrafast does not reproduce; write `await` (or `return` it from an async method or a route handler)',
+      );
+    }
+    return {
+      kind: 'methodCall',
+      receiver,
+      class: this.owner.idOf(targetClass),
+      method: method.name.text,
+      args: node.arguments.map((arg) => this.expression(arg)),
+    };
+  }
+
+  isArray(expression) {
+    const type = this.checker.getTypeAtLocation(expression);
+    return this.checker.isArrayType(type) || this.checker.isTupleType(type);
+  }
+
+  arrayCall(node, callee, method) {
+    const object = this.expression(callee.expression);
+    let args;
+    if (method === 'push') {
+      args = node.arguments.map((arg) => this.expression(arg));
+    } else {
+      const [callback, ...rest] = node.arguments;
+      if (!callback || rest.length > 0 || !ts.isArrowFunction(unwrap(callback))) {
+        throw new Unsupported(node, `\`${method}()\` takes one arrow function here`, SUBSET_HELP);
+      }
+      args = [this.arrow(unwrap(callback))];
+    }
+    return { kind: 'arrayCall', method, object, args, callee: callee.getText() };
+  }
+
+  /** `(item, index, array) => expression` or `=> { statements }`. */
+  arrow(node) {
+    if ((ts.getModifiers(node) ?? []).length > 0) throw new Unsupported(node, 'async callbacks are not supported');
+    if (node.parameters.length > 3) throw new Unsupported(node.parameters[3], 'a callback takes at most three parameters here');
+    const saved = { fn: this.fn, depth: this.depth };
+    this.fn = { async: false, route: false };
+    this.depth += 1;
+    try {
+      const params = node.parameters.map((parameter) => {
+        if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
+          throw new Unsupported(parameter, 'callback parameters must be plain names here');
+        }
+        const name = asciiName(parameter.name);
+        this.declare(resolveSymbol(this.checker, parameter.name), name);
+        return name;
+      });
+      const body = ts.isBlock(node.body)
+        ? this.statements(node.body.statements)
+        : [{ kind: 'return', value: this.expression(node.body) }];
+      return { kind: 'arrow', params, body };
+    } finally {
+      this.fn = saved.fn;
+      this.depth = saved.depth;
+    }
+  }
+}
+
+/** A method of `classDeclaration` with a body, by name. */
+export function findMethod(classDeclaration, name) {
+  return classDeclaration.members.find(
+    (member) =>
+      ts.isMethodDeclaration(member) &&
+      member.body &&
+      ts.isIdentifier(member.name) &&
+      member.name.text === name &&
+      !(ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword),
+  );
 }
 
 const SUBSET_HELP =
-  'M1 translates `const`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads, `+`, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, `String()`, `Number()` and `JSON.stringify()`';
+  'M2 translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()` and `JSON.stringify()`';
+const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
+const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, for example `throw new NotFoundException()`';
+
+function isThis(node) {
+  return unwrap(node).kind === ts.SyntaxKind.ThisKeyword;
+}
 
 /** An ASCII identifier, as the generated Rust names it after it. */
 function asciiName(identifier) {
@@ -383,7 +604,6 @@ function unwrap(node) {
 }
 
 const STATEMENT_NAMES = new Map([
-  [ts.SyntaxKind.ExpressionStatement, 'expression'],
   [ts.SyntaxKind.ForStatement, 'for'],
   [ts.SyntaxKind.ForOfStatement, 'for...of'],
   [ts.SyntaxKind.ForInStatement, 'for...in'],

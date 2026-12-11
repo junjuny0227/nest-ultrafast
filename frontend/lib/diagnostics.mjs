@@ -13,6 +13,7 @@ export const Code = Object.freeze({
   BOOTSTRAP: 'NU0006',
   CLASS_MEMBER: 'NU0007',
   PROJECT: 'NU0008',
+  WIRING: 'NU0009',
 });
 
 export class DiagnosticBag {
@@ -40,8 +41,8 @@ export class DiagnosticBag {
   /** Where a node is, for the IR's `source` fields. */
   source(node) {
     const sourceFile = node.getSourceFile();
-    const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-    return { file: this.relative(sourceFile.fileName), line: line + 1 };
+    const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+    return { file: this.relative(sourceFile.fileName), line: line + 1, column: character + 1 };
   }
 
   relative(file) {

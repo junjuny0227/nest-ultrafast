@@ -32,9 +32,18 @@ export function loadProject(appDir, bag) {
     return null;
   }
 
+  // Emitting is allowed (in memory only, see loadorder.mjs): which imports survive in
+  // the JavaScript decides the order Node loads the files in.
   const program = ts.createProgram({
     rootNames: parsed.fileNames,
-    options: { ...parsed.options, noEmit: true, incremental: false, composite: false, tsBuildInfoFile: undefined },
+    options: {
+      ...parsed.options,
+      noEmit: false,
+      emitDeclarationOnly: false,
+      incremental: false,
+      composite: false,
+      tsBuildInfoFile: undefined,
+    },
   });
   const errors = ts.getPreEmitDiagnostics(program).filter((d) => d.category === ts.DiagnosticCategory.Error);
   if (errors.length > 0) {

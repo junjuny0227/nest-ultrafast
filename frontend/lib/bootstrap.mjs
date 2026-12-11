@@ -1,5 +1,6 @@
 // The entry file: `async function bootstrap() { const app = await NestFactory.create(M);
-// await app.listen(port); }` followed by `bootstrap();` or `void bootstrap();`.
+// await app.listen(port); }` followed by `bootstrap();`, `void bootstrap();` or (in an ES
+// module) `await bootstrap();`.
 
 import ts from 'typescript';
 
@@ -37,9 +38,9 @@ export function readBootstrap({ checker, entryFile }, bag) {
   return readBootstrapBody(checker, bootstrap, bag);
 }
 
-/** `f()` or `void f()` with no arguments. */
+/** `f()`, `void f()` or `await f()` with no arguments. */
 function invocation(expression) {
-  const inner = ts.isVoidExpression(expression) ? expression.expression : expression;
+  const inner = ts.isVoidExpression(expression) || ts.isAwaitExpression(expression) ? expression.expression : expression;
   return ts.isCallExpression(inner) && ts.isIdentifier(inner.expression) && inner.arguments.length === 0
     ? inner
     : null;
