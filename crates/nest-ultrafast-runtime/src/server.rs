@@ -3,12 +3,12 @@
 use std::{convert::Infallible, io, net::SocketAddr, sync::Arc};
 
 use bytes::Bytes;
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-use crate::{App, Route, dispatch::dispatch, express::RequestHead};
+use crate::{App, Route, dispatch::dispatch, express::RequestHead, js::JsString};
 
 pub(crate) fn serve(app: App, port: u16) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -26,7 +26,7 @@ async fn accept_loop(routes: Arc<Vec<Route>>, port: u16) -> io::Result<()> {
         tokio::spawn(async move {
             let service = service_fn(move |request| {
                 let routes = Arc::clone(&routes);
-                async move { Ok::<_, Infallible>(respond(&routes, &request)) }
+                async move { Ok::<_, Infallible>(respond(&routes, request).await) }
             });
             // A broken connection only ends that connection, as in Node.
             let _ = http1::Builder::new()
@@ -45,35 +45,41 @@ async fn bind(port: u16) -> io::Result<TcpListener> {
     }
 }
 
-fn respond(routes: &[Route], request: &Request<Incoming>) -> Response<Full<Bytes>> {
-    let outgoing = dispatch(routes, &request_head(request));
+async fn respond(routes: &[Route], request: Request<Incoming>) -> Response<Full<Bytes>> {
+    let (parts, incoming) = request.into_parts();
+    let head = request_head(&parts);
+    // The body parsers read the whole body; a body that breaks off is treated as empty.
+    let body = match incoming.collect().await {
+        Ok(collected) => collected.to_bytes(),
+        Err(_) => Bytes::new(),
+    };
+    let outgoing = dispatch(routes, &head, &body);
     let mut response = Response::builder().status(outgoing.status);
     for (name, value) in &outgoing.headers {
-        response = response.header(*name, value);
+        response = response.header(name.as_str(), value.as_str());
     }
     response
         .body(Full::new(Bytes::from(outgoing.body)))
         .expect("status and headers come from the dispatcher and are valid")
 }
 
-fn request_head(request: &Request<Incoming>) -> RequestHead {
-    let mut headers: Vec<(String, String)> = Vec::new();
-    for (name, value) in request.headers() {
-        let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
-        match headers.iter_mut().find(|(key, _)| key == name.as_str()) {
-            Some((_, joined)) => {
-                joined.push_str(", ");
-                joined.push_str(&value);
-            }
-            None => headers.push((name.as_str().to_owned(), value)),
-        }
-    }
+fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
     RequestHead {
-        method: request.method().as_str().to_owned(),
-        original_url: request
-            .uri()
+        method: parts.method.as_str().to_owned(),
+        original_url: parts
+            .uri
             .path_and_query()
             .map_or_else(|| "/".to_owned(), |pq| pq.as_str().to_owned()),
-        headers,
+        // Node reads header values as Latin-1, one character per byte.
+        headers: parts
+            .headers
+            .iter()
+            .map(|(name, value)| {
+                (
+                    name.as_str().to_owned(),
+                    JsString::from_latin1(value.as_bytes()),
+                )
+            })
+            .collect(),
     }
 }

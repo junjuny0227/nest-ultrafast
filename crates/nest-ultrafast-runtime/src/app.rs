@@ -2,6 +2,8 @@
 
 use std::process::ExitCode;
 
+use crate::{exception::Thrown, js::Value, request::Request, router::Pattern};
+
 /// HTTP method of a route handler (Nest's `@Get`, `@Post`, ...).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
@@ -30,53 +32,45 @@ impl Method {
     }
 }
 
-/// What a route handler returned, already classified the way Nest's Express adapter
-/// replies: objects and arrays go through `res.json`, everything else through
-/// `res.send(String(value))`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reply {
-    /// Sent as `text/html; charset=utf-8`.
-    Text(String),
-    /// Already-serialized JSON (exactly what `JSON.stringify` produced), sent as
-    /// `application/json; charset=utf-8`.
-    Json(String),
-}
+/// What a translated handler returns: the value (Nest replies `res.json` for objects
+/// and arrays, `res.send(String(value))` for other values, `res.send()` for null and
+/// undefined) or what it threw.
+pub type Outcome = Result<Value, Thrown>;
 
-impl Reply {
-    pub fn text(value: impl Into<String>) -> Self {
-        Reply::Text(value.into())
-    }
-
-    pub fn json(serialized: impl Into<String>) -> Self {
-        Reply::Json(serialized.into())
-    }
-}
-
-type Handler = Box<dyn Fn() -> Reply + Send + Sync>;
+type Handler = Box<dyn Fn(&Request<'_>) -> Outcome + Send + Sync>;
 
 /// One mapped route: the result of a `@Get()`/`@Post()`/... method in a controller.
 pub struct Route {
     pub(crate) method: Method,
-    pub(crate) path: String,
+    pub(crate) pattern: Pattern,
     pub(crate) status: u16,
+    /// `@Header(name, value)` calls, in the order Nest applies them.
+    pub(crate) headers: Vec<(String, String)>,
     pub(crate) handler: Handler,
 }
 
 impl Route {
-    /// `path` is the full, normalized path (`/` or `/cats/count`); `status` is the
-    /// success status Nest uses for the method (201 for `POST`, 200 otherwise).
+    /// `path` is the full, normalized path (`/`, `/cats/count` or `/cats/:id`); `status`
+    /// is the success status (`@HttpCode()`, else 201 for `POST` and 200 otherwise).
     pub fn new(
         method: Method,
-        path: impl Into<String>,
+        path: &str,
         status: u16,
-        handler: impl Fn() -> Reply + Send + Sync + 'static,
+        handler: impl Fn(&Request<'_>) -> Outcome + Send + Sync + 'static,
     ) -> Self {
         Route {
             method,
-            path: path.into(),
+            pattern: Pattern::parse(path),
             status,
+            headers: Vec::new(),
             handler: Box::new(handler),
         }
+    }
+
+    /// `res.setHeader(name, value)` before the handler runs (Nest's `@Header()`).
+    pub fn header(mut self, name: &str, value: &str) -> Self {
+        self.headers.push((name.to_owned(), value.to_owned()));
+        self
     }
 }
 

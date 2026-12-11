@@ -4,23 +4,33 @@
 //! observable over HTTP follows what a NestJS 12 application on `@nestjs/platform-express`
 //! (Express 5) sends, so the two can be compared response by response:
 //!
-//! - [`js`]: JavaScript values and operators with V8's semantics.
-//! - [`router`]: Express route matching for literal paths.
+//! - [`js`]: JavaScript values and operators, which translated handler bodies run on.
+//! - [`router`]: Express route matching, literal segments and `:name` parameters.
+//! - [`querystring`], [`body`]: `req.query` and Nest's default JSON/urlencoded parsers.
+//! - [`request`]: what `@Param`, `@Query`, `@Body` and `@Headers` read.
+//! - [`pipes`]: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`.
+//! - [`exception`]: Nest's `HttpException` bodies and the built-in exception filter.
 //! - [`express`]: `res.send` semantics (headers, weak ETag, freshness/304, HEAD).
-//! - [`exception`]: Nest's built-in exception bodies.
-//! - [`server`]: the hyper HTTP/1.1 listener.
+//! - `server`: the hyper HTTP/1.1 listener.
 
 mod app;
+pub mod body;
 mod dispatch;
 pub mod exception;
 pub mod express;
 pub mod js;
+pub mod pipes;
+pub mod querystring;
+pub mod request;
 pub mod router;
 mod server;
 
-pub use app::{App, Method, Port, Reply, Route};
+pub use app::{App, Method, Outcome, Port, Route};
+pub use exception::Thrown;
+pub use js::Value;
+pub use request::Request;
 
 /// Everything generated code needs, in one import.
 pub mod prelude {
-    pub use crate::{App, Method, Port, Reply, Route};
+    pub use crate::{App, Method, Outcome, Port, Request, Route, Thrown, Value, js, pipes};
 }

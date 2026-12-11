@@ -1,28 +1,106 @@
 //! Express 5 `res.send` semantics: the exact headers, weak ETag, request freshness
-//! (`304 Not Modified`) and `HEAD` handling that a Nest app on Express produces.
+//! (`304 Not Modified`) and `HEAD` handling that a Nest app on Express produces, plus
+//! the request head as Node's `http` module presents it.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use sha1::{Digest, Sha1};
 
+use crate::js::JsString;
+
 pub const TEXT_HTML: &str = "text/html; charset=utf-8";
 pub const APPLICATION_JSON: &str = "application/json; charset=utf-8";
 
-/// The parts of an incoming request that `res.send` looks at.
+/// The request line and headers.
 #[derive(Debug, Default)]
 pub struct RequestHead {
     pub method: String,
     /// `req.originalUrl`: the raw request target, path and query string.
     pub original_url: String,
-    /// Lower-case header names; repeated headers joined with `", "` as Node does.
-    pub headers: Vec<(String, String)>,
+    /// Every header line in arrival order: lower-case name, value read as Latin-1.
+    pub headers: Vec<(String, JsString)>,
+}
+
+/// How Node's `IncomingMessage` combines a repeated header in `req.headers`.
+enum Merge {
+    FirstWins,
+    Comma,
+    Semicolon,
+    Array,
+}
+
+fn merge_rule(name: &str) -> Merge {
+    match name {
+        "age"
+        | "host"
+        | "from"
+        | "etag"
+        | "server"
+        | "referer"
+        | "expires"
+        | "location"
+        | "user-agent"
+        | "retry-after"
+        | "content-type"
+        | "max-forwards"
+        | "authorization"
+        | "last-modified"
+        | "content-length"
+        | "if-modified-since"
+        | "proxy-authorization"
+        | "if-unmodified-since" => Merge::FirstWins,
+        "cookie" => Merge::Semicolon,
+        "set-cookie" => Merge::Array,
+        _ => Merge::Comma,
+    }
+}
+
+/// One entry of `req.headers`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeaderValue {
+    One(JsString),
+    /// `set-cookie` only.
+    Many(Vec<JsString>),
 }
 
 impl RequestHead {
-    pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.as_str())
+    /// `req.headers`: names in first-arrival order, repeated headers combined as Node does.
+    pub fn header_entries(&self) -> Vec<(String, HeaderValue)> {
+        let mut entries: Vec<(String, HeaderValue)> = Vec::new();
+        for (name, value) in &self.headers {
+            let existing = entries.iter_mut().find(|(n, _)| n == name);
+            match (existing, merge_rule(name)) {
+                (None, Merge::Array) => {
+                    entries.push((name.clone(), HeaderValue::Many(vec![value.clone()])))
+                }
+                (None, _) => entries.push((name.clone(), HeaderValue::One(value.clone()))),
+                (Some((_, HeaderValue::Many(values))), _) => values.push(value.clone()),
+                (Some(_), Merge::FirstWins | Merge::Array) => {}
+                (Some((_, HeaderValue::One(joined))), Merge::Comma) => {
+                    joined.push_str(", ");
+                    joined.push_js(value);
+                }
+                (Some((_, HeaderValue::One(joined))), Merge::Semicolon) => {
+                    joined.push_str("; ");
+                    joined.push_js(value);
+                }
+            }
+        }
+        entries
+    }
+
+    /// `req.headers[name]` for a lower-case name, if it is a single string.
+    pub fn header(&self, name: &str) -> Option<JsString> {
+        self.header_entries()
+            .into_iter()
+            .find(|(n, _)| n == name)
+            .and_then(|(_, value)| match value {
+                HeaderValue::One(value) => Some(value),
+                HeaderValue::Many(_) => None,
+            })
+    }
+
+    fn header_text(&self, name: &str) -> Option<String> {
+        self.header(name).map(|value| value.to_string_lossy())
     }
 
     /// `req.path`
@@ -30,6 +108,11 @@ impl RequestHead {
         self.original_url
             .split_once('?')
             .map_or(self.original_url.as_str(), |(path, _)| path)
+    }
+
+    /// The query string after the first `?`, if there is one.
+    pub fn query_string(&self) -> Option<&str> {
+        self.original_url.split_once('?').map(|(_, query)| query)
     }
 }
 
@@ -44,7 +127,7 @@ pub struct Payload {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Outgoing {
     pub status: u16,
-    pub headers: Vec<(&'static str, String)>,
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }
 
@@ -57,31 +140,83 @@ impl Outgoing {
     }
 }
 
-/// `res.status(status).send(payload)` in Express 5.
-pub fn send(request: &RequestHead, status: u16, payload: Payload) -> Outgoing {
-    let etag = weak_etag(&payload.body);
-    let mut headers = vec![
-        ("X-Powered-By", "Express".to_owned()),
-        ("Content-Type", payload.content_type.to_owned()),
-        ("Content-Length", payload.body.len().to_string()),
-        ("ETag", etag.clone()),
-    ];
-    let mut status = status;
-    let mut body = payload.body;
+/// Response headers in the order they were set; `set` replaces case-insensitively,
+/// as `res.setHeader` does.
+struct Headers(Vec<(String, String)>);
 
-    if is_fresh(request, status, &etag) {
+impl Headers {
+    fn set(&mut self, name: &str, value: String) {
+        match self
+            .0
+            .iter_mut()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        {
+            Some(slot) => *slot = (name.to_owned(), value),
+            None => self.0.push((name.to_owned(), value)),
+        }
+    }
+
+    fn get(&self, name: &str) -> Option<&str> {
+        self.0
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_str())
+    }
+
+    fn remove(&mut self, name: &str) {
+        self.0.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+    }
+}
+
+/// `res.status(status)`, the `res.setHeader(name, value)` calls made before the reply
+/// (Nest's `@Header()`), then `res.send(payload)` in Express 5. A `None` payload is
+/// `res.send()` with no body, which Nest uses for `null` and `undefined`.
+pub fn send(
+    request: &RequestHead,
+    status: u16,
+    preset: &[(String, String)],
+    payload: Option<Payload>,
+) -> Outgoing {
+    // `expressInit` sets X-Powered-By before any route runs.
+    let mut headers = Headers(vec![("X-Powered-By".to_owned(), "Express".to_owned())]);
+    for (name, value) in preset {
+        headers.set(name, value.clone());
+    }
+    let mut status = status;
+    let mut body = Vec::new();
+    if let Some(payload) = payload {
+        headers.set("Content-Type", payload.content_type.to_owned());
+        headers.set("Content-Length", payload.body.len().to_string());
+        headers.set("ETag", weak_etag(&payload.body));
+        body = payload.body;
+    }
+
+    if is_fresh(request, status, headers.get("ETag")) {
         status = 304;
     }
     if status == 204 || status == 304 {
-        headers.retain(|(name, _)| !matches!(*name, "Content-Type" | "Content-Length"));
+        headers.remove("Content-Type");
+        headers.remove("Content-Length");
+        headers.remove("Transfer-Encoding");
         body.clear();
     }
-    if request.method == "HEAD" {
+    if status == 205 {
+        headers.set("Content-Length", "0".to_owned());
         body.clear();
+    }
+    let head = request.method == "HEAD";
+    if head {
+        body.clear();
+    }
+    // Node's `res.end()` without a length: `Content-Length: 0`, unless the response
+    // cannot have a body (HEAD, 1xx, 204, 304).
+    let can_have_body = !head && status != 204 && status != 304 && status >= 200;
+    if headers.get("Content-Length").is_none() && can_have_body {
+        headers.set("Content-Length", "0".to_owned());
     }
     Outgoing {
         status,
-        headers,
+        headers: headers.0,
         body,
     }
 }
@@ -97,7 +232,7 @@ pub fn weak_etag(body: &[u8]) -> String {
 
 /// `req.fresh` (Express) over the `fresh` package. The responses here carry no
 /// `Last-Modified`, so a present `If-Modified-Since` always makes the request stale.
-fn is_fresh(request: &RequestHead, status: u16, etag: &str) -> bool {
+fn is_fresh(request: &RequestHead, status: u16, etag: Option<&str>) -> bool {
     if request.method != "GET" && request.method != "HEAD" {
         return false;
     }
@@ -105,20 +240,28 @@ fn is_fresh(request: &RequestHead, status: u16, etag: &str) -> bool {
         return false;
     }
     let modified_since = request
-        .header("if-modified-since")
+        .header_text("if-modified-since")
         .filter(|v| !v.is_empty());
-    let none_match = request.header("if-none-match").filter(|v| !v.is_empty());
+    let none_match = request
+        .header_text("if-none-match")
+        .filter(|v| !v.is_empty());
     if modified_since.is_none() && none_match.is_none() {
         return false;
     }
-    if request.header("cache-control").is_some_and(has_no_cache) {
+    if request
+        .header_text("cache-control")
+        .is_some_and(|value| has_no_cache(&value))
+    {
         return false;
     }
     if let Some(none_match) = none_match {
         if none_match == "*" {
             return true;
         }
-        let matched = token_list(none_match)
+        let Some(etag) = etag else {
+            return false;
+        };
+        let matched = token_list(&none_match)
             .any(|tag| tag == etag || format!("W/{etag}") == tag || format!("W/{tag}") == etag);
         if !matched {
             return false;
@@ -149,16 +292,16 @@ mod tests {
             original_url: "/".into(),
             headers: headers
                 .iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .map(|(k, v)| (k.to_string(), JsString::from(*v)))
                 .collect(),
         }
     }
 
-    fn hello() -> Payload {
-        Payload {
+    fn hello() -> Option<Payload> {
+        Some(Payload {
             content_type: TEXT_HTML,
             body: b"Hello World!".to_vec(),
-        }
+        })
     }
 
     #[test]
@@ -172,7 +315,7 @@ mod tests {
 
     #[test]
     fn plain_get_sends_express_headers() {
-        let out = send(&get(&[]), 200, hello());
+        let out = send(&get(&[]), 200, &[], hello());
         assert_eq!(out.status, 200);
         assert_eq!(out.header("x-powered-by"), Some("Express"));
         assert_eq!(out.header("content-type"), Some(TEXT_HTML));
@@ -183,7 +326,7 @@ mod tests {
     #[test]
     fn matching_if_none_match_is_304_without_entity_headers() {
         let etag = weak_etag(b"Hello World!");
-        let out = send(&get(&[("if-none-match", &etag)]), 200, hello());
+        let out = send(&get(&[("if-none-match", &etag)]), 200, &[], hello());
         assert_eq!(out.status, 304);
         assert_eq!(out.header("content-type"), None);
         assert_eq!(out.header("content-length"), None);
@@ -194,10 +337,14 @@ mod tests {
     #[test]
     fn freshness_rules() {
         let etag = weak_etag(b"Hello World!");
-        let status = |headers: &[(&str, &str)]| send(&get(headers), 200, hello()).status;
+        let status = |headers: &[(&str, &str)]| send(&get(headers), 200, &[], hello()).status;
         assert_eq!(status(&[("if-none-match", "*")]), 304);
         assert_eq!(status(&[("if-none-match", "\"other\"")]), 200);
         assert_eq!(status(&[("if-none-match", &format!("\"a\", {etag}"))]), 304);
+        assert_eq!(
+            status(&[("if-none-match", "\"a\""), ("if-none-match", &etag)]),
+            304
+        );
         assert_eq!(
             status(&[("if-none-match", &etag), ("cache-control", "no-cache")]),
             200
@@ -216,9 +363,9 @@ mod tests {
         let etag = weak_etag(b"Hello World!");
         let mut post = get(&[("if-none-match", &etag)]);
         post.method = "POST".into();
-        assert_eq!(send(&post, 201, hello()).status, 201);
+        assert_eq!(send(&post, 201, &[], hello()).status, 201);
         assert_eq!(
-            send(&get(&[("if-none-match", &etag)]), 404, hello()).status,
+            send(&get(&[("if-none-match", &etag)]), 404, &[], hello()).status,
             404
         );
     }
@@ -227,8 +374,55 @@ mod tests {
     fn head_keeps_headers_and_drops_body() {
         let mut head = get(&[]);
         head.method = "HEAD".into();
-        let out = send(&head, 200, hello());
+        let out = send(&head, 200, &[], hello());
         assert_eq!(out.header("content-length"), Some("12"));
         assert!(out.body.is_empty());
+    }
+
+    #[test]
+    fn empty_send_and_special_statuses() {
+        let empty = send(&get(&[]), 200, &[], None);
+        assert_eq!(empty.header("content-length"), Some("0"));
+        assert_eq!(empty.header("etag"), None);
+        assert_eq!(empty.header("content-type"), None);
+
+        let no_content = send(&get(&[]), 204, &[], hello());
+        assert_eq!(no_content.header("content-length"), None);
+        assert!(no_content.header("etag").is_some());
+
+        let reset = send(&get(&[]), 205, &[], hello());
+        assert_eq!(reset.header("content-length"), Some("0"));
+        assert_eq!(reset.header("content-type"), Some(TEXT_HTML));
+        assert!(reset.body.is_empty());
+    }
+
+    #[test]
+    fn preset_headers_replace_case_insensitively() {
+        let preset = [
+            ("x-powered-by".to_owned(), "me".to_owned()),
+            ("X-Trace".to_owned(), "1".to_owned()),
+        ];
+        let out = send(&get(&[]), 400, &preset, hello());
+        assert_eq!(out.header("X-Powered-By"), Some("me"));
+        assert_eq!(out.header("x-trace"), Some("1"));
+    }
+
+    #[test]
+    fn node_merges_repeated_request_headers() {
+        let head = get(&[
+            ("cookie", "a=1"),
+            ("x-a", "1"),
+            ("user-agent", "first"),
+            ("cookie", "b=2"),
+            ("x-a", "2"),
+            ("user-agent", "second"),
+            ("set-cookie", "s"),
+        ]);
+        let entries = head.header_entries();
+        let names: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["cookie", "x-a", "user-agent", "set-cookie"]);
+        assert_eq!(head.header("cookie"), Some(JsString::from("a=1; b=2")));
+        assert_eq!(head.header("x-a"), Some(JsString::from("1, 2")));
+        assert_eq!(head.header("user-agent"), Some(JsString::from("first")));
     }
 }
