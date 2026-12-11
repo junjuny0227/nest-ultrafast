@@ -1,0 +1,578 @@
+//! The JavaScript semantics in `nest_ultrafast_runtime::js` and the request parsers,
+//! checked against a real Node.js process on generated and hand-picked inputs.
+//!
+//! Needs `node` on PATH and `npm install` at the repository root (for `qs`).
+
+use std::{
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+};
+
+use nest_ultrafast_runtime::{
+    body::{self, Parsed},
+    js::{self, JsString, Value, json, number, uri},
+    querystring,
+};
+use serde_json::{Value as Json, json};
+
+/// Runs `script` in Node with `input` on stdin and returns its JSON output.
+fn node(script: &str, input: &Json) -> Json {
+    let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut child = Command::new("node")
+        .arg("-e")
+        .arg(script)
+        .current_dir(repo)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .expect("run node");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.to_string().as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "node failed");
+    serde_json::from_slice(&output.stdout).expect("node prints JSON")
+}
+
+/// Strings cross the process boundary as UTF-16 code unit arrays, so lone surrogates
+/// survive.
+const PRELUDE: &str = r#"
+const input = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const str = (units) => String.fromCharCode(...units);
+const units = (s) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i));
+const out = (v) => process.stdout.write(JSON.stringify(v));
+"#;
+
+fn units(s: &JsString) -> Json {
+    json!(s.units())
+}
+
+fn from_units(v: &Json) -> JsString {
+    JsString::from_units(
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|u| u.as_u64().unwrap() as u16)
+            .collect(),
+    )
+}
+
+/// xorshift64*, enough to spread inputs without a dependency.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn pick<'a>(&mut self, items: &[&'a str]) -> &'a str {
+        items[self.below(items.len() as u64) as usize]
+    }
+}
+
+#[test]
+fn number_to_string_matches_v8() {
+    let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut values: Vec<f64> = vec![
+        0.0,
+        -0.0,
+        1.0,
+        0.1,
+        0.5,
+        1e21,
+        1e-7,
+        123e-20,
+        5e-324,
+        1.7976931348623157e308,
+        9007199254740993.0,
+        0.000001,
+        1e20,
+        1.5e300,
+        -2.5e-5,
+        100.0,
+        4.35,
+        0.3,
+    ];
+    for _ in 0..3000 {
+        values.push(f64::from_bits(rng.next()));
+    }
+    for _ in 0..1000 {
+        let mantissa = rng.below(1_000_000_000) as f64;
+        let exponent = rng.below(60) as i32 - 30;
+        values.push(mantissa * 10f64.powi(exponent));
+    }
+    for _ in 0..500 {
+        values.push((rng.below(1 << 20) as f64) / (rng.below(1000) as f64 + 1.0));
+    }
+    let bits: Vec<String> = values
+        .iter()
+        .map(|v| format!("{:016x}", v.to_bits()))
+        .collect();
+    let expected = node(
+        &format!(
+            "{PRELUDE}out(input.map((h) => {{ const b = new DataView(new ArrayBuffer(8)); b.setBigUint64(0, BigInt('0x' + h)); return String(b.getFloat64(0)); }}));"
+        ),
+        &json!(bits),
+    );
+    for (value, expected) in values.iter().zip(expected.as_array().unwrap()) {
+        assert_eq!(
+            number::to_string(*value),
+            expected.as_str().unwrap(),
+            "{value:e}"
+        );
+    }
+}
+
+#[test]
+fn string_to_number_matches_v8() {
+    let mut inputs: Vec<String> = [
+        "",
+        " ",
+        "0",
+        "-0",
+        "+1",
+        "1.",
+        ".5",
+        ".",
+        "1e3",
+        "1E+3",
+        "1e-3",
+        "1e",
+        "e5",
+        "0x1f",
+        "0X1F",
+        "-0x1",
+        "0b101",
+        "0o17",
+        "0o8",
+        "0x",
+        "Infinity",
+        "-Infinity",
+        "+Infinity",
+        "infinity",
+        "NaN",
+        "1_0",
+        " \t\n\u{b}\u{c}\r\u{a0}\u{feff}\u{2028}\u{3000}12\u{2029}",
+        "\u{85}1",
+        "\u{180e}1",
+        "12abc",
+        "0001",
+        "1e400",
+        "-1e-400",
+        "0x1fffffffffffff",
+        "0x20000000000001",
+        "0x20000000000003",
+        "0x1234567890abcdef1234",
+        "0b11111111111111111111111111111111111111111111111111111",
+        "9007199254740993",
+        "123456789012345678901234567890",
+        "1.7976931348623159e308",
+        "٣",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut rng = Rng(42);
+    let alphabet = ["0", "1", "9", ".", "e", "E", "-", "+", " ", "x", "b", "5"];
+    for _ in 0..2000 {
+        let len = rng.below(8) as usize;
+        inputs.push((0..len).map(|_| rng.pick(&alphabet)).collect());
+    }
+    let encoded: Vec<Json> = inputs
+        .iter()
+        .map(|s| units(&JsString::from(s.as_str())))
+        .collect();
+    let expected = node(
+        &format!(
+            "{PRELUDE}out(input.map((u) => {{ const n = Number(str(u)); return Number.isNaN(n) ? 'NaN' : Object.is(n, -0) ? '-0' : String(n); }}));"
+        ),
+        &json!(encoded),
+    );
+    for (input, expected) in inputs.iter().zip(expected.as_array().unwrap()) {
+        let actual = number::from_js_string(&JsString::from(input.as_str()));
+        let actual = if actual.is_nan() {
+            "NaN".to_owned()
+        } else if actual == 0.0 && actual.is_sign_negative() {
+            "-0".to_owned()
+        } else {
+            number::to_string(actual)
+        };
+        assert_eq!(actual, expected.as_str().unwrap(), "Number({input:?})");
+    }
+}
+
+fn json_corpus() -> Vec<JsString> {
+    let mut corpus: Vec<JsString> = [
+        "",
+        " ",
+        "{",
+        "[",
+        "{\"a\"",
+        "{\"a\":",
+        "{\"a\":1",
+        "{\"a\":1,",
+        "[1",
+        "[1,",
+        "[1,]",
+        "{\"a\":1,}",
+        "{,}",
+        "{a:1}",
+        "{\"a\" 1}",
+        "[1 2]",
+        "tru",
+        "trux",
+        "nulL",
+        "true false",
+        "{}x",
+        "{} ",
+        "[]]",
+        "-",
+        "-a",
+        "01",
+        "1.",
+        "1.a",
+        "1e",
+        "1e+",
+        ".5",
+        "+1",
+        "\"abc",
+        "\"a\\",
+        "\"a\\x\"",
+        "\"a\\u12\"",
+        "\"\u{1}\"",
+        "\"a\nb\"",
+        "undefined",
+        "NaN",
+        "Infinity",
+        "[object Object]",
+        "{\"a\": tru}",
+        "{\"aaaaaaaaaaaaaaaaaaaaaa\":x}",
+        "xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaaaaaa",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaxaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "{\n\"a\":\n1,\n}",
+        "{\r\n\"a\":1\r\n,}",
+        "{\r\"a\":1\r,}",
+        "\n\n  x",
+        "[t\"]",
+        "[t1]",
+        "[t-]",
+        "[€]",
+        "[😀]",
+        "{\"k\":😀}",
+        "\u{a0}[]",
+        "\u{feff}{}",
+        "[1]\u{0}",
+        "{\"b\":1,\"a\":[true,null,-0.5e3],\"10\":\"ten\",\"b\":2}",
+        "{\"__proto__\":{\"x\":1},\"4294967295\":1,\"4294967294\":2,\"1\":3}",
+        "[1e400,-0,1E-400,0.1e1]",
+        "\"\\ud800\\udc00\\ud800x\\udfff\"",
+        "{\"\":\"\",\"\\u0000\":\"\\/\"}",
+        "  [\t\r\n1 ]  ",
+        "[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,x]",
+    ]
+    .iter()
+    .map(|s| JsString::from(*s))
+    .collect();
+    let mut rng = Rng(7);
+    let pieces = [
+        "{", "}", "[", "]", ",", ":", "\"a\"", "\"", "1", "-", ".", "e", "0", "true", "nul", " ",
+        "\n", "\\", "\\u", "x", "\u{1}", "😀",
+    ];
+    for _ in 0..3000 {
+        let len = rng.below(10) as usize + 1;
+        let text: String = (0..len).map(|_| rng.pick(&pieces)).collect();
+        corpus.push(JsString::from(text.as_str()));
+    }
+    corpus
+}
+
+#[test]
+fn json_parse_matches_v8_including_error_messages() {
+    let corpus = json_corpus();
+    let expected = node(
+        &format!(
+            "{PRELUDE}out(input.map((u) => {{ try {{ return {{ ok: units(JSON.stringify(JSON.parse(str(u)))) }}; }} catch (e) {{ return {{ err: units(e.message) }}; }} }}));"
+        ),
+        &json!(corpus.iter().map(units).collect::<Vec<_>>()),
+    );
+    for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
+        let actual = match json::parse(input) {
+            Ok(value) => json!({ "ok": units(&json::stringify(&value).unwrap()) }),
+            Err(message) => json!({ "err": units(&message) }),
+        };
+        assert_eq!(
+            describe(&actual),
+            describe(expected),
+            "JSON.parse({input:?})"
+        );
+    }
+}
+
+fn describe(result: &Json) -> String {
+    let (kind, value) = result.as_object().unwrap().iter().next().unwrap();
+    format!("{kind}: {}", from_units(value))
+}
+
+#[test]
+fn json_stringify_matches_v8() {
+    // Every BMP code unit class that JSON.stringify treats specially, plus surrogates.
+    let mut strings: Vec<JsString> = (0u16..0x80)
+        .map(|u| JsString::from_units(vec![u, 0x61]))
+        .collect();
+    strings.push(JsString::from_units(vec![0xD800]));
+    strings.push(JsString::from_units(vec![0xDC00, 0xD800]));
+    strings.push(JsString::from_units(vec![0xD83D, 0xDE00]));
+    strings.push(JsString::from("\u{2028}\u{2029}\u{7f}é"));
+    let values = Value::array(strings.iter().cloned().map(Value::String).collect());
+    let expected = node(
+        &format!("{PRELUDE}out(units(JSON.stringify(input.map(str))));"),
+        &json!(strings.iter().map(units).collect::<Vec<_>>()),
+    );
+    assert_eq!(units(&json::stringify(&values).unwrap()), expected);
+}
+
+#[test]
+fn object_key_order_matches_v8() {
+    let mut rng = Rng(99);
+    let keys = [
+        "a",
+        "b",
+        "0",
+        "1",
+        "10",
+        "2",
+        "01",
+        "-1",
+        "1.5",
+        "4294967294",
+        "4294967295",
+        "z",
+        "",
+    ];
+    let mut cases: Vec<Vec<String>> = Vec::new();
+    for _ in 0..300 {
+        let len = rng.below(8) as usize;
+        cases.push((0..len).map(|_| rng.pick(&keys).to_owned()).collect());
+    }
+    let expected = node(
+        &format!(
+            "{PRELUDE}out(input.map((ks) => {{ const o = {{}}; ks.forEach((k, i) => {{ o[k] = i; }}); return JSON.stringify(o); }}));"
+        ),
+        &json!(cases),
+    );
+    for (keys, expected) in cases.iter().zip(expected.as_array().unwrap()) {
+        let mut object = js::Object::new();
+        for (i, key) in keys.iter().enumerate() {
+            object.set(JsString::from(key.as_str()), Value::Number(i as f64));
+        }
+        let actual = json::stringify(&Value::from_object(object)).unwrap();
+        assert_eq!(
+            actual.to_string_lossy(),
+            expected.as_str().unwrap(),
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn string_conversion_and_plus_match_v8() {
+    // [a, b] pairs over a small universe of values, built the same way on both sides.
+    let universe = r#"[undefined, null, true, false, 0, -0, 1.5, NaN, 1e21, "", "1", "a", [], [1, [2, null], undefined], {}, {"x": 1}]"#;
+    let rust_universe = || {
+        vec![
+            Value::Undefined,
+            Value::Null,
+            Value::Bool(true),
+            Value::Bool(false),
+            Value::Number(0.0),
+            Value::Number(-0.0),
+            Value::Number(1.5),
+            Value::Number(f64::NAN),
+            Value::Number(1e21),
+            Value::str(""),
+            Value::str("1"),
+            Value::str("a"),
+            Value::array(vec![]),
+            Value::array(vec![
+                Value::Number(1.0),
+                Value::array(vec![Value::Number(2.0), Value::Null]),
+                Value::Undefined,
+            ]),
+            Value::object(vec![]),
+            Value::object(vec![("x", Value::Number(1.0))]),
+        ]
+    };
+    let expected = node(
+        &format!(
+            "{PRELUDE}const u = {universe}; const r = []; for (const a of u) for (const b of u) {{ const s = a + b; r.push([String(a), typeof s === 'number' ? (Object.is(s, -0) ? '-0' : String(s)) : 'str:' + s, a === b, !a, -a]); }} out(r.map((x) => x.map(String)));"
+        ),
+        &json!(null),
+    );
+    let values = rust_universe();
+    let mut expected = expected.as_array().unwrap().iter();
+    for a in &values {
+        for b in &values {
+            let row = expected.next().unwrap();
+            let sum = js::add(a, b).unwrap();
+            let sum = match &sum {
+                Value::Number(n) if *n == 0.0 && n.is_sign_negative() => "-0".to_owned(),
+                Value::Number(n) => number::to_string(*n),
+                other => format!("str:{}", other.to_js_string().unwrap()),
+            };
+            let actual = json!([
+                a.to_js_string().unwrap().to_string_lossy(),
+                sum,
+                js::strict_equals(a, b).to_string(),
+                (!a.truthy()).to_string(),
+                js::negate(a)
+                    .unwrap()
+                    .to_js_string()
+                    .unwrap()
+                    .to_string_lossy(),
+            ]);
+            assert_eq!(&actual, row, "{a:?} + {b:?}");
+        }
+    }
+}
+
+fn query_corpus() -> Vec<String> {
+    let mut corpus: Vec<String> = [
+        "",
+        "a",
+        "a=",
+        "=a",
+        "&",
+        "&&a=1&&",
+        "a=1&a=2&a=3",
+        "a=1&b=2&a=3",
+        "z=1&10=x&2=y",
+        "q=a+b",
+        "%E0%A4%A",
+        "a=%E0%A4%A",
+        "a=%zz%41",
+        "a=100%",
+        "%6Bey=v",
+        "a%3Db=c",
+        "a=b=c",
+        "+=+",
+        "a+b=c+d",
+        "%2",
+        "a=%2",
+        "a=%%41",
+        "a=%C3%A9%F0%9F%A6%80",
+        "a=%ED%A0%80",
+        "toString=1&__proto__=2&constructor=3",
+        "a[b]=1&a[]=2",
+        "a=1&a[]=2",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .collect();
+    let mut rng = Rng(1234);
+    let pieces = [
+        "a", "b", "1", "=", "&", "+", "%", "%4", "%41", "%E0", "%A4", "%zz", "%C3%A9", "[", "]",
+        "%5B",
+    ];
+    for _ in 0..2000 {
+        let len = rng.below(9) as usize;
+        corpus.push((0..len).map(|_| rng.pick(&pieces)).collect());
+    }
+    corpus
+}
+
+#[test]
+fn querystring_parse_matches_node() {
+    let corpus = query_corpus();
+    let expected = node(
+        &format!(
+            "{PRELUDE}const qs = require('querystring'); out(input.map((s) => units(JSON.stringify(qs.parse(s)))));"
+        ),
+        &json!(corpus),
+    );
+    for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
+        let parsed = Value::from_object(querystring::parse(&JsString::from(input.as_str())));
+        assert_eq!(
+            units(&json::stringify(&parsed).unwrap()),
+            *expected,
+            "querystring.parse({input:?}): {}",
+            from_units(expected)
+        );
+    }
+}
+
+#[test]
+fn decode_uri_component_matches_v8() {
+    let mut corpus: Vec<String> = Vec::new();
+    let mut rng = Rng(555);
+    let bytes = [
+        "%41", "%C3", "%A9", "%E0", "%A4", "%80", "%BF", "%F0", "%9F", "%ED", "%A0", "%C0", "%F4",
+        "%90", "%FF", "%", "%4", "a", "+",
+    ];
+    for _ in 0..3000 {
+        let len = rng.below(6) as usize;
+        corpus.push((0..len).map(|_| rng.pick(&bytes)).collect());
+    }
+    let expected = node(
+        &format!(
+            "{PRELUDE}out(input.map((s) => {{ try {{ return units(decodeURIComponent(s)); }} catch {{ return null; }} }}));"
+        ),
+        &json!(corpus),
+    );
+    for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
+        let actual = uri::decode_uri_component(&JsString::from(input.as_str())).map(|s| units(&s));
+        assert_eq!(
+            actual.unwrap_or(Json::Null),
+            *expected,
+            "decodeURIComponent({input:?})"
+        );
+    }
+}
+
+#[test]
+fn urlencoded_bodies_match_body_parser() {
+    // body-parser 2's extended parser, as Nest configures it; bracket keys are out of
+    // scope (nest-ultrafast answers them with a logged 500).
+    let corpus: Vec<String> = query_corpus()
+        .into_iter()
+        .filter(|s| !s.contains('[') && !s.to_ascii_lowercase().contains("%5b"))
+        .collect();
+    let expected = node(
+        &format!(
+            "{PRELUDE}const qs = require('qs'); out(input.map((s) => {{ if (!s.length) return units('{{}}'); const count = s.split('&').length; return units(JSON.stringify(qs.parse(s, {{ allowPrototypes: true, arrayLimit: Math.max(100, count), depth: 32, parameterLimit: 1000, strictDepth: true }}))); }}));"
+        ),
+        &json!(corpus),
+    );
+    for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
+        let parsed = body::parse(
+            Some(&JsString::from("application/x-www-form-urlencoded")),
+            None,
+            true,
+            Some(input.len()),
+            input.as_bytes(),
+        );
+        let actual = match parsed {
+            Parsed::Body(value) => units(&json::stringify(&value).unwrap()),
+            Parsed::Failed(thrown) => panic!("{input:?}: {}", thrown.describe()),
+        };
+        assert_eq!(
+            actual,
+            *expected,
+            "qs.parse({input:?}): {}",
+            from_units(expected)
+        );
+    }
+}
