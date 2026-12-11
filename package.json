@@ -1,0 +1,16 @@
+{
+  "name": "nest-ultrafast-workspace",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Node side of nest-ultrafast: the TypeScript frontend and the differential-test fixture apps.",
+  "workspaces": [
+    "frontend",
+    "difftest/apps/*"
+  ],
+  "scripts": {
+    "difftest": "node difftest/run.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
