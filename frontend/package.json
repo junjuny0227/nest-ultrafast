@@ -1,0 +1,12 @@
+{
+  "name": "@nest-ultrafast/frontend",
+  "version": "0.0.1",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Reads a NestJS app with the TypeScript type checker and prints the nest-ultrafast IR as JSON.",
+  "type": "module",
+  "main": "index.mjs",
+  "dependencies": {
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// nest-ultrafast frontend.
+//
+// Reads a NestJS application with the TypeScript type checker and prints one JSON
+// document on stdout:
+//   {"ok":true,"ir":{...}}            exit 0  (IR: crates/nest-ultrafast-translate/src/ir.rs)
+//   {"ok":false,"diagnostics":[...]}  exit 1  (codes: docs/diagnostics.md)
+// Anything else (exit 2, message on stderr) is a frontend bug.
+//
+// The frontend records facts from the TypeScript program; Nest semantics that do not
+// need JavaScript evaluation (path joining, status codes, route order) live in the
+// Rust translator.
+
+import path from 'node:path';
+import { parseArgs } from 'node:util';
+
+import { readBootstrap } from './lib/bootstrap.mjs';
+import { collectApp } from './lib/collect.mjs';
+import { DiagnosticBag } from './lib/diagnostics.mjs';
+import { loadProject } from './lib/project.mjs';
+
+export const IR_VERSION = 1;
+
+function main() {
+  const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
+  const appDir = path.resolve(values.app);
+  const bag = new DiagnosticBag(appDir);
+
+  const project = loadProject(appDir, bag);
+  if (project && !bag.hasErrors()) {
+    const bootstrap = readBootstrap(project, bag);
+    if (bootstrap) {
+      const { modules, controllers } = collectApp(project, bootstrap.rootModule, bag);
+      if (!bag.hasErrors()) {
+        reply(0, {
+          ok: true,
+          ir: {
+            irVersion: IR_VERSION,
+            bootstrap: {
+              rootModule: modules[0].name,
+              port: bootstrap.port,
+              source: bootstrap.source,
+            },
+            modules,
+            controllers,
+          },
+        });
+        return;
+      }
+    }
+  }
+  reply(1, { ok: false, diagnostics: bag.items });
+}
+
+function reply(code, document) {
+  process.stdout.write(`${JSON.stringify(document)}\n`);
+  process.exitCode = code;
+}
+
+try {
+  main();
+} catch (error) {
+  console.error(error?.stack ?? String(error));
+  process.exitCode = 2;
+}
