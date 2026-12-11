@@ -1,0 +1,359 @@
+//! [`Value`]: a JavaScript value and the abstract operations handlers use on it.
+
+use std::{fmt, sync::Arc};
+
+use super::{JsString, number};
+
+/// What V8 would throw as a `TypeError`. Nest answers it with a 500.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeError(pub String);
+
+impl fmt::Display for TypeError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TypeError: {}", self.0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(JsString),
+    /// Arrays are dense here: nothing a handler can build has holes.
+    Array(Arc<Vec<Value>>),
+    Object(Arc<Object>),
+}
+
+/// A plain object. Properties are kept in JavaScript's order: array-index keys first in
+/// ascending order, then the other keys in insertion order.
+#[derive(Clone, Debug, Default)]
+pub struct Object {
+    properties: Vec<(JsString, Value)>,
+    /// `Object.create(null)` (Node's query string, Express route params): it has no
+    /// `toString`, so converting it to a string throws.
+    null_prototype: bool,
+}
+
+impl Object {
+    pub fn new() -> Self {
+        Object::default()
+    }
+
+    pub fn with_null_prototype() -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: true,
+        }
+    }
+
+    pub fn has_null_prototype(&self) -> bool {
+        self.null_prototype
+    }
+
+    /// `object[key] = value` (a data property; there are no setters here).
+    pub fn set(&mut self, key: JsString, value: Value) {
+        if let Some(slot) = self.properties.iter_mut().find(|(k, _)| *k == key) {
+            slot.1 = value;
+            return;
+        }
+        let position = match key.array_index() {
+            // After the last smaller index, before every string key.
+            Some(index) => self
+                .properties
+                .iter()
+                .position(|(k, _)| k.array_index().is_none_or(|other| other > index))
+                .unwrap_or(self.properties.len()),
+            None => self.properties.len(),
+        };
+        self.properties.insert(position, (key, value));
+    }
+
+    pub fn get(&self, key: &JsString) -> Option<&Value> {
+        self.properties
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    pub fn get_mut(&mut self, key: &JsString) -> Option<&mut Value> {
+        self.properties
+            .iter_mut()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v)
+    }
+
+    /// Own enumerable properties in order (`Object.keys` order).
+    pub fn entries(&self) -> impl Iterator<Item = (&JsString, &Value)> {
+        self.properties.iter().map(|(k, v)| (k, v))
+    }
+
+    pub fn len(&self) -> usize {
+        self.properties.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.properties.is_empty()
+    }
+}
+
+impl Value {
+    pub fn str(text: &str) -> Value {
+        Value::String(JsString::from(text))
+    }
+
+    pub fn array(items: Vec<Value>) -> Value {
+        Value::Array(Arc::new(items))
+    }
+
+    /// An object literal: `{ k1: v1, k2: v2 }` (a later duplicate key overwrites in place).
+    pub fn object(properties: Vec<(&str, Value)>) -> Value {
+        let mut object = Object::new();
+        for (key, value) in properties {
+            object.set(JsString::from(key), value);
+        }
+        Value::Object(Arc::new(object))
+    }
+
+    pub fn from_object(object: Object) -> Value {
+        Value::Object(Arc::new(object))
+    }
+
+    pub fn is_nullish(&self) -> bool {
+        matches!(self, Value::Undefined | Value::Null)
+    }
+
+    /// Nest's `isObject`: not null and `typeof` is `"object"` (arrays included).
+    pub fn is_object(&self) -> bool {
+        matches!(self, Value::Array(_) | Value::Object(_))
+    }
+
+    /// `ToBoolean` (`if (x)`, `!x`, `&&`, `||`).
+    pub fn truthy(&self) -> bool {
+        match self {
+            Value::Undefined | Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Number(n) => !(*n == 0.0 || n.is_nan()),
+            Value::String(s) => !s.is_empty(),
+            Value::Array(_) | Value::Object(_) => true,
+        }
+    }
+
+    /// `===`
+    pub fn strict_equals(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::Undefined, Value::Undefined) | (Value::Null, Value::Null) => true,
+            (Value::Bool(a), Value::Bool(b)) => a == b,
+            (Value::Number(a), Value::Number(b)) => a == b,
+            (Value::String(a), Value::String(b)) => a == b,
+            (Value::Array(a), Value::Array(b)) => Arc::ptr_eq(a, b),
+            (Value::Object(a), Value::Object(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+
+    /// `ToPrimitive(value)` with no hint, for plain objects and arrays: `valueOf` returns
+    /// the object itself, so `toString` decides.
+    pub fn to_primitive(&self) -> Result<Value, TypeError> {
+        match self {
+            Value::Array(_) | Value::Object(_) => Ok(Value::String(self.to_js_string()?)),
+            primitive => Ok(primitive.clone()),
+        }
+    }
+
+    /// `ToString` (`String(x)`, template literals, string concatenation).
+    pub fn to_js_string(&self) -> Result<JsString, TypeError> {
+        Ok(match self {
+            Value::Undefined => JsString::from("undefined"),
+            Value::Null => JsString::from("null"),
+            Value::Bool(b) => JsString::from(if *b { "true" } else { "false" }),
+            Value::Number(n) => JsString::from(number::to_string(*n)),
+            Value::String(s) => s.clone(),
+            // `Array.prototype.toString` is `join(',')`; null and undefined are empty.
+            Value::Array(items) => {
+                let mut out = JsString::new();
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push_str(",");
+                    }
+                    if !item.is_nullish() {
+                        out.push_js(&item.to_js_string()?);
+                    }
+                }
+                out
+            }
+            Value::Object(object) if object.null_prototype => {
+                return Err(TypeError(
+                    "Cannot convert object to primitive value".to_owned(),
+                ));
+            }
+            Value::Object(_) => JsString::from("[object Object]"),
+        })
+    }
+
+    /// `ToNumber`
+    pub fn to_number(&self) -> Result<f64, TypeError> {
+        Ok(match self {
+            Value::Undefined => f64::NAN,
+            Value::Null => 0.0,
+            Value::Bool(b) => f64::from(u8::from(*b)),
+            Value::Number(n) => *n,
+            Value::String(s) => number::from_js_string(s),
+            Value::Array(_) | Value::Object(_) => number::from_js_string(&self.to_js_string()?),
+        })
+    }
+
+    /// `value[key]` for a key that no prototype in reach defines (the frontend rejects
+    /// `toString`, `constructor`, ...), so only own properties and `length` matter.
+    pub fn get(&self, key: &JsString) -> Result<Value, TypeError> {
+        match self {
+            Value::Undefined | Value::Null => Err(TypeError(format!(
+                "Cannot read properties of {} (reading '{}')",
+                if matches!(self, Value::Null) {
+                    "null"
+                } else {
+                    "undefined"
+                },
+                key
+            ))),
+            Value::String(s) => Ok(if key.eq_str("length") {
+                Value::Number(s.len() as f64)
+            } else {
+                match key.array_index() {
+                    Some(i) => s.units().get(i as usize).map_or(Value::Undefined, |&unit| {
+                        Value::String(JsString::from_units(vec![unit]))
+                    }),
+                    None => Value::Undefined,
+                }
+            }),
+            Value::Array(items) => Ok(if key.eq_str("length") {
+                Value::Number(items.len() as f64)
+            } else {
+                key.array_index()
+                    .and_then(|i| items.get(i as usize).cloned())
+                    .unwrap_or(Value::Undefined)
+            }),
+            Value::Object(object) => Ok(object.get(key).cloned().unwrap_or(Value::Undefined)),
+            Value::Bool(_) | Value::Number(_) => Ok(Value::Undefined),
+        }
+    }
+
+    /// `Object.hasOwn(value, key)` for the values a request body can be.
+    pub fn has_own(&self, key: &JsString) -> bool {
+        match self {
+            Value::Object(object) => object.get(key).is_some(),
+            Value::Array(items) => {
+                key.eq_str("length")
+                    || key
+                        .array_index()
+                        .is_some_and(|i| (i as usize) < items.len())
+            }
+            Value::String(s) => {
+                key.eq_str("length") || key.array_index().is_some_and(|i| (i as usize) < s.len())
+            }
+            _ => false,
+        }
+    }
+}
+
+impl From<&str> for Value {
+    fn from(text: &str) -> Self {
+        Value::str(text)
+    }
+}
+
+impl From<JsString> for Value {
+    fn from(text: JsString) -> Self {
+        Value::String(text)
+    }
+}
+
+impl From<f64> for Value {
+    fn from(n: f64) -> Self {
+        Value::Number(n)
+    }
+}
+
+impl From<bool> for Value {
+    fn from(b: bool) -> Self {
+        Value::Bool(b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::js::{add, json};
+
+    fn json_of(value: &Value) -> String {
+        json::stringify(value).unwrap().to_string_lossy()
+    }
+
+    #[test]
+    fn integer_keys_come_first() {
+        let object = Value::object(vec![
+            ("name", Value::str("x")),
+            ("10", Value::Bool(true)),
+            ("2", Value::Null),
+            ("01", Value::Number(1.0)),
+            ("name", Value::str("y")),
+        ]);
+        assert_eq!(
+            json_of(&object),
+            r#"{"2":null,"10":true,"name":"y","01":1}"#
+        );
+    }
+
+    #[test]
+    fn plus_follows_javascript() {
+        let sum = |a: Value, b: Value| add(&a, &b).unwrap();
+        assert!(sum(Value::Number(1.0), Value::Number(2.0)).strict_equals(&Value::Number(3.0)));
+        assert!(sum(Value::str("1"), Value::Number(2.0)).strict_equals(&Value::str("12")));
+        assert!(sum(Value::Bool(true), Value::Null).strict_equals(&Value::Number(1.0)));
+        assert!(
+            sum(Value::Undefined, Value::Number(1.0))
+                .to_number()
+                .unwrap()
+                .is_nan()
+        );
+        let list = Value::array(vec![Value::Number(1.0), Value::Null, Value::array(vec![])]);
+        assert!(sum(list, Value::str("!")).strict_equals(&Value::str("1,,!")));
+        let object = Value::object(vec![]);
+        assert!(sum(object, Value::Number(1.0)).strict_equals(&Value::str("[object Object]1")));
+    }
+
+    #[test]
+    fn null_prototype_objects_cannot_become_strings() {
+        let bare = Value::from_object(Object::with_null_prototype());
+        assert!(bare.to_js_string().is_err());
+        assert!(add(&bare, &Value::str("")).is_err());
+        assert_eq!(json_of(&bare), "{}");
+    }
+
+    #[test]
+    fn strict_equality() {
+        let a = Value::array(vec![]);
+        assert!(a.strict_equals(&a.clone()));
+        assert!(!a.strict_equals(&Value::array(vec![])));
+        assert!(!Value::Number(f64::NAN).strict_equals(&Value::Number(f64::NAN)));
+        assert!(Value::Number(0.0).strict_equals(&Value::Number(-0.0)));
+        assert!(!Value::str("1").strict_equals(&Value::Number(1.0)));
+    }
+
+    #[test]
+    fn property_reads() {
+        let key = JsString::from;
+        assert!(Value::Undefined.get(&key("x")).is_err());
+        assert!(
+            Value::str("🦀")
+                .get(&key("length"))
+                .unwrap()
+                .strict_equals(&Value::Number(2.0))
+        );
+        assert!(matches!(
+            Value::Number(1.0).get(&key("x")).unwrap(),
+            Value::Undefined
+        ));
+    }
+}
