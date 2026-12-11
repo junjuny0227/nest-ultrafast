@@ -19,7 +19,7 @@ import { collectApp } from './lib/collect.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 1;
+export const IR_VERSION = 2;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });

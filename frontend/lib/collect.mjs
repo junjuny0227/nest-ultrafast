@@ -2,9 +2,9 @@
 
 import ts from 'typescript';
 
-import { evaluate, NotConstant } from './constant.mjs';
 import { Code } from './diagnostics.mjs';
-import { classDeclarationOf, describeDecorator, isFromPackage, stringLiteral } from './symbols.mjs';
+import { compileHandler, constantStatus, INHERITED_NAMES, parameterName } from './handler.mjs';
+import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 const ROUTE_DECORATORS = new Map([
   ['Get', 'GET'],
@@ -14,14 +14,33 @@ const ROUTE_DECORATORS = new Map([
   ['Delete', 'DELETE'],
 ]);
 
-const NEXT_MILESTONE = 'M0 translates controllers whose handlers return literals; dependency injection comes next';
+const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers']);
+const PIPES = new Set(['ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe']);
+const PARAM_HELP = 'M1 translates `@Param`, `@Query`, `@Body` and `@Headers`, optionally with ParseIntPipe, ParseFloatPipe or ParseBoolPipe';
 
-export function collectApp({ checker }, rootModule, bag) {
+// Response headers that Express or Node set or act on themselves.
+const RESERVED_HEADERS = new Set([
+  'content-type',
+  'content-length',
+  'etag',
+  'last-modified',
+  'transfer-encoding',
+  'connection',
+  'keep-alive',
+  'date',
+  'trailer',
+  'upgrade',
+]);
+
+const NEXT_MILESTONE = 'M1 translates controllers without providers; dependency injection comes next (M2)';
+
+export function collectApp(project, rootModule, bag) {
+  const { checker } = project;
   const ids = new IdAllocator();
   const module = readModule(checker, rootModule, bag, ids);
   if (!module) return { modules: [], controllers: [] };
   const controllers = module.controllerClasses
-    .map((declaration) => readController(checker, declaration, bag, ids))
+    .map((declaration) => readController(project, declaration, bag, ids))
     .filter(Boolean);
   const { controllerClasses, ...ir } = module;
   return { modules: [{ ...ir, controllers: controllers.map((c) => c.id) }], controllers };
@@ -85,7 +104,8 @@ function readModule(checker, declaration, bag, ids) {
   return { id: ids.idOf(declaration), name: declaration.name.text, source: bag.source(declaration), controllerClasses };
 }
 
-function readController(checker, declaration, bag, ids) {
+function readController(project, declaration, bag, ids) {
+  const { checker } = project;
   const decorators = (ts.getDecorators(declaration) ?? []).map((d) => describeDecorator(checker, d));
   const controllerDecorator = decorators.find((d) => d.nest?.name === 'Controller');
   if (!controllerDecorator) {
@@ -110,16 +130,17 @@ function readController(checker, declaration, bag, ids) {
         bag.at(member.body.statements[0], Code.CLASS_MEMBER, 'constructor bodies are not supported yet');
       }
     } else if (ts.isMethodDeclaration(member)) {
-      const route = readRoute(checker, member, bag);
+      const route = readRoute(project, member, path?.params ?? [], bag);
       if (route) routes.push(route);
     } else if (!ts.isSemicolonClassElement(member)) {
       bag.at(member, Code.CLASS_MEMBER, 'only methods and an empty constructor are supported in controllers yet');
     }
   }
-  return { id: ids.idOf(declaration), name: declaration.name.text, source: bag.source(declaration), path, routes };
+  return { id: ids.idOf(declaration), name: declaration.name.text, source: bag.source(declaration), path: path?.text ?? null, routes };
 }
 
-function readRoute(checker, method, bag) {
+function readRoute(project, method, controllerParams, bag) {
+  const { checker } = project;
   const decorators = (ts.getDecorators(method) ?? []).map((d) => describeDecorator(checker, d));
   if (decorators.length === 0) return null; // a plain helper method, not a route
 
@@ -129,8 +150,22 @@ function readRoute(checker, method, bag) {
     return null;
   }
   const routeDecorators = decorators.filter((d) => ROUTE_DECORATORS.has(d.nest?.name));
+  let httpCode = null;
+  let httpCodeSeen = false;
+  const headers = [];
   for (const decorator of decorators) {
-    if (!routeDecorators.includes(decorator)) {
+    if (routeDecorators.includes(decorator)) continue;
+    if (decorator.nest?.name === 'HttpCode') {
+      if (httpCodeSeen) {
+        bag.at(decorator.node, Code.DECORATOR, 'a handler may have only one `@HttpCode()`');
+        continue;
+      }
+      httpCodeSeen = true;
+      httpCode = readHttpCode(checker, decorator, bag);
+    } else if (decorator.nest?.name === 'Header') {
+      const header = readHeader(decorator, bag);
+      if (header) headers.push(header);
+    } else {
       bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
     }
   }
@@ -142,59 +177,140 @@ function readRoute(checker, method, bag) {
   }
   const decorator = routeDecorators[0];
   const path = readPathArgument(decorator, bag);
+  const duplicate = (path?.params ?? []).find((name, i, names) => controllerParams.includes(name) || names.indexOf(name) !== i);
+  if (duplicate) {
+    bag.at(decorator.args[0], Code.ROUTE_PATH, `route parameter \`:${duplicate}\` appears twice in the path`);
+  }
 
   if (!ts.isIdentifier(method.name)) {
     bag.at(method.name, Code.CLASS_MEMBER, 'route handlers need a plain identifier name');
     return null;
   }
-  if (method.parameters.length > 0) {
-    bag.at(method.parameters[0], Code.HANDLER_PARAMETERS, 'route handler parameters are not supported yet', {
-      help: 'M0 translates handlers without parameters; `@Param`/`@Query`/`@Body` come later',
-    });
-    return null;
-  }
-  const response = readResponse(method, bag);
-  if (!response) return null;
+  const params = readParams(checker, method, bag);
+  if (!params) return null;
+  const locals = params.map((param) => [param.symbol, param.ir.name]);
+  const body = compileHandler(project, method, locals, bag);
+  if (!body) return null;
   return {
     handler: method.name.text,
     httpMethod: ROUTE_DECORATORS.get(decorator.nest.name),
-    path,
+    path: path?.text ?? null,
     source: bag.source(method.name),
-    response,
+    httpCode,
+    headers,
+    params: params.map((param) => param.ir),
+    body,
   };
 }
 
-/** The handler must be `return <literal>;`, sync or async (Nest awaits the promise). */
-function readResponse(method, bag) {
-  if (method.asteriskToken) {
-    bag.at(method, Code.HANDLER_BODY, 'generator handlers are not supported');
-    return null;
+/** `@HttpCode(204)` or `@HttpCode(HttpStatus.NO_CONTENT)`. */
+function readHttpCode(checker, decorator, bag) {
+  const args = decorator.args ?? [];
+  const status = args.length === 1 ? constantStatus(checker, args[0]) : null;
+  if (status === null) {
+    bag.at(args[0] ?? decorator.node, Code.DECORATOR, '`@HttpCode()` takes one status between 200 and 599 (a number or an `HttpStatus` member)');
   }
-  const statements = method.body?.statements ?? [];
-  const [statement] = statements;
-  if (statements.length !== 1 || !ts.isReturnStatement(statement) || !statement.expression) {
-    bag.at(statement ?? method.name, Code.HANDLER_BODY, 'the handler body must be a single `return <literal>;`');
-    return null;
-  }
-  let value;
-  try {
-    value = evaluate(statement.expression);
-  } catch (error) {
-    if (!(error instanceof NotConstant)) throw error;
-    bag.at(error.node, Code.HANDLER_BODY, error.message);
-    return null;
-  }
-  if (value === null) {
-    bag.at(statement.expression, Code.HANDLER_BODY, 'returning null/undefined is not supported yet');
-    return null;
-  }
-  // ExpressAdapter.reply: `isObject(body) ? res.json(body) : res.send(String(body))`
-  return typeof value === 'object'
-    ? { kind: 'json', value: JSON.stringify(value) }
-    : { kind: 'text', value: String(value) };
+  return status;
 }
 
-/** `@Controller()` / `@Get('path')`: no argument or one string literal. */
+/** `@Header('Cache-Control', 'no-store')` */
+function readHeader(decorator, bag) {
+  const args = decorator.args ?? [];
+  const name = stringLiteral(args[0]);
+  const value = stringLiteral(args[1]);
+  if (args.length !== 2 || name === null || value === null) {
+    bag.at(decorator.node, Code.DECORATOR, '`@Header()` takes two string literals here: a name and a value');
+    return null;
+  }
+  if (!/^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/.test(name)) {
+    bag.at(args[0], Code.DECORATOR, `\`${name}\` is not a valid header name`);
+    return null;
+  }
+  if (RESERVED_HEADERS.has(name.toLowerCase())) {
+    bag.at(args[0], Code.DECORATOR, `\`@Header('${name}', ...)\` is not supported yet`, {
+      help: 'Express sets or reads this header itself; M1 translates other response headers',
+    });
+    return null;
+  }
+  if (!/^[\t\x20-\x7e]*$/.test(value)) {
+    bag.at(args[1], Code.DECORATOR, 'header values must be printable ASCII here');
+    return null;
+  }
+  return { name, value };
+}
+
+/** The handler's parameters: one `@Param`/`@Query`/`@Body`/`@Headers` decorator each. */
+function readParams(checker, method, bag) {
+  const params = [];
+  let ok = true;
+  for (const parameter of method.parameters) {
+    const param = readParam(checker, parameter, bag);
+    if (param) params.push(param);
+    else ok = false;
+  }
+  return ok ? params : null;
+}
+
+function readParam(checker, parameter, bag) {
+  const fail = (node, message, help = PARAM_HELP) => {
+    bag.at(node, Code.HANDLER_PARAMETERS, message, { help });
+    return null;
+  };
+  const decorators = (ts.getDecorators(parameter) ?? []).map((d) => describeDecorator(checker, d));
+  if (decorators.length === 0) return fail(parameter, 'handler parameters without a decorator are not supported');
+  if (decorators.length > 1) return fail(decorators[1].node, 'a parameter may have only one decorator');
+  const [decorator] = decorators;
+  const kind = decorator.nest?.name;
+  if (!PARAM_DECORATORS.has(kind)) return fail(decorator.node, `\`@${decorator.text}\` is not supported yet`);
+  if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
+  if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken) {
+    return fail(parameter.name, 'destructured and rest parameters are not supported yet');
+  }
+  if (parameter.initializer) return fail(parameter.initializer, 'default parameter values are not supported yet');
+  const name = parameterName(parameter.name);
+  if (!name) return fail(parameter.name, 'non-ASCII parameter names are not supported yet');
+
+  const args = [...decorator.args];
+  let key = null;
+  if (args.length > 0 && stringLiteral(args[0]) !== null) {
+    key = stringLiteral(args.shift());
+    if (INHERITED_NAMES.has(key)) {
+      return fail(decorator.args[0], `\`${key}\` is inherited from a JavaScript prototype; reading it is not supported`);
+    }
+    if (kind === 'Headers' && !/^[\x21-\x7e]+$/.test(key)) {
+      return fail(decorator.args[0], 'header names must be ASCII here');
+    }
+  } else if (args.length > 0 && kind === 'Headers') {
+    return fail(args[0], '`@Headers()` takes a header name as a string literal');
+  }
+  const pipes = [];
+  for (const arg of args) {
+    if (kind === 'Headers') return fail(arg, '`@Headers()` takes no pipes');
+    const pipe = readPipe(checker, arg);
+    if (!pipe) {
+      return fail(arg, 'only ParseIntPipe, ParseFloatPipe and ParseBoolPipe (without options) are supported yet');
+    }
+    pipes.push(pipe);
+  }
+  return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes } };
+}
+
+/** `ParseIntPipe` or `new ParseIntPipe()`, imported from @nestjs/common. */
+function readPipe(checker, node) {
+  let reference = node;
+  if (ts.isNewExpression(node)) {
+    if ((node.arguments ?? []).length > 0) return null;
+    reference = node.expression;
+  }
+  if (!ts.isIdentifier(reference)) return null;
+  const exported = packageExport(checker, reference, ['@nestjs/common']);
+  return exported && PIPES.has(exported.name) ? exported.name : null;
+}
+
+/**
+ * `@Controller()` / `@Get('path')`: no argument or one string literal made of literal
+ * segments and whole-segment `:name` parameters. Returns `{ text, params }`.
+ */
 function readPathArgument(decorator, bag) {
   const args = decorator.args ?? [];
   if (decorator.args === null) {
@@ -202,17 +318,28 @@ function readPathArgument(decorator, bag) {
     return null;
   }
   if (args.length === 0) return null;
-  const path = args.length === 1 ? stringLiteral(args[0]) : null;
-  if (path === null) {
+  const text = args.length === 1 ? stringLiteral(args[0]) : null;
+  if (text === null) {
     bag.at(args[0], Code.ROUTE_PATH, 'only a single string literal path is supported yet');
     return null;
   }
-  if (/[:*?()+{}[\]\\]/.test(path)) {
-    bag.at(args[0], Code.ROUTE_PATH, 'route parameters and wildcards are not supported yet', {
-      help: 'M0 translates literal paths only',
-    });
+  const params = [];
+  for (const segment of text.split('/')) {
+    if (segment.startsWith(':') && /^:[A-Za-z_$][A-Za-z0-9_$]*$/.test(segment)) {
+      params.push(segment.slice(1));
+    } else if (/[:*?()+!{}[\]\\]/.test(segment)) {
+      bag.at(args[0], Code.ROUTE_PATH, 'wildcards, optional parts and parameters inside a segment are not supported yet', {
+        help: 'M1 translates literal segments and whole-segment parameters such as `:id`',
+      });
+      return null;
+    }
   }
-  return path;
+  const inherited = params.find((name) => INHERITED_NAMES.has(name));
+  if (inherited) {
+    bag.at(args[0], Code.ROUTE_PATH, `\`:${inherited}\` is inherited from a JavaScript prototype; it is not supported as a parameter name`);
+    return null;
+  }
+  return { text, params };
 }
 
 function rejectOtherDecorators(decorators, accepted, bag) {
