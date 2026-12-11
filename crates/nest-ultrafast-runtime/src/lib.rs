@@ -4,6 +4,8 @@
 //! observable over HTTP follows what a NestJS 12 application on `@nestjs/platform-express`
 //! (Express 5) sends, so the two can be compared response by response:
 //!
+//! - [`di`]: Nest's dependency injection container: modules, providers, visibility,
+//!   lifecycle hooks.
 //! - [`js`]: JavaScript values and operators, which translated handler bodies run on.
 //! - [`realm`]: one thread of JavaScript at a time, as on Node's event loop.
 //! - [`router`]: Express route matching, literal segments and `:name` parameters.
@@ -16,6 +18,7 @@
 
 mod app;
 pub mod body;
+pub mod di;
 mod dispatch;
 pub mod exception;
 pub mod express;
@@ -36,6 +39,10 @@ pub use request::Request;
 pub mod prelude {
     pub use crate::{
         App, Method, Outcome, Port, Request, Route, Thrown, Value,
+        di::{
+            self, ClassDef, Container, Dep, Entry, Export, Factory, Field, Graph, Instance,
+            ModuleDef,
+        },
         js::{self, Object},
         pipes,
     };
