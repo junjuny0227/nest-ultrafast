@@ -1,0 +1,105 @@
+# Differential testing
+
+The difftest is the definition of "matches real NestJS". It builds an unchanged NestJS
+app twice: once as the real Node.js application (the **oracle**) and once with
+`nest-ultrafast build` (the **candidate**). Then it sends both the same requests and
+compares the responses.
+
+```sh
+npm run difftest                    # every app that has a cases file
+node difftest/run.mjs hello-world   # one app
+```
+
+Prerequisite: `npm install` at the repository root. The apps under `difftest/apps/*` are
+npm workspaces, so this installs their pinned NestJS packages too.
+
+## What `difftest/run.mjs` does
+
+For each app (every `difftest/cases/<app>.json`, sorted, or the names given on the command
+line):
+
+1. **Oracle build.** Runs the app's own TypeScript compiler,
+   `node <typescript>/bin/tsc -p tsconfig.build.json`, in `difftest/apps/<app>`. This
+   writes `dist/main.js`.
+2. **Candidate build.** Runs
+   `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>` from the repo
+   root. This is a release build and writes `dist/app`. If either build fails, the
+   runner stops with exit code 2.
+3. **Start both.** Picks two free ports and starts `node dist/main.js` and
+   `dist/app`, each with `PORT=<port>` and `NO_COLOR=1` in the environment. A server is
+   ready when a TCP connection to `127.0.0.1:<port>` succeeds. The runner waits up to
+   30 s. It prints the time from spawn to first accept for each server. That number is
+   a single sample, not a benchmark.
+4. **Requests.** Sends each case to both servers with `node:http`. Each case has
+   `method`, `path` (the raw request target, query string included), optional `headers`
+   and optional `body`. Requests use `agent: false`, so each one opens a new connection.
+5. **Compare** status, headers and body (see below). Prints `ok` or `FAIL` with every
+   difference.
+6. Stops both servers and prints `<matched>/<total> matched`.
+
+The process exits with 0 if every case of every app matched, 1 if any case differed, and
+2 if a build or server start failed.
+
+## Normalization
+
+Only these normalizations are applied. Nothing else is normalized.
+
+- **Header names** are lower-cased. Header **order** is ignored: headers are compared
+  as a map from name to value.
+- A **repeated header** is joined into one value with `", "`, in the order received.
+- These headers are **dropped** on both sides:
+  - `date`: it depends on the time.
+  - `connection` and `keep-alive`: hop-by-hop headers, not part of the application's
+    response.
+- **Status codes** must be equal.
+- **Header values** must be equal as strings. This includes `x-powered-by`,
+  `content-type`, `content-length` and `etag`. A header present on one side and absent
+  on the other is a difference.
+- **Bodies** must be equal byte for byte (`Buffer.equals`).
+
+## Current result
+
+`difftest/apps/hello-world` against NestJS 12.6.3 / `@nestjs/platform-express` on
+Express 5.3.0 / Node 26: **28/28 matched**.
+
+The 28 cases cover text, JSON, async, unicode, number and boolean replies; HEAD;
+case-insensitive routing; the optional trailing slash; percent-encoded paths;
+duplicate routes (the first one wins); the default status for each method; Nest's 404
+body with the raw query; wrong method; OPTIONS; and `If-None-Match` / `Cache-Control:
+no-cache` freshness. See `difftest/cases/hello-world.json` for the full list.
+
+**Negative control.** To check that the runner can actually fail, route matching in
+the runtime was temporarily made case-sensitive. The run then reported a mismatch,
+as it should. The change was reverted afterwards.
+
+## Adding cases
+
+Append objects to `difftest/cases/<app>.json`:
+
+```json
+{ "name": "matching If-None-Match is 304", "method": "GET", "path": "/",
+  "headers": { "If-None-Match": "W/\"c-Lve95gjOVATpfV8EL5X4nxwjKHE\"" } }
+```
+
+| Field     | Required | Meaning                                                |
+| --------- | -------- | ------------------------------------------------------ |
+| `name`    | yes      | Shown in the output                                    |
+| `method`  | yes      | HTTP method, sent as is                                |
+| `path`    | yes      | Raw request target, sent without re-encoding           |
+| `headers` | no       | Request headers                                        |
+| `body`    | no       | Request body string                                    |
+
+A case does not state the expected response. The oracle produces it on every run.
+
+## Adding an app
+
+1. Create `difftest/apps/<app>/` as an ordinary Nest app, with `package.json`,
+   `tsconfig.json`, `tsconfig.build.json`, `nest-cli.json` and `src/main.ts`. Pin the
+   `@nestjs/*` and `typescript` versions as `hello-world` does. Do not add anything for
+   nest-ultrafast: the point is that the app is unchanged.
+2. The app must read its port as `app.listen(process.env.PORT ?? <n>)` (or `||`), because
+   the runner assigns ports through `PORT`.
+3. Run `npm install` at the root. The app becomes an npm workspace through the
+   `difftest/apps/*` glob.
+4. Add `difftest/cases/<app>.json`. The runner picks up every cases file. A cases file
+   without a matching app directory makes the run fail.
