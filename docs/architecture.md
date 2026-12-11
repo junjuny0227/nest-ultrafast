@@ -29,16 +29,32 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
   declared (`@nestjs/common`, `@nestjs/core`), not its local name. So
   `import { Get as Read }` works, and a local function named `Get` is not mistaken for
   Nest's.
-- Records what it finds: the root module, its controllers in array order, each
+- Records what it finds: the modules reachable from the root (in Nest's scan order) with
+  their `imports`, `providers`, `controllers` and `exports` arrays as written, each
+  provider's and controller's constructor tokens, fields and methods, each
   controller's routes in declaration order, raw path arguments, the HTTP method,
   `@HttpCode` and `@Header` arguments, each parameter's decorator, property name and
   pipes, and source locations.
-- Reads each handler body into IR statements and expressions (`frontend/lib/handler.mjs`).
-  This is a faithful transcription of a small JavaScript subset (`const`, `if`/`else`,
-  `return`, `throw new <HttpException>`, literals, templates, property reads, `+`,
-  `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, `String()`, `Number()`, `JSON.stringify()`),
-  not an evaluation. Identifiers are resolved by symbol, so a handler parameter, a
-  `const` and the global `String` cannot be confused with each other.
+- Records a constructor parameter's **token** the way TypeScript writes it into
+  `design:paramtypes`: the class for a class type, `Object` for an interface, a type
+  alias or an `import type`, `String` for `string`, and so on. Nest resolves by exactly
+  this value, so the token is a fact about the program, not a guess.
+- Records **what a class reference evaluates to while decorators run**
+  (`frontend/lib/loadorder.mjs`). It emits the program in memory (TypeScript decides
+  which imports survive as `require`s), walks the files from the entry file the way
+  Node loads them, and marks a reference to a class whose file is still loading as
+  `undefined` (CommonJS) or as a `ReferenceError` (an ES module, or a class declared
+  further down the same file). That is how circular imports break Nest apps, and it is
+  what Nest's errors for them report.
+- Reads each method body into IR statements and expressions (`frontend/lib/handler.mjs`).
+  This is a faithful transcription of a JavaScript subset (`const`/`let`, `if`/`else`,
+  `return`, `throw new <HttpException>`, literals, templates, property reads and
+  assignments, `++`/`--`, arithmetic and comparisons, `===`, `!==`, `&&`, `||`, `??`,
+  `!`, `?:`, object spread, `this.field`, `this.method()`, `this.provider.method()`,
+  `await`, `push`/`find`/`findIndex`/`filter`/`map` with an arrow function, `String()`,
+  `Number()`, `JSON.stringify()`), not an evaluation. Identifiers are resolved by symbol,
+  so a parameter, a local and the global `String` cannot be confused with each other,
+  and a method call is resolved to the class that declares it through the type checker.
 - Does **not** interpret those facts. For example, it does not join
   `@Controller('/items/')` with `@Put('/one/')`, and it does not decide which `@Header`
   wins. The raw facts go into the IR.
@@ -65,19 +81,29 @@ evaluation:
   route, so this order is observable. In the hello-world app, the second
   `@Get('count')` is unreachable.
 
-`codegen.rs` then prints a `main.rs` with one Rust struct per controller, one method per
-handler, and an `App` built from `Route`s in registration order. `handler.rs` lowers each
-handler body to Rust over the runtime's JavaScript value type, one runtime call per
-JavaScript operation (`a + b` is `js::add(&a, &b)?`; a `TypeError` propagates with `?`
-like a JavaScript throw). Comments in the generated code point back to the TypeScript
-source lines.
+`wiring.rs` turns the IR's modules and classes into the runtime's `di::Graph` and
+resolves it with the runtime's own container (see [Dependency injection](#dependency-injection)).
+Whatever Nest would reject while it starts becomes an `NU0009` diagnostic at the import,
+export or constructor parameter it is about.
+
+`codegen.rs` then prints a `main.rs` with one Rust struct per provider and controller
+(its injected dependencies and its fields), one Rust method per TypeScript method, the
+graph and a factory per class for the container, and an `App` built from `Route`s in
+registration order (the container's module order). `handler.rs` lowers each method body
+to Rust over the runtime's JavaScript value type, one runtime call per JavaScript
+operation (`a + b` is `js::add(&a, &b)?`; a `TypeError` propagates with `?` like a
+JavaScript throw; an arrow callback is a Rust closure). Comments in the generated code
+point back to the TypeScript source lines.
 
 ### runtime: Express, Nest and JavaScript semantics
 
 `crates/nest-ultrafast-runtime` is everything observable on the wire, written to match a
 NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
 
-- `js/`: JavaScript values. Strings are UTF-16 code units, numbers print with
+- `di.rs`: Nest's dependency injection container (see below).
+- `realm.rs`: the realm lock, one thread of JavaScript at a time (see below).
+- `js/`: JavaScript values. Arrays and objects are shared by reference and mutable in
+  place. Strings are UTF-16 code units, numbers print with
   `Number.prototype.toString`, objects keep JavaScript's property order (integer-like
   keys first) and know whether they have a prototype (`String(req.query)` throws).
   `JSON.stringify` drops `undefined` and escapes like V8; `JSON.parse` reports V8's exact
@@ -118,10 +144,110 @@ UTF-16/UTF-32 JSON). The runtime answers them with a 500 and a message on stderr
 of answering something different from Nest; see
 [diagnostics.md](diagnostics.md#requests-the-build-cannot-see).
 
+## Dependency injection
+
+### The core is a runtime container
+
+`crates/nest-ultrafast-runtime/src/di.rs` is the container. A translated app describes
+itself to it as a `di::Graph`: its modules (root first) with their `imports`,
+`providers`, `controllers` and `exports` entries, and its classes with their constructor
+tokens. That is the same information Nest reads from `@Module()` metadata and
+`design:paramtypes`, and nothing more. The container then does what
+`NestFactory.create()` does:
+
+1. **Scan** (`Graph::plan`). The modules reachable from the root in Nest's container
+   order: depth first, imports in array order, every module once. An `undefined`
+   import or entry and an export the module neither provides nor imports are Nest's
+   `UndefinedModuleException`, `UndefinedModuleEntryException` and
+   `UnknownExportException`.
+2. **Resolve.** Every provider and controller of every scanned module gets its
+   constructor arguments by token, with `Injector.lookupComponent`'s rules: the module's
+   own providers first; then its imports in order, depth first, with one visited set for
+   the whole search, looking below the first level only through modules that the
+   importing module re-exports; the first module that both exports and provides the
+   token wins. A class cannot inject itself. A token that is not found is Nest's
+   `UnknownDependenciesException`; an `undefined` token is its
+   `UndefinedDependencyException`. Providers are singletons per declaring module: a
+   class listed in two modules' `providers` has two instances (the `di` difftest app
+   checks this with a counter).
+3. **Instantiate** (`Container::start`). Dependencies first, then `onModuleInit` and
+   then `onApplicationBootstrap` in Nest's order: modules by distance from the root
+   (the longest import path, as Nest's `TopologyTree` computes it), deepest first, ties
+   in container order; within a module by hierarchy level (a class without
+   dependencies is level 1, every other class one above its deepest dependency),
+   controllers before providers within a level.
+
+The generated code only removes boilerplate. For each class it emits a struct, a
+factory (`__new`: take the planned dependencies, evaluate the field initializers in
+declaration order) and adapters for the hooks it defines. Tokens, visibility, instance
+identity and order are decided in the container. That was the design decision for
+M2, taken with what comes next in mind: dynamic modules (`forRoot()`) are values
+computed at startup, request and transient scopes create instances while the app runs,
+and `ModuleRef.get()`/`resolve()` look tokens up at run time. All of them extend a
+runtime container; none of them would fit a wiring that codegen had baked into `main`.
+
+The costs: every start runs the resolution again (it is not timed separately; nothing
+has been benchmarked yet). Instances are stored as
+`Arc<dyn Any + Send + Sync>` and downcast once, when the instance that depends on them
+is built; after that a call such as `this.cats.findOne(id)` is a plain Rust method call
+on an `Arc<CatsService>`.
+
+### The same container checks the build
+
+Nest only finds bad wiring when the app starts. nest-ultrafast finds it at build time
+without a second implementation: `crates/nest-ultrafast-translate` links the runtime
+crate and runs the same `Graph::plan` on the graph it builds from the IR
+(`wiring.rs`). Each `WiringError` renders Nest's exact message
+(`@nestjs/core/errors/messages.js` of Nest 12.6.3), split into the diagnostic's message
+(the first paragraph) and its help (the potential solutions), at the source location of
+the entry or parameter it is about. `node difftest/wiring.mjs` starts real Nest on each
+fixture in `crates/nest-ultrafast-cli/tests/fixtures/wiring` and checks that the build
+reports the same text. Because the plan is deterministic, a graph that passed the build
+also passes `Container::start`; the binary still reports a failure on stderr and exits
+with status 1, as Nest's process does, if a lifecycle hook throws.
+
+Circular wiring is the one case where Nest's error depends on JavaScript rather than
+on Nest: two providers that inject each other from two files can never both be
+defined when their decorators run, so one of them sees `undefined` and Nest reports an
+undefined dependency for the class whose file loaded second; in an ES module, or with
+both classes in one file, Node throws a `ReferenceError` before Nest runs at all. The
+frontend's load-order model reproduces which one, and the container's own
+`CircularDependencyException` is only a guard.
+
+`{ provide, useClass }` providers are not supported yet, although the container could
+resolve them: the generated call `this.cats.findOne()` is a static call on the token's
+class, and with `useClass` the instance is another class. That needs dynamic dispatch
+per token, which is planned together with the other custom providers.
+
+### State and concurrency
+
+A service keeps its state in its fields (`di::Field`, one slot per class field) and in
+the arrays and objects they hold. Those values behave as in JavaScript: an array is
+shared by reference (`Arc<Shared<Vec<Value>>>`), `push` and property assignment mutate
+it in place, and two requests that read the same array see the same changes.
+
+Node runs every handler on one thread, and code without real asynchronous work runs
+from the handler's first line to `res.json` without any other request's code in between.
+Two concurrent `POST /cats` requests therefore never interleave inside
+`this.cats.push(...)` or `this.nextId++`. nest-ultrafast keeps that guarantee with the
+realm lock (`realm.rs`): the dispatcher holds it from the pipes to the serialization of
+the reply, and the container holds it while the hooks run. HTTP parsing, body parsing,
+routing and writing the response run in parallel on the tokio runtime. A unit test in
+`dispatch.rs` runs a read-modify-write that yields in the middle from eight threads and
+checks that no update is lost (it fails without the lock).
+
+`await` is translated as its operand. Everything a translated method can await is
+already settled (there is no I/O yet), and between an `await` and its continuation Node
+only runs microtasks, never another request's handler, so holding the lock across it is
+exactly Node's behaviour. Calling an async method without `await` or `return` is
+rejected: a rejected promise nobody waits for crashes Node, which nest-ultrafast does
+not reproduce. When real asynchronous work arrives, the lock will have to be released
+at the `await`s that wait for it, as Node's event loop would run other requests there.
+
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-2). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
+3). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript

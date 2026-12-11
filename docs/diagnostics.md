@@ -12,7 +12,8 @@ error: could not translate /path/to/app (10 errors)
 ```
 
 - The location is `file:line:column`, 1-based, relative to the application root (`--app`).
-- The `= help:` line appears only when the diagnostic carries help text.
+- The `= help:` line appears only when the diagnostic carries help text. Help that
+  spans several lines (Nest's own messages, `NU0009`) is indented under its first line.
 - The frontend keeps going after the first problem, so one run reports as many problems
   as it can find. TypeScript errors (`NU0000`) and project errors (`NU0008`) stop
   everything else, because nothing is translated from a program that does not type-check.
@@ -42,10 +43,11 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
 
 ## NU0001: unsupported decorator
 
-A decorator that M1 does not translate, a decorator that is used but not called, a
+A decorator that M2 does not translate, a decorator that is used but not called, a
 controller listed in a module without `@Controller()`, or more than one route
-decorator on a handler. M1 translates `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/
-`@Delete`, `@HttpCode` and `@Header` on handlers.
+decorator on a handler. M2 translates `@Module`, `@Injectable()` (without options),
+`@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`, `@HttpCode` and `@Header` on
+handlers, and the parameter decorators of NU0003.
 
 ```
 error[NU0001]: `@Redirect` is not supported yet
@@ -62,7 +64,9 @@ Other messages: ``a handler may have only one route decorator``,
 ``` `@Header('Content-Type', ...)` is not supported yet ``` (help: Express sets or reads
 this header itself). The reserved names are `Content-Type`, `Content-Length`, `ETag`,
 `Last-Modified`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Date`, `Trailer` and
-`Upgrade`.
+`Upgrade`. Also: ``` `@Injectable()` options (scopes) are not supported yet ```,
+`decorators on fields are not supported yet`,
+`parameter decorators are supported on route handlers only`.
 
 ## NU0002: unsupported route path
 
@@ -107,31 +111,40 @@ Other messages: `handler parameters without a decorator are not supported`,
 `header names must be ASCII here`, ``` `@Headers()` takes a header name as a string literal ```,
 ``` `@Headers()` takes no pipes ```.
 
-## NU0004: unsupported handler body
+## NU0004: unsupported method body
 
-A handler body may use this subset of JavaScript, compiled to Rust over the runtime's
-JavaScript value type (`crates/nest-ultrafast-runtime/src/js`):
+Route handlers, provider and controller methods, lifecycle hooks and field initializers
+may use this subset of JavaScript, compiled to Rust over the runtime's JavaScript value
+type (`crates/nest-ultrafast-runtime/src/js`):
 
-- statements: `const` (with an initializer, no destructuring), `if`/`else`, blocks,
-  `return`, and `throw new X(...)` where `X` is `HttpException` or one of its built-in
-  subclasses in `@nestjs/common` (`BadRequestException`, `NotFoundException`, ...).
-  `HttpException`'s status must be a number between 200 and 599 or an `HttpStatus`
-  member;
+- statements: `const` (with an initializer) and `let`, without destructuring;
+  `if`/`else`, blocks, `return`, expression statements, and `throw new X(...)` where `X`
+  is `HttpException` or one of its built-in subclasses in `@nestjs/common`
+  (`BadRequestException`, `NotFoundException`, ...). `HttpException`'s status must be a
+  number between 200 and 599 or an `HttpStatus` member;
 - expressions: string, number, boolean and `null` literals, `undefined`, `NaN`,
-  `Infinity`, template literals, handler parameters and `const`s, property reads with a
-  constant key (`a.b`, `a['b']`, `a[0]`), `+`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary
-  `-` and `+`, `c ? a : b`, array and object literals (with shorthand properties), and
-  the calls `String(x)`, `Number(x)` and `JSON.stringify(x)` of the global objects.
-
-The handler may be `async` (it may not `await`).
+  `Infinity`, template literals, parameters and locals, property reads with a constant
+  key (`a.b`, `a['b']`, `a[0]`), assignment with `=`, `+=` and `-=` to a local, a
+  `this.field` or a property, `++` and `--`, `+`, `-`, `*`, `/`, `%`, `<`, `<=`, `>`,
+  `>=`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-` and `+`, `c ? a : b`, array
+  literals, object literals (with shorthand properties and `...spread`), and the calls
+  `String(x)`, `Number(x)` and `JSON.stringify(x)` of the global objects;
+- classes: `this.field` (a class field), `this.method(...)` (a method of the same
+  class) and `this.provider.method(...)` (a method of an injected provider); missing
+  arguments are `undefined` and extra ones are evaluated and dropped, as in JavaScript;
+- arrays: `push(...)`, and `find`, `findIndex`, `filter` and `map` with an arrow
+  function `(item, index, array) => ...` (expression or block body) on a value whose
+  static type is an array;
+- `async` methods and `await`. The promise of an async method must be awaited, or
+  returned from a route handler or another async method.
 
 ```
-error[NU0004]: `this` is not supported yet
+error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)
   --> src/cats.controller.ts:10:12
-   = help: M1 translates handlers that use their parameters; providers come with dependency injection
-error[NU0004]: the `*` operator is not supported yet
+   = help: M2 translates class fields, method calls on `this` and method calls on injected providers
+error[NU0004]: the `**` operator is not supported yet
   --> src/cats.controller.ts:27:21
-   = help: M1 translates `const`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads, `+`, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, `String()`, `Number()` and `JSON.stringify()`
+   = help: M2 translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()` and `JSON.stringify()`
 ```
 
 Property names that a JavaScript prototype provides (`toString`, `constructor`,
@@ -140,17 +153,27 @@ own properties only.
 
 Other messages:
 
-- ``` `for` statements are not supported yet ``` (also `expression`, `while`, `switch`,
-  `try`, ...)
-- ``only `const` declarations are supported yet``, `destructuring is not supported yet`,
+- ``` `for` statements are not supported yet ``` (also `while`, `switch`, `try`, ...)
+- ``only `const` and `let` declarations are supported``, `destructuring is not supported yet`,
   ``a `const` needs an initializer``
+- ``` `this` can only be used as `this.field`, `this.method()` or `this.provider.method()` ```,
+  ``` `x` is not a field of `CatsService` ```, ``` `this.find` can only be called ```,
+  ``` `remove` is not a method of `CatsService` that can be called here ```,
+  `` `this` is not supported here`` (in a field initializer)
+- ``` `findAll` is async: its promise must be awaited or returned here ```
+- ``` `find()` takes one arrow function here ```, `async callbacks are not supported`,
+  `callback parameters must be plain names here`, `a callback takes at most three parameters here`,
+  ``functions are supported only as the callback of `find`, `findIndex`, `filter` and `map` ``,
+  `assigning a variable of the enclosing method inside a callback is not supported yet`,
+  ``only variables, `this.field` and `object.property` can be assigned``
+- `method parameters must be plain ASCII names (no defaults, rest or destructuring) here`
 - ``only `throw new <HttpException class>(...)` is supported yet``,
   ``` `Error` is not an HttpException of @nestjs/common ```,
   ``the status of `new HttpException()` must be a number between 200 and 599 or an `HttpStatus` member``,
   ``` `new HttpException()` takes a response, a status and optional options ```,
   ``` `new NotFoundException()` takes at most two arguments ```, `spread arguments are not supported`
-- ``` `x` is not a handler parameter or a `const` of the handler ```
-- ``calls are not supported yet, except `String(x)`, `Number(x)` and `JSON.stringify(x)` ``,
+- ``` `x` is not a parameter or a local of this method ```
+- `this call is not supported yet`, `spread arguments are not supported yet`,
   ``only `String(value)` with one argument is supported``, `optional calls are not supported`
 - ``` the `-=` operator is not supported yet ``` (any other operator),
   ``` `await` is not supported yet ```, `this expression is not supported yet`,
@@ -159,34 +182,38 @@ Other messages:
 - ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```
 - `BigInt values cannot be serialized by Nest`, `strings with lone surrogates are not supported`,
   `invalid escape sequence in a template literal`, `non-ASCII identifiers are not supported yet`
-- `generator handlers are not supported`
+- `generator methods are not supported`
 - `spread elements and holes in arrays are not supported yet`,
-  ``only `key: value` and shorthand properties are supported in object literals yet``,
+  ``only `key: value`, shorthand and spread properties are supported in object literals yet``,
   `computed and private property names are not supported yet`,
   ``` `__proto__` keys are not supported ```, `this property is not supported`
 
 ## NU0005: unsupported module metadata
 
-The root module must be a `@Module()` class with one object literal of `key: [ ... ]`
-entries. Only `controllers` may be non-empty, and it must list classes declared in the
-application.
+Every module must be a `@Module()` class with one object literal of `key: [ ... ]`
+entries: `imports` (other `@Module()` classes), `providers` (`@Injectable()` classes),
+`controllers` (`@Controller()` classes) and `exports` (providers of the module, or
+modules it imports), each entry a class declared in the application.
 
 ```
-error[NU0005]: `providers` is not supported yet
-  --> src/app.module.ts:7:3
-   = help: M1 translates controllers without providers; dependency injection comes next (M2)
+error[NU0005]: custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet
+  --> src/app.module.ts:7:15
+   = help: M2 translates `@Injectable()` class providers, constructor injection by type, and `imports`/`exports` of `@Module()` classes; a class provider listed by its class works
 ```
 
 Other messages: ``` `AppModule` is not a @Module() class ```,
 `@Module() takes one object literal`, ``module metadata must be `key: [ ... ]` entries``,
-``unknown module metadata `foo` ``, `controllers must be classes declared in this application`.
+``unknown module metadata `foo` ``, ``` `providers` entries must be classes declared in this application ```,
+``` `CatsService` is not an @Injectable() class ```, `dynamic modules are not supported yet`
+(`ConfigModule.forRoot()`), ``` `forwardRef()` are not supported yet ```,
+``` spread elements in `imports` are not supported yet ```.
 
 ## NU0006: unsupported bootstrap
 
 The entry file (`src/main.ts` unless `nest-cli.json` says otherwise) must declare a
 bootstrap function and call it (`bootstrap();` or `void bootstrap();`). The function
 must contain only `const app = await NestFactory.create(RootModule);` and
-`[await] app.listen(port)`. The port is a number literal, or
+`[await] app.listen(port)`. An ES module may also call it as `await bootstrap();`. The port is a number literal, or
 `process.env.NAME ?? <number>` (or `||`).
 
 ```
@@ -203,19 +230,74 @@ Other messages: ``options to `NestFactory.create()` are not supported yet``,
 
 ## NU0007: unsupported class member
 
-A controller may contain only route handler methods, plain helper methods without
-decorators, and an empty constructor without parameters.
+A provider or controller may contain fields (with or without an initializer), methods,
+and a constructor whose parameters are injected by type and whose body is empty. A
+module class must be empty.
 
 ```
-error[NU0007]: constructor injection is not supported yet
-  --> src/cats.controller.ts:6:15
-   = help: M1 translates controllers without providers; dependency injection comes next (M2)
+error[NU0007]: `static` fields are not supported yet
+  --> src/cats.controller.ts:29:3
 ```
 
-Other messages: `controller inheritance is not supported yet`,
-`only methods and an empty constructor are supported in controllers yet`,
-`constructor bodies are not supported yet`, `static and abstract route handlers are not supported`,
-`route handlers need a plain identifier name`.
+Other messages: `class inheritance is not supported yet` (`implements` is fine),
+`module inheritance is not supported yet`, `module classes with members are not supported yet`,
+`only fields, methods and a constructor are supported in classes yet`,
+`constructor bodies are not supported yet` (help: initialize fields where they are
+declared, or in `onModuleInit()`), ``` `@Inject` on constructor parameters is not supported yet ```
+(also `@Optional`), `constructor parameters must be plain ASCII names here`,
+`default values of constructor parameters are not supported yet`,
+``` injecting `Reflector` from a package is not supported yet ```,
+`injecting a module class is not supported yet`, ``` `abstract` methods are not supported yet ```,
+`fields need a plain ASCII identifier name here`, `route handlers need a plain identifier name`.
+
+## NU0009: dependency injection that Nest rejects at startup
+
+Wiring that makes `NestFactory.create()` throw. The build resolves the modules with the
+runtime's own container (see [architecture.md](architecture.md#dependency-injection))
+and reports Nest's exception message word for word: the first paragraph as the message,
+the rest as help, at the source of the problem (the constructor parameter, the
+`imports`/`providers`/`exports` entry). `node difftest/wiring.mjs` compares these with
+what real Nest prints for every fixture in `crates/nest-ultrafast-cli/tests/fixtures/wiring`.
+
+```
+error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerService, ?). Please make sure that the argument CatsService at index [1] is available in the AppModule module.
+  --> src/cats.controller.ts:9:5
+   = help: Potential solutions:
+           - Is AppModule a valid NestJS module?
+           - If CatsService is a provider, is it part of the current AppModule?
+           - If CatsService is exported from a separate @Module, is that module imported within AppModule?
+             @Module({
+               imports: [ /* the Module containing CatsService */ ]
+             })
+
+           For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors
+error[NU0009]: Nest cannot create the BModule instance.
+The module at index [0] of the BModule "imports" array is undefined.
+  --> src/b.module.ts:5:13
+   = help: Potential causes:
+           - A circular dependency between modules. Use forwardRef() to avoid it. Read more: https://docs.nestjs.com/fundamentals/circular-dependency
+           - The module at index [0] is of type "undefined". Check your import statements and the type of the module.
+
+           Scope [AppModule -> AModule]
+```
+
+The cases, with the Nest exception each one mirrors:
+
+| Fixture | Wiring | Nest's exception |
+| ------- | ------ | ---------------- |
+| `missing-provider` | a dependency no visible module provides | `UnknownDependenciesException` |
+| `not-exported` | provided by an imported module that does not export it | `UnknownDependenciesException` |
+| `interface-token` | a parameter typed with an interface (its token is `Object`) | `UnknownDependenciesException` (the "import type" variant) |
+| `provider-cycle` | two providers that inject each other from two files | `UndefinedDependencyException` for the class whose file loads second |
+| `module-cycle` | two modules that import each other | `UndefinedModuleException`, with Nest's scope |
+| `unknown-export` | an export the module neither provides nor imports | `UnknownExportException` |
+| `provider-in-imports` | an `@Injectable()` class in `imports` | `InvalidClassModuleException` |
+| `declared-later` | a dependency declared further down the same file | Node's `ReferenceError: Cannot access 'X' before initialization` |
+
+Also covered by the container's unit tests: a class that injects itself
+(`UnknownDependenciesException`), an `undefined` entry in `providers`, `controllers` or
+`exports` (`UndefinedModuleEntryException`), and providers that are visible only
+through a re-exported module.
 
 ## NU0008: project setup
 

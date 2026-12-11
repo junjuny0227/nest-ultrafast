@@ -85,11 +85,33 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   on an empty body, and the handler-logic subset (`===`, `!==`, `&&`, `||`, `??`, `!`,
   `?:`, unary `-`, `+` on strings, numbers, arrays and objects, template literals,
   `JSON.stringify`, `.length` in UTF-16). See `difftest/cases/params.json`.
+- `difftest/apps/di` (M2): **45/45 matched**. Five modules (a `CoreModule` re-exported
+  by `SharedModule`, `CatsModule` exporting `CatsService`, `StatsModule` importing it,
+  and `CounterService` listed in two modules), three controllers. The cases cover the
+  order of `onModuleInit`/`onApplicationBootstrap` across modules (logged by a shared
+  `LoggerService` and read back over HTTP); state across requests in an in-memory cats
+  CRUD (POST then GET, PATCH mutating a stored object in place, DELETE reassigning the
+  array through `filter`, ids that keep counting after failed creates, `push` onto a
+  nested array); `ConflictException`, `BadRequestException` and `NotFoundException`
+  thrown inside services; `ParseIntPipe` before the service; `find`, `findIndex`,
+  `filter` and `map` with arrow functions capturing parameters; `await` and returned
+  promises of async methods; a controller field counting requests; one instance per
+  declaring module (two `CounterService`s); `let`, `+=`, `-=`, `++`, `*`, `/`, `%`
+  (negative remainders, division by zero, `NaN`) and comparisons; object spread; and a
+  `TypeError` as Nest's 500. See `difftest/cases/di.json`. The cases run in file order
+  against one server per side, so each case sees the state the ones before it left.
+
+`node difftest/wiring.mjs` checks the other half of M2: for each app in
+`crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
+`nest-ultrafast build` refuses to build, with the same message. **8/8 matched**
+(missing provider, not exported, interface-typed dependency, provider cycle, module
+cycle, unknown export, provider in `imports`, class used before its declaration).
 
 **Negative controls.** To check that the runner can actually fail, route matching in
 the runtime was temporarily made case-sensitive (hello-world), and the `ParseIntPipe`
-message was temporarily changed (params: 95/104, every pipe case failed). Both changes
-were reverted afterwards.
+message was temporarily changed (params: 95/104, every pipe case failed). For `di`,
+the container's module order for lifecycle hooks was temporarily reversed (43/45: both
+cases that read the hook log failed). All changes were reverted afterwards.
 
 ## Adding cases
 

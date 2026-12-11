@@ -14,12 +14,11 @@ approximate binary.
 
 ## Status
 
-Pre-alpha. Milestones **M0** and **M1** are done.
+Pre-alpha. Milestones **M0**, **M1** and **M2** are done.
 
 M0, the application shape:
 
-- Controllers registered in **one root module** (`@Module({ controllers: [...] })`;
-  `imports`, `providers` and `exports` must be empty).
+- Controllers registered in a root module (`@Module({ controllers: [...] })`).
 - Route handlers with `@Get`, `@Post`, `@Put`, `@Patch` and `@Delete`. Sync and `async`
   handlers both work.
 - A bootstrap of `NestFactory.create(AppModule)` plus `app.listen(port)`, where the port
@@ -40,7 +39,25 @@ M1, request input and handler logic:
   subclasses), literals, template literals, property reads, `+`, `===`, `!==`, `&&`,
   `||`, `??`, `!`, `?:`, `String()`, `Number()` and `JSON.stringify()`. They compile to
   Rust over a runtime value type that keeps JavaScript's semantics.
-- Still no dependency injection, guards, interceptors, exception filters or other pipes.
+M2, dependency injection:
+
+- `@Injectable()` class providers and constructor injection by type (the token
+  TypeScript writes into `design:paramtypes`), into controllers and providers.
+- Several modules with `imports` and `exports`, re-exported modules, and Nest's
+  visibility rules. Singletons, one instance per declaring module.
+- `onModuleInit` and `onApplicationBootstrap`, in Nest's order.
+- Stateful services: class fields with initializers, `this.field` reads and writes,
+  `this.method()`, `this.provider.method()`, `let`, assignment, `++`/`--`, arithmetic
+  and comparisons, object spread, `push`, and `find`/`findIndex`/`filter`/`map` with
+  arrow functions, `async` methods and `await`. Arrays and objects are shared by
+  reference as in JavaScript, and a lock keeps Node's guarantee that synchronous code of
+  two requests never interleaves.
+- The resolution runs in a runtime container (`di.rs`); the build runs the same
+  container on the app's graph, so wiring that Nest rejects at startup (missing
+  provider, not exported, provider or module cycle, unknown export, ...) fails the
+  build with `NU0009` and Nest's own message, at its source.
+- Still no custom providers (`useClass`/`useValue`/`useFactory`), dynamic modules,
+  scopes, `forwardRef`, guards, interceptors, exception filters or other pipes.
   Using any of them is a build error with a located `NUxxxx` code (see
   [docs/diagnostics.md](docs/diagnostics.md)). Three kinds of request are not handled
   yet and get a logged 500 instead of a different answer: urlencoded bracket keys,
@@ -48,14 +65,17 @@ M1, request input and handler logic:
 
 Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
 
-- `difftest/apps/hello-world` matches on **28/28** cases and `difftest/apps/params` on
-  **104/104** cases: status, headers and body byte for byte, after the normalization in
-  [docs/difftest.md](docs/difftest.md).
+- `difftest/apps/hello-world` matches on **28/28** cases, `difftest/apps/params` on
+  **104/104** and `difftest/apps/di` on **45/45**: status, headers and body byte for
+  byte, after the normalization in [docs/difftest.md](docs/difftest.md).
+  `node difftest/wiring.mjs` matches Nest's startup error on **8/8** wiring fixtures.
+- nestjs/nest's `sample/01-cats-app` does not build yet: 8 diagnostics for features
+  past M2 (guards, interceptors, `ValidationPipe`, ...). See [corpus/README.md](corpus/README.md).
 - `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
   semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
   parsing) with a real Node.js process on thousands of generated inputs.
-- Release binaries are about 1.1 MB (hello-world 1,118,272 bytes, params 1,234,736
-  bytes on macOS).
+- Release binaries are about 1.1 to 1.3 MB on macOS (hello-world 1,169,760 bytes, params
+  1,302,752, di 1,302,992).
 
 No benchmarks have been run. The difftest prints a "spawn to first TCP accept" time for
 both servers, but that is a single sample from a correctness run, not a benchmark.
@@ -99,22 +119,25 @@ checkout. Set `NEST_ULTRAFAST_FRONTEND` or `NEST_ULTRAFAST_RUNTIME` to point els
         │
         ▼
  frontend/            Node + TypeScript 6.0.3 compiler API, full type check
-        │             records facts: modules, controllers, decorators, paths, parameters,
-        │             handler bodies (a JavaScript subset, read into IR statements)
+        │             records facts: modules, providers, controllers, constructor tokens,
+        │             decorators, paths, parameters, Node's load order,
+        │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 2), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 3), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
         │             path joining, status codes, @Header order, exceptions, route order;
-        │             handler bodies lowered to Rust over the runtime's JS value type
+        │             DI wiring checked with the runtime's container (NU0009);
+        │             method bodies lowered to Rust over the runtime's JS value type
         ▼
  <app>/.nest-ultrafast/    generated Rust crate (src/main.rs + Cargo.toml)
         │
         ▼
  cargo build          links nest-ultrafast-runtime (hyper; Express 5 routing, body parsing
-        │             and res.send; Nest pipes and exceptions; JavaScript values)
+        │             and res.send; Nest pipes and exceptions; the DI container;
+        │             JavaScript values)
         │
         ▼
  <app>/dist/app       native executable
@@ -141,8 +164,7 @@ An excerpt of `cargo run -q -p nest-ultrafast-cli -- build --emit --app difftest
 
 ```rust
     /// `@Delete(":id")` remove (src/users.controller.ts:28)
-    fn remove(&self, req: &Request<'_>) -> Outcome {
-        let v_id = pipes::parse_int(req.param("id"))?;
+    fn remove(&self, mut v_id: Value) -> Outcome {
         if (Value::Bool(js::strict_equals(&v_id.clone(), &Value::Number(0.0)))).truthy() {
             return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[v_id.clone()])?]));
         }
@@ -151,7 +173,7 @@ An excerpt of `cargo run -q -p nest-ultrafast-cli -- build --emit --app difftest
     }
 
 // ...
-        .route(Route::new(Method::Delete, "/users/:id", 204, { let c = Arc::clone(&users_controller); move |req: &Request<'_>| c.remove(req) }))
+        .route(Route::new(Method::Delete, "/users/:id", 204, { let c = Arc::clone(&users_controller); move |req: &Request<'_>| c.remove(pipes::parse_int(req.param("id"))?) }))
 ```
 
 Each JavaScript operation is one call into the runtime's `js` module, which follows
@@ -168,6 +190,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 npm run difftest                                            # = node difftest/run.mjs
 node difftest/run.mjs hello-world                           # one app
+node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 ```
 
 `npm run difftest` builds each difftest app twice, once with `tsc` (the Node oracle) and
@@ -178,7 +201,8 @@ See [docs/difftest.md](docs/difftest.md).
 
 1. ~~**M1**: request input (`@Param`, `@Query`, `@Body`, `@Headers`, parse pipes,
    `@HttpCode`, `@Header`) and handler logic.~~ Done.
-2. **M2**: dependency injection (providers, constructor injection, module imports).
+2. ~~**M2**: dependency injection (providers, constructor injection, module imports).~~
+   Done.
 3. More pipes (`ValidationPipe`), guards, interceptors and exception filters.
 4. Parity with nestjs/nest's `sample/01-cats-app`.
 5. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
@@ -189,13 +213,14 @@ See [docs/difftest.md](docs/difftest.md).
 ```
 crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo
 crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
-crates/nest-ultrafast-runtime/    what generated apps link: JS values, routing, body parsing, pipes,
-                             exceptions, Express res.send, hyper server
+crates/nest-ultrafast-runtime/    what generated apps link: JS values, DI container, routing,
+                             body parsing, pipes, exceptions, Express res.send, hyper server
 frontend/                    TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs             differential test runner
+difftest/wiring.mjs          NU0009 diagnostics against Nest's startup errors
 difftest/cases/<app>.json    requests per app
 difftest/apps/<app>/         unchanged NestJS apps
-corpus/                      nestjs/nest sample apps to try (none run yet)
+corpus/                      nestjs/nest sample apps to try (one run so far)
 compat/                      plan for porting nestjs/nest's own tests
 docs/                        architecture, diagnostics, difftest
 ```
