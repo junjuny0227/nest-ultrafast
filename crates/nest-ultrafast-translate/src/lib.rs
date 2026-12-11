@@ -2,13 +2,15 @@
 //!
 //! The TypeScript frontend (`frontend/`) reads the Nest application and emits the IR as
 //! JSON ([`ir`]). This crate applies Nest's semantics that do not depend on JavaScript
-//! (route path joining, default status codes, registration order, [`nest`]) and prints a
-//! Rust program against `nest-ultrafast-runtime` ([`codegen`]).
+//! (route path joining, status codes, `@Header` order, exception classes, registration
+//! order, [`nest`]) and prints a Rust program against `nest-ultrafast-runtime`
+//! ([`codegen`], with handler bodies lowered by [`handler`]).
 //!
 //! The JSON IR is the boundary between the two halves: the frontend can move to another
 //! TypeScript implementation without touching this crate, and the other way round.
 
 pub mod codegen;
+pub mod handler;
 pub mod ir;
 mod naming;
 pub mod nest;
