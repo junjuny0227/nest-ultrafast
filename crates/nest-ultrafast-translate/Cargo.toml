@@ -1,0 +1,12 @@
+[package]
+name = "nest-ultrafast-translate"
+description = "Lowers the nest-ultrafast IR of a NestJS application to Rust source that links the nest-ultrafast runtime."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
