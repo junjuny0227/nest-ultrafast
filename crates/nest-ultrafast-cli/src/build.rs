@@ -25,20 +25,15 @@ pub fn run(options: &Options) -> Result<ExitCode> {
 
     let ir_json = match frontend::run(&app)? {
         frontend::Outcome::Ir(json) => json,
-        frontend::Outcome::Unsupported(found) => {
-            for diagnostic in &found {
-                eprint!("{}", diagnostics::render(diagnostic));
-            }
-            eprintln!(
-                "error: could not translate {} ({} error{})",
-                app.display(),
-                found.len(),
-                if found.len() == 1 { "" } else { "s" }
-            );
-            return Ok(ExitCode::FAILURE);
-        }
+        frontend::Outcome::Unsupported(found) => return Ok(fail(&app, &found)),
     };
     let program = nest_ultrafast_translate::parse_ir(&ir_json).map_err(anyhow::Error::msg)?;
+    // Wiring Nest would reject while it starts the application.
+    let wiring = nest_ultrafast_translate::check(&program).map_err(anyhow::Error::msg)?;
+    if !wiring.is_empty() {
+        let found: Vec<diagnostics::Diagnostic> = wiring.into_iter().map(Into::into).collect();
+        return Ok(fail(&app, &found));
+    }
     let main_rs = nest_ultrafast_translate::generate(&program).map_err(anyhow::Error::msg)?;
 
     if options.emit {
@@ -61,6 +56,19 @@ pub fn run(options: &Options) -> Result<ExitCode> {
     fs::copy(&binary, &out).with_context(|| format!("cannot write {}", out.display()))?;
     eprintln!("nest-ultrafast: built {}", out.display());
     Ok(ExitCode::SUCCESS)
+}
+
+fn fail(app: &Path, found: &[diagnostics::Diagnostic]) -> ExitCode {
+    for diagnostic in found {
+        eprint!("{}", diagnostics::render(diagnostic));
+    }
+    eprintln!(
+        "error: could not translate {} ({} error{})",
+        app.display(),
+        found.len(),
+        if found.len() == 1 { "" } else { "s" }
+    );
+    ExitCode::FAILURE
 }
 
 fn write_project(project: &Path, main_rs: &str) -> Result<()> {

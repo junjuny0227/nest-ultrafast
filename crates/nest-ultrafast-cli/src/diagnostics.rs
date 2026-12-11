@@ -17,6 +17,22 @@ pub struct Diagnostic {
     pub help: Option<String>,
 }
 
+impl From<nest_ultrafast_translate::Diagnostic> for Diagnostic {
+    fn from(diagnostic: nest_ultrafast_translate::Diagnostic) -> Self {
+        Diagnostic {
+            code: diagnostic.code.to_owned(),
+            message: diagnostic.message,
+            file: diagnostic.file,
+            line: diagnostic.line,
+            column: diagnostic.column,
+            help: diagnostic.help,
+        }
+    }
+}
+
+/// `error[CODE]: message`, the location, and `= help:`. A multi-line message is printed
+/// as it is (Nest's own messages have several lines); help lines after the first are
+/// indented under the first.
 pub fn render(diagnostic: &Diagnostic) -> String {
     let mut out = String::new();
     let _ = writeln!(out, "error[{}]: {}", diagnostic.code, diagnostic.message);
@@ -26,7 +42,15 @@ pub fn render(diagnostic: &Diagnostic) -> String {
         diagnostic.file, diagnostic.line, diagnostic.column
     );
     if let Some(help) = &diagnostic.help {
-        let _ = writeln!(out, "   = help: {help}");
+        let mut lines = help.lines();
+        let _ = writeln!(out, "   = help: {}", lines.next().unwrap_or_default());
+        for line in lines {
+            if line.is_empty() {
+                let _ = writeln!(out);
+            } else {
+                let _ = writeln!(out, "           {line}");
+            }
+        }
     }
     out
 }
@@ -49,6 +73,25 @@ mod tests {
             render(&diagnostic),
             "error[NU0003]: route handler parameters are not supported yet\n  \
              --> src/cats.controller.ts:7:11\n   = help: remove the parameter\n"
+        );
+    }
+
+    #[test]
+    fn indents_multi_line_help() {
+        let diagnostic = Diagnostic {
+            code: "NU0009".into(),
+            message:
+                "Nest cannot create the AppModule instance.\nThe module at index [0] is undefined."
+                    .into(),
+            file: "src/app.module.ts".into(),
+            line: 4,
+            column: 13,
+            help: Some("Potential causes:\n- a cycle\n\nScope []".into()),
+        };
+        assert_eq!(
+            render(&diagnostic),
+            "error[NU0009]: Nest cannot create the AppModule instance.\nThe module at index [0] is undefined.\n  \
+             --> src/app.module.ts:4:13\n   = help: Potential causes:\n           - a cycle\n\n           Scope []\n"
         );
     }
 }

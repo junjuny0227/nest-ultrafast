@@ -29,15 +29,15 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
 
     let expected = [
         ("NU0006", "src/main.ts:6:3"),              // app.enableCors()
-        ("NU0005", "src/app.module.ts:7:3"),        // providers
-        ("NU0007", "src/cats.controller.ts:6:15"),  // constructor injection
-        ("NU0004", "src/cats.controller.ts:10:12"), // this.cats.findAll()
+        ("NU0005", "src/app.module.ts:7:15"),       // { provide, useClass }
+        ("NU0004", "src/cats.controller.ts:10:12"), // return this.cats
         ("NU0002", "src/cats.controller.ts:13:8"),  // '*rest'
         ("NU0003", "src/cats.controller.ts:14:24"), // ValidationPipe
         ("NU0001", "src/cats.controller.ts:19:3"),  // @Redirect
         ("NU0003", "src/cats.controller.ts:20:9"),  // @Req()
         ("NU0001", "src/cats.controller.ts:25:13"), // @HttpCode(42)
-        ("NU0004", "src/cats.controller.ts:27:21"), // n.length * 2
+        ("NU0004", "src/cats.controller.ts:27:21"), // n.length ** 2
+        ("NU0007", "src/cats.controller.ts:29:3"),  // static count
     ];
     for (code, location) in expected {
         assert!(
@@ -62,9 +62,9 @@ fn emit_prints_ir_and_generated_rust() {
     let (success, stdout, stderr) =
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":2"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":3"), "{stdout}");
     assert!(
-        stdout.contains("fn get_hello(&self, req: &Request<'_>) -> Outcome {"),
+        stdout.contains("fn get_hello(&self) -> Outcome {"),
         "{stdout}"
     );
     assert!(
@@ -80,15 +80,136 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "let v_postId = pipes::parse_int(req.param(\"postId\"))?;",
+        "c.post(req.params(), pipes::parse_int(req.param(\"postId\"))?)",
         "Route::new(Method::Delete, \"/users/:id\", 204,",
         ".header(\"X-Custom\", \"bottom\").header(\"X-Custom\", \"top\")",
         "return Err(Thrown::builtin(401, \"Unauthorized\", &[]));",
-        "let v_token = req.header(\"x-token\");",
+        "req.header(\"x-token\")",
     ] {
         assert!(
             stdout.contains(expected),
             "missing {expected} in:\n{stdout}"
         );
     }
+}
+
+#[test]
+fn emit_builds_the_container_and_stateful_services() {
+    let app = repo().join("difftest/apps/di");
+    let (success, stdout, stderr) =
+        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    assert!(success, "{stderr}");
+    for expected in [
+        "d_logger: Arc<LoggerService>,",
+        "f_cats: Field,",
+        "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]),",
+        ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
+        "let container = match Container::start(&graph, factories) {",
+        "self.d_logger.log(",
+        "js::filter(&o, \"this.cats.filter\", |mut v_cat: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
+    ] {
+        assert!(
+            stdout.contains(expected),
+            "missing {expected} in:\n{stdout}"
+        );
+    }
+}
+
+/// Builds a fixture of `tests/fixtures/wiring` and returns its diagnostics' text.
+fn wiring_errors(fixture: &str) -> String {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/wiring")
+        .join(fixture);
+    let (success, _, stderr) = nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{fixture} built:\n{stderr}");
+    assert!(stderr.contains("(1 error)"), "{stderr}");
+    stderr
+}
+
+// Each wiring error Nest throws at startup fails the build at its source, with Nest's
+// message (`node difftest/wiring.mjs` compares these with real Nest, word for word).
+
+#[test]
+fn missing_provider() {
+    let stderr = wiring_errors("missing-provider");
+    assert!(
+        stderr.starts_with(
+            "error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerService, ?). Please make \
+             sure that the argument CatsService at index [1] is available in the AppModule module.\n  \
+             --> src/cats.controller.ts:9:5\n   = help: Potential solutions:\n           \
+             - Is AppModule a valid NestJS module?\n"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn provider_not_exported() {
+    let stderr = wiring_errors("not-exported");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the AppController (?). Please make sure that the \
+         argument CatsService at index [0] is available in the AppModule module.\n  --> src/app.controller.ts:6:15\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn provider_cycle_through_circular_imports() {
+    // app.module.ts loads a.service.ts, which loads b.service.ts while a.service.ts is
+    // still loading: BService's metadata gets `undefined` for AService.
+    let stderr = wiring_errors("provider-cycle");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the BService (?). Please make sure that the argument \
+         at index [0] is available in the current module.\n  --> src/b.service.ts:6:15\n   = help: Potential \
+         solutions:\n           - The dependency at index [0] appears to be undefined at runtime\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn module_cycle() {
+    let stderr = wiring_errors("module-cycle");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest cannot create the BModule instance.\nThe module at index [0] of the BModule \"imports\" \
+         array is undefined.\n  --> src/b.module.ts:5:13\n"
+    ), "{stderr}");
+    assert!(
+        stderr.contains("           Scope [AppModule -> AModule]\n"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn unknown_export() {
+    let stderr = wiring_errors("unknown-export");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest cannot export a provider/module that is not a part of the currently processed module \
+         (CatsModule). Please verify whether the exported CatsService is available in this particular context.\n  \
+         --> src/cats.module.ts:5:13\n   = help: Possible Solutions:\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn interface_typed_dependency() {
+    let stderr = wiring_errors("interface-token");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the CatsService (?). Please make sure that the argument \
+         at index [0] is available in the current module.\n  --> src/cats.service.ts:9:15\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn class_used_before_its_declaration() {
+    let stderr = wiring_errors("declared-later");
+    assert!(stderr.contains(
+        "error[NU0009]: ReferenceError: Cannot access 'LoggerService' before initialization\n  --> src/app.module.ts:5:40\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn provider_in_imports() {
+    let stderr = wiring_errors("provider-in-imports");
+    assert!(stderr.contains(
+        "error[NU0009]: \"CatsService\" is decorated with @Injectable() and cannot appear in the \"imports\" array of a \
+         module. Please move \"CatsService\" to the \"providers\" array of the importing module instead.\n  \
+         --> src/cats.module.ts:5:13\n   = help: Scope [AppModule -> CatsModule]\n"
+    ), "{stderr}");
 }

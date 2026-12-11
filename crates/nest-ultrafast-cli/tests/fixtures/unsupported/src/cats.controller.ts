@@ -7,7 +7,7 @@ export class CatsController {
 
   @Get()
   findAll() {
-    return this.cats.findAll();
+    return this.cats;
   }
 
   @Get('*rest')
@@ -24,6 +24,7 @@ export class CatsController {
   @Get('double')
   @HttpCode(42)
   double(@Query('n') n: string) {
-    return n.length * 2;
+    return n.length ** 2;
   }
+  static count = 0;
 }
