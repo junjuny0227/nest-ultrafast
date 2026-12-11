@@ -1,0 +1,19 @@
+[package]
+name = "nest-ultrafast-cli"
+description = "`nest-ultrafast build`: turns an unchanged NestJS application into a native executable."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nest-ultrafast"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+nest-ultrafast-translate.workspace = true
+serde.workspace = true
+serde_json.workspace = true
