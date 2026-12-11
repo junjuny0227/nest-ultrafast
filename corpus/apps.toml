@@ -1,7 +1,8 @@
 # nestjs/nest sample apps that nest-ultrafast is measured against. See corpus/README.md.
 # Listed with:
 #   gh api 'repos/nestjs/nest/contents/sample?ref=41d2d064e13c48999ef71f60cbefd6e549b88012' -q '.[].name'
-# All apps are pinned to that commit. None has been run yet.
+# All apps are pinned to that commit. Only 01-cats-app has been run (by hand, see
+# corpus/README.md); every other app is not_run.
 
 [source]
 repo = "nestjs/nest"
@@ -11,7 +12,17 @@ directory = "sample"
 [[app]]
 name = "01-cats-app"
 path = "sample/01-cats-app"
-status = "not_run"
+status = "unsupported"
+# nest-ultrafast build at M2 (2026-12-12), unchanged sources, 8 errors:
+#   NU0006 src/main.ts:7:3                 app.useGlobalPipes(new ValidationPipe())
+#   NU0006 src/main.ts:10:3                console.log(`... ${await app.getUrl()}`)
+#   NU0005 src/core/core.module.ts:8:5     { provide: APP_INTERCEPTOR, useClass: TransformInterceptor }
+#   NU0005 src/core/core.module.ts:9:5     { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor }
+#   NU0001 src/cats/cats.controller.ts:9:1  @UseGuards(RolesGuard)
+#   NU0001 src/cats/cats.controller.ts:15:3 @Roles(['admin'])
+#   NU0003 src/cats/cats.controller.ts:27:18 new ParseIntPipe() (the app's own pipe class)
+#   NU0004 src/cats/cats.service.ts:13:12  Promise.resolve(this.cats)
+diagnostics = ["NU0001", "NU0003", "NU0004", "NU0005", "NU0006"]
 
 [[app]]
 name = "02-gateways"
