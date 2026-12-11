@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, Query, Redirect, Req, ValidationPipe } from '@nestjs/common';
 import { CatsService } from './cats.service';
 
 @Controller('cats')
@@ -10,14 +10,20 @@ export class CatsController {
     return this.cats.findAll();
   }
 
-  @Get(':id')
-  findOne(@Param('id') id: string) {
+  @Get('*rest')
+  findOne(@Param('id', ValidationPipe) id: string) {
     return id;
   }
 
   @Get('greeting')
-  @HttpCode(202)
-  greet() {
-    return `hello ${'world'}`;
+  @Redirect('/')
+  greet(@Req() req: unknown) {
+    return 'hello';
+  }
+
+  @Get('double')
+  @HttpCode(42)
+  double(@Query('n') n: string) {
+    return n.length * 2;
   }
 }
