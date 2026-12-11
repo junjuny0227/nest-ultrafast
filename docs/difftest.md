@@ -59,18 +59,37 @@ Only these normalizations are applied. Nothing else is normalized.
 
 ## Current result
 
-`difftest/apps/hello-world` against NestJS 12.6.3 / `@nestjs/platform-express` on
-Express 5.3.0 / Node 26: **28/28 matched**.
+Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 
-The 28 cases cover text, JSON, async, unicode, number and boolean replies; HEAD;
-case-insensitive routing; the optional trailing slash; percent-encoded paths;
-duplicate routes (the first one wins); the default status for each method; Nest's 404
-body with the raw query; wrong method; OPTIONS; and `If-None-Match` / `Cache-Control:
-no-cache` freshness. See `difftest/cases/hello-world.json` for the full list.
+- `difftest/apps/hello-world`: **28/28 matched**. The cases cover text, JSON, async,
+  unicode, number and boolean replies; HEAD; case-insensitive routing; the optional
+  trailing slash; percent-encoded paths; duplicate routes (the first one wins); the
+  default status for each method; Nest's 404 body with the raw query; wrong method;
+  OPTIONS; and `If-None-Match` / `Cache-Control: no-cache` freshness.
+- `difftest/apps/params` (M1): **104/104 matched**. The cases cover route parameters
+  (percent-decoding, an encoded `/`, `+` kept, malformed escapes as Nest's 400 even for a
+  route of another method, case-insensitive literals, trailing slash, empty segments,
+  registration order against a literal route); `@Query` (repeated keys as arrays,
+  integer-like keys first, `+`, empty keys and values, malformed escapes, a missing value
+  as `undefined`); `ParseIntPipe`/`ParseFloatPipe`/`ParseBoolPipe` (negative, huge,
+  decimal, hex, padded, repeated and missing input; the first failing parameter wins);
+  `@Body` (JSON and urlencoded bodies, malformed JSON with V8's messages, strict mode,
+  empty and whitespace-only bodies, other and missing content types, an unsupported
+  charset, an unknown content encoding, Latin-1 forms, a body on a GET, lone surrogates
+  as text and as JSON); `@Headers` (case-insensitive names, Node's rules for repeated
+  headers, Latin-1 values); every kind of exception body (no message, a message, a
+  description, an object, an array, options, `HttpException`, an empty message, a
+  `TypeError` as a 500, `String()` of an object without a prototype); `@HttpCode` (201,
+  202 via `HttpStatus`, 204, 205), `@Header` (topmost wins, overrides `X-Powered-By`,
+  stays on a pipe's 400), `null`/`undefined` results, freshness on a custom status and
+  on an empty body, and the handler-logic subset (`===`, `!==`, `&&`, `||`, `??`, `!`,
+  `?:`, unary `-`, `+` on strings, numbers, arrays and objects, template literals,
+  `JSON.stringify`, `.length` in UTF-16). See `difftest/cases/params.json`.
 
-**Negative control.** To check that the runner can actually fail, route matching in
-the runtime was temporarily made case-sensitive. The run then reported a mismatch,
-as it should. The change was reverted afterwards.
+**Negative controls.** To check that the runner can actually fail, route matching in
+the runtime was temporarily made case-sensitive (hello-world), and the `ParseIntPipe`
+message was temporarily changed (params: 95/104, every pipe case failed). Both changes
+were reverted afterwards.
 
 ## Adding cases
 
@@ -86,10 +105,13 @@ Append objects to `difftest/cases/<app>.json`:
 | `name`    | yes      | Shown in the output                                    |
 | `method`  | yes      | HTTP method, sent as is                                |
 | `path`    | yes      | Raw request target, sent without re-encoding           |
-| `headers` | no       | Request headers                                        |
+| `headers` | no       | Request headers (an array value sends the header twice) |
 | `body`    | no       | Request body string                                    |
 
 A case does not state the expected response. The oracle produces it on every run.
+
+Node's client sends a body on `GET` without a `Content-Length`, which Node's server then
+rejects before Nest sees it. Give such a case an explicit `Content-Length` header.
 
 ## Adding an app
 

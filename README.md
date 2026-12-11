@@ -14,28 +14,48 @@ approximate binary.
 
 ## Status
 
-Pre-alpha. Milestone **M0** is done:
+Pre-alpha. Milestones **M0** and **M1** are done.
+
+M0, the application shape:
 
 - Controllers registered in **one root module** (`@Module({ controllers: [...] })`;
   `imports`, `providers` and `exports` must be empty).
-- Route handlers with `@Get`, `@Post`, `@Put`, `@Patch` and `@Delete`, with literal
-  paths only.
-- Handlers take **no parameters** and are a single `return <literal>;`. Sync and
-  `async` handlers both work. The literal is a string, number, boolean, or an
-  array/object of those.
+- Route handlers with `@Get`, `@Post`, `@Put`, `@Patch` and `@Delete`. Sync and `async`
+  handlers both work.
 - A bootstrap of `NestFactory.create(AppModule)` plus `app.listen(port)`, where the port
   is a number or `process.env.NAME ?? number` (or `||`).
-- No dependency injection, guards, pipes, interceptors, exception filters or
-  `@HttpCode`. Using any of them is a build error (see
-  [docs/diagnostics.md](docs/diagnostics.md)).
 
-Observed so far:
+M1, request input and handler logic:
 
-- The difftest app `difftest/apps/hello-world` matches real NestJS on **28/28** cases:
-  status, headers and body byte for byte, after the normalization in
-  [docs/difftest.md](docs/difftest.md). The oracle was NestJS 12.6.3 on Express 5.3.0
-  and Node 26.
-- Its release binary is about 0.97 MB (965,744 bytes on macOS).
+- Route parameters as whole path segments (`@Get(':id')`, `@Controller('users/:userId')`),
+  percent-decoded like Express.
+- `@Param()`, `@Query()`, `@Body()` and `@Headers()`, with or without a property name.
+  The query string is parsed like Express 5 (`querystring`), the body like Nest's default
+  JSON and urlencoded parsers, including Nest's 400 for malformed JSON.
+- `ParseIntPipe`, `ParseFloatPipe` and `ParseBoolPipe` (as a class or `new X()`), with
+  Nest's 400 bodies.
+- `@HttpCode(n)` (a number or an `HttpStatus` member) and `@Header(name, value)`.
+- Handler bodies in a defined JavaScript subset: `const`, `if`/`else`, `return`,
+  `throw new NotFoundException(...)` (and `HttpException` and its other built-in
+  subclasses), literals, template literals, property reads, `+`, `===`, `!==`, `&&`,
+  `||`, `??`, `!`, `?:`, `String()`, `Number()` and `JSON.stringify()`. They compile to
+  Rust over a runtime value type that keeps JavaScript's semantics.
+- Still no dependency injection, guards, interceptors, exception filters or other pipes.
+  Using any of them is a build error with a located `NUxxxx` code (see
+  [docs/diagnostics.md](docs/diagnostics.md)). Three kinds of request are not handled
+  yet and get a logged 500 instead of a different answer: urlencoded bracket keys,
+  compressed bodies and UTF-16/32 JSON.
+
+Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
+
+- `difftest/apps/hello-world` matches on **28/28** cases and `difftest/apps/params` on
+  **104/104** cases: status, headers and body byte for byte, after the normalization in
+  [docs/difftest.md](docs/difftest.md).
+- `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
+  semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
+  parsing) with a real Node.js process on thousands of generated inputs.
+- Release binaries are about 1.1 MB (hello-world 1,118,272 bytes, params 1,234,736
+  bytes on macOS).
 
 No benchmarks have been run. The difftest prints a "spawn to first TCP accept" time for
 both servers, but that is a single sample from a correctness run, not a benchmark.
@@ -79,19 +99,22 @@ checkout. Set `NEST_ULTRAFAST_FRONTEND` or `NEST_ULTRAFAST_RUNTIME` to point els
         │
         ▼
  frontend/            Node + TypeScript 6.0.3 compiler API, full type check
-        │             records facts: modules, controllers, decorators, paths, literal values
+        │             records facts: modules, controllers, decorators, paths, parameters,
+        │             handler bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 1), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 2), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
-        │             path joining, default status codes, route registration order
+        │             path joining, status codes, @Header order, exceptions, route order;
+        │             handler bodies lowered to Rust over the runtime's JS value type
         ▼
  <app>/.nest-ultrafast/    generated Rust crate (src/main.rs + Cargo.toml)
         │
         ▼
- cargo build          links nest-ultrafast-runtime (hyper; Express 5 res.send semantics)
+ cargo build          links nest-ultrafast-runtime (hyper; Express 5 routing, body parsing
+        │             and res.send; Nest pipes and exceptions; JavaScript values)
         │
         ▼
  <app>/dist/app       native executable
@@ -101,68 +124,41 @@ See [docs/architecture.md](docs/architecture.md) for why the layers are split th
 
 ## Before and after
 
-`difftest/apps/hello-world/src/cats.controller.ts`, unchanged Nest code:
+`difftest/apps/params/src/users.controller.ts`, unchanged Nest code:
 
 ```ts
-@Controller('cats')
-export class CatsController {
-  @Get()
-  findAll() {
-    return ['Tom', 'Garfield'];
+@Delete(':id')
+@HttpCode(204)
+remove(@Param('id', new ParseIntPipe()) id: number) {
+  if (id === 0) {
+    throw new NotFoundException(`User ${id} not found`);
   }
-
-  @Get('count')
-  count() {
-    return 2;
-  }
-
-  // Registered after `count`, so Express never reaches it: the first match wins.
-  @Get('count')
-  countAgain() {
-    return 'unreachable';
-  }
+  return { removed: id };
 }
 ```
 
-An excerpt of `cargo run -q -p nest-ultrafast-cli -- build --emit --app difftest/apps/hello-world`:
+An excerpt of `cargo run -q -p nest-ultrafast-cli -- build --emit --app difftest/apps/params`:
 
 ```rust
-/// `CatsController` (src/cats.controller.ts:3)
-struct CatsController;
-
-impl CatsController {
-    /// `@Get()` findAll (src/cats.controller.ts:6)
-    fn find_all(&self) -> Reply {
-        Reply::json("[\"Tom\",\"Garfield\"]")
+    /// `@Delete(":id")` remove (src/users.controller.ts:28)
+    fn remove(&self, req: &Request<'_>) -> Outcome {
+        let v_id = pipes::parse_int(req.param("id"))?;
+        if (Value::Bool(js::strict_equals(&v_id.clone(), &Value::Number(0.0)))).truthy() {
+            return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[v_id.clone()])?]));
+        }
+        return Ok(Value::object(vec![("removed", v_id.clone())]));
+        Ok(Value::Undefined)
     }
 
-    /// `@Get("count")` count (src/cats.controller.ts:11)
-    fn count(&self) -> Reply {
-        Reply::text("2")
-    }
-
-    /// `@Get("count")` countAgain (src/cats.controller.ts:17)
-    fn count_again(&self) -> Reply {
-        Reply::text("unreachable")
-    }
-}
-
-/// `bootstrap()` (src/main.ts:4): `NestFactory.create(AppModule)`, then `app.listen(...)`.
-fn main() -> ExitCode {
-    // ...
-    App::new(Port::env_or("PORT", 3000))
-        // ...
-        .route(Route::new(Method::Get, "/cats", 200, { let c = Arc::clone(&cats_controller); move || c.find_all() }))
-        .route(Route::new(Method::Get, "/cats/count", 200, { let c = Arc::clone(&cats_controller); move || c.count() }))
-        .route(Route::new(Method::Get, "/cats/count", 200, { let c = Arc::clone(&cats_controller); move || c.count_again() }))
-        .route(Route::new(Method::Post, "/items", 201, { let c = Arc::clone(&items_controller); move || c.create() }))
-        // ...
-        .run()
-}
+// ...
+        .route(Route::new(Method::Delete, "/users/:id", 204, { let c = Arc::clone(&users_controller); move |req: &Request<'_>| c.remove(req) }))
 ```
 
-The number `2` becomes the text `"2"` because Nest's Express adapter replies
-`res.send(String(value))` for primitives and `res.json(value)` for objects and arrays.
+Each JavaScript operation is one call into the runtime's `js` module, which follows
+JavaScript's rules: `===` on numbers, `${id}` through `String()`, the object key order
+of `{ removed: id }`. `ParseIntPipe` answers `x` with Nest's
+`{"message":"Validation failed (numeric string is expected)","error":"Bad Request","statusCode":400}`,
+and the 204 drops the body the way Express does.
 
 ## Verification
 
@@ -180,9 +176,10 @@ See [docs/difftest.md](docs/difftest.md).
 
 ## Roadmap
 
-1. **M1**: handler parameters `@Param`, `@Query`, `@Body`.
+1. ~~**M1**: request input (`@Param`, `@Query`, `@Body`, `@Headers`, parse pipes,
+   `@HttpCode`, `@Header`) and handler logic.~~ Done.
 2. **M2**: dependency injection (providers, constructor injection, module imports).
-3. Pipes and exception filters.
+3. More pipes (`ValidationPipe`), guards, interceptors and exception filters.
 4. Parity with nestjs/nest's `sample/01-cats-app`.
 5. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
    and the [compat ledger](compat/README.md) of nestjs/nest's own tests.
@@ -192,7 +189,8 @@ See [docs/difftest.md](docs/difftest.md).
 ```
 crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo
 crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
-crates/nest-ultrafast-runtime/    what generated apps link: routing, Express res.send, 404s, hyper server
+crates/nest-ultrafast-runtime/    what generated apps link: JS values, routing, body parsing, pipes,
+                             exceptions, Express res.send, hyper server
 frontend/                    TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs             differential test runner
 difftest/cases/<app>.json    requests per app
