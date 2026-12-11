@@ -1,30 +1,44 @@
-//! Handler bodies: the supported JavaScript subset lowered to Rust over the runtime's
+//! Method bodies: the supported JavaScript subset lowered to Rust over the runtime's
 //! `Value` type, which keeps JavaScript's semantics (`nest_ultrafast_runtime::js`).
 //!
 //! Each JavaScript construct maps to one runtime operation, so the generated code can be
 //! read next to the TypeScript: `a + b` is `js::add(&a, &b)?`, `x.y` is
 //! `js::get(&x, "y")?`, and a `TypeError` propagates with `?` like a JavaScript throw.
+//! `this.field` is a [`Field`](nest_ultrafast_runtime::di::Field) of the class's struct,
+//! `this.service.method()` a Rust method call on the injected instance, and an arrow
+//! function passed to an array method a Rust closure.
+
+use std::collections::HashMap;
 
 use crate::{
-    ir::{BinaryOp, Expr, Global, LogicalOp, Param, ParamDecorator, Pipe, Route, Stmt, UnaryOp},
+    ir::{
+        ArrayMethod, AssignOp, BinaryOp, Expr, Global, LogicalOp, Param, ParamDecorator, Pipe,
+        Property, Receiver, Stmt, Target, UnaryOp, UpdateOp,
+    },
     nest::builtin_exception,
 };
 
-/// The statements of a handler method `fn x(&self, req: &Request<'_>) -> Outcome`,
-/// each line indented by `indent` spaces.
-pub fn handler_body(route: &Route, indent: usize) -> Result<Vec<String>, String> {
+/// A method's Rust name and its number of parameters.
+#[derive(Clone, Debug)]
+pub struct MethodName {
+    pub ident: String,
+    pub arity: usize,
+}
+
+/// What lowering needs to know about the classes: the Rust name of every method,
+/// keyed by `(class id, TypeScript method name)`.
+pub struct Ctx<'a> {
+    pub methods: &'a HashMap<(String, String), MethodName>,
+}
+
+/// The statements of a method `fn x(&self, ...) -> Outcome`, each line indented by
+/// `indent` spaces.
+pub fn function_body(body: &[Stmt], ctx: &Ctx<'_>, indent: usize) -> Result<Vec<String>, String> {
     let mut out = Lines {
         lines: Vec::new(),
         indent,
     };
-    for param in &route.params {
-        out.push(format!(
-            "let {} = {};",
-            local(&param.name),
-            param_value(param)
-        ));
-    }
-    statements(&route.body, &mut out)?;
+    statements(body, ctx, &mut out)?;
     out.push("Ok(Value::Undefined)".to_owned());
     Ok(out.lines)
 }
@@ -46,8 +60,18 @@ pub fn local(name: &str) -> String {
     format!("v_{}", name.replace('$', "_dollar_"))
 }
 
+/// The struct field of a class field: `f_<name>`.
+pub fn field(name: &str) -> String {
+    format!("f_{}", name.replace('$', "_dollar_"))
+}
+
+/// The struct field of an injected dependency: `d_<name>`.
+pub fn dependency(name: &str) -> String {
+    format!("d_{}", name.replace('$', "_dollar_"))
+}
+
 /// What Nest's route params factory passes for the parameter, after its pipes.
-fn param_value(param: &Param) -> String {
+pub fn param_value(param: &Param) -> String {
     let key = param.key.as_deref();
     let mut value = match (param.decorator, key) {
         (ParamDecorator::Param, Some(key)) => format!("req.param({key:?})"),
@@ -73,53 +97,69 @@ fn param_value(param: &Param) -> String {
     value
 }
 
-fn statements(body: &[Stmt], out: &mut Lines) -> Result<(), String> {
+fn statements(body: &[Stmt], ctx: &Ctx<'_>, out: &mut Lines) -> Result<(), String> {
     for statement in body {
         match statement {
             Stmt::Const { name, value } => {
-                out.push(format!("let {} = {};", local(name), expr(value)?));
+                out.push(format!("let {} = {};", local(name), expr(value, ctx)?));
             }
+            Stmt::Let { name, value } => {
+                let value = match value {
+                    Some(value) => expr(value, ctx)?,
+                    None => "Value::Undefined".to_owned(),
+                };
+                out.push(format!("let mut {} = {value};", local(name)));
+            }
+            Stmt::Expression { value } => out.push(format!("let _ = {};", expr(value, ctx)?)),
             Stmt::Return { value: None } => out.push("return Ok(Value::Undefined);".to_owned()),
             Stmt::Return { value: Some(value) } => {
-                out.push(format!("return Ok({});", expr(value)?));
+                out.push(format!("return Ok({});", expr(value, ctx)?));
             }
             Stmt::If {
                 test,
                 then,
                 otherwise,
             } => {
-                out.push(format!("if ({}).truthy() {{", expr(test)?));
-                block(then, out)?;
+                out.push(format!("if ({}).truthy() {{", expr(test, ctx)?));
+                block(then, ctx, out)?;
                 if !otherwise.is_empty() {
                     out.push("} else {".to_owned());
-                    block(otherwise, out)?;
+                    block(otherwise, ctx, out)?;
                 }
                 out.push("}".to_owned());
             }
             Stmt::Block { body } => {
                 out.push("{".to_owned());
-                block(body, out)?;
+                block(body, ctx, out)?;
                 out.push("}".to_owned());
             }
             Stmt::Throw {
                 exception,
                 args,
                 status,
-            } => out.push(format!("return Err({});", throw(exception, args, *status)?)),
+            } => out.push(format!(
+                "return Err({});",
+                throw(exception, args, *status, ctx)?
+            )),
         }
     }
     Ok(())
 }
 
-fn block(body: &[Stmt], out: &mut Lines) -> Result<(), String> {
+fn block(body: &[Stmt], ctx: &Ctx<'_>, out: &mut Lines) -> Result<(), String> {
     out.indent += 4;
-    let result = statements(body, out);
+    let result = statements(body, ctx, out);
     out.indent -= 4;
     result
 }
 
-fn throw(exception: &str, args: &[Expr], status: Option<u16>) -> Result<String, String> {
-    let args: Vec<String> = args.iter().map(expr).collect::<Result<_, _>>()?;
+fn throw(
+    exception: &str,
+    args: &[Expr],
+    status: Option<u16>,
+    ctx: &Ctx<'_>,
+) -> Result<String, String> {
+    let args = exprs(args, ctx)?;
     if exception == "HttpException" {
         let status = status.ok_or("`HttpException` without a constant status")?;
         let response = args.first().map_or("Value::Undefined", String::as_str);
@@ -138,8 +178,17 @@ fn throw(exception: &str, args: &[Expr], status: Option<u16>) -> Result<String, 
     ))
 }
 
+fn exprs(list: &[Expr], ctx: &Ctx<'_>) -> Result<Vec<String>, String> {
+    list.iter().map(|e| expr(e, ctx)).collect()
+}
+
+/// A Rust expression of type `Value` (a field initializer, for example).
+pub fn expression(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
+    expr(e, ctx)
+}
+
 /// A Rust expression of type `Value`.
-fn expr(e: &Expr) -> Result<String, String> {
+fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
     Ok(match e {
         Expr::Undefined => "Value::Undefined".to_owned(),
         Expr::Null => "Value::Null".to_owned(),
@@ -147,30 +196,44 @@ fn expr(e: &Expr) -> Result<String, String> {
         Expr::Number { value } => format!("Value::Number({})", number_literal(value)?),
         Expr::String { value } => format!("Value::str({value:?})"),
         Expr::Local { name } => format!("{}.clone()", local(name)),
+        Expr::Field { name } => format!("self.{}.get()", field(name)),
         Expr::Member { object, property } => {
-            format!("js::get(&{}, {property:?})?", expr(object)?)
+            format!("js::get(&{}, {property:?})?", expr(object, ctx)?)
         }
         Expr::Template { quasis, values } => {
             if quasis.len() != values.len() + 1 {
                 return Err("a template literal needs one more quasi than values".to_owned());
             }
-            let values: Vec<String> = values.iter().map(expr).collect::<Result<_, _>>()?;
-            format!("js::template(&{quasis:?}, &[{}])?", values.join(", "))
+            format!(
+                "js::template(&{quasis:?}, &[{}])?",
+                exprs(values, ctx)?.join(", ")
+            )
         }
         Expr::Binary { op, left, right } => {
-            let (left, right) = (expr(left)?, expr(right)?);
-            match op {
-                BinaryOp::Add => format!("js::add(&{left}, &{right})?"),
+            let (left, right) = (expr(left, ctx)?, expr(right, ctx)?);
+            let function = match op {
                 BinaryOp::StrictEquals => {
-                    format!("Value::Bool(js::strict_equals(&{left}, &{right}))")
+                    return Ok(format!("Value::Bool(js::strict_equals(&{left}, &{right}))"));
                 }
                 BinaryOp::StrictNotEquals => {
-                    format!("Value::Bool(!js::strict_equals(&{left}, &{right}))")
+                    return Ok(format!(
+                        "Value::Bool(!js::strict_equals(&{left}, &{right}))"
+                    ));
                 }
-            }
+                BinaryOp::Add => "add",
+                BinaryOp::Subtract => "subtract",
+                BinaryOp::Multiply => "multiply",
+                BinaryOp::Divide => "divide",
+                BinaryOp::Remainder => "remainder",
+                BinaryOp::Less => "lt",
+                BinaryOp::LessOrEqual => "le",
+                BinaryOp::Greater => "gt",
+                BinaryOp::GreaterOrEqual => "ge",
+            };
+            format!("js::{function}(&{left}, &{right})?")
         }
         Expr::Logical { op, left, right } => {
-            let (left, right) = (expr(left)?, expr(right)?);
+            let (left, right) = (expr(left, ctx)?, expr(right, ctx)?);
             // The right side runs only when needed; the result is an operand, as in JS.
             let take_left = match op {
                 LogicalOp::And => "!l.truthy()",
@@ -180,7 +243,7 @@ fn expr(e: &Expr) -> Result<String, String> {
             format!("{{ let l = {left}; if {take_left} {{ l }} else {{ {right} }} }}")
         }
         Expr::Unary { op, operand } => {
-            let operand = expr(operand)?;
+            let operand = expr(operand, ctx)?;
             match op {
                 UnaryOp::Not => format!("Value::Bool(!({operand}).truthy())"),
                 UnaryOp::Minus => format!("js::negate(&{operand})?"),
@@ -193,23 +256,14 @@ fn expr(e: &Expr) -> Result<String, String> {
             otherwise,
         } => format!(
             "if ({}).truthy() {{ {} }} else {{ {} }}",
-            expr(test)?,
-            expr(then)?,
-            expr(otherwise)?
+            expr(test, ctx)?,
+            expr(then, ctx)?,
+            expr(otherwise, ctx)?
         ),
-        Expr::Array { items } => {
-            let items: Vec<String> = items.iter().map(expr).collect::<Result<_, _>>()?;
-            format!("Value::array(vec![{}])", items.join(", "))
-        }
-        Expr::Object { properties } => {
-            let properties: Vec<String> = properties
-                .iter()
-                .map(|p| Ok(format!("({:?}, {})", p.key, expr(&p.value)?)))
-                .collect::<Result<_, String>>()?;
-            format!("Value::object(vec![{}])", properties.join(", "))
-        }
+        Expr::Array { items } => format!("Value::array(vec![{}])", exprs(items, ctx)?.join(", ")),
+        Expr::Object { properties } => object(properties, ctx)?,
         Expr::Call { callee, args } => {
-            let arg = args.first().map(expr).transpose()?;
+            let arg = args.first().map(|a| expr(a, ctx)).transpose()?;
             match (callee, arg) {
                 (Global::String, Some(arg)) => format!("js::string(&{arg})?"),
                 (Global::String, None) => "Value::str(\"\")".to_owned(),
@@ -219,7 +273,204 @@ fn expr(e: &Expr) -> Result<String, String> {
                 (Global::JsonStringify, None) => "Value::Undefined".to_owned(),
             }
         }
+        Expr::MethodCall {
+            receiver,
+            class,
+            method,
+            args,
+        } => {
+            let target = ctx
+                .methods
+                .get(&(class.clone(), method.clone()))
+                .ok_or_else(|| format!("unknown method `{method}` of `{class}`"))?;
+            let receiver = match receiver {
+                Receiver::This => "self".to_owned(),
+                Receiver::Dependency { name } => format!("self.{}", dependency(name)),
+            };
+            call(
+                &format!("{receiver}.{}", target.ident),
+                target.arity,
+                args,
+                ctx,
+            )?
+        }
+        Expr::ArrayCall {
+            method,
+            object,
+            args,
+            callee,
+        } => {
+            let object = expr(object, ctx)?;
+            let name = match method {
+                ArrayMethod::Push => "push",
+                ArrayMethod::Find => "find",
+                ArrayMethod::FindIndex => "findIndex",
+                ArrayMethod::Filter => "filter",
+                ArrayMethod::Map => "map",
+            };
+            // Reading `object.push` throws for `null` and `undefined` before the
+            // arguments are evaluated; any other non-array throws when it is called.
+            let head = format!("let o = {object}; js::method_of(&o, {name:?})?;");
+            match method {
+                ArrayMethod::Push => format!(
+                    "{{ {head} js::push(&o, {callee:?}, vec![{}])? }}",
+                    exprs(args, ctx)?.join(", ")
+                ),
+                _ => {
+                    let [callback] = args.as_slice() else {
+                        return Err(format!("`{callee}` takes one callback"));
+                    };
+                    let function = match method {
+                        ArrayMethod::FindIndex => "find_index",
+                        _ => name,
+                    };
+                    format!(
+                        "{{ {head} js::{function}(&o, {callee:?}, {})? }}",
+                        expr(callback, ctx)?
+                    )
+                }
+            }
+        }
+        Expr::Arrow { params, body } => {
+            if params.len() > 3 {
+                return Err("an array callback takes at most three parameters".to_owned());
+            }
+            let params: Vec<String> = (0..3)
+                .map(|i| match params.get(i) {
+                    Some(name) => format!("mut {}: Value", local(name)),
+                    None => "_: Value".to_owned(),
+                })
+                .collect();
+            let body = function_body(body, ctx, 0)?;
+            format!(
+                "|{}| -> Result<Value, Thrown> {{ {} }}",
+                params.join(", "),
+                body.join(" ")
+            )
+        }
+        Expr::Assign { target, op, value } => {
+            let value = expr(value, ctx)?;
+            let combine = |old: &str| match op {
+                AssignOp::Assign => "r".to_owned(),
+                AssignOp::Add => format!("js::add(&{old}, &r)?"),
+                AssignOp::Subtract => format!("js::subtract(&{old}, &r)?"),
+            };
+            // `target op= value`: the target's old value is read before `value` runs.
+            match target {
+                Target::Local { name } => {
+                    let name = local(name);
+                    format!(
+                        "{{ let old = {name}.clone(); let r = {value}; let v = {}; {name} = v.clone(); v }}",
+                        combine("old")
+                    )
+                }
+                Target::Field { name } => {
+                    let name = field(name);
+                    format!(
+                        "{{ let old = self.{name}.get(); let r = {value}; let v = {}; self.{name}.set(v.clone()); v }}",
+                        combine("old")
+                    )
+                }
+                Target::Member { object, property } => {
+                    let old = if *op == AssignOp::Assign {
+                        String::new()
+                    } else {
+                        format!("let old = js::get(&o, {property:?})?; ")
+                    };
+                    format!(
+                        "{{ let o = {}; {old}let r = {value}; let v = {}; js::set(&o, {property:?}, v.clone())?; v }}",
+                        expr(object, ctx)?,
+                        combine("old")
+                    )
+                }
+            }
+        }
+        Expr::Update { target, op, prefix } => {
+            let delta = match op {
+                UpdateOp::Increment => "1.0",
+                UpdateOp::Decrement => "-1.0",
+            };
+            let result = if *prefix { "new" } else { "old" };
+            match target {
+                Target::Local { name } => {
+                    let name = local(name);
+                    format!(
+                        "{{ let (old, new) = js::update(&{name}, {delta})?; {name} = new.clone(); {result} }}"
+                    )
+                }
+                Target::Field { name } => {
+                    let name = field(name);
+                    format!(
+                        "{{ let (old, new) = js::update(&self.{name}.get(), {delta})?; self.{name}.set(new.clone()); {result} }}"
+                    )
+                }
+                Target::Member { object, property } => format!(
+                    "{{ let o = {}; let (old, new) = js::update(&js::get(&o, {property:?})?, {delta})?; js::set(&o, {property:?}, new.clone())?; {result} }}",
+                    expr(object, ctx)?
+                ),
+            }
+        }
     })
+}
+
+/// `receiver(args)` for a method with `arity` parameters: missing arguments are
+/// `undefined`, extra ones are evaluated (in order) and dropped.
+fn call(callee: &str, arity: usize, args: &[Expr], ctx: &Ctx<'_>) -> Result<String, String> {
+    let args = exprs(args, ctx)?;
+    if args.len() <= arity {
+        let mut passed = args;
+        passed.resize(arity, "Value::Undefined".to_owned());
+        return Ok(format!("{callee}({})?", passed.join(", ")));
+    }
+    let mut lets = String::new();
+    let mut passed = Vec::new();
+    for (i, arg) in args.iter().enumerate() {
+        if i < arity {
+            lets.push_str(&format!("let a{i} = {arg}; "));
+            passed.push(format!("a{i}"));
+        } else {
+            lets.push_str(&format!("let _ = {arg}; "));
+        }
+    }
+    Ok(format!("{{ {lets}{callee}({})? }}", passed.join(", ")))
+}
+
+/// An object literal: `Value::object(...)`, or with spreads an `Object` filled in order.
+fn object(properties: &[Property], ctx: &Ctx<'_>) -> Result<String, String> {
+    if properties
+        .iter()
+        .all(|p| matches!(p, Property::Property { .. }))
+    {
+        let properties: Vec<String> = properties
+            .iter()
+            .map(|p| match p {
+                Property::Property { key, value } => {
+                    Ok(format!("({key:?}, {})", expr(value, ctx)?))
+                }
+                Property::Spread { .. } => unreachable!("checked above"),
+            })
+            .collect::<Result<_, String>>()?;
+        return Ok(format!("Value::object(vec![{}])", properties.join(", ")));
+    }
+    let mut out = "{ let mut o = Object::new(); ".to_owned();
+    for property in properties {
+        match property {
+            Property::Property { key, value } => {
+                out.push_str(&format!(
+                    "js::put(&mut o, {key:?}, {}); ",
+                    expr(value, ctx)?
+                ));
+            }
+            Property::Spread { value } => {
+                out.push_str(&format!(
+                    "js::spread_into(&mut o, &{}); ",
+                    expr(value, ctx)?
+                ));
+            }
+        }
+    }
+    out.push_str("Value::from_object(o) }");
+    Ok(out)
 }
 
 /// A Rust `f64` expression for JavaScript's `String(n)` of a number literal.
@@ -255,5 +506,23 @@ mod tests {
     fn locals_cannot_clash_with_keywords() {
         assert_eq!(local("type"), "v_type");
         assert_eq!(local("$x"), "v__dollar_x");
+        assert_eq!(field("self"), "f_self");
+        assert_eq!(dependency("cats"), "d_cats");
+    }
+
+    #[test]
+    fn calls_pad_and_evaluate_extra_arguments() {
+        let methods = HashMap::new();
+        let ctx = Ctx { methods: &methods };
+        let one = Expr::Number { value: "1".into() };
+        let two = Expr::Number { value: "2".into() };
+        assert_eq!(
+            call("self.m", 2, std::slice::from_ref(&one), &ctx).unwrap(),
+            "self.m(Value::Number(1.0), Value::Undefined)?"
+        );
+        assert_eq!(
+            call("self.m", 1, &[one, two], &ctx).unwrap(),
+            "{ let a0 = Value::Number(1.0); let _ = Value::Number(2.0); self.m(a0)? }"
+        );
     }
 }

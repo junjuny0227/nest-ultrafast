@@ -330,6 +330,7 @@ dependencies = [
 name = "nest-ultrafast-translate"
 version = "0.0.1"
 dependencies = [
+ "nest-ultrafast-runtime",
  "serde",
  "serde_json",
 ]

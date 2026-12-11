@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 2;
+pub const IR_VERSION: u32 = 3;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -16,6 +16,8 @@ pub struct Program {
     /// Reachable modules, root module first.
     pub modules: Vec<Module>,
     pub controllers: Vec<Controller>,
+    /// `@Injectable()` classes listed in some module's `providers`.
+    pub providers: Vec<Provider>,
 }
 
 /// Where a construct came from, for comments in the generated code.
@@ -25,6 +27,8 @@ pub struct Source {
     /// Relative to the application root, `/`-separated.
     pub file: String,
     pub line: u32,
+    /// 1-based, in UTF-16 code units (TypeScript's character offset).
+    pub column: u32,
 }
 
 /// `NestFactory.create(RootModule)` followed by `app.listen(port)`.
@@ -62,12 +66,31 @@ pub enum Fallback {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Module {
-    /// Unique among modules; the class name unless two classes share it.
+    /// Unique among all classes; the class name unless two classes share it.
     pub id: String,
     pub name: String,
     pub source: Source,
+    /// Module ids, in the order of the `imports` array.
+    pub imports: Vec<ModuleEntry>,
+    /// Provider ids, in the order of the `providers` array.
+    pub providers: Vec<ModuleEntry>,
     /// Controller ids, in the order of the `controllers` array.
-    pub controllers: Vec<String>,
+    pub controllers: Vec<ModuleEntry>,
+    /// Provider or module ids, in the order of the `exports` array.
+    pub exports: Vec<ModuleEntry>,
+}
+
+/// One element of a `@Module()` array.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModuleEntry {
+    /// The class id, or `None` when the class is `undefined` while the decorator runs
+    /// (its file has not finished loading: a circular import).
+    pub class: Option<String>,
+    /// The entry as written (the class name), for messages about classes that are not
+    /// part of the program, such as an export that no module provides.
+    pub name: String,
+    pub source: Source,
 }
 
 /// A `@Controller()` class.
@@ -79,8 +102,71 @@ pub struct Controller {
     pub source: Source,
     /// The `@Controller('path')` argument, if any.
     pub path: Option<String>,
+    /// Constructor parameters, in order.
+    pub deps: Vec<Dep>,
+    /// Class fields, in declaration order.
+    pub fields: Vec<Field>,
+    /// Methods without a route decorator, in declaration order.
+    pub methods: Vec<Method>,
     /// Handlers in declaration order (Nest's scan order).
     pub routes: Vec<Route>,
+}
+
+/// An `@Injectable()` class.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Provider {
+    pub id: String,
+    pub name: String,
+    pub source: Source,
+    pub deps: Vec<Dep>,
+    pub fields: Vec<Field>,
+    pub methods: Vec<Method>,
+}
+
+/// A constructor parameter property: `private readonly cats: CatsService`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Dep {
+    /// The property name.
+    pub name: String,
+    pub token: Token,
+    pub source: Source,
+}
+
+/// What `design:paramtypes` holds for a constructor parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Token {
+    /// A class of the application. `name` is its name, for messages about classes the
+    /// program does not otherwise read (provided by no module).
+    Class { id: String, name: String },
+    /// The class is `undefined` when the decorator runs (a circular import).
+    Undefined,
+    /// A global constructor TypeScript writes for a type that is not a class
+    /// (`Object` for an interface, `String` for `string`, ...).
+    Global { name: String },
+}
+
+/// A class field: `private cats: Cat[] = [];`
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Field {
+    pub name: String,
+    /// The initializer; `undefined` without one.
+    pub value: Option<Expr>,
+    pub source: Source,
+}
+
+/// A method without a route decorator (a helper, a service method, `onModuleInit`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Method {
+    pub name: String,
+    /// Parameter names.
+    pub params: Vec<String>,
+    pub body: Vec<Stmt>,
+    pub source: Source,
 }
 
 /// A method decorated with `@Get()`, `@Post()`, ...
@@ -154,6 +240,10 @@ pub enum Pipe {
 pub enum Stmt {
     /// `const name = value;`
     Const { name: String, value: Expr },
+    /// `let name = value;` or `let name;`
+    Let { name: String, value: Option<Expr> },
+    /// `value;` (a call, an assignment, `x++`, ...)
+    Expression { value: Expr },
     /// `return value;` or `return;`
     Return { value: Option<Expr> },
     /// `if (test) { then } else { otherwise }`
@@ -189,8 +279,12 @@ pub enum Expr {
     String {
         value: String,
     },
-    /// A handler parameter or a `const`.
+    /// A parameter, a `const` or a `let`.
     Local {
+        name: String,
+    },
+    /// `this.name`, a class field.
+    Field {
         name: String,
     },
     /// `object.property` or `object['property']`.
@@ -234,13 +328,100 @@ pub enum Expr {
         callee: Global,
         args: Vec<Expr>,
     },
+    /// `this.method(args)` or `this.dependency.method(args)`. `class` is the id of the
+    /// class that declares the method.
+    MethodCall {
+        receiver: Receiver,
+        class: String,
+        method: String,
+        args: Vec<Expr>,
+    },
+    /// `object.push(...)`, `object.find(callback)`, ... on an array-typed `object`.
+    /// `callee` is the source text of `object.method`, for V8's error message.
+    ArrayCall {
+        method: ArrayMethod,
+        object: Box<Expr>,
+        args: Vec<Expr>,
+        callee: String,
+    },
+    /// An arrow function passed to an array method: `(item, index) => ...`. An
+    /// expression body is a single `return`.
+    Arrow {
+        params: Vec<String>,
+        body: Vec<Stmt>,
+    },
+    /// `target = value`, `target += value`, ...
+    Assign {
+        target: Target,
+        op: AssignOp,
+        value: Box<Expr>,
+    },
+    /// `target++`, `--target`, ...
+    Update {
+        target: Target,
+        op: UpdateOp,
+        prefix: bool,
+    },
 }
 
+/// An entry of an object literal.
 #[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Property {
-    pub key: String,
-    pub value: Expr,
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Property {
+    /// `key: value` (or the shorthand `key`).
+    Property { key: String, value: Expr },
+    /// `...value`
+    Spread { value: Expr },
+}
+
+/// Whose method a [`Expr::MethodCall`] calls.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Receiver {
+    /// `this`
+    This,
+    /// `this.name`, an injected provider.
+    Dependency { name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ArrayMethod {
+    Push,
+    Find,
+    FindIndex,
+    Filter,
+    Map,
+}
+
+/// What an assignment or update writes to.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Target {
+    /// A parameter or a `let`.
+    Local { name: String },
+    /// `this.name`
+    Field { name: String },
+    /// `object.property` or `object['property']`
+    Member { object: Box<Expr>, property: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum AssignOp {
+    #[serde(rename = "=")]
+    Assign,
+    #[serde(rename = "+=")]
+    Add,
+    #[serde(rename = "-=")]
+    Subtract,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub enum UpdateOp {
+    #[serde(rename = "++")]
+    Increment,
+    #[serde(rename = "--")]
+    Decrement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -251,6 +432,22 @@ pub enum BinaryOp {
     StrictEquals,
     #[serde(rename = "!==")]
     StrictNotEquals,
+    #[serde(rename = "-")]
+    Subtract,
+    #[serde(rename = "*")]
+    Multiply,
+    #[serde(rename = "/")]
+    Divide,
+    #[serde(rename = "%")]
+    Remainder,
+    #[serde(rename = "<")]
+    Less,
+    #[serde(rename = "<=")]
+    LessOrEqual,
+    #[serde(rename = ">")]
+    Greater,
+    #[serde(rename = ">=")]
+    GreaterOrEqual,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

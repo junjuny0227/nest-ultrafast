@@ -4,7 +4,9 @@
 //! JSON ([`ir`]). This crate applies Nest's semantics that do not depend on JavaScript
 //! (route path joining, status codes, `@Header` order, exception classes, registration
 //! order, [`nest`]) and prints a Rust program against `nest-ultrafast-runtime`
-//! ([`codegen`], with handler bodies lowered by [`handler`]).
+//! ([`codegen`], with method bodies lowered by [`handler`]). Dependency injection is
+//! resolved by the runtime's own container, at build time too: [`wiring`] turns what
+//! Nest would reject at startup into located diagnostics.
 //!
 //! The JSON IR is the boundary between the two halves: the frontend can move to another
 //! TypeScript implementation without touching this crate, and the other way round.
@@ -14,9 +16,11 @@ pub mod handler;
 pub mod ir;
 mod naming;
 pub mod nest;
+pub mod wiring;
 
 pub use codegen::generate;
 pub use ir::{IR_VERSION, Program};
+pub use wiring::{Diagnostic, check};
 
 /// Parses the frontend's JSON output.
 pub fn parse_ir(json: &str) -> Result<Program, String> {

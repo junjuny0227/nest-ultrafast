@@ -1,6 +1,11 @@
 //! Nest semantics that do not depend on JavaScript evaluation.
 
-use crate::ir::{HeaderDecorator, HttpMethod, Program};
+use nest_ultrafast_runtime::di::Entry;
+
+use crate::{
+    ir::{Controller, HeaderDecorator, HttpMethod, Route},
+    wiring::{Class, Wiring},
+};
 
 /// The success status Nest sets when the handler has no `@HttpCode()`:
 /// 201 for `POST`, 200 for everything else.
@@ -65,32 +70,40 @@ pub fn builtin_exception(name: &str) -> Option<(u16, &'static str)> {
 
 /// A route in the order Nest registers it with Express.
 pub struct MappedRoute<'a> {
-    pub controller: &'a crate::ir::Controller,
-    pub route: &'a crate::ir::Route,
+    /// The module (index) whose controller instance handles the route.
+    pub module: usize,
+    /// The controller's class index in [`Wiring::classes`].
+    pub class: usize,
+    pub controller: &'a Controller,
+    pub route: &'a Route,
     pub path: String,
     pub status: u16,
     pub headers: Vec<(String, String)>,
 }
 
-/// Nest registers module by module, controller by controller (array order), method by
-/// method (declaration order). Express then uses the first match, so this order is part
-/// of the observable behavior.
-pub fn mapped_routes(program: &Program) -> Result<Vec<MappedRoute<'_>>, String> {
+/// Nest registers module by module in container order (`module_order`, from the
+/// container's plan), controller by controller (`controllers` array order, each class
+/// once), method by method (declaration order). Express then uses the first match, so
+/// this order is part of the observable behavior.
+pub fn mapped_routes<'a>(wiring: &Wiring<'a>, module_order: &[usize]) -> Vec<MappedRoute<'a>> {
     let mut mapped = Vec::new();
-    for module in &program.modules {
-        for controller_id in &module.controllers {
-            let controller = program
-                .controllers
-                .iter()
-                .find(|controller| &controller.id == controller_id)
-                .ok_or_else(|| {
-                    format!(
-                        "module {} lists unknown controller {controller_id}",
-                        module.id
-                    )
-                })?;
+    for &module in module_order {
+        let mut seen = Vec::new();
+        for entry in &wiring.graph.modules[module].controllers {
+            let Entry::Defined(class) = *entry else {
+                continue;
+            };
+            if seen.contains(&class) {
+                continue;
+            }
+            seen.push(class);
+            let Class::Controller(controller) = wiring.classes[class] else {
+                continue;
+            };
             for route in &controller.routes {
                 mapped.push(MappedRoute {
+                    module,
+                    class,
                     controller,
                     route,
                     path: route_path(controller.path.as_deref(), route.path.as_deref()),
@@ -102,7 +115,7 @@ pub fn mapped_routes(program: &Program) -> Result<Vec<MappedRoute<'_>>, String> 
             }
         }
     }
-    Ok(mapped)
+    mapped
 }
 
 #[cfg(test)]
