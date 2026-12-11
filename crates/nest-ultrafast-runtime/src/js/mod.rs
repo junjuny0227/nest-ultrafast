@@ -20,7 +20,9 @@ pub mod uri;
 mod value;
 
 pub use string::JsString;
-pub use value::{Object, TypeError, Value};
+pub use value::{Object, Shared, TypeError, Value};
+
+use crate::exception::Thrown;
 
 /// `a + b`
 pub fn add(a: &Value, b: &Value) -> Result<Value, TypeError> {
@@ -71,6 +73,268 @@ pub fn get(object: &Value, key: &str) -> Result<Value, TypeError> {
 }
 
 /// `JSON.stringify(value)`: a string, or `undefined` for values JSON cannot represent.
-pub fn json_stringify(value: &Value) -> Value {
-    json::stringify(value).map_or(Value::Undefined, Value::String)
+/// A value that contains itself throws.
+pub fn json_stringify(value: &Value) -> Result<Value, TypeError> {
+    Ok(json::stringify(value)?.map_or(Value::Undefined, Value::String))
+}
+
+/// `a - b`
+pub fn subtract(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Number(a.to_number()? - b.to_number()?))
+}
+
+/// `a * b`
+pub fn multiply(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Number(a.to_number()? * b.to_number()?))
+}
+
+/// `a / b`
+pub fn divide(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Number(a.to_number()? / b.to_number()?))
+}
+
+/// `a % b`: the remainder takes the sign of the dividend, like C's `fmod` (and Rust's `%`).
+pub fn remainder(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Number(a.to_number()? % b.to_number()?))
+}
+
+/// `IsLessThan(a, b)`: `None` when either side is `NaN` (every comparison is false).
+/// Two strings compare by UTF-16 code units; anything else as numbers.
+fn less_than(a: &Value, b: &Value) -> Result<Option<bool>, TypeError> {
+    let a = a.to_primitive()?;
+    let b = b.to_primitive()?;
+    if let (Value::String(a), Value::String(b)) = (&a, &b) {
+        return Ok(Some(a.units() < b.units()));
+    }
+    let (a, b) = (a.to_number()?, b.to_number()?);
+    Ok(if a.is_nan() || b.is_nan() {
+        None
+    } else {
+        Some(a < b)
+    })
+}
+
+/// `a < b`
+pub fn lt(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Bool(less_than(a, b)? == Some(true)))
+}
+
+/// `a > b`
+pub fn gt(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    let a = a.to_primitive()?;
+    Ok(Value::Bool(less_than(b, &a)? == Some(true)))
+}
+
+/// `a <= b`
+pub fn le(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    let a = a.to_primitive()?;
+    Ok(Value::Bool(less_than(b, &a)? == Some(false)))
+}
+
+/// `a >= b`
+pub fn ge(a: &Value, b: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Bool(less_than(a, b)? == Some(false)))
+}
+
+/// `x++` and `x--` (and the prefix forms): the old value as a number, and the new one.
+pub fn update(value: &Value, delta: f64) -> Result<(Value, Value), TypeError> {
+    let old = value.to_number()?;
+    Ok((Value::Number(old), Value::Number(old + delta)))
+}
+
+/// `object.key = value`, as strict-mode code does it (TypeScript emits `"use strict"`).
+pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
+    let key = JsString::from(key);
+    match object {
+        Value::Undefined | Value::Null => Err(TypeError(format!(
+            "Cannot set properties of {} (setting '{key}')",
+            if matches!(object, Value::Null) {
+                "null"
+            } else {
+                "undefined"
+            }
+        ))
+        .into()),
+        Value::Object(target) => {
+            target.borrow().set(key, value);
+            Ok(())
+        }
+        Value::Array(items) => {
+            let mut items = items.borrow();
+            match key.array_index().map(|index| index as usize) {
+                Some(index) if index < items.len() => items[index] = value,
+                Some(index) if index == items.len() => items.push(value),
+                _ => {
+                    return Err(Thrown::unsupported(format!(
+                        "setting `{key}` on an array (holes, `length` and named array properties)"
+                    )));
+                }
+            }
+            Ok(())
+        }
+        primitive => {
+            let kind = match primitive {
+                Value::String(_) => "string",
+                Value::Number(_) => "number",
+                _ => "boolean",
+            };
+            Err(TypeError(format!(
+                "Cannot create property '{key}' on {kind} '{}'",
+                primitive.to_js_string()?
+            ))
+            .into())
+        }
+    }
+}
+
+/// An object literal's `key: value`.
+pub fn put(target: &mut Object, key: &str, value: Value) {
+    target.set(JsString::from(key), value);
+}
+
+/// An object literal's `...source`: the own enumerable properties of `source`
+/// (`CopyDataProperties`). `null`, `undefined`, numbers and booleans have none.
+pub fn spread_into(target: &mut Object, source: &Value) {
+    match source {
+        Value::Object(object) => {
+            let entries: Vec<(JsString, Value)> = object
+                .borrow()
+                .entries()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            for (key, value) in entries {
+                target.set(key, value);
+            }
+        }
+        Value::Array(items) => {
+            let items: Vec<Value> = items.borrow().clone();
+            for (index, value) in items.into_iter().enumerate() {
+                target.set(JsString::from(index.to_string().as_str()), value);
+            }
+        }
+        Value::String(text) => {
+            for (index, &unit) in text.units().iter().enumerate() {
+                target.set(
+                    JsString::from(index.to_string().as_str()),
+                    Value::String(JsString::from_units(vec![unit])),
+                );
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The `TypeError` for `receiver.method(...)` when `receiver` is not an array. `callee`
+/// is the callee's source text, which V8 puts in its message.
+fn not_an_array(receiver: &Value, method: &str, callee: &str) -> TypeError {
+    match receiver {
+        Value::Undefined => TypeError(format!(
+            "Cannot read properties of undefined (reading '{method}')"
+        )),
+        Value::Null => TypeError(format!(
+            "Cannot read properties of null (reading '{method}')"
+        )),
+        _ => TypeError(format!("{callee} is not a function")),
+    }
+}
+
+/// `array.push(...items)`: the new length.
+pub fn push(array: &Value, callee: &str, items: Vec<Value>) -> Result<Value, TypeError> {
+    let Value::Array(target) = array else {
+        return Err(not_an_array(array, "push", callee));
+    };
+    let mut target = target.borrow();
+    target.extend(items);
+    Ok(Value::Number(target.len() as f64))
+}
+
+/// The callbacks of `find`, `findIndex`, `filter` and `map` get `(element, index,
+/// array)` and may throw (`E` is what the translated code throws).
+///
+/// Visits `array[0..len]` with `len` read once at the start, as the spec's array
+/// methods do; an element is read again right before its call, so the callback sees
+/// earlier writes. The array is never borrowed while the callback runs.
+fn each<E: From<TypeError>>(
+    array: &Value,
+    method: &str,
+    callee: &str,
+    mut visit: impl FnMut(usize, Value) -> Result<bool, E>,
+) -> Result<(), E> {
+    let Value::Array(items) = array else {
+        return Err(not_an_array(array, method, callee).into());
+    };
+    let len = items.borrow().len();
+    for index in 0..len {
+        let item = items.borrow().get(index).cloned();
+        // Only `find`/`findIndex` visit indices past the current end (as `undefined`);
+        // nothing here can shrink an array, so the others never get there.
+        if !visit(index, item.unwrap_or(Value::Undefined))? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `array.find(callback)`
+pub fn find<E: From<TypeError>>(
+    array: &Value,
+    callee: &str,
+    mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let mut found = Value::Undefined;
+    each::<E>(array, "find", callee, |index, item| {
+        if callback(item.clone(), Value::Number(index as f64), array.clone())?.truthy() {
+            found = item;
+            return Ok(false);
+        }
+        Ok(true)
+    })?;
+    Ok(found)
+}
+
+/// `array.findIndex(callback)`
+pub fn find_index<E: From<TypeError>>(
+    array: &Value,
+    callee: &str,
+    mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let mut found = -1.0;
+    each::<E>(array, "findIndex", callee, |index, item| {
+        if callback(item, Value::Number(index as f64), array.clone())?.truthy() {
+            found = index as f64;
+            return Ok(false);
+        }
+        Ok(true)
+    })?;
+    Ok(Value::Number(found))
+}
+
+/// `array.filter(callback)`: a new array.
+pub fn filter<E: From<TypeError>>(
+    array: &Value,
+    callee: &str,
+    mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let mut kept = Vec::new();
+    each::<E>(array, "filter", callee, |index, item| {
+        if callback(item.clone(), Value::Number(index as f64), array.clone())?.truthy() {
+            kept.push(item);
+        }
+        Ok(true)
+    })?;
+    Ok(Value::array(kept))
+}
+
+/// `array.map(callback)`: a new array.
+pub fn map<E: From<TypeError>>(
+    array: &Value,
+    callee: &str,
+    mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let mut mapped = Vec::new();
+    each::<E>(array, "map", callee, |index, item| {
+        mapped.push(callback(item, Value::Number(index as f64), array.clone())?);
+        Ok(true)
+    })?;
+    Ok(Value::array(mapped))
 }

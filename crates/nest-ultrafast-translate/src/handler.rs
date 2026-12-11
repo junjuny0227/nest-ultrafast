@@ -215,7 +215,7 @@ fn expr(e: &Expr) -> Result<String, String> {
                 (Global::String, None) => "Value::str(\"\")".to_owned(),
                 (Global::Number, Some(arg)) => format!("js::to_number(&{arg})?"),
                 (Global::Number, None) => "Value::Number(0.0)".to_owned(),
-                (Global::JsonStringify, Some(arg)) => format!("js::json_stringify(&{arg})"),
+                (Global::JsonStringify, Some(arg)) => format!("js::json_stringify(&{arg})?"),
                 (Global::JsonStringify, None) => "Value::Undefined".to_owned(),
             }
         }

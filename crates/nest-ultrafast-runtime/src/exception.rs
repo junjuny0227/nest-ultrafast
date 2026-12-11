@@ -111,8 +111,11 @@ impl Thrown {
     /// `"<status> <JSON body>"`, for tests and logs.
     pub fn describe(&self) -> String {
         let (status, body) = self.reply();
-        let body =
-            json::stringify(&body).map_or_else(|| "undefined".to_owned(), |s| s.to_string_lossy());
+        let body = match json::stringify(&body) {
+            Ok(Some(text)) => text.to_string_lossy(),
+            Ok(None) => "undefined".to_owned(),
+            Err(error) => error.to_string(),
+        };
         format!("{status} {body}")
     }
 }

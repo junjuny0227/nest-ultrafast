@@ -11,7 +11,7 @@ use std::{
 
 use nest_ultrafast_runtime::{
     body::{self, Parsed},
-    js::{self, JsString, Value, json, number, uri},
+    js::{self, JsString, Object, Value, json, number, uri},
     querystring,
 };
 use serde_json::{Value as Json, json};
@@ -311,7 +311,7 @@ fn json_parse_matches_v8_including_error_messages() {
     );
     for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
         let actual = match json::parse(input) {
-            Ok(value) => json!({ "ok": units(&json::stringify(&value).unwrap()) }),
+            Ok(value) => json!({ "ok": units(&json::stringify(&value).unwrap().unwrap()) }),
             Err(message) => json!({ "err": units(&message) }),
         };
         assert_eq!(
@@ -342,7 +342,7 @@ fn json_stringify_matches_v8() {
         &format!("{PRELUDE}out(units(JSON.stringify(input.map(str))));"),
         &json!(strings.iter().map(units).collect::<Vec<_>>()),
     );
-    assert_eq!(units(&json::stringify(&values).unwrap()), expected);
+    assert_eq!(units(&json::stringify(&values).unwrap().unwrap()), expected);
 }
 
 #[test]
@@ -379,7 +379,9 @@ fn object_key_order_matches_v8() {
         for (i, key) in keys.iter().enumerate() {
             object.set(JsString::from(key.as_str()), Value::Number(i as f64));
         }
-        let actual = json::stringify(&Value::from_object(object)).unwrap();
+        let actual = json::stringify(&Value::from_object(object))
+            .unwrap()
+            .unwrap();
         assert_eq!(
             actual.to_string_lossy(),
             expected.as_str().unwrap(),
@@ -449,6 +451,175 @@ fn string_conversion_and_plus_match_v8() {
     }
 }
 
+/// `String(n)` with `-0` told apart.
+fn number_text(value: &Value) -> String {
+    match value {
+        Value::Number(n) if *n == 0.0 && n.is_sign_negative() => "-0".to_owned(),
+        other => other.to_js_string().unwrap().to_string_lossy(),
+    }
+}
+
+#[test]
+fn arithmetic_comparison_and_spread_match_v8() {
+    let universe = r#"[undefined, null, true, false, 0, -0, 1.5, -7, 3, NaN, Infinity, -Infinity, 1e21, "", "1", "10", "9", "a", "ab", "B", [], [2], [1, 2], {}, {"x": 1, "2": 0}]"#;
+    let values = vec![
+        Value::Undefined,
+        Value::Null,
+        Value::Bool(true),
+        Value::Bool(false),
+        Value::Number(0.0),
+        Value::Number(-0.0),
+        Value::Number(1.5),
+        Value::Number(-7.0),
+        Value::Number(3.0),
+        Value::Number(f64::NAN),
+        Value::Number(f64::INFINITY),
+        Value::Number(f64::NEG_INFINITY),
+        Value::Number(1e21),
+        Value::str(""),
+        Value::str("1"),
+        Value::str("10"),
+        Value::str("9"),
+        Value::str("a"),
+        Value::str("ab"),
+        Value::str("B"),
+        Value::array(vec![]),
+        Value::array(vec![Value::Number(2.0)]),
+        Value::array(vec![Value::Number(1.0), Value::Number(2.0)]),
+        Value::object(vec![]),
+        Value::object(vec![("x", Value::Number(1.0)), ("2", Value::Number(0.0))]),
+    ];
+    let expected = node(
+        &format!(
+            "{PRELUDE}const u = {universe}; const n = (v) => Object.is(v, -0) ? '-0' : String(v); const r = []; \
+             for (const a of u) {{ let x = a; const post = x++; let y = a; --y; \
+             r.push(['spread', JSON.stringify({{ k: 1, ...a }}), n(post), n(x), n(y)]); \
+             for (const b of u) r.push([n(a - b), n(a * b), n(a / b), n(a % b), a < b, a > b, a <= b, a >= b].map(String)); }} out(r);"
+        ),
+        &json!(null),
+    );
+    let mut expected = expected.as_array().unwrap().iter();
+    for a in &values {
+        let mut spread = Object::new();
+        js::put(&mut spread, "k", Value::Number(1.0));
+        js::spread_into(&mut spread, a);
+        let (post, x) = js::update(a, 1.0).unwrap();
+        let (_, y) = js::update(a, -1.0).unwrap();
+        let actual = json!([
+            "spread",
+            json::stringify(&Value::from_object(spread))
+                .unwrap()
+                .unwrap()
+                .to_string_lossy(),
+            number_text(&post),
+            number_text(&x),
+            number_text(&y),
+        ]);
+        assert_eq!(&actual, expected.next().unwrap(), "{a:?}");
+        for b in &values {
+            let actual = json!([
+                number_text(&js::subtract(a, b).unwrap()),
+                number_text(&js::multiply(a, b).unwrap()),
+                number_text(&js::divide(a, b).unwrap()),
+                number_text(&js::remainder(a, b).unwrap()),
+                number_text(&js::lt(a, b).unwrap()),
+                number_text(&js::gt(a, b).unwrap()),
+                number_text(&js::le(a, b).unwrap()),
+                number_text(&js::ge(a, b).unwrap()),
+            ]);
+            assert_eq!(&actual, expected.next().unwrap(), "{a:?} op {b:?}");
+        }
+    }
+}
+
+#[test]
+fn array_methods_and_assignment_errors_match_v8() {
+    // The callbacks push while iterating and read the array's later elements: `find`,
+    // `filter` and `map` visit the original length only and see earlier writes.
+    let expected = node(
+        &format!(
+            "{PRELUDE}const a = [1, 2, 3]; const seen = []; \
+             const found = a.find((x, i, arr) => {{ seen.push(x, i, arr.length); if (i === 0) {{ arr.push(9); arr[1] = 20; }} return x > 15; }}); \
+             const filtered = a.filter((x) => x !== 3); const mapped = a.map((x, i) => x + i); const idx = a.findIndex((x) => x === 9); \
+             const errors = []; for (const [t, k] of [[undefined, 'p'], [null, 'q'], ['s', 'r'], [1, 's'], [true, 't']]) {{ try {{ 'use strict'; (function () {{ 'use strict'; t[k] = 1; }})(); }} catch (e) {{ errors.push(e.message); }} }} \
+             out([found, seen, filtered, mapped, idx, a.push(7, 8), a, errors]);"
+        ),
+        &json!(null),
+    );
+    let a = Value::array(vec![
+        Value::Number(1.0),
+        Value::Number(2.0),
+        Value::Number(3.0),
+    ]);
+    let seen = Value::array(vec![]);
+    let found = js::find::<js::TypeError>(&a, "a.find", |x, i, arr| {
+        js::push(
+            &seen,
+            "seen.push",
+            vec![x.clone(), i.clone(), js::get(&arr, "length")?],
+        )?;
+        if js::strict_equals(&i, &Value::Number(0.0)) {
+            js::push(&arr, "arr.push", vec![Value::Number(9.0)])?;
+            js::set(&arr, "1", Value::Number(20.0)).unwrap();
+        }
+        js::gt(&x, &Value::Number(15.0))
+    })
+    .unwrap();
+    let filtered = js::filter::<js::TypeError>(&a, "a.filter", |x, _, _| {
+        Ok(Value::Bool(!js::strict_equals(&x, &Value::Number(3.0))))
+    })
+    .unwrap();
+    let mapped = js::map::<js::TypeError>(&a, "a.map", |x, i, _| js::add(&x, &i)).unwrap();
+    let idx = js::find_index::<js::TypeError>(&a, "a.findIndex", |x, _, _| {
+        Ok(Value::Bool(js::strict_equals(&x, &Value::Number(9.0))))
+    })
+    .unwrap();
+    let pushed = js::push(&a, "a.push", vec![Value::Number(7.0), Value::Number(8.0)]).unwrap();
+    let errors: Vec<Value> = [
+        (Value::Undefined, "p"),
+        (Value::Null, "q"),
+        (Value::str("s"), "r"),
+        (Value::Number(1.0), "s"),
+        (Value::Bool(true), "t"),
+    ]
+    .into_iter()
+    .map(
+        |(target, key)| match js::set(&target, key, Value::Number(1.0)) {
+            Err(nest_ultrafast_runtime::Thrown::Error(message)) => {
+                Value::str(message.strip_prefix("TypeError: ").unwrap())
+            }
+            other => panic!("{other:?}"),
+        },
+    )
+    .collect();
+    let actual = Value::array(vec![
+        found,
+        seen,
+        filtered,
+        mapped,
+        idx,
+        pushed,
+        a.clone(),
+        Value::array(errors),
+    ]);
+    let actual: Json =
+        serde_json::from_str(&json::stringify(&actual).unwrap().unwrap().to_string_lossy())
+            .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(
+        js::map::<js::TypeError>(&Value::Undefined, "this.cats.map", |x, _, _| Ok(x))
+            .unwrap_err()
+            .0,
+        "Cannot read properties of undefined (reading 'map')"
+    );
+    assert_eq!(
+        js::push(&Value::str("x"), "name.push", vec![])
+            .unwrap_err()
+            .0,
+        "name.push is not a function"
+    );
+}
+
 fn query_corpus() -> Vec<String> {
     let mut corpus: Vec<String> = [
         "",
@@ -506,7 +677,7 @@ fn querystring_parse_matches_node() {
     for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
         let parsed = Value::from_object(querystring::parse(&JsString::from(input.as_str())));
         assert_eq!(
-            units(&json::stringify(&parsed).unwrap()),
+            units(&json::stringify(&parsed).unwrap().unwrap()),
             *expected,
             "querystring.parse({input:?}): {}",
             from_units(expected)
@@ -565,7 +736,7 @@ fn urlencoded_bodies_match_body_parser() {
             input.as_bytes(),
         );
         let actual = match parsed {
-            Parsed::Body(value) => units(&json::stringify(&value).unwrap()),
+            Parsed::Body(value) => units(&json::stringify(&value).unwrap().unwrap()),
             Parsed::Failed(thrown) => panic!("{input:?}: {}", thrown.describe()),
         };
         assert_eq!(

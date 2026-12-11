@@ -1,18 +1,43 @@
 //! `JSON.stringify` and `JSON.parse` with V8's exact output and error messages.
 
-use std::sync::Arc;
+use super::{JsString, Object, TypeError, Value, number};
 
-use super::{JsString, Object, Value, number};
-
-/// `JSON.stringify(value)`; `None` is `undefined` (nothing to serialize).
-pub fn stringify(value: &Value) -> Option<JsString> {
+/// `JSON.stringify(value)`; `Ok(None)` is `undefined` (nothing to serialize). A value
+/// that contains itself is V8's `TypeError` (only its first line: the rest names the
+/// path, which only ever reaches a log).
+pub fn stringify(value: &Value) -> Result<Option<JsString>, TypeError> {
     let mut out = JsString::new();
-    write_value(value, &mut out).then_some(out)
+    let mut stack = Vec::new();
+    Ok(write_value(value, &mut out, &mut stack)?.then_some(out))
 }
 
-fn write_value(value: &Value, out: &mut JsString) -> bool {
+fn write_value(
+    value: &Value,
+    out: &mut JsString,
+    stack: &mut Vec<usize>,
+) -> Result<bool, TypeError> {
+    if let Some(address) = value.address() {
+        if stack.contains(&address) {
+            return Err(TypeError(
+                "Converting circular structure to JSON".to_owned(),
+            ));
+        }
+        stack.push(address);
+    }
+    let written = write_inner(value, out, stack);
+    if value.address().is_some() {
+        stack.pop();
+    }
+    written
+}
+
+fn write_inner(
+    value: &Value,
+    out: &mut JsString,
+    stack: &mut Vec<usize>,
+) -> Result<bool, TypeError> {
     match value {
-        Value::Undefined => return false,
+        Value::Undefined => return Ok(false),
         Value::Null => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Number(n) if n.is_finite() => out.push_str(&number::to_string(*n)),
@@ -20,11 +45,11 @@ fn write_value(value: &Value, out: &mut JsString) -> bool {
         Value::String(s) => quote(s, out),
         Value::Array(items) => {
             out.push_str("[");
-            for (i, item) in items.iter().enumerate() {
+            for (i, item) in items.borrow().iter().enumerate() {
                 if i > 0 {
                     out.push_str(",");
                 }
-                if !write_value(item, out) {
+                if !write_value(item, out, stack)? {
                     out.push_str("null");
                 }
             }
@@ -33,7 +58,7 @@ fn write_value(value: &Value, out: &mut JsString) -> bool {
         Value::Object(object) => {
             out.push_str("{");
             let mut first = true;
-            for (key, item) in object.entries() {
+            for (key, item) in object.borrow().entries() {
                 if matches!(item, Value::Undefined) {
                     continue;
                 }
@@ -43,12 +68,12 @@ fn write_value(value: &Value, out: &mut JsString) -> bool {
                 first = false;
                 quote(key, out);
                 out.push_str(":");
-                write_value(item, out);
+                write_value(item, out, stack)?;
             }
             out.push_str("}");
         }
     }
-    true
+    Ok(true)
 }
 
 /// `QuoteJSONString` (well-formed `JSON.stringify`: lone surrogates are escaped).
@@ -281,7 +306,7 @@ impl Parser<'_> {
         self.skip_whitespace();
         if self.peek() == Some(unit('}')) {
             self.pos += 1;
-            return Ok(Value::Object(Arc::new(object)));
+            return Ok(Value::from_object(object));
         }
         let mut first = true;
         loop {
@@ -310,7 +335,7 @@ impl Parser<'_> {
                 }
                 Some(c) if c == unit('}') => {
                     self.pos += 1;
-                    return Ok(Value::Object(Arc::new(object)));
+                    return Ok(Value::from_object(object));
                 }
                 _ => return Err(self.error_at(Message::ExpectedCommaOrRBrace)),
             }
@@ -323,7 +348,7 @@ impl Parser<'_> {
         self.skip_whitespace();
         if self.peek() == Some(unit(']')) {
             self.pos += 1;
-            return Ok(Value::Array(Arc::new(items)));
+            return Ok(Value::array(items));
         }
         loop {
             items.push(self.value()?);
@@ -335,7 +360,7 @@ impl Parser<'_> {
                 }
                 Some(c) if c == unit(']') => {
                     self.pos += 1;
-                    return Ok(Value::Array(Arc::new(items)));
+                    return Ok(Value::array(items));
                 }
                 _ => return Err(self.error_at(Message::ExpectedCommaOrRBrack)),
             }
@@ -468,12 +493,26 @@ mod tests {
             ),
         ]);
         assert_eq!(
-            stringify(&value).unwrap().to_string_lossy(),
+            stringify(&value).unwrap().unwrap().to_string_lossy(),
             "{\"a\":\"\u{2028}\\u001f\\\"\\\\\\n\",\"n\":0,\"x\":[null,null]}"
         );
         let lone = Value::String(JsString::from_units(vec![0xD800, 0x61]));
-        assert_eq!(stringify(&lone).unwrap().to_string_lossy(), "\"\\ud800a\"");
-        assert!(stringify(&Value::Undefined).is_none());
+        assert_eq!(
+            stringify(&lone).unwrap().unwrap().to_string_lossy(),
+            "\"\\ud800a\""
+        );
+        assert!(stringify(&Value::Undefined).unwrap().is_none());
+        let shared = Value::array(vec![]);
+        let twice = Value::array(vec![shared.clone(), shared]);
+        assert_eq!(
+            stringify(&twice).unwrap().unwrap().to_string_lossy(),
+            "[[],[]]"
+        );
+        let cycle = Value::array(vec![]);
+        if let Value::Array(items) = &cycle {
+            items.borrow().push(cycle.clone());
+        }
+        assert!(stringify(&cycle).is_err());
     }
 
     #[test]
@@ -483,7 +522,7 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            stringify(&value).unwrap().to_string_lossy(),
+            stringify(&value).unwrap().unwrap().to_string_lossy(),
             r#"{"10":"ten","b":2,"a":[true,null,-500]}"#
         );
     }

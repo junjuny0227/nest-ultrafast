@@ -325,7 +325,7 @@ fn parse_urlencoded(text: &JsString, charset: &str) -> Parsed {
             None => temp.set(key, value),
             Some(existing) => {
                 if let (Value::Array(items), true) = (&mut *existing, combined.contains(&key)) {
-                    std::sync::Arc::make_mut(items).push(value);
+                    items.borrow().push(value);
                 } else {
                     let first = std::mem::replace(existing, Value::Undefined);
                     *existing = Value::array(vec![first, value]);
@@ -423,6 +423,7 @@ mod tests {
             text.as_bytes(),
         ) {
             Parsed::Body(value) => Ok(json::stringify(&value)
+                .unwrap()
                 .map_or_else(|| "undefined".to_owned(), |s| s.to_string_lossy())),
             Parsed::Failed(thrown) => Err(thrown.describe()),
         }

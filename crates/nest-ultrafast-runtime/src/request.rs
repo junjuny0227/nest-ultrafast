@@ -1,6 +1,6 @@
 //! The request as a route handler's parameter decorators see it.
 
-use std::{cell::OnceCell, sync::Arc};
+use std::cell::OnceCell;
 
 use crate::{
     express::{HeaderValue, RequestHead},
@@ -93,7 +93,7 @@ impl<'a> Request<'a> {
                     let value = match value {
                         HeaderValue::One(value) => Value::String(value),
                         HeaderValue::Many(values) => {
-                            Value::Array(Arc::new(values.into_iter().map(Value::String).collect()))
+                            Value::array(values.into_iter().map(Value::String).collect())
                         }
                     };
                     object.set(JsString::from(name.as_str()), value);

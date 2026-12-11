@@ -5,6 +5,7 @@
 //! (Express 5) sends, so the two can be compared response by response:
 //!
 //! - [`js`]: JavaScript values and operators, which translated handler bodies run on.
+//! - [`realm`]: one thread of JavaScript at a time, as on Node's event loop.
 //! - [`router`]: Express route matching, literal segments and `:name` parameters.
 //! - [`querystring`], [`body`]: `req.query` and Nest's default JSON/urlencoded parsers.
 //! - [`request`]: what `@Param`, `@Query`, `@Body` and `@Headers` read.
@@ -21,6 +22,7 @@ pub mod express;
 pub mod js;
 pub mod pipes;
 pub mod querystring;
+pub mod realm;
 pub mod request;
 pub mod router;
 mod server;
@@ -32,5 +34,9 @@ pub use request::Request;
 
 /// Everything generated code needs, in one import.
 pub mod prelude {
-    pub use crate::{App, Method, Outcome, Port, Request, Route, Thrown, Value, js, pipes};
+    pub use crate::{
+        App, Method, Outcome, Port, Request, Route, Thrown, Value,
+        js::{self, Object},
+        pipes,
+    };
 }

@@ -1,6 +1,10 @@
 //! [`Value`]: a JavaScript value and the abstract operations handlers use on it.
 
-use std::{fmt, sync::Arc};
+use std::{
+    cell::RefCell,
+    fmt,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+};
 
 use super::{JsString, number};
 
@@ -21,9 +25,38 @@ pub enum Value {
     Bool(bool),
     Number(f64),
     String(JsString),
-    /// Arrays are dense here: nothing a handler can build has holes.
-    Array(Arc<Vec<Value>>),
-    Object(Arc<Object>),
+    /// Arrays are dense here: nothing a handler can build has holes. Like every
+    /// JavaScript object, an array is shared by reference and mutable in place.
+    Array(Arc<Shared<Vec<Value>>>),
+    Object(Arc<Shared<Object>>),
+}
+
+/// The heap cell behind a JavaScript array or object.
+///
+/// JavaScript code runs on one thread at a time (the realm lock, [`crate::realm`]), as in
+/// Node, so this lock is never contended. It is what lets several requests share one
+/// mutable value soundly. Never hold a borrow while running other JavaScript code (a
+/// callback), and check for cycles before borrowing a nested value.
+pub struct Shared<T>(Mutex<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Shared(Mutex::new(value))
+    }
+
+    pub fn borrow(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.try_lock() {
+            Ok(value) => value.fmt(f),
+            // Borrowed further up: a cycle.
+            Err(_) => f.write_str("<cycle>"),
+        }
+    }
 }
 
 /// A plain object. Properties are kept in JavaScript's order: array-index keys first in
@@ -98,13 +131,19 @@ impl Object {
     }
 }
 
+thread_local! {
+    /// Arrays being joined by `Array.prototype.toString` on this thread. V8 joins an
+    /// array that contains itself as an empty string instead of recursing.
+    static JOINING: RefCell<Vec<usize>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Value {
     pub fn str(text: &str) -> Value {
         Value::String(JsString::from(text))
     }
 
     pub fn array(items: Vec<Value>) -> Value {
-        Value::Array(Arc::new(items))
+        Value::Array(Arc::new(Shared::new(items)))
     }
 
     /// An object literal: `{ k1: v1, k2: v2 }` (a later duplicate key overwrites in place).
@@ -113,11 +152,20 @@ impl Value {
         for (key, value) in properties {
             object.set(JsString::from(key), value);
         }
-        Value::Object(Arc::new(object))
+        Value::from_object(object)
     }
 
     pub fn from_object(object: Object) -> Value {
-        Value::Object(Arc::new(object))
+        Value::Object(Arc::new(Shared::new(object)))
+    }
+
+    /// Identity of an array or object (`===` and cycle checks).
+    pub(crate) fn address(&self) -> Option<usize> {
+        match self {
+            Value::Array(items) => Some(Arc::as_ptr(items) as *const () as usize),
+            Value::Object(object) => Some(Arc::as_ptr(object) as *const () as usize),
+            _ => None,
+        }
     }
 
     pub fn is_nullish(&self) -> bool {
@@ -170,20 +218,20 @@ impl Value {
             Value::Bool(b) => JsString::from(if *b { "true" } else { "false" }),
             Value::Number(n) => JsString::from(number::to_string(*n)),
             Value::String(s) => s.clone(),
-            // `Array.prototype.toString` is `join(',')`; null and undefined are empty.
+            // `Array.prototype.toString` is `join(',')`; null and undefined are empty,
+            // and so is an array already being joined (a cycle).
             Value::Array(items) => {
-                let mut out = JsString::new();
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(",");
-                    }
-                    if !item.is_nullish() {
-                        out.push_js(&item.to_js_string()?);
-                    }
+                let address = Arc::as_ptr(items) as *const () as usize;
+                if JOINING.with(|joining| joining.borrow().contains(&address)) {
+                    return Ok(JsString::new());
                 }
-                out
+                let snapshot: Vec<Value> = items.borrow().clone();
+                JOINING.with(|joining| joining.borrow_mut().push(address));
+                let joined = join(&snapshot);
+                JOINING.with(|joining| joining.borrow_mut().pop());
+                joined?
             }
-            Value::Object(object) if object.null_prototype => {
+            Value::Object(object) if object.borrow().null_prototype => {
                 return Err(TypeError(
                     "Cannot convert object to primitive value".to_owned(),
                 ));
@@ -227,14 +275,21 @@ impl Value {
                     None => Value::Undefined,
                 }
             }),
-            Value::Array(items) => Ok(if key.eq_str("length") {
-                Value::Number(items.len() as f64)
-            } else {
-                key.array_index()
-                    .and_then(|i| items.get(i as usize).cloned())
-                    .unwrap_or(Value::Undefined)
-            }),
-            Value::Object(object) => Ok(object.get(key).cloned().unwrap_or(Value::Undefined)),
+            Value::Array(items) => {
+                let items = items.borrow();
+                Ok(if key.eq_str("length") {
+                    Value::Number(items.len() as f64)
+                } else {
+                    key.array_index()
+                        .and_then(|i| items.get(i as usize).cloned())
+                        .unwrap_or(Value::Undefined)
+                })
+            }
+            Value::Object(object) => Ok(object
+                .borrow()
+                .get(key)
+                .cloned()
+                .unwrap_or(Value::Undefined)),
             Value::Bool(_) | Value::Number(_) => Ok(Value::Undefined),
         }
     }
@@ -242,12 +297,12 @@ impl Value {
     /// `Object.hasOwn(value, key)` for the values a request body can be.
     pub fn has_own(&self, key: &JsString) -> bool {
         match self {
-            Value::Object(object) => object.get(key).is_some(),
+            Value::Object(object) => object.borrow().get(key).is_some(),
             Value::Array(items) => {
                 key.eq_str("length")
                     || key
                         .array_index()
-                        .is_some_and(|i| (i as usize) < items.len())
+                        .is_some_and(|i| (i as usize) < items.borrow().len())
             }
             Value::String(s) => {
                 key.eq_str("length") || key.array_index().is_some_and(|i| (i as usize) < s.len())
@@ -255,6 +310,20 @@ impl Value {
             _ => false,
         }
     }
+}
+
+/// The items of `Array.prototype.join(',')`.
+fn join(items: &[Value]) -> Result<JsString, TypeError> {
+    let mut out = JsString::new();
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push_str(",");
+        }
+        if !item.is_nullish() {
+            out.push_js(&item.to_js_string()?);
+        }
+    }
+    Ok(out)
 }
 
 impl From<&str> for Value {
@@ -287,7 +356,7 @@ mod tests {
     use crate::js::{add, json};
 
     fn json_of(value: &Value) -> String {
-        json::stringify(value).unwrap().to_string_lossy()
+        json::stringify(value).unwrap().unwrap().to_string_lossy()
     }
 
     #[test]

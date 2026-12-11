@@ -6,6 +6,7 @@ use crate::{
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
     js::{Value, json, number},
+    realm,
     request::Request,
     router::Match,
 };
@@ -49,6 +50,8 @@ pub(crate) fn dispatch(routes: &[Route], request: &RequestHead, body: &[u8]) -> 
             continue;
         }
         let input = Request::new(request, params, body);
+        // From the pipes to `res.json`, Node runs the request without interruption.
+        let _realm = realm::enter();
         // Nest sets the status and the `@Header()` headers before the pipes run, so
         // they stay on an error reply too (which only changes the status).
         return match (route.handler)(&input) {
@@ -75,12 +78,15 @@ fn reply(
 ) -> Outgoing {
     let payload = match value {
         Value::Undefined | Value::Null => None,
-        Value::Array(_) | Value::Object(_) => Some(Payload {
-            content_type: APPLICATION_JSON,
-            body: json::stringify(value)
-                .expect("objects always serialize")
-                .to_utf8(),
-        }),
+        Value::Array(_) | Value::Object(_) => match json::stringify(value) {
+            Ok(body) => Some(Payload {
+                content_type: APPLICATION_JSON,
+                body: body.expect("objects always serialize").to_utf8(),
+            }),
+            // `res.json()` throws (a value that contains itself); the exception filter
+            // answers instead.
+            Err(error) => return reply_thrown(request, headers, &Thrown::from(error)),
+        },
         primitive => Some(Payload {
             content_type: TEXT_HTML,
             body: primitive
@@ -179,6 +185,54 @@ mod tests {
         assert_eq!(out.header("x-trace"), Some("on"));
         let out = dispatch(&routes(), &request("GET", "/cats/7"), b"");
         assert_eq!((out.status, body(&out)), (200, "7"));
+    }
+
+    #[test]
+    fn handlers_run_one_at_a_time_like_node() {
+        // A read-modify-write that yields in the middle: without the realm lock,
+        // concurrent requests would lose updates that Node never loses.
+        let counter = std::sync::Arc::new(crate::js::Shared::new(Value::Number(0.0)));
+        let field = std::sync::Arc::clone(&counter);
+        let routes = std::sync::Arc::new(vec![Route::new(Method::Post, "/inc", 201, move |_| {
+            let old = field.borrow().clone();
+            std::thread::yield_now();
+            let new = crate::js::add(&old, &Value::Number(1.0))?;
+            *field.borrow() = new.clone();
+            Ok(new)
+        })]);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let routes = std::sync::Arc::clone(&routes);
+                std::thread::spawn(move || {
+                    for _ in 0..500 {
+                        assert_eq!(dispatch(&routes, &request("POST", "/inc"), b"").status, 201);
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(counter.borrow().strict_equals(&Value::Number(4000.0)));
+    }
+
+    #[test]
+    fn a_result_that_contains_itself_is_a_500() {
+        let routes = vec![
+            Route::new(Method::Get, "/cycle", 200, |_| {
+                let list = Value::array(vec![]);
+                crate::js::push(&list, "list.push", vec![list.clone()])?;
+                Ok(list)
+            })
+            .header("X-Trace", "on"),
+        ];
+        let out = dispatch(&routes, &request("GET", "/cycle"), b"");
+        assert_eq!(out.status, 500);
+        assert_eq!(out.header("x-trace"), Some("on"));
+        assert_eq!(
+            body(&out),
+            r#"{"statusCode":500,"message":"Internal server error"}"#
+        );
     }
 
     #[test]

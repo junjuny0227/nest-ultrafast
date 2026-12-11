@@ -146,7 +146,7 @@ fn add_key_val(obj: &mut Object, key: &[u16], value: &[u16], key_encoded: bool, 
     }
     match obj.get_mut(&key) {
         None => obj.set(key, Value::String(value)),
-        Some(Value::Array(items)) => std::sync::Arc::make_mut(items).push(Value::String(value)),
+        Some(Value::Array(items)) => items.borrow().push(Value::String(value)),
         Some(current) => {
             let first = std::mem::replace(current, Value::Undefined);
             *current = Value::array(vec![first, Value::String(value)]);
@@ -166,7 +166,7 @@ mod tests {
 
     fn query(qs: &str) -> String {
         let object = Value::from_object(parse(&JsString::from(qs)));
-        json::stringify(&object).unwrap().to_string_lossy()
+        json::stringify(&object).unwrap().unwrap().to_string_lossy()
     }
 
     #[test]
