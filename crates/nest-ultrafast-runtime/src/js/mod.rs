@@ -238,6 +238,15 @@ fn not_an_array(receiver: &Value, method: &str, callee: &str) -> TypeError {
     }
 }
 
+/// Reads `object.method` before a call: `null` and `undefined` throw here, before the
+/// arguments are evaluated, as in JavaScript.
+pub fn method_of(object: &Value, method: &str) -> Result<(), TypeError> {
+    if object.is_nullish() {
+        return Err(not_an_array(object, method, ""));
+    }
+    Ok(())
+}
+
 /// `array.push(...items)`: the new length.
 pub fn push(array: &Value, callee: &str, items: Vec<Value>) -> Result<Value, TypeError> {
     let Value::Array(target) = array else {
