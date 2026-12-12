@@ -5,7 +5,7 @@
     "commit": "41d2d064e13c48999ef71f60cbefd6e549b88012",
     "directory": "sample"
   },
-  "nestUltrafast": "6b935e2f248dc059a16d3aa79fbc0a8e00d9aec3",
+  "nestUltrafast": "0b6d04e61129d285df021c19b3fdc982d4787786",
   "node": "v26.13.0",
   "summary": {
     "total": 39,
@@ -16,11 +16,11 @@
       "unsupported": 38
     },
     "codes": {
-      "NU0005": 20,
-      "NU0004": 18,
+      "NU0004": 19,
+      "NU0005": 19,
       "NU0006": 15,
       "NU0001": 12,
-      "NU0007": 11,
+      "NU0007": 8,
       "NU0003": 4,
       "NU0000": 3,
       "NU0008": 3
@@ -84,13 +84,12 @@
         }
       },
       "diagnostics": {
-        "count": 6,
+        "count": 5,
         "codes": [
           "NU0001",
           "NU0004",
           "NU0005",
-          "NU0006",
-          "NU0007"
+          "NU0006"
         ],
         "items": [
           {
@@ -112,14 +111,7 @@
             "file": "src/math/math.module.ts",
             "line": 8,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/math/math.controller.ts",
-            "line": 8,
-            "column": 15,
-            "message": "`@Inject` on constructor parameters is not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
           },
           {
             "code": "NU0004",
@@ -149,13 +141,12 @@
         }
       },
       "diagnostics": {
-        "count": 9,
+        "count": 7,
         "codes": [
           "NU0001",
           "NU0004",
           "NU0005",
-          "NU0006",
-          "NU0007"
+          "NU0006"
         ],
         "items": [
           {
@@ -177,21 +168,7 @@
             "file": "src/hero/hero.module.ts",
             "line": 8,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/hero/hero.controller.ts",
-            "line": 25,
-            "column": 15,
-            "message": "`@Inject` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/hero/hero.controller.ts",
-            "line": 28,
-            "column": 26,
-            "message": "this call is not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
           },
           {
             "code": "NU0004",
@@ -247,14 +224,14 @@
             "file": "src/app.module.ts",
             "line": 7,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
           },
           {
             "code": "NU0005",
             "file": "src/users/users.module.ts",
             "line": 8,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
           },
           {
             "code": "NU0007",
@@ -317,14 +294,14 @@
             "file": "src/app.module.ts",
             "line": 7,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`MongooseModule.forRoot()`)"
           },
           {
             "code": "NU0005",
             "file": "src/cats/cats.module.ts",
             "line": 8,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`MongooseModule.forFeature()`)"
           },
           {
             "code": "NU0007",
@@ -394,14 +371,14 @@
             "file": "src/app.module.ts",
             "line": 7,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forRoot()`)"
           },
           {
             "code": "NU0005",
             "file": "src/users/users.module.ts",
             "line": 8,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forFeature()`)"
           },
           {
             "code": "NU0007",
@@ -645,7 +622,7 @@
             "file": "src/app.module.ts",
             "line": 10,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`GraphQLModule.forRoot()`)"
           }
         ]
       }
@@ -673,14 +650,14 @@
             "file": "src/app.module.ts",
             "line": 8,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
           },
           {
             "code": "NU0005",
             "file": "src/photo/photo.module.ts",
             "line": 8,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
           },
           {
             "code": "NU0007",
@@ -710,11 +687,10 @@
         }
       },
       "diagnostics": {
-        "count": 6,
+        "count": 5,
         "codes": [
           "NU0004",
-          "NU0005",
-          "NU0007"
+          "NU0005"
         ],
         "items": [
           {
@@ -730,13 +706,6 @@
             "line": 6,
             "column": 13,
             "message": "spread elements in `exports` are not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/cats/cats.service.ts",
-            "line": 8,
-            "column": 15,
-            "message": "`@Inject` on constructor parameters is not supported yet"
           },
           {
             "code": "NU0004",
@@ -983,7 +952,7 @@
             "file": "src/auth/auth.module.ts",
             "line": 13,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`JwtModule.register()`)"
           },
           {
             "code": "NU0007",
@@ -1053,7 +1022,7 @@
             "file": "src/app.module.ts",
             "line": 6,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`CacheModule.register()`)"
           },
           {
             "code": "NU0001",
@@ -1257,7 +1226,7 @@
             "file": "src/app.module.ts",
             "line": 11,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`ServeStaticModule.forRoot()`)"
           }
         ]
       }
@@ -1273,24 +1242,17 @@
         }
       },
       "diagnostics": {
-        "count": 2,
+        "count": 1,
         "codes": [
-          "NU0005"
+          "NU0004"
         ],
         "items": [
           {
-            "code": "NU0005",
-            "file": "src/users/users.module.ts",
-            "line": 7,
-            "column": 13,
-            "message": "dynamic modules are not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/orders/orders.module.ts",
-            "line": 7,
-            "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "code": "NU0004",
+            "file": "src/id-generator/id-generator.ts",
+            "line": 16,
+            "column": 38,
+            "message": "this call is not supported yet"
           }
         ]
       }
@@ -1318,14 +1280,14 @@
             "file": "src/app.module.ts",
             "line": 8,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`BullModule.forRoot()`)"
           },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
             "line": 14,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`BullModule.registerQueue()`)"
           },
           {
             "code": "NU0007",
@@ -1374,7 +1336,7 @@
             "file": "src/app.module.ts",
             "line": 6,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`ScheduleModule.forRoot()`)"
           },
           {
             "code": "NU0004",
@@ -1484,7 +1446,7 @@
             "file": "src/app.module.ts",
             "line": 9,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`MulterModule.register()`)"
           },
           {
             "code": "NU0001",
@@ -1554,7 +1516,7 @@
             "file": "src/app.module.ts",
             "line": 6,
             "column": 13,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`EventEmitterModule.forRoot()`)"
           },
           {
             "code": "NU0004",
@@ -1799,14 +1761,14 @@
             "file": "src/app.module.ts",
             "line": 22,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`DrizzleModule.forRootAsync()`)"
           },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
             "line": 30,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`OutboxModule.forRootAsync()`)"
           },
           {
             "code": "NU0007",
@@ -1951,9 +1913,9 @@
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
-            "line": 68,
-            "column": 5,
-            "message": "custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet"
+            "line": 71,
+            "column": 16,
+            "message": "this token is not supported yet"
           }
         ]
       }
@@ -2016,14 +1978,14 @@
             "file": "src/app.module.ts",
             "line": 12,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)"
           },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
             "line": 13,
             "column": 5,
-            "message": "dynamic modules are not supported yet"
+            "message": "dynamic modules of packages are not supported yet (`StorageModule.forRootAsync()`)"
           },
           {
             "code": "NU0007",
