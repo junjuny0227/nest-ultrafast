@@ -31,12 +31,11 @@ jobs:
 
       # Caches the workspace target/ and the generated projects of the difftest apps
       # (`nest-ultrafast build` compiles each app in <app>/.nest-ultrafast/target).
+      # A glob, so every app under difftest/apps/ is covered without listing it here.
       - uses: Swatinem/rust-cache@v2
         with:
           cache-directories: |
-            difftest/apps/hello-world/.nest-ultrafast/target
-            difftest/apps/params/.nest-ultrafast/target
-            difftest/apps/di/.nest-ultrafast/target
+            difftest/apps/*/.nest-ultrafast/target
 
       # package.json engines: node >= 22.
       - uses: actions/setup-node@v5
@@ -62,6 +61,66 @@ jobs:
 
       - name: wiring difftest
         run: node difftest/wiring.mjs
+
+  # The corpus parity guard: the 01-cats-app sample of nestjs/nest must build and answer
+  # every case in corpus/cases/01-cats-app.json exactly as real Nest does.
+  corpus:
+    name: corpus parity (01-cats-app)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      # target/ (the CLI) and the generated project of each corpus app.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: |
+            corpus/.cache/nest/sample/*/.nest-ultrafast/target
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      # The sparse nestjs/nest checkout and each sample's installed node_modules. The pinned
+      # commit lives in apps.toml, so the key changes exactly when the sources do. The
+      # generated Rust projects are left to rust-cache above.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            corpus/.cache/nest
+            !corpus/.cache/nest/sample/*/.nest-ultrafast
+          key: corpus-nest-${{ runner.os }}-node22-${{ hashFiles('corpus/apps.toml') }}
+
+      # TypeScript for the frontend that `nest-ultrafast build` runs.
+      - run: npm ci
+
+      # corpus/run.mjs exits 0 whatever the app's status, so the next step reads the result.
+      # Removing the committed results.json first means a stale "matches" cannot pass.
+      - name: corpus run
+        run: |
+          rm -f corpus/results.json
+          node corpus/run.mjs --app 01-cats-app
+
+      - name: require 01-cats-app to match on every case
+        shell: node {0}
+        run: |
+          const fs = require('node:fs');
+          const app = '01-cats-app';
+          const results = JSON.parse(fs.readFileSync('corpus/results.json', 'utf8'));
+          const result = (results.apps ?? []).find((entry) => entry.name === app);
+          const cases = result?.cases;
+          const ok = result?.status === 'matches'
+            && Number.isInteger(cases?.total) && cases.total > 0 && cases.matched === cases.total;
+          if (!ok) {
+            console.error(`::error::${app}: expected status "matches" with every case matched`);
+            console.error(JSON.stringify(result ?? null, null, 2));
+            process.exit(1);
+          }
+          console.log(`${app}: ${result.status}, ${cases.matched}/${cases.total} cases matched`);
 
   msrv:
     name: rust-version (1.88)
