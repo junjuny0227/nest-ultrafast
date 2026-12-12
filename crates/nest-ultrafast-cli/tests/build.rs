@@ -116,6 +116,27 @@ fn emit_builds_the_container_and_stateful_services() {
 }
 
 #[test]
+fn emit_translates_async_methods_to_the_microtask_queue() {
+    let app = repo().join("difftest/apps/async");
+    let (success, stdout, stderr) =
+        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    assert!(success, "{stderr}");
+    for expected in [
+        "\"async\":true",
+        "fn step(self: &Arc<Self>, mut v_name: Value) -> Outcome {",
+        "Ok(js::async_fn(async move {",
+        "js::await_value(Value::Null).await?;",
+        "js::promise_all(&Value::array(vec![",
+        "js::console_log(&[",
+    ] {
+        assert!(
+            stdout.contains(expected),
+            "missing {expected} in:\n{stdout}"
+        );
+    }
+}
+
+#[test]
 fn unsupported_async_forms_fail_the_build_with_every_location() {
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-async");
     let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
