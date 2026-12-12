@@ -124,5 +124,46 @@ Recorded in `results.json` (nest-ultrafast at M3b, Node.js 26.13, macOS arm64):
   `33-graphql-mercurius` do not type-check against the `@nestjs/graphql` that a lockless
   install resolves today.
 
+## Dependency injection blockers, measured before M4
+
+Every `NU0005` "dynamic modules are not supported yet" and every `NU0007` in the M3b
+`results.json`, opened in the sample's source and classified by what provides the module
+or the injected value: a dynamic module or provider defined in the **app**, or one that a
+**package** defines (and that nest-ultrafast would have to reimplement, as it does Nest's
+own pipes).
+
+| App | Diagnostics | What it is | Defined in |
+| --- | --- | --- | --- |
+| `03-microservices` | NU0005 `math.module.ts:8`, NU0007 `math.controller.ts:8` | `ClientsModule.register()`; `@Inject(MATH_SERVICE)` of the `ClientProxy` it provides | package (`@nestjs/microservices`) |
+| `04-grpc` | NU0005 `hero.module.ts:8`, NU0007 `hero.controller.ts:25` | `ClientsModule.register()`; `@Inject('HERO_PACKAGE')` of its `ClientGrpc` | package (`@nestjs/microservices`) |
+| `05-sql-typeorm` | NU0005 `app.module.ts:7`, `users.module.ts:8`; NU0007 `users.service.ts:10` | `TypeOrmModule.forRoot()`/`forFeature()`, `@InjectRepository` | package (`@nestjs/typeorm`) |
+| `06-mongoose` | NU0005 `app.module.ts:7`, `cats.module.ts:8`; NU0007 `cats.service.ts:10` | `MongooseModule.forRoot()`/`forFeature()`, `@InjectModel` | package (`@nestjs/mongoose`) |
+| `07-sequelize` | NU0005 `app.module.ts:7`, `users.module.ts:8`; NU0007 `users.service.ts:9` | `SequelizeModule.forRoot()`/`forFeature()`, `@InjectModel` | package (`@nestjs/sequelize`) |
+| `12-graphql-schema-first` | NU0005 `app.module.ts:10` | `GraphQLModule.forRoot()` | package (`@nestjs/graphql`) |
+| `13-mongo-typeorm` | NU0005 `app.module.ts:8`, `photo.module.ts:8`; NU0007 `photo.service.ts:9` | `TypeOrmModule.forRoot()`/`forFeature()`, `@InjectRepository` | package (`@nestjs/typeorm`) |
+| `14-mongoose-base` | NU0007 `cats.service.ts:8` | `@Inject('CAT_MODEL')`: the app's own `useFactory` providers (spread from `cats.providers.ts`), whose factories call `mongoose.connect()` and `mongoose.model()` | app-defined providers over a package (`mongoose`) |
+| `19-auth-jwt` | NU0005 `auth.module.ts:13`; NU0007 `auth.service.ts:9`, `auth.guard.ts:16` | `JwtModule.register()`, injecting its `JwtService` | package (`@nestjs/jwt`) |
+| `20-cache` | NU0005 `app.module.ts:6` | `CacheModule.register()` | package (`@nestjs/cache-manager`) |
+| `24-serve-static` | NU0005 `app.module.ts:11` | `ServeStaticModule.forRoot()` | package (`@nestjs/serve-static`) |
+| `25-dynamic-modules` | NU0005 `users.module.ts:7`, `orders.module.ts:7` | `IdGeneratorModule.register({ prefix })`, a static method of the app's own module returning `{ module, providers: [{ provide, useValue }], exports }`, imported twice with different options | **app** |
+| `26-queues` | NU0005 `app.module.ts:8`, `app.module.ts:14`; NU0007 `audio.controller.ts:7` | `BullModule.forRoot()`/`registerQueue()`, `@InjectQueue` | package (`@nestjs/bull`) |
+| `27-scheduling` | NU0005 `app.module.ts:6` | `ScheduleModule.forRoot()` | package (`@nestjs/schedule`) |
+| `29-file-upload` | NU0005 `app.module.ts:9` | `MulterModule.register()` | package (`@nestjs/platform-express`) |
+| `30-event-emitter` | NU0005 `app.module.ts:6` | `EventEmitterModule.forRoot()` | package (`@nestjs/event-emitter`) |
+| `37-outbox` | NU0005 `app.module.ts:22`, `app.module.ts:30`; NU0007 ×6 (`orders.service.ts:18`, `:19`, `stock-reservation.handler.ts:17`, `outbox-admin.controller.ts:20`, `outbox-metrics.service.ts:16`, `:17`) | `DrizzleModule.forRootAsync()`, `OutboxModule.forRootAsync()`, `@InjectDrizzle`, injecting `Outbox`, `OutboxDeadLetters`, `OutboxEvents`, `OutboxRelay` | package (`@nestjs/drizzle`, `@nestjs/outbox`) |
+| `39-file-storage` | NU0005 `app.module.ts:12`, `app.module.ts:13`; NU0007 ×5 (`photos.controller.ts:34`, `photos.service.ts:33`, `:34`, `invoices.service.ts:11`, `files.controller.ts:15`) | `ConfigModule.forRoot()`, `StorageModule.forRootAsync()`, `@InjectDisk`, injecting `StorageDisk` | package (`@nestjs/config`, `@nestjs/storage`) |
+
+Counts: 25 `NU0005` dynamic-module diagnostics in 17 apps, of which **2 in 1 app**
+(`25-dynamic-modules`) are app-defined; 21 `NU0007` diagnostics in 11 apps, of which **1**
+(`14-mongoose-base`) names a token the app provides itself, through factories that need
+mongoose. Everything else is a module or decorator of a package. So M4's custom
+providers, `@Inject` tokens and app-defined dynamic modules unblock the DI part of
+`25-dynamic-modules` (its `IdGenerator` then needs `randomUUID()` of `node:crypto`, which
+these diagnostics did not reach) and of `14-mongoose-base` (still blocked by mongoose).
+The other `NU0005` diagnostics are not about dynamic modules: `EventsGateway`,
+`CatsResolver` and `AudioProcessor` are not `@Injectable()` (gateways, resolvers and
+processors of packages), spread elements in `providers` (`14-mongoose-base`) and one
+`useFactory` over `@nestjs/drizzle` (`37-outbox`).
+
 Moving to a newer nestjs/nest commit means updating `[source] commit` and the app list
 in `apps.toml`, deleting `corpus/.cache`, and rerunning.
