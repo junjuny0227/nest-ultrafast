@@ -15,10 +15,12 @@
 
 pub mod json;
 pub mod number;
+pub mod promise;
 mod string;
 pub mod uri;
 mod value;
 
+pub use promise::{async_fn, await_value, promise_all, promise_resolve, run_microtasks};
 pub use string::JsString;
 pub use value::{Object, Shared, TypeError, Value};
 

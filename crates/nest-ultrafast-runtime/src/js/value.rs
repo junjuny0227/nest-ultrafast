@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use super::{JsString, number};
+use super::{JsString, number, promise::Promise};
 
 /// What V8 would throw as a `TypeError`. Nest answers it with a 500.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,6 +29,9 @@ pub enum Value {
     /// JavaScript object, an array is shared by reference and mutable in place.
     Array(Arc<Shared<Vec<Value>>>),
     Object(Arc<Shared<Object>>),
+    /// A promise ([`super::promise`]): from an `async` method, `Promise.resolve()` or
+    /// `Promise.all()`. It has no own properties.
+    Promise(Arc<Promise>),
 }
 
 /// The heap cell behind a JavaScript array or object.
@@ -164,6 +167,7 @@ impl Value {
         match self {
             Value::Array(items) => Some(Arc::as_ptr(items) as *const () as usize),
             Value::Object(object) => Some(Arc::as_ptr(object) as *const () as usize),
+            Value::Promise(promise) => Some(Arc::as_ptr(promise) as *const () as usize),
             _ => None,
         }
     }
@@ -174,7 +178,7 @@ impl Value {
 
     /// Nest's `isObject`: not null and `typeof` is `"object"` (arrays included).
     pub fn is_object(&self) -> bool {
-        matches!(self, Value::Array(_) | Value::Object(_))
+        matches!(self, Value::Array(_) | Value::Object(_) | Value::Promise(_))
     }
 
     /// `ToBoolean` (`if (x)`, `!x`, `&&`, `||`).
@@ -184,7 +188,7 @@ impl Value {
             Value::Bool(b) => *b,
             Value::Number(n) => !(*n == 0.0 || n.is_nan()),
             Value::String(s) => !s.is_empty(),
-            Value::Array(_) | Value::Object(_) => true,
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) => true,
         }
     }
 
@@ -197,6 +201,7 @@ impl Value {
             (Value::String(a), Value::String(b)) => a == b,
             (Value::Array(a), Value::Array(b)) => Arc::ptr_eq(a, b),
             (Value::Object(a), Value::Object(b)) => Arc::ptr_eq(a, b),
+            (Value::Promise(a), Value::Promise(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -205,7 +210,9 @@ impl Value {
     /// the object itself, so `toString` decides.
     pub fn to_primitive(&self) -> Result<Value, TypeError> {
         match self {
-            Value::Array(_) | Value::Object(_) => Ok(Value::String(self.to_js_string()?)),
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) => {
+                Ok(Value::String(self.to_js_string()?))
+            }
             primitive => Ok(primitive.clone()),
         }
     }
@@ -237,6 +244,7 @@ impl Value {
                 ));
             }
             Value::Object(_) => JsString::from("[object Object]"),
+            Value::Promise(_) => JsString::from("[object Promise]"),
         })
     }
 
@@ -248,7 +256,9 @@ impl Value {
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
             Value::String(s) => number::from_js_string(s),
-            Value::Array(_) | Value::Object(_) => number::from_js_string(&self.to_js_string()?),
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) => {
+                number::from_js_string(&self.to_js_string()?)
+            }
         })
     }
 
@@ -290,7 +300,7 @@ impl Value {
                 .get(key)
                 .cloned()
                 .unwrap_or(Value::Undefined)),
-            Value::Bool(_) | Value::Number(_) => Ok(Value::Undefined),
+            Value::Bool(_) | Value::Number(_) | Value::Promise(_) => Ok(Value::Undefined),
         }
     }
 

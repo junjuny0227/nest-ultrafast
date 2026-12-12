@@ -72,6 +72,8 @@ fn write_inner(
             }
             out.push_str("}");
         }
+        // No own enumerable properties.
+        Value::Promise(_) => out.push_str("{}"),
     }
     Ok(true)
 }

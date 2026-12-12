@@ -27,7 +27,7 @@ use std::{any::Any, collections::HashMap, sync::Arc};
 
 use crate::{
     exception::Thrown,
-    js::{Shared, Value},
+    js::{self, Shared, Value},
     realm,
 };
 
@@ -389,6 +389,10 @@ pub struct Plan {
     pub instances: Vec<Planned>,
     /// Instances in the order Nest calls their lifecycle hooks.
     pub hook_order: Vec<usize>,
+    /// [`Plan::hook_order`] in groups: one module's instances of one hierarchy level.
+    /// Nest calls the hooks of a group one after the other and awaits them together
+    /// (`await Promise.all(...)`) before the next group.
+    pub hook_groups: Vec<Vec<usize>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -480,11 +484,12 @@ impl Graph {
         if !resolver.errors.is_empty() {
             return Err(resolver.errors);
         }
-        let hook_order = self.hook_order(&order, &resolver);
+        let hook_groups = self.hook_groups(&order, &resolver);
         Ok(Plan {
             modules: order,
             instances: resolver.instances,
-            hook_order,
+            hook_order: hook_groups.concat(),
+            hook_groups,
         })
     }
 
@@ -581,7 +586,7 @@ impl Graph {
     /// `callModuleInitHook` for each module, deepest first (a stable sort of the
     /// container order); inside a module by hierarchy level, controllers before
     /// providers within a level.
-    fn hook_order(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<usize> {
+    fn hook_groups(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<Vec<usize>> {
         let distance = self.distances();
         let mut modules = order.to_vec();
         modules.sort_by(|a, b| distance[*b].cmp(&distance[*a]));
@@ -608,11 +613,12 @@ impl Graph {
             levels.sort_unstable();
             levels.dedup();
             for level in levels {
-                hooks.extend(
+                hooks.push(
                     instances
                         .iter()
                         .copied()
-                        .filter(|&i| resolver.levels[i] == level),
+                        .filter(|&i| resolver.levels[i] == level)
+                        .collect(),
                 );
             }
         }
@@ -768,10 +774,25 @@ impl Container {
             }),
         ];
         for (name, hook_of) in hooks {
-            for &i in &plan.hook_order {
-                let class = plan.instances[i].class;
-                if let Some(hook) = hook_of(&factories[class]) {
-                    hook(&instances[i]).map_err(|thrown| {
+            for group in &plan.hook_groups {
+                // `await Promise.all(group.map(async (i) => i.hook()))`: every hook of
+                // the group starts before any of them continues after an `await`.
+                let mut called = Vec::new();
+                for &i in group {
+                    let class = plan.instances[i].class;
+                    if let Some(hook) = hook_of(&factories[class]) {
+                        called.push((class, hook(&instances[i])));
+                    }
+                }
+                js::run_microtasks();
+                for (class, outcome) in called {
+                    let settled = match outcome {
+                        Ok(Value::Promise(promise)) => promise.result().unwrap_or_else(|| {
+                            Err(Thrown::unsupported("a hook that never settles".to_owned()))
+                        }),
+                        other => other,
+                    };
+                    settled.map_err(|thrown| {
                         format!(
                             "{}.{name}() threw {}",
                             graph.classes[class].name,
@@ -806,9 +827,9 @@ pub fn dep<T: Any + Send + Sync>(deps: &[Instance], index: usize) -> Arc<T> {
 }
 
 /// `instance` as its own class, for its lifecycle hooks.
-pub fn cast<T: Any>(instance: &Instance) -> &T {
-    instance
-        .downcast_ref::<T>()
+pub fn cast<T: Any + Send + Sync>(instance: &Instance) -> Arc<T> {
+    Arc::clone(instance)
+        .downcast::<T>()
         .expect("hooks are registered with the class they belong to")
 }
 

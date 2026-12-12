@@ -5,7 +5,7 @@ use crate::{
     body::{self, Parsed},
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
-    js::{Value, json, number},
+    js::{self, Value, json, number},
     realm,
     request::Request,
     router::Match,
@@ -50,11 +50,12 @@ pub(crate) fn dispatch(routes: &[Route], request: &RequestHead, body: &[u8]) -> 
             continue;
         }
         let input = Request::new(request, params, body);
-        // From the pipes to `res.json`, Node runs the request without interruption.
+        // From the pipes to `res.json`, and through every microtask the handler causes,
+        // Node runs the request without another request's code in between.
         let _realm = realm::enter();
         // Nest sets the status and the `@Header()` headers before the pipes run, so
         // they stay on an error reply too (which only changes the status).
-        return match (route.handler)(&input) {
+        return match settle((route.handler)(&input)) {
             Ok(value) => reply(request, route.status, &route.headers, &value),
             Err(thrown) => reply_thrown(request, &route.headers, &thrown),
         };
@@ -67,6 +68,21 @@ pub(crate) fn dispatch(routes: &[Route], request: &RequestHead, body: &[u8]) -> 
         &[],
         &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
     )
+}
+
+/// `await` of what the handler returned (Nest awaits a promise), after the microtask
+/// queue ran dry: nothing a translated handler does waits for I/O, so every promise it
+/// returns is settled by then.
+fn settle(outcome: Result<Value, Thrown>) -> Result<Value, Thrown> {
+    js::run_microtasks();
+    match outcome? {
+        Value::Promise(promise) => promise.result().unwrap_or_else(|| {
+            Err(Thrown::unsupported(
+                "a handler whose promise never settles".to_owned(),
+            ))
+        }),
+        value => Ok(value),
+    }
 }
 
 /// `ExpressAdapter.reply(response, body, status)`
@@ -119,7 +135,12 @@ fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Th
 #[cfg(test)]
 mod tests {
     use super::dispatch;
-    use crate::{Method, Route, express::RequestHead, js::Value, pipes};
+    use crate::{
+        Method, Outcome, Route, Thrown,
+        express::RequestHead,
+        js::{self, Value},
+        pipes,
+    };
 
     fn routes() -> Vec<Route> {
         vec![
@@ -214,6 +235,73 @@ mod tests {
             thread.join().unwrap();
         }
         assert!(counter.borrow().strict_equals(&Value::Number(4000.0)));
+    }
+
+    /// `async inc() { const old = this.n; await null; await null; this.n = old + 1; return old; }`
+    fn async_increment(counter: &std::sync::Arc<crate::js::Shared<Value>>) -> Outcome {
+        let field = std::sync::Arc::clone(counter);
+        Ok(js::async_fn(async move {
+            let old = field.borrow().clone();
+            js::await_value(Value::Null).await?;
+            std::thread::yield_now();
+            js::await_value(Value::Null).await?;
+            *field.borrow() = js::add(&old, &Value::Number(1.0))?;
+            Ok(old)
+        }))
+    }
+
+    #[test]
+    fn requests_do_not_interleave_at_awaits_like_node() {
+        // Node runs a request's handler and all the microtasks it queues in one
+        // event-loop callback, so another connection's request never runs between two
+        // `await`s of settled promises: no update is lost (docs/architecture.md).
+        let counter = std::sync::Arc::new(crate::js::Shared::new(Value::Number(0.0)));
+        let field = std::sync::Arc::clone(&counter);
+        let routes = std::sync::Arc::new(vec![Route::new(Method::Post, "/inc", 201, move |_| {
+            async_increment(&field)
+        })]);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let routes = std::sync::Arc::clone(&routes);
+                std::thread::spawn(move || {
+                    for _ in 0..300 {
+                        assert_eq!(dispatch(&routes, &request("POST", "/inc"), b"").status, 201);
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert!(counter.borrow().strict_equals(&Value::Number(2400.0)));
+    }
+
+    #[test]
+    fn a_promise_is_awaited_and_a_rejection_is_an_exception_reply() {
+        let routes = vec![
+            Route::new(Method::Get, "/ok", 200, |_| {
+                Ok(js::async_fn(async {
+                    let v = js::await_value(js::promise_resolve(Value::str("done"))).await?;
+                    Ok(v)
+                }))
+            }),
+            Route::new(Method::Get, "/gone", 200, |_| {
+                Ok(js::async_fn(async {
+                    js::await_value(Value::Null).await?;
+                    Err(Thrown::builtin(404, "Not Found", &[Value::str("gone")]))
+                }))
+            })
+            .header("X-Trace", "on"),
+        ];
+        let out = dispatch(&routes, &request("GET", "/ok"), b"");
+        assert_eq!((out.status, body(&out)), (200, "done"));
+        let out = dispatch(&routes, &request("GET", "/gone"), b"");
+        assert_eq!(out.status, 404);
+        assert_eq!(out.header("x-trace"), Some("on"));
+        assert_eq!(
+            body(&out),
+            r#"{"message":"gone","error":"Not Found","statusCode":404}"#
+        );
     }
 
     #[test]
