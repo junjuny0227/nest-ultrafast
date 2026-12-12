@@ -124,6 +124,25 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   run of the `log` and `create` cases gave byte-identical `console.log` lines (Nest's
   own logger lines aside), and `tests/js_semantics.rs` compares the formatting with Node
   on generated values.
+- `difftest/apps/pipeline` (M3b): **59/59 matched**. Guards, interceptors and pipes at
+  every level: a global `ValidationPipe`, a global guard instance and interceptor
+  instance (`useGlobal*`), an async `APP_GUARD` reading `@Public()` metadata and an
+  `APP_INTERCEPTOR` from a `CoreModule`, a controller `RolesGuard` with
+  `Reflector.createDecorator()` roles and `getAllAndOverride`, a controller interceptor
+  with `getAllAndMerge` of `SetMetadata` helpers, method guards, an async interceptor,
+  an interceptor that throws before `next.handle()` or inside `map`, a class pipe with a
+  dependency in `@UsePipes`, parameter pipe instances and the app's own `ParseIntPipe`.
+  A trace service records what ran, and the cases read it back, so the order (guards,
+  then interceptors before, pipes in parameter order, the handler, interceptors after,
+  innermost first) is compared with Nest, not just the responses. `ValidationPipe` cases
+  cover every rule's message and their order, wrong types, empty, array, string and
+  missing bodies, `null` optional fields, `Length` counting a surrogate pair as one character (validator.js),
+  `whitelist`, `forbidNonWhitelisted` (with the global pipe failing first),
+  `disableErrorMessages`, `transform` of primitive parameters, a query DTO, and
+  `__proto__`/`constructor` keys. Denials cover the 403 body, an `UnauthorizedException`
+  thrown by a guard, and `@Header` kept or dropped as in Nest. See
+  `difftest/cases/pipeline.json`. The `console.log` of the logging interceptor goes to
+  stdout, which is not compared.
 
 `node difftest/wiring.mjs` checks the other half of M2: for each app in
 `crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
@@ -138,7 +157,10 @@ the container's module order for lifecycle hooks was temporarily reversed (43/45
 cases that read the hook log failed). For `async`, `await` of an already settled
 promise was temporarily made to continue at once instead of in a microtask (41/46:
 the hook order, the interleaving, the return-versus-await order, the lost update and
-the log after a rejection failed). All changes were reverted afterwards.
+the log after a rejection failed). For `pipeline`, the interceptor chain was temporarily
+nested in reverse (54/59: both envelope orders, the async interceptor's wrapping and two
+trace reads failed), and class-validator's rule order per property was temporarily
+reversed (51/59: every multi-message 400 failed). All changes were reverted afterwards.
 
 ## Shared code and the corpus
 
