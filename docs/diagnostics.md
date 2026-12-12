@@ -128,15 +128,23 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   `this.field` or a property, `++` and `--`, `+`, `-`, `*`, `/`, `%`, `<`, `<=`, `>`,
   `>=`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-` and `+`, `c ? a : b`, array
   literals, object literals (with shorthand properties and `...spread`), and the calls
-  `String(x)`, `Number(x)` and `JSON.stringify(x)` of the global objects;
+  `String(x)`, `Number(x)`, `JSON.stringify(x)`, `Promise.resolve(x)`,
+  `Promise.all(array)` and `console.log(...)` (also `console.info`, `console.debug`,
+  `console.error` and `console.warn`) of the global objects;
 - classes: `this.field` (a class field), `this.method(...)` (a method of the same
   class) and `this.provider.method(...)` (a method of an injected provider); missing
   arguments are `undefined` and extra ones are evaluated and dropped, as in JavaScript;
 - arrays: `push(...)`, and `find`, `findIndex`, `filter` and `map` with an arrow
   function `(item, index, array) => ...` (expression or block body) on a value whose
   static type is an array;
-- `async` methods and `await`. The promise of an async method must be awaited, or
-  returned from a route handler or another async method.
+- `async` methods and `await` (of anything: a promise, a value, `null`), with Node's
+  order of execution (see [architecture.md](architecture.md#promises-and-await)). A
+  promise (an async method's result, `Promise.resolve()`, `Promise.all()`, or a call of
+  a method typed to return one) may only be awaited, returned from an async method, a
+  method typed to return a promise or a route handler, or passed to
+  `Promise.resolve(p)`, `Promise.all([p, ...])` or `Promise.all(array.map((x) => p))`.
+  Anywhere else it could be dropped while rejected, which crashes Node (an unhandled
+  rejection) and which nest-ultrafast does not reproduce.
 
 ```
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)
@@ -144,24 +152,34 @@ error[NU0004]: `this.cats` is an injected provider: only its methods can be call
    = help: M2 translates class fields, method calls on `this` and method calls on injected providers
 error[NU0004]: the `**` operator is not supported yet
   --> src/cats.controller.ts:27:21
-   = help: M2 translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()` and `JSON.stringify()`
+   = help: nest-ultrafast translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()` and `console.log()`
+error[NU0004]: `work` is async: its promise must be awaited or returned here
+  --> src/jobs.service.ts:13:5
+   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
 ```
 
 Property names that a JavaScript prototype provides (`toString`, `constructor`,
-`toUpperCase`, `map`, ...; `length` is allowed) are rejected, because the runtime models
-own properties only.
+`toUpperCase`, `map`, `then`, ...; `length` is allowed) are rejected, because the runtime
+models own properties only.
 
 Other messages:
 
-- ``` `for` statements are not supported yet ``` (also `while`, `switch`, `try`, ...)
+- ``` `for` statements are not supported yet ``` (also `while`, `switch`, `try`,
+  `for await...of`, ...)
 - ``only `const` and `let` declarations are supported``, `destructuring is not supported yet`,
   ``a `const` needs an initializer``
 - ``` `this` can only be used as `this.field`, `this.method()` or `this.provider.method()` ```,
   ``` `x` is not a field of `CatsService` ```, ``` `this.find` can only be called ```,
   ``` `remove` is not a method of `CatsService` that can be called here ```,
   `` `this` is not supported here`` (in a field initializer)
-- ``` `findAll` is async: its promise must be awaited or returned here ```
-- ``` `find()` takes one arrow function here ```, `async callbacks are not supported`,
+- ``` `findAll` is async: its promise must be awaited or returned here ```,
+  `this promise must be awaited or returned here`,
+  ``` `.then()` is not supported: write `await` instead ``` (also `.catch()`, `.finally()`),
+  ``` `new Promise()` is not supported yet ```, ``` `Promise.race()` is not supported yet ```
+  (any other `Promise.*` function), ``` `Promise.all()` takes one array here ```,
+  ``` `Promise.all()` takes an array here ```, ``only `Promise.resolve(value)` with one argument is supported``,
+  ``` `console.table()` is not supported yet ``` (any other `console.*` function)
+- ``` `find()` takes one arrow function here ```, `async callbacks are not supported yet`,
   `callback parameters must be plain names here`, `a callback takes at most three parameters here`,
   ``functions are supported only as the callback of `find`, `findIndex`, `filter` and `map` ``,
   `assigning a variable of the enclosing method inside a callback is not supported yet`,
@@ -176,7 +194,7 @@ Other messages:
 - `this call is not supported yet`, `spread arguments are not supported yet`,
   ``only `String(value)` with one argument is supported``, `optional calls are not supported`
 - ``` the `-=` operator is not supported yet ``` (any other operator),
-  ``` `await` is not supported yet ```, `this expression is not supported yet`,
+  `this expression is not supported yet`,
   `optional chaining is not supported yet`, ``only constant keys are supported in `object[key]` yet``,
   `private names are not supported`
 - ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```
@@ -326,3 +344,20 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
 
 Real Nest answers these normally, so for them the binary is knowingly different. They
 are listed here so that the difference is never silent.
+
+## Known differences
+
+Behavior that nest-ultrafast knowingly does not reproduce, with no diagnostic because
+the source code does not show it:
+
+- **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several
+  requests on one connection and they arrive in one TCP read, Node starts all their
+  handlers in the same event-loop callback, so their `await`s interleave (ten pipelined
+  read-await-write requests to Nest all read the same value). nest-ultrafast serves a
+  connection's pipelined requests one after another. Requests on different connections
+  never interleave in either. See
+  [architecture.md](architecture.md#the-realm-lock-and-await).
+- **`console.log` column widths.** When `util.inspect` lines up an array of more than
+  six items in columns, Node measures non-ASCII text with ICU; nest-ultrafast uses Node's
+  own non-ICU table plus the common wide emoji, so a rarer wide or zero-width character
+  can pad a column differently. Output on stdout is never compared by the difftest.
