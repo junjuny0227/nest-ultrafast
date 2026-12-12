@@ -1,0 +1,25 @@
+{
+  "port": 3000,
+  "cases": [
+    {"name": "list: Promise.resolve of the service, wrapped by TransformInterceptor", "method": "GET", "path": "/cats"},
+    {"name": "findOne: the app ParseIntPipe, console.log, undefined wrapped as {}", "method": "GET", "path": "/cats/1"},
+    {"name": "findOne: the app ParseIntPipe rejects 'abc' with 'Validation failed'", "method": "GET", "path": "/cats/abc"},
+    {"name": "findOne: negative id", "method": "GET", "path": "/cats/-5"},
+    {"name": "findOne: parseInt reads the integer prefix of 1.5", "method": "GET", "path": "/cats/1.5"},
+    {"name": "findOne: parseInt of 2e3 is 2", "method": "GET", "path": "/cats/2e3"},
+    {"name": "findOne: a number beyond 2^53", "method": "GET", "path": "/cats/99999999999999999999"},
+    {"name": "create without a user: RolesGuard reads @Roles and request.user, 403", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"Tom\", \"age\": 3, \"breed\": \"Persian\"}"},
+    {"name": "create with an invalid body: the guard runs before ValidationPipe, still 403", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\": 5, \"age\": \"old\"}"},
+    {"name": "create with user-looking headers: request.user is never set, 403", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json", "x-user": "admin", "authorization": "Bearer admin"}, "body": "{\"name\": \"Tom\", \"age\": 3, \"breed\": \"Persian\"}"},
+    {"name": "create with malformed JSON: the body parser answers before the guard", "method": "POST", "path": "/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\":"},
+    {"name": "list after the creates: nothing was created", "method": "GET", "path": "/cats"},
+    {"name": "list with a trailing slash and a query string", "method": "GET", "path": "/cats/?page=2"},
+    {"name": "routing is case-insensitive", "method": "GET", "path": "/CATS"},
+    {"name": "HEAD is served by the GET route", "method": "HEAD", "path": "/cats"},
+    {"name": "an ETag match is a 304", "method": "GET", "path": "/cats/7", "headers": {"if-none-match": "W/\"2-vyGp6PvFo4RvsFtPoIWeCReyIC8\""}},
+    {"name": "a parameter that does not decode", "method": "GET", "path": "/cats/%FF"},
+    {"name": "no route for PUT", "method": "PUT", "path": "/cats"},
+    {"name": "no route for DELETE", "method": "DELETE", "path": "/cats/1"},
+    {"name": "no route at the root", "method": "GET", "path": "/"}
+  ]
+}

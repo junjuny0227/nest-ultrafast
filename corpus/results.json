@@ -5,22 +5,23 @@
     "commit": "41d2d064e13c48999ef71f60cbefd6e549b88012",
     "directory": "sample"
   },
-  "nestUltrafast": "367e03bb164ee23b7ea1344de9cf6aeba9733f2c",
+  "nestUltrafast": "6b935e2f248dc059a16d3aa79fbc0a8e00d9aec3",
   "node": "v26.13.0",
   "summary": {
     "total": 39,
-    "build": 0,
-    "match": 0,
+    "build": 1,
+    "match": 1,
     "statuses": {
-      "unsupported": 39
+      "matches": 1,
+      "unsupported": 38
     },
     "codes": {
-      "NU0006": 31,
-      "NU0005": 22,
+      "NU0005": 20,
       "NU0004": 18,
-      "NU0001": 15,
+      "NU0006": 15,
+      "NU0001": 12,
       "NU0007": 11,
-      "NU0003": 6,
+      "NU0003": 4,
       "NU0000": 3,
       "NU0008": 3
     }
@@ -28,7 +29,7 @@
   "apps": [
     {
       "name": "01-cats-app",
-      "status": "unsupported",
+      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -37,72 +38,13 @@
         }
       },
       "diagnostics": {
-        "count": 8,
-        "codes": [
-          "NU0001",
-          "NU0003",
-          "NU0004",
-          "NU0005",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/core/core.module.ts",
-            "line": 8,
-            "column": 5,
-            "message": "custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/core/core.module.ts",
-            "line": 9,
-            "column": 5,
-            "message": "custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 9,
-            "column": 1,
-            "message": "`@UseGuards` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 15,
-            "column": 3,
-            "message": "`@Roles` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/cats/cats.controller.ts",
-            "line": 27,
-            "column": 18,
-            "message": "only ParseIntPipe, ParseFloatPipe and ParseBoolPipe (without options) are supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 13,
-            "column": 12,
-            "message": "this call is not supported yet"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
+      },
+      "cases": {
+        "total": 20,
+        "matched": 20
       }
     },
     {
@@ -116,19 +58,11 @@
         }
       },
       "diagnostics": {
-        "count": 2,
+        "count": 1,
         "codes": [
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 13,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/events/events.module.ts",
@@ -150,7 +84,7 @@
         }
       },
       "diagnostics": {
-        "count": 7,
+        "count": 6,
         "codes": [
           "NU0001",
           "NU0004",
@@ -174,13 +108,6 @@
             "message": "`await app.startAllMicroservices();` is not supported yet"
           },
           {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 25,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
-          {
             "code": "NU0005",
             "file": "src/math/math.module.ts",
             "line": 8,
@@ -199,7 +126,7 @@
             "file": "src/math/math.controller.ts",
             "line": 14,
             "column": 12,
-            "message": "this call is not supported yet"
+            "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
           },
           {
             "code": "NU0001",
@@ -222,7 +149,7 @@
         }
       },
       "diagnostics": {
-        "count": 10,
+        "count": 9,
         "codes": [
           "NU0001",
           "NU0004",
@@ -244,13 +171,6 @@
             "line": 24,
             "column": 3,
             "message": "`await app.startAllMicroservices();` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 26,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           },
           {
             "code": "NU0005",
@@ -285,7 +205,7 @@
             "file": "src/hero/hero.controller.ts",
             "line": 44,
             "column": 12,
-            "message": "this call is not supported yet"
+            "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
           },
           {
             "code": "NU0001",
@@ -315,21 +235,13 @@
         }
       },
       "diagnostics": {
-        "count": 8,
+        "count": 7,
         "codes": [
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -393,21 +305,13 @@
         }
       },
       "diagnostics": {
-        "count": 9,
+        "count": 8,
         "codes": [
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -478,21 +382,13 @@
         }
       },
       "diagnostics": {
-        "count": 8,
+        "count": 7,
         "codes": [
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -556,8 +452,9 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
+          "NU0004",
           "NU0006"
         ],
         "items": [
@@ -569,18 +466,11 @@
             "message": "unsupported statement in the entry file"
           },
           {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 9,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
-          {
-            "code": "NU0006",
+            "code": "NU0004",
             "file": "src/main.ts",
             "line": 11,
-            "column": 3,
-            "message": "`if (module.hot) {` is not supported yet"
+            "column": 7,
+            "message": "`module` is not a parameter or a local of this method"
           }
         ]
       }
@@ -621,7 +511,7 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 1,
         "codes": [
           "NU0006"
         ],
@@ -632,20 +522,6 @@
             "line": 10,
             "column": 21,
             "message": "options to `NestFactory.create()` are not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 14,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 16,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           }
         ]
       }
@@ -661,20 +537,13 @@
         }
       },
       "diagnostics": {
-        "count": 11,
+        "count": 9,
         "codes": [
           "NU0001",
           "NU0004",
           "NU0006"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 8,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
           {
             "code": "NU0006",
             "file": "src/main.ts",
@@ -695,13 +564,6 @@
             "line": 18,
             "column": 3,
             "message": "`SwaggerModule.setup('api', app, document);` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 21,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           },
           {
             "code": "NU0001",
@@ -759,26 +621,11 @@
         }
       },
       "diagnostics": {
-        "count": 5,
+        "count": 3,
         "codes": [
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/cats/cats.module.ts",
@@ -814,21 +661,13 @@
         }
       },
       "diagnostics": {
-        "count": 5,
+        "count": 4,
         "codes": [
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -871,21 +710,13 @@
         }
       },
       "diagnostics": {
-        "count": 7,
+        "count": 6,
         "codes": [
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/database/database.module.ts",
@@ -912,7 +743,7 @@
             "file": "src/cats/cats.service.ts",
             "line": 11,
             "column": 24,
-            "message": "this call is not supported yet"
+            "message": "this promise must be awaited or returned here"
           },
           {
             "code": "NU0004",
@@ -942,7 +773,7 @@
         }
       },
       "diagnostics": {
-        "count": 6,
+        "count": 5,
         "codes": [
           "NU0001",
           "NU0006"
@@ -977,13 +808,6 @@
             "message": "`app.setViewEngine('hbs');` is not supported yet"
           },
           {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 17,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
-          {
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 6,
@@ -1004,7 +828,7 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
           "NU0005",
           "NU0006"
@@ -1016,13 +840,6 @@
             "line": 7,
             "column": 3,
             "message": "`app.useWebSocketAdapter(new WsAdapter(app));` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           },
           {
             "code": "NU0005",
@@ -1045,7 +862,7 @@
         }
       },
       "diagnostics": {
-        "count": 5,
+        "count": 4,
         "codes": [
           "NU0006"
         ],
@@ -1077,13 +894,6 @@
             "line": 22,
             "column": 3,
             "message": "`app.setViewEngine({` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 30,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           }
         ]
       }
@@ -1162,21 +972,12 @@
       "diagnostics": {
         "count": 7,
         "codes": [
-          "NU0001",
           "NU0003",
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/auth/auth.module.ts",
@@ -1199,18 +1000,25 @@
             "message": "optional chaining is not supported yet"
           },
           {
-            "code": "NU0005",
-            "file": "src/auth/auth.module.ts",
-            "line": 21,
-            "column": 5,
-            "message": "custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet"
+            "code": "NU0007",
+            "file": "src/auth/auth.guard.ts",
+            "line": 16,
+            "column": 25,
+            "message": "injecting `JwtService` from a package is not supported yet"
           },
           {
-            "code": "NU0001",
-            "file": "src/auth/auth.controller.ts",
-            "line": 17,
-            "column": 3,
-            "message": "`@Public` is not supported yet"
+            "code": "NU0004",
+            "file": "src/auth/auth.guard.ts",
+            "line": 31,
+            "column": 47,
+            "message": "`request` can only be used for reading and writing its properties (`request.user`) here"
+          },
+          {
+            "code": "NU0004",
+            "file": "src/auth/auth.guard.ts",
+            "line": 49,
+            "column": 11,
+            "message": "destructuring is not supported yet"
           },
           {
             "code": "NU0003",
@@ -1233,28 +1041,13 @@
         }
       },
       "diagnostics": {
-        "count": 5,
+        "count": 3,
         "codes": [
           "NU0001",
           "NU0004",
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -1266,15 +1059,15 @@
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 5,
-            "column": 1,
-            "message": "`@UseInterceptors` is not supported yet"
+            "column": 18,
+            "message": "an interceptor must be a class of this application"
           },
           {
             "code": "NU0004",
             "file": "src/app.controller.ts",
             "line": 11,
             "column": 11,
-            "message": "this expression is not supported yet"
+            "message": "`new Promise()` is not supported yet"
           }
         ]
       }
@@ -1290,33 +1083,18 @@
         }
       },
       "diagnostics": {
-        "count": 4,
+        "count": 2,
         "codes": [
           "NU0001",
-          "NU0004",
-          "NU0006"
+          "NU0004"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 11,
-            "column": 1,
-            "message": "`@UseInterceptors` is not supported yet"
+            "column": 18,
+            "message": "`ClassSerializerInterceptor` is not supported yet"
           },
           {
             "code": "NU0004",
@@ -1461,7 +1239,7 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
           "NU0005",
           "NU0006"
@@ -1473,13 +1251,6 @@
             "line": 6,
             "column": 3,
             "message": "`app.setGlobalPrefix('api');` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 9,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           },
           {
             "code": "NU0005",
@@ -1502,19 +1273,11 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/users/users.module.ts",
@@ -1543,21 +1306,13 @@
         }
       },
       "diagnostics": {
-        "count": 6,
+        "count": 5,
         "codes": [
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -1607,21 +1362,13 @@
         }
       },
       "diagnostics": {
-        "count": 9,
+        "count": 8,
         "codes": [
           "NU0001",
           "NU0004",
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -1692,7 +1439,7 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
           "NU0006"
         ],
@@ -1710,13 +1457,6 @@
             "line": 8,
             "column": 3,
             "message": "`app.enableShutdownHooks();` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
           }
         ]
       }
@@ -1732,28 +1472,13 @@
         }
       },
       "diagnostics": {
-        "count": 9,
+        "count": 7,
         "codes": [
           "NU0001",
           "NU0003",
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -1765,8 +1490,8 @@
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 23,
-            "column": 3,
-            "message": "`@UseInterceptors` is not supported yet"
+            "column": 20,
+            "message": "this interceptor is not supported yet"
           },
           {
             "code": "NU0003",
@@ -1779,8 +1504,8 @@
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 35,
-            "column": 3,
-            "message": "`@UseInterceptors` is not supported yet"
+            "column": 20,
+            "message": "this interceptor is not supported yet"
           },
           {
             "code": "NU0003",
@@ -1793,8 +1518,8 @@
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 56,
-            "column": 3,
-            "message": "`@UseInterceptors` is not supported yet"
+            "column": 20,
+            "message": "this interceptor is not supported yet"
           },
           {
             "code": "NU0003",
@@ -1817,7 +1542,7 @@
         }
       },
       "diagnostics": {
-        "count": 4,
+        "count": 3,
         "codes": [
           "NU0001",
           "NU0004",
@@ -1844,13 +1569,6 @@
             "line": 7,
             "column": 3,
             "message": "`@OnEvent` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/orders/listeners/order-created.listener.ts",
-            "line": 10,
-            "column": 5,
-            "message": "this call is not supported yet"
           }
         ]
       }
@@ -1959,12 +1677,9 @@
         }
       },
       "diagnostics": {
-        "count": 10,
+        "count": 2,
         "codes": [
-          "NU0001",
-          "NU0003",
           "NU0004",
-          "NU0005",
           "NU0006"
         ],
         "items": [
@@ -1976,67 +1691,11 @@
             "message": "unsupported statement in the entry file"
           },
           {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 9,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 12,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
-          {
-            "code": "NU0006",
+            "code": "NU0004",
             "file": "src/main.ts",
             "line": 14,
-            "column": 3,
-            "message": "`if (module.hot) {` is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/core/core.module.ts",
-            "line": 8,
-            "column": 5,
-            "message": "custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/core/core.module.ts",
-            "line": 9,
-            "column": 5,
-            "message": "custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 9,
-            "column": 1,
-            "message": "`@UseGuards` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 15,
-            "column": 3,
-            "message": "`@Roles` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/cats/cats.controller.ts",
-            "line": 27,
-            "column": 18,
-            "message": "only ParseIntPipe, ParseFloatPipe and ParseBoolPipe (without options) are supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 13,
-            "column": 12,
-            "message": "this call is not supported yet"
+            "column": 7,
+            "message": "`module` is not a parameter or a local of this method"
           }
         ]
       }
@@ -2052,7 +1711,7 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
           "NU0003",
           "NU0006"
@@ -2062,22 +1721,15 @@
             "code": "NU0006",
             "file": "src/main.ts",
             "line": 7,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new StandardSchemaValidationPipe());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
+            "column": 22,
+            "message": "`StandardSchemaValidationPipe` is not supported yet"
           },
           {
             "code": "NU0003",
             "file": "src/cats/cats.controller.ts",
             "line": 11,
             "column": 16,
-            "message": "only ParseIntPipe, ParseFloatPipe and ParseBoolPipe (without options) are supported yet"
+            "message": "this pipe is not supported yet"
           }
         ]
       }
@@ -2093,25 +1745,17 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
-          "NU0001",
-          "NU0006"
+          "NU0001"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 8,
-            "column": 3,
-            "message": "`console.log(`Application is running on: ${await app.getUr...` is not supported yet"
-          },
           {
             "code": "NU0001",
             "file": "src/app.controller.ts",
             "line": 12,
-            "column": 1,
-            "message": "`@UseInterceptors` is not supported yet"
+            "column": 18,
+            "message": "`StandardSchemaSerializerInterceptor` is not supported yet"
           },
           {
             "code": "NU0001",
@@ -2134,7 +1778,7 @@
         }
       },
       "diagnostics": {
-        "count": 25,
+        "count": 24,
         "codes": [
           "NU0001",
           "NU0004",
@@ -2242,11 +1886,11 @@
             "message": "this call is not supported yet"
           },
           {
-            "code": "NU0001",
-            "file": "src/outbox-admin/outbox-admin.controller.ts",
-            "line": 17,
-            "column": 1,
-            "message": "`@UseGuards` is not supported yet"
+            "code": "NU0004",
+            "file": "src/outbox-admin/admin.guard.ts",
+            "line": 15,
+            "column": 19,
+            "message": "`process` is not a parameter or a local of this method"
           },
           {
             "code": "NU0007",
@@ -2274,13 +1918,6 @@
             "file": "src/outbox-admin/outbox-admin.controller.ts",
             "line": 37,
             "column": 28,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/admin.guard.ts",
-            "line": 14,
-            "column": 21,
             "message": "this call is not supported yet"
           },
           {
@@ -2332,7 +1969,7 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
           "NU0006"
         ],
@@ -2343,13 +1980,6 @@
             "line": 7,
             "column": 21,
             "message": "options to `NestFactory.create()` are not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 9,
-            "column": 3,
-            "message": "`app.useGlobalPipes(new ValidationPipe({ whitelist: true }));` is not supported yet"
           },
           {
             "code": "NU0006",
@@ -2405,9 +2035,9 @@
           {
             "code": "NU0001",
             "file": "src/products/photos.controller.ts",
-            "line": 38,
-            "column": 3,
-            "message": "`@UseInterceptors` is not supported yet"
+            "line": 39,
+            "column": 5,
+            "message": "this interceptor is not supported yet"
           },
           {
             "code": "NU0003",
