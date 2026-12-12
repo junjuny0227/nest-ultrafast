@@ -136,6 +136,11 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   rules for repeated request headers (`cookie` joined with `; `, `user-agent` first wins,
   `set-cookie` an array).
 - `pipes.rs`: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe` and their 400 bodies.
+- `pipeline.rs`: Nest's router execution context for a route with guards,
+  interceptors or pipes (see [Guards, interceptors and pipes](#guards-interceptors-and-pipes)),
+  `ExecutionContext`, `Reflector` and `ArgumentMetadata`.
+- `validation.rs`: `ValidationPipe` with the class-validator rules of a DTO.
+- `js/rx.rs`: the Observable an interceptor returns, with `map` and `tap`.
 - `exception.rs`: `HttpException.createBody`, the built-in subclasses' constructor and
   `BaseExceptionFilter`: key order `message, error, statusCode`, an object response
   sent as is, `{"statusCode":500,"message":"Internal server error"}` for anything else.
@@ -157,6 +162,70 @@ A few request shapes are not implemented (urlencoded bracket keys, compressed bo
 UTF-16/UTF-32 JSON). The runtime answers them with a 500 and a message on stderr instead
 of answering something different from Nest; see
 [diagnostics.md](diagnostics.md#requests-the-build-cannot-see).
+
+## Guards, interceptors and pipes
+
+A route runs Nest's `RouterExecutionContext.create()` callback, step for step, in
+`pipeline::run`:
+
+1. **Guards** (`createGuardsFn`): global (`useGlobalGuards`, then `APP_GUARD` providers),
+   then the controller's `@UseGuards`, then the method's, one after another
+   (`GuardsConsumer.tryActivate`). A `false` result stops the loop; anything else is
+   awaited (a promise; `lastValueFrom` for an Observable) before the next guard. A falsy
+   result is `ForbiddenException('Forbidden resource')`, a 403; a throw is that
+   exception.
+2. **Interceptors** (`InterceptorsConsumer.intercept`), in the same global, class,
+   method order: each `intercept(context, next)` runs its code up to `next.handle()`,
+   then the inner levels run; the operators of the innermost interceptor see the
+   handler's value first, so the "after" work runs innermost first.
+3. **Pipes**, inside the innermost `next.handle()`: for each decorated parameter, the
+   global pipes, then the controller's `@UsePipes`, the method's, then the parameter's
+   own, each `await`ed in turn (`PipesConsumer`). All parameters go through one
+   `Promise.all`, so their pipes interleave at `await`s as in Node, and the first
+   rejection wins.
+4. The **handler**, whose result (a value, a promise or an Observable) the innermost
+   level emits.
+
+The runtime does not just call these in order: every `async` function and every `await`
+of Nest's own code on this path is reproduced on the microtask queue (`js::async_fn`,
+`js::await_value`), so a guard or pipe that awaits interleaves with the others exactly as
+in Node. `difftest/apps/pipeline` records the order through a trace service and compares
+it with real Nest.
+
+Enhancers named by class (`@UseGuards(RolesGuard)`, `APP_GUARD` with `useClass`) are
+instances the container creates with their dependencies (`di::Role::Enhancer` and
+`Role::Injectable`, as Nest keeps them apart from the module's providers): an
+`APP_GUARD` of `CoreModule` resolves its dependencies from `CoreModule`, and each
+`@UseGuards(X)` site gets the instance of the controller's module. `new X()` instances
+are created once at startup. `Reflector` is a built-in dependency (`Dep::Builtin`) that
+reads the metadata the frontend recorded from `@SetMetadata`, `Reflector.createDecorator()`
+decorators and `SetMetadata` helpers.
+
+### The Observable
+
+Interceptors are the only place an RxJS Observable appears, and the frontend allows one
+only as `intercept()`'s return value: `next.handle()` or `next.handle().pipe(...)` with
+`map` and `tap`. In Nest that stream is always cold and single-valued (`from(promise)`
+of the handler's result, then `mergeAll`), so `js/rx.rs` models it as a function that
+subscribes and returns a promise of the one value. `map` and `tap` add their callback
+to that promise's settlement, at the same microtask as RxJS calls them, and an error
+skips them as it skips RxJS's `next` callbacks. Other operators (`catchError`,
+`timeout`, `switchMap`, ...), subscribing by hand, `of()`/`from()` and storing an
+Observable fail the build with `NU0004`: they would need a real scheduler (timers) or
+multi-value streams, which this model does not have.
+
+### ValidationPipe
+
+`validation.rs` reproduces `ValidationPipe.transform` of `@nestjs/common` 12 with
+class-transformer 0.5 and class-validator 0.15, including its awaits (so that a
+validation error and another parameter's error race as in Node): the metatype check
+(primitives pass through, or are converted with `transform: true` like
+`transformPrimitive`), `__proto__`/`constructor` stripping, `plainToInstance` (a copy
+of the plain value; the DTO has no initializers or `@Type`s, which the frontend
+checks), whitelisting, the rules in class-validator's order (properties in declaration
+order, each property's decorators bottom up, `IsOptional` skipping `null`/`undefined`),
+the 400 body from `flattenValidationErrors` and `disableErrorMessages`, and
+`classToPlain` of the result when no `transform` is set.
 
 ## Dependency injection
 
@@ -318,8 +387,11 @@ cannot be built from the supported subset; the dispatcher would answer it with a
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-4: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
-`console.*` calls). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
+5: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+`console.*` calls; version 5 added guards, interceptors, pipes and metadata on
+controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
+`afterListen`, DTOs with their validation rules, parameter metatypes, and the
+`ExecutionContext`/`Reflector`/RxJS expressions). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript
