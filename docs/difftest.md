@@ -143,12 +143,28 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   thrown by a guard, and `@Header` kept or dropped as in Nest. See
   `difftest/cases/pipeline.json`. The `console.log` of the logging interceptor goes to
   stdout, which is not compared.
+- `difftest/apps/providers` (M4): **43/43 matched**. Every custom provider kind under
+  every token kind: a `useValue` object under a string token, shared by reference (a
+  write through one injection is seen by all, including an `@Inject()` property alias),
+  `useFactory` with `inject` over a string and an optional missing token, an `async`
+  factory, a factory under a `Symbol()` token, `useClass` of another class than the
+  parameter's type (calls go through the token to `LoudLogger`, whose missing `warn`
+  gives V8's `TypeError` and a 500), `useExisting` of a class and of a string token,
+  `@Optional()` parameters and properties with and without a provider, a `@Global()`
+  `CoreModule` and a global dynamic `FlagsModule.forRoot(...)` used without imports, and
+  `CounterModule.register(...)` imported twice with different options, each with its own
+  `CounterService` and its own `useFactory` label. The lifecycle hook log checks Nest's
+  order: global modules first, then dynamic modules by distance. See
+  `difftest/cases/providers.json`.
 
 `node difftest/wiring.mjs` checks the other half of M2: for each app in
 `crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
-`nest-ultrafast build` refuses to build, with the same message. **8/8 matched**
+`nest-ultrafast build` refuses to build, with the same message. **14/14 matched**
 (missing provider, not exported, interface-typed dependency, provider cycle, module
-cycle, unknown export, provider in `imports`, class used before its declaration).
+cycle, unknown export, provider in `imports`, class used before its declaration; since
+M4 an unknown string token, a token a dynamic module does not export, a factory's
+unknown symbol, an unknown exported token, an unknown `@Inject()` property and an alias
+of an unknown token).
 
 **Negative controls.** To check that the runner can actually fail, route matching in
 the runtime was temporarily made case-sensitive (hello-world), and the `ParseIntPipe`
@@ -187,13 +203,19 @@ The difftest apps keep the default mode, both servers at once on free ports. See
    fails the job.
 6. `node difftest/wiring.mjs`
 
-A second job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
+A `corpus` job is the corpus parity guard: it deletes the committed `results.json`, runs
+`node corpus/run.mjs --app 01-cats-app` (the sparse nestjs/nest checkout and the
+sample's `node_modules` are cached by `apps.toml`'s hash) and fails unless the fresh
+result is `matches` with every case matched.
+
+A third job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
 `rust-version` in `Cargo.toml`. Cargo's target directories, including the generated
 projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`), are cached.
 
-Neither job runs the corpus or fetches nestjs/nest; the corpus runner is run by hand and
-its results are committed. Locally, the difftest and the wiring check also match
-on Node.js 22.22 (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on Rust 1.88.
+The full corpus is run by hand and its results are committed; CI runs only
+`01-cats-app`, as a guard. Locally, the difftest and the wiring check also matched on
+Node.js 22.22 at M3a (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on
+Rust 1.88.
 
 ## Adding cases
 

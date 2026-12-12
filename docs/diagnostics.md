@@ -282,30 +282,70 @@ Other messages:
   `computed and private property names are not supported yet`,
   ``` `__proto__` keys are not supported ```, `this property is not supported`
 
-## NU0005: unsupported module metadata
+## NU0005: unsupported module metadata or provider
 
-Every module must be a `@Module()` class with one object literal of `key: [ ... ]`
-entries: `imports` (other `@Module()` classes), `providers` (`@Injectable()` classes),
-`controllers` (`@Controller()` classes) and `exports` (providers of the module, or
-modules it imports), each entry a class declared in the application. Since M3b,
-`providers` may also hold `{ provide: APP_GUARD | APP_INTERCEPTOR | APP_PIPE, useClass: X }`
-or `useValue: new X()`; Nest makes them global and resolves `X`'s dependencies in the
-declaring module. Other messages for those: ``` `APP_GUARD` providers are supported with one `useClass` or `useValue: new X()` yet ```,
-``` `useClass` takes a class ```, ``` `useValue` takes `new X()` here ```, and the
-enhancer messages of NU0001. `APP_FILTER` is still a custom provider.
+Every module must be a `@Module()` class (optionally `@Global()`) with one object literal
+of `key: [ ... ]` entries: `imports`, `providers`, `controllers` and `exports`. Since M4:
+
+- `imports` entries are `@Module()` classes or **dynamic modules of the application**:
+  a call of a static method of a `@Module()` class (`CounterModule.register({ ... })`,
+  or a `const` holding one) whose body is a single `return { module, imports, providers,
+  controllers, exports, global }` with array literals and a boolean `global`. The
+  arguments are constant expressions (literals, objects, arrays, module-level `const`s of
+  literals); the method's parameters are plain names.
+- `providers` entries are `@Injectable()` classes, `APP_GUARD`/`APP_INTERCEPTOR`/`APP_PIPE`
+  providers (M3b), or custom providers `{ provide, useClass }`, `{ provide, useValue }`,
+  `{ provide, useFactory, inject }` and `{ provide, useExisting }`. A token is a class, a
+  string, or a `const` holding a string or a `Symbol()`. `useValue` is an expression of
+  the M1 subset (it may use a dynamic module's parameters); `useFactory` an arrow
+  function or function expression, sync or `async`, compiled like a method; `inject`
+  entries are tokens or `{ token, optional: true | false }`. A `useClass` class needs
+  `@Injectable()` only when its constructor takes parameters, as in Nest.
+- `exports` entries are classes (providers or modules) and string or symbol tokens.
 
 ```
-error[NU0005]: custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet
-  --> src/app.module.ts:7:15
-   = help: M2 translates `@Injectable()` class providers, constructor injection by type, and `imports`/`exports` of `@Module()` classes; a class provider listed by its class works
+error[NU0005]: dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)
+  --> src/app.module.ts:7:5
+   = help: nest-ultrafast translates `@Injectable()` classes, custom providers (`useClass`, `useValue`, `useFactory`, `useExisting`) under class, string and `Symbol()` tokens, `@Inject()`, `@Optional()`, and `@Module()` classes and their own dynamic modules (`static register(...)` returning `{ module, ... }`)
+error[NU0005]: `durable` in a custom provider is not supported yet
+  --> src/app.module.ts:7:62
+   = help: nest-ultrafast translates `@Injectable()` classes, custom providers (`useClass`, `useValue`, `useFactory`, `useExisting`) under class, string and `Symbol()` tokens, `@Inject()`, `@Optional()`, and `@Module()` classes and their own dynamic modules (`static register(...)` returning `{ module, ... }`)
 ```
 
 Other messages: ``` `AppModule` is not a @Module() class ```,
 `@Module() takes one object literal`, ``module metadata must be `key: [ ... ]` entries``,
 ``unknown module metadata `foo` ``, ``` `providers` entries must be classes declared in this application ```,
-``` `CatsService` is not an @Injectable() class ```, `dynamic modules are not supported yet`
-(`ConfigModule.forRoot()`), ``` `forwardRef()` are not supported yet ```,
-``` spread elements in `imports` are not supported yet ```.
+``` `CatsService` is not an @Injectable() class ```, ``` `forwardRef()` are not supported yet ```,
+``` spread elements in `imports` are not supported yet ```, `dynamic modules are not supported yet`
+(any other call), ``` `X.register` is not a static method of `X` with a body ```,
+`async dynamic modules are not supported yet`,
+``a dynamic module's method must be a single `return { module: ..., ... }` here``,
+``parameters of a dynamic module's method must be plain names (no defaults, rest or destructuring) here``,
+``` `module` must be a @Module() class of this application ```, ``` `global` must be `true` or `false` here ```,
+``` `providers` must be an array literal here ```, ``` `useFactory` in a dynamic module is not supported yet ```
+(any other property), ``a dynamic module needs `module: <the module class>` ``,
+`this token is not supported yet` (help: a token is a class, a string, or a `const`
+holding a string or a `Symbol()`), ``a custom provider needs `provide` ``,
+``a custom provider takes exactly one of `useClass`, `useValue`, `useFactory` and `useExisting` ``,
+``` `inject` belongs to `useFactory` ```, ``` `useClass` takes a class of this application ```,
+``` `useFactory` takes an arrow function or a function expression here ```,
+``` `inject` entries are tokens or `{ token, optional: true | false }` here ```,
+``` `APP_FILTER` providers are not supported yet ```, and the M3b messages for
+`APP_*` providers: ``` `APP_GUARD` providers are supported with one `useClass` or `useValue: new X()` yet ```,
+``` `useClass` takes a class ```, ``` `useValue` takes `new X()` here ```.
+
+The build reports three more `NU0005` after resolving the modules, because only the
+resolution says what a token's provider is (see
+[architecture.md](architecture.md#how-a-class-holds-a-dependency-static-dynamic-value)):
+
+```
+error[NU0005]: `cats` is an object whose methods are called here, but `CatsService` is provided by a value (`useValue` or `useFactory`): calling methods of injected values is not supported yet
+  --> src/app.controller.ts:4:15
+   = help: nest-ultrafast holds an injected instance of a class as that class, and anything else as a JavaScript value; the dependency's declared type says which one the code expects
+```
+
+and ``` `config` is used as a value here (its type is not a class of the application), but `CONFIG` is provided by an instance of `ConfigService`: injecting class instances as values is not supported yet ```,
+``` this factory gets an instance of `ConfigService` here: factories that take class instances are not supported yet ```.
 
 ## NU0006: unsupported bootstrap
 
@@ -335,8 +375,9 @@ Other messages: ``options to `NestFactory.create()` are not supported yet``,
 ## NU0007: unsupported class member
 
 A provider or controller may contain fields (with or without an initializer), methods,
-and a constructor whose parameters are injected by type and whose body is empty. A
-module class must be empty.
+`@Inject()` properties (M4) and a constructor whose parameters are injected by type or
+with `@Inject(token)`, optionally `@Optional()`, and whose body is empty. A module class
+may only have static methods (its dynamic modules).
 
 ```
 error[NU0007]: `static` fields are not supported yet
@@ -344,11 +385,15 @@ error[NU0007]: `static` fields are not supported yet
 ```
 
 Other messages: `class inheritance is not supported yet` (`implements` is fine),
-`module inheritance is not supported yet`, `module classes with members are not supported yet`,
+`module inheritance is not supported yet`, `module classes with members other than static methods are not supported yet`,
 `only fields, methods and a constructor are supported in classes yet`,
 `constructor bodies are not supported yet` (help: initialize fields where they are
-declared, or in `onModuleInit()`), ``` `@Inject` on constructor parameters is not supported yet ```
-(also `@Optional`), `constructor parameters must be plain ASCII names here`,
+declared, or in `onModuleInit()`), ``` `@InjectRepository` on constructor parameters is not supported yet ```
+(any decorator but `@Inject` and `@Optional`; `on properties` for a property),
+``` `@Inject` must be called: `@Inject()` ```, `` `@Inject()` takes one token ``,
+`` `@Optional()` takes no arguments ``, ``` `@Optional()` on a property needs `@Inject()` ```,
+`static injected properties are not supported`,
+`constructor parameters must be plain ASCII names here` (`injected properties`),
 `default values of constructor parameters are not supported yet`,
 ``` injecting `ConfigService` from a package is not supported yet ``` (`Reflector` from
 `@nestjs/core` is injected since M3b),
@@ -398,11 +443,18 @@ The cases, with the Nest exception each one mirrors:
 | `unknown-export` | an export the module neither provides nor imports | `UnknownExportException` |
 | `provider-in-imports` | an `@Injectable()` class in `imports` | `InvalidClassModuleException` |
 | `declared-later` | a dependency declared further down the same file | Node's `ReferenceError: Cannot access 'X' before initialization` |
+| `unknown-token` | `@Inject('CONFIG')` that nothing provides | `UnknownDependenciesException` (the token quoted) |
+| `token-not-exported` | a token a dynamic module provides but does not export | `UnknownDependenciesException` |
+| `factory-unknown-symbol` | a `useFactory` whose `inject` names a symbol nothing provides | `UnknownDependenciesException` for the factory's token, `Symbol(PREFIX)` |
+| `unknown-export-token` | an exported string token the module does not provide | `UnknownExportException` |
+| `property-token` | an `@Inject('PREFIX')` property nothing provides | `UnknownDependenciesException`, the property variant |
+| `existing-missing` | `useExisting` of a token nothing provides | `UnknownDependenciesException` for the alias |
 
 Also covered by the container's unit tests: a class that injects itself
-(`UnknownDependenciesException`), an `undefined` entry in `providers`, `controllers` or
-`exports` (`UndefinedModuleEntryException`), and providers that are visible only
-through a re-exported module.
+(`UnknownDependenciesException`), a provider that injects its own token (unless
+`@Optional()`), an `undefined` entry in `providers`, `controllers` or `exports`
+(`UndefinedModuleEntryException`), providers that are visible only through a re-exported
+module or a global module, and an export of a module class the module does not import.
 
 ## NU0008: project setup
 
@@ -458,6 +510,16 @@ the source code does not show it:
   decorators bottom up, `forbidNonWhitelisted` first). `difftest/apps/pipeline` compares
   it with the real packages; other versions of class-validator may word messages
   differently.
+- **Provider creation order.** Nest starts loading all providers of a module at once
+  (`Promise.all`) and each one waits for its dependencies, so the order in which
+  constructors and factories run depends on its microtask hops; nest-ultrafast creates
+  them one after another, each after its dependencies. The order is observable only
+  through side effects of factories (a factory that mutates an injected object or
+  logs), and difftest apps avoid relying on it. Lifecycle hooks keep Nest's order.
+- **Nested dynamic modules.** A dynamic module's own `imports` are added to Nest's
+  container concurrently (`Promise.allSettled`); nest-ultrafast adds them level by level,
+  which is the same order for the shapes tested (one level). Arguments of a dynamic
+  module inside a dynamic module must be constants.
 - **`console.log` column widths.** When `util.inspect` lines up an array of more than
   six items in columns, Node measures non-ASCII text with ICU; nest-ultrafast uses Node's
   own non-ICU table plus the common wide emoji, so a rarer wide or zero-width character

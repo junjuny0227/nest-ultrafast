@@ -89,7 +89,7 @@ A status is only ever set by a run, never by hand.
 
 ## Current state: 1/39 build, 1 match
 
-Recorded in `results.json` (nest-ultrafast at M3b, Node.js 26.13, macOS arm64):
+Recorded in `results.json` (nest-ultrafast at M4, Node.js 26.13, macOS arm64):
 
 - **`01-cats-app` is `matches`: 20/20 cases** in `cases/01-cats-app.json` answer byte for
   byte like real Nest 12 (after the difftest's normalization). The sample is built
@@ -109,13 +109,14 @@ Recorded in `results.json` (nest-ultrafast at M3b, Node.js 26.13, macOS arm64):
 - **Install:** 30 apps need `npm install --legacy-peer-deps`, 7 install with plain
   `npm install`, and no sample has a lockfile. (For `01-cats-app`, the plain install
   fails because `@nestjs/schematics` wants TypeScript 6 and the sample pins 5.9.3.)
-- **Codes, by the number of apps that hit them:** `NU0005` (module metadata: custom
-  providers, dynamic modules) 20, `NU0004` (method bodies) 18, `NU0006` (bootstrap: other
-  `app.*` calls, `NestFactory.create()` options, Swagger setup) 15, `NU0001`
-  (decorators: Swagger, schedule and microservice decorators, Nest's serializer
-  interceptors) 12, `NU0007` (class members) 11,
-  `NU0003` (handler parameters) 4, `NU0000` (TypeScript errors) 3, `NU0008` (project
-  setup) 3. Before M3b, `NU0006` hit 31 apps and `NU0001` 15.
+- **Codes, by the number of apps that hit them:** `NU0004` (method bodies) 19, `NU0005`
+  (module metadata: dynamic modules of packages, gateways and resolvers) 19, `NU0006`
+  (bootstrap: other `app.*` calls, `NestFactory.create()` options, Swagger setup) 15,
+  `NU0001` (decorators: Swagger, schedule and microservice decorators, Nest's serializer
+  interceptors) 12, `NU0007` (class members: injection decorators and services of
+  packages) 8, `NU0003` (handler parameters) 4, `NU0000` (TypeScript errors) 3, `NU0008`
+  (project setup) 3. At M3b: `NU0005` 20, `NU0004` 18, `NU0007` 11; before M3b, `NU0006`
+  hit 31 apps and `NU0001` 15.
 - `31-graphql-federation-code-first` and `32-graphql-federation-schema-first` hold three
   apps each in subdirectories and have no `package.json` or `tsconfig.json` at the
   sample root, so the build reports `NU0008` there. The runner builds one app per sample.
@@ -164,6 +165,30 @@ The other `NU0005` diagnostics are not about dynamic modules: `EventsGateway`,
 `CatsResolver` and `AudioProcessor` are not `@Injectable()` (gateways, resolvers and
 processors of packages), spread elements in `providers` (`14-mongoose-base`) and one
 `useFactory` over `@nestjs/drizzle` (`37-outbox`).
+
+### After M4
+
+The rerun at M4 (same nestjs/nest commit) is still **1/39 build, 1 match**: no other app
+was blocked by dependency injection alone. What changed, app by app:
+
+| App | Before M4 | After M4 |
+| --- | --- | --- |
+| `25-dynamic-modules` | 2 × NU0005 `dynamic modules are not supported yet` | its `IdGeneratorModule.register()` and `useValue` provider translate; the only diagnostic left is NU0004 `id-generator.ts:16`, `randomUUID()` of `node:crypto` |
+| `14-mongoose-base` | NU0007 `@Inject` (`cats.service.ts:8`) | `@Inject('CAT_MODEL')` translates; still 3 × NU0005 for the spread of `catsProviders`/`databaseProviders` and 2 × NU0004 for the mongoose model calls |
+| `03-microservices` | NU0005 `dynamic modules are not supported yet`, NU0007 `@Inject` | `@Inject('MATH_SERVICE')` translates; NU0005 now names the package: ``dynamic modules of packages are not supported yet (`ClientsModule.register()`)`` |
+| `04-grpc` | NU0005, NU0007 `@Inject`, NU0004 `hero.controller.ts:28` | as `03`; the call on the injected client at line 28 is no longer reported, because the build stops at the package's module first |
+
+Left after M4: 32 `NU0005` and 18 `NU0007` diagnostics. Every `NU0005` dynamic module
+(23 in 16 apps) is a package's (`TypeOrmModule`, `MongooseModule`, `SequelizeModule`,
+`ClientsModule`, `GraphQLModule`, `JwtModule`, `BullModule`, `CacheModule`,
+`ConfigModule`, ...); the rest are 5 classes that are a package's kind of provider rather than
+`@Injectable()` (`EventsGateway` ×2, `CatsResolver`, `CatOwnerResolver`,
+`AudioProcessor`), the 3 spreads in `14-mongoose-base`, and 1 `inject` token that
+`37-outbox` computes with a package function (`getDrizzleToken()`, `app.module.ts:71`). Every `NU0007` is a package's injection
+decorator (`@InjectRepository`, `@InjectModel`, `@InjectQueue`, `@InjectDrizzle`,
+`@InjectDisk`) or a service of a package (`JwtService`, `Outbox*`, `StorageDisk`).
+App-defined DI blockers left: **0** (the spreads in `14-mongoose-base` are app code,
+but its providers are mongoose's).
 
 Moving to a newer nestjs/nest commit means updating `[source] commit` and the app list
 in `apps.toml`, deleting `corpus/.cache`, and rerunning.

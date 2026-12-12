@@ -39,6 +39,20 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
   `design:paramtypes`: the class for a class type, `Object` for an interface, a type
   alias or an `import type`, `String` for `string`, and so on. Nest resolves by exactly
   this value, so the token is a fact about the program, not a guess.
+- Records each dependency's **token**: what `@Inject(token)` names (a class, a string,
+  or a `const` holding a string or a `Symbol()`; every `Symbol()` call is a token of its
+  own), else the `design:paramtypes` value above; `@Optional()`; whether it is a
+  constructor parameter or an `@Inject()` property; and its **usage** from the declared
+  type: an `object` whose methods the code calls (a class of the application, or a type
+  with methods), or a `value` (anything else: options objects, strings, arrays), which
+  the class reads and writes like a field.
+- Reads custom providers (`{ provide, useClass | useValue | useFactory (with inject) |
+  useExisting }`) and **dynamic modules of the application**: a call such as
+  `CounterModule.register({ name: 'users' })` in `imports` is followed into the static
+  method, which must be one `return { module, imports, providers, controllers, exports,
+  global }`. Each call is one module of its own (Nest identifies dynamic modules by
+  reference); its arguments are recorded with the method's parameter names, and the
+  provider values and factories inside may read those parameters.
 - Records **what a class reference evaluates to while decorators run**
   (`frontend/lib/loadorder.mjs`). It emits the program in memory (TypeScript decides
   which imports survive as `require`s), walks the files from the entry file the way
@@ -254,20 +268,23 @@ tokens. That is the same information Nest reads from `@Module()` metadata and
    class listed in two modules' `providers` has two instances (the `di` difftest app
    checks this with a counter).
 3. **Instantiate** (`Container::start`). Dependencies first, then `onModuleInit` and
-   then `onApplicationBootstrap` in Nest's order: modules by distance from the root
-   (the longest import path, as Nest's `TopologyTree` computes it), deepest first, ties
-   in container order; within a module by hierarchy level (a class without
+   then `onApplicationBootstrap` in Nest's order: global modules first, then modules by
+   distance from the root (the longest import path, as Nest's `TopologyTree` computes
+   it), deepest first, ties in container order; within a module by hierarchy level (a class without
    dependencies is level 1, every other class one above its deepest dependency),
    controllers before providers within a level.
 
 The generated code only removes boilerplate. For each class it emits a struct, a
 factory (`__new`: take the planned dependencies, evaluate the field initializers in
-declaration order) and adapters for the hooks it defines. Tokens, visibility, instance
-identity and order are decided in the container. That was the design decision for
-M2, taken with what comes next in mind: dynamic modules (`forRoot()`) are values
-computed at startup, request and transient scopes create instances while the app runs,
-and `ModuleRef.get()`/`resolve()` look tokens up at run time. All of them extend a
-runtime container; none of them would fit a wiring that codegen had baked into `main`.
+declaration order), a `__dispatch` that calls its methods by name, and adapters for the
+hooks it defines; for each `useValue` a closure that evaluates it once, and for each
+`useFactory` a closure over its body. Tokens, visibility, instance identity and order
+are decided in the container. That was the design decision for M2, taken with what
+comes next in mind: dynamic modules (`forRoot()`) are values computed at startup,
+request and transient scopes create instances while the app runs, and
+`ModuleRef.get()`/`resolve()` look tokens up at run time. All of them extend a runtime
+container; none of them would fit a wiring that codegen had baked into `main`. M4 added
+the first of them without changing that split.
 
 The costs: every start runs the resolution again (it is not timed separately; nothing
 has been benchmarked yet). Instances are stored as
@@ -297,10 +314,93 @@ both classes in one file, Node throws a `ReferenceError` before Nest runs at all
 frontend's load-order model reproduces which one, and the container's own
 `CircularDependencyException` is only a guard.
 
-`{ provide, useClass }` providers are not supported yet, although the container could
-resolve them: the generated call `this.cats.findOne()` is a static call on the token's
-class, and with `useClass` the instance is another class. That needs dynamic dispatch
-per token, which is planned together with the other custom providers.
+### Tokens and custom providers (M4)
+
+A token is a class, a string or a symbol (`di::Token`). A module's providers are a map
+from token to provider, as in Nest: a class listed by itself (its own token), or
+`{ provide, useClass | useValue | useFactory | useExisting }`. The last provider of a
+token wins and keeps the first one's position (`Map.set`). Each kind is resolved the way
+Nest's `Module.addCustomProvider` registers it:
+
+- **`useClass`**: an instance of the class, with the class's dependencies, under the
+  provider's token. A class cannot inject its own token (`lookupComponent`'s check is
+  against the wrapper's token, so `{ provide: A, useClass: B }` where `B` injects `A`
+  fails as in Nest).
+- **`useValue`**: the value, evaluated once at startup and shared by reference: every
+  injection of the token gets the same object, and a write through one is seen by all
+  (the `providers` difftest app checks this). Its hierarchy level is 0, as a resolved
+  `InstanceWrapper` has.
+- **`useFactory`**: the function called with its `inject` tokens resolved in the
+  declaring module (`{ token, optional: true }` gives `undefined` when nothing provides
+  it), its result awaited (`instance = await factory(...)`): an `async` factory runs on
+  the microtask queue at startup, like the async lifecycle hooks.
+- **`useExisting`**: an alias. Nest registers it as a factory over `[existing]` and hands
+  out the provider it stands for (`getAliasedWrapper`), so injecting the alias or the
+  original gives the same instance; the container resolves the alias to that instance
+  and plans nothing of its own for it.
+- **`@Optional()`**: a dependency nothing provides is `undefined` instead of an error.
+- **`@Inject()` properties** are resolved after the constructor's parameters (Nest's
+  `resolveProperties` runs in the constructor callback) and set on the instance; an
+  unresolvable one gets Nest's property message ("the "x" property is available in the
+  current context").
+
+Startup errors keep Nest's wording for every token kind: a string is quoted where Nest
+quotes it (`argument "CONFIG" at index [0]`, `(?, NAME)`), a symbol is `Symbol(desc)`,
+and a factory or alias is named by its token (`dependencies of the GREETING`).
+
+### How a class holds a dependency: static, dynamic, value
+
+In M2 every dependency was a class, and `this.cats.findOne()` was a Rust method call on
+an `Arc<CatsService>`. With custom providers the token decides what an instance gets,
+and the TypeScript type only says what the code expects. The build therefore looks at
+the plan: for each class and each dependency, what every planned instance of the class
+actually gets (`wiring::Shape`):
+
+- **static**: always an instance of the class the declared type names (the M2 case, and
+  `useClass` of that same class). The field is `Arc<T>` and calls stay static.
+- **dynamic**: an instance of another class (`{ provide: LoggerService, useClass:
+  LoudLogger }`), an interface type with methods, or `undefined` from `@Optional()`. The
+  field is a `di::Injected` and `this.logger.log(x)` becomes `di::call(&this.d_logger,
+  "log", "this.logger.log", args)`: the generated `__dispatch` of the class the
+  container actually built calls the method by name. A method the class lacks is V8's
+  `TypeError: this.logger.log is not a function` (Nest answers 500), and a call on
+  `undefined` is `Cannot read properties of undefined (reading 'log')`, as in Node.
+- **value**: a value (`useValue`, `useFactory`, or `undefined`). It is a field slot
+  (`Field`), so `this.config.retries++` and `this.events.push(...)` work on the shared
+  JavaScript object like any other field.
+
+Dispatch is by name rather than through a Rust trait because the instance's class is
+only known per planned instance: one class can get `CatsService` in one module and
+`MockCats` in another, and an interface-typed dependency has no Rust type at all. The
+cost is one string match per call on a dynamic dependency; static ones are unchanged.
+What the code cannot use is a located `NU0005` at build time instead of a runtime
+surprise: a value where the code calls methods (`useValue: mockService` for a class
+type), an instance where it reads a value, or a class instance passed to a factory.
+
+### Dynamic and global modules
+
+A dynamic module of the application is a module of its own per call
+(`ByReferenceModuleOpaqueKeyFactory`, Nest's default since 11: `X.register(a)` and
+`X.register(b)` are two modules, the same `const m = X.register()` used twice is one).
+Its metadata is the class's `@Module()` metadata followed by the returned object's; its
+`exports` may name the module class, which matches any module of that class (Nest
+compares `metatype`). Nest inserts a dynamic module's own `imports` into the container
+together with it (`addDynamicModules`), before the scan goes deeper, which changes the
+container order (and so route registration and hook ties); `Graph::insert` reproduces
+that, level by level. The method's arguments are evaluated once at startup; the
+providers' values and factories read them as locals, so two registrations carry their
+own options (the `providers` app's `CounterModule` counts from 100 for users and from 1
+in steps of 5 for orders).
+
+`@Global()` and `global: true` make a module global: after the scan, Nest appends every
+global module to every other module's imports (`bindGlobalScope`), so its exports are
+visible everywhere without an import, after the module's own imports. A global
+module's distance is `Number.MAX_VALUE`, so its lifecycle hooks run first.
+
+Not supported yet, each with a located diagnostic: `forwardRef()`, `ConfigurableModuleBuilder`,
+dynamic modules of packages (`TypeOrmModule.forRoot()`), async dynamic modules
+(`forRootAsync()` of the application), spread elements in metadata arrays, scopes, and
+factories that take class instances.
 
 ### State and concurrency
 
@@ -387,11 +487,13 @@ cannot be built from the supported subset; the dispatcher would answer it with a
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-5: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+6: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
-`ExecutionContext`/`Reflector`/RxJS expressions). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
+`ExecutionContext`/`Reflector`/RxJS expressions; version 6 added custom providers,
+string and symbol tokens, a dependency's `optional`, `kind` and `usage`, modules'
+`metatype`, `global`, `dynamicImports` and `args`, and exports by token). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript
