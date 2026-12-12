@@ -1,0 +1,78 @@
+# The local gates of docs/difftest.md and README.md, on every push to main and every PR.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: tests, rustfmt, clippy, difftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      # Caches the workspace target/ and the generated projects of the difftest apps
+      # (`nest-ultrafast build` compiles each app in <app>/.nest-ultrafast/target).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: |
+            difftest/apps/hello-world/.nest-ultrafast/target
+            difftest/apps/params/.nest-ultrafast/target
+            difftest/apps/di/.nest-ultrafast/target
+
+      # package.json engines: node >= 22.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      # TypeScript for the frontend, NestJS for the difftest apps, qs for js_semantics.
+      - run: npm ci
+
+      - name: rustfmt
+        run: cargo fmt --all -- --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      # Real NestJS (the oracle) against nest-ultrafast; exits non-zero on any mismatch.
+      - name: difftest
+        run: node difftest/run.mjs
+
+      - name: wiring difftest
+        run: node difftest/wiring.mjs
+
+  msrv:
+    name: rust-version (1.88)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      # Keep in step with `rust-version` in Cargo.toml.
+      - uses: dtolnay/rust-toolchain@1.88
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo check --workspace --all-targets --locked
