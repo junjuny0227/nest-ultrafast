@@ -1,0 +1,17 @@
+{
+  "port": 3000,
+  "cases": [
+    {"name": "ClassSerializerInterceptor: @Exclude password, @Expose getter fullName, @Transform role to its name", "method": "GET", "path": "/"},
+    {"name": "the same with a query string", "method": "GET", "path": "/?include=password"},
+    {"name": "HEAD is served by the GET route: same headers, no body", "method": "HEAD", "path": "/"},
+    {"name": "an ETag match on the serialized body is a 304", "method": "GET", "path": "/", "headers": {"if-none-match": "W/\"5f-Oq1TcBV/oOpmOiYJ9RMkjQSn33Y\""}},
+    {"name": "a stale ETag is a 200", "method": "GET", "path": "/", "headers": {"if-none-match": "W/\"5f-stale\""}},
+    {"name": "Accept: text/html still gets JSON", "method": "GET", "path": "/", "headers": {"accept": "text/html"}},
+    {"name": "an If-None-Match list that holds the ETag is a 304", "method": "GET", "path": "/", "headers": {"if-none-match": "\"other\", W/\"5f-Oq1TcBV/oOpmOiYJ9RMkjQSn33Y\""}},
+    {"name": "an empty segment (//)", "method": "GET", "path": "//"},
+    {"name": "no route for POST: the global ValidationPipe never runs", "method": "POST", "path": "/", "headers": {"content-type": "application/json"}, "body": "{\"id\": 2}"},
+    {"name": "malformed JSON on an unknown route: the body parser runs first", "method": "POST", "path": "/", "headers": {"content-type": "application/json"}, "body": "{\"id\":"},
+    {"name": "no route below the root", "method": "GET", "path": "/users/1"},
+    {"name": "no route for DELETE", "method": "DELETE", "path": "/"}
+  ]
+}

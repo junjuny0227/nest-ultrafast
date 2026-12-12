@@ -1,0 +1,20 @@
+{
+  "port": 3000,
+  "cases": [
+    {"name": "users: empty list", "method": "GET", "path": "/users"},
+    {"name": "orders: empty list (its own IdGeneratorModule instance)", "method": "GET", "path": "/orders"},
+    {"name": "users: create gets a usr_ id from randomUUID() (UUID masked, v4 shape checked)", "method": "POST", "path": "/users", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"Kamil\"}", "mask": {"body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "orders: create gets an ord_ id from the other dynamic module's options", "method": "POST", "path": "/orders", "headers": {"content-type": "application/json"}, "body": "{\"product\": \"book\"}", "mask": {"body": [["ord_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "ord_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "users: create from a urlencoded form", "method": "POST", "path": "/users", "headers": {"content-type": "application/x-www-form-urlencoded"}, "body": "name=Ada", "mask": {"body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "users: create without a name (undefined dropped by JSON)", "method": "POST", "path": "/users", "headers": {"content-type": "application/json"}, "body": "{}", "mask": {"body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "users: create with a non-string name is stored as is", "method": "POST", "path": "/users", "headers": {"content-type": "application/json"}, "body": "{\"name\": {\"first\": \"Grace\"}}", "mask": {"body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "users: list after the creates (ids masked)", "method": "GET", "path": "/users", "mask": {"body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "orders: list holds only the order (the services do not share state)", "method": "GET", "path": "/orders", "mask": {"body": [["ord_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "ord_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "users: malformed JSON is the body parser's 400", "method": "POST", "path": "/users", "headers": {"content-type": "application/json"}, "body": "{\"name\":"},
+    {"name": "orders: HEAD of the list", "method": "HEAD", "path": "/orders", "mask": {"headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "users: case-insensitive with a trailing slash", "method": "GET", "path": "/USERS/?x=1", "mask": {"body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]], "headers": {"etag": [[".+", "<etag>"]]}}},
+    {"name": "no route for one user", "method": "GET", "path": "/users/1"},
+    {"name": "no route for DELETE", "method": "DELETE", "path": "/orders"},
+    {"name": "no route at the root", "method": "GET", "path": "/"}
+  ]
+}

@@ -5,21 +5,22 @@
     "commit": "41d2d064e13c48999ef71f60cbefd6e549b88012",
     "directory": "sample"
   },
-  "nestUltrafast": "0b6d04e61129d285df021c19b3fdc982d4787786",
+  "nestUltrafast": "ec9cf65bd704a6cbe7a35955dda8e077cb3fdbc0",
   "node": "v26.13.0",
   "summary": {
     "total": 39,
-    "build": 1,
-    "match": 1,
+    "build": 5,
+    "match": 3,
     "statuses": {
-      "matches": 1,
-      "unsupported": 38
+      "builds": 2,
+      "matches": 3,
+      "unsupported": 34
     },
     "codes": {
-      "NU0004": 19,
       "NU0005": 19,
-      "NU0006": 15,
+      "NU0004": 14,
       "NU0001": 12,
+      "NU0006": 11,
       "NU0007": 8,
       "NU0003": 4,
       "NU0000": 3,
@@ -175,7 +176,7 @@
             "file": "src/hero/hero.controller.ts",
             "line": 33,
             "column": 18,
-            "message": "this expression is not supported yet"
+            "message": "`new` is supported for classes of this application only"
           },
           {
             "code": "NU0004",
@@ -212,8 +213,9 @@
         }
       },
       "diagnostics": {
-        "count": 7,
+        "count": 12,
         "codes": [
+          "NU0001",
           "NU0004",
           "NU0005",
           "NU0007"
@@ -243,9 +245,9 @@
           {
             "code": "NU0004",
             "file": "src/users/users.service.ts",
-            "line": 15,
-            "column": 18,
-            "message": "this expression is not supported yet"
+            "line": 19,
+            "column": 12,
+            "message": "this call is not supported yet"
           },
           {
             "code": "NU0004",
@@ -267,6 +269,41 @@
             "line": 31,
             "column": 11,
             "message": "this call is not supported yet"
+          },
+          {
+            "code": "NU0001",
+            "file": "src/users/user.entity.ts",
+            "line": 3,
+            "column": 1,
+            "message": "`User` is created with `new`: class decorators on it are not supported yet"
+          },
+          {
+            "code": "NU0001",
+            "file": "src/users/user.entity.ts",
+            "line": 5,
+            "column": 3,
+            "message": "`@PrimaryGeneratedColumn` is not supported yet on a class created with `new`"
+          },
+          {
+            "code": "NU0001",
+            "file": "src/users/user.entity.ts",
+            "line": 8,
+            "column": 3,
+            "message": "`@Column` is not supported yet on a class created with `new`"
+          },
+          {
+            "code": "NU0001",
+            "file": "src/users/user.entity.ts",
+            "line": 11,
+            "column": 3,
+            "message": "`@Column` is not supported yet on a class created with `new`"
+          },
+          {
+            "code": "NU0001",
+            "file": "src/users/user.entity.ts",
+            "line": 14,
+            "column": 3,
+            "message": "`@Column` is not supported yet on a class created with `new`"
           }
         ]
       }
@@ -420,7 +457,7 @@
     },
     {
       "name": "08-webpack",
-      "status": "unsupported",
+      "status": "builds",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -429,27 +466,9 @@
         }
       },
       "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0004",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 4,
-            "column": 1,
-            "message": "unsupported statement in the entry file"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/main.ts",
-            "line": 11,
-            "column": 7,
-            "message": "`module` is not a parameter or a local of this method"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
       }
     },
     {
@@ -1043,7 +1062,7 @@
     },
     {
       "name": "21-serializer",
-      "status": "unsupported",
+      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1052,27 +1071,13 @@
         }
       },
       "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0001",
-          "NU0004"
-        ],
-        "items": [
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 11,
-            "column": 18,
-            "message": "`ClassSerializerInterceptor` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/app.controller.ts",
-            "line": 15,
-            "column": 12,
-            "message": "this expression is not supported yet"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
+      },
+      "cases": {
+        "total": 12,
+        "matched": 12
       }
     },
     {
@@ -1208,19 +1213,11 @@
         }
       },
       "diagnostics": {
-        "count": 2,
+        "count": 1,
         "codes": [
-          "NU0005",
-          "NU0006"
+          "NU0005"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 6,
-            "column": 3,
-            "message": "`app.setGlobalPrefix('api');` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -1233,7 +1230,7 @@
     },
     {
       "name": "25-dynamic-modules",
-      "status": "unsupported",
+      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1242,19 +1239,13 @@
         }
       },
       "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0004"
-        ],
-        "items": [
-          {
-            "code": "NU0004",
-            "file": "src/id-generator/id-generator.ts",
-            "line": 16,
-            "column": 38,
-            "message": "this call is not supported yet"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
+      },
+      "cases": {
+        "total": 15,
+        "matched": 15
       }
     },
     {
@@ -1343,7 +1334,7 @@
             "file": "src/tasks/tasks.service.ts",
             "line": 6,
             "column": 29,
-            "message": "this expression is not supported yet"
+            "message": "`new` is supported for classes of this application only"
           },
           {
             "code": "NU0001",
@@ -1401,7 +1392,7 @@
         }
       },
       "diagnostics": {
-        "count": 2,
+        "count": 1,
         "codes": [
           "NU0006"
         ],
@@ -1412,13 +1403,6 @@
             "line": 5,
             "column": 21,
             "message": "options to `NestFactory.create()` are not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 8,
-            "column": 3,
-            "message": "`app.enableShutdownHooks();` is not supported yet"
           }
         ]
       }
@@ -1504,10 +1488,9 @@
         }
       },
       "diagnostics": {
-        "count": 3,
+        "count": 2,
         "codes": [
           "NU0001",
-          "NU0004",
           "NU0005"
         ],
         "items": [
@@ -1517,13 +1500,6 @@
             "line": 6,
             "column": 13,
             "message": "dynamic modules of packages are not supported yet (`EventEmitterModule.forRoot()`)"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/orders/orders.service.ts",
-            "line": 31,
-            "column": 31,
-            "message": "this expression is not supported yet"
           },
           {
             "code": "NU0001",
@@ -1630,7 +1606,7 @@
     },
     {
       "name": "34-hmr-esm",
-      "status": "unsupported",
+      "status": "builds",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1639,27 +1615,9 @@
         }
       },
       "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0004",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 5,
-            "column": 1,
-            "message": "unsupported statement in the entry file"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/main.ts",
-            "line": 14,
-            "column": 7,
-            "message": "`module` is not a parameter or a local of this method"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
       }
     },
     {
@@ -1740,22 +1698,14 @@
         }
       },
       "diagnostics": {
-        "count": 24,
+        "count": 23,
         "codes": [
           "NU0001",
           "NU0004",
           "NU0005",
-          "NU0006",
           "NU0007"
         ],
         "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.enableShutdownHooks();` is not supported yet"
-          },
           {
             "code": "NU0005",
             "file": "src/app.module.ts",
@@ -1803,7 +1753,7 @@
             "file": "src/notifications/mailer.service.ts",
             "line": 7,
             "column": 29,
-            "message": "this expression is not supported yet"
+            "message": "`new` is supported for classes of this application only"
           },
           {
             "code": "NU0004",
@@ -1831,7 +1781,7 @@
             "file": "src/inventory/stock-reservation.handler.ts",
             "line": 15,
             "column": 29,
-            "message": "this expression is not supported yet"
+            "message": "`new` is supported for classes of this application only"
           },
           {
             "code": "NU0001",
@@ -1931,7 +1881,7 @@
         }
       },
       "diagnostics": {
-        "count": 2,
+        "count": 1,
         "codes": [
           "NU0006"
         ],
@@ -1942,13 +1892,6 @@
             "line": 7,
             "column": 21,
             "message": "options to `NestFactory.create()` are not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 11,
-            "column": 3,
-            "message": "`app.enableShutdownHooks();` is not supported yet"
           }
         ]
       }
@@ -2027,7 +1970,7 @@
             "file": "src/products/products.service.ts",
             "line": 7,
             "column": 31,
-            "message": "this expression is not supported yet"
+            "message": "`new` is supported for classes of this application only"
           },
           {
             "code": "NU0004",
@@ -2076,7 +2019,7 @@
             "file": "src/orders/orders.service.ts",
             "line": 7,
             "column": 29,
-            "message": "this expression is not supported yet"
+            "message": "`new` is supported for classes of this application only"
           },
           {
             "code": "NU0004",
