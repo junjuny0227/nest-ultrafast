@@ -137,6 +137,70 @@ fn emit_translates_async_methods_to_the_microtask_queue() {
 }
 
 #[test]
+fn emit_translates_guards_interceptors_and_validation() {
+    let app = repo().join("difftest/apps/pipeline");
+    let (success, stdout, stderr) =
+        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    assert!(success, "{stderr}");
+    for expected in [
+        "\"irVersion\":5",
+        "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
+        "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
+        "let global_pipes: Vec<pipeline::Pipe> = vec![validation::validation_pipe(",
+        "Rule::Length(2.0, Some(5.0))",
+        "Rule::Min(-1.5)",
+        "reflect(Reflect::GetAllAndMerge",
+        "rx_pipe(&v_next.handle(),",
+    ] {
+        assert!(
+            stdout.contains(expected),
+            "missing {expected} in:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn unsupported_pipeline_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-pipeline");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0001",
+            "src/cats.controller.ts:7:1",
+            "`@UseFilters` is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.guard.ts:6:12",
+            "`context.getType()` is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.interceptor.ts:8:31",
+            "only the RxJS operators `map(callback)` and `tap(callback)` are supported yet",
+        ),
+        (
+            "NU0001",
+            "src/cats.controller.ts:17:45",
+            "`transform` must be `true` or `false` here",
+        ),
+        (
+            "NU0003",
+            "src/cats.dto.ts:7:3",
+            "`ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {code} {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(5 errors)"), "{stderr}");
+}
+
+#[test]
 fn unsupported_async_forms_fail_the_build_with_every_location() {
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-async");
     let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
