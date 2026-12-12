@@ -131,7 +131,7 @@ struct CatsService {
 
 impl CatsService {
     /// `new` with the container's dependencies, then the field initializers.
-    fn __new(deps: &[Instance]) -> Result<Instance, Thrown> {
+    fn __new(deps: &[Injected]) -> Result<Instance, Thrown> {
         Ok(Arc::new(CatsService {
             f_cats: Field::new(Value::array(vec![])),
             f_nextId: Field::new(Value::Number(1.0)),
@@ -171,7 +171,7 @@ struct AppController {
 
 impl AppController {
     /// `new` with the container's dependencies, then the field initializers.
-    fn __new(deps: &[Instance]) -> Result<Instance, Thrown> {
+    fn __new(deps: &[Injected]) -> Result<Instance, Thrown> {
         Ok(Arc::new(AppController {
             d_cats: di::dep(deps, 0),
         }))
@@ -200,7 +200,7 @@ struct CatsController {
 
 impl CatsController {
     /// `new` with the container's dependencies, then the field initializers.
-    fn __new(deps: &[Instance]) -> Result<Instance, Thrown> {
+    fn __new(deps: &[Injected]) -> Result<Instance, Thrown> {
         Ok(Arc::new(CatsController {
             d_catsService: di::dep(deps, 0),
         }))
@@ -229,20 +229,21 @@ fn main() -> ExitCode {
     let graph = Graph {
         classes: vec![
             /* 0 */ ClassDef::new("CatsService", vec![]),
-            /* 1 */ ClassDef::new("AppController", vec![Dep::Class(0)]),
-            /* 2 */ ClassDef::new("CatsController", vec![Dep::Class(0)]),
+            /* 1 */ ClassDef::new("AppController", vec![Dep::new(Token::Class(0))]),
+            /* 2 */ ClassDef::new("CatsController", vec![Dep::new(Token::Class(0))]),
         ],
         modules: vec![
             /* 0 */ ModuleDef::new("AppModule").imports(vec![Entry::Defined(1)]).providers(vec![]).controllers(vec![Entry::Defined(1)]).exports(vec![]).injectables(vec![]).enhancers(vec![]),
-            /* 1 */ ModuleDef::new("CatsModule").imports(vec![]).providers(vec![Entry::Defined(0)]).controllers(vec![Entry::Defined(2)]).exports(vec![Entry::Defined(Export::Provider(0))]).injectables(vec![]).enhancers(vec![]),
+            /* 1 */ ModuleDef::new("CatsModule").imports(vec![]).providers(vec![Entry::Defined(ProviderDef::new(Token::Class(0), Provide::Class(0)))]).controllers(vec![Entry::Defined(2)]).exports(vec![Entry::Defined(Export::Token(Token::Class(0)))]).injectables(vec![]).enhancers(vec![]),
         ],
+        symbols: vec![],
     };
     let factories = vec![
         Factory::new(CatsService::__new),
         Factory::new(AppController::__new).on_module_init(|i| di::cast::<AppController>(i).on_module_init()),
         Factory::new(CatsController::__new),
     ];
-    let container = match Container::start(&graph, factories) {
+    let container = match Container::start(&graph, Code::classes(factories)) {
         Ok(container) => container,
         Err(message) => {
             eprintln!("nest-ultrafast: {message}");

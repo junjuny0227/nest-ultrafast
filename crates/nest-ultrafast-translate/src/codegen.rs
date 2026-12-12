@@ -10,7 +10,7 @@
 
 use std::{collections::HashMap, fmt::Write};
 
-use nest_ultrafast_runtime::di::{Dep, Entry, Export};
+use nest_ultrafast_runtime::di::{Entry, Export, Provide, Token as DiToken};
 
 use crate::{
     handler::{
@@ -140,7 +140,7 @@ pub fn generate(program: &Program) -> Result<String, String> {
     }
     line(
         w,
-        "    let container = match Container::start(&graph, factories) {",
+        "    let container = match Container::start(&graph, Code::classes(factories)) {",
     );
     line(w, "        Ok(container) => container,");
     line(w, "        Err(message) => {");
@@ -639,16 +639,12 @@ fn class_code(
     );
     line(
         w,
-        "    fn __new(deps: &[Instance]) -> Result<Instance, Thrown> {",
+        "    fn __new(deps: &[Injected]) -> Result<Instance, Thrown> {",
     );
     line(w, &format!("        Ok(Arc::new({ty} {{"));
-    let mut index = 0;
-    for dep in class.deps() {
+    for (index, dep) in class.deps().iter().enumerate() {
         let value = match &dep.token {
-            Token::Class { .. } => {
-                index += 1;
-                format!("di::dep(deps, {})", index - 1)
-            }
+            Token::Class { .. } => format!("di::dep(deps, {index})"),
             _ => "()".to_owned(),
         };
         line(
@@ -773,16 +769,7 @@ fn graph_code(w: &mut String, wiring: &Wiring<'_>) {
     line(w, "    let graph = Graph {");
     line(w, "        classes: vec![");
     for (index, class) in wiring.graph.classes.iter().enumerate() {
-        let deps: Vec<String> = class
-            .deps
-            .iter()
-            .map(|dep| match dep {
-                Dep::Class(c) => format!("Dep::Class({c})"),
-                Dep::Undefined => "Dep::Undefined".to_owned(),
-                Dep::Global(name) => format!("Dep::Global({name:?}.to_owned())"),
-                Dep::Builtin(name) => format!("Dep::Builtin({name:?}.to_owned())"),
-            })
-            .collect();
+        let deps: Vec<String> = class.deps.iter().map(dep_code).collect();
         line(
             w,
             &format!(
@@ -805,24 +792,59 @@ fn graph_code(w: &mut String, wiring: &Wiring<'_>) {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
+        let providers: Vec<String> = module
+            .providers
+            .iter()
+            .map(|entry| match entry {
+                Entry::Defined(def) => {
+                    let provide = match &def.provide {
+                        Provide::Class(c) => format!("Provide::Class({c})"),
+                        Provide::Value(v) => format!("Provide::Value({v})"),
+                        Provide::Factory { factory, inject } => format!(
+                            "Provide::Factory {{ factory: {factory}, inject: vec![{}] }}",
+                            inject.iter().map(dep_code).collect::<Vec<_>>().join(", ")
+                        ),
+                        Provide::Existing(token) => {
+                            format!("Provide::Existing({})", token_code(token))
+                        }
+                    };
+                    format!(
+                        "Entry::Defined(ProviderDef::new({}, {provide}))",
+                        token_code(&def.token)
+                    )
+                }
+                Entry::Undefined => "Entry::Undefined".to_owned(),
+            })
+            .collect();
         let exports: Vec<String> = module
             .exports
             .iter()
             .map(|entry| match entry {
-                Entry::Defined(Export::Provider(i)) => {
-                    format!("Entry::Defined(Export::Provider({i}))")
+                Entry::Defined(Export::Token(token)) => {
+                    format!("Entry::Defined(Export::Token({}))", token_code(token))
                 }
                 Entry::Defined(Export::Module(i)) => format!("Entry::Defined(Export::Module({i}))"),
                 Entry::Undefined => "Entry::Undefined".to_owned(),
             })
             .collect();
+        // Settings a module of a dynamic module or `@Global()` has, and others do not.
+        let mut special = String::new();
+        if module.metatype != module.name {
+            special.push_str(&format!(".metatype({:?})", module.metatype));
+        }
+        if module.global {
+            special.push_str(".global(true)");
+        }
+        if module.dynamic_imports > 0 {
+            special.push_str(&format!(".dynamic_imports({})", module.dynamic_imports));
+        }
         line(
             w,
             &format!(
-                "            /* {index} */ ModuleDef::new({:?}).imports(vec![{}]).providers(vec![{}]).controllers(vec![{}]).exports(vec![{}]).injectables(vec!{:?}).enhancers(vec!{:?}),",
+                "            /* {index} */ ModuleDef::new({:?}){special}.imports(vec![{}]).providers(vec![{}]).controllers(vec![{}]).exports(vec![{}]).injectables(vec!{:?}).enhancers(vec!{:?}),",
                 module.name,
                 list(&module.imports),
-                list(&module.providers),
+                providers.join(", "),
                 list(&module.controllers),
                 exports.join(", "),
                 module.injectables,
@@ -831,7 +853,44 @@ fn graph_code(w: &mut String, wiring: &Wiring<'_>) {
         );
     }
     line(w, "        ],");
+    line(
+        w,
+        &format!(
+            "        symbols: vec![{}],",
+            wiring
+                .graph
+                .symbols
+                .iter()
+                .map(|s| format!("{s:?}.to_owned()"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    );
     line(w, "    };");
+}
+
+/// A `di::Token` as Rust.
+fn token_code(token: &DiToken) -> String {
+    match token {
+        DiToken::Class(c) => format!("Token::Class({c})"),
+        DiToken::Name(name) => format!("Token::Name({name:?}.to_owned())"),
+        DiToken::Symbol(s) => format!("Token::Symbol({s})"),
+        DiToken::Undefined => "Token::Undefined".to_owned(),
+        DiToken::Global(name) => format!("Token::Global({name:?}.to_owned())"),
+        DiToken::Builtin(name) => format!("Token::Builtin({name:?}.to_owned())"),
+    }
+}
+
+/// A `di::Dep` as Rust.
+fn dep_code(dep: &nest_ultrafast_runtime::di::Dep) -> String {
+    let mut code = format!("Dep::new({})", token_code(&dep.token));
+    if dep.optional {
+        code.push_str(".optional()");
+    }
+    if let Some(key) = &dep.key {
+        code.push_str(&format!(".property({key:?})"));
+    }
+    code
 }
 
 fn line(out: &mut String, text: &str) {

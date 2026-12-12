@@ -45,8 +45,8 @@ pub mod prelude {
         App, Method, Outcome, Port, Request, Route, Thrown, Value,
         di::Role,
         di::{
-            self, ClassDef, Container, Dep, Entry, Export, Factory, Field, Graph, Instance,
-            ModuleDef,
+            self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Field, Graph, Injected,
+            Instance, ModuleDef, Provide, ProviderDef, Token,
         },
         js::{self, Object},
         pipeline::{

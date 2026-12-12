@@ -104,7 +104,7 @@ fn emit_builds_the_container_and_stateful_services() {
         "f_cats: Field,",
         "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]).injectables(vec![]).enhancers(vec![]),",
         ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
-        "let container = match Container::start(&graph, factories) {",
+        "let container = match Container::start(&graph, Code::classes(factories)) {",
         "this.d_logger.log(",
         "js::filter(&o, \"this.cats.filter\", |mut v_cat: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
     ] {

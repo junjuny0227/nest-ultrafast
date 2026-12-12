@@ -1,59 +1,87 @@
 //! Nest's dependency injection container, at run time.
 //!
 //! A translated application describes its modules and classes as a [`Graph`]: what the
-//! `@Module()` metadata and the constructors' `design:paramtypes` say, nothing more. The
+//! `@Module()` metadata (static, or returned by a dynamic module's `forRoot()`) and the
+//! constructors' `design:paramtypes` and `@Inject()` tokens say, nothing more. The
 //! container then does what `NestFactory.create()` does with them:
 //!
 //! 1. **Scan** ([`Graph::plan`]): the modules reachable from the root, in Nest's container
-//!    order (depth first, imports in array order, each module once), with Nest's errors
-//!    for an `undefined` import or entry and for an export the module does not have.
-//! 2. **Resolve**: every provider and controller of every module gets its constructor
-//!    arguments by token, with Nest's visibility rules (`Injector.lookupComponent`): the
-//!    module's own providers first, then the providers that its imports export, depth
-//!    first, through modules that the imports re-export. Providers are singletons per
-//!    module that declares them; a class listed in two modules has two instances.
+//!    order (depth first, imports in array order, each module once; a dynamic module's own
+//!    `imports` are inserted with it), with Nest's errors for an `undefined` import or
+//!    entry and for an export the module does not have.
+//! 2. **Resolve**: every provider and controller of every module gets its dependencies
+//!    by token, with Nest's visibility rules (`Injector.lookupComponent`): the module's
+//!    own providers first, then the providers that its imports export, depth first,
+//!    through modules that the imports re-export, then the global modules. Providers are
+//!    singletons per module that declares them; a class listed in two modules has two
+//!    instances. A provider is a class (`useClass`), a value (`useValue`), a factory
+//!    (`useFactory` with `inject`) or an alias (`useExisting`), under a class, string or
+//!    symbol token; `@Optional()` dependencies that nothing provides are `undefined`.
 //! 3. **Instantiate** ([`Container::start`]): dependencies first, then the lifecycle
-//!    hooks `onModuleInit` and `onApplicationBootstrap` in Nest's order: modules by
-//!    distance from the root (deepest first), and inside a module by hierarchy level
-//!    (classes without dependencies first), controllers before providers.
+//!    hooks `onModuleInit` and `onApplicationBootstrap` in Nest's order: global modules,
+//!    then modules by distance from the root (deepest first), and inside a module by
+//!    hierarchy level (classes without dependencies first), controllers before providers.
 //!
 //! The same [`Graph::plan`] runs in `nest-ultrafast build`, so wiring that Nest would
 //! reject at startup fails the build, with Nest's own message ([`WiringError::message`]).
-//! The generated code only adds what Rust needs to build each class (a [`Factory`]);
-//! everything about tokens, modules and order is decided here, where dynamic modules,
-//! other scopes and `ModuleRef` can be added later.
+//! The generated code only adds what Rust needs to build each class (a [`Factory`]),
+//! each value and each factory function ([`Code`]); everything about tokens, modules and
+//! order is decided here.
 
 use std::{any::Any, collections::HashMap, sync::Arc};
 
 use crate::{
     exception::Thrown,
-    js::{self, Shared, Value},
+    js::{self, Shared, TypeError, Value},
     realm,
 };
 
 /// An instance of a provider or controller class.
 pub type Instance = Arc<dyn Any + Send + Sync>;
 
+/// Calls method `name` of an instance with JavaScript arguments, or `None` when its class
+/// has no such method. Generated per class, for calls through a token whose provider is
+/// another class (`useClass`).
+pub type Dispatch = fn(&Instance, &str, Vec<Value>) -> Option<Result<Value, Thrown>>;
+
+/// What a provider gives the classes that inject it: an instance of a class (with the
+/// way to call its methods by name), or a JavaScript value (`useValue`, `useFactory`, an
+/// `@Optional()` dependency that nothing provides).
+#[derive(Clone)]
+pub enum Injected {
+    Object {
+        instance: Instance,
+        dispatch: Option<Dispatch>,
+    },
+    Value(Value),
+}
+
+impl std::fmt::Debug for Injected {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Injected::Object { .. } => f.write_str("Object"),
+            Injected::Value(value) => write!(f, "Value({value:?})"),
+        }
+    }
+}
+
 /// An entry of a `@Module()` array: a class, or `undefined` because the class was not
 /// initialized yet when the decorator ran (a circular import between files).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry<T> {
     Defined(T),
     Undefined,
 }
 
-/// An entry of `exports`: a provider token (a class index) or a module (a module index).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Export {
-    Provider(usize),
-    Module(usize),
-}
-
-/// A constructor parameter's token, as `design:paramtypes` holds it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Dep {
-    /// A class of the application (a class index).
+/// An injection token, or what `design:paramtypes` holds for a constructor parameter.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Token {
+    /// A class (a class index): a provider's class, or a class used as a token.
     Class(usize),
+    /// A string token: `@Inject('CONFIG')`, `{ provide: 'CONFIG', ... }`.
+    Name(String),
+    /// A symbol token: an index into [`Graph::symbols`].
+    Symbol(usize),
     /// `undefined`: the class was not initialized yet when the decorator ran.
     Undefined,
     /// A global constructor TypeScript writes for a type that is not a class: `Object`
@@ -62,6 +90,49 @@ pub enum Dep {
     /// A provider that Nest's own global core module exports to every module, such as
     /// `Reflector`. It always resolves; the generated code supplies it.
     Builtin(String),
+}
+
+/// A dependency: a constructor parameter, an `@Inject()` class property, or an entry
+/// of a factory's `inject`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dep {
+    pub token: Token,
+    /// `@Optional()`, or `{ token, optional: true }` in `inject`.
+    pub optional: bool,
+    /// The property name of a property dependency (`@Inject(X) private x: T;`).
+    pub key: Option<String>,
+}
+
+impl Dep {
+    pub fn new(token: Token) -> Self {
+        Dep {
+            token,
+            optional: false,
+            key: None,
+        }
+    }
+
+    pub fn class(class: usize) -> Self {
+        Dep::new(Token::Class(class))
+    }
+
+    pub fn optional(mut self) -> Self {
+        self.optional = true;
+        self
+    }
+
+    pub fn property(mut self, key: &str) -> Self {
+        self.key = Some(key.to_owned());
+        self
+    }
+}
+
+/// An entry of `exports`: a provider token, or a module (a module index; any module of
+/// the same class matches, as Nest compares the class).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Export {
+    Token(Token),
+    Module(usize),
 }
 
 /// What an instance is to its module.
@@ -80,7 +151,8 @@ pub enum Role {
     Enhancer,
 }
 
-/// A provider or controller class.
+/// A provider or controller class: its constructor parameters, then its property
+/// dependencies.
 #[derive(Clone, Debug)]
 pub struct ClassDef {
     pub name: String,
@@ -96,12 +168,54 @@ impl ClassDef {
     }
 }
 
-/// A `@Module()` class and its metadata arrays, in source order.
+/// How a provider makes what it provides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Provide {
+    /// A class provider, or `useClass`: an instance of the class (a class index).
+    Class(usize),
+    /// `useValue`: the value of [`Code::values`]`[i]`.
+    Value(usize),
+    /// `useFactory`: [`Code::factories`]`[factory]` called with the `inject` dependencies.
+    Factory { factory: usize, inject: Vec<Dep> },
+    /// `useExisting`: whatever the token resolves to in the declaring module.
+    Existing(Token),
+}
+
+/// An entry of `providers`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProviderDef {
+    pub token: Token,
+    pub provide: Provide,
+}
+
+impl ProviderDef {
+    /// A class listed by itself: `providers: [CatsService]`.
+    pub fn class(class: usize) -> Self {
+        ProviderDef {
+            token: Token::Class(class),
+            provide: Provide::Class(class),
+        }
+    }
+
+    pub fn new(token: Token, provide: Provide) -> Self {
+        ProviderDef { token, provide }
+    }
+}
+
+/// A module: a `@Module()` class, or one dynamic module object (`X.forRoot(...)`) with
+/// the class's metadata and its own.
 #[derive(Clone, Debug, Default)]
 pub struct ModuleDef {
     pub name: String,
+    /// The module class (`exports` name a module by its class). Defaults to `name`.
+    pub metatype: String,
+    /// `@Global()`, or `global: true` in a dynamic module.
+    pub global: bool,
     pub imports: Vec<Entry<usize>>,
-    pub providers: Vec<Entry<usize>>,
+    /// How many of the last `imports` come from the dynamic module object: Nest
+    /// inserts those into the container together with the module.
+    pub dynamic_imports: usize,
+    pub providers: Vec<Entry<ProviderDef>>,
     pub controllers: Vec<Entry<usize>>,
     pub exports: Vec<Entry<Export>>,
     /// Classes used as guards, interceptors and pipes by the module's controllers.
@@ -114,8 +228,19 @@ impl ModuleDef {
     pub fn new(name: &str) -> Self {
         ModuleDef {
             name: name.to_owned(),
+            metatype: name.to_owned(),
             ..ModuleDef::default()
         }
+    }
+
+    pub fn metatype(mut self, metatype: &str) -> Self {
+        self.metatype = metatype.to_owned();
+        self
+    }
+
+    pub fn global(mut self, global: bool) -> Self {
+        self.global = global;
+        self
     }
 
     pub fn imports(mut self, entries: Vec<Entry<usize>>) -> Self {
@@ -123,9 +248,26 @@ impl ModuleDef {
         self
     }
 
-    pub fn providers(mut self, entries: Vec<Entry<usize>>) -> Self {
+    pub fn dynamic_imports(mut self, count: usize) -> Self {
+        self.dynamic_imports = count;
+        self
+    }
+
+    pub fn providers(mut self, entries: Vec<Entry<ProviderDef>>) -> Self {
         self.providers = entries;
         self
+    }
+
+    /// `providers` that are all classes listed by themselves.
+    pub fn class_providers(self, entries: Vec<Entry<usize>>) -> Self {
+        let providers = entries
+            .into_iter()
+            .map(|entry| match entry {
+                Entry::Defined(class) => Entry::Defined(ProviderDef::class(class)),
+                Entry::Undefined => Entry::Undefined,
+            })
+            .collect();
+        self.providers(providers)
     }
 
     pub fn controllers(mut self, entries: Vec<Entry<usize>>) -> Self {
@@ -148,15 +290,15 @@ impl ModuleDef {
         self
     }
 
-    fn defined<T: Copy>(entries: &[Entry<T>]) -> impl Iterator<Item = T> + '_ {
+    fn defined<T: Clone>(entries: &[Entry<T>]) -> impl Iterator<Item = T> + '_ {
         entries.iter().filter_map(|entry| match entry {
-            Entry::Defined(item) => Some(*item),
+            Entry::Defined(item) => Some(item.clone()),
             Entry::Undefined => None,
         })
     }
 
-    /// `module.imports`, `module.providers`, `module.controllers`: Nest keeps them in a
-    /// `Set` or `Map`, so a repeated entry counts once, at its first position.
+    /// `module.imports`, `module.controllers`: Nest keeps them in a `Set` or `Map`, so a
+    /// repeated entry counts once, at its first position.
     fn unique(entries: &[Entry<usize>]) -> Vec<usize> {
         let mut unique = Vec::new();
         for item in ModuleDef::defined(entries) {
@@ -167,12 +309,37 @@ impl ModuleDef {
         unique
     }
 
-    fn provides(&self, class: usize) -> bool {
-        self.providers.contains(&Entry::Defined(class))
+    /// The provider of `token`: Nest's `Map` keeps the last entry for a token.
+    pub fn provider(&self, token: &Token) -> Option<(usize, &ProviderDef)> {
+        self.providers
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, entry)| match entry {
+                Entry::Defined(def) if def.token == *token => Some((index, def)),
+                _ => None,
+            })
     }
 
-    fn exports_item(&self, export: Export) -> bool {
-        self.exports.contains(&Entry::Defined(export))
+    /// The provider tokens, each once, at its first position (`Map` order).
+    pub fn tokens(&self) -> Vec<Token> {
+        let mut tokens: Vec<Token> = Vec::new();
+        for def in ModuleDef::defined(&self.providers) {
+            if !tokens.contains(&def.token) {
+                tokens.push(def.token);
+            }
+        }
+        tokens
+    }
+
+    fn provides(&self, token: &Token) -> bool {
+        self.provider(token).is_some()
+    }
+
+    fn exports_token(&self, token: &Token) -> bool {
+        self.exports
+            .iter()
+            .any(|entry| matches!(entry, Entry::Defined(Export::Token(t)) if t == token))
     }
 }
 
@@ -181,6 +348,8 @@ impl ModuleDef {
 pub struct Graph {
     pub classes: Vec<ClassDef>,
     pub modules: Vec<ModuleDef>,
+    /// The descriptions of the symbol tokens (`Symbol('CONFIG')`), by [`Token::Symbol`].
+    pub symbols: Vec<String>,
 }
 
 /// Which metadata array an `undefined` entry is in.
@@ -199,6 +368,20 @@ impl List {
             List::Exports => "exports",
         }
     }
+}
+
+/// Whose dependency a resolution error is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Site {
+    /// `classes[class].deps[dep]`.
+    Class { class: usize, dep: usize },
+    /// Dependency `dep` of the factory (its `inject`) or alias (its `useExisting`) at
+    /// `modules[module].providers[entry]`.
+    Provider {
+        module: usize,
+        entry: usize,
+        dep: usize,
+    },
 }
 
 /// Wiring that Nest rejects while it creates the application. Each variant is one of
@@ -222,34 +405,79 @@ pub enum WiringError {
     /// `UnknownExportException`: `exports[index]` is neither a provider nor an import of
     /// `module`.
     UnknownExport { module: usize, index: usize },
-    /// `UnknownDependenciesException`: constructor parameter `index` of `class` (in
-    /// `module`) has no provider that `module` can see, or is the class itself.
-    UnknownDependency {
-        module: usize,
-        class: usize,
-        index: usize,
-    },
-    /// `UndefinedDependencyException`: constructor parameter `index` of `class` is
-    /// `undefined`.
-    UndefinedDependency {
-        module: usize,
-        class: usize,
-        index: usize,
-    },
+    /// `UnknownDependenciesException`: the dependency at `site` (in `module`) has no
+    /// provider that `module` can see, or is the provider's own token.
+    UnknownDependency { module: usize, site: Site },
+    /// `UndefinedDependencyException`: the dependency at `site` is `undefined`.
+    UndefinedDependency { module: usize, site: Site },
     /// `CircularDependencyException`. Class tokens cannot form a cycle in a program that
-    /// loads (one side is always `undefined` first), so this only guards the container.
-    Circular { class: usize },
+    /// loads (one side is always `undefined` first), so this only guards the container
+    /// (and catches aliases and factories that need each other).
+    Circular { token: Token },
 }
 
 const COMMON_ERRORS: &str =
     "For more common dependency resolution issues, see: https://docs.nestjs.com/faq/common-errors";
 const CIRCULAR_READ_MORE: &str = "https://docs.nestjs.com/fundamentals/circular-dependency";
 
+impl Graph {
+    /// `type.toString()` / `getInstanceName`: a class's name, a string as is, a symbol as
+    /// `Symbol(description)`.
+    pub fn token_name(&self, token: &Token) -> String {
+        match token {
+            Token::Class(c) => self.classes[*c].name.clone(),
+            Token::Name(name) | Token::Global(name) | Token::Builtin(name) => name.clone(),
+            Token::Symbol(s) => format!("Symbol({})", self.symbols[*s]),
+            Token::Undefined => "undefined".to_owned(),
+        }
+    }
+
+    /// The name of what has the dependencies at `site` (Nest's `wrapper.name`), the
+    /// dependencies, and the one the site is about.
+    fn site(&self, site: &Site) -> (String, Vec<Dep>, usize) {
+        match site {
+            Site::Class { class, dep } => (
+                self.classes[*class].name.clone(),
+                self.classes[*class].deps.clone(),
+                *dep,
+            ),
+            Site::Provider { module, entry, dep } => {
+                let Entry::Defined(def) = &self.modules[*module].providers[*entry] else {
+                    unreachable!("an error is about a defined provider");
+                };
+                // An alias is a factory with `inject: [useExisting]`.
+                let deps = match &def.provide {
+                    Provide::Factory { inject, .. } => inject.clone(),
+                    Provide::Existing(token) => vec![Dep::new(token.clone())],
+                    _ => Vec::new(),
+                };
+                (self.token_name(&def.token), deps, *dep)
+            }
+        }
+    }
+
+    /// The dependency at `site`.
+    pub fn site_dep(&self, site: &Site) -> Dep {
+        match site {
+            Site::Class { class, dep } => self.classes[*class].deps[*dep].clone(),
+            Site::Provider { module, entry, dep } => {
+                let Entry::Defined(def) = &self.modules[*module].providers[*entry] else {
+                    unreachable!("an error is about a defined provider");
+                };
+                match &def.provide {
+                    Provide::Factory { inject, .. } => inject[*dep].clone(),
+                    Provide::Existing(token) => Dep::new(token.clone()),
+                    _ => unreachable!("only factories and aliases have provider sites"),
+                }
+            }
+        }
+    }
+}
+
 impl WiringError {
     /// The message of the exception Nest 12 throws, verbatim (`@nestjs/core/errors/messages.js`).
     pub fn message(&self, graph: &Graph) -> String {
         let module_name = |m: usize| graph.modules[m].name.as_str();
-        let class_name = |c: usize| graph.classes[c].name.as_str();
         match self {
             WiringError::UndefinedModule {
                 module,
@@ -288,10 +516,10 @@ impl WiringError {
                 )
             }
             WiringError::UnknownExport { module, index } => {
-                let token = match graph.modules[*module].exports[*index] {
-                    Entry::Defined(Export::Provider(class)) => class_name(class),
-                    Entry::Defined(Export::Module(module)) => module_name(module),
-                    Entry::Undefined => "item",
+                let token = match &graph.modules[*module].exports[*index] {
+                    Entry::Defined(Export::Token(token)) => graph.token_name(token),
+                    Entry::Defined(Export::Module(m)) => graph.modules[*m].name.clone(),
+                    Entry::Undefined => "item".to_owned(),
                 };
                 let module = module_name(*module);
                 format!(
@@ -304,75 +532,58 @@ impl WiringError {
                      {COMMON_ERRORS}\n"
                 )
             }
-            WiringError::UnknownDependency {
-                module,
-                class,
-                index,
-            }
-            | WiringError::UndefinedDependency {
-                module,
-                class,
-                index,
-            } => unknown_dependencies(
+            WiringError::UnknownDependency { module, site }
+            | WiringError::UndefinedDependency { module, site } => unknown_dependencies(
                 graph,
-                *class,
-                *index,
+                site,
                 module_name(*module),
                 matches!(self, WiringError::UndefinedDependency { .. }),
             ),
-            WiringError::Circular { class } => format!(
+            WiringError::Circular { token } => format!(
                 "A circular dependency has been detected inside \"{}\". Please, make sure that each side of a \
                  bidirectional relationships are decorated with \"forwardRef()\". Note that circular relationships \
                  between custom providers (e.g., factories) are not supported since functions cannot be called more \
                  than once.",
-                class_name(*class)
+                graph.token_name(token)
             ),
         }
     }
 }
 
-/// `UNKNOWN_DEPENDENCIES_MESSAGE(type, { index, name, dependencies }, moduleRef)`.
+/// `getDependencyName(dependency, fallback, disambiguated)`: a class's name, a symbol's
+/// `Symbol(...)`, a string (in quotes when `disambiguated`), else the fallback.
+fn dependency_name(graph: &Graph, token: &Token, fallback: &str, disambiguated: bool) -> String {
+    match token {
+        Token::Undefined => fallback.to_owned(),
+        Token::Name(name) if disambiguated => format!("\"{name}\""),
+        token => graph.token_name(token),
+    }
+}
+
+/// `UNKNOWN_DEPENDENCIES_MESSAGE(type, { index, name, dependencies, key }, moduleRef)`.
 /// `undefined_context` is `UndefinedDependencyException`, whose context has no `name`.
 fn unknown_dependencies(
     graph: &Graph,
-    class: usize,
-    index: usize,
+    site: &Site,
     module_name: &str,
     undefined_context: bool,
 ) -> String {
-    let deps = &graph.classes[class].deps;
-    // `getDependencyName(dependency, '+', false)` for each, `?` for the missing one.
-    let mut names: Vec<&str> = deps
-        .iter()
-        .map(|dep| match dep {
-            Dep::Class(c) => graph.classes[*c].name.as_str(),
-            Dep::Global(name) | Dep::Builtin(name) => name.as_str(),
-            Dep::Undefined => "+",
-        })
-        .collect();
-    names[index] = "?";
-    let import_type_issue = matches!(&deps[index], Dep::Undefined)
-        || matches!(&deps[index], Dep::Global(name) if name == "Object");
-    // `getDependencyName(name, 'dependency')`
-    let dependency = match (&deps[index], undefined_context) {
-        (_, true) | (Dep::Undefined, _) => "dependency",
-        (Dep::Class(c), false) => graph.classes[*c].name.as_str(),
-        (Dep::Global(name) | Dep::Builtin(name), false) => name.as_str(),
-    };
-    let token = if !import_type_issue && !undefined_context {
-        format!(" {dependency}")
+    let (owner, deps, at) = graph.site(site);
+    let dep = graph.site_dep(site);
+    // The constructor parameters come first; a property dependency has no index.
+    let index = dep.key.is_none().then_some(at);
+    let import_type_issue = index.is_some()
+        && (matches!(&dep.token, Token::Undefined)
+            || matches!(&dep.token, Token::Global(name) if name == "Object"));
+    let dependency = if undefined_context {
+        "dependency".to_owned()
     } else {
-        String::new()
-    };
-    let context = if import_type_issue {
-        "current"
-    } else {
-        module_name
+        dependency_name(graph, &dep.token, "dependency", true)
     };
     let solutions = if import_type_issue {
         format!(
             "Potential solutions:\n\
-             - The dependency at index [{index}] appears to be undefined at runtime\n\
+             - The dependency at index [{}] appears to be undefined at runtime\n\
              - This commonly occurs when using 'import type' instead of 'import' for injectable classes\n\
              - Check your imports and change:\n  \
              \u{274c} import type {{ SomeService }} from './some.service';\n  \
@@ -380,7 +591,8 @@ fn unknown_dependencies(
              - Ensure the imported class is decorated with @Injectable() or is a valid provider\n\
              - If using dynamic imports, ensure the class is available at runtime, not just for type checking\n\
              \n\
-             {COMMON_ERRORS}"
+             {COMMON_ERRORS}",
+            at
         )
     } else {
         format!(
@@ -395,24 +607,80 @@ fn unknown_dependencies(
              {COMMON_ERRORS}"
         )
     };
+    let Some(index) = index else {
+        let key = dep.key.as_deref().unwrap_or_default();
+        return format!(
+            "Nest can't resolve dependencies of the {owner}. Please make sure that the \"{key}\" property is \
+             available in the current context.\n\n{solutions}"
+        );
+    };
+    // `getDependencyName(dependency, '+', false)` for each constructor parameter (or
+    // `inject` entry), `?` for the missing one.
+    let mut names: Vec<String> = deps
+        .iter()
+        .filter(|d| d.key.is_none())
+        .map(|d| dependency_name(graph, &d.token, "+", false))
+        .collect();
+    names[index] = "?".to_owned();
+    let token = if !import_type_issue && !undefined_context {
+        format!(" {dependency}")
+    } else {
+        String::new()
+    };
+    let context = if import_type_issue {
+        "current"
+    } else {
+        module_name
+    };
     format!(
-        "Nest can't resolve dependencies of the {} ({}). Please make sure that the argument{token} at index \
+        "Nest can't resolve dependencies of the {owner} ({}). Please make sure that the argument{token} at index \
          [{index}] is available in the {context} module.\n\n{solutions}",
-        graph.classes[class].name,
         names.join(", ")
     )
 }
 
-/// One instance to create: the class, the module that declares it, and the instances
-/// (indices into [`Plan::instances`]) its constructor takes.
+/// How a planned instance is made.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Make {
+    /// `new Class(...)` (a class index): [`Code::classes`].
+    Class(usize),
+    /// `useValue`: [`Code::values`].
+    Value(usize),
+    /// `useFactory`: [`Code::factories`].
+    Factory(usize),
+}
+
+/// What one dependency of a planned instance gets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arg {
+    /// Another planned instance (an index into [`Plan::instances`]).
+    Instance(usize),
+    /// `undefined`: an `@Optional()` dependency that nothing provides.
+    Undefined,
+    /// A provider of Nest's core module ([`Token::Builtin`]); the generated code has it.
+    Builtin,
+}
+
+/// One instance to create: what makes it, the module that declares it, and what each of
+/// its dependencies gets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Planned {
     pub module: usize,
-    pub class: usize,
     pub role: Role,
-    /// The instances of the constructor's class dependencies, in parameter order
-    /// ([`Dep::Builtin`] ones are not instances of the graph).
-    pub deps: Vec<usize>,
+    pub make: Make,
+    /// One per dependency of the class (constructor parameters, then properties) or of
+    /// the factory's `inject`.
+    pub args: Vec<Arg>,
+}
+
+impl Planned {
+    /// The class, for an instance of a class.
+    pub fn class(&self) -> Option<usize> {
+        match self.make {
+            Make::Class(class) => Some(class),
+            _ => None,
+        }
+    }
 }
 
 /// The result of resolving a [`Graph`].
@@ -422,7 +690,7 @@ pub struct Plan {
     pub modules: Vec<usize>,
     /// Every instance, each after its dependencies.
     pub instances: Vec<Planned>,
-    /// Instances in the order Nest calls their lifecycle hooks.
+    /// Class instances in the order Nest calls their lifecycle hooks.
     pub hook_order: Vec<usize>,
     /// [`Plan::hook_order`] in groups: one module's instances of one hierarchy level.
     /// Nest calls the hooks of a group one after the other and awaits them together
@@ -430,15 +698,18 @@ pub struct Plan {
     pub hook_groups: Vec<Vec<usize>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
     module: usize,
-    class: usize,
+    /// The provider's token, or the class of a controller, injectable or enhancer.
+    item: Token,
     role: Role,
 }
 
 struct Resolver<'g> {
     graph: &'g Graph,
+    /// The scanned modules' imports with the global modules bound (`bindGlobalScope`).
+    imports: Vec<Vec<usize>>,
     instances: Vec<Planned>,
     levels: Vec<usize>,
     done: HashMap<Key, Option<usize>>,
@@ -449,8 +720,8 @@ struct Resolver<'g> {
 impl Graph {
     /// Scans and resolves the graph as `NestFactory.create()` does, or returns the
     /// errors Nest would throw. Scan errors stop everything (Nest never gets to
-    /// resolve); every unresolvable constructor parameter is reported, where Nest
-    /// reports the first one it meets.
+    /// resolve); every unresolvable dependency is reported, where Nest reports the first
+    /// one it meets.
     pub fn plan(&self) -> Result<Plan, Vec<WiringError>> {
         let mut order = Vec::new();
         let mut visited = Vec::new();
@@ -462,18 +733,22 @@ impl Graph {
         let mut errors = Vec::new();
         for &m in &order {
             let module = &self.modules[m];
-            for (list, entries) in [
-                (List::Providers, &module.providers),
-                (List::Controllers, &module.controllers),
-            ] {
-                for (index, entry) in entries.iter().enumerate() {
-                    if *entry == Entry::Undefined {
-                        errors.push(WiringError::UndefinedEntry {
-                            module: m,
-                            list,
-                            index,
-                        });
-                    }
+            for (index, entry) in module.providers.iter().enumerate() {
+                if *entry == Entry::Undefined {
+                    errors.push(WiringError::UndefinedEntry {
+                        module: m,
+                        list: List::Providers,
+                        index,
+                    });
+                }
+            }
+            for (index, entry) in module.controllers.iter().enumerate() {
+                if *entry == Entry::Undefined {
+                    errors.push(WiringError::UndefinedEntry {
+                        module: m,
+                        list: List::Controllers,
+                        index,
+                    });
                 }
             }
             for (index, entry) in module.exports.iter().enumerate() {
@@ -486,10 +761,12 @@ impl Graph {
                         });
                         continue;
                     }
-                    Entry::Defined(Export::Provider(class)) => module.provides(*class),
-                    Entry::Defined(Export::Module(import)) => {
-                        module.imports.contains(&Entry::Defined(*import))
-                    }
+                    Entry::Defined(Export::Token(token)) => module.provides(token),
+                    // `validateExportedProvider`: the class of one of the imports.
+                    Entry::Defined(Export::Module(export)) => ModuleDef::defined(&module.imports)
+                        .any(|import| {
+                            self.modules[import].metatype == self.modules[*export].metatype
+                        }),
                 };
                 if !known {
                     errors.push(WiringError::UnknownExport { module: m, index });
@@ -500,8 +777,27 @@ impl Graph {
             return Err(errors);
         }
 
+        // `bindGlobalScope`: every global module becomes the last import of every other
+        // module.
+        let globals: Vec<usize> = order
+            .iter()
+            .copied()
+            .filter(|&m| self.modules[m].global)
+            .collect();
+        let mut imports = vec![Vec::new(); self.modules.len()];
+        for &m in &order {
+            let mut list = ModuleDef::unique(&self.modules[m].imports);
+            for &global in &globals {
+                if global != m && !list.contains(&global) {
+                    list.push(global);
+                }
+            }
+            imports[m] = list;
+        }
+
         let mut resolver = Resolver {
             graph: self,
+            imports,
             instances: Vec::new(),
             levels: Vec::new(),
             done: HashMap::new(),
@@ -510,17 +806,17 @@ impl Graph {
         };
         for &m in &order {
             // `createInstancesOfDependencies`: providers, injectables, controllers.
-            for class in ModuleDef::unique(&self.modules[m].providers) {
-                resolver.instantiate(m, class, Role::Provider);
+            for token in self.modules[m].tokens() {
+                resolver.instantiate(m, token, Role::Provider);
             }
             for &class in &self.modules[m].enhancers {
-                resolver.instantiate(m, class, Role::Enhancer);
+                resolver.instantiate(m, Token::Class(class), Role::Enhancer);
             }
             for &class in &self.modules[m].injectables {
-                resolver.instantiate(m, class, Role::Injectable);
+                resolver.instantiate(m, Token::Class(class), Role::Injectable);
             }
             for class in ModuleDef::unique(&self.modules[m].controllers) {
-                resolver.instantiate(m, class, Role::Controller);
+                resolver.instantiate(m, Token::Class(class), Role::Controller);
             }
         }
         if !resolver.errors.is_empty() {
@@ -535,6 +831,33 @@ impl Graph {
         })
     }
 
+    /// `NestContainer.addModule`: a module is added to the container once; a dynamic
+    /// module adds the modules of its own `imports` with it (`addDynamicModules`, which
+    /// inserts them together, level by level).
+    fn insert(&self, module: usize, order: &mut Vec<usize>) {
+        if order.contains(&module) {
+            return;
+        }
+        order.push(module);
+        let mut level = vec![module];
+        while !level.is_empty() {
+            let mut next = Vec::new();
+            for m in level {
+                let def = &self.modules[m];
+                let start = def.imports.len() - def.dynamic_imports.min(def.imports.len());
+                for entry in &def.imports[start..] {
+                    if let Entry::Defined(import) = entry
+                        && !order.contains(import)
+                    {
+                        order.push(*import);
+                        next.push(*import);
+                    }
+                }
+            }
+            level = next;
+        }
+    }
+
     /// `DependenciesScanner.scanForModules`: depth first, one shared list of visited
     /// modules, each module added to the container before its imports.
     fn scan(
@@ -544,9 +867,7 @@ impl Graph {
         visited: &mut Vec<usize>,
         order: &mut Vec<usize>,
     ) -> Result<(), WiringError> {
-        if !order.contains(&module) {
-            order.push(module);
-        }
+        self.insert(module, order);
         visited.push(module);
         let mut inner_scope = scope.to_vec();
         inner_scope.push(module);
@@ -566,38 +887,17 @@ impl Graph {
         Ok(())
     }
 
-    /// `Injector.lookupComponentInImports`: the imports in order, depth first, one shared
-    /// set of visited modules; below the first level only through modules that the
-    /// importing module re-exports. The first module that both exports and provides the
-    /// token wins.
-    fn lookup_in_imports(
-        &self,
-        module: usize,
-        token: usize,
-        visited: &mut Vec<usize>,
-        traversing: bool,
-    ) -> Option<usize> {
-        for related in ModuleDef::unique(&self.modules[module].imports) {
-            if traversing && !self.modules[module].exports_item(Export::Module(related)) {
-                continue;
-            }
-            if visited.contains(&related) {
-                continue;
-            }
-            visited.push(related);
-            let candidate = &self.modules[related];
-            if candidate.exports_item(Export::Provider(token)) && candidate.provides(token) {
-                return Some(related);
-            }
-            if let Some(found) = self.lookup_in_imports(related, token, visited, true) {
-                return Some(found);
-            }
-        }
-        None
+    /// `module.exports.has(related.metatype)`: `module` re-exports the module `related`.
+    fn exports_module(&self, module: usize, related: usize) -> bool {
+        self.modules[module].exports.iter().any(|entry| {
+            matches!(entry, Entry::Defined(Export::Module(m))
+                if self.modules[*m].metatype == self.modules[related].metatype)
+        })
     }
 
     /// `TopologyTree`: each module's depth is the length of the longest import path
-    /// from the root (the root is 1), leaving out imports that close a cycle.
+    /// from the root (the root is 1), leaving out imports that close a cycle. A global
+    /// module's distance is the largest number, so its hooks run first.
     fn distances(&self) -> Vec<usize> {
         fn visit(graph: &Graph, module: usize, seen: &mut Vec<usize>, order: &mut Vec<usize>) {
             seen.push(module);
@@ -622,12 +922,18 @@ impl Graph {
                 depth[child] = depth[child].max(depth[module] + 1);
             }
         }
+        for (m, module) in self.modules.iter().enumerate() {
+            if module.global {
+                depth[m] = usize::MAX;
+            }
+        }
         depth
     }
 
     /// `callModuleInitHook` for each module, deepest first (a stable sort of the
     /// container order); inside a module by hierarchy level, controllers before
-    /// providers before injectables within a level.
+    /// providers before injectables within a level. Only class instances have hooks;
+    /// aliases are not instances of their own.
     fn hook_groups(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<Vec<usize>> {
         let distance = self.distances();
         let mut modules = order.to_vec();
@@ -635,34 +941,44 @@ impl Graph {
         let mut hooks = Vec::new();
         for m in modules {
             let module = &self.modules[m];
-            let instances: Vec<usize> = ModuleDef::unique(&module.controllers)
+            let providers = module
+                .tokens()
                 .into_iter()
-                .map(|class| (class, Role::Controller))
-                .chain(
-                    ModuleDef::unique(&module.providers)
-                        .into_iter()
-                        .map(|class| (class, Role::Provider)),
-                )
-                .chain(
-                    module
-                        .enhancers
-                        .iter()
-                        .map(|&class| (class, Role::Enhancer)),
-                )
-                .chain(
-                    module
-                        .injectables
-                        .iter()
-                        .map(|&class| (class, Role::Injectable)),
-                )
-                .filter_map(|(class, role)| {
-                    resolver.done[&Key {
-                        module: m,
-                        class,
-                        role,
-                    }]
+                .filter(|token| {
+                    !matches!(module.provider(token), Some((_, def)) if matches!(def.provide, Provide::Existing(_)))
                 })
+                .map(|token| (token, Role::Provider));
+            let mut keys: Vec<(Token, Role)> = ModuleDef::unique(&module.controllers)
+                .into_iter()
+                .map(|class| (Token::Class(class), Role::Controller))
                 .collect();
+            keys.extend(providers);
+            keys.extend(
+                module
+                    .enhancers
+                    .iter()
+                    .map(|&class| (Token::Class(class), Role::Enhancer)),
+            );
+            keys.extend(
+                module
+                    .injectables
+                    .iter()
+                    .map(|&class| (Token::Class(class), Role::Injectable)),
+            );
+            let mut instances: Vec<usize> = Vec::new();
+            for (item, role) in keys {
+                let key = Key {
+                    module: m,
+                    item,
+                    role,
+                };
+                if let Some(Some(i)) = resolver.done.get(&key)
+                    && resolver.instances[*i].class().is_some()
+                    && !instances.contains(i)
+                {
+                    instances.push(*i);
+                }
+            }
             let mut levels: Vec<usize> = instances.iter().map(|&i| resolver.levels[i]).collect();
             levels.sort_unstable();
             levels.dedup();
@@ -681,83 +997,202 @@ impl Graph {
 }
 
 impl Resolver<'_> {
-    /// Plans the instance of `class` declared in `module` and everything it needs.
-    fn instantiate(&mut self, module: usize, class: usize, role: Role) -> Option<usize> {
+    /// `Injector.lookupComponentInImports`: the imports in order (the global modules
+    /// last), depth first, one shared set of visited modules; below the first level only
+    /// through modules that the importing module re-exports. The first module that both
+    /// exports and provides the token wins.
+    fn lookup_in_imports(
+        &self,
+        module: usize,
+        token: &Token,
+        visited: &mut Vec<usize>,
+        traversing: bool,
+    ) -> Option<usize> {
+        let graph = self.graph;
+        for &related in &self.imports[module] {
+            if traversing && !graph.exports_module(module, related) {
+                continue;
+            }
+            if visited.contains(&related) {
+                continue;
+            }
+            visited.push(related);
+            let candidate = &graph.modules[related];
+            if candidate.exports_token(token) && candidate.provides(token) {
+                return Some(related);
+            }
+            if let Some(found) = self.lookup_in_imports(related, token, visited, true) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// `lookupComponent`: the module that provides `token` to `module`.
+    fn host(&self, module: usize, token: &Token) -> Option<usize> {
+        if self.graph.modules[module].provides(token) {
+            Some(module)
+        } else {
+            self.lookup_in_imports(module, token, &mut Vec::new(), false)
+        }
+    }
+
+    /// Resolves one dependency of what `owner_token` names (the token of the provider,
+    /// `None` for an `APP_*` enhancer), declared in `module`. `Err(())` after an error.
+    fn resolve(
+        &mut self,
+        module: usize,
+        owner_token: Option<&Token>,
+        dep: &Dep,
+        site: Site,
+    ) -> Result<Arg, ()> {
+        let unknown = WiringError::UnknownDependency {
+            module,
+            site: site.clone(),
+        };
+        let found = match &dep.token {
+            Token::Undefined => {
+                if dep.optional {
+                    return Ok(Arg::Undefined);
+                }
+                self.errors
+                    .push(WiringError::UndefinedDependency { module, site });
+                return Err(());
+            }
+            Token::Builtin(_) => return Ok(Arg::Builtin),
+            Token::Global(_) => None,
+            // `lookupComponent`: a provider cannot inject its own token.
+            token if Some(token) == owner_token => None,
+            token => self.host(module, token),
+        };
+        match found {
+            Some(host) => match self.instantiate(host, dep.token.clone(), Role::Provider) {
+                Some(instance) => Ok(Arg::Instance(instance)),
+                None => Err(()),
+            },
+            None if dep.optional => Ok(Arg::Undefined),
+            None => {
+                self.errors.push(unknown);
+                Err(())
+            }
+        }
+    }
+
+    /// Plans what `item` is in `module` (a provider's token, or the class of a
+    /// controller, injectable or enhancer) and everything it needs.
+    fn instantiate(&mut self, module: usize, item: Token, role: Role) -> Option<usize> {
         let key = Key {
             module,
-            class,
+            item: item.clone(),
             role,
         };
         if let Some(done) = self.done.get(&key) {
             return *done;
         }
         if self.stack.contains(&key) {
-            self.errors.push(WiringError::Circular { class });
+            self.errors.push(WiringError::Circular { token: item });
             return None;
         }
-        self.stack.push(key);
         let graph = self.graph;
-        let mut deps = Vec::new();
-        let mut builtin = false;
-        let mut ok = true;
-        for (index, dep) in graph.classes[class].deps.iter().enumerate() {
-            let unknown = WiringError::UnknownDependency {
-                module,
-                class,
-                index,
-            };
-            let resolved = match dep {
-                Dep::Undefined => {
-                    self.errors.push(WiringError::UndefinedDependency {
-                        module,
-                        class,
-                        index,
-                    });
-                    None
-                }
-                Dep::Global(_) => {
-                    self.errors.push(unknown);
-                    None
-                }
-                Dep::Builtin(_) => {
-                    builtin = true;
-                    continue;
-                }
-                // `lookupComponent`: a class cannot inject itself.
-                Dep::Class(token) if *token == class => {
-                    self.errors.push(unknown);
-                    None
-                }
-                Dep::Class(token) => {
-                    let host = if graph.modules[module].provides(*token) {
-                        Some(module)
-                    } else {
-                        graph.lookup_in_imports(module, *token, &mut Vec::new(), false)
-                    };
-                    match host {
-                        Some(host) => self.instantiate(host, *token, Role::Provider),
-                        None => {
-                            self.errors.push(unknown);
-                            None
-                        }
+        // What to make, its dependencies (with where each one is declared), and the
+        // token it is registered under.
+        let (make, deps, owner_token): (Make, Vec<(Dep, Site)>, Option<Token>) = match role {
+            Role::Provider => {
+                let (entry, def) = graph.modules[module]
+                    .provider(&item)
+                    .expect("a provider is planned in a module that provides it");
+                match &def.provide {
+                    Provide::Class(class) => (
+                        Make::Class(*class),
+                        class_deps(graph, *class),
+                        Some(item.clone()),
+                    ),
+                    Provide::Value(value) => {
+                        self.instances.push(Planned {
+                            module,
+                            role,
+                            make: Make::Value(*value),
+                            args: Vec::new(),
+                        });
+                        // A value is resolved from the start: hierarchy level 0.
+                        self.levels.push(0);
+                        let index = self.instances.len() - 1;
+                        self.done.insert(key, Some(index));
+                        return Some(index);
+                    }
+                    Provide::Factory { factory, inject } => (
+                        Make::Factory(*factory),
+                        inject
+                            .iter()
+                            .enumerate()
+                            .map(|(dep, d)| (d.clone(), Site::Provider { module, entry, dep }))
+                            .collect(),
+                        Some(item.clone()),
+                    ),
+                    Provide::Existing(target) => {
+                        // An alias hands out what it stands for (`getAliasedWrapper`).
+                        let site = Site::Provider {
+                            module,
+                            entry,
+                            dep: 0,
+                        };
+                        self.stack.push(key.clone());
+                        let resolved =
+                            self.resolve(module, Some(&item), &Dep::new(target.clone()), site);
+                        self.stack.pop();
+                        let index = match resolved {
+                            Ok(Arg::Instance(index)) => Some(index),
+                            _ => None,
+                        };
+                        self.done.insert(key, index);
+                        return index;
                     }
                 }
-            };
-            match resolved {
-                Some(instance) => deps.push(instance),
-                None => ok = false,
+            }
+            _ => {
+                let Token::Class(class) = item else {
+                    unreachable!("controllers, injectables and enhancers are classes");
+                };
+                let owner = (role != Role::Enhancer).then(|| item.clone());
+                (Make::Class(class), class_deps(graph, class), owner)
+            }
+        };
+        self.stack.push(key.clone());
+        let mut args = Vec::new();
+        let mut ok = true;
+        let mut builtin = false;
+        // Properties are resolved once the constructor's parameters are.
+        for property in [false, true] {
+            if property && !ok {
+                break;
+            }
+            for (dep, site) in deps.iter().filter(|(d, _)| d.key.is_some() == property) {
+                match self.resolve(module, owner_token.as_ref(), dep, site.clone()) {
+                    Ok(arg) => {
+                        builtin |= arg == Arg::Builtin;
+                        args.push(arg);
+                    }
+                    Err(()) => ok = false,
+                }
             }
         }
         self.stack.pop();
         let planned = ok.then(|| {
             // A built-in provider is an instance without dependencies (level 1).
-            let deepest = deps.iter().map(|&d| self.levels[d]).max().unwrap_or(0);
+            let deepest = args
+                .iter()
+                .filter_map(|arg| match arg {
+                    Arg::Instance(i) => Some(self.levels[*i]),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
             let level = 1 + deepest.max(usize::from(builtin));
             self.instances.push(Planned {
                 module,
-                class,
                 role,
-                deps,
+                make,
+                args,
             });
             self.levels.push(level);
             self.instances.len() - 1
@@ -767,23 +1202,35 @@ impl Resolver<'_> {
     }
 }
 
+/// A class's dependencies with their sites.
+fn class_deps(graph: &Graph, class: usize) -> Vec<(Dep, Site)> {
+    graph.classes[class]
+        .deps
+        .iter()
+        .enumerate()
+        .map(|(dep, d)| (d.clone(), Site::Class { class, dep }))
+        .collect()
+}
+
 /// A lifecycle hook of a class: `onModuleInit()` or `onApplicationBootstrap()`.
 pub type Hook = fn(&Instance) -> Result<Value, Thrown>;
 
 /// How to build one class: generated code for its constructor (field initializers and
-/// injected dependencies) and its lifecycle hooks.
+/// injected dependencies), its lifecycle hooks, and its methods by name.
 pub struct Factory {
-    construct: fn(&[Instance]) -> Result<Instance, Thrown>,
+    construct: fn(&[Injected]) -> Result<Instance, Thrown>,
     on_module_init: Option<Hook>,
     on_application_bootstrap: Option<Hook>,
+    dispatch: Option<Dispatch>,
 }
 
 impl Factory {
-    pub fn new(construct: fn(&[Instance]) -> Result<Instance, Thrown>) -> Self {
+    pub fn new(construct: fn(&[Injected]) -> Result<Instance, Thrown>) -> Self {
         Factory {
             construct,
             on_module_init: None,
             on_application_bootstrap: None,
+            dispatch: None,
         }
     }
 
@@ -796,36 +1243,98 @@ impl Factory {
         self.on_application_bootstrap = Some(hook);
         self
     }
+
+    pub fn dispatch(mut self, dispatch: Dispatch) -> Self {
+        self.dispatch = Some(dispatch);
+        self
+    }
+}
+
+/// A `useValue` expression, evaluated once at startup.
+pub type ValueFn = Box<dyn Fn() -> Result<Value, Thrown>>;
+/// A `useFactory` function, called with the values of its `inject` list.
+pub type FactoryFn = Box<dyn Fn(Vec<Value>) -> Result<Value, Thrown>>;
+
+/// The generated code the container calls: `classes[i]` builds `graph.classes[i]`.
+#[derive(Default)]
+pub struct Code {
+    pub classes: Vec<Factory>,
+    pub values: Vec<ValueFn>,
+    pub factories: Vec<FactoryFn>,
+}
+
+impl Code {
+    pub fn classes(classes: Vec<Factory>) -> Self {
+        Code {
+            classes,
+            ..Code::default()
+        }
+    }
 }
 
 /// The created application: every instance of the plan.
 pub struct Container {
     plan: Plan,
-    instances: Vec<Instance>,
+    instances: Vec<Injected>,
 }
 
 impl Container {
     /// `NestFactory.create()` and `app.init()`: plans the graph, creates every instance
-    /// and runs `onModuleInit`, then `onApplicationBootstrap`. `factories[i]` builds
-    /// `graph.classes[i]`. An error is what Nest would print before exiting.
-    pub fn start(graph: &Graph, factories: Vec<Factory>) -> Result<Container, String> {
+    /// and runs `onModuleInit`, then `onApplicationBootstrap`. An error is what Nest
+    /// would print before exiting.
+    pub fn start(graph: &Graph, code: Code) -> Result<Container, String> {
         let plan = graph.plan().map_err(|errors| errors[0].message(graph))?;
         let _realm = realm::enter();
-        let mut instances: Vec<Instance> = Vec::with_capacity(plan.instances.len());
+        let mut instances: Vec<Injected> = Vec::with_capacity(plan.instances.len());
         for planned in &plan.instances {
-            let deps: Vec<Instance> = planned
-                .deps
+            let args: Vec<Injected> = planned
+                .args
                 .iter()
-                .map(|&d| Arc::clone(&instances[d]))
+                .map(|arg| match arg {
+                    Arg::Instance(i) => instances[*i].clone(),
+                    Arg::Undefined | Arg::Builtin => Injected::Value(Value::Undefined),
+                })
                 .collect();
-            let instance = (factories[planned.class].construct)(&deps).map_err(|thrown| {
-                format!(
-                    "creating {} threw {}",
-                    graph.classes[planned.class].name,
-                    thrown.describe()
-                )
-            })?;
-            instances.push(instance);
+            let (what, made) = match &planned.make {
+                Make::Class(class) => {
+                    let factory = &code.classes[*class];
+                    let made = (factory.construct)(&args).map(|instance| Injected::Object {
+                        instance,
+                        dispatch: factory.dispatch,
+                    });
+                    (graph.classes[*class].name.clone(), made)
+                }
+                Make::Value(value) => (
+                    "a value".to_owned(),
+                    (code.values[*value])().map(Injected::Value),
+                ),
+                Make::Factory(factory) => {
+                    let values = args
+                        .into_iter()
+                        .map(|arg| match arg {
+                            Injected::Value(value) => value,
+                            // The build only lets factories inject values.
+                            Injected::Object { .. } => Value::Undefined,
+                        })
+                        .collect();
+                    // `instance = await factory(...deps)`
+                    let made = (code.factories[*factory])(values).and_then(|value| match value {
+                        Value::Promise(promise) => {
+                            js::run_microtasks();
+                            promise.result().unwrap_or_else(|| {
+                                Err(Thrown::unsupported(
+                                    "a factory that never settles".to_owned(),
+                                ))
+                            })
+                        }
+                        value => Ok(value),
+                    });
+                    ("a factory".to_owned(), made.map(Injected::Value))
+                }
+            };
+            let made =
+                made.map_err(|thrown| format!("creating {what} threw {}", thrown.describe()))?;
+            instances.push(made);
         }
         type HookOf = fn(&Factory) -> Option<Hook>;
         let hooks: [(&str, HookOf); 2] = [
@@ -840,9 +1349,13 @@ impl Container {
                 // the group starts before any of them continues after an `await`.
                 let mut called = Vec::new();
                 for &i in group {
-                    let class = plan.instances[i].class;
-                    if let Some(hook) = hook_of(&factories[class]) {
-                        called.push((class, hook(&instances[i])));
+                    let (Some(class), Injected::Object { instance, .. }) =
+                        (plan.instances[i].class(), &instances[i])
+                    else {
+                        continue;
+                    };
+                    if let Some(hook) = hook_of(&code.classes[class]) {
+                        called.push((class, hook(instance)));
                     }
                 }
                 js::run_microtasks();
@@ -882,19 +1395,67 @@ impl Container {
             .plan
             .instances
             .iter()
-            .position(|p| p.module == module && p.class == class && p.role == role)
+            .position(|p| p.module == module && p.make == Make::Class(class) && p.role == role)
             .expect("every class of a scanned module is planned");
-        Arc::clone(&self.instances[index])
+        let Injected::Object { instance, .. } = &self.instances[index] else {
+            unreachable!("a class is planned as an instance");
+        };
+        Arc::clone(instance)
             .downcast::<T>()
             .expect("the generated code asks for the class's own type")
     }
 }
 
-/// Constructor argument `index`, as the class it was planned to be.
-pub fn dep<T: Any + Send + Sync>(deps: &[Instance], index: usize) -> Arc<T> {
-    Arc::clone(&deps[index])
-        .downcast::<T>()
-        .expect("the container passes the planned dependency")
+/// Dependency `index`, as the class it was planned to be.
+pub fn dep<T: Any + Send + Sync>(deps: &[Injected], index: usize) -> Arc<T> {
+    match &deps[index] {
+        Injected::Object { instance, .. } => Arc::clone(instance)
+            .downcast::<T>()
+            .expect("the container passes the planned dependency"),
+        Injected::Value(_) => {
+            unreachable!("the build checks that a class dependency is an instance")
+        }
+    }
+}
+
+/// Dependency `index` as a JavaScript value (`useValue`, `useFactory`, or `undefined`).
+pub fn value(deps: &[Injected], index: usize) -> Value {
+    match &deps[index] {
+        Injected::Value(value) => value.clone(),
+        Injected::Object { .. } => {
+            unreachable!("the build checks that a value dependency is a value")
+        }
+    }
+}
+
+/// `this.dependency.method(...args)` through a token whose provider may be another class
+/// than the parameter's type, or `undefined`. `callee` is the source text of
+/// `this.dependency.method`, for V8's message.
+pub fn call(
+    target: &Injected,
+    method: &str,
+    callee: &str,
+    args: Vec<Value>,
+) -> Result<Value, Thrown> {
+    match target {
+        Injected::Object { instance, dispatch } => dispatch
+            .and_then(|dispatch| dispatch(instance, method, args))
+            .unwrap_or_else(|| Err(TypeError(format!("{callee} is not a function")).into())),
+        Injected::Value(Value::Undefined) => Err(TypeError(format!(
+            "Cannot read properties of undefined (reading '{method}')"
+        ))
+        .into()),
+        Injected::Value(Value::Null) => Err(TypeError(format!(
+            "Cannot read properties of null (reading '{method}')"
+        ))
+        .into()),
+        Injected::Value(_) => Err(TypeError(format!("{callee} is not a function")).into()),
+    }
+}
+
+/// Argument `index` of a call by name: `undefined` when the caller passed fewer.
+pub fn arg(args: &[Value], index: usize) -> Value {
+    args.get(index).cloned().unwrap_or(Value::Undefined)
 }
 
 /// `instance` as its own class, for its lifecycle hooks.
@@ -935,9 +1496,9 @@ mod tests {
     fn classes() -> Vec<ClassDef> {
         vec![
             ClassDef::new("CatsService", vec![]),
-            ClassDef::new("CatsController", vec![Dep::Class(0)]),
+            ClassDef::new("CatsController", vec![Dep::class(0)]),
             ClassDef::new("LoggerService", vec![]),
-            ClassDef::new("AuditService", vec![Dep::Class(2)]),
+            ClassDef::new("AuditService", vec![Dep::class(2)]),
         ]
     }
 
@@ -945,6 +1506,7 @@ mod tests {
         Graph {
             classes: classes(),
             modules,
+            symbols: Vec::new(),
         }
     }
 
@@ -966,32 +1528,38 @@ mod tests {
                 .imports(vec![D(1)])
                 .enhancers(vec![4]),
             ModuleDef::new("CatsModule")
-                .providers(vec![D(0), D(4)])
+                .class_providers(vec![D(0), D(4)])
                 .controllers(vec![D(1)])
                 .injectables(vec![4]),
         ]);
         g.classes.push(ClassDef::new(
             "RolesGuard",
-            vec![Dep::Builtin("Reflector".into()), Dep::Class(0)],
+            vec![Dep::new(Token::Builtin("Reflector".into())), Dep::class(0)],
         ));
         assert_eq!(
             messages(&g),
-            vec![unknown_dependencies(&g, 4, 1, "AppModule", false)]
+            vec![unknown_dependencies(
+                &g,
+                &Site::Class { class: 4, dep: 1 },
+                "AppModule",
+                false
+            )]
         );
         g.modules[0].enhancers.clear();
         let plan = g.plan().unwrap();
-        let planned: Vec<(usize, usize, Role, Vec<usize>)> = plan
+        let planned: Vec<(usize, usize, Role, Vec<Arg>)> = plan
             .instances
             .iter()
-            .map(|p| (p.module, p.class, p.role, p.deps.clone()))
+            .map(|p| (p.module, p.class().unwrap(), p.role, p.args.clone()))
             .collect();
+        let builtin_and_0 = vec![Arg::Builtin, Arg::Instance(0)];
         assert_eq!(
             planned,
             vec![
                 (1, 0, Role::Provider, vec![]),
-                (1, 4, Role::Provider, vec![0]),
-                (1, 4, Role::Injectable, vec![0]),
-                (1, 1, Role::Controller, vec![0]),
+                (1, 4, Role::Provider, builtin_and_0.clone()),
+                (1, 4, Role::Injectable, builtin_and_0),
+                (1, 1, Role::Controller, vec![Arg::Instance(0)]),
             ]
         );
     }
@@ -1002,17 +1570,20 @@ mod tests {
             ModuleDef::new("AppModule").imports(vec![D(1)]),
             ModuleDef::new("CatsModule")
                 .imports(vec![D(3)])
-                .providers(vec![D(0), D(3)])
+                .class_providers(vec![D(0), D(3)])
                 .controllers(vec![D(1)]),
             ModuleDef::new("SharedModule"),
             ModuleDef::new("LoggerModule")
-                .providers(vec![D(2)])
-                .exports(vec![Entry::Defined(Export::Provider(2))]),
+                .class_providers(vec![D(2)])
+                .exports(vec![Entry::Defined(Export::Token(Token::Class(2)))]),
         ]);
         let plan = g.plan().unwrap();
         assert_eq!(plan.modules, vec![0, 1, 3]);
-        let planned: Vec<(usize, usize)> =
-            plan.instances.iter().map(|p| (p.module, p.class)).collect();
+        let planned: Vec<(usize, usize)> = plan
+            .instances
+            .iter()
+            .map(|p| (p.module, p.class().unwrap()))
+            .collect();
         // CatsService, then AuditService after its LoggerService (declared in LoggerModule).
         assert_eq!(planned, vec![(1, 0), (3, 2), (1, 3), (1, 1)]);
     }
@@ -1023,9 +1594,9 @@ mod tests {
             ModuleDef::new("AppModule").imports(vec![D(1)]),
             ModuleDef::new("CatsModule")
                 .imports(vec![D(3)])
-                .providers(vec![D(3)]),
+                .class_providers(vec![D(3)]),
             ModuleDef::new("SharedModule"),
-            ModuleDef::new("LoggerModule").providers(vec![D(2)]),
+            ModuleDef::new("LoggerModule").class_providers(vec![D(2)]),
         ]);
         let messages = messages(&g);
         assert_eq!(messages.len(), 1);
@@ -1043,12 +1614,12 @@ mod tests {
     #[test]
     fn re_exported_modules_are_searched_only_when_re_exported() {
         let logger_module = ModuleDef::new("LoggerModule")
-            .providers(vec![D(2)])
-            .exports(vec![Entry::Defined(Export::Provider(2))]);
+            .class_providers(vec![D(2)])
+            .exports(vec![Entry::Defined(Export::Token(Token::Class(2)))]);
         let reexporting = graph(vec![
             ModuleDef::new("AppModule")
                 .imports(vec![D(2)])
-                .providers(vec![D(3)]),
+                .class_providers(vec![D(3)]),
             ModuleDef::new("CatsModule"),
             ModuleDef::new("SharedModule")
                 .imports(vec![D(3)])
@@ -1059,7 +1630,7 @@ mod tests {
         let not_reexporting = graph(vec![
             ModuleDef::new("AppModule")
                 .imports(vec![D(2)])
-                .providers(vec![D(3)]),
+                .class_providers(vec![D(3)]),
             ModuleDef::new("CatsModule"),
             ModuleDef::new("SharedModule").imports(vec![D(3)]),
             logger_module,
@@ -1076,8 +1647,8 @@ mod tests {
         let g = graph(vec![
             ModuleDef::new("AppModule")
                 .imports(vec![D(1), D(2)])
-                .providers(vec![D(2), D(2)]),
-            ModuleDef::new("CatsModule").providers(vec![D(2)]),
+                .class_providers(vec![D(2), D(2)]),
+            ModuleDef::new("CatsModule").class_providers(vec![D(2)]),
             ModuleDef::new("SharedModule").imports(vec![D(1)]),
         ]);
         let plan = g.plan().unwrap();
@@ -1087,14 +1658,17 @@ mod tests {
 
     #[test]
     fn self_injection_and_globals_are_unknown_and_undefined_is_undefined() {
-        let mut g = graph(vec![ModuleDef::new("AppModule").providers(vec![
+        let mut g = graph(vec![ModuleDef::new("AppModule").class_providers(vec![
             D(0),
             D(2),
             D(3),
         ])]);
-        g.classes[0].deps = vec![Dep::Class(2), Dep::Class(0)];
-        g.classes[2].deps = vec![Dep::Global("Object".into()), Dep::Global("String".into())];
-        g.classes[3].deps = vec![Dep::Undefined];
+        g.classes[0].deps = vec![Dep::class(2), Dep::class(0)];
+        g.classes[2].deps = vec![
+            Dep::new(Token::Global("Object".into())),
+            Dep::new(Token::Global("String".into())),
+        ];
+        g.classes[3].deps = vec![Dep::new(Token::Undefined)];
         let messages = messages(&g);
         assert_eq!(messages.len(), 4);
         assert!(messages[0].starts_with(
@@ -1142,9 +1716,9 @@ mod tests {
         let g = graph(vec![
             ModuleDef::new("AppModule")
                 .imports(vec![D(1)])
-                .providers(vec![D(0), U])
+                .class_providers(vec![D(0), U])
                 .exports(vec![
-                    Entry::Defined(Export::Provider(2)),
+                    Entry::Defined(Export::Token(Token::Class(2))),
                     Entry::Defined(Export::Module(1)),
                     Entry::Defined(Export::Module(2)),
                 ]),
@@ -1175,21 +1749,21 @@ mod tests {
             ModuleDef::new("AppModule")
                 .imports(vec![D(3), D(1)])
                 .controllers(vec![D(1)])
-                .providers(vec![D(0)]),
+                .class_providers(vec![D(0)]),
             ModuleDef::new("CatsModule")
                 .imports(vec![D(3)])
-                .providers(vec![D(3)]),
+                .class_providers(vec![D(3)]),
             ModuleDef::new("SharedModule"),
             ModuleDef::new("LoggerModule")
-                .providers(vec![D(2)])
-                .exports(vec![Entry::Defined(Export::Provider(2))]),
+                .class_providers(vec![D(2)])
+                .exports(vec![Entry::Defined(Export::Token(Token::Class(2)))]),
         ]);
         assert_eq!(g.distances()[..], [1, 2, 0, 3]);
         let plan = g.plan().unwrap();
         let order: Vec<&str> = plan
             .hook_order
             .iter()
-            .map(|&i| g.classes[plan.instances[i].class].name.as_str())
+            .map(|&i| g.classes[plan.instances[i].class().unwrap()].name.as_str())
             .collect();
         // LoggerModule (3), CatsModule (2), AppModule (1): CatsService (level 1) before
         // CatsController (level 2) although controllers come first within a level.
@@ -1207,40 +1781,43 @@ mod tests {
     #[test]
     fn a_cycle_is_reported_not_followed() {
         let mut g = graph(vec![
-            ModuleDef::new("AppModule").providers(vec![D(0), D(2)]),
+            ModuleDef::new("AppModule").class_providers(vec![D(0), D(2)]),
         ]);
-        g.classes[0].deps = vec![Dep::Class(2)];
-        g.classes[2].deps = vec![Dep::Class(0)];
+        g.classes[0].deps = vec![Dep::class(2)];
+        g.classes[2].deps = vec![Dep::class(0)];
         assert_eq!(
             g.plan().unwrap_err(),
-            vec![WiringError::Circular { class: 0 }]
+            vec![WiringError::Circular {
+                token: Token::Class(0)
+            }]
         );
     }
 
     #[test]
     fn the_container_builds_instances_and_runs_hooks_in_order() {
         struct Counter(Field);
-        fn counter(_: &[Instance]) -> Result<Instance, Thrown> {
+        fn counter(_: &[Injected]) -> Result<Instance, Thrown> {
             Ok(Arc::new(Counter(Field::new(Value::Number(0.0)))))
         }
         struct Reader(Arc<Counter>, Field);
-        fn reader(deps: &[Instance]) -> Result<Instance, Thrown> {
+        fn reader(deps: &[Injected]) -> Result<Instance, Thrown> {
             Ok(Arc::new(Reader(dep(deps, 0), Field::new(Value::Undefined))))
         }
         let g = Graph {
             classes: vec![
                 ClassDef::new("Counter", vec![]),
-                ClassDef::new("Reader", vec![Dep::Class(0)]),
+                ClassDef::new("Reader", vec![Dep::class(0)]),
             ],
             modules: vec![
                 ModuleDef::new("AppModule")
-                    .providers(vec![D(0)])
+                    .class_providers(vec![D(0)])
                     .controllers(vec![D(1)]),
             ],
+            symbols: Vec::new(),
         };
         let container = Container::start(
             &g,
-            vec![
+            Code::classes(vec![
                 Factory::new(counter).on_module_init(|i| {
                     cast::<Counter>(i).0.set(Value::Number(41.0));
                     Ok(Value::Undefined)
@@ -1255,11 +1832,325 @@ mod tests {
                         cast::<Reader>(i).0.0.set(Value::Number(42.0));
                         Ok(Value::Undefined)
                     }),
-            ],
+            ]),
         )
         .unwrap();
         let reader: Arc<Reader> = container.controller(0, 1);
         assert!(reader.1.get().strict_equals(&Value::Number(41.0)));
         assert!(reader.0.0.get().strict_equals(&Value::Number(42.0)));
+    }
+
+    fn token(name: &str) -> Token {
+        Token::Name(name.to_owned())
+    }
+
+    fn value_provider(name: &str, value: usize) -> Entry<ProviderDef> {
+        D(ProviderDef::new(token(name), Provide::Value(value)))
+    }
+
+    #[test]
+    fn custom_providers_resolve_by_token() {
+        // CatsService takes 'CONFIG' (a value), a symbol (a factory of 'CONFIG') and
+        // LoggerService, which is `useClass: AuditService` and also aliased as 'LOG'.
+        let mut g = graph(vec![ModuleDef::new("AppModule").providers(vec![
+            value_provider("CONFIG", 0),
+            D(ProviderDef::new(
+                Token::Symbol(0),
+                Provide::Factory {
+                    factory: 0,
+                    inject: vec![
+                        Dep::new(token("CONFIG")),
+                        Dep::new(token("NOPE")).optional(),
+                    ],
+                },
+            )),
+            D(ProviderDef::new(Token::Class(2), Provide::Class(3))),
+            D(ProviderDef::new(
+                token("LOG"),
+                Provide::Existing(Token::Class(2)),
+            )),
+            D(ProviderDef::class(0)),
+        ])]);
+        g.symbols.push("PREFIX".to_owned());
+        g.classes[3].deps = vec![];
+        g.classes[0].deps = vec![
+            Dep::new(token("CONFIG")),
+            Dep::new(Token::Symbol(0)),
+            Dep::class(2),
+            Dep::new(token("LOG")),
+            Dep::new(token("MISSING")).optional(),
+        ];
+        let plan = g.plan().unwrap();
+        let made: Vec<(Make, Vec<Arg>)> = plan
+            .instances
+            .iter()
+            .map(|p| (p.make.clone(), p.args.clone()))
+            .collect();
+        assert_eq!(
+            made,
+            vec![
+                (Make::Value(0), vec![]),
+                (Make::Factory(0), vec![Arg::Instance(0), Arg::Undefined]),
+                (Make::Class(3), vec![]),
+                (
+                    Make::Class(0),
+                    vec![
+                        Arg::Instance(0),
+                        Arg::Instance(1),
+                        Arg::Instance(2),
+                        Arg::Instance(2),
+                        Arg::Undefined
+                    ]
+                ),
+            ]
+        );
+        // Only class instances have hooks: AuditService (level 1), CatsService (3).
+        assert_eq!(plan.hook_groups, vec![vec![2], vec![3]]);
+    }
+
+    #[test]
+    fn the_last_provider_of_a_token_wins_at_the_first_position() {
+        let g = graph(vec![
+            ModuleDef::new("AppModule")
+                .providers(vec![
+                    D(ProviderDef::class(2)),
+                    D(ProviderDef::class(0)),
+                    value_provider("X", 0),
+                    D(ProviderDef::new(Token::Class(2), Provide::Class(3))),
+                ])
+                .controllers(vec![D(1)]),
+        ]);
+        let mut g = g;
+        g.classes[3].deps = vec![];
+        let plan = g.plan().unwrap();
+        let made: Vec<Make> = plan.instances.iter().map(|p| p.make.clone()).collect();
+        assert_eq!(
+            made,
+            vec![
+                Make::Class(3),
+                Make::Class(0),
+                Make::Value(0),
+                Make::Class(1)
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_tokens_get_nests_messages() {
+        let mut g = graph(vec![ModuleDef::new("AppModule").providers(vec![
+            D(ProviderDef::class(0)),
+            D(ProviderDef::new(
+                token("FACTORY"),
+                Provide::Factory {
+                    factory: 0,
+                    inject: vec![Dep::class(0), Dep::new(Token::Symbol(0))],
+                },
+            )),
+            D(ProviderDef::new(
+                token("ALIAS"),
+                Provide::Existing(token("GONE")),
+            )),
+            D(ProviderDef::class(2)),
+        ])]);
+        g.symbols.push("KEY".to_owned());
+        g.classes[0].deps = vec![Dep::new(token("CONFIG")), Dep::class(2)];
+        g.classes[2].deps = vec![Dep::new(token("X")).property("x")];
+        let messages = messages(&g);
+        assert_eq!(messages.len(), 4, "{messages:#?}");
+        assert!(messages[0].starts_with(
+            "Nest can't resolve dependencies of the CatsService (?, LoggerService). Please make sure that the \
+             argument \"CONFIG\" at index [0] is available in the AppModule module.\n\nPotential solutions:\n\
+             - Is AppModule a valid NestJS module?\n- If \"CONFIG\" is a provider, is it part of the current \
+             AppModule?\n"
+        ), "{}", messages[0]);
+        // LoggerService is resolved for CatsService, so its error comes second.
+        assert!(messages[1].starts_with(
+            "Nest can't resolve dependencies of the LoggerService. Please make sure that the \"x\" property is \
+             available in the current context.\n\nPotential solutions:\n- Is AppModule a valid NestJS module?\n\
+             - If \"X\" is a provider,"
+        ), "{}", messages[1]);
+        assert!(messages[2].starts_with(
+            "Nest can't resolve dependencies of the FACTORY (CatsService, ?). Please make sure that the argument \
+             Symbol(KEY) at index [1] is available in the AppModule module."
+        ), "{}", messages[2]);
+        assert!(messages[3].starts_with(
+            "Nest can't resolve dependencies of the ALIAS (?). Please make sure that the argument \"GONE\" at \
+             index [0] is available in the AppModule module."
+        ), "{}", messages[3]);
+    }
+
+    #[test]
+    fn a_provider_cannot_inject_its_own_token_unless_optional() {
+        let mut g =
+            graph(vec![ModuleDef::new("AppModule").providers(vec![D(
+                ProviderDef::new(token("A"), Provide::Class(0)),
+            )])]);
+        g.classes[0].deps = vec![Dep::new(token("A"))];
+        assert!(messages(&g)[0].contains("argument \"A\" at index [0] is available"));
+        g.classes[0].deps = vec![Dep::new(token("A")).optional()];
+        assert_eq!(g.plan().unwrap().instances[0].args, vec![Arg::Undefined]);
+    }
+
+    #[test]
+    fn global_modules_are_visible_everywhere_and_initialize_first() {
+        // AppModule imports CatsModule; ConfigModule is global and imported only by
+        // AppModule; CatsModule's AuditService gets its LoggerService from it.
+        let g = graph(vec![
+            ModuleDef::new("AppModule")
+                .imports(vec![D(1), D(3)])
+                .class_providers(vec![D(0)]),
+            ModuleDef::new("CatsModule").class_providers(vec![D(3)]),
+            ModuleDef::new("SharedModule"),
+            ModuleDef::new("ConfigModule")
+                .global(true)
+                .class_providers(vec![D(2)])
+                .exports(vec![D(Export::Token(Token::Class(2)))]),
+        ]);
+        let plan = g.plan().unwrap();
+        let order: Vec<&str> = plan
+            .hook_order
+            .iter()
+            .map(|&i| g.classes[plan.instances[i].class().unwrap()].name.as_str())
+            .collect();
+        assert_eq!(order, ["LoggerService", "AuditService", "CatsService"]);
+        let mut local = g.clone();
+        local.modules[3].global = false;
+        assert!(
+            messages(&local)[0]
+                .contains("argument LoggerService at index [0] is available in the CatsModule")
+        );
+    }
+
+    #[test]
+    fn dynamic_modules_are_modules_of_their_own() {
+        // AppModule imports UsersModule and OrdersModule; each imports its own
+        // IdModule.register() (modules 3 and 4, both of class IdModule), which provides
+        // 'OPTIONS' and exports LoggerService. Module 4 also imports SharedModule (2)
+        // through its dynamic metadata and re-exports IdModule by class.
+        let mut g = graph(vec![
+            ModuleDef::new("AppModule").imports(vec![D(1), D(5)]),
+            ModuleDef::new("UsersModule")
+                .imports(vec![D(3)])
+                .class_providers(vec![D(3)]),
+            ModuleDef::new("SharedModule"),
+            ModuleDef::new("IdModule")
+                .providers(vec![value_provider("OPTIONS", 0), D(ProviderDef::class(2))])
+                .exports(vec![D(Export::Token(Token::Class(2)))]),
+            ModuleDef::new("IdModule")
+                .imports(vec![D(2)])
+                .dynamic_imports(1)
+                .providers(vec![value_provider("OPTIONS", 1), D(ProviderDef::class(2))])
+                .exports(vec![D(Export::Token(Token::Class(2)))]),
+            // Re-exports IdModule by its class, which module 3 stands for as well.
+            ModuleDef::new("OrdersModule")
+                .imports(vec![D(4)])
+                .class_providers(vec![D(3)])
+                .exports(vec![D(Export::Module(3))]),
+        ]);
+        g.classes[2].deps = vec![Dep::new(token("OPTIONS"))];
+        let plan = g.plan().unwrap();
+        // Module 4 brings SharedModule (2) into the container with it.
+        assert_eq!(plan.modules, vec![0, 1, 3, 5, 4, 2]);
+        let made: Vec<(usize, Make, Vec<Arg>)> = plan
+            .instances
+            .iter()
+            .map(|p| (p.module, p.make.clone(), p.args.clone()))
+            .collect();
+        assert_eq!(
+            made,
+            vec![
+                (3, Make::Value(0), vec![]),
+                (3, Make::Class(2), vec![Arg::Instance(0)]),
+                (1, Make::Class(3), vec![Arg::Instance(1)]),
+                (4, Make::Value(1), vec![]),
+                (4, Make::Class(2), vec![Arg::Instance(3)]),
+                (5, Make::Class(3), vec![Arg::Instance(4)]),
+            ]
+        );
+        // An export of a module class that the module does not import.
+        g.modules[1].exports = vec![D(Export::Module(5))];
+        assert!(messages(&g)[0].contains("the exported OrdersModule is available"));
+    }
+
+    #[test]
+    fn the_container_makes_values_factories_and_dispatches_by_name() {
+        struct Logger;
+        fn logger(_: &[Injected]) -> Result<Instance, Thrown> {
+            Ok(Arc::new(Logger))
+        }
+        fn dispatch(_: &Instance, method: &str, args: Vec<Value>) -> Option<Result<Value, Thrown>> {
+            (method == "log").then(|| Ok(arg(&args, 1)))
+        }
+        struct Cats(Value, Injected);
+        fn cats(deps: &[Injected]) -> Result<Instance, Thrown> {
+            Ok(Arc::new(Cats(value(deps, 0), deps[1].clone())))
+        }
+        let g = Graph {
+            classes: vec![
+                ClassDef::new("Logger", vec![]),
+                ClassDef::new(
+                    "Cats",
+                    vec![Dep::new(token("PREFIX")), Dep::new(token("LOGGER"))],
+                ),
+            ],
+            modules: vec![
+                ModuleDef::new("AppModule")
+                    .providers(vec![
+                        value_provider("CONFIG", 0),
+                        D(ProviderDef::new(
+                            token("PREFIX"),
+                            Provide::Factory {
+                                factory: 0,
+                                inject: vec![Dep::new(token("CONFIG"))],
+                            },
+                        )),
+                        D(ProviderDef::new(token("LOGGER"), Provide::Class(0))),
+                    ])
+                    .controllers(vec![D(1)]),
+            ],
+            symbols: Vec::new(),
+        };
+        let code = Code {
+            classes: vec![Factory::new(logger).dispatch(dispatch), Factory::new(cats)],
+            values: vec![Box::new(|| {
+                Ok(Value::object(vec![("prefix", Value::from("cat"))]))
+            })],
+            factories: vec![Box::new(|args: Vec<Value>| {
+                let config = args[0].clone();
+                // An async factory: `async (config) => config.prefix`.
+                Ok(js::async_fn(async move {
+                    js::get(&config, "prefix").map_err(Into::into)
+                }))
+            })],
+        };
+        let container = Container::start(&g, code).unwrap();
+        let cats: Arc<Cats> = container.controller(0, 1);
+        assert!(cats.0.strict_equals(&Value::from("cat")));
+        let logged = call(
+            &cats.1,
+            "log",
+            "this.logger.log",
+            vec![Value::Null, Value::from("x")],
+        );
+        assert!(logged.unwrap().strict_equals(&Value::from("x")));
+        let error = |result: Result<Value, Thrown>| match result {
+            Err(Thrown::Error(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        let missing = call(&cats.1, "warn", "this.logger.warn", vec![]);
+        assert_eq!(
+            error(missing),
+            "TypeError: this.logger.warn is not a function"
+        );
+        let undefined = call(
+            &Injected::Value(Value::Undefined),
+            "log",
+            "this.x.log",
+            vec![],
+        );
+        assert_eq!(
+            error(undefined),
+            "TypeError: Cannot read properties of undefined (reading 'log')"
+        );
     }
 }

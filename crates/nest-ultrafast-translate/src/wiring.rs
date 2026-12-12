@@ -3,7 +3,8 @@
 //! Nest's startup errors as build diagnostics.
 
 use nest_ultrafast_runtime::di::{
-    self, ClassDef, Dep, Entry, Export, Graph, List, ModuleDef, WiringError,
+    self, ClassDef, Dep, Entry, Export, Graph, List, ModuleDef, ProviderDef, Token as DiToken,
+    WiringError,
 };
 
 use crate::ir::{self, Enhancer, ModuleEntry, Program, Source, Token};
@@ -99,6 +100,7 @@ impl<'a> Wiring<'a> {
                 .map(|c| ClassDef::new(c.name(), vec![]))
                 .collect(),
             modules: Vec::new(),
+            symbols: Vec::new(),
         };
         // A class that the program names but that no module lists (a dependency that
         // nobody provides, an export that nobody declares) gets a class of its own.
@@ -117,14 +119,14 @@ impl<'a> Wiring<'a> {
         for (index, class) in classes.iter().enumerate() {
             let mut deps = Vec::new();
             for dep in class.deps() {
-                deps.push(match &dep.token {
+                deps.push(Dep::new(match &dep.token {
                     Token::Class { id, name } => {
-                        Dep::Class(class_or_placeholder(&mut graph, id, name))
+                        DiToken::Class(class_or_placeholder(&mut graph, id, name))
                     }
-                    Token::Undefined => Dep::Undefined,
-                    Token::Global { name } => Dep::Global(name.clone()),
-                    Token::Builtin { name } => Dep::Builtin(name.clone()),
-                });
+                    Token::Undefined => DiToken::Undefined,
+                    Token::Global { name } => DiToken::Global(name.clone()),
+                    Token::Builtin { name } => DiToken::Builtin(name.clone()),
+                }));
             }
             graph.classes[index].deps = deps;
         }
@@ -143,7 +145,11 @@ impl<'a> Wiring<'a> {
                     None => Entry::Undefined,
                     Some(id) => Entry::Defined(match module_index(id) {
                         Some(m) => Export::Module(m),
-                        None => Export::Provider(class_or_placeholder(&mut graph, id, &entry.name)),
+                        None => Export::Token(DiToken::Class(class_or_placeholder(
+                            &mut graph,
+                            id,
+                            &entry.name,
+                        ))),
                     }),
                 });
             }
@@ -163,7 +169,15 @@ impl<'a> Wiring<'a> {
             }
             let def = ModuleDef::new(&module.name)
                 .imports(entries(&module.imports, &module_index)?)
-                .providers(entries(&module.providers, &class_index)?)
+                .providers(
+                    entries(&module.providers, &class_index)?
+                        .into_iter()
+                        .map(|entry| match entry {
+                            Entry::Defined(class) => Entry::Defined(ProviderDef::class(class)),
+                            Entry::Undefined => Entry::Undefined,
+                        })
+                        .collect(),
+                )
                 .controllers(entries(&module.controllers, &class_index)?)
                 .exports(exports)
                 .injectables(injectables)
@@ -199,11 +213,19 @@ impl<'a> Wiring<'a> {
             WiringError::UnknownExport { module, index } => {
                 &modules[*module].exports[*index].source
             }
-            WiringError::UnknownDependency { class, index, .. }
-            | WiringError::UndefinedDependency { class, index, .. } => {
-                &self.classes[*class].deps()[*index].source
-            }
-            WiringError::Circular { class } => self.classes[*class].source(),
+            WiringError::UnknownDependency { site, .. }
+            | WiringError::UndefinedDependency { site, .. } => match site {
+                di::Site::Class { class, dep } => &self.classes[*class].deps()[*dep].source,
+                di::Site::Provider { module, entry, .. } => {
+                    &modules[*module].providers[*entry].source
+                }
+            },
+            WiringError::Circular { token } => match token {
+                DiToken::Class(class) if *class < self.classes.len() => {
+                    self.classes[*class].source()
+                }
+                _ => &modules[0].source,
+            },
         }
     }
 
