@@ -17,6 +17,7 @@ pub mod inspect;
 pub mod json;
 pub mod number;
 pub mod promise;
+pub mod rx;
 mod string;
 pub mod uri;
 mod value;
@@ -336,6 +337,72 @@ pub fn filter<E: From<TypeError>>(
         Ok(true)
     })?;
     Ok(Value::array(kept))
+}
+
+/// `array.some(callback)`
+pub fn some<E: From<TypeError>>(
+    array: &Value,
+    callee: &str,
+    mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
+) -> Result<Value, E> {
+    let mut found = false;
+    each::<E>(array, "some", callee, |index, item| {
+        if callback(item, Value::Number(index as f64), array.clone())?.truthy() {
+            found = true;
+            return Ok(false);
+        }
+        Ok(true)
+    })?;
+    Ok(Value::Bool(found))
+}
+
+/// `isNaN(value)`
+pub fn is_nan(value: &Value) -> Result<Value, TypeError> {
+    Ok(Value::Bool(value.to_number()?.is_nan()))
+}
+
+/// `parseInt(value, 10)` (`radix_ten`) or `parseInt(value)`: leading white space, a
+/// sign, then the longest run of digits; `NaN` without any.
+pub fn parse_int(value: &Value, radix_ten: bool) -> Result<Value, Thrown> {
+    let text = value.to_js_string()?;
+    let units = number::trim_start(text.units());
+    let (negative, rest) = match units.first() {
+        Some(&u) if u == u16::from(b'-') => (true, &units[1..]),
+        Some(&u) if u == u16::from(b'+') => (false, &units[1..]),
+        _ => (false, units),
+    };
+    let hex = !radix_ten
+        && rest.len() >= 2
+        && rest[0] == u16::from(b'0')
+        && (rest[1] == u16::from(b'x') || rest[1] == u16::from(b'X'));
+    let magnitude = if hex {
+        let digits: Vec<u32> = rest[2..]
+            .iter()
+            .map_while(|&u| char::from_u32(u32::from(u)).and_then(|c| c.to_digit(16)))
+            .collect();
+        if digits.is_empty() {
+            f64::NAN
+        } else if digits.len() > 13 {
+            return Err(Thrown::unsupported(
+                "`parseInt` of a hexadecimal number above 2^52".to_owned(),
+            ));
+        } else {
+            digits.iter().fold(0u64, |n, &d| n * 16 + u64::from(d)) as f64
+        }
+    } else {
+        let digits: Vec<u16> = rest
+            .iter()
+            .copied()
+            .take_while(|&u| (0x30..=0x39).contains(&u))
+            .collect();
+        if digits.is_empty() {
+            f64::NAN
+        } else {
+            // A run of decimal digits reads as `Number()` reads it (exactly rounded).
+            number::from_js_string(&JsString::from_units(digits))
+        }
+    };
+    Ok(Value::Number(if negative { -magnitude } else { magnitude }))
 }
 
 /// `array.map(callback)`: a new array.

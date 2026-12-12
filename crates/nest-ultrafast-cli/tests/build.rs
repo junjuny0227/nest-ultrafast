@@ -32,7 +32,7 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
         ("NU0005", "src/app.module.ts:7:15"),       // { provide, useClass }
         ("NU0004", "src/cats.controller.ts:10:12"), // return this.cats
         ("NU0002", "src/cats.controller.ts:13:8"),  // '*rest'
-        ("NU0003", "src/cats.controller.ts:14:24"), // ValidationPipe
+        ("NU0003", "src/cats.controller.ts:14:24"), // ParseUUIDPipe
         ("NU0001", "src/cats.controller.ts:19:3"),  // @Redirect
         ("NU0003", "src/cats.controller.ts:20:9"),  // @Req()
         ("NU0001", "src/cats.controller.ts:25:13"), // @HttpCode(42)
@@ -62,13 +62,13 @@ fn emit_prints_ir_and_generated_rust() {
     let (success, stdout, stderr) =
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":4"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":5"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
     );
     assert!(
-        stdout.contains("Route::new(Method::Post, \"/items\", 201,"),
+        stdout.contains("Route::pipeline(Method::Post, \"/items\", 201,"),
         "{stdout}"
     );
 }
@@ -80,8 +80,8 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "c.post(req.params(), pipes::parse_int(req.param(\"postId\"))?)",
-        "Route::new(Method::Delete, \"/users/:id\", 204,",
+        "ParamSpec { index: 1, extract: |req| req.param(\"postId\"), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: [global_pipes.clone(), vec![pipeline::parse_pipe(pipes::parse_int)]].concat() }",
+        "Route::pipeline(Method::Delete, \"/users/:id\", 204,",
         ".header(\"X-Custom\", \"bottom\").header(\"X-Custom\", \"top\")",
         "return Err(Thrown::builtin(401, \"Unauthorized\", &[]));",
         "req.header(\"x-token\")",
@@ -102,7 +102,7 @@ fn emit_builds_the_container_and_stateful_services() {
     for expected in [
         "d_logger: Arc<LoggerService>,",
         "f_cats: Field,",
-        "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]),",
+        "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]).injectables(vec![]).enhancers(vec![]),",
         ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
         "let container = match Container::start(&graph, factories) {",
         "this.d_logger.log(",

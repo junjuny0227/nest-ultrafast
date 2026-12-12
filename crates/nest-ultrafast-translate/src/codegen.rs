@@ -13,10 +13,15 @@ use std::{collections::HashMap, fmt::Write};
 use nest_ultrafast_runtime::di::{Dep, Entry, Export};
 
 use crate::{
-    handler::{Ctx, MethodName, dependency, expression, field, function_body, local, param_value},
-    ir::{Fallback, HttpMethod, PortExpr, Program},
+    handler::{
+        Ctx, MethodName, dependency, expression, field, function_body, local, param_extract,
+    },
+    ir::{
+        Enhancer, EnhancerKind, Fallback, HttpMethod, MetaKey, MetadataEntry, Metatype,
+        ParamDecorator, ParamKind, Pipe, PortExpr, Program, Rule, Token, ValidationOptions,
+    },
     naming::{snake_case, type_name},
-    nest::mapped_routes,
+    nest::{MappedRoute, mapped_routes},
     wiring::{Class, Wiring},
 };
 
@@ -90,6 +95,49 @@ pub fn generate(program: &Program) -> Result<String, String> {
         line(w, &format!("        {factory},"));
     }
     line(w, "    ];");
+    for dto in &program.dtos {
+        let properties: Vec<String> = dto
+            .properties
+            .iter()
+            .map(|p| {
+                format!(
+                    "({:?}, vec![{}])",
+                    p.name,
+                    p.rules.iter().map(rule_code).collect::<Vec<_>>().join(", ")
+                )
+            })
+            .collect();
+        line(
+            w,
+            &format!(
+                "    let {} = Arc::new(Dto {{ name: {:?}, properties: vec![{}] }});",
+                dto_var(&dto.id),
+                dto.name,
+                properties.join(", ")
+            ),
+        );
+    }
+    // `new X()` enhancers: created when their decorator (or `bootstrap()`) runs.
+    let mut news = HashMap::new();
+    for (index, (enhancer, class)) in new_instances(program).into_iter().enumerate() {
+        let var = format!("new_{index}");
+        let ty = type_name(class);
+        line(
+            w,
+            &format!(
+                "    let {var}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.describe()); return ExitCode::FAILURE; }} }};",
+                wiring
+                    .classes
+                    .iter()
+                    .find(|c| c.id() == class)
+                    .map_or(class, |c| c.name())
+            ),
+        );
+        news.insert(
+            enhancer as *const Enhancer as usize,
+            (var, class.to_owned()),
+        );
+    }
     line(
         w,
         "    let container = match Container::start(&graph, factories) {",
@@ -126,13 +174,53 @@ pub fn generate(program: &Program) -> Result<String, String> {
             ),
         );
     }
+
+    let enhancers = Enhancers {
+        wiring: &wiring,
+        methods: &methods,
+        news: &news,
+    };
+    // Global enhancers: the `APP_*` providers (container order), then `app.useGlobal*()`.
+    for kind in [
+        EnhancerKind::Guard,
+        EnhancerKind::Interceptor,
+        EnhancerKind::Pipe,
+    ] {
+        let mut items = Vec::new();
+        for &m in &plan.modules {
+            for app in program.modules[m]
+                .enhancers
+                .iter()
+                .filter(|e| e.kind == kind)
+            {
+                items.push(enhancers.code(kind, &app.enhancer, m, Role::Enhancer)?);
+            }
+        }
+        for global in program.bootstrap.globals.iter().filter(|g| g.kind == kind) {
+            items.push(enhancers.code(kind, &global.enhancer, 0, Role::Injectable)?);
+        }
+        line(
+            w,
+            &format!(
+                "    let {}: Vec<pipeline::{}> = vec![{}];",
+                global_var(kind),
+                kind_type(kind),
+                items.join(", ")
+            ),
+        );
+    }
+
     line(
         w,
         &format!("    App::new({})", port_expr(&program.bootstrap.port)),
     );
     for route in &routes {
-        let method = &methods[&(route.controller.id.clone(), route.route.handler.clone())];
-        let args: Vec<String> = route.route.params.iter().map(param_value).collect();
+        let handler = handler_code(
+            route,
+            &enhancers,
+            &instance_var(route.module, route.class),
+            &ctx,
+        )?;
         let headers: String = route
             .headers
             .iter()
@@ -141,19 +229,330 @@ pub fn generate(program: &Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "        .route(Route::new(Method::{}, {:?}, {}, {{ let c = Arc::clone(&{}); move |req: &Request<'_>| c.{}({}) }}){headers})",
+                "        .route(Route::pipeline(Method::{}, {:?}, {}, {handler}){headers})",
                 runtime_method(route.route.http_method),
                 route.path,
                 route.status,
-                instance_var(route.module, route.class),
-                method.ident,
-                args.join(", "),
             ),
         );
+    }
+    if !program.bootstrap.after_listen.is_empty() {
+        line(
+            w,
+            "        .after_listen(|url: &str| -> Result<Value, Thrown> {",
+        );
+        for body_line in function_body(&program.bootstrap.after_listen, &ctx, 12)? {
+            line(w, &body_line);
+        }
+        line(w, "        })");
     }
     line(w, "        .run()");
     line(w, "}");
     Ok(out)
+}
+
+fn global_var(kind: EnhancerKind) -> &'static str {
+    match kind {
+        EnhancerKind::Guard => "global_guards",
+        EnhancerKind::Interceptor => "global_interceptors",
+        EnhancerKind::Pipe => "global_pipes",
+    }
+}
+
+fn kind_type(kind: EnhancerKind) -> &'static str {
+    match kind {
+        EnhancerKind::Guard => "Guard",
+        EnhancerKind::Interceptor => "Interceptor",
+        EnhancerKind::Pipe => "Pipe",
+    }
+}
+
+/// Where an enhancer instance comes from.
+#[derive(Clone, Copy)]
+enum Role {
+    Injectable,
+    Enhancer,
+}
+
+/// Turns the enhancers of the IR into `pipeline::Guard`/`Interceptor`/`Pipe` values.
+struct Enhancers<'a> {
+    wiring: &'a Wiring<'a>,
+    methods: &'a HashMap<(String, String), MethodName>,
+    /// `new X()` instances, by the address of their IR node.
+    news: &'a HashMap<usize, (String, String)>,
+}
+
+impl Enhancers<'_> {
+    /// An expression of the enhancer, for a route of `module` (or the `APP_*` provider
+    /// of `module`).
+    fn code(
+        &self,
+        kind: EnhancerKind,
+        enhancer: &Enhancer,
+        module: usize,
+        role: Role,
+    ) -> Result<String, String> {
+        let (instance, class) = match enhancer {
+            Enhancer::ValidationPipe { options } => {
+                return Ok(format!(
+                    "validation::validation_pipe({})",
+                    validation_options(options)
+                ));
+            }
+            Enhancer::ParsePipe { pipe } => {
+                let function = match pipe {
+                    Pipe::ParseIntPipe => "parse_int",
+                    Pipe::ParseFloatPipe => "parse_float",
+                    Pipe::ParseBoolPipe => "parse_bool",
+                };
+                return Ok(format!("pipeline::parse_pipe(pipes::{function})"));
+            }
+            Enhancer::Instance { class } => {
+                let (var, _) = self
+                    .news
+                    .get(&(enhancer as *const Enhancer as usize))
+                    .ok_or_else(|| format!("no instance of `{class}`"))?;
+                (format!("Arc::clone(&{var})"), class)
+            }
+            Enhancer::Class { class } => {
+                let index = self
+                    .wiring
+                    .classes
+                    .iter()
+                    .position(|c| c.id() == class)
+                    .ok_or_else(|| format!("unknown enhancer class `{class}`"))?;
+                let role = match role {
+                    Role::Injectable => "Role::Injectable",
+                    Role::Enhancer => "Role::Enhancer",
+                };
+                (
+                    format!(
+                        "container.instance::<{}>({module}, {index}, di::{role})",
+                        type_name(class)
+                    ),
+                    class,
+                )
+            }
+        };
+        let (method, wrapper, closure_params) = match kind {
+            EnhancerKind::Guard => ("canActivate", "guard", "ctx"),
+            EnhancerKind::Interceptor => ("intercept", "interceptor", "ctx, next"),
+            EnhancerKind::Pipe => ("transform", "pipe", "v, m"),
+        };
+        let target = self
+            .methods
+            .get(&(class.clone(), method.to_owned()))
+            .ok_or_else(|| format!("`{class}` has no `{method}()` method"))?;
+        let args: Vec<String> = (0..target.arity)
+            .map(|i| {
+                match (
+                    target.kinds.get(i).copied().unwrap_or(ParamKind::Value),
+                    kind,
+                    i,
+                ) {
+                    (ParamKind::Context, _, _) => "Arc::clone(ctx)".to_owned(),
+                    (ParamKind::CallHandler, _, _) => "next.clone()".to_owned(),
+                    (ParamKind::Value, EnhancerKind::Pipe, 0) => "v".to_owned(),
+                    (ParamKind::Value, EnhancerKind::Pipe, 1) => "m.to_js()".to_owned(),
+                    _ => "Value::Undefined".to_owned(),
+                }
+            })
+            .collect();
+        Ok(format!(
+            "pipeline::{wrapper}({{ let e = {instance}; move |{closure_params}| e.{}({}) }})",
+            target.ident,
+            args.join(", ")
+        ))
+    }
+}
+
+fn validation_options(options: &ValidationOptions) -> String {
+    let flag = |o: Option<bool>| match o {
+        None => "None".to_owned(),
+        Some(b) => format!("Some({b})"),
+    };
+    format!(
+        "validation::Options {{ transform: {}, disable_error_messages: {}, whitelist: {}, forbid_non_whitelisted: {}, forbid_unknown_values: {}, skip_missing_properties: {}, stop_at_first_error: {} }}",
+        options.transform.unwrap_or(false),
+        options.disable_error_messages.unwrap_or(false),
+        flag(options.whitelist),
+        flag(options.forbid_non_whitelisted),
+        flag(options.forbid_unknown_values),
+        flag(options.skip_missing_properties),
+        flag(options.stop_at_first_error),
+    )
+}
+
+/// `pipeline::Handler { ... }` for one route.
+fn handler_code(
+    route: &MappedRoute<'_>,
+    enhancers: &Enhancers<'_>,
+    controller_var: &str,
+    ctx: &Ctx<'_>,
+) -> Result<String, String> {
+    let controller = route.controller;
+    let r = route.route;
+    let list =
+        |kind: EnhancerKind, class: &[Enhancer], method: &[Enhancer]| -> Result<String, String> {
+            let mut items = vec![format!("{}.clone()", global_var(kind))];
+            for enhancer in class.iter().chain(method) {
+                items.push(format!(
+                    "vec![{}]",
+                    enhancers.code(kind, enhancer, route.module, Role::Injectable)?
+                ));
+            }
+            Ok(format!("[{}].concat()", items.join(", ")))
+        };
+    let guards = list(EnhancerKind::Guard, &controller.guards, &r.guards)?;
+    let interceptors = list(
+        EnhancerKind::Interceptor,
+        &controller.interceptors,
+        &r.interceptors,
+    )?;
+    // Global, controller and handler pipes, then the parameter's own.
+    let mut route_pipes = Vec::new();
+    for enhancer in controller.pipes.iter().chain(&r.pipes) {
+        route_pipes.push(enhancers.code(
+            EnhancerKind::Pipe,
+            enhancer,
+            route.module,
+            Role::Injectable,
+        )?);
+    }
+    let mut params = Vec::new();
+    // `Object.keys(ROUTE_ARGS_METADATA)`: TypeScript applies parameter decorators last
+    // parameter first, and each adds its key at the end.
+    for (index, param) in r.params.iter().enumerate().rev() {
+        let pipes = if param.decorator == ParamDecorator::Headers {
+            "Vec::new()".to_owned()
+        } else {
+            let mut own = route_pipes.clone();
+            for enhancer in &param.pipes {
+                own.push(enhancers.code(
+                    EnhancerKind::Pipe,
+                    enhancer,
+                    route.module,
+                    Role::Injectable,
+                )?);
+            }
+            format!("[global_pipes.clone(), vec![{}]].concat()", own.join(", "))
+        };
+        let param_type = match param.decorator {
+            ParamDecorator::Param => "Param",
+            ParamDecorator::Query => "Query",
+            ParamDecorator::Body => "Body",
+            ParamDecorator::Headers => "Headers",
+        };
+        let data = match &param.key {
+            Some(key) => format!("Some({key:?})"),
+            None => "None".to_owned(),
+        };
+        let metatype = match &param.metatype {
+            Metatype::Undefined => "Metatype::Undefined".to_owned(),
+            Metatype::Global { name } => format!("Metatype::Global({name:?})"),
+            Metatype::Class { id } => format!("Metatype::Class(Arc::clone(&{}))", dto_var(id)),
+        };
+        params.push(format!(
+            "ParamSpec {{ index: {index}, extract: |req| {}, metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype} }}, pipes: {pipes} }}",
+            param_extract(param)
+        ));
+    }
+    let method = &ctx.methods[&(controller.id.clone(), r.handler.clone())];
+    let args: Vec<String> = (0..r.params.len())
+        .map(|i| format!("args[{i}].clone()"))
+        .collect();
+    Ok(format!(
+        "Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {guards}, interceptors: {interceptors}, params: vec![{}], arity: {}, call: Box::new({{ let c = Arc::clone(&{controller_var}); move |args: Vec<Value>| c.{}({}) }}) }}",
+        controller.name,
+        r.handler,
+        metadata_code(&controller.metadata, ctx)?,
+        metadata_code(&r.metadata, ctx)?,
+        params.join(", "),
+        r.params.len(),
+        method.ident,
+        args.join(", "),
+    ))
+}
+
+fn metadata_code(entries: &[MetadataEntry], ctx: &Ctx<'_>) -> Result<String, String> {
+    let mut items = Vec::new();
+    for entry in entries {
+        items.push(format!(
+            "({:?}, (|| -> Result<Value, Thrown> {{ Ok({}) }})().expect(\"constant metadata\"))",
+            meta_key(&entry.key),
+            expression(&entry.value, ctx)?
+        ));
+    }
+    Ok(format!("Metadata::new(vec![{}])", items.join(", ")))
+}
+
+/// The runtime's key of a metadata entry: the string of `SetMetadata`, or a name of
+/// its own for a decorator of `Reflector.createDecorator()` (whose key is random).
+pub fn meta_key(key: &MetaKey) -> String {
+    match key {
+        MetaKey::String { value } => value.clone(),
+        MetaKey::Decorator { id } => format!("\u{0}{id}"),
+    }
+}
+
+fn dto_var(id: &str) -> String {
+    format!("dto_{}", instance_name(id))
+}
+
+fn rule_code(rule: &Rule) -> String {
+    let n = |v: f64| format!("{v:?}");
+    match rule {
+        Rule::IsString => "Rule::IsString".to_owned(),
+        Rule::IsInt => "Rule::IsInt".to_owned(),
+        Rule::IsNumber => "Rule::IsNumber".to_owned(),
+        Rule::IsBoolean => "Rule::IsBoolean".to_owned(),
+        Rule::IsNotEmpty => "Rule::IsNotEmpty".to_owned(),
+        Rule::IsOptional => "Rule::IsOptional".to_owned(),
+        Rule::Min { value } => format!("Rule::Min({})", n(*value)),
+        Rule::Max { value } => format!("Rule::Max({})", n(*value)),
+        Rule::Length { min, max } => format!(
+            "Rule::Length({}, {})",
+            n(*min),
+            max.map_or("None".to_owned(), |m| format!("Some({})", n(m)))
+        ),
+    }
+}
+
+/// Every `new X()` enhancer of the program, in source order of the IR.
+fn new_instances(program: &Program) -> Vec<(&Enhancer, &str)> {
+    let mut all: Vec<&Enhancer> = Vec::new();
+    all.extend(program.bootstrap.globals.iter().map(|g| &g.enhancer));
+    all.extend(
+        program
+            .modules
+            .iter()
+            .flat_map(|m| m.enhancers.iter().map(|e| &e.enhancer)),
+    );
+    for controller in &program.controllers {
+        all.extend(
+            controller
+                .guards
+                .iter()
+                .chain(&controller.interceptors)
+                .chain(&controller.pipes),
+        );
+        for route in &controller.routes {
+            all.extend(
+                route
+                    .guards
+                    .iter()
+                    .chain(&route.interceptors)
+                    .chain(&route.pipes),
+            );
+            all.extend(route.params.iter().flat_map(|p| p.pipes.iter()));
+        }
+    }
+    all.into_iter()
+        .filter_map(|enhancer| match enhancer {
+            Enhancer::Instance { class } => Some((enhancer, class.as_str())),
+            _ => None,
+        })
+        .collect()
 }
 
 /// The Rust name and arity of every method and route handler of every class. `__new`
@@ -162,23 +561,27 @@ fn method_names(wiring: &Wiring<'_>) -> HashMap<(String, String), MethodName> {
     let mut names = HashMap::new();
     for class in &wiring.classes {
         let mut taken = vec!["__new".to_owned()];
-        let routes: Vec<(&str, usize)> = match class {
+        let routes: Vec<(&str, usize, Vec<ParamKind>)> = match class {
             Class::Controller(controller) => controller
                 .routes
                 .iter()
-                .map(|r| (r.handler.as_str(), r.params.len()))
+                .map(|r| (r.handler.as_str(), r.params.len(), Vec::new()))
                 .collect(),
             Class::Provider(_) => Vec::new(),
         };
         let methods = class
             .methods()
             .iter()
-            .map(|m| (m.name.as_str(), m.params.len()));
-        for (name, arity) in routes.into_iter().chain(methods) {
+            .map(|m| (m.name.as_str(), m.params.len(), m.param_kinds.clone()));
+        for (name, arity, kinds) in routes.into_iter().chain(methods) {
             let ident = unique(snake_case(name), &mut taken);
             names.insert(
                 (class.id().to_owned(), name.to_owned()),
-                MethodName { ident, arity },
+                MethodName {
+                    ident,
+                    arity,
+                    kinds,
+                },
             );
         }
     }
@@ -202,8 +605,10 @@ fn class_code(
     line(w, &format!("struct {ty} {{"));
     for dep in class.deps() {
         let dep_type = match &dep.token {
-            crate::ir::Token::Class { id, .. } => format!("Arc<{}>", type_name(id)),
-            // The container fails before such a class is built; nothing to hold.
+            Token::Class { id, .. } => format!("Arc<{}>", type_name(id)),
+            // `Reflector`: translated code reads metadata through the execution
+            // context, so there is nothing to hold. Other tokens fail in the
+            // container before such a class is built.
             _ => "()".to_owned(),
         };
         line(
@@ -237,9 +642,13 @@ fn class_code(
         "    fn __new(deps: &[Instance]) -> Result<Instance, Thrown> {",
     );
     line(w, &format!("        Ok(Arc::new({ty} {{"));
-    for (index, dep) in class.deps().iter().enumerate() {
+    let mut index = 0;
+    for dep in class.deps() {
         let value = match &dep.token {
-            crate::ir::Token::Class { .. } => format!("di::dep(deps, {index})"),
+            Token::Class { .. } => {
+                index += 1;
+                format!("di::dep(deps, {})", index - 1)
+            }
             _ => "()".to_owned(),
         };
         line(
@@ -279,7 +688,11 @@ fn class_code(
                     route.source.line
                 ),
             );
-            let params: Vec<&str> = route.params.iter().map(|p| p.name.as_str()).collect();
+            let params: Vec<(&str, ParamKind)> = route
+                .params
+                .iter()
+                .map(|p| (p.name.as_str(), ParamKind::Value))
+                .collect();
             method_code(w, &method.ident, &params, route.is_async, &route.body, ctx)?;
         }
     }
@@ -293,7 +706,17 @@ fn class_code(
                 m.name, m.source.file, m.source.line
             ),
         );
-        let params: Vec<&str> = m.params.iter().map(String::as_str).collect();
+        let params: Vec<(&str, ParamKind)> = m
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                (
+                    p.as_str(),
+                    m.param_kinds.get(i).copied().unwrap_or(ParamKind::Value),
+                )
+            })
+            .collect();
         method_code(w, &method.ident, &params, m.is_async, &m.body, ctx)?;
     }
     line(w, "}");
@@ -307,14 +730,21 @@ fn class_code(
 fn method_code(
     w: &mut String,
     ident: &str,
-    params: &[&str],
+    params: &[(&str, ParamKind)],
     is_async: bool,
     body: &[crate::ir::Stmt],
     ctx: &Ctx<'_>,
 ) -> Result<(), String> {
     let params: String = params
         .iter()
-        .map(|p| format!(", mut {}: Value", local(p)))
+        .map(|(p, kind)| {
+            let ty = match kind {
+                ParamKind::Value => "Value",
+                ParamKind::Context => "Arc<ExecutionContext>",
+                ParamKind::CallHandler => "CallHandler",
+            };
+            format!(", mut {}: {ty}", local(p))
+        })
         .collect();
     line(
         w,
@@ -350,6 +780,7 @@ fn graph_code(w: &mut String, wiring: &Wiring<'_>) {
                 Dep::Class(c) => format!("Dep::Class({c})"),
                 Dep::Undefined => "Dep::Undefined".to_owned(),
                 Dep::Global(name) => format!("Dep::Global({name:?}.to_owned())"),
+                Dep::Builtin(name) => format!("Dep::Builtin({name:?}.to_owned())"),
             })
             .collect();
         line(
@@ -388,12 +819,14 @@ fn graph_code(w: &mut String, wiring: &Wiring<'_>) {
         line(
             w,
             &format!(
-                "            /* {index} */ ModuleDef::new({:?}).imports(vec![{}]).providers(vec![{}]).controllers(vec![{}]).exports(vec![{}]),",
+                "            /* {index} */ ModuleDef::new({:?}).imports(vec![{}]).providers(vec![{}]).controllers(vec![{}]).exports(vec![{}]).injectables(vec!{:?}).enhancers(vec!{:?}),",
                 module.name,
                 list(&module.imports),
                 list(&module.providers),
                 list(&module.controllers),
-                exports.join(", ")
+                exports.join(", "),
+                module.injectables,
+                module.enhancers,
             ),
         );
     }

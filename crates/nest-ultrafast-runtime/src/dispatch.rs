@@ -1,5 +1,7 @@
 //! Request dispatch without any I/O: body parsers, route lookup, handler, reply.
 
+use std::sync::Arc;
+
 use crate::{
     Route,
     body::{self, Parsed},
@@ -49,15 +51,20 @@ pub(crate) fn dispatch(routes: &[Route], request: &RequestHead, body: &[u8]) -> 
         if !route.method.handles(&request.method) {
             continue;
         }
-        let input = Request::new(request, params, body);
-        // From the pipes to `res.json`, and through every microtask the handler causes,
-        // Node runs the request without another request's code in between.
+        let input = Arc::new(Request::new(request.clone(), params, body));
+        // From the guards to `res.json`, and through every microtask the handler
+        // causes, Node runs the request without another request's code in between.
         let _realm = realm::enter();
-        // Nest sets the status and the `@Header()` headers before the pipes run, so
-        // they stay on an error reply too (which only changes the status).
+        // Nest sets the status and the `@Header()` headers after the guards and
+        // before the interceptors and pipes run, so they stay on an error reply from
+        // a pipe or the handler (which only changes the status), not on one from a
+        // guard.
         return match settle((route.handler)(&input)) {
             Ok(value) => reply(request, route.status, &route.headers, &value),
-            Err(thrown) => reply_thrown(request, &route.headers, &thrown),
+            Err(thrown) if input.has_route_headers() => {
+                reply_thrown(request, &route.headers, &thrown)
+            }
+            Err(thrown) => reply_thrown(request, &[], &thrown),
         };
     }
     // Nest registers a final handler that throws

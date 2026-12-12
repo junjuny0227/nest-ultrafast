@@ -11,9 +11,11 @@
 use std::collections::HashMap;
 
 use crate::{
+    codegen::meta_key,
     ir::{
-        ArrayMethod, AssignOp, BinaryOp, Expr, Global, LogicalOp, Param, ParamDecorator, Pipe,
-        Property, Receiver, Stmt, Target, UnaryOp, UpdateOp,
+        ArrayMethod, AssignOp, BinaryOp, Expr, Global, LogicalOp, Param, ParamDecorator, ParamKind,
+        Property, Receiver, ReflectMethod, ReflectTarget, RxOperatorKind, Stmt, Target, UnaryOp,
+        UpdateOp,
     },
     nest::builtin_exception,
 };
@@ -23,6 +25,8 @@ use crate::{
 pub struct MethodName {
     pub ident: String,
     pub arity: usize,
+    /// The kinds of the parameters (empty when every one is a value).
+    pub kinds: Vec<ParamKind>,
 }
 
 /// What lowering needs to know about the classes: the Rust name of every method,
@@ -71,10 +75,11 @@ pub fn dependency(name: &str) -> String {
     format!("d_{}", name.replace('$', "_dollar_"))
 }
 
-/// What Nest's route params factory passes for the parameter, after its pipes.
-pub fn param_value(param: &Param) -> String {
+/// What Nest's route params factory extracts for the parameter (before its pipes),
+/// as an expression over `req: &Request`.
+pub fn param_extract(param: &Param) -> String {
     let key = param.key.as_deref();
-    let mut value = match (param.decorator, key) {
+    match (param.decorator, key) {
         (ParamDecorator::Param, Some(key)) => format!("req.param({key:?})"),
         (ParamDecorator::Param, None) => "req.params()".to_owned(),
         (ParamDecorator::Query, Some(key)) => format!("req.query_value({key:?})"),
@@ -86,16 +91,7 @@ pub fn param_value(param: &Param) -> String {
             format!("req.header({:?})", key.to_ascii_lowercase())
         }
         (ParamDecorator::Headers, None) => "req.headers()".to_owned(),
-    };
-    for pipe in &param.pipes {
-        let function = match pipe {
-            Pipe::ParseIntPipe => "parse_int",
-            Pipe::ParseFloatPipe => "parse_float",
-            Pipe::ParseBoolPipe => "parse_bool",
-        };
-        value = format!("pipes::{function}({value})?");
     }
-    value
 }
 
 fn statements(body: &[Stmt], ctx: &Ctx<'_>, out: &mut Lines) -> Result<(), String> {
@@ -293,6 +289,15 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 }
                 (Global::PromiseAll, Some(arg)) => format!("js::promise_all(&{arg})"),
                 (Global::PromiseAll, None) => "js::promise_all(&Value::Undefined)".to_owned(),
+                (Global::DateNow, _) => "pipeline::date_now()".to_owned(),
+                (Global::IsNaN, Some(arg)) => format!("js::is_nan(&{arg})?"),
+                (Global::IsNaN, None) => "Value::Bool(true)".to_owned(),
+                (Global::ParseInt, arg) => {
+                    let arg = arg.unwrap_or_else(|| "Value::Undefined".to_owned());
+                    // The frontend allows no radix or the literal 10.
+                    let radix_ten = args.len() > 1;
+                    format!("js::parse_int(&{arg}, {radix_ten})?")
+                }
                 (_, _) => unreachable!("console calls are handled above"),
             }
         }
@@ -330,6 +335,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 ArrayMethod::FindIndex => "findIndex",
                 ArrayMethod::Filter => "filter",
                 ArrayMethod::Map => "map",
+                ArrayMethod::Some => "some",
             };
             // Reading `object.push` throws for `null` and `undefined` before the
             // arguments are evaluated; any other non-array throws when it is called.
@@ -435,7 +441,89 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
         }
         // `PerformPromiseThen` on `PromiseResolve(value)`; a rejection throws here.
         Expr::Await { value } => format!("js::await_value({}).await?", expr(value, ctx)?),
+        Expr::LocalCall { name, args } => {
+            if args.len() > 3 {
+                return Err("a local function takes at most three arguments here".to_owned());
+            }
+            call(&local(name), 3, args, ctx)?
+        }
+        Expr::ContextRequest { context } => format!("{}.request()", local(context)),
+        Expr::ContextName { context, target } => {
+            format!("{}.name({})", local(context), reflect_target(*target))
+        }
+        Expr::Reflect {
+            method,
+            key,
+            context,
+            targets,
+        } => {
+            let method = match method {
+                ReflectMethod::Get => "Get",
+                ReflectMethod::GetAllAndOverride => "GetAllAndOverride",
+                ReflectMethod::GetAllAndMerge => "GetAllAndMerge",
+            };
+            let targets: Vec<&str> = targets.iter().map(|t| reflect_target(*t)).collect();
+            format!(
+                "{}.reflect(Reflect::{method}, {:?}, &[{}])?",
+                local(context),
+                meta_key(key),
+                targets.join(", ")
+            )
+        }
+        Expr::RequestQuery { object } => {
+            format!("pipeline::request_query(&{})?", expr(object, ctx)?)
+        }
+        Expr::Handle { next } => format!("{}.handle()", local(next)),
+        Expr::RxPipe {
+            source,
+            callee,
+            operators,
+        } => {
+            let mut ops = Vec::new();
+            for operator in operators {
+                let Expr::Arrow { params, body } = &operator.callback else {
+                    return Err("an RxJS operator takes an arrow function".to_owned());
+                };
+                if params.len() > 2 {
+                    return Err("an operator callback takes at most two parameters".to_owned());
+                }
+                // The callback runs after the method returned: it owns `this` and copies
+                // of the locals it reads (the frontend allows only ones never reassigned).
+                let mut captures = "let this = Arc::clone(this); ".to_owned();
+                for name in &operator.captures {
+                    captures.push_str(&format!("let {0} = {0}.clone(); ", local(name)));
+                }
+                let params: Vec<String> = (0..2)
+                    .map(|i| match params.get(i) {
+                        Some(name) => format!("mut {}: Value", local(name)),
+                        None => "_: Value".to_owned(),
+                    })
+                    .collect();
+                let function = match operator.kind {
+                    RxOperatorKind::Map => "map",
+                    RxOperatorKind::Tap => "tap",
+                };
+                ops.push(format!(
+                    "pipeline::{function}({{ {captures}move |{}| -> Result<Value, Thrown> {{ let this = &this; {} }} }})",
+                    params.join(", "),
+                    function_body(body, ctx, 0)?.join(" ")
+                ));
+            }
+            format!(
+                "pipeline::rx_pipe(&{}, {callee:?}, vec![{}])?",
+                expr(source, ctx)?,
+                ops.join(", ")
+            )
+        }
+        Expr::AppUrl => "Value::str(url)".to_owned(),
     })
+}
+
+fn reflect_target(target: ReflectTarget) -> &'static str {
+    match target {
+        ReflectTarget::Handler => "Target::Handler",
+        ReflectTarget::Class => "Target::Class",
+    }
 }
 
 /// `receiver(args)` for a method with `arity` parameters: missing arguments are

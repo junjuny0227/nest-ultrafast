@@ -68,6 +68,15 @@ pub fn trim(units: &[u16]) -> &[u16] {
     &units[start..end]
 }
 
+/// `TrimString(string, start)`, what `parseInt` and `parseFloat` skip.
+pub fn trim_start(units: &[u16]) -> &[u16] {
+    let start = units
+        .iter()
+        .position(|&u| !is_js_whitespace(u))
+        .unwrap_or(units.len());
+    &units[start..]
+}
+
 /// `Number(string)` (ECMAScript `StringToNumber`).
 pub fn from_js_string(text: &JsString) -> f64 {
     let units = trim(text.units());

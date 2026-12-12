@@ -3,7 +3,18 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { compileFunction, compileInitializer, constantStatus, INHERITED_NAMES, isAsync, parameterName } from './handler.mjs';
+import {
+  compileFunction,
+  compileInitializer,
+  constantStatus,
+  createdDecorator,
+  decoratorId,
+  INHERITED_NAMES,
+  isAsync,
+  metadataKeyOf,
+  parameterKind,
+  parameterName,
+} from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
@@ -17,7 +28,26 @@ const ROUTE_DECORATORS = new Map([
 
 const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers']);
 const PIPES = new Set(['ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe']);
-const PARAM_HELP = 'M1 translates `@Param`, `@Query`, `@Body` and `@Headers`, optionally with ParseIntPipe, ParseFloatPipe or ParseBoolPipe';
+const PARAM_HELP =
+  'nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application';
+
+const ENHANCER_DECORATORS = { UseGuards: 'guard', UseInterceptors: 'interceptor', UsePipes: 'pipe' };
+const ENHANCER_METHODS = { guard: 'canActivate', interceptor: 'intercept', pipe: 'transform' };
+const ENHANCER_HELP =
+  'guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest\'s `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes';
+const APP_TOKENS = { APP_GUARD: 'guard', APP_INTERCEPTOR: 'interceptor', APP_PIPE: 'pipe' };
+const VALIDATION_OPTIONS = new Set([
+  'transform',
+  'disableErrorMessages',
+  'whitelist',
+  'forbidNonWhitelisted',
+  'forbidUnknownValues',
+  'skipMissingProperties',
+  'stopAtFirstError',
+]);
+const VALIDATORS = new Set(['IsString', 'IsInt', 'IsNumber', 'IsBoolean', 'IsNotEmpty', 'IsOptional', 'Min', 'Max', 'Length']);
+const DTO_HELP =
+  'a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)';
 
 // Response headers that Express or Node set or act on themselves.
 const RESERVED_HEADERS = new Set([
@@ -40,13 +70,22 @@ const DI_HELP = 'M2 translates `@Injectable()` class providers, constructor inje
  * the providers and controllers they list, and every member of those classes.
  * Returns the IR's `modules` (root first), `controllers` and `providers`.
  */
-export function collectApp(project, rootModule, bag) {
+export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
   const reader = new AppReader(project, bag);
+  const globals = [];
+  for (const { kind, node } of bootstrapGlobals) {
+    const enhancer = reader.enhancer(kind, node, Code.BOOTSTRAP, { instanceOnly: true });
+    if (enhancer) globals.push({ kind, enhancer, source: bag.source(node) });
+  }
   reader.module(rootModule, []);
+  const modules = [...reader.modules.values()].filter(Boolean);
+  reader.checkValidatedTypes(globals, modules);
   return {
-    modules: [...reader.modules.values()].filter(Boolean),
+    globals,
+    modules,
     controllers: [...reader.controllers.values()].filter(Boolean),
     providers: [...reader.providers.values()].filter(Boolean),
+    dtos: [...reader.dtos.values()].map((dto) => dto.ir),
   };
 }
 
@@ -79,6 +118,10 @@ class AppReader {
     this.modules = new Map();
     this.controllers = new Map();
     this.providers = new Map();
+    /** class declaration -> { ir, problem: { node, message } | null } */
+    this.dtos = new Map();
+    /** Handler parameters typed with a class: checked once every pipe is known. */
+    this.typedParams = [];
   }
 
   decorators(declaration) {
@@ -115,6 +158,7 @@ class AppReader {
       providers: [],
       controllers: [],
       exports: [],
+      enhancers: [],
     };
     this.modules.set(declaration, ir);
     const [metadata, ...extra] = moduleDecorator.args ?? [];
@@ -135,6 +179,13 @@ class AppReader {
         continue;
       }
       list.forEach((element, index) => {
+        if (key === 'providers' && ts.isObjectLiteralExpression(unwrapExpression(element))) {
+          const enhancer = this.appEnhancer(unwrapExpression(element));
+          if (enhancer !== false) {
+            if (enhancer) ir.enhancers.push(enhancer);
+            return;
+          }
+        }
         const entry = this.entry(declaration, key, element);
         if (!entry) return;
         ir[key].push(entry.ir);
@@ -248,12 +299,17 @@ class AppReader {
       bag.at(declaration.name ?? declaration, Code.DECORATOR, `\`${declaration.name?.text}\` has no @Controller() decorator`);
       return;
     }
-    rejectOtherDecorators(decorators, controllerDecorator, bag);
+    const enhanced = { guards: [], interceptors: [], pipes: [], metadata: [] };
+    for (const decorator of decorators) {
+      if (decorator !== controllerDecorator && !this.enhancerDecorator(decorator, enhanced)) {
+        bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
+      }
+    }
     const path = readPathArgument(controllerDecorator, bag);
-    const members = this.classMembers(declaration, { routes: true, controllerParams: path?.params ?? [] });
+    const members = this.classMembers(declaration, { routes: true, controllerParams: path?.params ?? [], controllerPipes: enhanced.pipes });
     if (members) {
       const { id, name, source, deps, fields, methods, routes } = members;
-      this.controllers.set(declaration, { id, name, source, path: path?.text ?? null, deps, fields, methods, routes });
+      this.controllers.set(declaration, { id, name, source, path: path?.text ?? null, deps, fields, methods, routes, ...enhanced });
     }
   }
 
@@ -261,7 +317,7 @@ class AppReader {
    * The constructor's injected parameters, the fields and the methods of a provider or
    * controller (and its routes, for a controller).
    */
-  classMembers(declaration, { routes: withRoutes, controllerParams = [] }) {
+  classMembers(declaration, { routes: withRoutes, controllerParams = [], controllerPipes = [] }) {
     const { bag, project } = this;
     const extendsClause = declaration.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
     if (extendsClause) {
@@ -321,7 +377,7 @@ class AppReader {
     for (const member of methodMembers) {
       const decorators = this.decorators(member);
       if (withRoutes && decorators.length > 0) {
-        const route = readRoute(project, member, controllerParams, bag, owner);
+        const route = readRoute(this, member, controllerParams, owner, controllerPipes);
         if (route) routes.push(route);
         continue;
       }
@@ -358,6 +414,7 @@ class AppReader {
   /** A method without a route decorator: a helper, a service method or a lifecycle hook. */
   method(member, owner) {
     const params = [];
+    const kinds = [];
     for (const parameter of member.parameters) {
       if (ts.getDecorators(parameter)?.length) {
         this.bag.at(ts.getDecorators(parameter)[0], Code.DECORATOR, 'parameter decorators are supported on route handlers only');
@@ -367,11 +424,284 @@ class AppReader {
         this.bag.at(parameter, Code.HANDLER_BODY, 'method parameters must be plain ASCII names (no defaults, rest or destructuring) here');
         return null;
       }
-      params.push([resolveSymbol(this.checker, parameter.name), parameter.name.text]);
+      const kind = parameterKind(this.checker, parameter);
+      kinds.push(kind === 'metadata' ? 'value' : kind);
+      params.push([resolveSymbol(this.checker, parameter.name), parameter.name.text, kind]);
     }
     const body = compileFunction(this.project, member, params, this.bag, owner);
     if (!body) return null;
-    return { name: member.name.text, params: params.map(([, name]) => name), async: isAsync(member), body, source: this.bag.source(member.name) };
+    const method = { name: member.name.text, params: params.map(([, name]) => name), async: isAsync(member), body, source: this.bag.source(member.name) };
+    if (kinds.some((kind) => kind !== 'value')) method.paramKinds = kinds;
+    return method;
+  }
+
+  /**
+   * `@UseGuards()`, `@UseInterceptors()`, `@UsePipes()`, `@SetMetadata()` or a metadata
+   * decorator of the application, added to `target`. False for any other decorator.
+   */
+  enhancerDecorator(decorator, target) {
+    const kind = ENHANCER_DECORATORS[decorator.nest?.name];
+    if (kind) {
+      if (decorator.args === null) {
+        this.bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` must be called`);
+        return true;
+      }
+      for (const arg of decorator.args) {
+        const enhancer = this.enhancer(kind, arg, Code.DECORATOR);
+        if (enhancer) target[`${kind}s`].push(enhancer);
+      }
+      return true;
+    }
+    const metadata = this.metadataDecorator(decorator);
+    if (metadata === false) return false;
+    if (metadata) target.metadata.push(metadata);
+    return true;
+  }
+
+  /**
+   * `@SetMetadata(key, value)`, `@Roles(value)` of `Roles = Reflector.createDecorator()`
+   * or of `Roles = (...roles) => SetMetadata('roles', roles)`: `{ key, value }`, null
+   * after a diagnostic, false for any other decorator.
+   */
+  metadataDecorator(decorator) {
+    const { bag, checker } = this;
+    const fail = (node, message) => {
+      bag.at(node, Code.DECORATOR, message, {
+        help: 'metadata decorators are `SetMetadata(key, value)`, decorators made with `Reflector.createDecorator()`, or functions that return `SetMetadata(key, parameter)`',
+      });
+      return null;
+    };
+    const args = decorator.args;
+    if (decorator.nest?.name === 'SetMetadata') {
+      if (!args || args.length !== 2) return fail(decorator.node, '`@SetMetadata()` takes a key and a value');
+      const key = metadataKeyOf(checker, args[0]);
+      if (key?.kind !== 'string') return fail(args[0], 'the metadata key must be a string literal or a `const` string here');
+      const value = compileInitializer(this.project, args[1], bag);
+      return value && { key, value };
+    }
+    if (!ts.isIdentifier(decorator.callee)) return false;
+    const created = createdDecorator(checker, decorator.callee);
+    if (created) {
+      if (!args) return fail(decorator.node, `\`@${decorator.text}\` must be called`);
+      if (args.length > 1) return fail(args[1], 'a decorator made with `Reflector.createDecorator()` takes one value');
+      // `SetMetadata(key, value === undefined ? {} : value)`
+      const value = args.length === 0 ? { kind: 'object', properties: [] } : compileInitializer(this.project, args[0], bag);
+      return value && { key: { kind: 'decorator', id: decoratorId(created) }, value };
+    }
+    const helper = metadataHelper(checker, decorator.callee);
+    if (!helper) return false;
+    if (!args) return fail(decorator.node, `\`@${decorator.text}\` must be called`);
+    if (helper.problem) return fail(helper.problem.node, helper.problem.message);
+    let value;
+    if (helper.param === null) {
+      value = compileInitializer(this.project, helper.value, bag);
+    } else if (helper.rest) {
+      const items = args.slice(helper.param).map((arg) => compileInitializer(this.project, arg, bag));
+      value = items.every(Boolean) ? { kind: 'array', items } : null;
+    } else {
+      value = args[helper.param] ? compileInitializer(this.project, args[helper.param], bag) : { kind: 'undefined' };
+    }
+    return value && { key: helper.key, value };
+  }
+
+  /**
+   * A guard, interceptor or pipe as the application names it (`kind` is `guard`,
+   * `interceptor` or `pipe`): IR `{ kind: 'class' | 'instance' | 'validationPipe' |
+   * 'parsePipe', ... }`, or null after a diagnostic.
+   */
+  enhancer(kind, original, code, { instanceOnly = false } = {}) {
+    const { bag, checker } = this;
+    const fail = (node, message) => {
+      bag.at(node, code, message, { help: ENHANCER_HELP });
+      return null;
+    };
+    const node = unwrapExpression(original);
+    const isNew = ts.isNewExpression(node);
+    const reference = isNew ? node.expression : node;
+    const args = isNew ? [...(node.arguments ?? [])] : [];
+    if (!ts.isIdentifier(reference)) return fail(node, `this ${kind} is not supported yet`);
+    if (instanceOnly && !isNew) return fail(node, `a global ${kind} must be an instance (\`new ${reference.text}()\`)`);
+    const nest = packageExport(checker, reference, ['@nestjs/common']);
+    if (nest) {
+      if (kind === 'pipe' && PIPES.has(nest.name)) {
+        if (args.length > 0) return fail(args[0], `options of \`${nest.name}\` are not supported yet`);
+        return { kind: 'parsePipe', pipe: nest.name };
+      }
+      if (kind === 'pipe' && nest.name === 'ValidationPipe') {
+        const options = this.validationOptions(args, fail);
+        return options && { kind: 'validationPipe', options };
+      }
+      return fail(node, `\`${nest.name}\` is not supported yet`);
+    }
+    const declaration = classDeclarationOf(checker, reference);
+    const article = kind === 'interceptor' ? 'an' : 'a';
+    if (!declaration || isFromPackage(declaration)) {
+      return fail(node, `${article} ${kind} must be a class of this application${kind === 'pipe' ? " or one of Nest's pipes" : ''}`);
+    }
+    if (args.length > 0) return fail(args[0], `constructor arguments of a ${kind} are not supported yet`);
+    this.provider(declaration, reference);
+    const ir = this.providers.get(declaration);
+    if (!ir) return null;
+    if (isNew && ir.deps.length > 0) return fail(node, `\`new ${reference.text}()\` of a class with constructor parameters is not supported`);
+    const methodName = ENHANCER_METHODS[kind];
+    const method = ir.methods.find((m) => m.name === methodName);
+    if (!method) {
+      // A method that did not translate has its own diagnostic already.
+      const declared = declaration.members.some((m) => ts.isMethodDeclaration(m) && ts.isIdentifier(m.name) && m.name.text === methodName);
+      return declared ? null : fail(node, `\`${ir.name}\` has no \`${methodName}()\` method to use as ${article} ${kind}`);
+    }
+    const kinds = method.paramKinds ?? method.params.map(() => 'value');
+    const expected = { guard: ['context'], interceptor: ['context', 'callHandler'], pipe: ['value', 'value'] }[kind];
+    if (kinds.length > expected.length || kinds.some((k, i) => k !== expected[i])) {
+      const types = { guard: '`(context: ExecutionContext)`', interceptor: '`(context: ExecutionContext, next: CallHandler)`', pipe: '`(value, metadata: ArgumentMetadata)`' }[kind];
+      return fail(node, `\`${ir.name}.${methodName}()\` must take ${types} here`);
+    }
+    return { kind: isNew ? 'instance' : 'class', class: ir.id };
+  }
+
+  /** `new ValidationPipe({ whitelist: true, ... })`: boolean literal options. */
+  validationOptions(args, fail) {
+    if (args.length === 0) return {};
+    const [object, ...rest] = args.map(unwrapExpression);
+    if (rest.length > 0 || !ts.isObjectLiteralExpression(object)) return fail(args[0], '`ValidationPipe` options must be one object literal');
+    const options = {};
+    for (const property of object.properties) {
+      const name = ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? property.name.text : null;
+      if (!name || !VALIDATION_OPTIONS.has(name)) {
+        return fail(property, `this \`ValidationPipe\` option is not supported yet (supported: ${[...VALIDATION_OPTIONS].join(', ')})`);
+      }
+      const value = unwrapExpression(property.initializer);
+      if (value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword) {
+        return fail(property.initializer, `\`${name}\` must be \`true\` or \`false\` here`);
+      }
+      options[name] = value.kind === ts.SyntaxKind.TrueKeyword;
+    }
+    return options;
+  }
+
+  /**
+   * `{ provide: APP_GUARD, useClass: RolesGuard }`: the IR, null after a diagnostic,
+   * false for any other object.
+   */
+  appEnhancer(element) {
+    const property = (name) =>
+      element.properties.find((p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === name);
+    const provide = property('provide');
+    const token = provide && packageExport(this.checker, unwrapExpression(provide.initializer), ['@nestjs/core']);
+    const kind = token && APP_TOKENS[token.name];
+    if (!kind) return false;
+    const useClass = property('useClass');
+    const useValue = property('useValue');
+    const others = element.properties.filter((p) => p !== provide && p !== useClass && p !== useValue);
+    if (others.length > 0 || Boolean(useClass) === Boolean(useValue)) {
+      this.bag.at(element, Code.MODULE_METADATA, `\`${token.name}\` providers are supported with one \`useClass\` or \`useValue: new X()\` yet`, { help: ENHANCER_HELP });
+      return null;
+    }
+    const value = unwrapExpression((useClass ?? useValue).initializer);
+    if (useClass ? ts.isNewExpression(value) : !ts.isNewExpression(value)) {
+      this.bag.at(value, Code.MODULE_METADATA, useClass ? '`useClass` takes a class' : '`useValue` takes `new X()` here', { help: ENHANCER_HELP });
+      return null;
+    }
+    const enhancer = this.enhancer(kind, value, Code.MODULE_METADATA);
+    return enhancer && { kind, enhancer, source: this.bag.source(element) };
+  }
+
+  /** `design:paramtypes` of a handler parameter, with the DTO class it names. */
+  metatype(host, parameter) {
+    const typeNode = parameter.type;
+    if (!typeNode) return { kind: 'global', name: 'Object' };
+    if (ts.isTypeReferenceNode(typeNode)) {
+      const local = this.checker.getSymbolAtLocation(typeNode.typeName);
+      const typeOnly = local?.declarations?.some(
+        (d) => (ts.isImportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)) || (ts.isImportClause(d) && d.isTypeOnly),
+      );
+      const symbol = resolveSymbol(this.checker, typeNode.typeName);
+      const target = symbol?.declarations?.find(ts.isClassDeclaration);
+      if (target && !typeOnly) {
+        if (isFromPackage(target)) return { kind: 'global', name: symbol.name };
+        if (this.loads.valueAt(host, target) !== 'class') return { kind: 'undefined' };
+        return { kind: 'class', id: this.dto(target).ir.id, declaration: target };
+      }
+    }
+    return serializeType(this.checker, typeNode);
+  }
+
+  /** A class used as a parameter type: its class-validator rules, or why it has none. */
+  dto(declaration) {
+    if (this.dtos.has(declaration)) return this.dtos.get(declaration);
+    const { checker } = this;
+    let problem = null;
+    const flag = (node, message) => {
+      problem ??= { node, message };
+    };
+    const properties = [];
+    if (declaration.heritageClauses?.length) flag(declaration.heritageClauses[0], 'class inheritance');
+    if (ts.getDecorators(declaration)?.length) flag(ts.getDecorators(declaration)[0], 'class decorators');
+    for (const member of declaration.members) {
+      if (ts.isSemicolonClassElement(member)) continue;
+      if (!ts.isPropertyDeclaration(member) || !ts.isIdentifier(member.name) || !parameterName(member.name)) {
+        flag(member, 'members other than plain fields');
+        continue;
+      }
+      if (member.initializer) flag(member.initializer, 'field initializers');
+      if ((ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) flag(member, 'static fields');
+      const rules = [];
+      for (const decorator of ts.getDecorators(member) ?? []) {
+        const rule = this.validationRule(describeDecorator(checker, decorator));
+        if (rule.problem) flag(decorator, rule.problem);
+        else rules.push(rule);
+      }
+      // Decorators apply bottom up, and class-validator keeps that order.
+      if (rules.length > 0) properties.push({ name: member.name.text, rules: rules.reverse() });
+    }
+    const dto = {
+      ir: { id: this.ids.idOf(declaration), name: declaration.name?.text ?? 'Anonymous', source: this.bag.source(declaration.name ?? declaration), properties },
+      problem,
+    };
+    this.dtos.set(declaration, dto);
+    return dto;
+  }
+
+  /** A class-validator decorator as a rule, or `{ problem }`. */
+  validationRule(decorator) {
+    const exported = packageExport(this.checker, decorator.callee, ['class-validator']);
+    if (!exported || !VALIDATORS.has(exported.name)) return { problem: `\`@${decorator.text}\`` };
+    const args = decorator.args;
+    if (!args) return { problem: `\`@${decorator.text}\` without a call` };
+    const numbers = args.map(numberLiteral);
+    const name = exported.name;
+    const kind = name[0].toLowerCase() + name.slice(1);
+    if (['IsString', 'IsInt', 'IsBoolean', 'IsNotEmpty', 'IsOptional'].includes(name)) {
+      return args.length === 0 ? { kind } : { problem: `options of \`@${name}()\`` };
+    }
+    if (name === 'IsNumber') {
+      const empty = args.length === 0 || (args.length === 1 && ts.isObjectLiteralExpression(unwrapExpression(args[0])) && unwrapExpression(args[0]).properties.length === 0);
+      return empty ? { kind } : { problem: `options of \`@${name}()\`` };
+    }
+    if (name === 'Min' || name === 'Max') {
+      return args.length === 1 && numbers[0] !== null ? { kind, value: numbers[0] } : { problem: `\`@${name}()\` without one number literal` };
+    }
+    // Length(min, max?)
+    if (args.length < 1 || args.length > 2 || numbers.some((n) => n === null)) return { problem: '`@Length()` without number literals' };
+    return { kind: 'length', min: numbers[0], max: numbers[1] ?? null };
+  }
+
+  /**
+   * A parameter typed with a class that `ValidationPipe` would validate must be a DTO
+   * nest-ultrafast can read; reported once all pipes are known.
+   */
+  checkValidatedTypes(globals, modules) {
+    const validates = (list) => list.some((e) => e.kind === 'validationPipe');
+    const global = validates(globals.filter((g) => g.kind === 'pipe').map((g) => g.enhancer)) ||
+      modules.some((m) => validates(m.enhancers.filter((e) => e.kind === 'pipe').map((e) => e.enhancer)));
+    const reported = new Set();
+    for (const { declaration, pipes } of this.typedParams) {
+      const { problem, ir } = this.dtos.get(declaration);
+      if (problem && (global || validates(pipes)) && !reported.has(declaration)) {
+        reported.add(declaration);
+        this.bag.at(problem.node, Code.HANDLER_PARAMETERS, `\`ValidationPipe\` cannot validate \`${ir.name}\` yet: it has ${problem.message}`, { help: DTO_HELP });
+      }
+    }
   }
 
   /**
@@ -415,6 +745,10 @@ class AppReader {
       if (target && !typeOnly) {
         if (isFromPackage(target)) {
           if (this.project.program.isSourceFileDefaultLibrary(target.getSourceFile())) return { ir: { kind: 'global', name: symbol.name } };
+          // Nest's global core module provides `Reflector` to every module.
+          if (symbol.name === 'Reflector' && packageExport(this.checker, typeNode.typeName, ['@nestjs/core'])) {
+            return { target, ir: { kind: 'builtin', name: 'Reflector' } };
+          }
           this.bag.at(typeNode, Code.CLASS_MEMBER, `injecting \`${symbol.name}\` from a package is not supported yet`, { help: DI_HELP });
           return null;
         }
@@ -477,7 +811,8 @@ function unwrapExpression(node) {
   return node;
 }
 
-function readRoute(project, method, controllerParams, bag, owner) {
+function readRoute(reader, method, controllerParams, owner, controllerPipes) {
+  const { project, bag } = reader;
   const { checker } = project;
   const decorators = (ts.getDecorators(method) ?? []).map((d) => describeDecorator(checker, d));
   if (decorators.length === 0) return null; // a plain helper method, not a route
@@ -491,8 +826,10 @@ function readRoute(project, method, controllerParams, bag, owner) {
   let httpCode = null;
   let httpCodeSeen = false;
   const headers = [];
+  const enhanced = { guards: [], interceptors: [], pipes: [], metadata: [] };
   for (const decorator of decorators) {
     if (routeDecorators.includes(decorator)) continue;
+    if (reader.enhancerDecorator(decorator, enhanced)) continue;
     if (decorator.nest?.name === 'HttpCode') {
       if (httpCodeSeen) {
         bag.at(decorator.node, Code.DECORATOR, 'a handler may have only one `@HttpCode()`');
@@ -524,7 +861,7 @@ function readRoute(project, method, controllerParams, bag, owner) {
     bag.at(method.name, Code.CLASS_MEMBER, 'route handlers need a plain identifier name');
     return null;
   }
-  const params = readParams(checker, method, bag);
+  const params = readParams(reader, method, owner.declaration, [...controllerPipes, ...enhanced.pipes]);
   if (!params) return null;
   const locals = params.map((param) => [param.symbol, param.ir.name]);
   const body = compileFunction(project, method, locals, bag, owner, { route: true });
@@ -539,6 +876,7 @@ function readRoute(project, method, controllerParams, bag, owner) {
     params: params.map((param) => param.ir),
     async: isAsync(method),
     body,
+    ...enhanced,
   };
 }
 
@@ -579,18 +917,19 @@ function readHeader(decorator, bag) {
 }
 
 /** The handler's parameters: one `@Param`/`@Query`/`@Body`/`@Headers` decorator each. */
-function readParams(checker, method, bag) {
+function readParams(reader, method, host, routePipes) {
   const params = [];
   let ok = true;
   for (const parameter of method.parameters) {
-    const param = readParam(checker, parameter, bag);
+    const param = readParam(reader, parameter, host, routePipes);
     if (param) params.push(param);
     else ok = false;
   }
   return ok ? params : null;
 }
 
-function readParam(checker, parameter, bag) {
+function readParam(reader, parameter, host, routePipes) {
+  const { checker, bag } = reader;
   const fail = (node, message, help = PARAM_HELP) => {
     bag.at(node, Code.HANDLER_PARAMETERS, message, { help });
     return null;
@@ -625,25 +964,65 @@ function readParam(checker, parameter, bag) {
   const pipes = [];
   for (const arg of args) {
     if (kind === 'Headers') return fail(arg, '`@Headers()` takes no pipes');
-    const pipe = readPipe(checker, arg);
-    if (!pipe) {
-      return fail(arg, 'only ParseIntPipe, ParseFloatPipe and ParseBoolPipe (without options) are supported yet');
-    }
+    const pipe = reader.enhancer('pipe', arg, Code.HANDLER_PARAMETERS);
+    if (!pipe) return null;
     pipes.push(pipe);
   }
-  return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes } };
+  const { declaration, ...metatype } = reader.metatype(host, parameter);
+  if (declaration && kind !== 'Headers') {
+    reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes] });
+  }
+  return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype } };
 }
 
-/** `ParseIntPipe` or `new ParseIntPipe()`, imported from @nestjs/common. */
-function readPipe(checker, node) {
-  let reference = node;
-  if (ts.isNewExpression(node)) {
-    if ((node.arguments ?? []).length > 0) return null;
-    reference = node.expression;
+/** A number literal, possibly negative, or null. */
+function numberLiteral(node) {
+  node = unwrapExpression(node);
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(node.operand)) {
+    return -Number(node.operand.text);
   }
-  if (!ts.isIdentifier(reference)) return null;
-  const exported = packageExport(checker, reference, ['@nestjs/common']);
-  return exported && PIPES.has(exported.name) ? exported.name : null;
+  return null;
+}
+
+/**
+ * `const Roles = (...roles: string[]) => SetMetadata('roles', roles)` (or a function
+ * declaration that returns it): `{ key, param, rest, value }` with the parameter whose
+ * argument is the value (`param` null for a constant `value`), `{ problem }` when the
+ * helper is something else that calls `SetMetadata`, null when it is no metadata helper.
+ */
+function metadataHelper(checker, callee) {
+  const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
+  if (!declaration || isFromPackage(declaration)) return null;
+  let fn = null;
+  if (ts.isFunctionDeclaration(declaration)) fn = declaration;
+  else if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+    const init = unwrapExpression(declaration.initializer);
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) fn = init;
+  }
+  if (!fn?.body) return null;
+  let returned = fn.body;
+  if (ts.isBlock(returned)) {
+    const [only, ...rest] = returned.statements;
+    returned = rest.length === 0 && only && ts.isReturnStatement(only) ? only.expression : null;
+  }
+  const call = returned && unwrapExpression(returned);
+  const isSetMetadata = call && ts.isCallExpression(call) && packageExport(checker, call.expression, ['@nestjs/common'])?.name === 'SetMetadata';
+  if (!isSetMetadata) {
+    const usesSetMetadata = fn.body.getText().includes('SetMetadata');
+    return usesSetMetadata ? { problem: { node: fn, message: 'this metadata decorator is not supported yet: it must return `SetMetadata(key, parameter)`' } } : null;
+  }
+  const [keyNode, valueNode] = call.arguments;
+  const key = keyNode && metadataKeyOf(checker, keyNode);
+  if (key?.kind !== 'string' || !valueNode) {
+    return { problem: { node: call, message: '`SetMetadata()` needs a string key and a value here' } };
+  }
+  const value = unwrapExpression(valueNode);
+  const param = ts.isIdentifier(value)
+    ? fn.parameters.findIndex((p) => ts.isIdentifier(p.name) && resolveSymbol(checker, p.name) === resolveSymbol(checker, value))
+    : -1;
+  if (param < 0) return { key, param: null, value: valueNode };
+  return { key, param, rest: Boolean(fn.parameters[param].dotDotDotToken) };
 }
 
 /**

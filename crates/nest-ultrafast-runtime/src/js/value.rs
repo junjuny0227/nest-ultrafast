@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use super::{JsString, number, promise::Promise};
+use super::{JsString, number, promise::Promise, rx::Observable};
 
 /// What V8 would throw as a `TypeError`. Nest answers it with a 500.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -32,6 +32,9 @@ pub enum Value {
     /// A promise ([`super::promise`]): from an `async` method, `Promise.resolve()` or
     /// `Promise.all()`. It has no own properties.
     Promise(Arc<Promise>),
+    /// An RxJS Observable ([`super::rx`]): what `next.handle()` returns in an
+    /// interceptor. The frontend never lets one be printed, serialized or stored.
+    Observable(Arc<Observable>),
 }
 
 /// The heap cell behind a JavaScript array or object.
@@ -70,6 +73,9 @@ pub struct Object {
     /// `Object.create(null)` (Node's query string, Express route params): it has no
     /// `toString`, so converting it to a string throws.
     null_prototype: bool,
+    /// An instance of a class of the application (a DTO that `ValidationPipe` built):
+    /// `console.log` prints the class name before the braces.
+    class_name: Option<Arc<str>>,
 }
 
 impl Object {
@@ -81,7 +87,28 @@ impl Object {
         Object {
             properties: Vec::new(),
             null_prototype: true,
+            class_name: None,
         }
+    }
+
+    /// An empty instance of the application's class `name` (`new Name()`).
+    pub fn instance_of(name: &str) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class_name: Some(Arc::from(name)),
+        }
+    }
+
+    pub fn class_name(&self) -> Option<&str> {
+        self.class_name.as_deref()
+    }
+
+    /// `delete object[key]`: whether there was such a property.
+    pub fn remove(&mut self, key: &JsString) -> bool {
+        let before = self.properties.len();
+        self.properties.retain(|(k, _)| k != key);
+        self.properties.len() != before
     }
 
     pub fn has_null_prototype(&self) -> bool {
@@ -168,6 +195,7 @@ impl Value {
             Value::Array(items) => Some(Arc::as_ptr(items) as *const () as usize),
             Value::Object(object) => Some(Arc::as_ptr(object) as *const () as usize),
             Value::Promise(promise) => Some(Arc::as_ptr(promise) as *const () as usize),
+            Value::Observable(observable) => Some(Arc::as_ptr(observable) as *const () as usize),
             _ => None,
         }
     }
@@ -178,7 +206,10 @@ impl Value {
 
     /// Nest's `isObject`: not null and `typeof` is `"object"` (arrays included).
     pub fn is_object(&self) -> bool {
-        matches!(self, Value::Array(_) | Value::Object(_) | Value::Promise(_))
+        matches!(
+            self,
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_)
+        )
     }
 
     /// `ToBoolean` (`if (x)`, `!x`, `&&`, `||`).
@@ -188,7 +219,7 @@ impl Value {
             Value::Bool(b) => *b,
             Value::Number(n) => !(*n == 0.0 || n.is_nan()),
             Value::String(s) => !s.is_empty(),
-            Value::Array(_) | Value::Object(_) | Value::Promise(_) => true,
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => true,
         }
     }
 
@@ -202,6 +233,7 @@ impl Value {
             (Value::Array(a), Value::Array(b)) => Arc::ptr_eq(a, b),
             (Value::Object(a), Value::Object(b)) => Arc::ptr_eq(a, b),
             (Value::Promise(a), Value::Promise(b)) => Arc::ptr_eq(a, b),
+            (Value::Observable(a), Value::Observable(b)) => Arc::ptr_eq(a, b),
             _ => false,
         }
     }
@@ -210,7 +242,7 @@ impl Value {
     /// the object itself, so `toString` decides.
     pub fn to_primitive(&self) -> Result<Value, TypeError> {
         match self {
-            Value::Array(_) | Value::Object(_) | Value::Promise(_) => {
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
                 Ok(Value::String(self.to_js_string()?))
             }
             primitive => Ok(primitive.clone()),
@@ -245,6 +277,7 @@ impl Value {
             }
             Value::Object(_) => JsString::from("[object Object]"),
             Value::Promise(_) => JsString::from("[object Promise]"),
+            Value::Observable(_) => JsString::from("[object Object]"),
         })
     }
 
@@ -256,7 +289,7 @@ impl Value {
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
             Value::String(s) => number::from_js_string(s),
-            Value::Array(_) | Value::Object(_) | Value::Promise(_) => {
+            Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
                 number::from_js_string(&self.to_js_string()?)
             }
         })
@@ -300,7 +333,9 @@ impl Value {
                 .get(key)
                 .cloned()
                 .unwrap_or(Value::Undefined)),
-            Value::Bool(_) | Value::Number(_) | Value::Promise(_) => Ok(Value::Undefined),
+            Value::Bool(_) | Value::Number(_) | Value::Promise(_) | Value::Observable(_) => {
+                Ok(Value::Undefined)
+            }
         }
     }
 

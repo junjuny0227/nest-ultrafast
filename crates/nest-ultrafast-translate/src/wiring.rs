@@ -6,7 +6,7 @@ use nest_ultrafast_runtime::di::{
     self, ClassDef, Dep, Entry, Export, Graph, List, ModuleDef, WiringError,
 };
 
-use crate::ir::{self, ModuleEntry, Program, Source, Token};
+use crate::ir::{self, Enhancer, ModuleEntry, Program, Source, Token};
 
 /// The diagnostic code of wiring that Nest rejects at startup (docs/diagnostics.md).
 pub const WIRING_CODE: &str = "NU0009";
@@ -123,6 +123,7 @@ impl<'a> Wiring<'a> {
                     }
                     Token::Undefined => Dep::Undefined,
                     Token::Global { name } => Dep::Global(name.clone()),
+                    Token::Builtin { name } => Dep::Builtin(name.clone()),
                 });
             }
             graph.classes[index].deps = deps;
@@ -146,11 +147,27 @@ impl<'a> Wiring<'a> {
                     }),
                 });
             }
+            let find = |id: &str| class_index(id).ok_or_else(|| unknown(id));
+            let mut enhancers = Vec::new();
+            for enhancer in &module.enhancers {
+                if let Enhancer::Class { class } = &enhancer.enhancer {
+                    enhancers.push(find(class)?);
+                }
+            }
+            let mut injectables: Vec<usize> = Vec::new();
+            for id in injectable_classes(program, module) {
+                let class = find(id)?;
+                if !injectables.contains(&class) {
+                    injectables.push(class);
+                }
+            }
             let def = ModuleDef::new(&module.name)
                 .imports(entries(&module.imports, &module_index)?)
                 .providers(entries(&module.providers, &class_index)?)
                 .controllers(entries(&module.controllers, &class_index)?)
-                .exports(exports);
+                .exports(exports)
+                .injectables(injectables)
+                .enhancers(enhancers);
             graph.modules.push(def);
         }
         Ok(Wiring {
@@ -221,6 +238,42 @@ impl<'a> Wiring<'a> {
             .plan()
             .map_err(|errors| self.diagnostics(&errors))
     }
+}
+
+/// The classes Nest instantiates as injectables of `module`: the guards, interceptors
+/// and pipes that its controllers name by class, as `DependenciesScanner`
+/// collects them (per controller: guards, interceptors, pipes, each of the class and
+/// then of its methods; then the parameters' pipes). Duplicates are left to the caller.
+pub fn injectable_classes<'a>(program: &'a Program, module: &'a ir::Module) -> Vec<&'a str> {
+    let mut ids = Vec::new();
+    let mut push = |list: &'a [Enhancer]| {
+        for enhancer in list {
+            if let Enhancer::Class { class } = enhancer {
+                ids.push(class.as_str());
+            }
+        }
+    };
+    for entry in &module.controllers {
+        let Some(controller) = entry
+            .class
+            .as_ref()
+            .and_then(|id| program.controllers.iter().find(|c| &c.id == id))
+        else {
+            continue;
+        };
+        push(&controller.guards);
+        controller.routes.iter().for_each(|r| push(&r.guards));
+        push(&controller.interceptors);
+        controller.routes.iter().for_each(|r| push(&r.interceptors));
+        push(&controller.pipes);
+        controller.routes.iter().for_each(|r| push(&r.pipes));
+        for route in &controller.routes {
+            for param in &route.params {
+                push(&param.pipes);
+            }
+        }
+    }
+    ids
 }
 
 /// The wiring diagnostics of a program; empty when Nest would start it.

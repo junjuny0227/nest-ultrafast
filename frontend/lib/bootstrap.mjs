@@ -5,12 +5,16 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
+import { compileBootstrapTail } from './handler.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
 
-const UNSUPPORTED_HELP = 'only `NestFactory.create(AppModule)` and `app.listen(port)` are supported in bootstrap yet';
+const UNSUPPORTED_HELP =
+  'bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
+const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInterceptors: 'interceptor' };
 
 /** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
-export function readBootstrap({ checker, entryFile }, bag) {
+export function readBootstrap(project, bag) {
+  const { checker, entryFile } = project;
   const functions = new Map();
   let invoked = null;
 
@@ -35,7 +39,7 @@ export function readBootstrap({ checker, entryFile }, bag) {
     });
     return null;
   }
-  return readBootstrapBody(checker, bootstrap, bag);
+  return readBootstrapBody(project, bootstrap, bag);
 }
 
 /** `f()`, `void f()` or `await f()` with no arguments. */
@@ -46,12 +50,16 @@ function invocation(expression) {
     : null;
 }
 
-function readBootstrapBody(checker, bootstrap, bag) {
+function readBootstrapBody(project, bootstrap, bag) {
+  const { checker } = project;
   let appSymbol = null;
   let rootModule = null;
   let port = null;
+  const globals = [];
+  const statements = bootstrap.body.statements;
+  let afterListen = [];
 
-  for (const statement of bootstrap.body.statements) {
+  for (const [index, statement] of statements.entries()) {
     const create = !appSymbol && nestFactoryCreate(checker, statement);
     if (create) {
       appSymbol = resolveSymbol(checker, create.name);
@@ -72,6 +80,13 @@ function readBootstrapBody(checker, bootstrap, bag) {
     const listen = appSymbol && !port && appListen(checker, statement, appSymbol);
     if (listen) {
       port = readPort(listen, bag);
+      // What follows `await app.listen()` runs once the server listens.
+      afterListen = compileBootstrapTail(project, statements.slice(index + 1), appSymbol, bag) ?? [];
+      break;
+    }
+    const global = appSymbol && !port && useGlobal(checker, statement, appSymbol);
+    if (global) {
+      for (const node of global.call.arguments) globals.push({ kind: global.kind, node });
       continue;
     }
     bag.at(statement, Code.BOOTSTRAP, `\`${firstLine(statement)}\` is not supported yet`, { help: UNSUPPORTED_HELP });
@@ -85,7 +100,18 @@ function readBootstrapBody(checker, bootstrap, bag) {
     }
     return null;
   }
-  return { rootModule, port, source: bag.source(bootstrap) };
+  return { rootModule, port, source: bag.source(bootstrap), globals, afterListen };
+}
+
+/** `app.useGlobalPipes(...)`, `app.useGlobalGuards(...)`, `app.useGlobalInterceptors(...)` */
+function useGlobal(checker, statement, appSymbol) {
+  if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return null;
+  const call = statement.expression;
+  if (!ts.isPropertyAccessExpression(call.expression)) return null;
+  const { expression: receiver, name } = call.expression;
+  const kind = GLOBALS[name.text];
+  if (!kind || !ts.isIdentifier(receiver) || resolveSymbol(checker, receiver) !== appSymbol) return null;
+  return { kind, call };
 }
 
 /** `const app = await NestFactory.create(...)` */

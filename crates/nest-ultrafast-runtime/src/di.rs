@@ -59,6 +59,25 @@ pub enum Dep {
     /// A global constructor TypeScript writes for a type that is not a class: `Object`
     /// for an interface, `String` for `string`, ... No provider has these tokens here.
     Global(String),
+    /// A provider that Nest's own global core module exports to every module, such as
+    /// `Reflector`. It always resolves; the generated code supplies it.
+    Builtin(String),
+}
+
+/// What an instance is to its module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// An entry of `providers`.
+    Provider,
+    /// An entry of `controllers`.
+    Controller,
+    /// A guard, interceptor or pipe class that the module's controllers name in
+    /// `@UseGuards()`, `@UseInterceptors()`, `@UsePipes()` or a parameter decorator:
+    /// Nest keeps one instance per module in `module.injectables`.
+    Injectable,
+    /// `{ provide: APP_GUARD | APP_INTERCEPTOR | APP_PIPE, useClass }` in `providers`:
+    /// a provider under a token of its own that no one can inject.
+    Enhancer,
 }
 
 /// A provider or controller class.
@@ -85,6 +104,10 @@ pub struct ModuleDef {
     pub providers: Vec<Entry<usize>>,
     pub controllers: Vec<Entry<usize>>,
     pub exports: Vec<Entry<Export>>,
+    /// Classes used as guards, interceptors and pipes by the module's controllers.
+    pub injectables: Vec<usize>,
+    /// The classes of `APP_*` providers, in `providers` order.
+    pub enhancers: Vec<usize>,
 }
 
 impl ModuleDef {
@@ -112,6 +135,16 @@ impl ModuleDef {
 
     pub fn exports(mut self, entries: Vec<Entry<Export>>) -> Self {
         self.exports = entries;
+        self
+    }
+
+    pub fn injectables(mut self, classes: Vec<usize>) -> Self {
+        self.injectables = classes;
+        self
+    }
+
+    pub fn enhancers(mut self, classes: Vec<usize>) -> Self {
+        self.enhancers = classes;
         self
     }
 
@@ -313,7 +346,7 @@ fn unknown_dependencies(
         .iter()
         .map(|dep| match dep {
             Dep::Class(c) => graph.classes[*c].name.as_str(),
-            Dep::Global(name) => name.as_str(),
+            Dep::Global(name) | Dep::Builtin(name) => name.as_str(),
             Dep::Undefined => "+",
         })
         .collect();
@@ -324,7 +357,7 @@ fn unknown_dependencies(
     let dependency = match (&deps[index], undefined_context) {
         (_, true) | (Dep::Undefined, _) => "dependency",
         (Dep::Class(c), false) => graph.classes[*c].name.as_str(),
-        (Dep::Global(name), false) => name.as_str(),
+        (Dep::Global(name) | Dep::Builtin(name), false) => name.as_str(),
     };
     let token = if !import_type_issue && !undefined_context {
         format!(" {dependency}")
@@ -376,7 +409,9 @@ fn unknown_dependencies(
 pub struct Planned {
     pub module: usize,
     pub class: usize,
-    pub controller: bool,
+    pub role: Role,
+    /// The instances of the constructor's class dependencies, in parameter order
+    /// ([`Dep::Builtin`] ones are not instances of the graph).
     pub deps: Vec<usize>,
 }
 
@@ -399,7 +434,7 @@ pub struct Plan {
 struct Key {
     module: usize,
     class: usize,
-    controller: bool,
+    role: Role,
 }
 
 struct Resolver<'g> {
@@ -474,11 +509,18 @@ impl Graph {
             errors: Vec::new(),
         };
         for &m in &order {
+            // `createInstancesOfDependencies`: providers, injectables, controllers.
             for class in ModuleDef::unique(&self.modules[m].providers) {
-                resolver.instantiate(m, class, false);
+                resolver.instantiate(m, class, Role::Provider);
+            }
+            for &class in &self.modules[m].enhancers {
+                resolver.instantiate(m, class, Role::Enhancer);
+            }
+            for &class in &self.modules[m].injectables {
+                resolver.instantiate(m, class, Role::Injectable);
             }
             for class in ModuleDef::unique(&self.modules[m].controllers) {
-                resolver.instantiate(m, class, true);
+                resolver.instantiate(m, class, Role::Controller);
             }
         }
         if !resolver.errors.is_empty() {
@@ -585,7 +627,7 @@ impl Graph {
 
     /// `callModuleInitHook` for each module, deepest first (a stable sort of the
     /// container order); inside a module by hierarchy level, controllers before
-    /// providers within a level.
+    /// providers before injectables within a level.
     fn hook_groups(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<Vec<usize>> {
         let distance = self.distances();
         let mut modules = order.to_vec();
@@ -595,17 +637,29 @@ impl Graph {
             let module = &self.modules[m];
             let instances: Vec<usize> = ModuleDef::unique(&module.controllers)
                 .into_iter()
-                .map(|class| (class, true))
+                .map(|class| (class, Role::Controller))
                 .chain(
                     ModuleDef::unique(&module.providers)
                         .into_iter()
-                        .map(|class| (class, false)),
+                        .map(|class| (class, Role::Provider)),
                 )
-                .filter_map(|(class, controller)| {
+                .chain(
+                    module
+                        .enhancers
+                        .iter()
+                        .map(|&class| (class, Role::Enhancer)),
+                )
+                .chain(
+                    module
+                        .injectables
+                        .iter()
+                        .map(|&class| (class, Role::Injectable)),
+                )
+                .filter_map(|(class, role)| {
                     resolver.done[&Key {
                         module: m,
                         class,
-                        controller,
+                        role,
                     }]
                 })
                 .collect();
@@ -628,11 +682,11 @@ impl Graph {
 
 impl Resolver<'_> {
     /// Plans the instance of `class` declared in `module` and everything it needs.
-    fn instantiate(&mut self, module: usize, class: usize, controller: bool) -> Option<usize> {
+    fn instantiate(&mut self, module: usize, class: usize, role: Role) -> Option<usize> {
         let key = Key {
             module,
             class,
-            controller,
+            role,
         };
         if let Some(done) = self.done.get(&key) {
             return *done;
@@ -644,6 +698,7 @@ impl Resolver<'_> {
         self.stack.push(key);
         let graph = self.graph;
         let mut deps = Vec::new();
+        let mut builtin = false;
         let mut ok = true;
         for (index, dep) in graph.classes[class].deps.iter().enumerate() {
             let unknown = WiringError::UnknownDependency {
@@ -664,6 +719,10 @@ impl Resolver<'_> {
                     self.errors.push(unknown);
                     None
                 }
+                Dep::Builtin(_) => {
+                    builtin = true;
+                    continue;
+                }
                 // `lookupComponent`: a class cannot inject itself.
                 Dep::Class(token) if *token == class => {
                     self.errors.push(unknown);
@@ -676,7 +735,7 @@ impl Resolver<'_> {
                         graph.lookup_in_imports(module, *token, &mut Vec::new(), false)
                     };
                     match host {
-                        Some(host) => self.instantiate(host, *token, false),
+                        Some(host) => self.instantiate(host, *token, Role::Provider),
                         None => {
                             self.errors.push(unknown);
                             None
@@ -691,11 +750,13 @@ impl Resolver<'_> {
         }
         self.stack.pop();
         let planned = ok.then(|| {
-            let level = 1 + deps.iter().map(|&d| self.levels[d]).max().unwrap_or(0);
+            // A built-in provider is an instance without dependencies (level 1).
+            let deepest = deps.iter().map(|&d| self.levels[d]).max().unwrap_or(0);
+            let level = 1 + deepest.max(usize::from(builtin));
             self.instances.push(Planned {
                 module,
                 class,
-                controller,
+                role,
                 deps,
             });
             self.levels.push(level);
@@ -807,15 +868,25 @@ impl Container {
 
     /// The instance of controller `class` in `module`.
     pub fn controller<T: Any + Send + Sync>(&self, module: usize, class: usize) -> Arc<T> {
+        self.instance(module, class, Role::Controller)
+    }
+
+    /// The instance of `class` in `module` in the given role.
+    pub fn instance<T: Any + Send + Sync>(
+        &self,
+        module: usize,
+        class: usize,
+        role: Role,
+    ) -> Arc<T> {
         let index = self
             .plan
             .instances
             .iter()
-            .position(|p| p.module == module && p.class == class && p.controller)
-            .expect("every controller of a scanned module is planned");
+            .position(|p| p.module == module && p.class == class && p.role == role)
+            .expect("every class of a scanned module is planned");
         Arc::clone(&self.instances[index])
             .downcast::<T>()
-            .expect("the generated code asks for the controller's own type")
+            .expect("the generated code asks for the class's own type")
     }
 }
 
@@ -884,6 +955,45 @@ mod tests {
             .iter()
             .map(|error| error.message(graph))
             .collect()
+    }
+
+    #[test]
+    fn injectables_and_app_enhancers_are_instances_of_their_own() {
+        // 4 RolesGuard(Reflector, CatsService): an injectable of CatsModule, and also
+        // an APP_GUARD of AppModule, where CatsService is not visible.
+        let mut g = graph(vec![
+            ModuleDef::new("AppModule")
+                .imports(vec![D(1)])
+                .enhancers(vec![4]),
+            ModuleDef::new("CatsModule")
+                .providers(vec![D(0), D(4)])
+                .controllers(vec![D(1)])
+                .injectables(vec![4]),
+        ]);
+        g.classes.push(ClassDef::new(
+            "RolesGuard",
+            vec![Dep::Builtin("Reflector".into()), Dep::Class(0)],
+        ));
+        assert_eq!(
+            messages(&g),
+            vec![unknown_dependencies(&g, 4, 1, "AppModule", false)]
+        );
+        g.modules[0].enhancers.clear();
+        let plan = g.plan().unwrap();
+        let planned: Vec<(usize, usize, Role, Vec<usize>)> = plan
+            .instances
+            .iter()
+            .map(|p| (p.module, p.class, p.role, p.deps.clone()))
+            .collect();
+        assert_eq!(
+            planned,
+            vec![
+                (1, 0, Role::Provider, vec![]),
+                (1, 4, Role::Provider, vec![0]),
+                (1, 4, Role::Injectable, vec![0]),
+                (1, 1, Role::Controller, vec![0]),
+            ]
+        );
     }
 
     #[test]

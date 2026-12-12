@@ -1,0 +1,571 @@
+//! Nest's `ValidationPipe` with the class-validator decorators that translated DTO
+//! classes may use.
+//!
+//! A DTO class is a [`Dto`]: its decorated properties in declaration order, each with
+//! its rules in the order class-validator registers them (decorators apply bottom up).
+//! [`validation_pipe`] is `ValidationPipe.transform` of `@nestjs/common` 12 (with
+//! class-transformer 0.5 and class-validator 0.15): the same checks, the same
+//! messages and the same order of messages, so a 400 body is byte for byte Nest's.
+
+use std::sync::Arc;
+
+use crate::{
+    Outcome,
+    exception::Thrown,
+    js::{self, JsString, Object, Value, number},
+    pipeline::{ArgumentMetadata, Metatype, ParamType, Pipe},
+};
+
+/// A class-validator decorator on a DTO property.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rule {
+    IsString,
+    IsInt,
+    IsNumber,
+    IsBoolean,
+    IsNotEmpty,
+    /// A conditional validation: no rule runs when the value is `null` or `undefined`.
+    IsOptional,
+    Min(f64),
+    Max(f64),
+    /// `Length(min, max?)`
+    Length(f64, Option<f64>),
+}
+
+impl Rule {
+    /// The key of the constraint in `ValidationError.constraints`.
+    fn name(&self) -> &'static str {
+        match self {
+            Rule::IsString => "isString",
+            Rule::IsInt => "isInt",
+            Rule::IsNumber => "isNumber",
+            Rule::IsBoolean => "isBoolean",
+            Rule::IsNotEmpty => "isNotEmpty",
+            Rule::IsOptional => "isOptional",
+            Rule::Min(_) => "min",
+            Rule::Max(_) => "max",
+            Rule::Length(..) => "isLength",
+        }
+    }
+
+    fn validate(&self, value: &Value) -> bool {
+        match (self, value) {
+            (Rule::IsString, Value::String(_)) | (Rule::IsBoolean, Value::Bool(_)) => true,
+            (Rule::IsInt, Value::Number(n)) => n.is_finite() && n.trunc() == *n,
+            (Rule::IsNumber, Value::Number(n)) => n.is_finite(),
+            (Rule::IsNotEmpty, value) => {
+                !(value.is_nullish() || matches!(value, Value::String(s) if s.is_empty()))
+            }
+            (Rule::Min(min), Value::Number(n)) => n >= min,
+            (Rule::Max(max), Value::Number(n)) => n <= max,
+            (Rule::Length(min, max), Value::String(s)) => is_length(s, *min, *max),
+            _ => false,
+        }
+    }
+
+    /// The default message, before `$property` and the constraints are replaced.
+    fn message(&self, value: &Value) -> &'static str {
+        match self {
+            Rule::IsString => "$property must be a string",
+            Rule::IsInt => "$property must be an integer number",
+            Rule::IsNumber => "$property must be a number conforming to the specified constraints",
+            Rule::IsBoolean => "$property must be a boolean value",
+            Rule::IsNotEmpty => "$property should not be empty",
+            Rule::IsOptional => "",
+            Rule::Min(_) => "$property must not be less than $constraint1",
+            Rule::Max(_) => "$property must not be greater than $constraint1",
+            Rule::Length(min, max) => {
+                // `args.value.length`: a string's or an array's, else `undefined`
+                // (every comparison with it is false).
+                let length = match value {
+                    Value::String(s) => Some(s.len() as f64),
+                    Value::Array(items) => Some(items.borrow().len() as f64),
+                    _ => None,
+                };
+                if !value.truthy() || length.is_some_and(|l| l < *min) {
+                    "$property must be longer than or equal to $constraint1 characters"
+                } else if max.is_some_and(|max| length.is_some_and(|l| l > max)) {
+                    "$property must be shorter than or equal to $constraint2 characters"
+                } else {
+                    "$property must be longer than or equal to $constraint1 and shorter than or equal to $constraint2 characters"
+                }
+            }
+        }
+    }
+
+    fn constraints(&self) -> Vec<String> {
+        let text = |n: f64| number::to_string(n);
+        match self {
+            Rule::Min(n) | Rule::Max(n) => vec![text(*n)],
+            Rule::Length(min, max) => vec![text(*min), max.map_or("undefined".to_owned(), text)],
+            // `IsNumber(options)` has `[options]`, which no default message uses.
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// validator.js `isLength(str, { min, max })`: UTF-16 length less one per surrogate
+/// pair and one per variation selector that follows a character.
+fn is_length(s: &JsString, min: f64, max: Option<f64>) -> bool {
+    let units = s.units();
+    let mut presentation = 0;
+    let mut i = 0;
+    // `str.match(/[^\uFE0F\uFE0E][\uFE0F\uFE0E]/g)`: non-overlapping, left to right.
+    while i + 1 < units.len() {
+        let selector = |u: u16| u == 0xFE0F || u == 0xFE0E;
+        if !selector(units[i]) && selector(units[i + 1]) {
+            presentation += 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    let mut pairs = 0;
+    let mut i = 0;
+    while i + 1 < units.len() {
+        if (0xD800..=0xDBFF).contains(&units[i]) && (0xDC00..=0xDFFF).contains(&units[i + 1]) {
+            pairs += 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    let len = (units.len() - presentation - pairs) as f64;
+    len >= min && max.is_none_or(|max| len <= max)
+}
+
+/// A DTO class: its validated properties in class-validator's order.
+#[derive(Debug)]
+pub struct Dto {
+    pub name: &'static str,
+    pub properties: Vec<(&'static str, Vec<Rule>)>,
+}
+
+impl Dto {
+    fn has_rules(&self) -> bool {
+        self.properties.iter().any(|(_, rules)| !rules.is_empty())
+    }
+
+    fn validates(&self, property: &JsString) -> bool {
+        self.properties
+            .iter()
+            .any(|(name, rules)| !rules.is_empty() && property.eq_str(name))
+    }
+}
+
+/// `new ValidationPipe(options)`. `None` is an option that was not given.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Options {
+    pub transform: bool,
+    pub disable_error_messages: bool,
+    pub whitelist: Option<bool>,
+    pub forbid_non_whitelisted: Option<bool>,
+    pub forbid_unknown_values: Option<bool>,
+    pub skip_missing_properties: Option<bool>,
+    pub stop_at_first_error: Option<bool>,
+}
+
+impl Options {
+    /// `Object.keys(this.validatorOptions).length > 1`: `validatorOptions` is
+    /// `{ forbidUnknownValues: false, ...rest }`, so any other validator option, even
+    /// `false`, makes the pipe return a plain copy of the validated object.
+    fn transform_to_plain(&self) -> bool {
+        self.whitelist.is_some()
+            || self.forbid_non_whitelisted.is_some()
+            || self.skip_missing_properties.is_some()
+            || self.stop_at_first_error.is_some()
+    }
+}
+
+/// One `ValidationError`: a property and its failed constraints, in order.
+struct Failure {
+    constraints: Vec<(&'static str, String)>,
+}
+
+impl Failure {
+    /// `error.constraints[type] = message`: a repeated type keeps its first position.
+    fn set(&mut self, name: &'static str, message: String) {
+        match self.constraints.iter_mut().find(|(n, _)| *n == name) {
+            Some(slot) => slot.1 = message,
+            None => self.constraints.push((name, message)),
+        }
+    }
+}
+
+/// The `ValidationPipe` as a pipe of the pipeline.
+pub fn validation_pipe(options: Options) -> Pipe {
+    Arc::new(move |value, metadata| {
+        let metadata = metadata.clone();
+        Ok(js::async_fn(async move {
+            transform(options, value, &metadata).await
+        }))
+    })
+}
+
+/// `ValidationPipe.transform(value, metadata)`
+async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) -> Outcome {
+    let dto = match &metadata.metatype {
+        Metatype::Class(dto) => Arc::clone(dto),
+        Metatype::Global(name)
+            if !matches!(
+                *name,
+                "String" | "Boolean" | "Number" | "Array" | "Object" | "Buffer" | "Date"
+            ) =>
+        {
+            return Err(Thrown::unsupported(format!(
+                "`ValidationPipe` with the metatype `{name}`"
+            )));
+        }
+        _ => {
+            return Ok(if options.transform {
+                transform_primitive(value, metadata)?
+            } else {
+                value
+            });
+        }
+    };
+    // `await pendingClassValidator`, `await pendingClassTransformer`
+    js::await_value(Value::Undefined).await?;
+    js::await_value(Value::Undefined).await?;
+    let original = value.clone();
+    let is_nil = value.is_nullish();
+    let value = if is_nil {
+        Value::from_object(Object::new())
+    } else {
+        value
+    };
+    let is_primitive = matches!(value, Value::Bool(_) | Value::Number(_) | Value::String(_));
+    strip_proto_keys(&value, &mut Vec::new());
+    let original_entity = plain_to_instance(&dto, &value);
+    let is_array = matches!(value, Value::Array(_));
+    let ctor_not_equal = is_primitive || is_array;
+    let entity = if is_primitive {
+        Value::from_object(Object::instance_of(dto.name))
+    } else {
+        original_entity.clone()
+    };
+    let failures = validate(&dto, &entity, &options)?;
+    // `await this.validate(...)`: class-validator's promise settles in a `then` job.
+    let settled = js::promise::Promise::pending();
+    js::promise::to_promise(Value::Undefined).then({
+        let settled = Arc::clone(&settled);
+        move |_| settled.settle(Ok(Value::Undefined))
+    });
+    js::await_value(Value::Promise(settled)).await?;
+    if !failures.is_empty() {
+        // `throw await this.exceptionFactory(errors)`
+        js::await_value(Value::Undefined).await?;
+        return Err(exception(&options, failures));
+    }
+    if ctor_not_equal && dto.has_rules() {
+        // `await this.hasValidationRules(metatype)`
+        js::await_value(Value::Undefined).await?;
+        js::await_value(Value::Undefined).await?;
+        let failure = Failure {
+            constraints: vec![(
+                "isObject",
+                "Validation failed (object is expected)".to_owned(),
+            )],
+        };
+        js::await_value(Value::Undefined).await?;
+        return Err(exception(&options, vec![failure]));
+    }
+    let entity = if is_primitive {
+        original_entity
+    } else {
+        entity
+    };
+    if options.transform {
+        return Ok(entity);
+    }
+    if is_nil {
+        return Ok(original);
+    }
+    Ok(if options.transform_to_plain() {
+        class_to_plain(&entity)
+    } else {
+        value
+    })
+}
+
+/// `transformPrimitive`: with `transform: true`, a named `@Param()` or `@Query()` of
+/// type `boolean`, `number` or `string` is converted.
+fn transform_primitive(value: Value, metadata: &ArgumentMetadata) -> Outcome {
+    if metadata.data.is_none()
+        || !matches!(metadata.param_type, ParamType::Param | ParamType::Query)
+    {
+        return Ok(value);
+    }
+    Ok(match (&metadata.metatype, &value) {
+        (Metatype::Global("Boolean" | "Number"), Value::Undefined) => Value::Undefined,
+        (Metatype::Global("Boolean"), _) => Value::Bool(
+            matches!(value, Value::Bool(true))
+                || matches!(&value, Value::String(s) if s.eq_str("true")),
+        ),
+        (Metatype::Global("Number"), _) => js::to_number(&value)?,
+        (Metatype::Global("String"), Value::Undefined) => value,
+        (Metatype::Global("String"), _) => js::string(&value)?,
+        _ => value,
+    })
+}
+
+/// `stripProtoKeys`: deletes own `__proto__`, `prototype` and `constructor` keys from
+/// every object in the value.
+fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
+    let Some(address) = value.address() else {
+        return;
+    };
+    if visited.contains(&address) {
+        return;
+    }
+    visited.push(address);
+    match value {
+        Value::Array(items) => {
+            let items: Vec<Value> = items.borrow().clone();
+            for item in &items {
+                strip_proto_keys(item, visited);
+            }
+        }
+        Value::Object(object) => {
+            let children: Vec<Value> = {
+                let mut object = object.borrow();
+                for key in ["__proto__", "prototype", "constructor"] {
+                    object.remove(&JsString::from(key));
+                }
+                object.entries().map(|(_, v)| v.clone()).collect()
+            };
+            for child in &children {
+                strip_proto_keys(child, visited);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// class-transformer's `plainToInstance(Dto, value)`: a new instance with the value's
+/// own properties (nested objects and arrays copied); an array becomes an array of
+/// instances; a primitive stays as it is.
+fn plain_to_instance(dto: &Dto, value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut instance = Object::instance_of(dto.name);
+            for (key, item) in object.borrow().entries() {
+                instance.set(key.clone(), copy(item));
+            }
+            Value::from_object(instance)
+        }
+        Value::Array(items) => {
+            let items: Vec<Value> = items.borrow().clone();
+            Value::array(
+                items
+                    .iter()
+                    .map(|item| plain_to_instance(dto, item))
+                    .collect(),
+            )
+        }
+        other => other.clone(),
+    }
+}
+
+/// A plain deep copy of a JSON value (class-transformer's copy of a nested value).
+fn copy(value: &Value) -> Value {
+    match value {
+        Value::Object(object) => {
+            let mut out = Object::new();
+            for (key, item) in object.borrow().entries() {
+                out.set(key.clone(), copy(item));
+            }
+            Value::from_object(out)
+        }
+        Value::Array(items) => {
+            let items: Vec<Value> = items.borrow().clone();
+            Value::array(items.iter().map(copy).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+/// `classToPlain(entity)`
+fn class_to_plain(entity: &Value) -> Value {
+    copy(entity)
+}
+
+/// class-validator's `ValidationExecutor.execute` for a DTO instance (or an array or a
+/// stand-in object), then `stripEmptyErrors`.
+fn validate(dto: &Dto, entity: &Value, options: &Options) -> Result<Vec<Failure>, Thrown> {
+    let mut failures = Vec::new();
+    if options.forbid_unknown_values == Some(true) && !dto.has_rules() {
+        failures.push(Failure {
+            constraints: vec![(
+                "unknownValue",
+                "an unknown value was passed to the validate function".to_owned(),
+            )],
+        });
+        return Ok(failures);
+    }
+    if options.whitelist == Some(true) {
+        let Value::Object(object) = entity else {
+            return Err(Thrown::unsupported(
+                "`whitelist` validation of a value that is not an object".to_owned(),
+            ));
+        };
+        let keys: Vec<JsString> = object.borrow().entries().map(|(k, _)| k.clone()).collect();
+        let not_allowed: Vec<JsString> = keys.into_iter().filter(|k| !dto.validates(k)).collect();
+        if options.forbid_non_whitelisted == Some(true) {
+            for property in not_allowed {
+                failures.push(Failure {
+                    constraints: vec![(
+                        "whitelistValidation",
+                        format!("property {property} should not exist"),
+                    )],
+                });
+            }
+        } else {
+            let mut object = object.borrow();
+            for property in &not_allowed {
+                object.remove(property);
+            }
+        }
+    }
+    for (property, rules) in &dto.properties {
+        if rules.is_empty() {
+            continue;
+        }
+        let value = js::get(entity, property)?;
+        let mut failure = Failure {
+            constraints: Vec::new(),
+        };
+        if rules.contains(&Rule::IsOptional) && value.is_nullish() {
+            continue;
+        }
+        if value.is_nullish() && options.skip_missing_properties == Some(true) {
+            continue;
+        }
+        for rule in rules.iter().filter(|r| **r != Rule::IsOptional) {
+            if options.stop_at_first_error == Some(true) && !failure.constraints.is_empty() {
+                continue;
+            }
+            if !rule.validate(&value) {
+                failure.set(rule.name(), message(rule, property, &value));
+            }
+        }
+        if !failure.constraints.is_empty() {
+            failures.push(failure);
+        }
+    }
+    Ok(failures)
+}
+
+/// `ValidationUtils.replaceMessageSpecialTokens` for a default message.
+fn message(rule: &Rule, property: &str, value: &Value) -> String {
+    let mut text = rule.message(value).to_owned();
+    for (index, constraint) in rule.constraints().iter().enumerate() {
+        text = replace(&text, &format!("$constraint{}", index + 1), constraint);
+    }
+    replace(&text, "$property", property)
+}
+
+/// `text.replace(/pattern/g, replacement)` with a string replacement, where `$$` stands
+/// for `$` (a property name may contain `$`; `$&` and the others cannot occur in one).
+fn replace(text: &str, pattern: &str, replacement: &str) -> String {
+    text.replace(pattern, &replacement.replace("$$", "$"))
+}
+
+/// The default `exceptionFactory`: `new BadRequestException(messages)`, or
+/// `new BadRequestException()` with `disableErrorMessages`.
+fn exception(options: &Options, failures: Vec<Failure>) -> Thrown {
+    if options.disable_error_messages {
+        return Thrown::builtin(400, "Bad Request", &[]);
+    }
+    let messages: Vec<Value> = failures
+        .into_iter()
+        .flat_map(|failure| failure.constraints.into_iter().map(|(_, m)| Value::str(&m)))
+        .collect();
+    Thrown::builtin(400, "Bad Request", &[Value::array(messages)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::js::json;
+
+    fn cat() -> Arc<Dto> {
+        Arc::new(Dto {
+            name: "CreateCatDto",
+            properties: vec![
+                ("name", vec![Rule::IsNotEmpty, Rule::IsString]),
+                ("age", vec![Rule::Max(30.0), Rule::Min(0.0), Rule::IsInt]),
+                ("nick", vec![Rule::Length(2.0, Some(4.0)), Rule::IsOptional]),
+            ],
+        })
+    }
+
+    fn run(options: Options, body: &str) -> String {
+        let _realm = crate::realm::enter();
+        let value = json::parse(&JsString::from(body)).unwrap();
+        let metadata = ArgumentMetadata {
+            param_type: ParamType::Body,
+            data: None,
+            metatype: Metatype::Class(cat()),
+        };
+        let out = (validation_pipe(options))(value, &metadata).unwrap();
+        js::run_microtasks();
+        let Value::Promise(out) = out else { panic!() };
+        match out.result().unwrap() {
+            Ok(v) => json::stringify(&v).unwrap().unwrap().to_string_lossy(),
+            Err(thrown) => thrown.describe(),
+        }
+    }
+
+    #[test]
+    fn messages_in_property_then_registration_order() {
+        assert_eq!(
+            run(Options::default(), r#"{"age":31.5,"nick":"x"}"#),
+            r#"400 {"message":["name should not be empty","name must be a string","age must not be greater than 30","age must be an integer number","nick must be longer than or equal to 2 characters"],"error":"Bad Request","statusCode":400}"#
+        );
+        assert_eq!(
+            run(Options::default(), r#"{"name":"Tom","age":3,"x":1}"#),
+            r#"{"name":"Tom","age":3,"x":1}"#
+        );
+    }
+
+    #[test]
+    fn whitelist_strips_or_forbids() {
+        let whitelist = Options {
+            whitelist: Some(true),
+            ..Options::default()
+        };
+        assert_eq!(
+            run(whitelist, r#"{"x":1,"name":"Tom","age":3}"#),
+            r#"{"name":"Tom","age":3}"#
+        );
+        let forbid = Options {
+            forbid_non_whitelisted: Some(true),
+            ..whitelist
+        };
+        assert_eq!(
+            run(forbid, r#"{"x":1,"name":"Tom","age":3,"y":2}"#),
+            r#"400 {"message":["property x should not exist","property y should not exist"],"error":"Bad Request","statusCode":400}"#
+        );
+    }
+
+    #[test]
+    fn primitives_and_arrays_are_not_objects() {
+        assert!(run(Options::default(), r#"[]"#).contains("name should not be empty"));
+        let disabled = Options {
+            disable_error_messages: true,
+            ..Options::default()
+        };
+        assert_eq!(
+            run(disabled, r#""x""#),
+            r#"400 {"message":"Bad Request","statusCode":400}"#
+        );
+    }
+
+    #[test]
+    fn length_counts_like_validator_js() {
+        assert!(is_length(&JsString::from("😀a"), 2.0, Some(2.0)));
+        assert!(is_length(&JsString::from("a\u{FE0F}b"), 2.0, Some(2.0)));
+        assert!(!is_length(&JsString::from("abc"), 0.0, Some(2.0)));
+    }
+}

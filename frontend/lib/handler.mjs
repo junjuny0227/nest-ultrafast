@@ -16,6 +16,13 @@
 // is a promise, or a route handler, which Nest awaits), or passed to `Promise.all` /
 // `Promise.resolve`. Anywhere else it could be dropped while rejected, which crashes
 // Node (an unhandled rejection), and nest-ultrafast does not reproduce that.
+//
+// Guards, interceptors and pipes (M3b): an `ExecutionContext` parameter may only be
+// used as `context.switchToHttp().getRequest()`, `context.getHandler()`/`getClass()`
+// (as a `Reflector` target, or for `.name`); the request object only for property
+// reads and writes; a `CallHandler` only as `next.handle()`, returned by `intercept()`
+// as it is or through `.pipe(map(...), tap(...))`. An `ArgumentMetadata` parameter
+// only for `metadata.type` and `metadata.data`.
 
 import ts from 'typescript';
 
@@ -67,7 +74,45 @@ const UPDATE = new Map([
   [ts.SyntaxKind.MinusMinusToken, '--'],
 ]);
 
-const ARRAY_METHODS = new Set(['push', 'find', 'findIndex', 'filter', 'map']);
+const ARRAY_METHODS = new Set(['push', 'find', 'findIndex', 'filter', 'map', 'some']);
+
+/**
+ * Every property name of an Express 5 `req` on Node 22 to 26 (own and inherited). The
+ * request object of `getRequest()` models `method`, `url`, `originalUrl`, `headers`,
+ * `params`, `query` and `body`; reading any other of these names, or writing any of
+ * them, would differ from Node, so it is rejected. Other names (`request.user`) are
+ * plain properties the application sets and reads.
+ */
+const EXPRESS_REQUEST_NAMES = new Set([
+  '_addHeaderLine', '_addHeaderLineDistinct', '_addHeaderLines', '_consuming', '_destroy', '_dump',
+  '_dumpAndCloseReadable', '_dumped', '_events', '_eventsCount', '_maxListeners', '_parsedUrl',
+  '_parsedOriginalUrl', '_read', '_readableState', '_undestroy', 'aborted', 'accepts', 'acceptsCharsets',
+  'acceptsEncodings', 'acceptsLanguages', 'addListener', 'app', 'baseUrl', 'body', 'client', 'closed',
+  'complete', 'compose', 'connection', 'destroy', 'destroyed', 'drop', 'emit', 'errored', 'eventNames',
+  'every', 'filter', 'find', 'flatMap', 'forEach', 'fresh', 'get', 'getMaxListeners', 'header', 'headers',
+  'headersDistinct', 'host', 'hostname', 'httpVersion', 'httpVersionMajor', 'httpVersionMinor', 'ip', 'ips',
+  'is', 'isPaused', 'iterator', 'joinDuplicateHeaders', 'listenerCount', 'listeners', 'map', 'method', 'next',
+  'off', 'on', 'once', 'originalUrl', 'params', 'path', 'pause', 'pipe', 'prependListener',
+  'prependOnceListener', 'protocol', 'push', 'query', 'range', 'rawHeaders', 'rawListeners', 'rawTrailers',
+  'read', 'readable', 'readableAborted', 'readableBuffer', 'readableDidRead', 'readableEncoding',
+  'readableEnded', 'readableFlowing', 'readableHighWaterMark', 'readableLength', 'readableObjectMode',
+  'reduce', 'removeAllListeners', 'removeListener', 'res', 'resume', 'route', 'secure', 'setEncoding',
+  'setMaxListeners', 'setTimeout', 'signal', 'socket', 'some', 'stale', 'statusCode', 'statusMessage',
+  'subdomains', 'take', 'toArray', 'trailers', 'trailersDistinct', 'unpipe', 'unshift', 'upgrade', 'url',
+  'wrap', 'xhr',
+]);
+const MODELED_REQUEST_NAMES = new Set(['method', 'url', 'originalUrl', 'headers', 'params', 'query', 'body']);
+
+/** Keys of Nest's own metadata, which `Reflector` would read back. */
+const NEST_METADATA_KEYS = new Set([
+  '__catch__', '__controller__', '__customRouteArgs__', '__entryProvider__', '__exceptionFilters__',
+  '__filterCatchExceptions__', '__guards__', '__headers__', '__httpCode__', '__injectable__',
+  '__interceptors__', '__module_path__', '__module:global__', '__pipes__', '__redirect__',
+  '__renderTemplate__', '__responsePassthrough__', '__routeArguments__', '__sse__', '__sseOptions__',
+  '__version__', 'design:paramtypes', 'design:type', 'design:returntype', 'host', 'method',
+  'optional:paramtypes', 'optional:properties_metadata', 'path', 'scope:options', 'self:paramtypes',
+  'self:properties_metadata', 'imports', 'providers', 'controllers', 'exports',
+]);
 
 const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'error', 'warn']);
 
@@ -93,10 +138,46 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const async = isAsync(method);
   // A method whose return type is a promise may return one; its callers are checked.
   const signature = checker.getSignatureFromDeclaration(method);
-  const returnsPromise = async || route || Boolean(signature && isPromiseType(checker.getReturnTypeOfSignature(signature)));
-  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise });
-  for (const [symbol, name] of params) compiler.declare(symbol, name);
+  const returnType = signature && checker.getReturnTypeOfSignature(signature);
+  const returnsPromise = async || route || Boolean(returnType && isPromiseType(returnType));
+  // `intercept(context, next)` returns an Observable (or a promise of one).
+  const returnsObservable = params.some(([, , kind]) => kind === 'callHandler');
+  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable });
+  compiler.assigned = assignedSymbols(checker, method.body);
+  for (const [symbol, name, kind = 'value'] of params) compiler.declare(symbol, name, kind);
   return compiler.run(bag, () => compiler.statements(method.body?.statements ?? []));
+}
+
+/** The kind of a method parameter, from its declared type. */
+export function parameterKind(checker, parameter) {
+  const typeName = parameter.type && ts.isTypeReferenceNode(parameter.type) ? parameter.type.typeName : null;
+  const exported = typeName && packageExport(checker, typeName, ['@nestjs/common']);
+  if (exported?.name === 'ExecutionContext') return 'context';
+  if (exported?.name === 'CallHandler') return 'callHandler';
+  if (exported?.name === 'ArgumentMetadata') return 'metadata';
+  return 'value';
+}
+
+/** The statements after `await app.listen()`; `await app.getUrl()` is the URL. */
+export function compileBootstrapTail({ program, checker }, statements, appSymbol, bag) {
+  const compiler = new Compiler(program, checker, null, { async: true, route: false, returnsPromise: false });
+  compiler.appSymbol = appSymbol;
+  compiler.assigned = new Set();
+  return compiler.run(bag, () => compiler.statements(statements));
+}
+
+/** The symbols of the variables a function body assigns or updates. */
+function assignedSymbols(checker, body) {
+  const assigned = new Set();
+  const visit = (node) => {
+    let target = null;
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) target = node.left;
+    else if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && UPDATE.has(node.operator)) target = node.operand;
+    if (target && ts.isIdentifier(unwrap(target))) assigned.add(resolveSymbol(checker, unwrap(target)));
+    ts.forEachChild(node, visit);
+  };
+  if (body) visit(body);
+  return assigned;
 }
 
 /** The method is declared `async`. */
@@ -114,6 +195,7 @@ function isPromiseType(type) {
 /** Reads a field initializer: an expression without `this` and without locals. */
 export function compileInitializer({ program, checker }, expression, bag) {
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = new Set();
   return compiler.run(bag, () => compiler.expression(expression));
 }
 
@@ -123,12 +205,22 @@ class Compiler {
     this.checker = checker;
     this.owner = owner;
     this.fn = fn;
-    /** symbol -> { name, depth } */
+    /** symbol -> { name, depth, kind } */
     this.locals = new Map();
     /** How many arrow functions deep the code being read is. */
     this.depth = 0;
     /** The expression being read may be the promise of an async method. */
     this.promiseOk = false;
+    /** The expression being read may be an Observable (`intercept()`'s return value). */
+    this.observableOk = false;
+    /** Symbols the function assigns somewhere. */
+    this.assigned = new Set();
+    /** The locals of enclosing functions each arrow being read uses: `{ depth, names }`. */
+    this.captures = [];
+    /** `app` in the statements after `app.listen()`. */
+    this.appSymbol = null;
+    /** String keys read with `Reflector`, checked against the keys the app sets. */
+    this.reflectedKeys = [];
   }
 
   run(bag, read) {
@@ -141,8 +233,8 @@ class Compiler {
     }
   }
 
-  declare(symbol, name) {
-    this.locals.set(symbol, { name, depth: this.depth });
+  declare(symbol, name, kind = 'value') {
+    this.locals.set(symbol, { name, depth: this.depth, kind });
   }
 
   statements(list) {
@@ -158,6 +250,7 @@ class Compiler {
       // Nest awaits what a route handler returns, and so does whoever awaits an async
       // method (or calls a method typed to return a promise): they may return a promise.
       this.promiseOk = this.fn.returnsPromise;
+      this.observableOk = Boolean(this.fn.returnsObservable);
       return [{ kind: 'return', value: this.expression(node.expression) }];
     }
     if (ts.isIfStatement(node)) {
@@ -192,9 +285,23 @@ class Compiler {
         throw new Unsupported(declaration, 'a `const` needs an initializer');
       }
       const name = asciiName(declaration.name);
+      const symbol = resolveSymbol(this.checker, declaration.name);
+      const initializer = declaration.initializer && unwrap(declaration.initializer);
+      // `const hasRole = () => ...`: a function called later in the method.
+      if (kind === 'const' && initializer && ts.isArrowFunction(initializer)) {
+        const value = this.arrow(initializer, false, { stored: true }).arrow;
+        this.declare(symbol, name, 'function');
+        return { kind, name, value };
+      }
+      // `const request = context.switchToHttp().getRequest()`
+      if (kind === 'const' && initializer && this.isGetRequest(initializer)) {
+        const value = this.expression(initializer);
+        this.declare(symbol, name, 'request');
+        return { kind, name, value };
+      }
       const value = declaration.initializer ? this.expression(declaration.initializer) : null;
-      this.declare(resolveSymbol(this.checker, declaration.name), name);
-      return kind === 'const' ? { kind, name, value } : { kind, name, value };
+      this.declare(symbol, name);
+      return { kind, name, value };
     });
   }
 
@@ -247,6 +354,12 @@ class Compiler {
     node = unwrap(node);
     const promiseOk = this.promiseOk;
     this.promiseOk = false;
+    const observableOk = this.observableOk;
+    this.observableOk = false;
+    if (!observableOk && this.isObservable(node)) {
+      throw new Unsupported(node, 'an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`', RX_HELP);
+    }
+    if (this.appSymbol && ts.isAwaitExpression(node) && this.isAppGetUrl(node.expression)) return { kind: 'appUrl' };
     if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node))) {
       const method = this.calledAsyncMethod(node);
       throw new Unsupported(
@@ -324,6 +437,7 @@ class Compiler {
       // A real `await`: the runtime's microtask queue resumes the method in V8's order
       // (crates/nest-ultrafast-runtime/src/js/promise.rs).
       this.promiseOk = true;
+      this.observableOk = false;
       return { kind: 'await', value: this.expression(node.expression) };
     }
     if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Promise') {
@@ -349,7 +463,20 @@ class Compiler {
 
   identifier(node) {
     const symbol = resolveSymbol(this.checker, node);
-    if (this.locals.has(symbol)) return { kind: 'local', name: this.locals.get(symbol).name };
+    if (this.locals.has(symbol)) {
+      const local = this.useLocal(node, symbol);
+      const uses = {
+        context: '`context.switchToHttp().getRequest()`, `context.getHandler()` and `context.getClass()`',
+        callHandler: '`next.handle()`',
+        metadata: '`metadata.type` and `metadata.data`',
+        request: 'reading and writing its properties (`request.user`)',
+        function: 'calling it',
+      };
+      if (uses[local.kind]) {
+        throw new Unsupported(node, `\`${node.text}\` can only be used for ${uses[local.kind]} here`, ENHANCER_HELP);
+      }
+      return { kind: 'local', name: local.name };
+    }
     if (this.isGlobal(symbol)) {
       if (node.text === 'undefined') return { kind: 'undefined' };
       if (node.text === 'NaN') return { kind: 'number', value: 'NaN' };
@@ -377,13 +504,126 @@ class Compiler {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
     if (isThis(node.expression)) return this.thisMember(node, node.name.text);
+    const special = this.specialMember(node, node.expression, node.name.text);
+    if (special) return special;
     return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
+  }
+
+  /** A local, with the enclosing functions' captures recorded. */
+  useLocal(node, symbol) {
+    const local = this.locals.get(symbol);
+    for (const capture of this.captures) {
+      if (local.depth < capture.depth) {
+        if (capture.stored && this.assigned.has(symbol)) {
+          throw new Unsupported(node, `\`${node.text}\` is assigned in this method: a function stored for later may only use variables that are never reassigned`, SUBSET_HELP);
+        }
+        capture.names.add(local.name);
+      }
+    }
+    return local;
+  }
+
+  /** The local behind an identifier expression, if it is one. */
+  localOf(node) {
+    node = unwrap(node);
+    if (!ts.isIdentifier(node)) return null;
+    const symbol = resolveSymbol(this.checker, node);
+    return this.locals.has(symbol) ? this.useLocal(node, symbol) : null;
+  }
+
+  /**
+   * `metadata.type`, `request.user`, `context.getClass().name`: property reads on the
+   * values of guards, interceptors and pipes. Null for any other object.
+   */
+  specialMember(node, objectNode, property) {
+    const object = unwrap(objectNode);
+    const local = this.localOf(object);
+    if (local?.kind === 'metadata') {
+      if (!['type', 'data'].includes(property)) {
+        throw new Unsupported(node, `only \`${object.text}.type\` and \`${object.text}.data\` can be read here`, ENHANCER_HELP);
+      }
+      return { kind: 'member', object: { kind: 'local', name: local.name }, property };
+    }
+    if (local?.kind === 'request' || this.isGetRequest(object)) {
+      const request = local ? { kind: 'local', name: local.name } : this.expression(object);
+      return this.requestMember(node, request, property);
+    }
+    if (property === 'name' && ts.isCallExpression(object)) {
+      const target = this.contextTarget(object);
+      if (target) return { kind: 'contextName', context: target.context, target: target.target };
+    }
+    return null;
+  }
+
+  requestMember(node, request, property, write = false) {
+    if (property.startsWith('\0') || property === '__proto__') throw new Unsupported(node, 'this request property is not supported');
+    if (EXPRESS_REQUEST_NAMES.has(property) || INHERITED_NAMES.has(property)) {
+      if (write || !MODELED_REQUEST_NAMES.has(property)) {
+        throw new Unsupported(
+          node,
+          write ? `assigning \`request.${property}\` is not supported` : `\`request.${property}\` is not supported yet`,
+          'nest-ultrafast models `method`, `url`, `originalUrl`, `headers`, `params`, `query` and `body` of the request, and properties the application sets itself',
+        );
+      }
+      if (property === 'query') return { kind: 'requestQuery', object: request };
+    }
+    return { kind: 'member', object: request, property };
+  }
+
+  /** `context.switchToHttp().getRequest()` (with or without a type argument). */
+  isGetRequest(node) {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || node.arguments.length > 0) return false;
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'getRequest') return false;
+    const http = unwrap(callee.expression);
+    if (!ts.isCallExpression(http) || http.arguments.length > 0) return false;
+    const switchTo = unwrap(http.expression);
+    return (
+      ts.isPropertyAccessExpression(switchTo) &&
+      switchTo.name.text === 'switchToHttp' &&
+      this.localOf(switchTo.expression)?.kind === 'context'
+    );
+  }
+
+  /** `context.getHandler()` or `context.getClass()`: `{ context, target }`. */
+  contextTarget(node) {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || node.arguments.length > 0) return null;
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee)) return null;
+    const target = { getHandler: 'handler', getClass: 'class' }[callee.name.text];
+    const local = target && this.localOf(callee.expression);
+    return local?.kind === 'context' ? { context: local.name, target } : null;
+  }
+
+  /** The type of the node is RxJS's `Observable`. */
+  isObservable(node) {
+    const type = this.checker.getTypeAtLocation(node);
+    const symbol = type.getSymbol() ?? type.aliasSymbol;
+    const declaration = symbol?.declarations?.[0];
+    return Boolean(symbol?.name === 'Observable' && declaration && declaration.getSourceFile().fileName.includes('/node_modules/rxjs/'));
+  }
+
+  /** `app.getUrl()` of the bootstrap's `app`. */
+  isAppGetUrl(node) {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || node.arguments.length > 0) return false;
+    const callee = unwrap(node.expression);
+    return (
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === 'getUrl' &&
+      ts.isIdentifier(callee.expression) &&
+      resolveSymbol(this.checker, callee.expression) === this.appSymbol
+    );
   }
 
   element(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
     if (isThis(node.expression)) throw new Unsupported(node, THIS_USE, THIS_HELP);
     const property = this.constantKey(node.argumentExpression);
+    const special = this.specialMember(node, node.expression, property);
+    if (special) return special;
     return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
   }
 
@@ -430,10 +670,16 @@ class Compiler {
         if (!this.owner?.fields.has(name)) this.thisMember(node, name);
         return { kind: 'field', name };
       }
+      const local = this.localOf(node.expression);
+      if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, node.name.text, true);
+      if (local?.kind === 'metadata') throw new Unsupported(node, 'assigning to `metadata` is not supported', ENHANCER_HELP);
       return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
     }
     if (ts.isElementAccessExpression(node) && !node.questionDotToken && !isThis(node.expression)) {
       const property = this.constantKey(node.argumentExpression);
+      const local = this.localOf(node.expression);
+      if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, property, true);
+      if (local?.kind === 'metadata') throw new Unsupported(node, 'assigning to `metadata` is not supported', ENHANCER_HELP);
       return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
     }
     throw new Unsupported(node, 'only variables, `this.field` and `object.property` can be assigned', SUBSET_HELP);
@@ -475,6 +721,8 @@ class Compiler {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
     const callee = unwrap(node.expression);
+    const special = this.enhancerCall(node, callee);
+    if (special) return special;
     if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && !callee.questionDotToken) {
       const name = callee.name.text;
       const receiver = unwrap(callee.expression);
@@ -494,8 +742,9 @@ class Compiler {
           return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method);
         }
       }
-      // `array.push(...)`, `array.find((x) => ...)`, ...
-      if (ARRAY_METHODS.has(name) && this.isArray(receiver)) return this.arrayCall(node, callee, name);
+      // `array.push(...)`, `array.find((x) => ...)`, ... An `any` receiver (such as
+      // `request.user.roles`) gets the same TypeError as in Node unless it is an array.
+      if (ARRAY_METHODS.has(name) && (this.isArray(receiver) || this.isAny(receiver))) return this.arrayCall(node, callee, name);
       // `Promise.resolve(x)`, `Promise.all(array)`
       if (ts.isIdentifier(receiver) && receiver.text === 'Promise' && this.isGlobal(resolveSymbol(this.checker, receiver))) {
         return this.promiseCall(node, name);
@@ -510,6 +759,28 @@ class Compiler {
       }
     }
     let name = null;
+    if (ts.isIdentifier(callee) && ['parseInt', 'isNaN'].includes(callee.text) && this.isGlobal(resolveSymbol(this.checker, callee))) {
+      const args = [...node.arguments];
+      if (callee.text === 'parseInt' && args.length === 2) {
+        const radix = unwrap(args[1]);
+        if (!ts.isNumericLiteral(radix) || Number(radix.text) !== 10) {
+          throw new Unsupported(args[1], '`parseInt()` is supported with no radix or the radix `10` here');
+        }
+      } else if (args.length > 1) {
+        throw new Unsupported(node, `only \`${callee.text}(value)\` with one argument is supported`);
+      }
+      return { kind: 'call', callee: callee.text, args: args.map((arg) => this.expression(arg)) };
+    }
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      callee.expression.text === 'Date' &&
+      callee.name.text === 'now' &&
+      this.isGlobal(resolveSymbol(this.checker, callee.expression))
+    ) {
+      if (node.arguments.length > 0) throw new Unsupported(node, '`Date.now()` takes no arguments');
+      return { kind: 'call', callee: 'Date.now', args: [] };
+    }
     if (ts.isIdentifier(callee) && ['String', 'Number'].includes(callee.text) && this.isGlobal(resolveSymbol(this.checker, callee))) {
       name = callee.text;
     } else if (
@@ -526,6 +797,118 @@ class Compiler {
       throw new Unsupported(node, `only \`${name}(value)\` with one argument is supported`);
     }
     return { kind: 'call', callee: name, args: node.arguments.map((arg) => this.expression(arg)) };
+  }
+
+  /**
+   * The calls of guards, interceptors and the bootstrap: `getRequest()`,
+   * `next.handle()`, `observable.pipe(...)`, `this.reflector.get(...)`, a local
+   * function. Null for any other call.
+   */
+  enhancerCall(node, callee) {
+    const getRequest = this.getRequestContext(node);
+    if (getRequest) return { kind: 'contextRequest', context: getRequest };
+    if (this.contextTarget(node)) {
+      throw new Unsupported(node, '`context.getHandler()` and `context.getClass()` can only be passed to a `Reflector` method or read for `.name` here', ENHANCER_HELP);
+    }
+    if (ts.isIdentifier(callee)) {
+      const local = this.localOf(callee);
+      if (local?.kind === 'function') {
+        if (node.arguments.length > 3) throw new Unsupported(node, 'a local function takes at most three arguments here');
+        return { kind: 'localCall', name: local.name, args: node.arguments.map((arg) => this.expression(arg)) };
+      }
+      return null;
+    }
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return null;
+    const name = callee.name.text;
+    const receiver = unwrap(callee.expression);
+    // `next.handle()`
+    const local = this.localOf(receiver);
+    if (local?.kind === 'callHandler') {
+      if (name !== 'handle' || node.arguments.length > 0) {
+        throw new Unsupported(node, `only \`${receiver.getText()}.handle()\` is supported here`, RX_HELP);
+      }
+      return { kind: 'handle', next: local.name };
+    }
+    if (local?.kind === 'context') {
+      throw new Unsupported(node, `\`${receiver.getText()}.${name}()\` is not supported yet`, ENHANCER_HELP);
+    }
+    // `observable.pipe(map(...), tap(...))`
+    if (name === 'pipe' && this.isObservable(receiver)) {
+      this.observableOk = true;
+      const source = this.expression(receiver);
+      const operators = node.arguments.map((arg) => this.rxOperator(arg));
+      return { kind: 'rxPipe', source, callee: callee.getText(), operators };
+    }
+    // `this.reflector.get(...)`
+    if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
+      const target = this.owner?.deps.get(receiver.name.text);
+      if (target && isReflector(target)) return this.reflectCall(node, name);
+    }
+    return null;
+  }
+
+  getRequestContext(node) {
+    if (!this.isGetRequest(node)) return null;
+    const switchTo = unwrap(unwrap(unwrap(unwrap(node).expression).expression).expression);
+    return this.localOf(switchTo.expression).name;
+  }
+
+  /** `map(callback)` or `tap(callback)` of RxJS. */
+  rxOperator(arg) {
+    const call = unwrap(arg);
+    const exported = ts.isCallExpression(call) && ts.isIdentifier(call.expression) ? packageExport(this.checker, call.expression, ['rxjs']) : null;
+    if (!exported || !['map', 'tap'].includes(exported.name)) {
+      throw new Unsupported(arg, 'only the RxJS operators `map(callback)` and `tap(callback)` are supported yet', RX_HELP);
+    }
+    const [callback, ...rest] = call.arguments;
+    if (!callback || rest.length > 0 || !ts.isArrowFunction(unwrap(callback))) {
+      throw new Unsupported(call, `\`${exported.name}()\` takes one arrow function here`, RX_HELP);
+    }
+    const { arrow, captures } = this.arrow(unwrap(callback), false, { stored: true, maxParams: 2 });
+    for (const local of this.locals.values()) {
+      if (local.kind === 'function' && captures.includes(local.name)) {
+        throw new Unsupported(callback, `\`${local.name}\` is a local function: an operator callback cannot call it yet`, RX_HELP);
+      }
+    }
+    return { kind: exported.name, callback: arrow, captures };
+  }
+
+  /** `this.reflector.get(key, target)`, `getAllAndOverride(key, [targets])`, `getAllAndMerge(...)`. */
+  reflectCall(node, method) {
+    if (!['get', 'getAllAndOverride', 'getAllAndMerge'].includes(method)) {
+      throw new Unsupported(node, `\`Reflector.${method}()\` is not supported yet`, ENHANCER_HELP);
+    }
+    const [keyNode, targetsNode, ...rest] = node.arguments;
+    if (!keyNode || !targetsNode || rest.length > 0) throw new Unsupported(node, `\`${method}()\` takes a key and its targets`, ENHANCER_HELP);
+    const key = this.metadataKey(keyNode);
+    const list = method === 'get' ? [targetsNode] : ts.isArrayLiteralExpression(unwrap(targetsNode)) ? unwrap(targetsNode).elements : null;
+    if (!list) throw new Unsupported(targetsNode, `\`${method}()\` takes an array literal of \`context.getHandler()\` and \`context.getClass()\` here`, ENHANCER_HELP);
+    const targets = list.map((element) => {
+      const target = this.contextTarget(element);
+      if (!target) throw new Unsupported(element, 'a `Reflector` target must be `context.getHandler()` or `context.getClass()` here', ENHANCER_HELP);
+      return target;
+    });
+    if (targets.length === 0 || targets.some((t) => t.context !== targets[0].context)) {
+      throw new Unsupported(targetsNode, 'the targets must come from one `ExecutionContext`', ENHANCER_HELP);
+    }
+    return { kind: 'reflect', method, key, context: targets[0].context, targets: targets.map((t) => t.target) };
+  }
+
+  /** A metadata key: a string, or a decorator made with `Reflector.createDecorator()`. */
+  metadataKey(node) {
+    const key = metadataKeyOf(this.checker, node);
+    if (!key) {
+      throw new Unsupported(node, 'a metadata key must be a string literal, a `const` string or a decorator made with `Reflector.createDecorator()` here', ENHANCER_HELP);
+    }
+    if (key.kind === 'string') {
+      if (NEST_METADATA_KEYS.has(key.value)) throw new Unsupported(node, `\`${key.value}\` is one of Nest's own metadata keys; reading it is not supported`, ENHANCER_HELP);
+      reflectedStringKeys.push({ key: key.value, node });
+    }
+    return key;
+  }
+
+  isAny(expression) {
+    return Boolean(this.checker.getTypeAtLocation(expression).flags & ts.TypeFlags.Any);
   }
 
   /** `Promise.resolve(x)` (`x` may be a promise) or `Promise.all(array)`. */
@@ -615,12 +998,14 @@ class Compiler {
    * `(item, index, array) => expression` or `=> { statements }`. The callback of
    * `Promise.all(array.map(...))` may return a promise.
    */
-  arrow(node, promiseCallback = false) {
+  arrow(node, promiseCallback = false, { stored = false, maxParams = 3 } = {}) {
     if ((ts.getModifiers(node) ?? []).length > 0) throw new Unsupported(node, 'async callbacks are not supported yet', PROMISE_HELP);
-    if (node.parameters.length > 3) throw new Unsupported(node.parameters[3], 'a callback takes at most three parameters here');
+    if (node.parameters.length > maxParams) throw new Unsupported(node.parameters[maxParams], `a callback takes at most ${maxParams === 2 ? 'two' : 'three'} parameters here`);
     const saved = { fn: this.fn, depth: this.depth };
     this.fn = { async: false, route: false, returnsPromise: promiseCallback };
     this.depth += 1;
+    const frame = { depth: this.depth, names: new Set(), stored };
+    this.captures.push(frame);
     try {
       const params = node.parameters.map((parameter) => {
         if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
@@ -637,12 +1022,65 @@ class Compiler {
         this.promiseOk = promiseCallback;
         body = [{ kind: 'return', value: this.expression(node.body) }];
       }
-      return { kind: 'arrow', params, body };
+      const arrow = { kind: 'arrow', params, body };
+      return stored ? { arrow, captures: [...frame.names] } : arrow;
     } finally {
       this.fn = saved.fn;
       this.depth = saved.depth;
+      this.captures.pop();
     }
   }
+}
+
+/** String keys read with `Reflector`, for the check against the keys an app sets. */
+export const reflectedStringKeys = [];
+
+const decoratorIds = new Map();
+const usedDecoratorIds = new Set();
+
+/** The IR id of a decorator made with `Reflector.createDecorator()` (its variable). */
+export function decoratorId(declaration) {
+  if (!decoratorIds.has(declaration)) {
+    const base = declaration.name.text;
+    let id = base;
+    for (let n = 2; usedDecoratorIds.has(id); n++) id = `${base}_${n}`;
+    usedDecoratorIds.add(id);
+    decoratorIds.set(declaration, id);
+  }
+  return decoratorIds.get(declaration);
+}
+
+/** `const X = Reflector.createDecorator<T>()`: the declaration of `X`, if `node` names one. */
+export function createdDecorator(checker, node) {
+  node = unwrap(node);
+  if (!ts.isIdentifier(node)) return null;
+  const declaration = resolveSymbol(checker, node)?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return null;
+  const init = unwrap(declaration.initializer);
+  if (!ts.isCallExpression(init) || !ts.isPropertyAccessExpression(init.expression)) return null;
+  const { expression: receiver, name } = init.expression;
+  if (name.text !== 'createDecorator' || packageExport(checker, receiver, ['@nestjs/core'])?.name !== 'Reflector') return null;
+  return init.arguments.length === 0 && declaration.parent.flags & ts.NodeFlags.Const ? declaration : null;
+}
+
+/** A metadata key: `{ kind: 'string', value }`, `{ kind: 'decorator', id }` or null. */
+export function metadataKeyOf(checker, node) {
+  node = unwrap(node);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { kind: 'string', value: node.text };
+  if (!ts.isIdentifier(node)) return null;
+  const created = createdDecorator(checker, node);
+  if (created) return { kind: 'decorator', id: decoratorId(created) };
+  const declaration = resolveSymbol(checker, node)?.declarations?.[0];
+  if (declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer) {
+    const init = unwrap(declaration.initializer);
+    if (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) return { kind: 'string', value: init.text };
+  }
+  return null;
+}
+
+/** `Reflector` of `@nestjs/core`. */
+function isReflector(declaration) {
+  return declaration.name?.text === 'Reflector' && declaration.getSourceFile().fileName.split('\\').join('/').includes('/@nestjs/core/');
 }
 
 /** A method of `classDeclaration` with a body, by name. */
@@ -664,6 +1102,9 @@ const PROMISE_HELP =
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, for example `throw new NotFoundException()`';
+const ENHANCER_HELP =
+  'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`; pipes `metadata.type` and `metadata.data`';
+const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
 
 function isThis(node) {
   return unwrap(node).kind === ts.SyntaxKind.ThisKeyword;

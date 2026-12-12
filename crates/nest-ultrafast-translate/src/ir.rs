@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 4;
+pub const IR_VERSION: u32 = 5;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -16,8 +16,12 @@ pub struct Program {
     /// Reachable modules, root module first.
     pub modules: Vec<Module>,
     pub controllers: Vec<Controller>,
-    /// `@Injectable()` classes listed in some module's `providers`.
+    /// `@Injectable()` classes listed in some module's `providers`, or used as a
+    /// guard, interceptor or pipe.
     pub providers: Vec<Provider>,
+    /// Classes used as the type of a handler parameter, with their class-validator
+    /// decorators.
+    pub dtos: Vec<Dto>,
 }
 
 /// Where a construct came from, for comments in the generated code.
@@ -38,6 +42,132 @@ pub struct Bootstrap {
     pub root_module: String,
     pub port: PortExpr,
     pub source: Source,
+    /// `app.useGlobalPipes(...)`, `app.useGlobalGuards(...)` and
+    /// `app.useGlobalInterceptors(...)`, in call order.
+    pub globals: Vec<GlobalEnhancer>,
+    /// The statements after `await app.listen()` (`console.log` of `await app.getUrl()`).
+    pub after_listen: Vec<Stmt>,
+}
+
+/// Guards, interceptors or pipes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EnhancerKind {
+    Guard,
+    Interceptor,
+    Pipe,
+}
+
+/// An enhancer registered for the whole application.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GlobalEnhancer {
+    pub kind: EnhancerKind,
+    pub enhancer: Enhancer,
+    pub source: Source,
+}
+
+/// A guard, interceptor or pipe as the application names it.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Enhancer {
+    /// A class of the application: Nest creates it with its dependencies (an
+    /// injectable of the module, or the provider of an `APP_*` entry).
+    Class { class: String },
+    /// `new X()` of a class of the application, created when the decorator runs.
+    Instance { class: String },
+    /// Nest's `ValidationPipe` (`new ValidationPipe(options)` or the class).
+    ValidationPipe { options: ValidationOptions },
+    /// Nest's `ParseIntPipe`, `ParseFloatPipe` or `ParseBoolPipe` (class or `new X()`).
+    ParsePipe { pipe: Pipe },
+}
+
+/// `new ValidationPipe({ ... })`: the options given, as boolean literals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ValidationOptions {
+    pub transform: Option<bool>,
+    pub disable_error_messages: Option<bool>,
+    pub whitelist: Option<bool>,
+    pub forbid_non_whitelisted: Option<bool>,
+    pub forbid_unknown_values: Option<bool>,
+    pub skip_missing_properties: Option<bool>,
+    pub stop_at_first_error: Option<bool>,
+}
+
+/// `{ provide: APP_GUARD | APP_INTERCEPTOR | APP_PIPE, useClass }` in `providers`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppEnhancer {
+    pub kind: EnhancerKind,
+    pub enhancer: Enhancer,
+    pub source: Source,
+}
+
+/// Metadata set by `SetMetadata(key, value)` or a decorator made with
+/// `Reflector.createDecorator()`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MetadataEntry {
+    pub key: MetaKey,
+    /// A constant expression, evaluated once when the application starts.
+    pub value: Expr,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum MetaKey {
+    /// `SetMetadata('roles', ...)`
+    String { value: String },
+    /// `const Roles = Reflector.createDecorator()`: `id` names the decorator.
+    Decorator { id: String },
+}
+
+/// A class used as the type of a handler parameter (`design:paramtypes`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Dto {
+    pub id: String,
+    pub name: String,
+    pub source: Source,
+    /// Properties with class-validator decorators, in declaration order.
+    pub properties: Vec<DtoProperty>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DtoProperty {
+    pub name: String,
+    /// In the order class-validator registers them: bottom to top.
+    pub rules: Vec<Rule>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Rule {
+    IsString,
+    IsInt,
+    IsNumber,
+    IsBoolean,
+    IsNotEmpty,
+    IsOptional,
+    Min { value: f64 },
+    Max { value: f64 },
+    Length { min: f64, max: Option<f64> },
+}
+
+/// `design:paramtypes` of a handler parameter.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Metatype {
+    Undefined,
+    Global {
+        name: String,
+    },
+    /// A class of the application, described in [`Program::dtos`].
+    Class {
+        id: String,
+    },
 }
 
 #[derive(Debug, Deserialize)]
@@ -78,6 +208,8 @@ pub struct Module {
     pub controllers: Vec<ModuleEntry>,
     /// Provider or module ids, in the order of the `exports` array.
     pub exports: Vec<ModuleEntry>,
+    /// `APP_GUARD`, `APP_INTERCEPTOR` and `APP_PIPE` entries of `providers`, in order.
+    pub enhancers: Vec<AppEnhancer>,
 }
 
 /// One element of a `@Module()` array.
@@ -110,6 +242,12 @@ pub struct Controller {
     pub methods: Vec<Method>,
     /// Handlers in declaration order (Nest's scan order).
     pub routes: Vec<Route>,
+    /// `@UseGuards()`, `@UseInterceptors()` and `@UsePipes()` on the class, in order.
+    pub guards: Vec<Enhancer>,
+    pub interceptors: Vec<Enhancer>,
+    pub pipes: Vec<Enhancer>,
+    /// Metadata on the class, top decorator first.
+    pub metadata: Vec<MetadataEntry>,
 }
 
 /// An `@Injectable()` class.
@@ -146,6 +284,8 @@ pub enum Token {
     /// A global constructor TypeScript writes for a type that is not a class
     /// (`Object` for an interface, `String` for `string`, ...).
     Global { name: String },
+    /// A provider of Nest's global core module, such as `Reflector`.
+    Builtin { name: String },
 }
 
 /// A class field: `private cats: Cat[] = [];`
@@ -165,6 +305,9 @@ pub struct Method {
     pub name: String,
     /// Parameter names.
     pub params: Vec<String>,
+    /// What each parameter is, when one is not a JavaScript value (empty: all are).
+    #[serde(default)]
+    pub param_kinds: Vec<ParamKind>,
     /// Declared `async`: a call runs the body up to its first `await` and returns a
     /// promise.
     #[serde(rename = "async")]
@@ -194,6 +337,24 @@ pub struct Route {
     pub is_async: bool,
     /// The handler body.
     pub body: Vec<Stmt>,
+    /// `@UseGuards()`, `@UseInterceptors()` and `@UsePipes()` on the handler.
+    pub guards: Vec<Enhancer>,
+    pub interceptors: Vec<Enhancer>,
+    pub pipes: Vec<Enhancer>,
+    /// Metadata on the handler, top decorator first.
+    pub metadata: Vec<MetadataEntry>,
+}
+
+/// A method parameter that the pipeline passes and translated code may only use in
+/// set ways.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ParamKind {
+    Value,
+    /// `ExecutionContext`
+    Context,
+    /// `CallHandler`
+    CallHandler,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -223,7 +384,9 @@ pub struct Param {
     /// The decorator's property name (`'id'`), if any.
     pub key: Option<String>,
     /// Pipes given to the decorator, in order.
-    pub pipes: Vec<Pipe>,
+    pub pipes: Vec<Enhancer>,
+    /// The parameter's type, as `design:paramtypes` holds it.
+    pub metatype: Metatype,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -373,6 +536,76 @@ pub enum Expr {
     Await {
         value: Box<Expr>,
     },
+    /// `name(args)`: a local `const name = (...) => ...`.
+    LocalCall {
+        name: String,
+        args: Vec<Expr>,
+    },
+    /// `context.switchToHttp().getRequest()`
+    ContextRequest {
+        context: String,
+    },
+    /// `context.getClass().name` or `context.getHandler().name`
+    ContextName {
+        context: String,
+        target: ReflectTarget,
+    },
+    /// `this.reflector.get(key, context.getHandler())`, `getAllAndOverride` or
+    /// `getAllAndMerge` with `[context.getHandler(), context.getClass()]`.
+    Reflect {
+        method: ReflectMethod,
+        key: MetaKey,
+        context: String,
+        targets: Vec<ReflectTarget>,
+    },
+    /// `request.query` on the object of `getRequest()` (Express's getter).
+    RequestQuery {
+        object: Box<Expr>,
+    },
+    /// `next.handle()` in an interceptor.
+    Handle {
+        next: String,
+    },
+    /// `source.pipe(map(...), tap(...))`
+    RxPipe {
+        source: Box<Expr>,
+        callee: String,
+        operators: Vec<RxOperator>,
+    },
+    /// `await app.getUrl()` after `app.listen()`.
+    AppUrl,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReflectTarget {
+    Handler,
+    Class,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReflectMethod {
+    Get,
+    GetAllAndOverride,
+    GetAllAndMerge,
+}
+
+/// `map(callback)` or `tap(callback)`; `captures` are the method's locals the callback
+/// reads (it runs later, after the method returned).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RxOperator {
+    pub kind: RxOperatorKind,
+    pub callback: Expr,
+    pub captures: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RxOperatorKind {
+    Map,
+    Tap,
 }
 
 /// An entry of an object literal.
@@ -403,6 +636,7 @@ pub enum ArrayMethod {
     FindIndex,
     Filter,
     Map,
+    Some,
 }
 
 /// What an assignment or update writes to.
@@ -501,4 +735,11 @@ pub enum Global {
     ConsoleError,
     #[serde(rename = "console.warn")]
     ConsoleWarn,
+    #[serde(rename = "Date.now")]
+    DateNow,
+    /// `parseInt(value)`, or `parseInt(value, 10)` with a second argument.
+    #[serde(rename = "parseInt")]
+    ParseInt,
+    #[serde(rename = "isNaN")]
+    IsNaN,
 }

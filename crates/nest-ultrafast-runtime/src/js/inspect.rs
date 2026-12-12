@@ -145,7 +145,7 @@ pub fn format(args: &[Value]) -> Result<JsString, TypeError> {
 fn percent_s(value: &Value) -> JsString {
     match value {
         Value::Number(n) => format_number(*n),
-        Value::Array(_) | Value::Object(_) | Value::Promise(_) => {
+        Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
             Ctx::new(0, false).format_value(value, 0)
         }
         primitive => primitive
@@ -356,7 +356,7 @@ impl Ctx {
     fn format_raw(&mut self, value: &Value, address: usize, recurse_times: usize) -> JsString {
         let mut braces = ("{".to_owned(), "}");
         let mut extras = Extras::Object;
-        let constructor_name;
+        let constructor_name: String;
         let mut keys: Vec<(JsString, Value, bool)> = Vec::new();
         match value {
             Value::Array(items) => {
@@ -369,7 +369,7 @@ impl Ctx {
                 }
                 braces = ("[".to_owned(), "]");
                 extras = Extras::Array;
-                constructor_name = "Array";
+                constructor_name = "Array".to_owned();
             }
             Value::Object(object) => {
                 let object = object.borrow();
@@ -379,9 +379,12 @@ impl Ctx {
                     .collect();
                 if object.has_null_prototype() {
                     braces.0 = "[Object: null prototype] {".to_owned();
-                    constructor_name = "[Object: null prototype]";
+                    constructor_name = "[Object: null prototype]".to_owned();
+                } else if let Some(name) = object.class_name() {
+                    braces.0 = format!("{name} {{");
+                    constructor_name = name.to_owned();
                 } else {
-                    constructor_name = "Object";
+                    constructor_name = "Object".to_owned();
                 }
                 if keys.is_empty() {
                     return JsString::from(format!("{}}}", braces.0).as_str());
@@ -389,8 +392,11 @@ impl Ctx {
             }
             Value::Promise(_) => {
                 braces.0 = "Promise {".to_owned();
-                constructor_name = "Promise";
+                constructor_name = "Promise".to_owned();
             }
+            // Never printed by a translated program (the frontend keeps Observables in
+            // interceptors' return values).
+            Value::Observable(_) => return JsString::from("Observable {}"),
             _ => unreachable!("only objects have an address"),
         }
         if recurse_times > self.depth {

@@ -12,6 +12,8 @@
 //! - [`querystring`], [`body`]: `req.query` and Nest's default JSON/urlencoded parsers.
 //! - [`request`]: what `@Param`, `@Query`, `@Body` and `@Headers` read.
 //! - [`pipes`]: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`.
+//! - [`pipeline`]: guards, interceptors and pipes around a handler, in Nest's order.
+//! - [`validation`]: `ValidationPipe` with class-validator's decorators.
 //! - [`exception`]: Nest's `HttpException` bodies and the built-in exception filter.
 //! - [`express`]: `res.send` semantics (headers, weak ETag, freshness/304, HEAD).
 //! - `server`: the hyper HTTP/1.1 listener.
@@ -23,12 +25,14 @@ mod dispatch;
 pub mod exception;
 pub mod express;
 pub mod js;
+pub mod pipeline;
 pub mod pipes;
 pub mod querystring;
 pub mod realm;
 pub mod request;
 pub mod router;
 mod server;
+pub mod validation;
 
 pub use app::{App, Method, Outcome, Port, Route};
 pub use exception::Thrown;
@@ -39,11 +43,17 @@ pub use request::Request;
 pub mod prelude {
     pub use crate::{
         App, Method, Outcome, Port, Request, Route, Thrown, Value,
+        di::Role,
         di::{
             self, ClassDef, Container, Dep, Entry, Export, Factory, Field, Graph, Instance,
             ModuleDef,
         },
         js::{self, Object},
+        pipeline::{
+            self, ArgumentMetadata, CallHandler, ExecutionContext, Handler, Metadata, Metatype,
+            ParamSpec, ParamType, Reflect, RouteInfo, Target,
+        },
         pipes,
+        validation::{self, Dto, Rule},
     };
 }

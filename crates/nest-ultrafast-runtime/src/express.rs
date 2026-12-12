@@ -11,7 +11,7 @@ pub const TEXT_HTML: &str = "text/html; charset=utf-8";
 pub const APPLICATION_JSON: &str = "application/json; charset=utf-8";
 
 /// The request line and headers.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RequestHead {
     pub method: String,
     /// `req.originalUrl`: the raw request target, path and query string.

@@ -8,18 +8,39 @@ use hyper::{Request, Response, body::Incoming, server::conn::http1, service::ser
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-use crate::{App, Route, dispatch::dispatch, express::RequestHead, js::JsString};
+use crate::{App, Route, app::Listening, dispatch::dispatch, express::RequestHead, js::JsString};
 
 pub(crate) fn serve(app: App, port: u16) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(accept_loop(Arc::new(app.routes), port))
+    runtime.block_on(accept_loop(Arc::new(app.routes), port, app.listening))
 }
 
-async fn accept_loop(routes: Arc<Vec<Route>>, port: u16) -> io::Result<()> {
+async fn accept_loop(
+    routes: Arc<Vec<Route>>,
+    port: u16,
+    listening: Option<Listening>,
+) -> io::Result<()> {
     let listener = bind(port).await?;
     eprintln!("nest-ultrafast: listening on port {port}");
+    if let Some(listening) = listening {
+        // `NestApplication.getUrl()`: `[::1]` for the IPv6 wildcard, `127.0.0.1` for
+        // the IPv4 one.
+        let address = listener.local_addr()?;
+        let host = if address.is_ipv6() {
+            "[::1]"
+        } else {
+            "127.0.0.1"
+        };
+        let url = format!("http://{host}:{}", address.port());
+        let _realm = crate::realm::enter();
+        let outcome = listening(&url);
+        crate::js::run_microtasks();
+        if let Err(thrown) = outcome {
+            eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.describe());
+        }
+    }
     loop {
         let (stream, _) = listener.accept().await?;
         let routes = Arc::clone(&routes);

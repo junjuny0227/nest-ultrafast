@@ -1,8 +1,8 @@
 //! The application model that generated code builds.
 
-use std::process::ExitCode;
+use std::{process::ExitCode, sync::Arc};
 
-use crate::{exception::Thrown, js::Value, request::Request, router::Pattern};
+use crate::{exception::Thrown, js::Value, pipeline, request::Request, router::Pattern};
 
 /// HTTP method of a route handler (Nest's `@Get`, `@Post`, ...).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,7 +37,7 @@ impl Method {
 /// undefined) or what it threw.
 pub type Outcome = Result<Value, Thrown>;
 
-type Handler = Box<dyn Fn(&Request<'_>) -> Outcome + Send + Sync>;
+type Handler = Box<dyn Fn(&Arc<Request>) -> Outcome + Send + Sync>;
 
 /// One mapped route: the result of a `@Get()`/`@Post()`/... method in a controller.
 pub struct Route {
@@ -56,7 +56,7 @@ impl Route {
         method: Method,
         path: &str,
         status: u16,
-        handler: impl Fn(&Request<'_>) -> Outcome + Send + Sync + 'static,
+        handler: impl Fn(&Arc<Request>) -> Outcome + Send + Sync + 'static,
     ) -> Self {
         Route {
             method,
@@ -65,6 +65,15 @@ impl Route {
             headers: Vec::new(),
             handler: Box::new(handler),
         }
+    }
+
+    /// A route whose handler runs in Nest's pipeline: guards, interceptors, pipes
+    /// ([`pipeline::run`]).
+    pub fn pipeline(method: Method, path: &str, status: u16, handler: pipeline::Handler) -> Self {
+        let handler = Arc::new(handler);
+        Route::new(method, path, status, move |req| {
+            pipeline::run(&handler, req)
+        })
     }
 
     /// `res.setHeader(name, value)` before the handler runs (Nest's `@Header()`).
@@ -137,14 +146,30 @@ impl Port {
 pub struct App {
     pub(crate) routes: Vec<Route>,
     port: Port,
+    pub(crate) listening: Option<Listening>,
 }
+
+/// What `bootstrap()` does after `await app.listen()`, given `await app.getUrl()`.
+pub(crate) type Listening = Box<dyn FnOnce(&str) -> Result<Value, Thrown> + Send>;
 
 impl App {
     pub fn new(port: Port) -> Self {
         App {
             routes: Vec::new(),
             port,
+            listening: None,
         }
+    }
+
+    /// The statements after `await app.listen(...)`, such as
+    /// ``console.log(`Application is running on: ${await app.getUrl()}`)``; they get
+    /// the URL `app.getUrl()` resolves to.
+    pub fn after_listen(
+        mut self,
+        f: impl FnOnce(&str) -> Result<Value, Thrown> + Send + 'static,
+    ) -> Self {
+        self.listening = Some(Box::new(f));
+        self
     }
 
     pub fn route(mut self, route: Route) -> Self {

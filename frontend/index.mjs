@@ -19,7 +19,7 @@ import { collectApp } from './lib/collect.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 4;
+export const IR_VERSION = 5;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -30,7 +30,7 @@ function main() {
   if (project && !bag.hasErrors()) {
     const bootstrap = readBootstrap(project, bag);
     if (bootstrap) {
-      const { modules, controllers, providers } = collectApp(project, bootstrap.rootModule, bag);
+      const { globals, modules, controllers, providers, dtos } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
       if (!bag.hasErrors()) {
         reply(0, {
           ok: true,
@@ -40,10 +40,13 @@ function main() {
               rootModule: modules[0].name,
               port: bootstrap.port,
               source: bootstrap.source,
+              globals,
+              afterListen: bootstrap.afterListen,
             },
             modules,
             controllers,
             providers,
+            dtos,
           },
         });
         return;
