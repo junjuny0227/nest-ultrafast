@@ -51,10 +51,19 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
   `return`, `throw new <HttpException>`, literals, templates, property reads and
   assignments, `++`/`--`, arithmetic and comparisons, `===`, `!==`, `&&`, `||`, `??`,
   `!`, `?:`, object spread, `this.field`, `this.method()`, `this.provider.method()`,
-  `await`, `push`/`find`/`findIndex`/`filter`/`map` with an arrow function, `String()`,
-  `Number()`, `JSON.stringify()`), not an evaluation. Identifiers are resolved by symbol,
-  so a parameter, a local and the global `String` cannot be confused with each other,
-  and a method call is resolved to the class that declares it through the type checker.
+  `async` methods and `await`, `push`/`find`/`findIndex`/`filter`/`map` with an arrow
+  function, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`,
+  `Promise.all()`, `console.log()`), not an evaluation. Identifiers are resolved by
+  symbol, so a parameter, a local and the global `String` cannot be confused with each
+  other, and a method call is resolved to the class that declares it through the type
+  checker.
+- Uses the type checker to keep promises where nest-ultrafast can follow them: an
+  expression whose type is a promise may only be awaited, returned (from an async
+  method, a method typed to return a promise, or a route handler), or passed to
+  `Promise.all([...])`, `Promise.all(array.map(...))` or `Promise.resolve()`. A promise
+  anywhere else could be dropped while rejected, which crashes Node with an unhandled
+  rejection; nest-ultrafast does not reproduce that crash, so it rejects the code
+  (`NU0004`).
 - Does **not** interpret those facts. For example, it does not join
   `@Controller('/items/')` with `@Put('/one/')`, and it does not decide which `@Header`
   wins. The raw facts go into the IR.
@@ -102,6 +111,11 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
 
 - `di.rs`: Nest's dependency injection container (see below).
 - `realm.rs`: the realm lock, one thread of JavaScript at a time (see below).
+- `js/promise.rs`: promises, `async` functions and the microtask queue (see
+  [Promises and await](#promises-and-await)).
+- `js/inspect.rs`: `console.log`/`console.error`, a port of Node's `util.format` and
+  `util.inspect` (no colors, `depth: 2`, `breakLength: 80`, `compact: 3`, as `console`
+  formats for a pipe), compared with real Node by `tests/js_semantics.rs`.
 - `js/`: JavaScript values. Arrays and objects are shared by reference and mutable in
   place. Strings are UTF-16 code units, numbers print with
   `Number.prototype.toString`, objects keep JavaScript's property order (integer-like
@@ -236,18 +250,76 @@ routing and writing the response run in parallel on the tokio runtime. A unit te
 `dispatch.rs` runs a read-modify-write that yields in the middle from eight threads and
 checks that no update is lost (it fails without the lock).
 
-`await` is translated as its operand. Everything a translated method can await is
-already settled (there is no I/O yet), and between an `await` and its continuation Node
-only runs microtasks, never another request's handler, so holding the lock across it is
-exactly Node's behaviour. Calling an async method without `await` or `return` is
-rejected: a rejected promise nobody waits for crashes Node, which nest-ultrafast does
-not reproduce. When real asynchronous work arrives, the lock will have to be released
-at the `await`s that wait for it, as Node's event loop would run other requests there.
+### Promises and await
+
+Since M3 an `await` is a real suspension. `crates/nest-ultrafast-runtime/src/js/promise.rs`
+implements promises with the ECMAScript job order: a promise is pending with a list of
+reactions or settled; settling it queues one job per reaction on the microtask queue;
+`await v` subscribes to `PromiseResolve(v)` and resumes in a job of its own, even when
+`v` is already settled; an async function runs synchronously up to its first `await`
+and returns its promise; returning a promise from it adopts that promise two jobs later
+(`NewPromiseResolveThenableJob`); `Promise.all` resolves each item and subscribes in
+array order. A translated async method is a Rust `async` block, and the microtask
+queue is its only executor: an `await` returns `Pending` once, and the job of the
+awaited promise's reaction polls the block again. A rejection is the thrown value
+itself, so an awaited rejection propagates with `?` like a synchronous throw, and a
+rejection of the handler's promise reaches Nest's exception filter as one.
+
+Inside one request this order is observable, and it matches Node: three async calls in
+`Promise.all` interleave at each `await` (`a1 b1 c1 a2 b2 c2 ...`), a read-await-write
+in two of them loses an update exactly as in Node, and `return promise` settles two jobs
+later than `return await promise`. The `async` difftest app checks all of these against
+real Nest, and `js/promise.rs` has unit tests for the job counts.
+
+### The realm lock and await
+
+The design question is where other requests may run. Node runs each event-loop callback
+(here: the end of a request, which starts Nest's pipeline) and then drains the microtask
+queue, all `await` continuations included, before it runs the next callback. Nothing a
+translated handler awaits waits for I/O, so everything it causes settles inside that
+one callback, and a request on another connection can only start once the queue is
+empty. Measured on Nest 12.6.3 (Node 22 and 26) with 40 to 60 concurrent connections
+each sending `POST` to a handler that reads a field, awaits twice and writes it back:
+no update is lost, every request sees the previous one's write.
+
+So the realm lock is held for one such callback: the dispatcher takes it, calls the
+handler, runs the microtask queue until it is empty (`js::run_microtasks`), takes the
+settled value of the handler's promise and serializes the reply, then releases it.
+Per-call atomicity therefore holds across `await`s, not only between them, which is
+what Node does for this code. The lock is not released at an `await`: doing that would
+let another request's handler run between two settled awaits, which Node never does
+and which would lose updates Node does not lose. The concurrency test in `dispatch.rs`
+(eight threads, a read-await-await-write handler, no lost update; it fails without the
+lock) and the `concurrent` case of the `async` difftest app (40 simultaneous requests
+compared with Nest) check this. Lifecycle hooks follow the same rule: Nest calls the
+hooks of one module's hierarchy level one after another and awaits them together
+(`await Promise.all(...)`), so the container calls a group's hooks, drains the queue,
+then checks every result before the next group, and async hooks of one group
+interleave as they do in Nest.
+
+Two consequences are recorded, not hidden:
+
+- **Pipelined requests.** When several requests arrive in one TCP read on one
+  connection (HTTP/1.1 pipelining), Node's HTTP parser starts all their handlers in the
+  same callback, and their awaits interleave: ten pipelined read-await-write `POST`s to
+  Nest all read the same value. hyper serves a connection's pipelined requests one after
+  another, so nest-ultrafast does not interleave them. Browsers do not pipeline; this is
+  listed in [diagnostics.md](diagnostics.md#known-differences).
+- **Real I/O.** Once translated code can wait for real I/O (a database, `fetch`,
+  timers), the lock will have to be released while that I/O is pending, where Node's
+  event loop would run other callbacks. Not at every `await`.
+
+A promise is never left unobserved: the frontend only lets promises be awaited,
+returned or combined, so a rejection always has a handler, as in the Node app (which
+would otherwise crash). A handler promise that is still pending after the queue ran dry
+cannot be built from the supported subset; the dispatcher would answer it with a logged
+500.
 
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-3). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
+4: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+`console.*` calls). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript
