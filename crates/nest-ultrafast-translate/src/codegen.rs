@@ -8,7 +8,10 @@
 //! registration order. The generated code only removes boilerplate: tokens, visibility
 //! and order are the container's job.
 
-use std::{collections::HashMap, fmt::Write};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Write,
+};
 
 use nest_ultrafast_runtime::di::{Entry, Export, Provide, Token as DiToken};
 
@@ -17,12 +20,13 @@ use crate::{
         Ctx, MethodName, dependency, expression, field, function_body, local, param_extract,
     },
     ir::{
-        Enhancer, EnhancerKind, Fallback, HttpMethod, MetaKey, MetadataEntry, Metatype,
-        ParamDecorator, ParamKind, Pipe, PortExpr, Program, Rule, Token, ValidationOptions,
+        DepKind, Enhancer, EnhancerKind, Fallback, HttpMethod, MetaKey, MetadataEntry, Metatype,
+        ParamDecorator, ParamKind, Pipe, PortExpr, Program, ProviderEntry, Rule, Usage,
+        ValidationOptions,
     },
     naming::{snake_case, type_name},
     nest::{MappedRoute, mapped_routes},
-    wiring::{Class, Wiring},
+    wiring::{Class, Shape, Wiring},
 };
 
 /// The lifecycle hooks Nest calls on every instance, in this order.
@@ -41,9 +45,18 @@ pub fn generate(program: &Program) -> Result<String, String> {
             diagnostics[0].message
         )
     })?;
+    let shapes = wiring.shapes(&plan).map_err(|diagnostics| {
+        format!(
+            "the application's providers cannot be translated: {}",
+            diagnostics[0].message
+        )
+    })?;
     let routes = mapped_routes(&wiring, &plan.modules);
     let methods = method_names(&wiring);
-    let ctx = Ctx { methods: &methods };
+    let ctx = Ctx {
+        methods: &methods,
+        dynamic: HashSet::new(),
+    };
     let mut out = String::new();
     let w = &mut out;
 
@@ -63,8 +76,20 @@ pub fn generate(program: &Program) -> Result<String, String> {
     line(w, "");
     line(w, "use nest_ultrafast_runtime::prelude::*;");
 
-    for class in &wiring.classes {
-        class_code(w, class, &ctx, &methods)?;
+    for (class, shapes) in wiring.classes.iter().zip(&shapes) {
+        // Calls through a dependency that is not always its type's class go by name.
+        let dynamic = class
+            .deps()
+            .iter()
+            .zip(shapes)
+            .filter(|(_, shape)| **shape == Shape::Dynamic)
+            .map(|(dep, _)| dep.name.clone())
+            .collect();
+        let class_ctx = Ctx {
+            methods: &methods,
+            dynamic,
+        };
+        class_code(w, class, &class_ctx, &methods, shapes)?;
     }
 
     line(w, "");
@@ -79,9 +104,12 @@ pub fn generate(program: &Program) -> Result<String, String> {
     );
     line(w, "fn main() -> ExitCode {");
     graph_code(w, &wiring);
-    line(w, "    let factories = vec![");
+    line(w, "    let classes = vec![");
     for class in &wiring.classes {
         let mut factory = format!("Factory::new({}::__new)", type_name(class.id()));
+        if let Class::Provider(_) = class {
+            factory.push_str(&format!(".dispatch({}::__dispatch)", type_name(class.id())));
+        }
         for (hook, setter) in HOOKS {
             if let Some(method) = methods.get(&(class.id().to_owned(), hook.to_owned())) {
                 let args = vec!["Value::Undefined"; method.arity].join(", ");
@@ -138,9 +166,10 @@ pub fn generate(program: &Program) -> Result<String, String> {
             (var, class.to_owned()),
         );
     }
+    providers_code(w, &wiring, &ctx)?;
     line(
         w,
-        "    let container = match Container::start(&graph, Code::classes(factories)) {",
+        "    let container = match Container::start(&graph, code) {",
     );
     line(w, "        Ok(container) => container,");
     line(w, "        Err(message) => {");
@@ -594,6 +623,7 @@ fn class_code(
     class: &Class<'_>,
     ctx: &Ctx<'_>,
     methods: &HashMap<(String, String), MethodName>,
+    shapes: &[Shape],
 ) -> Result<(), String> {
     let ty = type_name(class.id());
     let source = class.source();
@@ -603,13 +633,19 @@ fn class_code(
         &format!("/// `{}` ({}:{})", class.name(), source.file, source.line),
     );
     line(w, &format!("struct {ty} {{"));
-    for dep in class.deps() {
-        let dep_type = match &dep.token {
-            Token::Class { id, .. } => format!("Arc<{}>", type_name(id)),
+    for (dep, shape) in class.deps().iter().zip(shapes) {
+        let member = match (shape, &dep.usage) {
             // `Reflector`: translated code reads metadata through the execution
-            // context, so there is nothing to hold. Other tokens fail in the
-            // container before such a class is built.
-            _ => "()".to_owned(),
+            // context, so there is nothing to hold.
+            (Shape::Builtin, _) => format!("{}: ()", dependency(&dep.name)),
+            (Shape::Static, Usage::Object { class: Some(id) }) => {
+                format!("{}: Arc<{}>", dependency(&dep.name), type_name(id))
+            }
+            (Shape::Static | Shape::Dynamic, _) => format!("{}: Injected", dependency(&dep.name)),
+            // A value is a field (`this.config.env`); a parameter that is not a
+            // property has no name on `this`.
+            (Shape::Value, _) if dep.kind == DepKind::Parameter => continue,
+            (Shape::Value, _) => format!("{}: Field", field(&dep.name)),
         };
         line(
             w,
@@ -618,7 +654,7 @@ fn class_code(
                 dep.name, dep.source.file, dep.source.line
             ),
         );
-        line(w, &format!("    {}: {dep_type},", dependency(&dep.name)));
+        line(w, &format!("    {member},"));
     }
     for f in class.fields() {
         line(
@@ -642,15 +678,15 @@ fn class_code(
         "    fn __new(deps: &[Injected]) -> Result<Instance, Thrown> {",
     );
     line(w, &format!("        Ok(Arc::new({ty} {{"));
-    for (index, dep) in class.deps().iter().enumerate() {
-        let value = match &dep.token {
-            Token::Class { .. } => format!("di::dep(deps, {index})"),
-            _ => "()".to_owned(),
+    for (index, (dep, shape)) in class.deps().iter().zip(shapes).enumerate() {
+        let member = match shape {
+            Shape::Builtin => format!("{}: ()", dependency(&dep.name)),
+            Shape::Static => format!("{}: di::dep(deps, {index})", dependency(&dep.name)),
+            Shape::Dynamic => format!("{}: deps[{index}].clone()", dependency(&dep.name)),
+            Shape::Value if dep.kind == DepKind::Parameter => continue,
+            Shape::Value => format!("{}: Field::new(di::value(deps, {index}))", field(&dep.name)),
         };
-        line(
-            w,
-            &format!("            {}: {value},", dependency(&dep.name)),
-        );
+        line(w, &format!("            {member},"));
     }
     for f in class.fields() {
         let value = match &f.value {
@@ -692,6 +728,9 @@ fn class_code(
             method_code(w, &method.ident, &params, route.is_async, &route.body, ctx)?;
         }
     }
+    if let Class::Provider(_) = class {
+        dispatch_code(w, class, methods);
+    }
     for m in class.methods() {
         let method = &methods[&(class.id().to_owned(), m.name.clone())];
         line(w, "");
@@ -716,6 +755,160 @@ fn class_code(
         method_code(w, &method.ident, &params, m.is_async, &m.body, ctx)?;
     }
     line(w, "}");
+    Ok(())
+}
+
+/// `__dispatch`: the class's methods by name, for calls through a token whose provider
+/// may be this class (`useClass`). Missing arguments are `undefined`, extra ones dropped.
+fn dispatch_code(
+    w: &mut String,
+    class: &Class<'_>,
+    methods: &HashMap<(String, String), MethodName>,
+) {
+    let ty = type_name(class.id());
+    line(w, "");
+    line(
+        w,
+        "    /// A method by name: `None` when the class has none of that name.",
+    );
+    line(
+        w,
+        "    fn __dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {",
+    );
+    line(
+        w,
+        &format!("        let this = di::cast::<{ty}>(instance);"),
+    );
+    line(w, "        match method {");
+    for m in class.methods() {
+        if m.param_kinds.iter().any(|kind| *kind != ParamKind::Value) {
+            continue;
+        }
+        let method = &methods[&(class.id().to_owned(), m.name.clone())];
+        let args: Vec<String> = (0..method.arity)
+            .map(|i| format!("di::arg(&args, {i})"))
+            .collect();
+        line(
+            w,
+            &format!(
+                "            {:?} => Some(this.{}({})),",
+                m.name,
+                method.ident,
+                args.join(", ")
+            ),
+        );
+    }
+    line(w, "            _ => None,");
+    line(w, "        }");
+    line(w, "    }");
+}
+
+/// The `useValue` values and `useFactory` functions of every module (with the arguments
+/// of the dynamic modules they belong to), then `let code = Code { ... };`.
+fn providers_code(w: &mut String, wiring: &Wiring<'_>, ctx: &Ctx<'_>) -> Result<(), String> {
+    let program = wiring.program;
+    let arg_var = |module: usize, name: &str| format!("m{module}_{}", local(name));
+    for (m, module) in program.modules.iter().enumerate() {
+        for arg in &module.args {
+            line(
+                w,
+                &format!(
+                    "    let {}: Value = (|| -> Result<Value, Thrown> {{ Ok({}) }})().expect(\"the argument of a dynamic module\");",
+                    arg_var(m, &arg.name),
+                    expression(&arg.value, ctx)?
+                ),
+            );
+        }
+    }
+    // A closure, with the module's arguments as the locals it reads.
+    let closure = |m: usize, code: String| -> String {
+        let args = &program.modules[m].args;
+        if args.is_empty() {
+            return code;
+        }
+        let bind: String = args
+            .iter()
+            .map(|arg| {
+                format!(
+                    "let {} = {}.clone(); ",
+                    local(&arg.name),
+                    arg_var(m, &arg.name)
+                )
+            })
+            .collect();
+        format!("{{ {bind}{code}")
+    };
+    let close = |m: usize| {
+        if program.modules[m].args.is_empty() {
+            ""
+        } else {
+            " }"
+        }
+    };
+    let rebind = |m: usize| -> String {
+        program.modules[m]
+            .args
+            .iter()
+            .map(|arg| format!("let {0} = {0}.clone(); ", local(&arg.name)))
+            .collect()
+    };
+    line(w, "    let values: Vec<di::ValueFn> = vec![");
+    for &(m, e) in &wiring.values {
+        let ProviderEntry::UseValue { value, source, .. } = &program.modules[m].providers[e] else {
+            return Err("a value provider is not `useValue`".to_owned());
+        };
+        line(
+            w,
+            &format!("        // `useValue` ({}:{})", source.file, source.line),
+        );
+        let code = format!(
+            "move || -> Result<Value, Thrown> {{ Ok({}) }}",
+            expression(value, ctx)?
+        );
+        line(
+            w,
+            &format!("        Box::new({}{}),", closure(m, code), close(m)),
+        );
+    }
+    line(w, "    ];");
+    line(w, "    let factories: Vec<di::FactoryFn> = vec![");
+    for &(m, e) in &wiring.factories {
+        let ProviderEntry::UseFactory {
+            factory, source, ..
+        } = &program.modules[m].providers[e]
+        else {
+            return Err("a factory provider is not `useFactory`".to_owned());
+        };
+        line(
+            w,
+            &format!("        // `useFactory` ({}:{})", source.file, source.line),
+        );
+        let params: String = factory
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("let mut {} = di::arg(&args, {i}); ", local(p)))
+            .collect();
+        let head = format!(
+            "move |args: Vec<Value>| -> Result<Value, Thrown> {{ {}{params}",
+            rebind(m)
+        );
+        line(w, &format!("        Box::new({}", closure(m, head)));
+        if factory.is_async {
+            line(w, "            Ok(js::async_fn(async move {");
+            for body_line in function_body(&factory.body, ctx, 16)? {
+                line(w, &body_line);
+            }
+            line(w, "            }))");
+        } else {
+            for body_line in function_body(&factory.body, ctx, 12)? {
+                line(w, &body_line);
+            }
+        }
+        line(w, &format!("        }}{}),", close(m)));
+    }
+    line(w, "    ];");
+    line(w, "    let code = Code { classes, values, factories };");
     Ok(())
 }
 

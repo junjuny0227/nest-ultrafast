@@ -3,11 +3,13 @@
 //! Nest's startup errors as build diagnostics.
 
 use nest_ultrafast_runtime::di::{
-    self, ClassDef, Dep, Entry, Export, Graph, List, ModuleDef, ProviderDef, Token as DiToken,
-    WiringError,
+    self, Arg, ClassDef, Dep, Entry, Export, Graph, List, Make, ModuleDef, Provide, ProviderDef,
+    Token as DiToken, WiringError,
 };
 
-use crate::ir::{self, Enhancer, ModuleEntry, Program, Source, Token};
+use crate::ir::{
+    self, DepKind, Enhancer, ModuleEntry, Program, ProviderEntry, Source, Token, Usage,
+};
 
 /// The diagnostic code of wiring that Nest rejects at startup (docs/diagnostics.md).
 pub const WIRING_CODE: &str = "NU0009";
@@ -74,12 +76,30 @@ impl<'a> Class<'a> {
     }
 }
 
+/// How a class holds one of its dependencies, from what the plan gives it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// Always an instance of the class its type names: `Arc<T>`, called statically.
+    Static,
+    /// An instance of some class (`useClass`), or `undefined` (`@Optional()`): its
+    /// methods are called by name.
+    Dynamic,
+    /// A JavaScript value (`useValue`, `useFactory`): a field.
+    Value,
+    /// A provider of Nest's core module (`Reflector`).
+    Builtin,
+}
+
 /// The program's classes (providers, then controllers) and its [`Graph`]: class `i` of
 /// the graph is `classes[i]`, module `i` is `program.modules[i]`.
 pub struct Wiring<'a> {
     pub program: &'a Program,
     pub classes: Vec<Class<'a>>,
     pub graph: Graph,
+    /// The `useValue` providers, by [`di::Provide::Value`] index: `(module, entry)`.
+    pub values: Vec<(usize, usize)>,
+    /// The `useFactory` providers, by [`di::Provide::Factory`] index: `(module, entry)`.
+    pub factories: Vec<(usize, usize)>,
 }
 
 impl<'a> Wiring<'a> {
@@ -103,34 +123,47 @@ impl<'a> Wiring<'a> {
             symbols: Vec::new(),
         };
         // A class that the program names but that no module lists (a dependency that
-        // nobody provides, an export that nobody declares) gets a class of its own.
-        // No module provides it, so the container reports it by name, as Nest does.
+        // nobody provides, an export that nobody declares, a token class) gets a class
+        // of its own. No module provides it, so the container reports it by name, as
+        // Nest does.
         let mut extra: Vec<String> = Vec::new();
-        let mut class_or_placeholder = |graph: &mut Graph, id: &str, name: &str| {
-            class_index(id).unwrap_or_else(|| {
+        let mut symbols: Vec<String> = Vec::new();
+        let mut token = |graph: &mut Graph, token: &Token| match token {
+            Token::Class { id, name } => DiToken::Class(class_index(id).unwrap_or_else(|| {
                 let at = extra.iter().position(|e| e == id).unwrap_or_else(|| {
                     graph.classes.push(ClassDef::new(name, vec![]));
                     extra.push(id.to_owned());
                     extra.len() - 1
                 });
                 classes.len() + at
-            })
+            })),
+            Token::Undefined => DiToken::Undefined,
+            Token::Global { name } => DiToken::Global(name.clone()),
+            Token::Builtin { name } => DiToken::Builtin(name.clone()),
+            Token::String { value } => DiToken::Name(value.clone()),
+            Token::Symbol { id, description } => {
+                DiToken::Symbol(symbols.iter().position(|s| s == id).unwrap_or_else(|| {
+                    graph.symbols.push(description.clone());
+                    symbols.push(id.clone());
+                    symbols.len() - 1
+                }))
+            }
         };
         for (index, class) in classes.iter().enumerate() {
             let mut deps = Vec::new();
             for dep in class.deps() {
-                deps.push(Dep::new(match &dep.token {
-                    Token::Class { id, name } => {
-                        DiToken::Class(class_or_placeholder(&mut graph, id, name))
-                    }
-                    Token::Undefined => DiToken::Undefined,
-                    Token::Global { name } => DiToken::Global(name.clone()),
-                    Token::Builtin { name } => DiToken::Builtin(name.clone()),
-                }));
+                let mut def = Dep::new(token(&mut graph, &dep.token));
+                def.optional = dep.optional;
+                if dep.kind == DepKind::Property {
+                    def.key = Some(dep.name.clone());
+                }
+                deps.push(def);
             }
             graph.classes[index].deps = deps;
         }
-        for module in &program.modules {
+        let mut values = Vec::new();
+        let mut factories = Vec::new();
+        for (m, module) in program.modules.iter().enumerate() {
             let entries = |list: &[ModuleEntry], find: &dyn Fn(&str) -> Option<usize>| {
                 list.iter()
                     .map(|entry| match &entry.class {
@@ -139,18 +172,73 @@ impl<'a> Wiring<'a> {
                     })
                     .collect::<Result<Vec<_>, String>>()
             };
+            let mut providers = Vec::new();
+            for (e, entry) in module.providers.iter().enumerate() {
+                providers.push(match entry {
+                    ProviderEntry::Class { class: None, .. } => Entry::Undefined,
+                    ProviderEntry::Class {
+                        class: Some(id), ..
+                    } => Entry::Defined(ProviderDef::class(
+                        class_index(id).ok_or_else(|| unknown(id))?,
+                    )),
+                    ProviderEntry::UseClass {
+                        token: t, class, ..
+                    } => Entry::Defined(ProviderDef::new(
+                        token(&mut graph, t),
+                        Provide::Class(class_index(class).ok_or_else(|| unknown(class))?),
+                    )),
+                    ProviderEntry::UseValue { token: t, .. } => {
+                        values.push((m, e));
+                        Entry::Defined(ProviderDef::new(
+                            token(&mut graph, t),
+                            Provide::Value(values.len() - 1),
+                        ))
+                    }
+                    ProviderEntry::UseFactory {
+                        token: t, inject, ..
+                    } => {
+                        factories.push((m, e));
+                        let inject = inject
+                            .iter()
+                            .map(|i| {
+                                let mut dep = Dep::new(token(&mut graph, &i.token));
+                                dep.optional = i.optional;
+                                dep
+                            })
+                            .collect();
+                        Entry::Defined(ProviderDef::new(
+                            token(&mut graph, t),
+                            Provide::Factory {
+                                factory: factories.len() - 1,
+                                inject,
+                            },
+                        ))
+                    }
+                    ProviderEntry::UseExisting {
+                        token: t, existing, ..
+                    } => Entry::Defined(ProviderDef::new(
+                        token(&mut graph, t),
+                        Provide::Existing(token(&mut graph, existing)),
+                    )),
+                });
+            }
             let mut exports = Vec::new();
             for entry in &module.exports {
-                exports.push(match &entry.class {
-                    None => Entry::Undefined,
-                    Some(id) => Entry::Defined(match module_index(id) {
-                        Some(m) => Export::Module(m),
-                        None => Export::Token(DiToken::Class(class_or_placeholder(
-                            &mut graph,
-                            id,
-                            &entry.name,
-                        ))),
-                    }),
+                exports.push(match &entry.token {
+                    Token::Undefined => Entry::Undefined,
+                    // A module class: any module of that class (Nest compares classes).
+                    Token::Class { id, .. }
+                        if program.modules.iter().any(|other| &other.metatype == id) =>
+                    {
+                        Entry::Defined(Export::Module(
+                            program
+                                .modules
+                                .iter()
+                                .position(|other| &other.metatype == id)
+                                .expect("found above"),
+                        ))
+                    }
+                    t => Entry::Defined(Export::Token(token(&mut graph, t))),
                 });
             }
             let find = |id: &str| class_index(id).ok_or_else(|| unknown(id));
@@ -168,16 +256,11 @@ impl<'a> Wiring<'a> {
                 }
             }
             let def = ModuleDef::new(&module.name)
+                .metatype(&module.metatype)
+                .global(module.global)
                 .imports(entries(&module.imports, &module_index)?)
-                .providers(
-                    entries(&module.providers, &class_index)?
-                        .into_iter()
-                        .map(|entry| match entry {
-                            Entry::Defined(class) => Entry::Defined(ProviderDef::class(class)),
-                            Entry::Undefined => Entry::Undefined,
-                        })
-                        .collect(),
-                )
+                .dynamic_imports(module.dynamic_imports)
+                .providers(providers)
                 .controllers(entries(&module.controllers, &class_index)?)
                 .exports(exports)
                 .injectables(injectables)
@@ -188,10 +271,12 @@ impl<'a> Wiring<'a> {
             program,
             classes,
             graph,
+            values,
+            factories,
         })
     }
 
-    /// Where an error points: the import, entry, export or constructor parameter.
+    /// Where an error points: the import, entry, export or dependency.
     fn location(&self, error: &WiringError) -> &'a Source {
         let modules = &self.program.modules;
         match error {
@@ -202,22 +287,22 @@ impl<'a> Wiring<'a> {
                 module,
                 list,
                 index,
-            } => {
-                let list = match list {
-                    List::Providers => &modules[*module].providers,
-                    List::Controllers => &modules[*module].controllers,
-                    List::Exports => &modules[*module].exports,
-                };
-                &list[*index].source
-            }
+            } => match list {
+                List::Providers => modules[*module].providers[*index].source(),
+                List::Controllers => &modules[*module].controllers[*index].source,
+                List::Exports => &modules[*module].exports[*index].source,
+            },
             WiringError::UnknownExport { module, index } => {
                 &modules[*module].exports[*index].source
             }
             WiringError::UnknownDependency { site, .. }
             | WiringError::UndefinedDependency { site, .. } => match site {
                 di::Site::Class { class, dep } => &self.classes[*class].deps()[*dep].source,
-                di::Site::Provider { module, entry, .. } => {
-                    &modules[*module].providers[*entry].source
+                di::Site::Provider { module, entry, dep } => {
+                    match &modules[*module].providers[*entry] {
+                        ProviderEntry::UseFactory { inject, .. } => &inject[*dep].source,
+                        other => other.source(),
+                    }
                 }
             },
             WiringError::Circular { token } => match token {
@@ -260,7 +345,119 @@ impl<'a> Wiring<'a> {
             .plan()
             .map_err(|errors| self.diagnostics(&errors))
     }
+
+    /// How each class holds each of its dependencies (`shapes[class][dep]`), or the
+    /// dependencies whose provider gives something the class's code cannot use: an
+    /// instance where it reads a value, a value where it calls methods, an instance
+    /// passed to a factory.
+    pub fn shapes(&self, plan: &di::Plan) -> Result<Vec<Vec<Shape>>, Vec<Diagnostic>> {
+        // What a planned instance is: the class of an instance, or `None` for a value.
+        let made = |arg: &Arg| match arg {
+            Arg::Instance(i) => Some(plan.instances[*i].class()),
+            Arg::Undefined | Arg::Builtin => None,
+        };
+        let mut diagnostics = Vec::new();
+        let unsupported = |source: &Source, message: String| Diagnostic {
+            code: CUSTOM_PROVIDER_CODE,
+            message,
+            help: Some(SHAPE_HELP.to_owned()),
+            file: source.file.clone(),
+            line: source.line,
+            column: source.column,
+        };
+        let mut shapes = Vec::new();
+        for (c, class) in self.classes.iter().enumerate() {
+            let mut own = Vec::new();
+            for (d, dep) in class.deps().iter().enumerate() {
+                let got: Vec<Option<Option<usize>>> = plan
+                    .instances
+                    .iter()
+                    .filter(|p| p.make == Make::Class(c))
+                    .map(|p| made(&p.args[d]))
+                    .collect();
+                let instance_of = got.iter().flatten().flatten().next().copied();
+                let value = got.iter().flatten().any(Option::is_none);
+                let token = self.graph.token_name(&self.graph.classes[c].deps[d].token);
+                let shape = match (&dep.token, &dep.usage) {
+                    (Token::Builtin { .. }, _) => Shape::Builtin,
+                    (_, Usage::Value) => {
+                        if let Some(other) = instance_of {
+                            diagnostics.push(unsupported(
+                                &dep.source,
+                                format!(
+                                    "`{}` is used as a value here (its type is not a class of the application), but `{token}` is provided by an instance of `{}`: injecting class instances as values is not supported yet",
+                                    dep.name, self.graph.classes[other].name
+                                ),
+                            ));
+                        }
+                        Shape::Value
+                    }
+                    (_, Usage::Object { class: target }) => {
+                        if value {
+                            diagnostics.push(unsupported(
+                                &dep.source,
+                                format!(
+                                    "`{}` is an object whose methods are called here, but `{token}` is provided by a value (`useValue` or `useFactory`): calling methods of injected values is not supported yet",
+                                    dep.name
+                                ),
+                            ));
+                        }
+                        // Static when every instance gets an instance of the very class
+                        // the type names (a class that is never created is dynamic).
+                        let is_target = |other: &usize| {
+                            self.classes
+                                .get(*other)
+                                .is_some_and(|k| Some(k.id()) == target.as_deref())
+                        };
+                        let all_static = !got.is_empty()
+                            && got
+                                .iter()
+                                .all(|g| matches!(g, Some(Some(other)) if is_target(other)));
+                        if all_static {
+                            Shape::Static
+                        } else {
+                            Shape::Dynamic
+                        }
+                    }
+                };
+                own.push(shape);
+            }
+            shapes.push(own);
+        }
+        for planned in &plan.instances {
+            let Make::Factory(f) = planned.make else {
+                continue;
+            };
+            let (m, e) = self.factories[f];
+            let ProviderEntry::UseFactory { inject, .. } = &self.program.modules[m].providers[e]
+            else {
+                continue;
+            };
+            for (i, arg) in planned.args.iter().enumerate() {
+                if let Some(Some(other)) = made(arg) {
+                    diagnostics.push(unsupported(
+                        &inject[i].source,
+                        format!(
+                            "this factory gets an instance of `{}` here: factories that take class instances are not supported yet",
+                            self.graph.classes[other].name
+                        ),
+                    ));
+                }
+            }
+        }
+        if diagnostics.is_empty() {
+            Ok(shapes)
+        } else {
+            diagnostics.dedup();
+            Err(diagnostics)
+        }
+    }
 }
+
+/// The diagnostic code of providers nest-ultrafast cannot translate (docs/diagnostics.md).
+pub const CUSTOM_PROVIDER_CODE: &str = "NU0005";
+
+const SHAPE_HELP: &str = "nest-ultrafast holds an injected instance of a class as that class, and anything else as a JavaScript value; the dependency's declared type says which one the code expects";
 
 /// The classes Nest instantiates as injectables of `module`: the guards, interceptors
 /// and pipes that its controllers name by class, as `DependenciesScanner`
@@ -298,8 +495,13 @@ pub fn injectable_classes<'a>(program: &'a Program, module: &'a ir::Module) -> V
     ids
 }
 
-/// The wiring diagnostics of a program; empty when Nest would start it.
+/// The wiring diagnostics of a program: Nest's startup errors (`NU0009`), then
+/// providers whose kind the class's code cannot use (`NU0005`). Empty when Nest would
+/// start it and nest-ultrafast can build it.
 pub fn check(program: &Program) -> Result<Vec<Diagnostic>, String> {
     let wiring = Wiring::new(program)?;
-    Ok(wiring.plan().err().unwrap_or_default())
+    Ok(match wiring.plan() {
+        Err(diagnostics) => diagnostics,
+        Ok(plan) => wiring.shapes(&plan).err().unwrap_or_default(),
+    })
 }

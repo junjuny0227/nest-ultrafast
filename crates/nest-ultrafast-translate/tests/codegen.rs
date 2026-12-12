@@ -4,7 +4,7 @@
 use nest_ultrafast_translate::{check, generate, parse_ir};
 
 const IR: &str = r#"{
-  "irVersion": 5,
+  "irVersion": 6,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -15,16 +15,18 @@ const IR: &str = r#"{
     "afterListen": []
   },
   "modules": [
-    { "id": "AppModule", "name": "AppModule", "source": { "file": "src/app.module.ts", "line": 5, "column": 14 },
+    { "id": "AppModule", "name": "AppModule", "metatype": "AppModule", "source": { "file": "src/app.module.ts", "line": 5, "column": 14 },
+      "global": false, "dynamicImports": 0, "args": [],
       "imports": [{ "class": "CatsModule", "name": "CatsModule", "source": { "file": "src/app.module.ts", "line": 6, "column": 14 } }],
       "providers": [],
       "controllers": [{ "class": "AppController", "name": "AppController", "source": { "file": "src/app.module.ts", "line": 7, "column": 18 } }],
       "exports": [], "enhancers": [] },
-    { "id": "CatsModule", "name": "CatsModule", "source": { "file": "src/cats.module.ts", "line": 5, "column": 14 },
+    { "id": "CatsModule", "name": "CatsModule", "metatype": "CatsModule", "source": { "file": "src/cats.module.ts", "line": 5, "column": 14 },
+      "global": false, "dynamicImports": 0, "args": [],
       "imports": [],
-      "providers": [{ "class": "CatsService", "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 6, "column": 16 } }],
+      "providers": [{ "kind": "class", "class": "CatsService", "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 6, "column": 16 } }],
       "controllers": [{ "class": "CatsController", "name": "CatsController", "source": { "file": "src/cats.module.ts", "line": 7, "column": 18 } }],
-      "exports": [{ "class": "CatsService", "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 8, "column": 14 } }],
+      "exports": [{ "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 8, "column": 14 } }],
       "enhancers": [] }
   ],
   "providers": [
@@ -65,7 +67,7 @@ const IR: &str = r#"{
   "controllers": [
     { "id": "AppController", "name": "AppController", "path": null,
       "source": { "file": "src/app.controller.ts", "line": 3, "column": 14 },
-      "deps": [{ "name": "cats", "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "source": { "file": "src/app.controller.ts", "line": 4, "column": 15 } }],
+      "deps": [{ "name": "cats", "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "optional": false, "kind": "parameterProperty", "usage": { "kind": "object", "class": "CatsService" }, "source": { "file": "src/app.controller.ts", "line": 4, "column": 15 } }],
       "fields": [],
       "methods": [
         { "name": "onModuleInit", "params": [], "async": false, "source": { "file": "src/app.controller.ts", "line": 6, "column": 3 },
@@ -83,7 +85,7 @@ const IR: &str = r#"{
       "guards": [], "interceptors": [], "pipes": [], "metadata": [] },
     { "id": "CatsController", "name": "CatsController", "path": "cats",
       "source": { "file": "src/cats.controller.ts", "line": 3, "column": 14 },
-      "deps": [{ "name": "catsService", "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "source": { "file": "src/cats.controller.ts", "line": 4, "column": 15 } }],
+      "deps": [{ "name": "catsService", "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "optional": false, "kind": "parameterProperty", "usage": { "kind": "object", "class": "CatsService" }, "source": { "file": "src/cats.controller.ts", "line": 4, "column": 15 } }],
       "fields": [],
       "methods": [],
       "routes": [
@@ -136,6 +138,16 @@ impl CatsService {
             f_cats: Field::new(Value::array(vec![])),
             f_nextId: Field::new(Value::Number(1.0)),
         }))
+    }
+
+    /// A method by name: `None` when the class has none of that name.
+    fn __dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
+        let this = di::cast::<CatsService>(instance);
+        match method {
+            "create" => Some(this.create(di::arg(&args, 0))),
+            "findOne" => Some(this.find_one(di::arg(&args, 0))),
+            _ => None,
+        }
     }
 
     /// `create()` (src/cats.service.ts:8)
@@ -238,12 +250,17 @@ fn main() -> ExitCode {
         ],
         symbols: vec![],
     };
-    let factories = vec![
-        Factory::new(CatsService::__new),
+    let classes = vec![
+        Factory::new(CatsService::__new).dispatch(CatsService::__dispatch),
         Factory::new(AppController::__new).on_module_init(|i| di::cast::<AppController>(i).on_module_init()),
         Factory::new(CatsController::__new),
     ];
-    let container = match Container::start(&graph, Code::classes(factories)) {
+    let values: Vec<di::ValueFn> = vec![
+    ];
+    let factories: Vec<di::FactoryFn> = vec![
+    ];
+    let code = Code { classes, values, factories };
+    let container = match Container::start(&graph, code) {
         Ok(container) => container,
         Err(message) => {
             eprintln!("nest-ultrafast: {message}");
@@ -274,7 +291,7 @@ fn generates_classes_container_and_route_table() {
 fn reports_wiring_nest_rejects_at_its_source() {
     // CatsModule stops exporting CatsService, which AppController needs.
     let program = parse_ir(&IR.replace(
-        r#""exports": [{ "class": "CatsService", "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 8, "column": 14 } }]"#,
+        r#""exports": [{ "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 8, "column": 14 } }]"#,
         r#""exports": []"#,
     ))
     .expect("valid IR");
@@ -331,14 +348,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 5", "\"irVersion\": 4")).unwrap_err();
-    assert!(error.contains("IR version 4"), "{error}");
+    let error = parse_ir(&IR.replace("\"irVersion\": 6", "\"irVersion\": 5")).unwrap_err();
+    assert!(error.contains("IR version 5"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 5", "\"irVersion\": 5, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 6", "\"irVersion\": 6, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 
@@ -347,4 +364,27 @@ fn rejects_unknown_exception_classes() {
     let program = parse_ir(&IR.replace("NotFoundException", "MadeUpException")).expect("valid IR");
     let error = generate(&program).unwrap_err();
     assert!(error.contains("MadeUpException"), "{error}");
+}
+
+#[test]
+fn reports_a_value_where_methods_are_called() {
+    // CatsModule provides CatsService as a value; the controllers call its methods.
+    let program = parse_ir(&IR.replace(
+        r#"{ "kind": "class", "class": "CatsService", "name": "CatsService", "source": { "file": "src/cats.module.ts", "line": 6, "column": 16 } }"#,
+        r#"{ "kind": "useValue", "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "value": { "kind": "null" }, "source": { "file": "src/cats.module.ts", "line": 6, "column": 16 } }"#,
+    ))
+    .expect("valid IR");
+    let diagnostics = check(&program).unwrap();
+    assert_eq!(diagnostics.len(), 2, "{diagnostics:?}");
+    assert_eq!(diagnostics[0].code, "NU0005");
+    assert_eq!(
+        (diagnostics[0].file.as_str(), diagnostics[0].line),
+        ("src/app.controller.ts", 4)
+    );
+    assert!(
+        diagnostics[0]
+            .message
+            .starts_with("`cats` is an object whose methods are called here, but `CatsService` is provided by a value"),
+        "{diagnostics:?}"
+    );
 }

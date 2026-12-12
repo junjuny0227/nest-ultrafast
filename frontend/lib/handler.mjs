@@ -199,6 +199,53 @@ export function compileInitializer({ program, checker }, expression, bag) {
   return compiler.run(bag, () => compiler.expression(expression));
 }
 
+/**
+ * Reads a provider's `useValue` or a dynamic module's argument: an expression without
+ * `this`. `locals` are `[symbol, name]` of the dynamic module method's parameters it may
+ * use; module-level `const`s of literals are inlined.
+ */
+export function compileExpression({ program, checker }, expression, bag, locals = []) {
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = new Set();
+  compiler.constants = true;
+  for (const [symbol, name] of locals) compiler.declare(symbol, name);
+  return compiler.run(bag, () => compiler.expression(expression));
+}
+
+/**
+ * Reads a `useFactory` function (arrow or function expression, sync or async):
+ * `{ params, async, body }`, or null after a diagnostic. Nest awaits what it returns.
+ */
+export function compileFactory({ program, checker }, fn, bag, locals = []) {
+  const async = isAsync(fn);
+  const compiler = new Compiler(program, checker, null, { async, route: false, returnsPromise: true });
+  compiler.assigned = assignedSymbols(checker, fn.body);
+  compiler.constants = true;
+  return compiler.run(bag, () => {
+    if (fn.asteriskToken) throw new Unsupported(fn, 'generator functions are not supported');
+    for (const [symbol, name] of locals) {
+      if (compiler.assigned.has(symbol)) throw new Unsupported(fn, `assigning \`${name}\` inside a factory is not supported yet`);
+      compiler.declare(symbol, name);
+    }
+    const params = fn.parameters.map((parameter) => {
+      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
+        throw new Unsupported(parameter, 'factory parameters must be plain names (no defaults, rest or destructuring) here');
+      }
+      const name = asciiName(parameter.name);
+      compiler.declare(resolveSymbol(checker, parameter.name), name);
+      return name;
+    });
+    let body;
+    if (ts.isBlock(fn.body)) {
+      body = compiler.statements(fn.body.statements);
+    } else {
+      compiler.promiseOk = true;
+      body = [{ kind: 'return', value: compiler.expression(fn.body) }];
+    }
+    return { params, async, body };
+  });
+}
+
 class Compiler {
   constructor(program, checker, owner, fn) {
     this.program = program;
@@ -221,6 +268,8 @@ class Compiler {
     this.appSymbol = null;
     /** String keys read with `Reflector`, checked against the keys the app sets. */
     this.reflectedKeys = [];
+    /** Module-level `const`s of literals are read as their value (provider code). */
+    this.constants = false;
   }
 
   run(bag, read) {
@@ -483,6 +532,8 @@ class Compiler {
       if (node.text === 'Infinity') return { kind: 'number', value: 'Infinity' };
     }
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return { kind: 'undefined' };
+    const constant = this.constants ? constantLiteral(symbol) : null;
+    if (constant) return this.expression(constant);
     throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
   }
 
@@ -736,10 +787,20 @@ class Compiler {
         if (this.owner?.deps.has(dependency)) {
           const target = this.owner.deps.get(dependency);
           const method = target && findMethod(target, name);
-          if (!method) {
-            throw new Unsupported(callee.name, `\`${name}\` is not a method of \`${target?.name?.text ?? dependency}\` that can be called here`, THIS_HELP);
+          if (method) return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method);
+          // A method the type declares without a body (an interface, an abstract
+          // class): called by name on whatever the token's provider is.
+          const declared = this.checker.getTypeAtLocation(receiver).getProperty(name);
+          if (declared && this.checker.getTypeOfSymbolAtLocation(declared, receiver).getCallSignatures().length > 0) {
+            return {
+              kind: 'methodCall',
+              receiver: { kind: 'dependency', name: dependency },
+              class: null,
+              method: name,
+              args: node.arguments.map((arg) => this.expression(arg)),
+            };
           }
-          return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method);
+          throw new Unsupported(callee.name, `\`${name}\` is not a method of \`${target?.name?.text ?? dependency}\` that can be called here`, THIS_HELP);
         }
       }
       // `array.push(...)`, `array.find((x) => ...)`, ... An `any` receiver (such as
@@ -1105,6 +1166,23 @@ const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, fo
 const ENHANCER_HELP =
   'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`; pipes `metadata.type` and `metadata.data`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
+
+/** The initializer of a module-level `const` holding a literal, for `symbol`. */
+function constantLiteral(symbol) {
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return null;
+  if (!ts.isSourceFile(declaration.parent.parent.parent) || !declaration.initializer) return null;
+  const init = unwrap(declaration.initializer);
+  const literal =
+    ts.isStringLiteral(init) ||
+    ts.isNoSubstitutionTemplateLiteral(init) ||
+    ts.isNumericLiteral(init) ||
+    init.kind === ts.SyntaxKind.TrueKeyword ||
+    init.kind === ts.SyntaxKind.FalseKeyword ||
+    init.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isPrefixUnaryExpression(init) && init.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(init.operand));
+  return literal ? init : null;
+}
 
 function isThis(node) {
   return unwrap(node).kind === ts.SyntaxKind.ThisKeyword;

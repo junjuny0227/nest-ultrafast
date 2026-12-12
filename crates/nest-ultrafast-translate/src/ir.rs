@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 5;
+pub const IR_VERSION: u32 = 6;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -192,24 +192,123 @@ pub enum Fallback {
     Falsy,
 }
 
-/// A `@Module()` class.
+/// A module: a `@Module()` class, or one dynamic module of it (one call of a static
+/// method that returns `{ module, ... }`), with the class's metadata first.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Module {
-    /// Unique among all classes; the class name unless two classes share it.
+    /// Unique among all classes and modules; the class name unless taken.
     pub id: String,
+    /// The class name.
     pub name: String,
+    /// The id of the module class (`id` for a `@Module()` class itself).
+    pub metatype: String,
     pub source: Source,
+    /// `@Global()` on the class, or `global: true` in the dynamic module.
+    pub global: bool,
     /// Module ids, in the order of the `imports` array.
     pub imports: Vec<ModuleEntry>,
-    /// Provider ids, in the order of the `providers` array.
-    pub providers: Vec<ModuleEntry>,
+    /// How many of the last `imports` come from the dynamic module object.
+    pub dynamic_imports: usize,
+    /// The `providers` array, in order (without the `APP_*` entries).
+    pub providers: Vec<ProviderEntry>,
     /// Controller ids, in the order of the `controllers` array.
     pub controllers: Vec<ModuleEntry>,
-    /// Provider or module ids, in the order of the `exports` array.
-    pub exports: Vec<ModuleEntry>,
+    /// The `exports` array, in order.
+    pub exports: Vec<ExportEntry>,
     /// `APP_GUARD`, `APP_INTERCEPTOR` and `APP_PIPE` entries of `providers`, in order.
     pub enhancers: Vec<AppEnhancer>,
+    /// A dynamic module's method parameters, each with the argument of the call, which
+    /// its providers' values and factories may use.
+    pub args: Vec<ModuleArg>,
+}
+
+/// A parameter of a dynamic module's method and the argument it gets.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModuleArg {
+    pub name: String,
+    /// A constant expression, evaluated once when the application starts.
+    pub value: Expr,
+}
+
+/// An entry of `providers`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ProviderEntry {
+    /// A class listed by itself; `None` when it is `undefined` (a circular import).
+    Class {
+        class: Option<String>,
+        name: String,
+        source: Source,
+    },
+    /// `{ provide, useClass }`
+    UseClass {
+        token: Token,
+        class: String,
+        source: Source,
+    },
+    /// `{ provide, useValue }`
+    UseValue {
+        token: Token,
+        value: Expr,
+        source: Source,
+    },
+    /// `{ provide, useFactory, inject }`
+    UseFactory {
+        token: Token,
+        factory: Function,
+        inject: Vec<InjectEntry>,
+        source: Source,
+    },
+    /// `{ provide, useExisting }`
+    UseExisting {
+        token: Token,
+        existing: Token,
+        source: Source,
+    },
+}
+
+impl ProviderEntry {
+    pub fn source(&self) -> &Source {
+        match self {
+            ProviderEntry::Class { source, .. }
+            | ProviderEntry::UseClass { source, .. }
+            | ProviderEntry::UseValue { source, .. }
+            | ProviderEntry::UseFactory { source, .. }
+            | ProviderEntry::UseExisting { source, .. } => source,
+        }
+    }
+}
+
+/// A `useFactory` function.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Function {
+    pub params: Vec<String>,
+    #[serde(rename = "async")]
+    pub is_async: bool,
+    pub body: Vec<Stmt>,
+}
+
+/// An entry of a factory's `inject`: a token, or `{ token, optional }`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct InjectEntry {
+    pub token: Token,
+    pub optional: bool,
+    pub source: Source,
+}
+
+/// An entry of `exports`: a token, or a module class (a [`Token::Class`] whose id is a
+/// module's `metatype`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExportEntry {
+    pub token: Token,
+    /// The entry as written.
+    pub name: String,
+    pub source: Source,
 }
 
 /// One element of a `@Module()` array.
@@ -262,17 +361,45 @@ pub struct Provider {
     pub methods: Vec<Method>,
 }
 
-/// A constructor parameter property: `private readonly cats: CatsService`.
+/// A dependency: a constructor parameter (`private readonly cats: CatsService`), or a
+/// property with `@Inject()`. Constructor parameters come first.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Dep {
-    /// The property name.
+    /// The parameter or property name.
     pub name: String,
     pub token: Token,
+    /// `@Optional()`
+    pub optional: bool,
+    pub kind: DepKind,
+    pub usage: Usage,
     pub source: Source,
 }
 
-/// What `design:paramtypes` holds for a constructor parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DepKind {
+    /// A constructor parameter that is not a property.
+    Parameter,
+    /// A constructor parameter property (`private readonly x: T`).
+    ParameterProperty,
+    /// A class property with `@Inject()`, set after the constructor.
+    Property,
+}
+
+/// How the class's code uses a dependency, from its declared type.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Usage {
+    /// A JavaScript value: read and written like a field.
+    Value,
+    /// An object whose methods are called: typed with class `class` of the application,
+    /// or with another type that has methods (`None`).
+    Object { class: Option<String> },
+}
+
+/// An injection token: what `@Inject()` names, or what `design:paramtypes` holds for a
+/// constructor parameter.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Token {
@@ -286,6 +413,10 @@ pub enum Token {
     Global { name: String },
     /// A provider of Nest's global core module, such as `Reflector`.
     Builtin { name: String },
+    /// A string token (`@Inject('CONFIG')`).
+    String { value: String },
+    /// A symbol token: `id` names the `Symbol()` call (or the `const` holding it).
+    Symbol { id: String, description: String },
 }
 
 /// A class field: `private cats: Cat[] = [];`
@@ -499,10 +630,11 @@ pub enum Expr {
         args: Vec<Expr>,
     },
     /// `this.method(args)` or `this.dependency.method(args)`. `class` is the id of the
-    /// class that declares the method.
+    /// class that declares the method, `None` when the dependency's type is not a class
+    /// of the application (the method is called by name).
     MethodCall {
         receiver: Receiver,
-        class: String,
+        class: Option<String>,
         method: String,
         args: Vec<Expr>,
     },

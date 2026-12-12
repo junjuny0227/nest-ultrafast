@@ -4,6 +4,8 @@ import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
 import {
+  compileExpression,
+  compileFactory,
   compileFunction,
   compileInitializer,
   constantStatus,
@@ -63,7 +65,9 @@ const RESERVED_HEADERS = new Set([
   'upgrade',
 ]);
 
-const DI_HELP = 'M2 translates `@Injectable()` class providers, constructor injection by type, and `imports`/`exports` of `@Module()` classes';
+const DI_HELP =
+  'nest-ultrafast translates `@Injectable()` classes, custom providers (`useClass`, `useValue`, `useFactory`, `useExisting`) under class, string and `Symbol()` tokens, `@Inject()`, `@Optional()`, and `@Module()` classes and their own dynamic modules (`static register(...)` returning `{ module, ... }`)';
+const TOKEN_HELP = 'a token is a class, a string, or a `const` holding a string or a `Symbol()`';
 
 /**
  * Reads the application from the root module: modules depth first (Nest's scan order),
@@ -96,14 +100,18 @@ class IdAllocator {
   }
 
   idOf(declaration) {
-    if (!this.byClass.has(declaration)) {
-      const base = declaration.name?.text ?? 'Anonymous';
+    return this.idFor(declaration, declaration.name?.text ?? 'Anonymous');
+  }
+
+  /** A unique id for `key` (a class, a dynamic module call, a symbol), from `base`. */
+  idFor(key, base) {
+    if (!this.byClass.has(key)) {
       let id = base;
       for (let n = 2; this.used.has(id); n++) id = `${base}_${n}`;
       this.used.add(id);
-      this.byClass.set(declaration, id);
+      this.byClass.set(key, id);
     }
-    return this.byClass.get(declaration);
+    return this.byClass.get(key);
   }
 }
 
@@ -118,6 +126,10 @@ class AppReader {
     this.modules = new Map();
     this.controllers = new Map();
     this.providers = new Map();
+    /** Module classes whose decorators and members were checked. */
+    this.moduleClasses = new Set();
+    /** Symbol tokens: declaration or `Symbol()` call -> IR token. */
+    this.symbols = new Map();
     /** class declaration -> { ir, problem: { node, message } | null } */
     this.dtos = new Map();
     /** Handler parameters typed with a class: checked once every pipe is known. */
@@ -128,10 +140,15 @@ class AppReader {
     return (ts.getDecorators(declaration) ?? []).map((d) => describeDecorator(this.checker, d));
   }
 
-  /** A `@Module()` class. `scope` is the chain of modules that imported it (Nest's scope). */
-  module(declaration, scope) {
-    if (this.modules.has(declaration)) return;
-    this.modules.set(declaration, null);
+  /**
+   * A `@Module()` class, or one dynamic module of it (`dynamic`: a call of a static
+   * method that returns `{ module, ... }`, read by `dynamicModule`). `scope` is the chain
+   * of modules that imported it (Nest's scope).
+   */
+  module(declaration, scope, dynamic = null) {
+    const key = dynamic?.call ?? declaration;
+    if (this.modules.has(key)) return;
+    this.modules.set(key, null);
     const { bag } = this;
     const decorators = this.decorators(declaration);
     const moduleDecorator = decorators.find((d) => d.nest?.name === 'Module');
@@ -139,34 +156,51 @@ class AppReader {
       bag.at(declaration.name ?? declaration, Code.MODULE_METADATA, `\`${declaration.name?.text}\` is not a @Module() class`);
       return;
     }
-    rejectOtherDecorators(decorators, moduleDecorator, bag);
-    for (const member of declaration.members) {
-      if (!ts.isSemicolonClassElement(member)) {
-        bag.at(member, Code.CLASS_MEMBER, 'module classes with members are not supported yet', { help: DI_HELP });
+    const globalDecorator = decorators.find((d) => d.nest?.name === 'Global');
+    if (!this.moduleClasses.has(declaration)) {
+      this.moduleClasses.add(declaration);
+      for (const decorator of decorators) {
+        if (decorator === moduleDecorator) continue;
+        if (decorator === globalDecorator && decorator.args?.length === 0) continue;
+        bag.at(decorator.node, Code.DECORATOR, decorator === globalDecorator ? '`@Global` must be called: `@Global()`' : `\`@${decorator.text}\` is not supported yet`);
+      }
+      for (const member of declaration.members) {
+        if (ts.isSemicolonClassElement(member)) continue;
+        // `static forRoot(...)`: read where it is called (`dynamicModule`).
+        const isStatic = (ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+        if (ts.isMethodDeclaration(member) && isStatic) continue;
+        bag.at(member, Code.CLASS_MEMBER, 'module classes with members other than static methods are not supported yet', { help: DI_HELP });
+      }
+      const extendsClause = declaration.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
+      if (extendsClause) {
+        bag.at(extendsClause, Code.CLASS_MEMBER, 'module inheritance is not supported yet');
       }
     }
-    const extendsClause = declaration.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
-    if (extendsClause) {
-      bag.at(extendsClause, Code.CLASS_MEMBER, 'module inheritance is not supported yet');
-    }
 
+    // The class's id first: a dynamic module of it gets the next free one.
+    const metatype = this.ids.idOf(declaration);
     const ir = {
-      id: this.ids.idOf(declaration),
+      id: dynamic ? this.ids.idFor(key, declaration.name.text) : metatype,
       name: declaration.name.text,
-      source: bag.source(declaration.name),
+      metatype,
+      source: bag.source(dynamic ? dynamic.call : declaration.name),
+      global: Boolean(globalDecorator) || Boolean(dynamic?.global),
       imports: [],
+      dynamicImports: 0,
       providers: [],
       controllers: [],
       exports: [],
       enhancers: [],
+      args: dynamic?.args ?? [],
     };
-    this.modules.set(declaration, ir);
+    this.modules.set(key, ir);
     const [metadata, ...extra] = moduleDecorator.args ?? [];
     if (extra.length > 0 || (metadata && !ts.isObjectLiteralExpression(metadata))) {
       bag.at(moduleDecorator.node, Code.MODULE_METADATA, '@Module() takes one object literal');
       return;
     }
     const inner = [...scope, declaration.name.text];
+    // `@Module()` metadata first, then the dynamic module's (`reflectDynamicMetadata`).
     for (const property of metadata?.properties ?? []) {
       const key = ts.isPropertyAssignment(property) ? stringLiteral(property.name) ?? property.name.getText() : null;
       const list = key && ts.isArrayLiteralExpression(property.initializer) ? property.initializer.elements : null;
@@ -178,23 +212,293 @@ class AppReader {
         bag.at(property, Code.MODULE_METADATA, `unknown module metadata \`${key}\``);
         continue;
       }
-      list.forEach((element, index) => {
-        if (key === 'providers' && ts.isObjectLiteralExpression(unwrapExpression(element))) {
-          const enhancer = this.appEnhancer(unwrapExpression(element));
-          if (enhancer !== false) {
-            if (enhancer) ir.enhancers.push(enhancer);
-            return;
-          }
-        }
-        const entry = this.entry(declaration, key, element);
-        if (!entry) return;
-        ir[key].push(entry.ir);
-        if (!entry.target) return;
-        if (key === 'imports') this.imported(entry.target, element, inner, index, declaration);
-        else if (key === 'providers') this.provider(entry.target, element);
-        else if (key === 'controllers') this.controller(entry.target, element);
-      });
+      this.metadataList(declaration, ir, key, list, inner, []);
     }
+    if (!dynamic) return;
+    for (const { key: name, list } of dynamic.lists) {
+      const before = ir.imports.length;
+      this.metadataList(dynamic.method, ir, name, list, inner, dynamic.locals);
+      if (name === 'imports') ir.dynamicImports += ir.imports.length - before;
+    }
+  }
+
+  /**
+   * The entries of one metadata array of `ir`: `host` is the class or function whose
+   * code holds them (for Node's load order), `locals` the parameters of a dynamic
+   * module's method that its values may use.
+   */
+  metadataList(host, ir, key, list, inner, locals) {
+    const { bag } = this;
+    const hostClass = ts.isClassDeclaration(host) ? host : host.parent;
+    list.forEach((element) => {
+      const node = unwrapExpression(element);
+      if (key === 'providers' && ts.isObjectLiteralExpression(node)) {
+        const enhancer = this.appEnhancer(node);
+        if (enhancer !== false) {
+          if (enhancer) ir.enhancers.push(enhancer);
+          return;
+        }
+        const provider = this.customProvider(hostClass, node, locals);
+        if (provider) ir.providers.push(provider);
+        return;
+      }
+      if (key === 'imports' && !ts.isSpreadElement(node)) {
+        const dynamic = this.dynamicModule(hostClass, node);
+        if (dynamic === null) return;
+        if (dynamic) {
+          this.module(dynamic.declaration, inner, dynamic);
+          const imported = this.modules.get(dynamic.call);
+          ir.imports.push({ class: imported?.id ?? null, name: element.getText(), source: bag.source(element) });
+          return;
+        }
+      }
+      if (key === 'exports' && !ts.isSpreadElement(node) && !ts.isCallExpression(node) && !ts.isObjectLiteralExpression(node)) {
+        const target = classDeclarationOf(this.checker, node);
+        if (!target || isFromPackage(target)) {
+          const token = this.tokenOf(hostClass, node);
+          if (token) ir.exports.push({ token, name: element.getText(), source: bag.source(element) });
+          return;
+        }
+      }
+      const entry = this.entry(hostClass, key, element);
+      if (!entry) return;
+      if (key === 'exports') {
+        const { class: id, name, source } = entry.ir;
+        ir.exports.push({ token: id === null ? { kind: 'undefined' } : { kind: 'class', id, name }, name, source });
+        return;
+      }
+      if (key === 'providers') {
+        ir.providers.push({ kind: 'class', ...entry.ir });
+      } else {
+        ir[key].push(entry.ir);
+      }
+      if (!entry.target) return;
+      if (key === 'imports') this.imported(entry.target, element, inner, ir.imports.length - 1, hostClass);
+      else if (key === 'providers') this.provider(entry.target, element);
+      else if (key === 'controllers') this.controller(entry.target, element);
+    });
+  }
+
+  /**
+   * `CounterModule.register({ ... })` in `imports`: a static method of a `@Module()`
+   * class of the application that returns `{ module, imports, providers, controllers,
+   * exports, global }`. Returns what `module()` reads, null after a diagnostic, false
+   * when the element is no call.
+   */
+  dynamicModule(host, node) {
+    const { bag, checker } = this;
+    let call = node;
+    if (ts.isIdentifier(node)) {
+      // `const Counter = CounterModule.register(...)`, used once or more: one module.
+      const declaration = resolveSymbol(checker, node)?.declarations?.[0];
+      const init = declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer
+        ? unwrapExpression(declaration.initializer)
+        : null;
+      if (!init || !ts.isCallExpression(init)) return false;
+      call = init;
+    }
+    if (!ts.isCallExpression(call)) return false;
+    const fail = (at, message) => {
+      bag.at(at, Code.MODULE_METADATA, message, { help: DI_HELP });
+      return null;
+    };
+    const callee = unwrapExpression(call.expression);
+    if (packageExport(checker, callee, ['@nestjs/common'])?.name === 'forwardRef') return fail(node, '`forwardRef()` are not supported yet');
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return fail(node, 'dynamic modules are not supported yet');
+    const owner = classDeclarationOf(checker, unwrapExpression(callee.expression));
+    if (!owner || isFromPackage(owner)) {
+      const name = callee.getText();
+      return fail(node, `dynamic modules of packages are not supported yet (\`${name}()\`)`);
+    }
+    const value = this.loads.valueAt(host, owner);
+    if (value !== 'class') {
+      if (value === 'ReferenceError') this.referenceError(callee.expression);
+      else fail(callee.expression, `\`${owner.name.text}\` is \`undefined\` here (a circular import): calling \`${callee.name.text}()\` on it would throw`);
+      return null;
+    }
+    const method = owner.members.find(
+      (m) =>
+        ts.isMethodDeclaration(m) &&
+        m.body &&
+        ts.isIdentifier(m.name) &&
+        m.name.text === callee.name.text &&
+        (ts.getModifiers(m) ?? []).some((mod) => mod.kind === ts.SyntaxKind.StaticKeyword),
+    );
+    if (!method) return fail(callee.name, `\`${callee.getText()}\` is not a static method of \`${owner.name.text}\` with a body`);
+    if (isAsync(method)) return fail(method, 'async dynamic modules are not supported yet');
+    const [only, ...rest] = method.body.statements;
+    const returned = rest.length === 0 && only && ts.isReturnStatement(only) && only.expression ? unwrapExpression(only.expression) : null;
+    if (!returned || !ts.isObjectLiteralExpression(returned)) {
+      return fail(only ?? method, 'a dynamic module\'s method must be a single `return { module: ..., ... }` here');
+    }
+    // The parameters and the call's arguments, evaluated once (by the call).
+    const locals = [];
+    const args = [];
+    for (const [index, parameter] of method.parameters.entries()) {
+      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer || !parameterName(parameter.name)) {
+        return fail(parameter, 'parameters of a dynamic module\'s method must be plain names (no defaults, rest or destructuring) here');
+      }
+      const arg = call.arguments[index];
+      if (arg && ts.isSpreadElement(arg)) return fail(arg, 'spread arguments are not supported yet');
+      const value = arg ? compileExpression(this.project, arg, bag) : { kind: 'undefined' };
+      if (!value) return null;
+      locals.push([resolveSymbol(checker, parameter.name), parameter.name.text]);
+      args.push({ name: parameter.name.text, value });
+    }
+    for (const extra of call.arguments.slice(method.parameters.length)) {
+      if (!compileExpression(this.project, extra, bag)) return null;
+    }
+    let declaration = null;
+    let global = false;
+    const lists = [];
+    for (const property of returned.properties) {
+      const name = ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? property.name.text : null;
+      if (name === 'module') {
+        declaration = classDeclarationOf(checker, unwrapExpression(property.initializer));
+        if (!declaration || isFromPackage(declaration) || !this.decorators(declaration).some((d) => d.nest?.name === 'Module')) {
+          return fail(property.initializer, '`module` must be a @Module() class of this application');
+        }
+      } else if (name === 'global') {
+        const flag = unwrapExpression(property.initializer);
+        if (flag.kind !== ts.SyntaxKind.TrueKeyword && flag.kind !== ts.SyntaxKind.FalseKeyword) return fail(flag, '`global` must be `true` or `false` here');
+        global = flag.kind === ts.SyntaxKind.TrueKeyword;
+      } else if (['imports', 'providers', 'controllers', 'exports'].includes(name)) {
+        const list = unwrapExpression(property.initializer);
+        if (!ts.isArrayLiteralExpression(list)) return fail(property.initializer, `\`${name}\` must be an array literal here`);
+        lists.push({ key: name, list: list.elements });
+      } else {
+        return fail(property, name ? `\`${name}\` in a dynamic module is not supported yet` : 'dynamic module properties must be `key: value` entries here');
+      }
+    }
+    if (!declaration) return fail(returned, 'a dynamic module needs `module: <the module class>`');
+    return { call, declaration, global, lists, method, locals, args };
+  }
+
+  /**
+   * `{ provide: token, useClass | useValue | useFactory (with inject) | useExisting }`
+   * in `providers`, as IR; null after a diagnostic.
+   */
+  customProvider(host, element, locals) {
+    const { bag, checker } = this;
+    const fail = (node, message) => {
+      bag.at(node, Code.MODULE_METADATA, message, { help: DI_HELP });
+      return null;
+    };
+    const properties = new Map();
+    for (const property of element.properties) {
+      const name = ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? property.name.text : null;
+      if (!name || !['provide', 'useClass', 'useValue', 'useFactory', 'useExisting', 'inject'].includes(name)) {
+        return fail(property, name ? `\`${name}\` in a custom provider is not supported yet` : 'custom provider properties must be `key: value` entries here');
+      }
+      properties.set(name, property.initializer);
+    }
+    const provide = properties.get('provide');
+    if (!provide) return fail(element, 'a custom provider needs `provide`');
+    const core = packageExport(checker, unwrapExpression(provide), ['@nestjs/core']);
+    if (core && core.name.startsWith('APP_')) return fail(provide, `\`${core.name}\` providers are not supported yet`);
+    const kinds = ['useClass', 'useValue', 'useFactory', 'useExisting'].filter((k) => properties.has(k));
+    if (kinds.length !== 1) return fail(element, 'a custom provider takes exactly one of `useClass`, `useValue`, `useFactory` and `useExisting`');
+    const [kind] = kinds;
+    if (properties.has('inject') && kind !== 'useFactory') return fail(properties.get('inject'), '`inject` belongs to `useFactory`');
+    const token = this.tokenOf(host, provide);
+    if (!token) return null;
+    if (token.kind === 'undefined') return fail(provide, 'a provider token that is `undefined` here (a circular import) is not supported');
+    const source = bag.source(element);
+    const value = properties.get(kind);
+    if (kind === 'useClass') {
+      const target = classDeclarationOf(checker, unwrapExpression(value));
+      if (!target || isFromPackage(target)) return fail(value, '`useClass` takes a class of this application');
+      const loaded = this.loads.valueAt(host, target);
+      if (loaded === 'ReferenceError') {
+        this.referenceError(value);
+        return null;
+      }
+      if (loaded !== 'class') return fail(value, 'a `useClass` class that is `undefined` here (a circular import) is not supported');
+      this.provider(target, value, { requireInjectable: false });
+      return { kind: 'useClass', token, class: this.ids.idOf(target), source };
+    }
+    if (kind === 'useValue') {
+      const compiled = compileExpression(this.project, value, bag, locals);
+      return compiled && { kind: 'useValue', token, value: compiled, source };
+    }
+    if (kind === 'useExisting') {
+      const existing = this.tokenOf(host, value);
+      return existing && { kind: 'useExisting', token, existing, source };
+    }
+    const fn = unwrapExpression(value);
+    if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return fail(value, '`useFactory` takes an arrow function or a function expression here');
+    const inject = [];
+    const list = properties.get('inject');
+    if (list) {
+      const array = unwrapExpression(list);
+      if (!ts.isArrayLiteralExpression(array)) return fail(list, '`inject` must be an array literal here');
+      for (const item of array.elements) {
+        const node = unwrapExpression(item);
+        if (ts.isObjectLiteralExpression(node)) {
+          // `{ token, optional: true }`
+          const get = (name) => node.properties.find((p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === name);
+          const tokenProperty = get('token');
+          const optional = get('optional');
+          const flag = optional && unwrapExpression(optional.initializer);
+          if (!tokenProperty || !optional || node.properties.length !== 2 || (flag.kind !== ts.SyntaxKind.TrueKeyword && flag.kind !== ts.SyntaxKind.FalseKeyword)) {
+            return fail(item, '`inject` entries are tokens or `{ token, optional: true | false }` here');
+          }
+          const dep = this.tokenOf(host, tokenProperty.initializer);
+          if (!dep) return null;
+          inject.push({ token: dep, optional: flag.kind === ts.SyntaxKind.TrueKeyword, source: bag.source(item) });
+        } else {
+          const dep = this.tokenOf(host, item);
+          if (!dep) return null;
+          inject.push({ token: dep, optional: false, source: bag.source(item) });
+        }
+      }
+    }
+    const factory = compileFactory(this.project, fn, bag, locals);
+    return factory && { kind: 'useFactory', token, factory, inject, source };
+  }
+
+  /**
+   * An injection token as the IR's `Token`: a class, a string (literal or `const`), or a
+   * symbol (`Symbol('x')`, or a `const` holding one). Null after a diagnostic.
+   */
+  tokenOf(host, original) {
+    const { bag, checker } = this;
+    const node = unwrapExpression(original);
+    const literal = stringLiteral(node);
+    if (literal !== null) return { kind: 'string', value: literal };
+    if (isSymbolCall(this.project, node)) return this.symbolToken(node, node);
+    if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+      const symbol = resolveSymbol(checker, node);
+      const declaration = symbol?.declarations?.[0];
+      const target = symbol?.declarations?.find(ts.isClassDeclaration);
+      if (target) {
+        if (isFromPackage(target)) return { kind: 'class', id: this.ids.idOf(target), name: target.name.text };
+        const value = this.loads.valueAt(host, target);
+        if (value === 'ReferenceError') {
+          this.referenceError(node);
+          return null;
+        }
+        if (value === 'undefined') return { kind: 'undefined' };
+        return { kind: 'class', id: this.ids.idOf(target), name: target.name.text };
+      }
+      if (declaration && ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer) {
+        const init = unwrapExpression(declaration.initializer);
+        const text = stringLiteral(init);
+        if (text !== null) return { kind: 'string', value: text };
+        if (isSymbolCall(this.project, init)) return this.symbolToken(declaration, init);
+      }
+    }
+    bag.at(original, Code.MODULE_METADATA, 'this token is not supported yet', { help: TOKEN_HELP });
+    return null;
+  }
+
+  /** A symbol token: one per `Symbol()` call, named after its description. */
+  symbolToken(key, call) {
+    const description = stringLiteral(call.arguments[0]) ?? '';
+    if (!this.symbols.has(key)) {
+      this.symbols.set(key, { kind: 'symbol', id: this.ids.idFor(key, `Symbol(${description})`), description });
+    }
+    return this.symbols.get(key);
   }
 
   /**
@@ -262,19 +566,25 @@ class AppReader {
     this.module(target, scope);
   }
 
-  /** An entry of `providers`: an `@Injectable()` class. */
-  provider(declaration, element) {
+  /**
+   * An entry of `providers`: an `@Injectable()` class. A `useClass` class needs no
+   * decorator when its constructor takes nothing (Nest needs none then).
+   */
+  provider(declaration, element, { requireInjectable = true } = {}) {
     if (this.providers.has(declaration)) return;
     this.providers.set(declaration, null);
     const { bag } = this;
     const decorators = this.decorators(declaration);
     const injectable = decorators.find((d) => d.nest?.name === 'Injectable');
-    if (!injectable) {
+    const takesParameters = declaration.members.some((m) => ts.isConstructorDeclaration(m) && m.parameters.length > 0);
+    if (!injectable && (requireInjectable || takesParameters)) {
       bag.at(element, Code.MODULE_METADATA, `\`${declaration.name.text}\` is not an @Injectable() class`, { help: DI_HELP });
       return;
     }
     rejectOtherDecorators(decorators, injectable, bag);
-    if (injectable.args === null) {
+    if (!injectable) {
+      // A plain class under `useClass`.
+    } else if (injectable.args === null) {
       bag.at(injectable.node, Code.DECORATOR, '`@Injectable` must be called: `@Injectable()`');
     } else if (injectable.args.length > 0) {
       bag.at(injectable.args[0], Code.DECORATOR, '`@Injectable()` options (scopes) are not supported yet', {
@@ -333,6 +643,7 @@ class AppReader {
       idOf: (target) => this.ids.idOf(target),
     };
     const deps = [];
+    const propertyDeps = [];
     const fieldMembers = [];
     const methodMembers = [];
     for (const member of declaration.members) {
@@ -347,8 +658,11 @@ class AppReader {
           const dep = this.dependency(declaration, parameter);
           if (!dep) continue;
           deps.push(dep.ir);
-          if (isParameterProperty(parameter)) owner.deps.set(dep.ir.name, dep.target);
+          if (isParameterProperty(parameter)) this.ownDependency(owner, dep);
         }
+      } else if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
+        // `@Inject(TOKEN) private readonly x: T;`: set by Nest after the constructor.
+        propertyDeps.push(member);
       } else if (ts.isPropertyDeclaration(member)) {
         if (!this.checkMember(member, 'fields')) continue;
         owner.fields.add(member.name.text);
@@ -363,6 +677,12 @@ class AppReader {
       }
     }
 
+    for (const member of propertyDeps) {
+      const dep = this.dependency(declaration, member);
+      if (!dep) continue;
+      deps.push(dep.ir);
+      this.ownDependency(owner, dep);
+    }
     const fields = [];
     for (const member of fieldMembers) {
       if (member.initializer) {
@@ -705,29 +1025,111 @@ class AppReader {
   }
 
   /**
-   * A constructor parameter: its name and its injection token, what TypeScript writes
-   * into `design:paramtypes` for its type.
+   * A constructor parameter or an `@Inject()` property: its name, its token (what
+   * `@Inject()` names, else what TypeScript writes into `design:paramtypes` for its
+   * type), `@Optional()`, and how the code uses it (`usage`).
    */
-  dependency(host, parameter) {
+  dependency(host, node) {
     const { bag } = this;
-    const fail = (node, message) => {
-      bag.at(node, Code.CLASS_MEMBER, message, { help: DI_HELP });
+    const property = ts.isPropertyDeclaration(node);
+    const fail = (at, message) => {
+      bag.at(at, Code.CLASS_MEMBER, message, { help: DI_HELP });
       return null;
     };
-    if (ts.getDecorators(parameter)?.length) {
-      const decorator = describeDecorator(this.checker, ts.getDecorators(parameter)[0]);
-      return fail(decorator.node, `\`@${decorator.text}\` on constructor parameters is not supported yet`);
+    let injected = null;
+    let optional = false;
+    let inject = null;
+    for (const decorator of (ts.getDecorators(node) ?? []).map((d) => describeDecorator(this.checker, d))) {
+      const name = decorator.nest?.name;
+      if (name !== 'Inject' && name !== 'Optional') {
+        return fail(decorator.node, `\`@${decorator.text}\` on ${property ? 'properties' : 'constructor parameters'} is not supported yet`);
+      }
+      if (decorator.args === null) return fail(decorator.node, `\`@${name}\` must be called: \`@${name}()\``);
+      if (name === 'Optional') {
+        if (decorator.args.length > 0) return fail(decorator.args[0], '`@Optional()` takes no arguments');
+        optional = true;
+        continue;
+      }
+      if (decorator.args.length > 1) return fail(decorator.args[1], '`@Inject()` takes one token');
+      inject = decorator;
+      if (decorator.args.length === 1) {
+        injected = this.tokenOf(host, decorator.args[0]);
+        if (!injected) return null;
+      }
     }
-    if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || !parameterName(parameter.name)) {
-      return fail(parameter.name, 'constructor parameters must be plain ASCII names here');
+    const what = property ? 'injected properties' : 'constructor parameters';
+    if (!ts.isIdentifier(node.name) || node.dotDotDotToken || !parameterName(node.name)) {
+      return fail(node.name, `${what} must be plain ASCII names here`);
     }
-    if (parameter.initializer) return fail(parameter.initializer, 'default values of constructor parameters are not supported yet');
-    const token = this.token(host, parameter);
-    if (!token) return null;
+    if (node.initializer) return fail(node.initializer, `default values of ${what} are not supported yet`);
+    if (property) {
+      if (!inject) return fail(node, '`@Optional()` on a property needs `@Inject()`');
+      const modifiers = ts.getModifiers(node) ?? [];
+      if (modifiers.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) return fail(node, 'static injected properties are not supported');
+    }
+    let token;
+    let target = null;
+    if (injected) {
+      token = injected;
+    } else if (property) {
+      // `@Inject()` on a property: its `design:type`.
+      const found = this.token(host, node);
+      if (!found) return null;
+      ({ ir: token, target = null } = found);
+    } else {
+      const found = this.token(host, node);
+      if (!found) return null;
+      ({ ir: token, target = null } = found);
+    }
+    const usage = token.kind === 'builtin' ? { kind: 'object', class: null } : this.usage(node);
+    const kind = property ? 'property' : isParameterProperty(node) ? 'parameterProperty' : 'parameter';
     return {
-      target: token.target ?? null,
-      ir: { name: parameter.name.text, token: token.ir, source: bag.source(parameter) },
+      target: usage.declaration ?? target,
+      usage: usage.kind,
+      ir: {
+        name: node.name.text,
+        token,
+        optional,
+        kind,
+        usage: usage.kind === 'object' ? { kind: 'object', class: usage.class } : { kind: 'value' },
+        source: bag.source(node),
+      },
     };
+  }
+
+  /** A dependency the class's code reaches as `this.name`. */
+  ownDependency(owner, dep) {
+    if (dep.usage === 'value') owner.fields.add(dep.ir.name);
+    else owner.deps.set(dep.ir.name, dep.target);
+  }
+
+  /**
+   * How the class uses a dependency, from its declared type: an instance of a class of
+   * the application or another object with methods (`object`: its methods are
+   * called), or a plain value (`value`: read and written like a field).
+   */
+  usage(node) {
+    const { checker } = this;
+    const typeNode = node.type;
+    if (!typeNode) return { kind: 'value' };
+    if (ts.isTypeReferenceNode(typeNode)) {
+      const local = checker.getSymbolAtLocation(typeNode.typeName);
+      const typeOnly = local?.declarations?.some(
+        (d) => (ts.isImportSpecifier(d) && (d.isTypeOnly || d.parent.parent.isTypeOnly)) || (ts.isImportClause(d) && d.isTypeOnly),
+      );
+      const declaration = resolveSymbol(checker, typeNode.typeName)?.declarations?.find(ts.isClassDeclaration);
+      if (declaration && !typeOnly && !isFromPackage(declaration) && !this.decorators(declaration).some((d) => d.nest?.name === 'Module')) {
+        return { kind: 'object', class: this.ids.idOf(declaration), declaration };
+      }
+    }
+    const type = checker.getTypeFromTypeNode(typeNode);
+    const parts = type.isUnion() ? type.types : [type];
+    const hasMethods = (t) =>
+      !(t.flags & (ts.TypeFlags.Primitive | ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) &&
+      !checker.isArrayType(t) &&
+      !checker.isTupleType(t) &&
+      t.getProperties().some((p) => checker.getTypeOfSymbol(p).getCallSignatures().length > 0);
+    return parts.some(hasMethods) ? { kind: 'object', class: null } : { kind: 'value' };
   }
 
   /** `design:paramtypes` for a parameter's type annotation, as TypeScript serializes it. */
@@ -798,6 +1200,13 @@ function serializeType(checker, typeNode) {
     name = one(type);
   }
   return name === 'undefined' ? { kind: 'undefined' } : { kind: 'global', name };
+}
+
+/** `Symbol('description')` of the global `Symbol`. */
+function isSymbolCall({ program, checker }, node) {
+  if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== 'Symbol') return false;
+  const declaration = resolveSymbol(checker, node.expression)?.declarations?.[0];
+  return Boolean(declaration) && program.isSourceFileDefaultLibrary(declaration.getSourceFile()) && node.arguments.length <= 1;
 }
 
 function isParameterProperty(parameter) {

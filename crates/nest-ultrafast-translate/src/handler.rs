@@ -8,7 +8,7 @@
 //! `this.service.method()` a Rust method call on the injected instance, and an arrow
 //! function passed to an array method a Rust closure.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::{
     codegen::meta_key,
@@ -33,6 +33,9 @@ pub struct MethodName {
 /// keyed by `(class id, TypeScript method name)`.
 pub struct Ctx<'a> {
     pub methods: &'a HashMap<(String, String), MethodName>,
+    /// The dependencies of the class being lowered whose methods are called by name
+    /// ([`crate::wiring::Shape::Dynamic`]).
+    pub dynamic: HashSet<String>,
 }
 
 /// The statements of a method body, each line indented by `indent` spaces. The body
@@ -307,6 +310,21 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
             method,
             args,
         } => {
+            if let Receiver::Dependency { name } = receiver
+                && (class.is_none() || ctx.dynamic.contains(name))
+            {
+                // `this.dependency.method(...)` through a token: whatever class the
+                // provider is, or `undefined`, gets the call by name.
+                let callee = format!("this.{name}.{method}");
+                return Ok(format!(
+                    "di::call(&this.{}, {method:?}, {callee:?}, vec![{}])?",
+                    dependency(name),
+                    exprs(args, ctx)?.join(", ")
+                ));
+            }
+            let class = class
+                .as_ref()
+                .ok_or_else(|| format!("`this.{method}()` needs its class"))?;
             let target = ctx
                 .methods
                 .get(&(class.clone(), method.clone()))
@@ -626,7 +644,10 @@ mod tests {
     #[test]
     fn calls_pad_and_evaluate_extra_arguments() {
         let methods = HashMap::new();
-        let ctx = Ctx { methods: &methods };
+        let ctx = Ctx {
+            methods: &methods,
+            dynamic: HashSet::new(),
+        };
         let one = Expr::Number { value: "1".into() };
         let two = Expr::Number { value: "2".into() };
         assert_eq!(

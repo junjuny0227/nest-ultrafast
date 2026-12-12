@@ -4,6 +4,6 @@ import { CatsService } from './cats.service';
 
 @Module({
   controllers: [CatsController],
-  providers: [{ provide: CatsService, useClass: CatsService }],
+  providers: [{ provide: CatsService, useClass: CatsService, durable: true }],
 })
 export class AppModule {}

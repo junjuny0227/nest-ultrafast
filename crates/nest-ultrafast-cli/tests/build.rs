@@ -29,7 +29,7 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
 
     let expected = [
         ("NU0006", "src/main.ts:6:3"),              // app.enableCors()
-        ("NU0005", "src/app.module.ts:7:15"),       // { provide, useClass }
+        ("NU0005", "src/app.module.ts:7:62"),       // durable
         ("NU0004", "src/cats.controller.ts:10:12"), // return this.cats
         ("NU0002", "src/cats.controller.ts:13:8"),  // '*rest'
         ("NU0003", "src/cats.controller.ts:14:24"), // ParseUUIDPipe
@@ -62,7 +62,7 @@ fn emit_prints_ir_and_generated_rust() {
     let (success, stdout, stderr) =
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":5"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":6"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -104,7 +104,7 @@ fn emit_builds_the_container_and_stateful_services() {
         "f_cats: Field,",
         "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]).injectables(vec![]).enhancers(vec![]),",
         ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
-        "let container = match Container::start(&graph, Code::classes(factories)) {",
+        "let container = match Container::start(&graph, code) {",
         "this.d_logger.log(",
         "js::filter(&o, \"this.cats.filter\", |mut v_cat: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
     ] {
@@ -143,7 +143,7 @@ fn emit_translates_guards_interceptors_and_validation() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":5",
+        "\"irVersion\":6",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         "let global_pipes: Vec<pipeline::Pipe> = vec![validation::validation_pipe(",
@@ -352,5 +352,65 @@ fn provider_in_imports() {
         "error[NU0009]: \"CatsService\" is decorated with @Injectable() and cannot appear in the \"imports\" array of a \
          module. Please move \"CatsService\" to the \"providers\" array of the importing module instead.\n  \
          --> src/cats.module.ts:5:13\n   = help: Scope [AppModule -> CatsModule]\n"
+    ), "{stderr}");
+}
+
+// Tokens of custom providers (M4): string, symbol and property dependencies, factories,
+// aliases and dynamic modules get Nest's messages too.
+
+#[test]
+fn unknown_string_token() {
+    let stderr = wiring_errors("unknown-token");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the CatsService (?). Please make sure that the argument \
+         \"CONFIG\" at index [0] is available in the AppModule module.\n  --> src/cats.service.ts:5:15\n   = help: \
+         Potential solutions:\n           - Is AppModule a valid NestJS module?\n           - If \"CONFIG\" is a \
+         provider, is it part of the current AppModule?\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn token_a_dynamic_module_does_not_export() {
+    let stderr = wiring_errors("token-not-exported");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the CatsService (?). Please make sure that the argument \
+         \"CONFIG\" at index [0] is available in the AppModule module.\n  --> src/cats.service.ts:5:15\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn factory_with_an_unknown_symbol() {
+    let stderr = wiring_errors("factory-unknown-symbol");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the GREETING (NAME, ?). Please make sure that the \
+         argument Symbol(PREFIX) at index [1] is available in the AppModule module.\n  --> src/app.module.ts:7:111\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn unknown_exported_token() {
+    let stderr = wiring_errors("unknown-export-token");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest cannot export a provider/module that is not a part of the currently processed module \
+         (CatsModule). Please verify whether the exported DOGS is available in this particular context.\n  \
+         --> src/cats.module.ts:5:21\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn unknown_property_token() {
+    let stderr = wiring_errors("property-token");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the CatsController. Please make sure that the \"prefix\" \
+         property is available in the current context.\n  --> src/cats.controller.ts:5:3\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn alias_of_an_unknown_token() {
+    let stderr = wiring_errors("existing-missing");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the ALIAS (?). Please make sure that the argument \
+         \"DOGS\" at index [0] is available in the AppModule module.\n  --> src/app.module.ts:6:5\n"
     ), "{stderr}");
 }
