@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use super::{JsString, number, promise::Promise, rx::Observable};
+use super::{JsString, class::Class, number, promise::Promise, rx::Observable};
 
 /// What V8 would throw as a `TypeError`. Nest answers it with a 500.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,9 +73,18 @@ pub struct Object {
     /// `Object.create(null)` (Node's query string, Express route params): it has no
     /// `toString`, so converting it to a string throws.
     null_prototype: bool,
-    /// An instance of a class of the application (a DTO that `ValidationPipe` built):
-    /// `console.log` prints the class name before the braces.
-    class_name: Option<Arc<str>>,
+    /// An instance of a class of the application: `console.log` prints the class name
+    /// before the braces.
+    class: Option<ClassRef>,
+}
+
+/// The class of an object that is an instance of one of the application's classes.
+#[derive(Clone, Debug)]
+pub enum ClassRef {
+    /// A DTO that `ValidationPipe` built: only its name is observable.
+    Named(Arc<str>),
+    /// An entity created with `new`, with its getters and serializer metadata.
+    Class(&'static Class),
 }
 
 impl Object {
@@ -87,7 +96,7 @@ impl Object {
         Object {
             properties: Vec::new(),
             null_prototype: true,
-            class_name: None,
+            class: None,
         }
     }
 
@@ -96,12 +105,33 @@ impl Object {
         Object {
             properties: Vec::new(),
             null_prototype: false,
-            class_name: Some(Arc::from(name)),
+            class: Some(ClassRef::Named(Arc::from(name))),
+        }
+    }
+
+    /// An empty instance of an entity class, before its constructor runs.
+    pub fn instance_of_class(class: &'static Class) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Class(class)),
         }
     }
 
     pub fn class_name(&self) -> Option<&str> {
-        self.class_name.as_deref()
+        match &self.class {
+            Some(ClassRef::Named(name)) => Some(name),
+            Some(ClassRef::Class(class)) => Some(class.name),
+            None => None,
+        }
+    }
+
+    /// The entity class of the object, if it is an instance of one.
+    pub fn class(&self) -> Option<&'static Class> {
+        match self.class {
+            Some(ClassRef::Class(class)) => Some(class),
+            _ => None,
+        }
     }
 
     /// `delete object[key]`: whether there was such a property.

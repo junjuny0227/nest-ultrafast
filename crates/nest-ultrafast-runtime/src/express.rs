@@ -168,6 +168,80 @@ impl Headers {
     }
 }
 
+/// Express's `finalhandler` 2 for a request no layer answered: a 404 HTML page with
+/// `Cannot <METHOD> <pathname>` (the path percent-encoded with `encodeurl` and
+/// HTML-escaped), its security headers, and no body for `HEAD`.
+pub fn final_handler_not_found(request: &RequestHead) -> Outgoing {
+    let pathname = request.path().split('#').next().unwrap_or("");
+    let message = format!("Cannot {} {}", request.method, encode_url(pathname));
+    let escaped = escape_html(&message)
+        .replace('\n', "<br>")
+        .replace("  ", " &nbsp;");
+    let body = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{escaped}</pre>\n</body>\n</html>\n"
+    );
+    let headers = vec![
+        ("X-Powered-By".to_owned(), "Express".to_owned()),
+        (
+            "Content-Security-Policy".to_owned(),
+            "default-src 'none'".to_owned(),
+        ),
+        ("X-Content-Type-Options".to_owned(), "nosniff".to_owned()),
+        (
+            "Content-Type".to_owned(),
+            "text/html; charset=utf-8".to_owned(),
+        ),
+        ("Content-Length".to_owned(), body.len().to_string()),
+    ];
+    Outgoing {
+        status: 404,
+        headers,
+        body: if request.method == "HEAD" {
+            Vec::new()
+        } else {
+            body.into_bytes()
+        },
+    }
+}
+
+/// `encodeurl`: characters outside its allowed set percent-encoded as UTF-8, `%` kept
+/// when a valid escape follows.
+fn encode_url(url: &str) -> String {
+    let bytes = url.as_bytes();
+    let mut out = String::with_capacity(url.len());
+    for (i, c) in url.char_indices() {
+        let allowed = matches!(c, '\x21' | '\x23'..='\x3B' | '\x3D' | '\x3F'..='\x5F' | '\x61'..='\x7A' | '\x7C' | '\x7E');
+        let escape_start = c == '%'
+            && bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+            && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
+        if allowed && (c != '%' || escape_start) {
+            out.push(c);
+        } else {
+            let mut buffer = [0u8; 4];
+            for byte in c.encode_utf8(&mut buffer).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    out
+}
+
+/// `escape-html`: `"`, `&`, `'`, `<` and `>`.
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("&quot;"),
+            '&' => out.push_str("&amp;"),
+            '\'' => out.push_str("&#39;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// `res.status(status)`, the `res.setHeader(name, value)` calls made before the reply
 /// (Nest's `@Header()`), then `res.send(payload)` in Express 5. A `None` payload is
 /// `res.send()` with no body, which Nest uses for `null` and `undefined`.

@@ -532,7 +532,7 @@ mod tests {
     use super::*;
     use crate::{
         Method, Route,
-        dispatch::dispatch,
+        dispatch::{NotFound, dispatch},
         express::RequestHead,
         js::{JsString, json, push},
         pipes,
@@ -628,19 +628,19 @@ mod tests {
         };
         let routes =
             vec![Route::pipeline(Method::Get, "/cats/:id", 200, handler).header("X-Trace", "on")];
-        let out = dispatch(&routes, &request("GET", "/cats/7"), b"");
+        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/cats/7"), b"");
         assert_eq!((out.status, body(&out)), (200, r#"{"data":7}"#));
         assert_eq!(
             json::stringify(&log).unwrap().unwrap().to_string_lossy(),
             r#"["guard","before","pipe","handler","after"]"#
         );
-        let out = dispatch(&routes, &request("GET", "/cats/x"), b"");
+        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/cats/x"), b"");
         assert_eq!(out.status, 400);
         assert_eq!(out.header("x-trace"), Some("on"));
 
         let mut denied = request("GET", "/cats/7");
         denied.headers.clear();
-        let out = dispatch(&routes, &denied, b"");
+        let out = dispatch(&routes, &NotFound::Nest, &denied, b"");
         assert_eq!(
             (out.status, body(&out)),
             (

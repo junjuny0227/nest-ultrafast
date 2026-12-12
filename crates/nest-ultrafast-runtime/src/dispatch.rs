@@ -8,13 +8,33 @@ use crate::{
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
     js::{self, Value, json, number},
+    path_pattern::PathPattern,
     realm,
     request::Request,
     router::Match,
 };
 
+/// Who answers a request no route matched.
+pub(crate) enum NotFound {
+    /// Nest's not-found handler, for every path.
+    Nest,
+    /// Under `app.setGlobalPrefix()`: Nest's handler is mounted under the prefix
+    /// (`app.use(prefix, router)` with `router.all('*path')`) and on each excluded
+    /// route's path (`app.all(path)`); any other path falls through to Express's
+    /// `finalhandler`.
+    Prefixed {
+        prefix: PathPattern,
+        excluded: Vec<PathPattern>,
+    },
+}
+
 /// Handles one request the way the Nest application on Express would.
-pub(crate) fn dispatch(routes: &[Route], request: &RequestHead, body: &[u8]) -> Outgoing {
+pub(crate) fn dispatch(
+    routes: &[Route],
+    not_found: &NotFound,
+    request: &RequestHead,
+    body: &[u8],
+) -> Outgoing {
     // `app.use(json())` and `app.use(urlencoded())` run before any route.
     let content_length = request.header("content-length");
     let has_body = request.header("transfer-encoding").is_some()
@@ -66,6 +86,12 @@ pub(crate) fn dispatch(routes: &[Route], request: &RequestHead, body: &[u8]) -> 
             }
             Err(thrown) => reply_thrown(request, &[], &thrown),
         };
+    }
+    if let NotFound::Prefixed { prefix, excluded } = not_found
+        && !prefix.matches_start(path)
+        && !excluded.iter().any(|route| route.matches(path))
+    {
+        return express::final_handler_not_found(request);
     }
     // Nest registers a final handler that throws
     // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
@@ -141,7 +167,7 @@ fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Th
 
 #[cfg(test)]
 mod tests {
-    use super::dispatch;
+    use super::{NotFound, dispatch};
     use crate::{
         Method, Outcome, Route, Thrown,
         express::RequestHead,
@@ -177,28 +203,29 @@ mod tests {
 
     #[test]
     fn routes_by_method_and_path_ignoring_query() {
-        let out = dispatch(&routes(), &request("GET", "/?x=1"), b"");
+        let out = dispatch(&routes(), &NotFound::Nest, &request("GET", "/?x=1"), b"");
         assert_eq!((out.status, body(&out)), (200, "Hello World!"));
         assert_eq!(
-            dispatch(&routes(), &request("POST", "/items"), b"").status,
+            dispatch(&routes(), &NotFound::Nest, &request("POST", "/items"), b"").status,
             201
         );
         assert_eq!(
-            dispatch(&routes(), &request("GET", "/cats"), b"").header("content-type"),
+            dispatch(&routes(), &NotFound::Nest, &request("GET", "/cats"), b"")
+                .header("content-type"),
             Some("application/json; charset=utf-8")
         );
     }
 
     #[test]
     fn head_uses_the_get_route() {
-        let out = dispatch(&routes(), &request("HEAD", "/"), b"");
+        let out = dispatch(&routes(), &NotFound::Nest, &request("HEAD", "/"), b"");
         assert_eq!(out.status, 200);
         assert!(out.body.is_empty());
     }
 
     #[test]
     fn unmatched_is_nest_not_found_with_original_url() {
-        let out = dispatch(&routes(), &request("POST", "/?x=1"), b"");
+        let out = dispatch(&routes(), &NotFound::Nest, &request("POST", "/?x=1"), b"");
         assert_eq!(out.status, 404);
         assert_eq!(
             body(&out),
@@ -208,10 +235,10 @@ mod tests {
 
     #[test]
     fn pipe_errors_keep_route_headers() {
-        let out = dispatch(&routes(), &request("GET", "/cats/x"), b"");
+        let out = dispatch(&routes(), &NotFound::Nest, &request("GET", "/cats/x"), b"");
         assert_eq!(out.status, 400);
         assert_eq!(out.header("x-trace"), Some("on"));
-        let out = dispatch(&routes(), &request("GET", "/cats/7"), b"");
+        let out = dispatch(&routes(), &NotFound::Nest, &request("GET", "/cats/7"), b"");
         assert_eq!((out.status, body(&out)), (200, "7"));
     }
 
@@ -233,7 +260,11 @@ mod tests {
                 let routes = std::sync::Arc::clone(&routes);
                 std::thread::spawn(move || {
                     for _ in 0..500 {
-                        assert_eq!(dispatch(&routes, &request("POST", "/inc"), b"").status, 201);
+                        assert_eq!(
+                            dispatch(&routes, &NotFound::Nest, &request("POST", "/inc"), b"")
+                                .status,
+                            201
+                        );
                     }
                 })
             })
@@ -272,7 +303,11 @@ mod tests {
                 let routes = std::sync::Arc::clone(&routes);
                 std::thread::spawn(move || {
                     for _ in 0..300 {
-                        assert_eq!(dispatch(&routes, &request("POST", "/inc"), b"").status, 201);
+                        assert_eq!(
+                            dispatch(&routes, &NotFound::Nest, &request("POST", "/inc"), b"")
+                                .status,
+                            201
+                        );
                     }
                 })
             })
@@ -300,9 +335,9 @@ mod tests {
             })
             .header("X-Trace", "on"),
         ];
-        let out = dispatch(&routes, &request("GET", "/ok"), b"");
+        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/ok"), b"");
         assert_eq!((out.status, body(&out)), (200, "done"));
-        let out = dispatch(&routes, &request("GET", "/gone"), b"");
+        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/gone"), b"");
         assert_eq!(out.status, 404);
         assert_eq!(out.header("x-trace"), Some("on"));
         assert_eq!(
@@ -321,7 +356,7 @@ mod tests {
             })
             .header("X-Trace", "on"),
         ];
-        let out = dispatch(&routes, &request("GET", "/cycle"), b"");
+        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/cycle"), b"");
         assert_eq!(out.status, 500);
         assert_eq!(out.header("x-trace"), Some("on"));
         assert_eq!(
@@ -332,7 +367,12 @@ mod tests {
 
     #[test]
     fn bad_param_encoding_is_400_for_any_method() {
-        let out = dispatch(&routes(), &request("POST", "/cats/%FF"), b"");
+        let out = dispatch(
+            &routes(),
+            &NotFound::Nest,
+            &request("POST", "/cats/%FF"),
+            b"",
+        );
         assert_eq!(out.status, 400);
         assert_eq!(
             body(&out),

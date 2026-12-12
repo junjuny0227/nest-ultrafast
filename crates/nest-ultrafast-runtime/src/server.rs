@@ -8,19 +8,38 @@ use hyper::{Request, Response, body::Incoming, server::conn::http1, service::ser
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpListener;
 
-use crate::{App, Route, app::Listening, dispatch::dispatch, express::RequestHead, js::JsString};
+use tokio::{sync::watch, task::JoinSet};
+
+use crate::{
+    App, Route,
+    app::{Listening, Shutdown},
+    di::ShutdownPhase,
+    dispatch::{NotFound, dispatch},
+    exception::Thrown,
+    express::RequestHead,
+    js::JsString,
+    signal,
+};
 
 pub(crate) fn serve(app: App, port: u16) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
-    runtime.block_on(accept_loop(Arc::new(app.routes), port, app.listening))
+    runtime.block_on(accept_loop(
+        Arc::new((app.routes, app.not_found)),
+        port,
+        app.listening,
+        app.shutdown,
+    ))
 }
 
+type Routes = (Vec<Route>, NotFound);
+
 async fn accept_loop(
-    routes: Arc<Vec<Route>>,
+    routes: Arc<Routes>,
     port: u16,
     listening: Option<Listening>,
+    shutdown: Option<Shutdown>,
 ) -> io::Result<()> {
     let listener = bind(port).await?;
     eprintln!("nest-ultrafast: listening on port {port}");
@@ -38,23 +57,72 @@ async fn accept_loop(
         let outcome = listening(&url);
         crate::js::run_microtasks();
         if let Err(thrown) = outcome {
-            eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.describe());
+            // The promise of `bootstrap()` rejects and nothing handles it: Node prints
+            // the error and exits with status 1.
+            match &thrown {
+                Thrown::Error(error) => eprintln!("nest-ultrafast: bootstrap() threw {error}"),
+                other => eprintln!("nest-ultrafast: bootstrap() threw {}", other.describe()),
+            }
+            std::process::exit(1);
         }
     }
-    loop {
-        let (stream, _) = listener.accept().await?;
-        let routes = Arc::clone(&routes);
-        tokio::spawn(async move {
-            let service = service_fn(move |request| {
+    let mut signals = match &shutdown {
+        Some(shutdown) => Some(signal::listen(&shutdown.signals)?),
+        None => None,
+    };
+    let (closing, closed) = watch::channel(false);
+    let mut connections = JoinSet::new();
+    let received = loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (stream, _) = accepted?;
                 let routes = Arc::clone(&routes);
-                async move { Ok::<_, Infallible>(respond(&routes, request).await) }
-            });
-            // A broken connection only ends that connection, as in Node.
-            let _ = http1::Builder::new()
-                .title_case_headers(true)
-                .serve_connection(TokioIo::new(stream), service)
-                .await;
-        });
+                let mut closed = closed.clone();
+                connections.spawn(async move {
+                    let service = service_fn(move |request| {
+                        let routes = Arc::clone(&routes);
+                        async move { Ok::<_, Infallible>(respond(&routes, request).await) }
+                    });
+                    // A broken connection only ends that connection, as in Node.
+                    let connection = http1::Builder::new()
+                        .title_case_headers(true)
+                        .serve_connection(TokioIo::new(stream), service);
+                    tokio::pin!(connection);
+                    tokio::select! {
+                        _ = connection.as_mut() => {}
+                        _ = closed.changed() => {
+                            // `server.close()`: an idle connection closes now, a busy one
+                            // after its response.
+                            connection.as_mut().graceful_shutdown();
+                            let _ = connection.await;
+                        }
+                    }
+                });
+            }
+            name = next_signal(&mut signals) => break name,
+            Some(_) = connections.join_next(), if !connections.is_empty() => {}
+        }
+    };
+    let Some(Shutdown { container, .. }) = shutdown else {
+        unreachable!("signals are only listened to with shutdown hooks");
+    };
+    // `NestApplicationContext.close(signal)`: `onModuleDestroy`, then
+    // `beforeApplicationShutdown`, then `dispose()` (the HTTP server stops listening and
+    // waits for its connections), then `onApplicationShutdown`.
+    container.shutdown_hooks(ShutdownPhase::Destroy, received);
+    container.shutdown_hooks(ShutdownPhase::BeforeShutdown, received);
+    drop(listener);
+    let _ = closing.send(true);
+    while connections.join_next().await.is_some() {}
+    container.shutdown_hooks(ShutdownPhase::Shutdown, received);
+    signal::reraise(received)
+}
+
+/// The next shutdown signal; never, without `enableShutdownHooks()`.
+async fn next_signal(signals: &mut Option<signal::Listener>) -> &'static str {
+    match signals {
+        Some(listener) => listener.recv().await,
+        None => std::future::pending().await,
     }
 }
 
@@ -66,7 +134,7 @@ async fn bind(port: u16) -> io::Result<TcpListener> {
     }
 }
 
-async fn respond(routes: &[Route], request: Request<Incoming>) -> Response<Full<Bytes>> {
+async fn respond(routes: &Routes, request: Request<Incoming>) -> Response<Full<Bytes>> {
     let (parts, incoming) = request.into_parts();
     let head = request_head(&parts);
     // The body parsers read the whole body; a body that breaks off is treated as empty.
@@ -74,7 +142,7 @@ async fn respond(routes: &[Route], request: Request<Incoming>) -> Response<Full<
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
     };
-    let outgoing = dispatch(routes, &head, &body);
+    let outgoing = dispatch(&routes.0, &routes.1, &head, &body);
     let mut response = Response::builder().status(outgoing.status);
     for (name, value) in &outgoing.headers {
         response = response.header(name.as_str(), value.as_str());

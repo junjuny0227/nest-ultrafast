@@ -556,7 +556,11 @@ fn array_methods_and_assignment_errors_match_v8() {
         js::push(
             &seen,
             "seen.push",
-            vec![x.clone(), i.clone(), js::get(&arr, "length")?],
+            vec![
+                x.clone(),
+                i.clone(),
+                arr.get(&js::JsString::from("length"))?,
+            ],
         )?;
         if js::strict_equals(&i, &Value::Number(0.0)) {
             js::push(&arr, "arr.push", vec![Value::Number(9.0)])?;

@@ -2,7 +2,10 @@
 
 use std::{process::ExitCode, sync::Arc};
 
-use crate::{exception::Thrown, js::Value, pipeline, request::Request, router::Pattern};
+use crate::{
+    di::Container, dispatch::NotFound, exception::Thrown, js::Value, path_pattern::PathPattern,
+    pipeline, request::Request, router::Pattern,
+};
 
 /// HTTP method of a route handler (Nest's `@Get`, `@Post`, ...).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +150,14 @@ pub struct App {
     pub(crate) routes: Vec<Route>,
     port: Port,
     pub(crate) listening: Option<Listening>,
+    pub(crate) shutdown: Option<Shutdown>,
+    pub(crate) not_found: NotFound,
+}
+
+/// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
+pub(crate) struct Shutdown {
+    pub(crate) container: Container,
+    pub(crate) signals: Vec<&'static str>,
 }
 
 /// What `bootstrap()` does after `await app.listen()`, given `await app.getUrl()`.
@@ -158,7 +169,37 @@ impl App {
             routes: Vec::new(),
             port,
             listening: None,
+            shutdown: None,
+            not_found: NotFound::Nest,
         }
+    }
+
+    /// `app.setGlobalPrefix(prefix, { exclude })` for requests no route matches: Nest
+    /// answers under `prefix` (normalized: a leading slash, no trailing one) and on the
+    /// `excluded` routes' paths, Express everywhere else. The routes' own paths already
+    /// carry the prefix.
+    pub fn global_prefix(mut self, prefix: &str, excluded: &[&str]) -> Self {
+        let parse = |path: &str| {
+            PathPattern::parse(path).unwrap_or_else(|error| {
+                panic!("the translator only emits valid paths ({path:?}: {error})")
+            })
+        };
+        self.not_found = NotFound::Prefixed {
+            prefix: parse(prefix),
+            excluded: excluded.iter().map(|path| parse(path)).collect(),
+        };
+        self
+    }
+
+    /// `app.enableShutdownHooks(signals)`: on one of `signals` (already resolved as
+    /// Nest does: its default list, upper-cased, without duplicates), the app shuts
+    /// down as Nest's `close(signal)` does and the process then ends by that signal.
+    pub fn enable_shutdown_hooks(mut self, container: Container, signals: &[&'static str]) -> Self {
+        self.shutdown = Some(Shutdown {
+            container,
+            signals: signals.to_vec(),
+        });
+        self
     }
 
     /// The statements after `await app.listen(...)`, such as

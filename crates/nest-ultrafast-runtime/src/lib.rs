@@ -8,15 +8,17 @@
 //!   lifecycle hooks.
 //! - [`js`]: JavaScript values and operators, which translated handler bodies run on.
 //! - [`realm`]: one thread of JavaScript at a time, as on Node's event loop.
-//! - [`router`]: Express route matching, literal segments and `:name` parameters.
+//! - [`router`]: Express route matching, literal segments and `:name` parameters;
+//!   [`path_pattern`]: the rest of path-to-regexp's syntax, for global prefix exclusions.
 //! - [`querystring`], [`body`]: `req.query` and Nest's default JSON/urlencoded parsers.
 //! - [`request`]: what `@Param`, `@Query`, `@Body` and `@Headers` read.
 //! - [`pipes`]: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`.
 //! - [`pipeline`]: guards, interceptors and pipes around a handler, in Nest's order.
 //! - [`validation`]: `ValidationPipe` with class-validator's decorators.
+//! - [`serializer`]: `ClassSerializerInterceptor` with class-transformer's `instanceToPlain`.
 //! - [`exception`]: Nest's `HttpException` bodies and the built-in exception filter.
 //! - [`express`]: `res.send` semantics (headers, weak ETag, freshness/304, HEAD).
-//! - `server`: the hyper HTTP/1.1 listener.
+//! - `server`: the hyper HTTP/1.1 listener; `signal`: `enableShutdownHooks()` signals.
 
 mod app;
 pub mod body;
@@ -25,13 +27,16 @@ mod dispatch;
 pub mod exception;
 pub mod express;
 pub mod js;
+pub mod path_pattern;
 pub mod pipeline;
 pub mod pipes;
 pub mod querystring;
 pub mod realm;
 pub mod request;
 pub mod router;
+pub mod serializer;
 mod server;
+mod signal;
 pub mod validation;
 
 pub use app::{App, Method, Outcome, Port, Route};
@@ -53,7 +58,7 @@ pub mod prelude {
             self, ArgumentMetadata, CallHandler, ExecutionContext, Handler, Metadata, Metatype,
             ParamSpec, ParamType, Reflect, RouteInfo, Target,
         },
-        pipes,
+        pipes, serializer,
         validation::{self, Dto, Rule},
     };
 }

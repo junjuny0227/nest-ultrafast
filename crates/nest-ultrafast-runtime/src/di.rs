@@ -696,6 +696,11 @@ pub struct Plan {
     /// Nest calls the hooks of a group one after the other and awaits them together
     /// (`await Promise.all(...)`) before the next group.
     pub hook_groups: Vec<Vec<usize>>,
+    /// The groups of the shutdown hooks (`onModuleDestroy`, `beforeApplicationShutdown`,
+    /// `onApplicationShutdown`): the modules in the reverse of the init order, and in
+    /// each module the hierarchy levels from the highest down (`'DESC'`). Nest awaits
+    /// each group with `Promise.allSettled`.
+    pub shutdown_groups: Vec<Vec<usize>>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -822,12 +827,19 @@ impl Graph {
         if !resolver.errors.is_empty() {
             return Err(resolver.errors);
         }
-        let hook_groups = self.hook_groups(&order, &resolver);
+        let by_module = self.hook_groups(&order, &resolver);
+        let hook_groups = by_module.concat();
+        let shutdown_groups = by_module
+            .iter()
+            .rev()
+            .flat_map(|levels| levels.iter().rev().cloned())
+            .collect();
         Ok(Plan {
             modules: order,
             instances: resolver.instances,
             hook_order: hook_groups.concat(),
             hook_groups,
+            shutdown_groups,
         })
     }
 
@@ -933,8 +945,8 @@ impl Graph {
     /// `callModuleInitHook` for each module, deepest first (a stable sort of the
     /// container order); inside a module by hierarchy level, controllers before
     /// providers before injectables within a level. Only class instances have hooks;
-    /// aliases are not instances of their own.
-    fn hook_groups(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<Vec<usize>> {
+    /// aliases are not instances of their own. One list of level groups per module.
+    fn hook_groups(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<Vec<Vec<usize>>> {
         let distance = self.distances();
         let mut modules = order.to_vec();
         modules.sort_by(|a, b| distance[*b].cmp(&distance[*a]));
@@ -982,15 +994,18 @@ impl Graph {
             let mut levels: Vec<usize> = instances.iter().map(|&i| resolver.levels[i]).collect();
             levels.sort_unstable();
             levels.dedup();
-            for level in levels {
-                hooks.push(
-                    instances
-                        .iter()
-                        .copied()
-                        .filter(|&i| resolver.levels[i] == level)
-                        .collect(),
-                );
-            }
+            hooks.push(
+                levels
+                    .into_iter()
+                    .map(|level| {
+                        instances
+                            .iter()
+                            .copied()
+                            .filter(|&i| resolver.levels[i] == level)
+                            .collect()
+                    })
+                    .collect(),
+            );
         }
         hooks
     }
@@ -1212,8 +1227,12 @@ fn class_deps(graph: &Graph, class: usize) -> Vec<(Dep, Site)> {
         .collect()
 }
 
-/// A lifecycle hook of a class: `onModuleInit()` or `onApplicationBootstrap()`.
+/// A lifecycle hook of a class: `onModuleInit()`, `onApplicationBootstrap()` or
+/// `onModuleDestroy()`.
 pub type Hook = fn(&Instance) -> Result<Value, Thrown>;
+/// A shutdown hook that gets the signal: `beforeApplicationShutdown(signal)` or
+/// `onApplicationShutdown(signal)`.
+pub type SignalHook = fn(&Instance, Value) -> Result<Value, Thrown>;
 
 /// How to build one class: generated code for its constructor (field initializers and
 /// injected dependencies), its lifecycle hooks, and its methods by name.
@@ -1221,7 +1240,38 @@ pub struct Factory {
     construct: fn(&[Injected]) -> Result<Instance, Thrown>,
     on_module_init: Option<Hook>,
     on_application_bootstrap: Option<Hook>,
+    shutdown: ShutdownHooks,
     dispatch: Option<Dispatch>,
+}
+
+/// The shutdown hooks of a class.
+#[derive(Clone, Copy, Default)]
+struct ShutdownHooks {
+    on_module_destroy: Option<Hook>,
+    before_application_shutdown: Option<SignalHook>,
+    on_application_shutdown: Option<SignalHook>,
+}
+
+/// The three steps of Nest's shutdown that call hooks, in their order. Between the
+/// second and the third, the HTTP server closes (`dispose()`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShutdownPhase {
+    /// `callDestroyHook()`: `onModuleDestroy()`
+    Destroy,
+    /// `callBeforeShutdownHook(signal)`: `beforeApplicationShutdown(signal)`
+    BeforeShutdown,
+    /// `callShutdownHook(signal)`: `onApplicationShutdown(signal)`
+    Shutdown,
+}
+
+impl ShutdownPhase {
+    fn hook_name(self) -> &'static str {
+        match self {
+            ShutdownPhase::Destroy => "onModuleDestroy",
+            ShutdownPhase::BeforeShutdown => "beforeApplicationShutdown",
+            ShutdownPhase::Shutdown => "onApplicationShutdown",
+        }
+    }
 }
 
 impl Factory {
@@ -1230,8 +1280,24 @@ impl Factory {
             construct,
             on_module_init: None,
             on_application_bootstrap: None,
+            shutdown: ShutdownHooks::default(),
             dispatch: None,
         }
+    }
+
+    pub fn on_module_destroy(mut self, hook: Hook) -> Self {
+        self.shutdown.on_module_destroy = Some(hook);
+        self
+    }
+
+    pub fn before_application_shutdown(mut self, hook: SignalHook) -> Self {
+        self.shutdown.before_application_shutdown = Some(hook);
+        self
+    }
+
+    pub fn on_application_shutdown(mut self, hook: SignalHook) -> Self {
+        self.shutdown.on_application_shutdown = Some(hook);
+        self
     }
 
     pub fn on_module_init(mut self, hook: Hook) -> Self {
@@ -1276,6 +1342,8 @@ impl Code {
 pub struct Container {
     plan: Plan,
     instances: Vec<Injected>,
+    /// The shutdown hooks of each class (`graph.classes` order) and the class names.
+    shutdown: Vec<(String, ShutdownHooks)>,
 }
 
 impl Container {
@@ -1376,7 +1444,67 @@ impl Container {
                 }
             }
         }
-        Ok(Container { plan, instances })
+        let shutdown = graph
+            .classes
+            .iter()
+            .zip(&code.classes)
+            .map(|(class, factory)| (class.name.clone(), factory.shutdown))
+            .collect();
+        Ok(Container {
+            plan,
+            instances,
+            shutdown,
+        })
+    }
+
+    /// One step of Nest's shutdown (`app.close()`, or a signal after
+    /// `enableShutdownHooks()`): the phase's hook of every instance that has one, group
+    /// by group ([`Plan::shutdown_groups`]). Every hook of a group is called before any
+    /// of them resumes after an `await`, and their results are awaited together with
+    /// `Promise.allSettled`: a hook that throws or rejects is logged (Nest's
+    /// `Logger.error`) and the shutdown goes on. `signal` is the signal's name.
+    pub fn shutdown_hooks(&self, phase: ShutdownPhase, signal: &str) {
+        let _realm = realm::enter();
+        for group in &self.plan.shutdown_groups {
+            let mut called = Vec::new();
+            for &i in group {
+                let (Some(class), Injected::Object { instance, .. }) =
+                    (self.plan.instances[i].class(), &self.instances[i])
+                else {
+                    continue;
+                };
+                let hooks = &self.shutdown[class].1;
+                let outcome = match phase {
+                    ShutdownPhase::Destroy => hooks.on_module_destroy.map(|hook| hook(instance)),
+                    ShutdownPhase::BeforeShutdown => hooks
+                        .before_application_shutdown
+                        .map(|hook| hook(instance, Value::str(signal))),
+                    ShutdownPhase::Shutdown => hooks
+                        .on_application_shutdown
+                        .map(|hook| hook(instance, Value::str(signal))),
+                };
+                if let Some(outcome) = outcome {
+                    called.push((class, outcome));
+                }
+            }
+            js::run_microtasks();
+            for (class, outcome) in called {
+                let settled = match outcome {
+                    Ok(Value::Promise(promise)) => promise.result().unwrap_or_else(|| {
+                        Err(Thrown::unsupported("a hook that never settles".to_owned()))
+                    }),
+                    other => other,
+                };
+                if let Err(thrown) = settled {
+                    eprintln!(
+                        "nest-ultrafast: {}.{}() threw {}",
+                        self.shutdown[class].0,
+                        phase.hook_name(),
+                        thrown.describe()
+                    );
+                }
+            }
+        }
     }
 
     /// The instance of controller `class` in `module`.
@@ -1840,6 +1968,108 @@ mod tests {
         assert!(reader.0.0.get().strict_equals(&Value::Number(42.0)));
     }
 
+    #[test]
+    fn shutdown_hooks_run_in_nests_order_and_survive_a_throw() {
+        // Nest's `callDestroyHook`/`callBeforeShutdownHook`/`callShutdownHook`: the
+        // modules in reverse of the init order (the root module first), each module's
+        // instances by hierarchy level descending (a controller before the service it
+        // injects); a hook that throws is logged and the others still run.
+        thread_local! {
+            static LOG: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        struct Named(&'static str);
+        fn log(i: &Instance, what: &str) {
+            let name = cast::<Named>(i).0;
+            LOG.with(|log| log.borrow_mut().push(format!("{name}.{what}")));
+        }
+        fn init(i: &Instance) -> Result<Value, Thrown> {
+            log(i, "init");
+            Ok(Value::Undefined)
+        }
+        fn destroy(i: &Instance) -> Result<Value, Thrown> {
+            log(i, "destroy");
+            Ok(Value::Undefined)
+        }
+        fn before(i: &Instance, signal: Value) -> Result<Value, Thrown> {
+            log(i, &format!("before {}", signal.to_js_string().unwrap()));
+            Ok(Value::Undefined)
+        }
+        fn before_throws(i: &Instance, _: Value) -> Result<Value, Thrown> {
+            log(i, "before throws");
+            Err(crate::js::TypeError("boom".to_owned()).into())
+        }
+        fn shutdown(i: &Instance, signal: Value) -> Result<Value, Thrown> {
+            log(i, &format!("shutdown {}", signal.to_js_string().unwrap()));
+            Ok(Value::Undefined)
+        }
+        fn app_service(_: &[Injected]) -> Result<Instance, Thrown> {
+            Ok(Arc::new(Named("AppService")))
+        }
+        fn cats_service(_: &[Injected]) -> Result<Instance, Thrown> {
+            Ok(Arc::new(Named("CatsService")))
+        }
+        fn cats_controller(_: &[Injected]) -> Result<Instance, Thrown> {
+            Ok(Arc::new(Named("CatsController")))
+        }
+        let g = Graph {
+            classes: vec![
+                ClassDef::new("AppService", vec![]),
+                ClassDef::new("CatsService", vec![]),
+                ClassDef::new("CatsController", vec![Dep::class(1)]),
+            ],
+            modules: vec![
+                ModuleDef::new("AppModule")
+                    .imports(vec![D(1)])
+                    .class_providers(vec![D(0)]),
+                ModuleDef::new("CatsModule")
+                    .class_providers(vec![D(1)])
+                    .controllers(vec![D(2)]),
+            ],
+            symbols: Vec::new(),
+        };
+        let hooks = |factory: Factory| {
+            factory
+                .on_module_init(init)
+                .on_module_destroy(destroy)
+                .before_application_shutdown(before)
+                .on_application_shutdown(shutdown)
+        };
+        let container = Container::start(
+            &g,
+            Code::classes(vec![
+                hooks(Factory::new(app_service)),
+                hooks(Factory::new(cats_service)).before_application_shutdown(before_throws),
+                hooks(Factory::new(cats_controller)),
+            ]),
+        )
+        .unwrap();
+        for phase in [
+            ShutdownPhase::Destroy,
+            ShutdownPhase::BeforeShutdown,
+            ShutdownPhase::Shutdown,
+        ] {
+            container.shutdown_hooks(phase, "SIGTERM");
+        }
+        let log = LOG.with(|log| log.borrow().clone());
+        assert_eq!(
+            log,
+            [
+                "CatsService.init",
+                "CatsController.init",
+                "AppService.init",
+                "AppService.destroy",
+                "CatsController.destroy",
+                "CatsService.destroy",
+                "AppService.before SIGTERM",
+                "CatsController.before SIGTERM",
+                "CatsService.before throws",
+                "AppService.shutdown SIGTERM",
+                "CatsController.shutdown SIGTERM",
+                "CatsService.shutdown SIGTERM",
+            ]
+        );
+    }
+
     fn token(name: &str) -> Token {
         Token::Name(name.to_owned())
     }
@@ -2118,9 +2348,7 @@ mod tests {
             factories: vec![Box::new(|args: Vec<Value>| {
                 let config = args[0].clone();
                 // An async factory: `async (config) => config.prefix`.
-                Ok(js::async_fn(async move {
-                    js::get(&config, "prefix").map_err(Into::into)
-                }))
+                Ok(js::async_fn(async move { js::get(&config, "prefix") }))
             })],
         };
         let container = Container::start(&g, code).unwrap();

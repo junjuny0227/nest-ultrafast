@@ -13,6 +13,8 @@
 //!
 //! `tests/js_semantics.rs` checks these against a real Node.js process.
 
+pub mod class;
+pub mod crypto;
 pub mod inspect;
 pub mod json;
 pub mod number;
@@ -22,6 +24,8 @@ mod string;
 pub mod uri;
 mod value;
 
+pub use class::{Class, Getter, Transform};
+pub use crypto::random_uuid;
 pub use inspect::{console_error, console_log};
 pub use promise::{async_fn, await_value, promise_all, promise_resolve, run_microtasks};
 pub use string::JsString;
@@ -72,9 +76,72 @@ pub fn template(quasis: &[&str], values: &[Value]) -> Result<Value, TypeError> {
     Ok(Value::String(out))
 }
 
-/// `object.key` or `object['key']`.
-pub fn get(object: &Value, key: &str) -> Result<Value, TypeError> {
-    object.get(&JsString::from(key))
+/// `object.key` or `object['key']`: an own property, else a getter of the object's
+/// entity class (called with the object as `this`).
+pub fn get(object: &Value, key: &str) -> Result<Value, Thrown> {
+    let key = JsString::from(key);
+    if let Value::Object(target) = object {
+        let getter = {
+            let target = target.borrow();
+            match target.get(&key) {
+                Some(value) => return Ok(value.clone()),
+                None => target
+                    .class()
+                    .and_then(|class| class.getter(&key.to_string_lossy())),
+            }
+        };
+        return match getter {
+            Some(getter) => getter(object),
+            None => Ok(Value::Undefined),
+        };
+    }
+    Ok(object.get(&key)?)
+}
+
+/// A class field defined on a new instance (`useDefineForClassFields`): an own
+/// property, whatever the class's getters are.
+pub fn define_field(object: &Value, key: &str, value: Value) {
+    if let Value::Object(target) = object {
+        target.borrow().set(JsString::from(key), value);
+    }
+}
+
+/// The `TypeError` of assigning a property that the object's class defines with a
+/// getter only, as strict-mode code does.
+fn getter_only(target: &Object, key: &JsString) -> Option<TypeError> {
+    let class = target.class()?;
+    (target.get(key).is_none() && class.getter(&key.to_string_lossy()).is_some()).then(|| {
+        TypeError(format!(
+            "Cannot set property {key} of #<{}> which has only a getter",
+            class.name
+        ))
+    })
+}
+
+/// `Object.assign(target, ...sources)`: the own enumerable properties of each source
+/// assigned to `target` in order (`[[Set]]`, which throws on a getter-only property),
+/// then `target`.
+pub fn object_assign(target: &Value, sources: &[Value]) -> Result<Value, Thrown> {
+    let Value::Object(object) = target else {
+        return Err(match target {
+            Value::Undefined | Value::Null => {
+                TypeError("Cannot convert undefined or null to object".to_owned()).into()
+            }
+            _ => Thrown::unsupported("`Object.assign()` on a primitive or an array".to_owned()),
+        });
+    };
+    for source in sources {
+        let mut copied = Object::new();
+        spread_into(&mut copied, source);
+        let mut object = object.borrow();
+        for (key, value) in copied.entries() {
+            if let Some(error) = getter_only(&object, key) {
+                return Err(error.into());
+            }
+            object.set(key.clone(), value.clone());
+        }
+    }
+    Ok(target.clone())
 }
 
 /// `JSON.stringify(value)`: a string, or `undefined` for values JSON cannot represent.
@@ -161,7 +228,11 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
         ))
         .into()),
         Value::Object(target) => {
-            target.borrow().set(key, value);
+            let mut target = target.borrow();
+            if let Some(error) = getter_only(&target, &key) {
+                return Err(error.into());
+            }
+            target.set(key, value);
             Ok(())
         }
         Value::Array(items) => {
