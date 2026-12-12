@@ -48,7 +48,8 @@ The process exits with 0 if every case of every app matched, 1 if any case diffe
 
 ## Normalization
 
-Only these normalizations are applied. Nothing else is normalized.
+Only these normalizations are applied. Nothing else is normalized, unless a case opts in
+to a mask (below).
 
 - **Header names** are lower-cased. Header **order** is ignored: headers are compared
   as a map from name to value.
@@ -62,6 +63,31 @@ Only these normalizations are applied. Nothing else is normalized.
   `content-type`, `content-length` and `etag`. A header present on one side and absent
   on the other is a difference.
 - **Bodies** must be equal byte for byte (`Buffer.equals`).
+
+### Masks for random values
+
+A response that holds a value that differs on every run, such as the UUID of
+`randomUUID()`, cannot be equal byte for byte. Such a case, and only such a case, may
+carry a `mask`: regular expressions replaced in both responses, oracle and candidate,
+before they are compared.
+
+```json
+{ "name": "create gets a usr_ id", "method": "POST", "path": "/users",
+  "headers": { "content-type": "application/json" }, "body": "{\"name\": \"Kamil\"}",
+  "mask": {
+    "body": [["usr_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", "usr_<uuid>"]],
+    "headers": { "etag": [[".+", "<etag>"]] }
+  } }
+```
+
+`body` and each lower-case header name take a list of `[pattern, replacement]` pairs,
+applied in order with `String.prototype.replace` and the `g` flag (`mask()` in
+`difftest/lib.mjs`). Everything the mask does not replace is still compared exactly:
+status, the other headers (`content-length` included), and the rest of the body. Write
+the pattern for the shape of the value, not `.*`, so that a value of the wrong shape is
+left alone and shows up as a difference; mask a header such as `etag` only when it hashes
+a masked body. Cases without `mask` are compared as above. `corpus/cases/25-dynamic-modules.json`
+is the only user so far.
 
 ## Current result
 
@@ -157,6 +183,36 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   order: global modules first, then dynamic modules by distance. See
   `difftest/cases/providers.json`.
 
+- `difftest/apps/bootstrap`: **56/56 matched**. `app.setGlobalPrefix('/api/v1/', {
+  exclude })` with every kind of exclusion: a plain path for all methods (`'health'`),
+  `{ path, method }` for one method (`GET status/:code`), a legacy wildcard
+  (`'legacy/*'`, which Nest converts to `legacy/{*path}`), a named wildcard for `DELETE`
+  (`items/{*rest}`), and a mixed-case path with a trailing slash (`'Mixed/Case/'`). The
+  cases check where each route is served (under the prefix or at the root, the prefix
+  case-insensitive, `@Controller()` at the prefix itself with and without a trailing
+  slash), and who answers a request no route matches: Nest's JSON 404 under the prefix
+  and on an excluded route's path, Express's own HTML 404 page (`finalhandler`, with its
+  `Content-Security-Policy` and `X-Content-Type-Options` headers and the path
+  percent-encoded and HTML-escaped) everywhere else, as on the real Express app where
+  Nest's not-found handler is mounted only there. The `UsersModule` checks
+  `ClassSerializerInterceptor` on class-transformer entities: `@Exclude()`, `@Expose()`
+  getters, `@Transform()` with `value`, `key` and `obj`, two transforms on one property,
+  `toPlainOnly`/`toClassOnly` options, an entity nested in another and in a plain object,
+  arrays, `null`, strings, `undefined` keys, a plain object with a falsy `constructor`
+  key (dropped) and with a truthy one (class-transformer takes it for a class and throws:
+  Nest's 500), the same entities without the interceptor (own properties only), and an
+  ETag on a serialized body. The bootstrap also calls `app.enableShutdownHooks()`; the
+  shutdown itself is checked by `difftest/shutdown.mjs` (below).
+
+`node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
+for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
+init-hook log over HTTP, sends the signal, and compares the hook lines each prints
+(`onModuleDestroy`, `beforeApplicationShutdown(signal)` and
+`onApplicationShutdown(signal)` across two modules, including an async hook that waits)
+and how the process ended: both are killed by the signal, which Nest re-raises after the
+last hook. **3/3 matched.** Nest's own `[Nest]` logger lines are not compared. The
+order is also a unit test (`di::tests::shutdown_hooks_run_in_nests_order_and_survive_a_throw`).
+
 `node difftest/wiring.mjs` checks the other half of M2: for each app in
 `crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
 `nest-ultrafast build` refuses to build, with the same message. **14/14 matched**
@@ -186,8 +242,9 @@ The start, request and comparison logic lives in `difftest/lib.mjs`
 `runCases` has one extra mode for the corpus: with a fixed `port` (nestjs/nest samples
 mostly call `app.listen(3000)` and ignore `PORT`), the oracle runs alone on that port and
 answers every case, then the candidate does, and the responses are compared afterwards.
-The difftest apps keep the default mode, both servers at once on free ports. See
-[corpus/README.md](../corpus/README.md) for the corpus.
+The difftest apps keep the default mode, both servers at once on free ports. A corpus
+case may carry a `mask` as above. See [corpus/README.md](../corpus/README.md) for the
+corpus.
 
 ## CI
 
@@ -203,10 +260,25 @@ The difftest apps keep the default mode, both servers at once on free ports. See
    fails the job.
 6. `node difftest/wiring.mjs`
 
-A `corpus` job is the corpus parity guard: it deletes the committed `results.json`, runs
-`node corpus/run.mjs --app 01-cats-app` (the sparse nestjs/nest checkout and the
-sample's `node_modules` are cached by `apps.toml`'s hash) and fails unless the fresh
-result is `matches` with every case matched.
+A `corpus` job is the corpus parity guard, on Ubuntu with stable Rust and Node.js 22:
+
+1. `npm ci` (TypeScript for the frontend).
+2. `rm -f corpus/results.json`, then `node corpus/run.mjs --app 01-cats-app`. Deleting
+   the committed file first means a stale `matches` cannot pass: the status the next
+   step reads was written by this run. The runner exits 0 whatever the status is.
+3. A `node` step reads the fresh `corpus/results.json` and fails the job unless
+   `01-cats-app` has status `matches`, a positive integer `cases.total`, and
+   `cases.matched === cases.total`. On failure it prints the app's whole result entry.
+
+Caches: `corpus/.cache/nest` (the sparse nestjs/nest checkout and each sample's
+installed `node_modules`) under the key `corpus-nest-<os>-node22-<hash of apps.toml>`,
+so it changes exactly when the pinned commit or the app list does; the samples'
+generated Rust projects (`corpus/.cache/nest/sample/*/.nest-ultrafast/target`) are
+excluded there and cached with `target/` by `Swatinem/rust-cache`.
+
+Only `01-cats-app` is guarded. `21-serializer` and `25-dynamic-modules` also match
+locally (see [corpus/README.md](../corpus/README.md)), but are not yet in the job, and
+neither is `difftest/shutdown.mjs`.
 
 A third job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
 `rust-version` in `Cargo.toml`. Cargo's target directories, including the generated
@@ -234,6 +306,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `headers` | no       | Request headers (an array value sends the header twice) |
 | `body`    | no       | Request body string                                    |
 | `concurrent` | no    | Send n copies at once, each on its own connection, and compare them as a multiset |
+| `mask`    | no       | `{ "body": [[regex, replacement], ...], "headers": { name: [...] } }`, replaced in both responses before comparing; only for values that differ on every run ([above](#masks-for-random-values)) |
 
 A case does not state the expected response. The oracle produces it on every run.
 

@@ -43,7 +43,7 @@ It then writes `corpus/results.json` and prints the counts per status, the diagn
 codes by the number of apps that hit them, and a last line like:
 
 ```
-corpus: 1/39 build, 1 match
+corpus: 5/39 build, 3 match
 ```
 
 `build` counts `builds`, `matches` and `mismatch`. The runner exits with 0 when it ran
@@ -87,9 +87,10 @@ run alone with `--app` under another revision or Node.js version carries its own
 
 A status is only ever set by a run, never by hand.
 
-## Current state: 1/39 build, 1 match
+## Current state: 5/39 build, 3 match
 
-Recorded in `results.json` (nest-ultrafast at M4, Node.js 26.13, macOS arm64):
+Recorded in `results.json` (nest-ultrafast after M4's bootstrap and serializer quick wins,
+Node.js 26.13, macOS arm64):
 
 - **`01-cats-app` is `matches`: 20/20 cases** in `cases/01-cats-app.json` answer byte for
   byte like real Nest 12 (after the difftest's normalization). The sample is built
@@ -104,19 +105,46 @@ Recorded in `results.json` (nest-ultrafast at M4, Node.js 26.13, macOS arm64):
   list after the refused creates. Because the guard refuses every create, "create then
   list" can only show an empty list on this sample; `difftest/apps/pipeline` covers
   creates that pass the guard and the validation.
-- **The other 38 apps are `unsupported`.** None installs or builds wrongly; every one stops
+- **`21-serializer` is `matches`: 12/12 cases.** Its one route returns a `UserEntity`
+  through `ClassSerializerInterceptor`: `@Exclude()` drops `password`, the `@Expose()`
+  getter adds `fullName`, `@Transform(({ value }) => value.name)` turns the `RoleEntity`
+  into `"admin"`. The cases cover that body, `HEAD`, the ETag of the serialized body
+  (304 on a match, also inside a list, 200 on a stale one), a query string, `//`, and the
+  404s of other methods and paths (a malformed JSON body on an unknown route is the body
+  parser's 400 first). The sample has a single route, so most cases are about how that
+  route is reached; `difftest/apps/bootstrap` covers the serializer itself in depth.
+- **`25-dynamic-modules` is `matches`: 15/15 cases.** Two imports of the app's own
+  `IdGeneratorModule.register({ prefix })` (`usr`, `ord`) give `UsersService` and
+  `OrdersService` their own `IdGenerator`, whose ids are `` `${prefix}_${randomUUID()}` ``.
+  The UUIDs differ on every run, so the cases that return one carry a `mask` (see
+  [docs/difftest.md](../docs/difftest.md#masks-for-random-values)) that replaces
+  `usr_`/`ord_` plus a version-4 UUID (the shape is checked: anything else is not
+  replaced and mismatches) and the `etag` header, which hashes the body. Everything else
+  is compared as is: creates from JSON and urlencoded bodies, a missing and a non-string
+  `name`, the two lists after the creates (the services do not share state), malformed
+  JSON, `HEAD`, case and trailing slash, and 404s.
+- **`08-webpack` and `34-hmr-esm` are `builds`, with no cases.** Both end `bootstrap()`
+  with webpack's `if (module.hot) { module.hot.accept(); ... }`. They are ES modules
+  (`"type": "module"`), so under plain `node dist/main.js` `module` does not exist: real
+  Nest starts, logs `Application is running on: ...`, and the process then dies of the
+  uncaught `ReferenceError` (`ERR_AMBIGUOUS_MODULE_SYNTAX` on Node 26, `module is not
+  defined in ES module scope` before) with exit status 1. The nest-ultrafast binary does
+  the same: it listens, prints the line, prints the `ReferenceError` and exits with 1.
+  (In a CommonJS entry, `module.hot` is `undefined` and the block is skipped.) There is
+  no server left to send requests to, so no cases file can make them `matches`; they
+  stay `builds` rather than be counted as matching.
+- **The other 34 apps are `unsupported`.** None installs or builds wrongly; every one stops
   with located diagnostics.
 - **Install:** 30 apps need `npm install --legacy-peer-deps`, 7 install with plain
   `npm install`, and no sample has a lockfile. (For `01-cats-app`, the plain install
   fails because `@nestjs/schematics` wants TypeScript 6 and the sample pins 5.9.3.)
-- **Codes, by the number of apps that hit them:** `NU0004` (method bodies) 19, `NU0005`
-  (module metadata: dynamic modules of packages, gateways and resolvers) 19, `NU0006`
-  (bootstrap: other `app.*` calls, `NestFactory.create()` options, Swagger setup) 15,
-  `NU0001` (decorators: Swagger, schedule and microservice decorators, Nest's serializer
-  interceptors) 12, `NU0007` (class members: injection decorators and services of
-  packages) 8, `NU0003` (handler parameters) 4, `NU0000` (TypeScript errors) 3, `NU0008`
-  (project setup) 3. At M3b: `NU0005` 20, `NU0004` 18, `NU0007` 11; before M3b, `NU0006`
-  hit 31 apps and `NU0001` 15.
+- **Codes, by the number of apps that hit them:** `NU0005` (module metadata: dynamic
+  modules of packages, gateways and resolvers) 19, `NU0004` (method bodies) 14, `NU0001`
+  (decorators: Swagger, schedule, microservice and ORM decorators, Nest's standard-schema
+  interceptors) 12, `NU0006` (bootstrap: other `app.*` calls, `NestFactory.create()`
+  options, Swagger setup) 11, `NU0007` (class members: injection decorators and services
+  of packages) 8, `NU0003` (handler parameters) 4, `NU0000` (TypeScript errors) 3,
+  `NU0008` (project setup) 3. At M4: `NU0004` 19, `NU0006` 15.
 - `31-graphql-federation-code-first` and `32-graphql-federation-schema-first` hold three
   apps each in subdirectories and have no `package.json` or `tsconfig.json` at the
   sample root, so the build reports `NU0008` there. The runner builds one app per sample.
@@ -124,6 +152,52 @@ Recorded in `results.json` (nest-ultrafast at M4, Node.js 26.13, macOS arm64):
   is not generated by the install), and `23-graphql-code-first` and
   `33-graphql-mercurius` do not type-check against the `@nestjs/graphql` that a lockless
   install resolves today.
+
+### What the quick wins changed
+
+`app.setGlobalPrefix()` (with `exclude`), `app.enableShutdownHooks()`, the entry file's
+`module.hot` block, `ClassSerializerInterceptor` with class-transformer entities,
+`new` of the application's classes and `randomUUID()` of `node:crypto`, measured against
+the M4 `results.json`:
+
+| App | At M4 | Now |
+| --- | --- | --- |
+| `21-serializer` | NU0001 `ClassSerializerInterceptor`, NU0004 `new UserEntity(...)` | `matches`, 12/12 |
+| `25-dynamic-modules` | NU0004 `randomUUID()` | `matches`, 15/15 |
+| `08-webpack` | NU0006 `declare const module`, NU0004 `module.hot` | `builds` (the real app exits after listening; see above) |
+| `34-hmr-esm` | the same | `builds` (the same) |
+| `24-serve-static` | NU0006 `setGlobalPrefix('api')`, NU0005 `ServeStaticModule.forRoot()` | only the package's module is left |
+| `28-sse`, `38-webhooks` | NU0006 `enableShutdownHooks()`, NU0006 `NestFactory.create()` options | only the options are left |
+| `37-outbox` | NU0006 `enableShutdownHooks()` among 24 | 23 left, all over packages |
+| `30-event-emitter` | NU0004 `new OrderCreatedEvent()` among 3 | 2 left, both `@nestjs/event-emitter` |
+| `05-sql-typeorm` | 7 diagnostics | 12: `new User()` now translates, which reaches the TypeORM decorators on `User` (5 × NU0001) |
+
+### What blocks the 34 `unsupported` apps
+
+Each app was classified by the diagnostics it still has: does any of them need the runtime
+of a package other than Nest's core, common and Express platform (which nest-ultrafast
+would have to reimplement), or are they all in the application and Nest's core?
+
+- **Package runtime, 31 apps, skipped:** websockets (`02-gateways`, `16-gateways-ws`),
+  microservices and gRPC (`03-microservices`, `04-grpc`), TypeORM (`05-sql-typeorm`,
+  `13-mongo-typeorm`), Mongoose (`06-mongoose`, `14-mongoose-base`), Sequelize
+  (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`), Swagger (`11-swagger`),
+  GraphQL (`12-graphql-schema-first`, `22-graphql-prisma`, `23-graphql-code-first`,
+  `31-graphql-federation-code-first`, `32-graphql-federation-schema-first`,
+  `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`), `@nestjs/jwt`
+  (`19-auth-jwt`), `@nestjs/cache-manager` (`20-cache`), `@nestjs/serve-static`
+  (`24-serve-static`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
+  (`29-file-upload`), `@nestjs/event-emitter` (`30-event-emitter`), zod and valibot
+  behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,
+  `36-valibot-serializer`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
+  `@nestjs/webhooks` with drizzle (`38-webhooks`), and `@nestjs/config` with
+  `@nestjs/storage` (`39-file-storage`).
+- **Application and Nest core only, 3 apps, not small:** `09-babel-example` is built with
+  Babel and has no `tsconfig.json` (the frontend reads TypeScript projects);
+  `18-context` is a standalone application context (`createApplicationContext`,
+  `app.get()`, no HTTP server, so nothing for the difftest to compare); `28-sse` needs
+  `NestFactory.create()` options (`forceCloseConnections`), a server-sent-event stream
+  over RxJS `interval()`, `@Res()` and a `readFileSync` of its HTML page.
 
 ## Dependency injection blockers, measured before M4
 

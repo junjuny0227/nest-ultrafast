@@ -78,6 +78,15 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
   anywhere else could be dropped while rejected, which crashes Node with an unhandled
   rejection; nest-ultrafast does not reproduce that crash, so it rejects the code
   (`NU0004`).
+- Reads the bootstrap calls as facts too: `app.setGlobalPrefix()`'s prefix and its
+  `exclude` entries (path, method, Nest's legacy-wildcard conversion, checked against
+  path-to-regexp 8's syntax), the signal list of each `app.enableShutdownHooks()` call,
+  and whether the entry file runs as an ES module, which decides what webpack's
+  `if (module.hot) { ... }` block does under plain Node (skipped in CommonJS, a
+  `ReferenceError` in an ES module).
+- Reads the classes that translated code creates with `new` (entities): fields,
+  constructor, getters, and class-transformer's `@Exclude`/`@Expose`/`@Transform`, for
+  `ClassSerializerInterceptor`.
 - Does **not** interpret those facts. For example, it does not join
   `@Controller('/items/')` with `@Put('/one/')`, and it does not decide which `@Header`
   wins. The raw facts go into the IR.
@@ -99,6 +108,10 @@ evaluation:
   description (`NotFoundException` → 404, `"Not Found"`).
 - **Parameter decorators**: which request part each reads (`@Headers('X-Token')` reads
   `req.headers['x-token']`) and which pipes run on it.
+- **Global prefix**: `RoutePathFactory.create` with `setGlobalPrefix()`: a route keeps
+  the prefix unless an `exclude` entry matches its path (without the prefix, through
+  path-to-regexp 8, case-insensitive, optional trailing slash) and its method, then the
+  parts are joined as above.
 - **Registration order**: module by module, controller by controller (in `controllers`
   array order), method by method (in declaration order). Express uses the first matching
   route, so this order is observable. In the hello-world app, the second
@@ -140,6 +153,11 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   parameters. It is case-insensitive, allows one optional trailing slash, compares the
   raw path and percent-decodes parameters (`decodeURIComponent`); a parameter that does
   not decode is a 400, even for a route of another method, as in Express.
+- `path_pattern.rs`: the rest of path-to-regexp 8's syntax (`*name` wildcards, `{...}`
+  optional groups, `\` escapes, a parameter after text in its segment), for the paths of
+  `setGlobalPrefix()`'s `exclude`. The translator uses it at build time to decide which
+  routes keep the prefix (`RoutePathFactory`'s `isExcluded`), and the runtime to decide
+  who answers a request no route matched.
 - `querystring.rs`: `req.query` with Node's `querystring.parse` (Express 5's `"simple"`
   parser): repeated keys become arrays, `+` is a space, malformed escapes fall back to
   Node's lenient decoder.
@@ -160,7 +178,11 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   sent as is, `{"statusCode":500,"message":"Internal server error"}` for anything else.
 - `dispatch.rs`: body parsers, then routes in registration order, then the handler. Nest
   sets the status and the `@Header` headers before the pipes run, so they stay on a 400
-  from a pipe. An unmatched request gets `Cannot <METHOD> <originalUrl>` as a 404.
+  from a pipe. An unmatched request gets `Cannot <METHOD> <originalUrl>` as a 404. With
+  `app.setGlobalPrefix()`, Nest mounts that not-found handler only under the prefix
+  (`app.use(prefix, router)`) and on each excluded route's path (`app.all(path)`); any
+  other unmatched request falls through to Express's `finalhandler`, whose HTML 404 page
+  `express::final_handler_not_found` reproduces.
 - `express.rs`: `res.send` semantics. It sets `X-Powered-By: Express`, the
   `Content-Type` (`text/html; charset=utf-8` for text, `application/json; charset=utf-8`
   for JSON), `Content-Length` and the weak ETag (SHA-1, base64, like the `etag`
@@ -168,9 +190,28 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   with `304`, strips the entity headers on 204/304, empties the body on 205, serves
   `HEAD` from the `GET` route without a body, and sends `Content-Length: 0` for a
   handler that returns `null` or `undefined`.
+- `serializer.rs`: `ClassSerializerInterceptor` as an interceptor whose `map` runs
+  class-transformer's `instanceToPlain` on the handler's value. Instances of the
+  application's entities (`js/class.rs`: a class made by translated `new X()`, with its
+  getters and its `@Exclude`/`@Expose`/`@Transform` metadata) are told apart from plain
+  objects by the class they carry, as class-transformer tells them apart by their
+  constructor.
+- `js/crypto.rs`: `randomUUID()` of `node:crypto`, a version-4 UUID from the operating
+  system's random source (`/dev/urandom`), formatted as Node does.
 - `server.rs`: a hyper HTTP/1.1 server on a multi-threaded tokio runtime. It binds
   dual-stack IPv6 if possible, like Node, and falls back to IPv4. Header values are read
-  as Latin-1, as Node does.
+  as Latin-1, as Node does. After `listen`, it runs the bootstrap's remaining statements;
+  if they throw (an ES module's `module.hot`), it prints the error and exits with 1, as
+  Node does for the rejected `bootstrap()`.
+- `signal.rs`: `app.enableShutdownHooks()`. The signal handler (installed with
+  `signal(2)`) only writes the signal's number to a socket pair; the accept loop reads
+  it, stops accepting and runs Nest's `close(signal)`: `onModuleDestroy`,
+  `beforeApplicationShutdown(signal)`, the HTTP server's `close()` (idle connections at
+  once, busy ones after their response), `onApplicationShutdown(signal)`, each through
+  the container in Nest's order (`Plan::shutdown_groups`: modules in reverse of the init
+  order, levels descending, `Promise.allSettled` per level). Then it restores the
+  default action and re-raises the signal, so the process ends killed by it, as Nest's
+  `process.kill(process.pid, signal)` makes Node end.
 
 A few request shapes are not implemented (urlencoded bracket keys, compressed bodies,
 UTF-16/UTF-32 JSON). The runtime answers them with a 500 and a message on stderr instead

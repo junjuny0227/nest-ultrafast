@@ -15,9 +15,10 @@ approximate binary.
 ## Status
 
 Pre-alpha. Milestones **M0**, **M1**, **M2**, **M3** (async code, then pipes, guards
-and interceptors) and **M4** (custom providers, tokens and dynamic modules) are done, and
-nestjs/nest's `sample/01-cats-app` builds unchanged and answers like real Nest on its
-corpus cases, which CI checks on every push.
+and interceptors) and **M4** (custom providers, tokens and dynamic modules, then the
+bootstrap and serializer quick wins) are done. Five nestjs/nest samples build unchanged;
+`01-cats-app`, `21-serializer` and `25-dynamic-modules` answer like real Nest on their
+corpus cases, and CI checks `01-cats-app` on every push.
 
 M0, the application shape:
 
@@ -131,24 +132,42 @@ M4, custom providers, tokens and dynamic modules:
   and a value injected where the code calls methods (`useValue: mockService` for a class
   type) fail the build with a located `NU0005`.
 
+M4 quick wins, the bootstrap calls and the serializer the corpus hit:
+
+- `app.setGlobalPrefix(prefix, { exclude })` with Nest's path joining and exclusions
+  (paths and `{ path, method }`, path-to-regexp 8 syntax, the legacy `*` conversion).
+  Unmatched requests get Nest's JSON 404 under the prefix and Express's HTML 404 page
+  elsewhere, as on the real app.
+- `app.enableShutdownHooks()`: on `SIGTERM`, `SIGINT`, ... the app runs
+  `onModuleDestroy`, `beforeApplicationShutdown(signal)`, closes the server, runs
+  `onApplicationShutdown(signal)` in Nest's order, and ends killed by the signal (Unix).
+- webpack's `if (module.hot) { ... }` after `listen` behaves as under plain Node:
+  skipped in CommonJS, a `ReferenceError` that ends the process in an ES module.
+- `ClassSerializerInterceptor` over the application's entities with class-transformer's
+  `@Exclude()`, `@Expose()` (fields and getters) and `@Transform()`; `new` of the
+  application's own classes, `Object.assign()`, and `randomUUID()` of `node:crypto`.
+
 Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
 
 - `difftest/apps/hello-world` matches on **28/28** cases, `difftest/apps/params` on
   **104/104**, `difftest/apps/di` on **45/45**, `difftest/apps/async` on **46/46**,
-  `difftest/apps/pipeline` on **59/59** and `difftest/apps/providers` on **43/43**:
-  status, headers and body byte for byte, after the normalization in
-  [docs/difftest.md](docs/difftest.md).
-  `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures.
+  `difftest/apps/pipeline` on **59/59**, `difftest/apps/providers` on **43/43** and
+  `difftest/apps/bootstrap` on **56/56**: status, headers and body byte for byte, after
+  the normalization in [docs/difftest.md](docs/difftest.md).
+  `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures,
+  and `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3**
+  signals.
 - The corpus runner (`npm run corpus`) builds all 39 nestjs/nest sample apps at a pinned
-  commit: **1/39 build, 1 match** at M4, as at M3b. M4 removed every dependency injection
-  blocker that the apps define themselves; of the 25 dynamic-module diagnostics before
-  M4, 23 are modules of packages and the other two (`25-dynamic-modules`) now build past
-  DI and stop at `randomUUID()` of `node:crypto`
-  ([corpus/README.md](corpus/README.md#dependency-injection-blockers-measured-before-m4)).
-  `sample/01-cats-app` builds unchanged and
-  matches real Nest on **20/20** cases (`corpus/cases/01-cats-app.json`); the other 38
-  stop with located diagnostics (`unsupported`), none crashes. Per-app results are in
-  `corpus/results.json`; see [corpus/README.md](corpus/README.md).
+  commit: **5/39 build, 3 match** (1/39 at M4 and M3b). `01-cats-app` matches real
+  Nest on **20/20** cases, `21-serializer` on **12/12** and `25-dynamic-modules` on
+  **15/15** (its random ids are masked, nothing else). `08-webpack` and `34-hmr-esm`
+  build, but the real apps exit right after listening (`module.hot` in an ES module), so
+  there is nothing to compare. The other 34 stop with located diagnostics
+  (`unsupported`), none crashes: 31 of them need the runtime of a package
+  (TypeORM, Mongoose, GraphQL, microservices, websockets, Fastify, Swagger, ...) and 3
+  need larger core features (a Babel build, a standalone application context,
+  server-sent events). Per-app results are in `corpus/results.json`; see
+  [corpus/README.md](corpus/README.md#current-state-539-build-3-match).
 - CI (`.github/workflows/ci.yml`, GitHub Actions on Ubuntu, Node.js 22) runs the tests,
   rustfmt, clippy, both difftests and a `rust-version` (1.88) check on every push to
   `main` and every pull request, and the corpus parity guard: it builds
@@ -281,14 +300,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 npm run difftest                                            # = node difftest/run.mjs
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
+node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
 npm run corpus                                              # = node corpus/run.mjs (network on first run)
 ```
 
 `npm run difftest` builds each difftest app twice, once with `tsc` (the Node oracle) and
 once with `nest-ultrafast build`, sends both the same requests and compares the responses.
-See [docs/difftest.md](docs/difftest.md). CI runs every command above; of the corpus it
-runs `01-cats-app` alone and requires it to match (the full corpus records measurements
-rather than pass/fail gates).
+See [docs/difftest.md](docs/difftest.md). CI runs every command above except
+`difftest/shutdown.mjs`; of the corpus it runs `01-cats-app` alone and requires it to
+match (the full corpus records measurements rather than pass/fail gates).
 
 ## Roadmap
 
@@ -301,9 +321,11 @@ rather than pass/fail gates).
 4. ~~Parity with nestjs/nest's `sample/01-cats-app`.~~ Done (20/20 corpus cases).
 5. ~~**M4**: custom providers, `@Inject` tokens and dynamic modules of the application.~~
    Done.
-6. Exception filters and the bootstrap calls the corpus hits most (`NU0006`), and
-   `node:crypto`'s `randomUUID()` for `25-dynamic-modules`.
-7. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
+6. ~~Bootstrap quick wins: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`,
+   `ClassSerializerInterceptor` and `randomUUID()`.~~ Done (corpus 5/39 build, 3 match).
+7. Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
+   options, server-sent events, standalone application contexts).
+8. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
    and the [compat ledger](compat/README.md) of nestjs/nest's own tests.
 
 ## Layout
@@ -313,12 +335,13 @@ crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, tr
 crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
 crates/nest-ultrafast-runtime/    what generated apps link: JS values, promises, console,
                              DI container, routing, body parsing, pipes, ValidationPipe,
-                             guards, interceptors, exceptions,
-                             Express res.send, hyper server
+                             guards, interceptors, exceptions, serializer,
+                             Express res.send, hyper server, shutdown signals
 frontend/                    TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs             differential test runner
 difftest/lib.mjs             oracle/candidate comparison, shared with the corpus runner
 difftest/wiring.mjs          NU0009 diagnostics against Nest's startup errors
+difftest/shutdown.mjs        enableShutdownHooks() hook order and exit against Nest
 difftest/cases/<app>.json    requests per app
 difftest/apps/<app>/         unchanged NestJS apps
 corpus/                      nestjs/nest sample apps: list, runner (run.mjs), results.json

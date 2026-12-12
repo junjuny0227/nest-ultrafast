@@ -58,7 +58,15 @@ handlers:
   made with `Reflector.createDecorator()` (`@Roles(['admin'])`), and a function of the
   application that returns `SetMetadata(key, parameter)` (`const Roles = (...roles:
   string[]) => SetMetadata('roles', roles)`, `const Public = () => SetMetadata('isPublic',
-  true)`).
+  true)`);
+- `ClassSerializerInterceptor` of `@nestjs/common` (M4 quick wins) in
+  `@UseInterceptors(ClassSerializerInterceptor)` on controllers and handlers, with its
+  default options (`new ClassSerializerInterceptor(app.get(Reflector))` is accepted too,
+  but no difftest covers it yet). On the classes the application creates with `new`
+  (entities), the class-transformer decorators `@Exclude()` and `@Expose()` (on fields
+  and getters, optionally `{ toPlainOnly: true }` or `{ toClassOnly: true }`) and
+  `@Transform(fn, options?)` with an arrow function that destructures `value`, `key`,
+  `obj` and `type`.
 
 ```
 error[NU0001]: `@UseFilters` is not supported yet
@@ -70,7 +78,7 @@ error[NU0001]: `transform` must be `true` or `false` here
 
 Other M3b messages: ``` `@UseGuards(...)` must be called ```,
 `this guard is not supported yet` (an argument that is not a class name or `new X()`),
-``` `ClassSerializerInterceptor` is not supported yet ``` (any other export of
+``` `StandardSchemaSerializerInterceptor` is not supported yet ``` (any other export of
 `@nestjs/common`), ``a guard must be a class of this application``,
 ``constructor arguments of a guard are not supported yet``,
 ``` `new X()` of a class with constructor parameters is not supported ```,
@@ -83,6 +91,20 @@ Other M3b messages: ``` `@UseGuards(...)` must be called ```,
 `the metadata key must be a string literal or a `const` string here`,
 ``a decorator made with `Reflector.createDecorator()` takes one value``,
 ``this metadata decorator is not supported yet: it must return `SetMetadata(key, parameter)` ``.
+
+Serializer messages (M4 quick wins): ``options of `ClassSerializerInterceptor` are not supported yet``,
+``` `new ClassSerializerInterceptor()` takes `app.get(Reflector)` here ```,
+``` `User` is created with `new`: class decorators on it are not supported yet ```
+(TypeORM's `@Entity()`, for example),
+``` `@Column` is not supported yet on a class created with `new` ``` (any decorator but
+`@Exclude`, `@Expose` and `@Transform`), ``` `@Expose()` takes one options object ```,
+`the options must be an object literal here`,
+``only the options `toClassOnly` and `toPlainOnly` (`true` or `false`) are supported here``,
+``` `@Transform()` takes an arrow function here ```,
+`async and generator transform functions are not supported`,
+`a transform function takes one parameter`,
+``the parameter of a transform function must be destructured here: `({ value, key, obj, type }) => ...` ``,
+``a transform function may destructure `value`, `key`, `obj` and `type` here (no defaults, rest or `options`)``.
 
 Earlier messages:
 
@@ -185,7 +207,14 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   literals, object literals (with shorthand properties and `...spread`), and the calls
   `String(x)`, `Number(x)`, `JSON.stringify(x)`, `Promise.resolve(x)`,
   `Promise.all(array)` and `console.log(...)` (also `console.info`, `console.debug`,
-  `console.error` and `console.warn`) of the global objects;
+  `console.error` and `console.warn`) of the global objects, `Object.assign(target,
+  ...sources)`, and `randomUUID()` (no options) imported from `node:crypto` or
+  `crypto`, a version-4 UUID from the operating system's random source;
+- `new X(...)` of a class of the application that is not a provider (an entity or a
+  DTO): its fields, constructor (assignments and `Object.assign(this, ...)`) and getters
+  are translated, and its instances keep their class for `ClassSerializerInterceptor`.
+  Setters, other methods, `static` members, `extends` and class decorators on such a
+  class are reported (NU0007, NU0001);
 - classes: `this.field` (a class field), `this.method(...)` (a method of the same
   class) and `this.provider.method(...)` (a method of an injected provider); missing
   arguments are `undefined` and extra ones are evaluated and dropped, as in JavaScript;
@@ -267,6 +296,9 @@ Other messages:
   ``` `new HttpException()` takes a response, a status and optional options ```,
   ``` `new NotFoundException()` takes at most two arguments ```, `spread arguments are not supported`
 - ``` `x` is not a parameter or a local of this method ```
+- `` `new` is supported for classes of this application only `` (`new Date()`, a
+  package's class), ``` `randomUUID()` is supported without options here ```,
+  ``` `Object.assign()` needs a target ```
 - `this call is not supported yet`, `spread arguments are not supported yet`,
   ``only `String(value)` with one argument is supported``, `optional calls are not supported`
 - ``` the `-=` operator is not supported yet ``` (any other operator),
@@ -360,11 +392,56 @@ are compiled like a method body (NU0004) and run once the server listens; there
 call it as `await bootstrap();`. The port is a number literal, or `process.env.NAME ??
 <number>` (or `||`).
 
+Since the M4 quick wins, the bootstrap may also call:
+
+- `app.setGlobalPrefix(prefix)` and `app.setGlobalPrefix(prefix, { exclude: [...] })`,
+  before `listen`. The prefix is a string literal of literal segments and whole-segment
+  `:name` parameters; it is joined to every route path as Nest does
+  (`addLeadingSlash`, no trailing slash, `''` and `'/'` mean none). Each `exclude` entry
+  is a path string (all methods) or `{ path, method: RequestMethod.X }`, in
+  path-to-regexp 8 syntax (`:id`, `*name`, `{...}` groups), with Nest's conversion of a
+  legacy `*` (`'legacy/*'` becomes `legacy/{*path}`); an excluded route is served
+  without the prefix. Requests that no route matches get Nest's JSON 404 under the
+  prefix and on an excluded path, and Express's own HTML 404 page anywhere else, as on
+  the real Express application;
+- `app.enableShutdownHooks()` and `app.enableShutdownHooks(['SIGTERM', ...])`, any
+  number of times: on one of the signals (Nest's default list when none are given),
+  `onModuleDestroy()` and `beforeApplicationShutdown(signal)` run, then the server
+  stops listening and closes its connections (an idle one at once, a busy one after its
+  response, as Nest's `dispose()` does), then `onApplicationShutdown(signal)`. The hooks
+  run in Nest's order (modules in reverse of the init order, each module's instances by
+  hierarchy level descending, the hooks of a level together, a hook that throws logged
+  and skipped), and the process then re-raises the signal, as Nest's
+  `process.kill(process.pid, signal)` does (Unix only);
+- webpack's hot-reload block after `listen`, exactly
+  `if (module.hot) { module.hot.accept(); ... }` with `module` the ambient CommonJS
+  `module` (`declare const module: any;` in the entry file is skipped). Run by plain Node
+  it does what Node does: in a CommonJS build `module.hot` is `undefined` and the block
+  is skipped; in an ES module there is no `module`, so `bootstrap()` rejects with a
+  `ReferenceError` after the server started, and the process exits with status 1 (the
+  binary prints `module is not defined in ES module scope`; Node 26 words it as
+  `ERR_AMBIGUOUS_MODULE_SYNTAX`).
+
 ```
 error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
    = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 ```
+
+Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and optional options ```,
+`the global prefix must be a string literal here`,
+``the global prefix may only have literal segments and whole-segment `:name` parameters here``,
+``the options of `app.setGlobalPrefix()` must be an object literal here``,
+``only the `exclude` option of `app.setGlobalPrefix()` is supported yet`` (`version`, ...),
+``` `exclude` must be an array literal here ```,
+``an excluded route must be a path or `{ path, method }` here``,
+`the path of an excluded route must be a string literal here`,
+``the method of an excluded route must be a `RequestMethod` member here``,
+``an excluded route takes `path` and `method` here (no `version`)``,
+``an excluded route needs a `path` ``,
+``` `a(b)` is not a path Nest can exclude: Unexpected ( at index 1 ``` (path-to-regexp's
+own error), ``options of `app.enableShutdownHooks()` are not supported yet``,
+`the signals must be an array literal of strings here`, `a signal must be a string literal here`.
 
 Other messages: ``options to `NestFactory.create()` are not supported yet``,
 ``` `app.listen()` takes exactly a port here; a host argument is not supported yet ```,
@@ -399,6 +476,13 @@ declared, or in `onModuleInit()`), ``` `@InjectRepository` on constructor parame
 `@nestjs/core` is injected since M3b),
 `injecting a module class is not supported yet`, ``` `abstract` methods are not supported yet ```,
 `fields need a plain ASCII identifier name here`, `route handlers need a plain identifier name`.
+
+On a class that translated code creates with `new` (M4 quick wins, see NU0004):
+``` `User` is created with `new`: `extends` is not supported yet ```,
+``static members of `User` are not supported yet``, ``setters of `User` are not supported yet``,
+``methods of `User` are not supported yet: it is created with `new` in translated code``,
+`computed and private member names are not supported yet`,
+`constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here`.
 
 ## NU0009: dependency injection that Nest rejects at startup
 
@@ -524,3 +608,17 @@ the source code does not show it:
   six items in columns, Node measures non-ASCII text with ICU; nest-ultrafast uses Node's
   own non-ICU table plus the common wide emoji, so a rarer wide or zero-width character
   can pad a column differently. Output on stdout is never compared by the difftest.
+- **Shutdown: signals on Unix, hook errors on stderr.** `app.enableShutdownHooks()`
+  listens for the signals with `signal(2)` on Unix; on other systems the binary does not
+  listen for them. A shutdown hook that throws is logged as `nest-ultrafast:
+  X.onModuleDestroy() threw ...` instead of Nest's `Logger.error` with a stack, and the
+  shutdown goes on, as in Nest. `NestFactory.create()`'s `forceCloseConnections` option
+  is not supported (NU0006), so busy connections always get to finish their response.
+  `difftest/shutdown.mjs` compares the hook output and the end of the process.
+- **`ClassSerializerInterceptor` is reproduced, not run.** `serializer.rs` reimplements
+  `classToPlain` of class-transformer 0.5 with Nest's default options for the decorators
+  NU0001 lists: own enumerable properties in order, then `@Expose()` getters, `@Exclude()`
+  dropped, `@Transform()` applied (several on one property in class-transformer's order,
+  which `difftest/apps/bootstrap` checks), nested entities and arrays converted, plain objects copied
+  without `__proto__` and `constructor`, and a cycle a `RangeError` (V8's stack overflow)
+  answered as a 500.
