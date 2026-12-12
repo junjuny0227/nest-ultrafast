@@ -1,0 +1,2 @@
+# Checkout of the pinned nestjs/nest commit and the sample apps' node_modules (corpus/run.mjs).
+/.cache/

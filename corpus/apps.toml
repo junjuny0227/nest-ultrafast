@@ -1,8 +1,9 @@
 # nestjs/nest sample apps that nest-ultrafast is measured against. See corpus/README.md.
 # Listed with:
 #   gh api 'repos/nestjs/nest/contents/sample?ref=41d2d064e13c48999ef71f60cbefd6e549b88012' -q '.[].name'
-# All apps are pinned to that commit. Only 01-cats-app has been run (by hand, see
-# corpus/README.md); every other app is not_run.
+# All apps are pinned to that commit. This file is the hand-edited input of
+# `node corpus/run.mjs`; the runner writes each app's status and diagnostics to
+# corpus/results.json.
 
 [source]
 repo = "nestjs/nest"
@@ -12,204 +13,155 @@ directory = "sample"
 [[app]]
 name = "01-cats-app"
 path = "sample/01-cats-app"
-status = "unsupported"
-# nest-ultrafast build at M2 (2026-12-12), unchanged sources, 8 errors:
-#   NU0006 src/main.ts:7:3                 app.useGlobalPipes(new ValidationPipe())
-#   NU0006 src/main.ts:10:3                console.log(`... ${await app.getUrl()}`)
-#   NU0005 src/core/core.module.ts:8:5     { provide: APP_INTERCEPTOR, useClass: TransformInterceptor }
-#   NU0005 src/core/core.module.ts:9:5     { provide: APP_INTERCEPTOR, useClass: LoggingInterceptor }
-#   NU0001 src/cats/cats.controller.ts:9:1  @UseGuards(RolesGuard)
-#   NU0001 src/cats/cats.controller.ts:15:3 @Roles(['admin'])
-#   NU0003 src/cats/cats.controller.ts:27:18 new ParseIntPipe() (the app's own pipe class)
-#   NU0004 src/cats/cats.service.ts:13:12  Promise.resolve(this.cats)
-diagnostics = ["NU0001", "NU0003", "NU0004", "NU0005", "NU0006"]
 
 [[app]]
 name = "02-gateways"
 path = "sample/02-gateways"
-status = "not_run"
 
 [[app]]
 name = "03-microservices"
 path = "sample/03-microservices"
-status = "not_run"
 
 [[app]]
 name = "04-grpc"
 path = "sample/04-grpc"
-status = "not_run"
 
 [[app]]
 name = "05-sql-typeorm"
 path = "sample/05-sql-typeorm"
-status = "not_run"
 
 [[app]]
 name = "06-mongoose"
 path = "sample/06-mongoose"
-status = "not_run"
 
 [[app]]
 name = "07-sequelize"
 path = "sample/07-sequelize"
-status = "not_run"
 
 [[app]]
 name = "08-webpack"
 path = "sample/08-webpack"
-status = "not_run"
 
 [[app]]
 name = "09-babel-example"
 path = "sample/09-babel-example"
-status = "not_run"
 
 [[app]]
 name = "10-fastify"
 path = "sample/10-fastify"
-status = "not_run"
 
 [[app]]
 name = "11-swagger"
 path = "sample/11-swagger"
-status = "not_run"
 
 [[app]]
 name = "12-graphql-schema-first"
 path = "sample/12-graphql-schema-first"
-status = "not_run"
 
 [[app]]
 name = "13-mongo-typeorm"
 path = "sample/13-mongo-typeorm"
-status = "not_run"
 
 [[app]]
 name = "14-mongoose-base"
 path = "sample/14-mongoose-base"
-status = "not_run"
 
 [[app]]
 name = "15-mvc"
 path = "sample/15-mvc"
-status = "not_run"
 
 [[app]]
 name = "16-gateways-ws"
 path = "sample/16-gateways-ws"
-status = "not_run"
 
 [[app]]
 name = "17-mvc-fastify"
 path = "sample/17-mvc-fastify"
-status = "not_run"
 
 [[app]]
 name = "18-context"
 path = "sample/18-context"
-status = "not_run"
 
 [[app]]
 name = "19-auth-jwt"
 path = "sample/19-auth-jwt"
-status = "not_run"
 
 [[app]]
 name = "20-cache"
 path = "sample/20-cache"
-status = "not_run"
 
 [[app]]
 name = "21-serializer"
 path = "sample/21-serializer"
-status = "not_run"
 
 [[app]]
 name = "22-graphql-prisma"
 path = "sample/22-graphql-prisma"
-status = "not_run"
 
 [[app]]
 name = "23-graphql-code-first"
 path = "sample/23-graphql-code-first"
-status = "not_run"
 
 [[app]]
 name = "24-serve-static"
 path = "sample/24-serve-static"
-status = "not_run"
 
 [[app]]
 name = "25-dynamic-modules"
 path = "sample/25-dynamic-modules"
-status = "not_run"
 
 [[app]]
 name = "26-queues"
 path = "sample/26-queues"
-status = "not_run"
 
 [[app]]
 name = "27-scheduling"
 path = "sample/27-scheduling"
-status = "not_run"
 
 [[app]]
 name = "28-sse"
 path = "sample/28-sse"
-status = "not_run"
 
 [[app]]
 name = "29-file-upload"
 path = "sample/29-file-upload"
-status = "not_run"
 
 [[app]]
 name = "30-event-emitter"
 path = "sample/30-event-emitter"
-status = "not_run"
 
 [[app]]
 name = "31-graphql-federation-code-first"
 path = "sample/31-graphql-federation-code-first"
-status = "not_run"
 
 [[app]]
 name = "32-graphql-federation-schema-first"
 path = "sample/32-graphql-federation-schema-first"
-status = "not_run"
 
 [[app]]
 name = "33-graphql-mercurius"
 path = "sample/33-graphql-mercurius"
-status = "not_run"
 
 [[app]]
 name = "34-hmr-esm"
 path = "sample/34-hmr-esm"
-status = "not_run"
 
 [[app]]
 name = "35-zod-validation"
 path = "sample/35-zod-validation"
-status = "not_run"
 
 [[app]]
 name = "36-valibot-serializer"
 path = "sample/36-valibot-serializer"
-status = "not_run"
 
 [[app]]
 name = "37-outbox"
 path = "sample/37-outbox"
-status = "not_run"
 
 [[app]]
 name = "38-webhooks"
 path = "sample/38-webhooks"
-status = "not_run"
 
 [[app]]
 name = "39-file-storage"
 path = "sample/39-file-storage"
-status = "not_run"

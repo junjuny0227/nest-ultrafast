@@ -26,38 +26,60 @@ export function buildOracle(appDir) {
 /**
  * Starts both servers from `appDir` (`node <entry>` and `dist/app`), sends every case to
  * both in file order and prints `ok`/`FAIL` lines. Returns the number of mismatches.
+ *
+ * Without `port`, both servers run at once on free ports passed as `PORT`. An app that
+ * listens on a fixed port (most nestjs/nest samples: `app.listen(3000)`) gets `port`:
+ * then the oracle runs alone and answers every case, then the candidate does.
  */
-export async function runCases(appDir, cases, { entry = 'dist/main.js', log = console.log } = {}) {
-  const [oraclePort, candidatePort] = [await freePort(), await freePort()];
-  const oracle = await start('nest (node)', process.execPath, [entry], appDir, oraclePort);
-  let candidate;
-  try {
-    candidate = await start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, candidatePort);
-  } catch (error) {
-    stop(oracle.child);
-    throw error;
+export async function runCases(appDir, cases, { entry = 'dist/main.js', port, log = console.log } = {}) {
+  const startOracle = (p) => start('nest (node)', process.execPath, [entry], appDir, p);
+  const startCandidate = (p) => start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, p);
+  let expected;
+  let actual;
+  if (port === undefined) {
+    const [oraclePort, candidatePort] = [await freePort(), await freePort()];
+    const oracle = await startOracle(oraclePort);
+    let candidate;
+    try {
+      candidate = await startCandidate(candidatePort);
+      log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept)`);
+      [expected, actual] = [[], []];
+      for (const testCase of cases) {
+        const pair = await Promise.all([request(oraclePort, testCase), request(candidatePort, testCase)]);
+        expected.push(pair[0]);
+        actual.push(pair[1]);
+      }
+    } finally {
+      await stop(oracle.child);
+      if (candidate) await stop(candidate.child);
+    }
+  } else {
+    const oracle = await startOracle(port);
+    try { expected = await requestAll(port, cases); } finally { await stop(oracle.child); }
+    const candidate = await startCandidate(port);
+    try { actual = await requestAll(port, cases); } finally { await stop(candidate.child); }
+    log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept, one after the other on port ${port})`);
   }
-  log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept)`);
 
   let mismatches = 0;
-  try {
-    for (const testCase of cases) {
-      const [expected, actual] = await Promise.all([request(oraclePort, testCase), request(candidatePort, testCase)]);
-      const differences = compare(expected, actual);
-      if (differences.length === 0) {
-        log(`   ok   ${testCase.name}`);
-      } else {
-        mismatches++;
-        log(`   FAIL ${testCase.name}  (${testCase.method} ${testCase.path})`);
-        for (const line of differences) log(`        ${line}`);
-      }
+  cases.forEach((testCase, i) => {
+    const differences = compare(expected[i], actual[i]);
+    if (differences.length === 0) {
+      log(`   ok   ${testCase.name}`);
+    } else {
+      mismatches++;
+      log(`   FAIL ${testCase.name}  (${testCase.method} ${testCase.path})`);
+      for (const line of differences) log(`        ${line}`);
     }
-  } finally {
-    stop(oracle.child);
-    stop(candidate.child);
-  }
+  });
   log(`   ${cases.length - mismatches}/${cases.length} matched`);
   return mismatches;
+}
+
+async function requestAll(port, cases) {
+  const responses = [];
+  for (const testCase of cases) responses.push(await request(port, testCase));
+  return responses;
 }
 
 /** Kills every server still running. */
@@ -84,6 +106,7 @@ export function run(command, args, cwd, label) {
 }
 
 async function start(label, command, args, cwd, port) {
+  if (await canConnect(port)) throw new Error(`${label}: port ${port} is already in use`);
   const started = performance.now();
   const child = spawn(command, args, { cwd, env: { ...process.env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
   children.add(child);
@@ -93,7 +116,7 @@ async function start(label, command, args, cwd, port) {
   const deadline = started + 30_000;
   while (!(await canConnect(port))) {
     if (child.exitCode !== null || child.signalCode !== null || performance.now() > deadline) {
-      stop(child);
+      await stop(child);
       throw new Error(`${label} did not start on port ${port}:\n${stderr}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -101,9 +124,15 @@ async function start(label, command, args, cwd, port) {
   return { child, readyMs: Math.round(performance.now() - started) };
 }
 
+/** Sends SIGTERM and waits for the exit, so that a fixed port is free again. */
 function stop(child) {
-  child.kill('SIGTERM');
   children.delete(child);
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const kill = setTimeout(() => child.kill('SIGKILL'), 5_000);
+    child.once('exit', () => { clearTimeout(kill); resolve(); });
+    child.kill('SIGTERM');
+  });
 }
 
 function canConnect(port) {
