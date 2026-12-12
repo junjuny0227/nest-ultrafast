@@ -7,7 +7,7 @@ status 1:
 ```
 error[NU0003]: `@Req` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: M1 translates `@Param`, `@Query`, `@Body` and `@Headers`, optionally with ParseIntPipe, ParseFloatPipe or ParseBoolPipe
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
 error: could not translate /path/to/app (10 errors)
 ```
 
@@ -43,11 +43,48 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
 
 ## NU0001: unsupported decorator
 
-A decorator that M2 does not translate, a decorator that is used but not called, a
-controller listed in a module without `@Controller()`, or more than one route
-decorator on a handler. M2 translates `@Module`, `@Injectable()` (without options),
-`@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`, `@HttpCode` and `@Header` on
-handlers, and the parameter decorators of NU0003.
+A decorator that nest-ultrafast does not translate, a decorator that is used but not
+called, a controller listed in a module without `@Controller()`, or more than one route
+decorator on a handler. nest-ultrafast translates `@Module`, `@Injectable()` (without
+options), `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`, `@HttpCode` and
+`@Header` on handlers, the parameter decorators of NU0003, and (M3b) on controllers and
+handlers:
+
+- `@UseGuards(...)`, `@UseInterceptors(...)` and `@UsePipes(...)`, each argument a class
+  of the application (`RolesGuard`, resolved by the container with its dependencies) or
+  an instance of one without constructor arguments (`new RolesGuard()`), and for pipes
+  also `ValidationPipe` and the parse pipes;
+- metadata: `@SetMetadata(key, value)` with a string-literal (or `const`) key, a decorator
+  made with `Reflector.createDecorator()` (`@Roles(['admin'])`), and a function of the
+  application that returns `SetMetadata(key, parameter)` (`const Roles = (...roles:
+  string[]) => SetMetadata('roles', roles)`, `const Public = () => SetMetadata('isPublic',
+  true)`).
+
+```
+error[NU0001]: `@UseFilters` is not supported yet
+  --> src/cats.controller.ts:7:1
+error[NU0001]: `transform` must be `true` or `false` here
+  --> src/cats.controller.ts:17:45
+   = help: guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest's `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes
+```
+
+Other M3b messages: ``` `@UseGuards(...)` must be called ```,
+`this guard is not supported yet` (an argument that is not a class name or `new X()`),
+``` `ClassSerializerInterceptor` is not supported yet ``` (any other export of
+`@nestjs/common`), ``a guard must be a class of this application``,
+``constructor arguments of a guard are not supported yet``,
+``` `new X()` of a class with constructor parameters is not supported ```,
+``` `X` has no `canActivate()` method to use as a guard ``` (`intercept()`, `transform()`),
+``` `X.canActivate()` must take `(context: ExecutionContext)` here ``` (interceptors
+`(context: ExecutionContext, next: CallHandler)`, pipes `(value, metadata: ArgumentMetadata)`),
+``` `ValidationPipe` options must be one object literal ```,
+``this `ValidationPipe` option is not supported yet (supported: transform, disableErrorMessages, whitelist, forbidNonWhitelisted, forbidUnknownValues, skipMissingProperties, stopAtFirstError)``,
+``` `@SetMetadata()` takes a key and a value ```,
+`the metadata key must be a string literal or a `const` string here`,
+``a decorator made with `Reflector.createDecorator()` takes one value``,
+``this metadata decorator is not supported yet: it must return `SetMetadata(key, parameter)` ``.
+
+Earlier messages:
 
 ```
 error[NU0001]: `@Redirect` is not supported yet
@@ -91,17 +128,35 @@ controller and handler paths), and
 
 Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or
 `@Headers()` from `@nestjs/common`, with or without a property name (`@Param('id')`).
-`@Param`, `@Query` and `@Body` may also take `ParseIntPipe`, `ParseFloatPipe` or
-`ParseBoolPipe`, as a class or as `new ParseIntPipe()` without options.
+`@Param`, `@Query` and `@Body` may also take pipes: `ParseIntPipe`, `ParseFloatPipe` or
+`ParseBoolPipe` (as a class or as `new ParseIntPipe()` without options), `new
+ValidationPipe({...})`, or a pipe class of the application (see NU0001).
+
+A parameter typed with a class of the application is a DTO (`@Body() dto:
+CreateCatDto`). When `ValidationPipe` applies to it (global, `APP_PIPE`, `@UsePipes` or a
+parameter pipe), the class must be one `ValidationPipe` can be reproduced for: fields
+without initializers, each decorated with `IsString`, `IsInt`, `IsNumber` (without
+options), `IsBoolean`, `IsNotEmpty`, `IsOptional`, `Min(n)`, `Max(n)` or `Length(min,
+max?)` from `class-validator`, without validation options (`{ each, groups, message }`),
+inheritance or class decorators. The diagnostic points at the first part of the class
+that does not fit.
 
 ```
-error[NU0003]: only ParseIntPipe, ParseFloatPipe and ParseBoolPipe (without options) are supported yet
+error[NU0003]: `ParseUUIDPipe` is not supported yet
   --> src/cats.controller.ts:14:24
-   = help: M1 translates `@Param`, `@Query`, `@Body` and `@Headers`, optionally with ParseIntPipe, ParseFloatPipe or ParseBoolPipe
+   = help: guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest's `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes
 error[NU0003]: `@Req` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: M1 translates `@Param`, `@Query`, `@Body` and `@Headers`, optionally with ParseIntPipe, ParseFloatPipe or ParseBoolPipe
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
+error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
+  --> src/cats.dto.ts:7:3
+   = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
 ```
+
+The DTO message ends in what was found: ``` `@IsEmail` ```, ``options of `@IsString()` ``,
+``` `@Min()` without one number literal ```, ``` `@Length()` without number literals ```,
+`field initializers`, `static fields`, `class inheritance`, `class decorators` or
+`members other than plain fields`.
 
 Other messages: `handler parameters without a decorator are not supported`,
 `a parameter may have only one decorator`, ``` `@Query` must be called: `@Query()` ```,
@@ -144,7 +199,19 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   method typed to return a promise or a route handler, or passed to
   `Promise.resolve(p)`, `Promise.all([p, ...])` or `Promise.all(array.map((x) => p))`.
   Anywhere else it could be dropped while rejected, which crashes Node (an unhandled
-  rejection) and which nest-ultrafast does not reproduce.
+  rejection) and which nest-ultrafast does not reproduce;
+- guards, interceptors and pipes (M3b): `canActivate(context)`, `intercept(context, next)`
+  and `transform(value, metadata)` may be `async` and use the subset above, plus
+  `context.switchToHttp().getRequest()` (whose properties are read and written like an
+  object's: `request.user = ...`, `request.headers['x-role']`, `request.query`,
+  `request.method`, `request.url`, ...), `context.getHandler()` and `context.getClass()`
+  passed to an injected `Reflector`'s `get`, `getAllAndOverride` or `getAllAndMerge` (with
+  a string key or a `Reflector.createDecorator()` decorator) or read for `.name`,
+  `metadata.type` and `metadata.data` in a pipe, `next.handle()` returned as is or as
+  `next.handle().pipe(map(fn), tap(fn), ...)` with `map`/`tap` from `rxjs` or
+  `rxjs/operators`, `Date.now()`, `parseInt(s, 10)` and `isNaN(x)`, and arrays' `some`.
+  The Observable is RxJS's single-value case as Nest produces it (one `next`, then
+  `complete`); it may not be stored, printed or returned anywhere else.
 
 ```
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)
@@ -164,6 +231,15 @@ models own properties only.
 
 Other messages:
 
+- M3b: ``` `context.getType()` is not supported yet ``` (any other `ExecutionContext` or
+  `CallHandler` method), ``` `context` can only be used for ... here ```,
+  ``only the RxJS operators `map(callback)` and `tap(callback)` are supported yet``,
+  ``` `map()` takes one arrow function here ```,
+  ``an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))` ``,
+  ``` `context.getHandler()` and `context.getClass()` can only be passed to a `Reflector` method or read for `.name` here ```,
+  ``only `metadata.type` and `metadata.data` can be read here``,
+  `assigning to `metadata` is not supported`,
+  ``` `helper` is a local function: an operator callback cannot call it yet ```
 - ``` `for` statements are not supported yet ``` (also `while`, `switch`, `try`,
   `for await...of`, ...)
 - ``only `const` and `let` declarations are supported``, `destructuring is not supported yet`,
@@ -211,7 +287,12 @@ Other messages:
 Every module must be a `@Module()` class with one object literal of `key: [ ... ]`
 entries: `imports` (other `@Module()` classes), `providers` (`@Injectable()` classes),
 `controllers` (`@Controller()` classes) and `exports` (providers of the module, or
-modules it imports), each entry a class declared in the application.
+modules it imports), each entry a class declared in the application. Since M3b,
+`providers` may also hold `{ provide: APP_GUARD | APP_INTERCEPTOR | APP_PIPE, useClass: X }`
+or `useValue: new X()`; Nest makes them global and resolves `X`'s dependencies in the
+declaring module. Other messages for those: ``` `APP_GUARD` providers are supported with one `useClass` or `useValue: new X()` yet ```,
+``` `useClass` takes a class ```, ``` `useValue` takes `new X()` here ```, and the
+enhancer messages of NU0001. `APP_FILTER` is still a custom provider.
 
 ```
 error[NU0005]: custom providers (`{ provide, useClass/useValue/useFactory }`) are not supported yet
@@ -230,14 +311,19 @@ Other messages: ``` `AppModule` is not a @Module() class ```,
 
 The entry file (`src/main.ts` unless `nest-cli.json` says otherwise) must declare a
 bootstrap function and call it (`bootstrap();` or `void bootstrap();`). The function
-must contain only `const app = await NestFactory.create(RootModule);` and
-`[await] app.listen(port)`. An ES module may also call it as `await bootstrap();`. The port is a number literal, or
-`process.env.NAME ?? <number>` (or `||`).
+must contain `const app = await NestFactory.create(RootModule);`, then optionally
+`app.useGlobalPipes(...)`, `app.useGlobalGuards(...)` and `app.useGlobalInterceptors(...)`
+with instances (`new ValidationPipe({ ... })`, `new RolesGuard()`; the enhancer rules of
+NU0001 apply), then `[await] app.listen(port)`. Statements after `await app.listen()`
+are compiled like a method body (NU0004) and run once the server listens; there
+`await app.getUrl()` is the URL Nest prints (`http://[::1]:3000`). An ES module may also
+call it as `await bootstrap();`. The port is a number literal, or `process.env.NAME ??
+<number>` (or `||`).
 
 ```
 error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
-   = help: only `NestFactory.create(AppModule)` and `app.listen(port)` are supported in bootstrap yet
+   = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 ```
 
 Other messages: ``options to `NestFactory.create()` are not supported yet``,
@@ -264,7 +350,8 @@ Other messages: `class inheritance is not supported yet` (`implements` is fine),
 declared, or in `onModuleInit()`), ``` `@Inject` on constructor parameters is not supported yet ```
 (also `@Optional`), `constructor parameters must be plain ASCII names here`,
 `default values of constructor parameters are not supported yet`,
-``` injecting `Reflector` from a package is not supported yet ```,
+``` injecting `ConfigService` from a package is not supported yet ``` (`Reflector` from
+`@nestjs/core` is injected since M3b),
 `injecting a module class is not supported yet`, ``` `abstract` methods are not supported yet ```,
 `fields need a plain ASCII identifier name here`, `route handlers need a plain identifier name`.
 
@@ -340,7 +427,11 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
 - urlencoded bodies with bracket keys (`a[b]=c`, `a[]=1`), which `qs` turns into nested
   objects and arrays;
 - request bodies with `Content-Encoding: gzip`, `deflate`, `br` or `zstd`;
-- JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset.
+- JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset;
+- (M3b) a JSON array body reaching a `ValidationPipe` with `whitelist` that no earlier
+  `ValidationPipe` rejected (class-validator then validates each item), and a
+  `ValidationPipe` on a parameter typed with a class from a package other than the
+  JavaScript built-ins (`String`, `Number`, `Date`, ...).
 
 Real Nest answers these normally, so for them the binary is knowingly different. They
 are listed here so that the difference is never silent.
@@ -357,6 +448,16 @@ the source code does not show it:
   connection's pipelined requests one after another. Requests on different connections
   never interleave in either. See
   [architecture.md](architecture.md#the-realm-lock-and-await).
+- **Guards, interceptors and pipes run under the realm lock.** As everywhere else, a
+  request's whole pipeline holds the lock across its `await`s, so two requests'
+  interceptors never interleave (in Node they could, around real I/O; there is none in
+  the supported subset).
+- **`ValidationPipe` is reproduced, not run.** The runtime reimplements `ValidationPipe`
+  (Nest 12) over class-transformer 0.5 and class-validator 0.15 for the rules NU0003
+  lists, with the same messages in the same order (property order of the class,
+  decorators bottom up, `forbidNonWhitelisted` first). `difftest/apps/pipeline` compares
+  it with the real packages; other versions of class-validator may word messages
+  differently.
 - **`console.log` column widths.** When `util.inspect` lines up an array of more than
   six items in columns, Node measures non-ASCII text with ICU; nest-ultrafast uses Node's
   own non-ICU table plus the common wide emoji, so a rarer wide or zero-width character
