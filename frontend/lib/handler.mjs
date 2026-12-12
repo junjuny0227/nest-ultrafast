@@ -9,7 +9,13 @@
 // `+ - * / %`, `< <= > >=`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-`/`+`, `?:`,
 // array literals, object literals with spread, the array methods `push`, `find`,
 // `findIndex`, `filter` and `map` (with an arrow function), and the calls `String(x)`,
-// `Number(x)` and `JSON.stringify(x)`.
+// `Number(x)`, `JSON.stringify(x)`, `Promise.resolve(x)`, `Promise.all(array)` and
+// `console.log(...)` (and `info`, `debug`, `error`, `warn`).
+//
+// Promises: a promise can only be awaited, returned (from a method whose return type
+// is a promise, or a route handler, which Nest awaits), or passed to `Promise.all` /
+// `Promise.resolve`. Anywhere else it could be dropped while rejected, which crashes
+// Node (an unhandled rejection), and nest-ultrafast does not reproduce that.
 
 import ts from 'typescript';
 
@@ -22,7 +28,7 @@ import { packageExport, resolveSymbol } from './symbols.mjs';
  * are rejected rather than read as `undefined`. `length` is modelled.
  */
 export const INHERITED_NAMES = new Set(
-  [Object.prototype, String.prototype, Array.prototype, Number.prototype, Boolean.prototype]
+  [Object.prototype, String.prototype, Array.prototype, Number.prototype, Boolean.prototype, Promise.prototype]
     .flatMap((prototype) => Object.getOwnPropertyNames(prototype))
     .filter((name) => name !== 'length'),
 );
@@ -63,6 +69,8 @@ const UPDATE = new Map([
 
 const ARRAY_METHODS = new Set(['push', 'find', 'findIndex', 'filter', 'map']);
 
+const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'error', 'warn']);
+
 class Unsupported extends Error {
   constructor(node, message, help) {
     super(message);
@@ -82,15 +90,30 @@ export function compileFunction({ program, checker }, method, params, bag, owner
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
   }
-  const async = (ts.getModifiers(method) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
-  const compiler = new Compiler(program, checker, owner, { async, route });
+  const async = isAsync(method);
+  // A method whose return type is a promise may return one; its callers are checked.
+  const signature = checker.getSignatureFromDeclaration(method);
+  const returnsPromise = async || route || Boolean(signature && isPromiseType(checker.getReturnTypeOfSignature(signature)));
+  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise });
   for (const [symbol, name] of params) compiler.declare(symbol, name);
   return compiler.run(bag, () => compiler.statements(method.body?.statements ?? []));
 }
 
+/** The method is declared `async`. */
+export function isAsync(method) {
+  return (ts.getModifiers(method) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
+}
+
+/** `Promise<T>` or `PromiseLike<T>` (or a union with one). */
+function isPromiseType(type) {
+  if (type.isUnion()) return type.types.some(isPromiseType);
+  const name = type.getSymbol()?.name;
+  return name === 'Promise' || name === 'PromiseLike';
+}
+
 /** Reads a field initializer: an expression without `this` and without locals. */
 export function compileInitializer({ program, checker }, expression, bag) {
-  const compiler = new Compiler(program, checker, null, { async: false, route: false });
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
   return compiler.run(bag, () => compiler.expression(expression));
 }
 
@@ -133,8 +156,8 @@ class Compiler {
     if (ts.isReturnStatement(node)) {
       if (!node.expression) return [{ kind: 'return', value: null }];
       // Nest awaits what a route handler returns, and so does whoever awaits an async
-      // method: both may return the promise of an async method as it is.
-      this.promiseOk = this.depth === 0 && (this.fn.async || this.fn.route);
+      // method (or calls a method typed to return a promise): they may return a promise.
+      this.promiseOk = this.fn.returnsPromise;
       return [{ kind: 'return', value: this.expression(node.expression) }];
     }
     if (ts.isIfStatement(node)) {
@@ -224,6 +247,14 @@ class Compiler {
     node = unwrap(node);
     const promiseOk = this.promiseOk;
     this.promiseOk = false;
+    if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node))) {
+      const method = this.calledAsyncMethod(node);
+      throw new Unsupported(
+        node,
+        method ? `\`${method}\` is async: its promise must be awaited or returned here` : 'this promise must be awaited or returned here',
+        PROMISE_HELP,
+      );
+    }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return this.string(node, node.text);
     if (ts.isNumericLiteral(node)) return { kind: 'number', value: String(Number(node.text)) };
     if (ts.isBigIntLiteral(node)) throw new Unsupported(node, 'BigInt values cannot be serialized by Nest');
@@ -288,13 +319,15 @@ class Compiler {
       };
     }
     if (ts.isObjectLiteralExpression(node)) return this.object(node);
-    if (ts.isCallExpression(node)) return this.call(node, promiseOk);
+    if (ts.isCallExpression(node)) return this.call(node);
     if (ts.isAwaitExpression(node)) {
-      // Everything a translated method can await is already settled (there is no I/O),
-      // and nothing else runs meanwhile (see crates/nest-ultrafast-runtime/src/realm.rs):
-      // `await x` is `x`.
+      // A real `await`: the runtime's microtask queue resumes the method in V8's order
+      // (crates/nest-ultrafast-runtime/src/js/promise.rs).
       this.promiseOk = true;
-      return this.expression(node.expression);
+      return { kind: 'await', value: this.expression(node.expression) };
+    }
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Promise') {
+      throw new Unsupported(node, '`new Promise()` is not supported yet', PROMISE_HELP);
     }
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       throw new Unsupported(node, 'functions are supported only as the callback of `find`, `findIndex`, `filter` and `map`', SUBSET_HELP);
@@ -324,6 +357,14 @@ class Compiler {
     }
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return { kind: 'undefined' };
     throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
+  }
+
+  /** Node's global `console` (declared by @types/node, and by the DOM library if loaded). */
+  isGlobalConsole(symbol) {
+    return (symbol?.declarations ?? []).some((declaration) => {
+      const file = declaration.getSourceFile();
+      return this.program.isSourceFileDefaultLibrary(file) || file.fileName.includes('/node_modules/@types/node/');
+    });
   }
 
   /** Declared by the TypeScript default library (`NaN`, `String`, `JSON`, ...). */
@@ -428,7 +469,7 @@ class Compiler {
     return this.string(node, key).value;
   }
 
-  call(node, promiseOk) {
+  call(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional calls are not supported');
     for (const arg of node.arguments) {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
@@ -439,7 +480,7 @@ class Compiler {
       const receiver = unwrap(callee.expression);
       // `this.method(...)`
       if (isThis(receiver) && this.owner?.methods.has(name)) {
-        return this.methodCall(node, { kind: 'this' }, this.owner.declaration, this.owner.methods.get(name), promiseOk);
+        return this.methodCall(node, { kind: 'this' }, this.owner.declaration, this.owner.methods.get(name));
       }
       // `this.dependency.method(...)`
       if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
@@ -450,11 +491,23 @@ class Compiler {
           if (!method) {
             throw new Unsupported(callee.name, `\`${name}\` is not a method of \`${target?.name?.text ?? dependency}\` that can be called here`, THIS_HELP);
           }
-          return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method, promiseOk);
+          return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method);
         }
       }
       // `array.push(...)`, `array.find((x) => ...)`, ...
       if (ARRAY_METHODS.has(name) && this.isArray(receiver)) return this.arrayCall(node, callee, name);
+      // `Promise.resolve(x)`, `Promise.all(array)`
+      if (ts.isIdentifier(receiver) && receiver.text === 'Promise' && this.isGlobal(resolveSymbol(this.checker, receiver))) {
+        return this.promiseCall(node, name);
+      }
+      // `console.log(...)`
+      if (ts.isIdentifier(receiver) && receiver.text === 'console' && this.isGlobalConsole(resolveSymbol(this.checker, receiver))) {
+        if (!CONSOLE_METHODS.has(name)) throw new Unsupported(node, `\`console.${name}()\` is not supported yet`, SUBSET_HELP);
+        return { kind: 'call', callee: `console.${name}`, args: node.arguments.map((arg) => this.expression(arg)) };
+      }
+      if (['then', 'catch', 'finally'].includes(name) && isPromiseType(this.checker.getTypeAtLocation(receiver))) {
+        throw new Unsupported(callee.name, `\`.${name}()\` is not supported: write \`await\` instead`, PROMISE_HELP);
+      }
     }
     let name = null;
     if (ts.isIdentifier(callee) && ['String', 'Number'].includes(callee.text) && this.isGlobal(resolveSymbol(this.checker, callee))) {
@@ -475,16 +528,60 @@ class Compiler {
     return { kind: 'call', callee: name, args: node.arguments.map((arg) => this.expression(arg)) };
   }
 
-  /** A call of a method of the application: the promise of an async one must be awaited or returned. */
-  methodCall(node, receiver, targetClass, method, promiseOk) {
-    const async = (ts.getModifiers(method) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
-    if (async && !promiseOk) {
-      throw new Unsupported(
-        node,
-        `\`${method.name.getText()}\` is async: its promise must be awaited or returned here`,
-        'an unawaited rejected promise would crash Node, which nest-ultrafast does not reproduce; write `await` (or `return` it from an async method or a route handler)',
-      );
+  /** `Promise.resolve(x)` (`x` may be a promise) or `Promise.all(array)`. */
+  promiseCall(node, name) {
+    const args = [...node.arguments];
+    if (name === 'resolve') {
+      if (args.length > 1) throw new Unsupported(node, 'only `Promise.resolve(value)` with one argument is supported');
+      this.promiseOk = true;
+      return { kind: 'call', callee: 'Promise.resolve', args: args.map((arg) => this.expression(arg)) };
     }
+    if (name === 'all') {
+      if (args.length !== 1) throw new Unsupported(node, '`Promise.all()` takes one array here', PROMISE_HELP);
+      return { kind: 'call', callee: 'Promise.all', args: [this.promiseArray(args[0])] };
+    }
+    throw new Unsupported(node, `\`Promise.${name}()\` is not supported yet`, PROMISE_HELP);
+  }
+
+  /** The argument of `Promise.all`: an array literal or `array.map(callback)` of promises. */
+  promiseArray(node) {
+    node = unwrap(node);
+    if (ts.isArrayLiteralExpression(node)) {
+      return {
+        kind: 'array',
+        items: node.elements.map((element) => {
+          if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) {
+            throw new Unsupported(element, 'spread elements and holes in arrays are not supported yet');
+          }
+          this.promiseOk = true;
+          return this.expression(element);
+        }),
+      };
+    }
+    const callee = ts.isCallExpression(node) ? unwrap(node.expression) : null;
+    if (
+      callee &&
+      !node.questionDotToken &&
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.name) &&
+      callee.name.text === 'map' &&
+      this.isArray(unwrap(callee.expression))
+    ) {
+      return this.arrayCall(node, callee, 'map', { promiseCallback: true });
+    }
+    if (!this.isArray(node)) throw new Unsupported(node, '`Promise.all()` takes an array here', PROMISE_HELP);
+    return this.expression(node);
+  }
+
+  /** The name of the async method of the application that `node` calls, if it is one. */
+  calledAsyncMethod(node) {
+    if (!ts.isCallExpression(node)) return null;
+    const declaration = this.checker.getResolvedSignature(node)?.getDeclaration();
+    return declaration && ts.isMethodDeclaration(declaration) && isAsync(declaration) ? declaration.name.getText() : null;
+  }
+
+  /** A call of a method of the application. */
+  methodCall(node, receiver, targetClass, method) {
     return {
       kind: 'methodCall',
       receiver,
@@ -499,7 +596,7 @@ class Compiler {
     return this.checker.isArrayType(type) || this.checker.isTupleType(type);
   }
 
-  arrayCall(node, callee, method) {
+  arrayCall(node, callee, method, { promiseCallback = false } = {}) {
     const object = this.expression(callee.expression);
     let args;
     if (method === 'push') {
@@ -509,17 +606,20 @@ class Compiler {
       if (!callback || rest.length > 0 || !ts.isArrowFunction(unwrap(callback))) {
         throw new Unsupported(node, `\`${method}()\` takes one arrow function here`, SUBSET_HELP);
       }
-      args = [this.arrow(unwrap(callback))];
+      args = [this.arrow(unwrap(callback), promiseCallback)];
     }
     return { kind: 'arrayCall', method, object, args, callee: callee.getText() };
   }
 
-  /** `(item, index, array) => expression` or `=> { statements }`. */
-  arrow(node) {
-    if ((ts.getModifiers(node) ?? []).length > 0) throw new Unsupported(node, 'async callbacks are not supported');
+  /**
+   * `(item, index, array) => expression` or `=> { statements }`. The callback of
+   * `Promise.all(array.map(...))` may return a promise.
+   */
+  arrow(node, promiseCallback = false) {
+    if ((ts.getModifiers(node) ?? []).length > 0) throw new Unsupported(node, 'async callbacks are not supported yet', PROMISE_HELP);
     if (node.parameters.length > 3) throw new Unsupported(node.parameters[3], 'a callback takes at most three parameters here');
     const saved = { fn: this.fn, depth: this.depth };
-    this.fn = { async: false, route: false };
+    this.fn = { async: false, route: false, returnsPromise: promiseCallback };
     this.depth += 1;
     try {
       const params = node.parameters.map((parameter) => {
@@ -530,9 +630,13 @@ class Compiler {
         this.declare(resolveSymbol(this.checker, parameter.name), name);
         return name;
       });
-      const body = ts.isBlock(node.body)
-        ? this.statements(node.body.statements)
-        : [{ kind: 'return', value: this.expression(node.body) }];
+      let body;
+      if (ts.isBlock(node.body)) {
+        body = this.statements(node.body.statements);
+      } else {
+        this.promiseOk = promiseCallback;
+        body = [{ kind: 'return', value: this.expression(node.body) }];
+      }
       return { kind: 'arrow', params, body };
     } finally {
       this.fn = saved.fn;
@@ -554,7 +658,9 @@ export function findMethod(classDeclaration, name) {
 }
 
 const SUBSET_HELP =
-  'M2 translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()` and `JSON.stringify()`';
+  'nest-ultrafast translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()` and `console.log()`';
+const PROMISE_HELP =
+  'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, for example `throw new NotFoundException()`';
@@ -619,6 +725,7 @@ const STATEMENT_NAMES = new Map([
 ]);
 
 function describeStatement(node) {
+  if (ts.isForOfStatement(node) && node.awaitModifier) return '`for await...of`';
   const name = STATEMENT_NAMES.get(node.kind);
   return name ? `\`${name}\`` : 'these';
 }

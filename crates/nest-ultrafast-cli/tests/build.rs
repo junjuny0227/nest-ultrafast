@@ -62,9 +62,9 @@ fn emit_prints_ir_and_generated_rust() {
     let (success, stdout, stderr) =
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":3"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":4"), "{stdout}");
     assert!(
-        stdout.contains("fn get_hello(&self) -> Outcome {"),
+        stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
     );
     assert!(
@@ -105,7 +105,7 @@ fn emit_builds_the_container_and_stateful_services() {
         "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]),",
         ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
         "let container = match Container::start(&graph, factories) {",
-        "self.d_logger.log(",
+        "this.d_logger.log(",
         "js::filter(&o, \"this.cats.filter\", |mut v_cat: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
     ] {
         assert!(
@@ -113,6 +113,62 @@ fn emit_builds_the_container_and_stateful_services() {
             "missing {expected} in:\n{stdout}"
         );
     }
+}
+
+#[test]
+fn unsupported_async_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-async");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "src/jobs.controller.ts:10:21",
+            "`work` is async: its promise must be awaited or returned here",
+        ), // { value: promise }
+        (
+            "src/jobs.service.ts:13:5",
+            "`work` is async: its promise must be awaited or returned here",
+        ), // this.work();
+        (
+            "src/jobs.service.ts:17:21",
+            "`work` is async: its promise must be awaited or returned here",
+        ), // const pending = ...
+        (
+            "src/jobs.service.ts:22:24",
+            "`.then()` is not supported: write `await` instead",
+        ),
+        (
+            "src/jobs.service.ts:26:12",
+            "`new Promise()` is not supported yet",
+        ),
+        (
+            "src/jobs.service.ts:30:12",
+            "`Promise.race()` is not supported yet",
+        ),
+        (
+            "src/jobs.service.ts:34:25",
+            "async callbacks are not supported yet",
+        ),
+        (
+            "src/jobs.service.ts:38:5",
+            "`for await...of` statements are not supported yet",
+        ),
+        (
+            "src/jobs.service.ts:44:12",
+            "`work` is async: its promise must be awaited or returned here",
+        ), // untyped(): any
+        (
+            "src/jobs.service.ts:48:5",
+            "`console.table()` is not supported yet",
+        ),
+    ];
+    for (location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[NU0004]: {message}\n  --> {location}\n")),
+            "missing NU0004 {message:?} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(10 errors)"), "{stderr}");
 }
 
 /// Builds a fixture of `tests/fixtures/wiring` and returns its diagnostics' text.

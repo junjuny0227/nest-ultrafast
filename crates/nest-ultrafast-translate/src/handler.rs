@@ -31,8 +31,9 @@ pub struct Ctx<'a> {
     pub methods: &'a HashMap<(String, String), MethodName>,
 }
 
-/// The statements of a method `fn x(&self, ...) -> Outcome`, each line indented by
-/// `indent` spaces.
+/// The statements of a method body, each line indented by `indent` spaces. The body
+/// refers to the instance as `this` (a `&Arc<Self>`), so the same lines work in a plain
+/// method and inside the `async` block of an async one.
 pub fn function_body(body: &[Stmt], ctx: &Ctx<'_>, indent: usize) -> Result<Vec<String>, String> {
     let mut out = Lines {
         lines: Vec::new(),
@@ -196,7 +197,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
         Expr::Number { value } => format!("Value::Number({})", number_literal(value)?),
         Expr::String { value } => format!("Value::str({value:?})"),
         Expr::Local { name } => format!("{}.clone()", local(name)),
-        Expr::Field { name } => format!("self.{}.get()", field(name)),
+        Expr::Field { name } => format!("this.{}.get()", field(name)),
         Expr::Member { object, property } => {
             format!("js::get(&{}, {property:?})?", expr(object, ctx)?)
         }
@@ -262,6 +263,21 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
         ),
         Expr::Array { items } => format!("Value::array(vec![{}])", exprs(items, ctx)?.join(", ")),
         Expr::Object { properties } => object(properties, ctx)?,
+        Expr::Call {
+            callee:
+                callee @ (Global::ConsoleLog
+                | Global::ConsoleInfo
+                | Global::ConsoleDebug
+                | Global::ConsoleError
+                | Global::ConsoleWarn),
+            args,
+        } => {
+            let function = match callee {
+                Global::ConsoleError | Global::ConsoleWarn => "console_error",
+                _ => "console_log",
+            };
+            format!("js::{function}(&[{}])?", exprs(args, ctx)?.join(", "))
+        }
         Expr::Call { callee, args } => {
             let arg = args.first().map(|a| expr(a, ctx)).transpose()?;
             match (callee, arg) {
@@ -271,6 +287,13 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 (Global::Number, None) => "Value::Number(0.0)".to_owned(),
                 (Global::JsonStringify, Some(arg)) => format!("js::json_stringify(&{arg})?"),
                 (Global::JsonStringify, None) => "Value::Undefined".to_owned(),
+                (Global::PromiseResolve, Some(arg)) => format!("js::promise_resolve({arg})"),
+                (Global::PromiseResolve, None) => {
+                    "js::promise_resolve(Value::Undefined)".to_owned()
+                }
+                (Global::PromiseAll, Some(arg)) => format!("js::promise_all(&{arg})"),
+                (Global::PromiseAll, None) => "js::promise_all(&Value::Undefined)".to_owned(),
+                (_, _) => unreachable!("console calls are handled above"),
             }
         }
         Expr::MethodCall {
@@ -284,8 +307,8 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 .get(&(class.clone(), method.clone()))
                 .ok_or_else(|| format!("unknown method `{method}` of `{class}`"))?;
             let receiver = match receiver {
-                Receiver::This => "self".to_owned(),
-                Receiver::Dependency { name } => format!("self.{}", dependency(name)),
+                Receiver::This => "this".to_owned(),
+                Receiver::Dependency { name } => format!("this.{}", dependency(name)),
             };
             call(
                 &format!("{receiver}.{}", target.ident),
@@ -367,7 +390,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 Target::Field { name } => {
                     let name = field(name);
                     format!(
-                        "{{ let old = self.{name}.get(); let r = {value}; let v = {}; self.{name}.set(v.clone()); v }}",
+                        "{{ let old = this.{name}.get(); let r = {value}; let v = {}; this.{name}.set(v.clone()); v }}",
                         combine("old")
                     )
                 }
@@ -401,7 +424,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 Target::Field { name } => {
                     let name = field(name);
                     format!(
-                        "{{ let (old, new) = js::update(&self.{name}.get(), {delta})?; self.{name}.set(new.clone()); {result} }}"
+                        "{{ let (old, new) = js::update(&this.{name}.get(), {delta})?; this.{name}.set(new.clone()); {result} }}"
                     )
                 }
                 Target::Member { object, property } => format!(
@@ -410,6 +433,8 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 ),
             }
         }
+        // `PerformPromiseThen` on `PromiseResolve(value)`; a rejection throws here.
+        Expr::Await { value } => format!("js::await_value({}).await?", expr(value, ctx)?),
     })
 }
 
@@ -517,12 +542,12 @@ mod tests {
         let one = Expr::Number { value: "1".into() };
         let two = Expr::Number { value: "2".into() };
         assert_eq!(
-            call("self.m", 2, std::slice::from_ref(&one), &ctx).unwrap(),
-            "self.m(Value::Number(1.0), Value::Undefined)?"
+            call("this.m", 2, std::slice::from_ref(&one), &ctx).unwrap(),
+            "this.m(Value::Number(1.0), Value::Undefined)?"
         );
         assert_eq!(
-            call("self.m", 1, &[one, two], &ctx).unwrap(),
-            "{ let a0 = Value::Number(1.0); let _ = Value::Number(2.0); self.m(a0)? }"
+            call("this.m", 1, &[one, two], &ctx).unwrap(),
+            "{ let a0 = Value::Number(1.0); let _ = Value::Number(2.0); this.m(a0)? }"
         );
     }
 }

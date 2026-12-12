@@ -280,7 +280,7 @@ fn class_code(
                 ),
             );
             let params: Vec<&str> = route.params.iter().map(|p| p.name.as_str()).collect();
-            method_code(w, &method.ident, &params, &route.body, ctx)?;
+            method_code(w, &method.ident, &params, route.is_async, &route.body, ctx)?;
         }
     }
     for m in class.methods() {
@@ -294,16 +294,21 @@ fn class_code(
             ),
         );
         let params: Vec<&str> = m.params.iter().map(String::as_str).collect();
-        method_code(w, &method.ident, &params, &m.body, ctx)?;
+        method_code(w, &method.ident, &params, m.is_async, &m.body, ctx)?;
     }
     line(w, "}");
     Ok(())
 }
 
+/// One method. A plain method runs its body and returns its value. An async method
+/// returns a promise at once: its body is an `async` block that the runtime's
+/// microtask queue resumes after each `await` (`js::async_fn`), so it owns its
+/// parameters and a reference-counted `this`.
 fn method_code(
     w: &mut String,
     ident: &str,
     params: &[&str],
+    is_async: bool,
     body: &[crate::ir::Stmt],
     ctx: &Ctx<'_>,
 ) -> Result<(), String> {
@@ -311,9 +316,23 @@ fn method_code(
         .iter()
         .map(|p| format!(", mut {}: Value", local(p)))
         .collect();
-    line(w, &format!("    fn {ident}(&self{params}) -> Outcome {{"));
-    for body_line in function_body(body, ctx, 8)? {
-        line(w, &body_line);
+    line(
+        w,
+        &format!("    fn {ident}(self: &Arc<Self>{params}) -> Outcome {{"),
+    );
+    if is_async {
+        line(w, "        let this = Arc::clone(self);");
+        line(w, "        Ok(js::async_fn(async move {");
+        line(w, "            let this = &this;");
+        for body_line in function_body(body, ctx, 12)? {
+            line(w, &body_line);
+        }
+        line(w, "        }))");
+    } else {
+        line(w, "        let this = self;");
+        for body_line in function_body(body, ctx, 8)? {
+            line(w, &body_line);
+        }
     }
     line(w, "    }");
     Ok(())

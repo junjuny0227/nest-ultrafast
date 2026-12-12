@@ -3,7 +3,7 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { compileFunction, compileInitializer, constantStatus, INHERITED_NAMES, parameterName } from './handler.mjs';
+import { compileFunction, compileInitializer, constantStatus, INHERITED_NAMES, isAsync, parameterName } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
@@ -371,7 +371,7 @@ class AppReader {
     }
     const body = compileFunction(this.project, member, params, this.bag, owner);
     if (!body) return null;
-    return { name: member.name.text, params: params.map(([, name]) => name), body, source: this.bag.source(member.name) };
+    return { name: member.name.text, params: params.map(([, name]) => name), async: isAsync(member), body, source: this.bag.source(member.name) };
   }
 
   /**
@@ -537,6 +537,7 @@ function readRoute(project, method, controllerParams, bag, owner) {
     httpCode,
     headers,
     params: params.map((param) => param.ir),
+    async: isAsync(method),
     body,
   };
 }

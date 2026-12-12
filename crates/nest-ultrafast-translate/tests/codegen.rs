@@ -4,7 +4,7 @@
 use nest_ultrafast_translate::{check, generate, parse_ir};
 
 const IR: &str = r#"{
-  "irVersion": 3,
+  "irVersion": 4,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -30,7 +30,7 @@ const IR: &str = r#"{
         { "name": "nextId", "value": { "kind": "number", "value": "1" }, "source": { "file": "src/cats.service.ts", "line": 6, "column": 3 } }
       ],
       "methods": [
-        { "name": "create", "params": ["cat"], "source": { "file": "src/cats.service.ts", "line": 8, "column": 3 },
+        { "name": "create", "params": ["cat"], "async": false, "source": { "file": "src/cats.service.ts", "line": 8, "column": 3 },
           "body": [
             { "kind": "const", "name": "created", "value": { "kind": "object", "properties": [
               { "kind": "property", "key": "id", "value": { "kind": "update", "target": { "kind": "field", "name": "nextId" }, "op": "++", "prefix": false } },
@@ -40,13 +40,15 @@ const IR: &str = r#"{
               "object": { "kind": "field", "name": "cats" }, "args": [{ "kind": "local", "name": "created" }] } },
             { "kind": "return", "value": { "kind": "local", "name": "created" } }
           ] },
-        { "name": "findOne", "params": ["id"], "source": { "file": "src/cats.service.ts", "line": 14, "column": 3 },
+        { "name": "findOne", "params": ["id"], "async": true, "source": { "file": "src/cats.service.ts", "line": 14, "column": 3 },
           "body": [
-            { "kind": "const", "name": "cat", "value": { "kind": "arrayCall", "method": "find", "callee": "this.cats.find",
+            { "kind": "expression", "value": { "kind": "call", "callee": "console.log", "args": [{ "kind": "string", "value": "find" }, { "kind": "local", "name": "id" }] } },
+            { "kind": "const", "name": "cat", "value": { "kind": "await", "value": { "kind": "call", "callee": "Promise.resolve", "args": [
+              { "kind": "arrayCall", "method": "find", "callee": "this.cats.find",
               "object": { "kind": "field", "name": "cats" },
               "args": [{ "kind": "arrow", "params": ["c"], "body": [{ "kind": "return", "value": {
                 "kind": "binary", "op": "===", "left": { "kind": "member", "object": { "kind": "local", "name": "c" }, "property": "id" },
-                "right": { "kind": "local", "name": "id" } } }] }] } },
+                "right": { "kind": "local", "name": "id" } } }] }] }] } } },
             { "kind": "if", "test": { "kind": "unary", "op": "!", "operand": { "kind": "local", "name": "cat" } },
               "then": [{ "kind": "throw", "exception": "NotFoundException", "status": null,
                          "args": [{ "kind": "template", "quasis": ["Cat ", " not found"], "values": [{ "kind": "local", "name": "id" }] }] }],
@@ -61,7 +63,7 @@ const IR: &str = r#"{
       "deps": [{ "name": "cats", "token": { "kind": "class", "id": "CatsService", "name": "CatsService" }, "source": { "file": "src/app.controller.ts", "line": 4, "column": 15 } }],
       "fields": [],
       "methods": [
-        { "name": "onModuleInit", "params": [], "source": { "file": "src/app.controller.ts", "line": 6, "column": 3 },
+        { "name": "onModuleInit", "params": [], "async": false, "source": { "file": "src/app.controller.ts", "line": 6, "column": 3 },
           "body": [{ "kind": "expression", "value": { "kind": "methodCall", "receiver": { "kind": "dependency", "name": "cats" },
             "class": "CatsService", "method": "create", "args": [{ "kind": "object", "properties": [
               { "kind": "property", "key": "name", "value": { "kind": "string", "value": "Tom" } }] }] } }] }
@@ -69,7 +71,7 @@ const IR: &str = r#"{
       "routes": [
         { "handler": "getHello", "httpMethod": "GET", "path": null,
           "source": { "file": "src/app.controller.ts", "line": 9, "column": 3 },
-          "httpCode": null, "headers": [], "params": [],
+          "httpCode": null, "headers": [], "params": [], "async": false,
           "body": [{ "kind": "return", "value": { "kind": "string", "value": "Hello \"World\"!" } }] }
       ] },
     { "id": "CatsController", "name": "CatsController", "path": "cats",
@@ -86,13 +88,14 @@ const IR: &str = r#"{
             { "name": "id", "decorator": "Param", "key": "id", "pipes": ["ParseIntPipe"] },
             { "name": "token", "decorator": "Headers", "key": "X-Token", "pipes": [] }
           ],
+          "async": true,
           "body": [
             { "kind": "return", "value": { "kind": "methodCall", "receiver": { "kind": "dependency", "name": "catsService" },
               "class": "CatsService", "method": "findOne", "args": [{ "kind": "local", "name": "id" }, { "kind": "local", "name": "token" }] } }
           ] },
         { "handler": "teapot", "httpMethod": "POST", "path": null,
           "source": { "file": "src/cats.controller.ts", "line": 15, "column": 3 },
-          "httpCode": null, "headers": [], "params": [],
+          "httpCode": null, "headers": [], "params": [], "async": false,
           "body": [{ "kind": "throw", "exception": "HttpException", "status": 418,
                      "args": [{ "kind": "string", "value": "short and stout" }, { "kind": "number", "value": "418" }] }] }
       ] }
@@ -124,21 +127,27 @@ impl CatsService {
     }
 
     /// `create()` (src/cats.service.ts:8)
-    fn create(&self, mut v_cat: Value) -> Outcome {
-        let v_created = { let mut o = Object::new(); js::put(&mut o, "id", { let (old, new) = js::update(&self.f_nextId.get(), 1.0)?; self.f_nextId.set(new.clone()); old }); js::spread_into(&mut o, &v_cat.clone()); Value::from_object(o) };
-        let _ = { let o = self.f_cats.get(); js::method_of(&o, "push")?; js::push(&o, "this.cats.push", vec![v_created.clone()])? };
+    fn create(self: &Arc<Self>, mut v_cat: Value) -> Outcome {
+        let this = self;
+        let v_created = { let mut o = Object::new(); js::put(&mut o, "id", { let (old, new) = js::update(&this.f_nextId.get(), 1.0)?; this.f_nextId.set(new.clone()); old }); js::spread_into(&mut o, &v_cat.clone()); Value::from_object(o) };
+        let _ = { let o = this.f_cats.get(); js::method_of(&o, "push")?; js::push(&o, "this.cats.push", vec![v_created.clone()])? };
         return Ok(v_created.clone());
         Ok(Value::Undefined)
     }
 
     /// `findOne()` (src/cats.service.ts:14)
-    fn find_one(&self, mut v_id: Value) -> Outcome {
-        let v_cat = { let o = self.f_cats.get(); js::method_of(&o, "find")?; js::find(&o, "this.cats.find", |mut v_c: Value, _: Value, _: Value| -> Result<Value, Thrown> { return Ok(Value::Bool(js::strict_equals(&js::get(&v_c.clone(), "id")?, &v_id.clone()))); Ok(Value::Undefined) })? };
-        if (Value::Bool(!(v_cat.clone()).truthy())).truthy() {
-            return Err(Thrown::builtin(404, "Not Found", &[js::template(&["Cat ", " not found"], &[v_id.clone()])?]));
-        }
-        return Ok(v_cat.clone());
-        Ok(Value::Undefined)
+    fn find_one(self: &Arc<Self>, mut v_id: Value) -> Outcome {
+        let this = Arc::clone(self);
+        Ok(js::async_fn(async move {
+            let this = &this;
+            let _ = js::console_log(&[Value::str("find"), v_id.clone()])?;
+            let v_cat = js::await_value(js::promise_resolve({ let o = this.f_cats.get(); js::method_of(&o, "find")?; js::find(&o, "this.cats.find", |mut v_c: Value, _: Value, _: Value| -> Result<Value, Thrown> { return Ok(Value::Bool(js::strict_equals(&js::get(&v_c.clone(), "id")?, &v_id.clone()))); Ok(Value::Undefined) })? })).await?;
+            if (Value::Bool(!(v_cat.clone()).truthy())).truthy() {
+                return Err(Thrown::builtin(404, "Not Found", &[js::template(&["Cat ", " not found"], &[v_id.clone()])?]));
+            }
+            return Ok(v_cat.clone());
+            Ok(Value::Undefined)
+        }))
     }
 }
 
@@ -157,14 +166,16 @@ impl AppController {
     }
 
     /// `@Get()` getHello (src/app.controller.ts:9)
-    fn get_hello(&self) -> Outcome {
+    fn get_hello(self: &Arc<Self>) -> Outcome {
+        let this = self;
         return Ok(Value::str("Hello \"World\"!"));
         Ok(Value::Undefined)
     }
 
     /// `onModuleInit()` (src/app.controller.ts:6)
-    fn on_module_init(&self) -> Outcome {
-        let _ = self.d_cats.create(Value::object(vec![("name", Value::str("Tom"))]))?;
+    fn on_module_init(self: &Arc<Self>) -> Outcome {
+        let this = self;
+        let _ = this.d_cats.create(Value::object(vec![("name", Value::str("Tom"))]))?;
         Ok(Value::Undefined)
     }
 }
@@ -184,13 +195,18 @@ impl CatsController {
     }
 
     /// `@Get(":id")` findOne (src/cats.controller.ts:7)
-    fn find_one(&self, mut v_id: Value, mut v_token: Value) -> Outcome {
-        return Ok({ let a0 = v_id.clone(); let _ = v_token.clone(); self.d_catsService.find_one(a0)? });
-        Ok(Value::Undefined)
+    fn find_one(self: &Arc<Self>, mut v_id: Value, mut v_token: Value) -> Outcome {
+        let this = Arc::clone(self);
+        Ok(js::async_fn(async move {
+            let this = &this;
+            return Ok({ let a0 = v_id.clone(); let _ = v_token.clone(); this.d_catsService.find_one(a0)? });
+            Ok(Value::Undefined)
+        }))
     }
 
     /// `@Post()` teapot (src/cats.controller.ts:15)
-    fn teapot(&self) -> Outcome {
+    fn teapot(self: &Arc<Self>) -> Outcome {
+        let this = self;
         return Err(Thrown::http_exception(Value::str("short and stout"), 418, None));
         Ok(Value::Undefined)
     }
@@ -299,14 +315,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 3", "\"irVersion\": 2")).unwrap_err();
-    assert!(error.contains("IR version 2"), "{error}");
+    let error = parse_ir(&IR.replace("\"irVersion\": 4", "\"irVersion\": 3")).unwrap_err();
+    assert!(error.contains("IR version 3"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 3", "\"irVersion\": 3, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 4", "\"irVersion\": 4, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 

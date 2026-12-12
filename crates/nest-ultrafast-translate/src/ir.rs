@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 3;
+pub const IR_VERSION: u32 = 4;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -165,6 +165,10 @@ pub struct Method {
     pub name: String,
     /// Parameter names.
     pub params: Vec<String>,
+    /// Declared `async`: a call runs the body up to its first `await` and returns a
+    /// promise.
+    #[serde(rename = "async")]
+    pub is_async: bool,
     pub body: Vec<Stmt>,
     pub source: Source,
 }
@@ -185,6 +189,9 @@ pub struct Route {
     pub headers: Vec<HeaderDecorator>,
     /// The handler's parameters, in order.
     pub params: Vec<Param>,
+    /// Declared `async`.
+    #[serde(rename = "async")]
+    pub is_async: bool,
     /// The handler body.
     pub body: Vec<Stmt>,
 }
@@ -323,7 +330,7 @@ pub enum Expr {
     Object {
         properties: Vec<Property>,
     },
-    /// `String(x)`, `Number(x)` or `JSON.stringify(x)`.
+    /// A call of a global function: `String(x)`, `Promise.all(array)`, `console.log(...)`, ...
     Call {
         callee: Global,
         args: Vec<Expr>,
@@ -361,6 +368,10 @@ pub enum Expr {
         target: Target,
         op: UpdateOp,
         prefix: bool,
+    },
+    /// `await value`, in an async method.
+    Await {
+        value: Box<Expr>,
     },
 }
 
@@ -476,4 +487,18 @@ pub enum Global {
     Number,
     #[serde(rename = "JSON.stringify")]
     JsonStringify,
+    #[serde(rename = "Promise.resolve")]
+    PromiseResolve,
+    #[serde(rename = "Promise.all")]
+    PromiseAll,
+    #[serde(rename = "console.log")]
+    ConsoleLog,
+    #[serde(rename = "console.info")]
+    ConsoleInfo,
+    #[serde(rename = "console.debug")]
+    ConsoleDebug,
+    #[serde(rename = "console.error")]
+    ConsoleError,
+    #[serde(rename = "console.warn")]
+    ConsoleWarn,
 }
