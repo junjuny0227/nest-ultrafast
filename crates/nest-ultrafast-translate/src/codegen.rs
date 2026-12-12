@@ -17,11 +17,12 @@ use nest_ultrafast_runtime::di::{Entry, Export, Provide, Token as DiToken};
 
 use crate::{
     handler::{
-        Ctx, MethodName, dependency, expression, field, function_body, local, param_extract,
+        Ctx, MethodName, dependency, entity_constructor, expression, field, function_body, local,
+        param_extract,
     },
     ir::{
-        DepKind, Enhancer, EnhancerKind, Fallback, HttpMethod, MetaKey, MetadataEntry, Metatype,
-        ParamDecorator, ParamKind, Pipe, PortExpr, Program, ProviderEntry, Rule, Usage,
+        DepKind, Enhancer, EnhancerKind, Entity, Fallback, HttpMethod, MetaKey, MetadataEntry,
+        Metatype, ParamDecorator, ParamKind, Pipe, PortExpr, Program, ProviderEntry, Rule, Usage,
         ValidationOptions,
     },
     naming::{snake_case, type_name},
@@ -34,6 +35,49 @@ const HOOKS: [(&str, &str); 2] = [
     ("onModuleInit", "on_module_init"),
     ("onApplicationBootstrap", "on_application_bootstrap"),
 ];
+
+/// The shutdown hooks, and whether Nest passes them the signal.
+const SHUTDOWN_HOOKS: [(&str, &str, bool); 3] = [
+    ("onModuleDestroy", "on_module_destroy", false),
+    (
+        "beforeApplicationShutdown",
+        "before_application_shutdown",
+        true,
+    ),
+    ("onApplicationShutdown", "on_application_shutdown", true),
+];
+
+/// `Object.values(ShutdownSignal)` of `@nestjs/common` 12: what
+/// `enableShutdownHooks()` listens to without arguments.
+const DEFAULT_SHUTDOWN_SIGNALS: [&str; 11] = [
+    "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGSEGV",
+    "SIGUSR2", "SIGTERM",
+];
+
+/// The signals of the `enableShutdownHooks()` calls, as Nest registers them: each
+/// call's list (the default one if empty) upper-cased and trimmed, without duplicates
+/// and without the signals an earlier call registered.
+pub fn shutdown_signals(calls: &[Vec<String>]) -> Vec<String> {
+    let mut active: Vec<String> = Vec::new();
+    for call in calls {
+        let names: Vec<String> = if call.is_empty() {
+            DEFAULT_SHUTDOWN_SIGNALS
+                .iter()
+                .map(|&s| s.to_owned())
+                .collect()
+        } else {
+            call.iter()
+                .map(|s| s.to_uppercase().trim().to_owned())
+                .collect()
+        };
+        for name in names {
+            if !active.contains(&name) {
+                active.push(name);
+            }
+        }
+    }
+    active
+}
 
 /// Generates `src/main.rs` for the translated application. The wiring must be valid
 /// ([`crate::wiring::check`] reports why it is not).
@@ -51,7 +95,11 @@ pub fn generate(program: &Program) -> Result<String, String> {
             diagnostics[0].message
         )
     })?;
-    let routes = mapped_routes(&wiring, &plan.modules);
+    let routes = mapped_routes(
+        &wiring,
+        &plan.modules,
+        program.bootstrap.global_prefix.as_ref(),
+    );
     let methods = method_names(&wiring);
     let ctx = Ctx {
         methods: &methods,
@@ -69,7 +117,7 @@ pub fn generate(program: &Program) -> Result<String, String> {
     // camelCase.
     line(
         w,
-        "#![allow(unreachable_code, unused_variables, unused_mut, non_snake_case, dead_code)]",
+        "#![allow(unreachable_code, unused_variables, unused_mut, non_snake_case, non_upper_case_globals, dead_code)]",
     );
     line(w, "");
     line(w, "use std::{process::ExitCode, sync::Arc};");
@@ -90,6 +138,9 @@ pub fn generate(program: &Program) -> Result<String, String> {
             dynamic,
         };
         class_code(w, class, &class_ctx, &methods, shapes)?;
+    }
+    for entity in &program.entities {
+        entity_code(w, entity, &ctx)?;
     }
 
     line(w, "");
@@ -117,6 +168,24 @@ pub fn generate(program: &Program) -> Result<String, String> {
                     ".{setter}(|i| di::cast::<{}>(i).{}({args}))",
                     type_name(class.id()),
                     method.ident
+                ));
+            }
+        }
+        if !program.bootstrap.shutdown_hooks.is_empty() {
+            for (hook, setter, gets_signal) in SHUTDOWN_HOOKS {
+                let Some(method) = methods.get(&(class.id().to_owned(), hook.to_owned())) else {
+                    continue;
+                };
+                let mut args = vec!["Value::Undefined"; method.arity];
+                if gets_signal && method.arity > 0 {
+                    args[0] = "signal";
+                }
+                let params = if gets_signal { "|i, signal|" } else { "|i|" };
+                factory.push_str(&format!(
+                    ".{setter}({params} di::cast::<{}>(i).{}({}))",
+                    type_name(class.id()),
+                    method.ident,
+                    args.join(", ")
                 ));
             }
         }
@@ -275,9 +344,184 @@ pub fn generate(program: &Program) -> Result<String, String> {
         }
         line(w, "        })");
     }
+    if let Some(prefix) = &program.bootstrap.global_prefix {
+        // `normalizePrefix`: a leading slash, no trailing one; `''` mounts nothing.
+        let normalized = crate::nest::normalize_prefix(&prefix.prefix);
+        if !normalized.is_empty() {
+            let mounts: Vec<String> = prefix
+                .exclude
+                .iter()
+                .map(|route| format!("{:?}", route.mount))
+                .collect();
+            line(
+                w,
+                &format!(
+                    "        .global_prefix({normalized:?}, &[{}])",
+                    mounts.join(", ")
+                ),
+            );
+        }
+    }
+    if !program.bootstrap.shutdown_hooks.is_empty() {
+        let signals = shutdown_signals(&program.bootstrap.shutdown_hooks);
+        line(
+            w,
+            &format!(
+                "        .enable_shutdown_hooks(container, &[{}])",
+                signals
+                    .iter()
+                    .map(|s| format!("{s:?}"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        );
+    }
     line(w, "        .run()");
     line(w, "}");
     Ok(out)
+}
+
+/// The `static` describing an entity class to the runtime.
+fn entity_class(id: &str) -> String {
+    format!("entity_class_{}", id.replace('$', "_dollar_"))
+}
+
+/// An entity class: its `js::Class` (getters and the class-transformer metadata that
+/// applies to `instanceToPlain`), a function that creates an instance (`new X(...)`),
+/// one per getter and one per `@Transform()`.
+fn entity_code(w: &mut String, entity: &Entity, ctx: &Ctx<'_>) -> Result<(), String> {
+    let id = entity.id.replace('$', "_dollar_");
+    let class = entity_class(&entity.id);
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "/// `class {}` ({}:{}), created with `new`.",
+            entity.name, entity.source.file, entity.source.line
+        ),
+    );
+    let getters: Vec<String> = entity
+        .getters
+        .iter()
+        .enumerate()
+        .map(|(i, g)| format!("({:?}, entity_{id}_get_{i} as js::Getter)", g.name))
+        .collect();
+    let names = |rules: &[crate::ir::TransformerRule]| -> String {
+        rules
+            .iter()
+            .filter(|r| r.to_plain())
+            .map(|r| format!("{:?}", r.property))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mut by_property: Vec<(&str, Vec<String>)> = Vec::new();
+    for (i, t) in entity.transforms.iter().enumerate() {
+        if t.to_class_only && !t.to_plain_only {
+            continue;
+        }
+        let f = format!("entity_{id}_transform_{i} as js::Transform");
+        match by_property.iter_mut().find(|(p, _)| *p == t.property) {
+            Some((_, list)) => list.push(f),
+            None => by_property.push((&t.property, vec![f])),
+        }
+    }
+    let transforms: Vec<String> = by_property
+        .iter()
+        .map(|(p, list)| format!("({p:?}, &[{}])", list.join(", ")))
+        .collect();
+    line(
+        w,
+        &format!(
+            "static {class}: js::Class = js::Class {{ name: {:?}, getters: &[{}], exposed: &[{}], excluded: &[{}], transforms: &[{}] }};",
+            entity.name,
+            getters.join(", "),
+            names(&entity.exposed),
+            names(&entity.excluded),
+            transforms.join(", ")
+        ),
+    );
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "fn {}(args: Vec<Value>) -> Result<Value, Thrown> {{",
+            entity_constructor(&entity.id)
+        ),
+    );
+    line(
+        w,
+        &format!("    let this = Value::from_object(Object::instance_of_class(&{class}));"),
+    );
+    for (i, param) in entity.params.iter().enumerate() {
+        line(
+            w,
+            &format!("    let mut {} = di::arg(&args, {i});", local(param)),
+        );
+    }
+    for f in &entity.fields {
+        let value = expression(&f.value, ctx)?;
+        if entity.define_fields {
+            line(
+                w,
+                &format!("    js::define_field(&this, {:?}, {value});", f.name),
+            );
+        } else {
+            line(w, &format!("    js::set(&this, {:?}, {value})?;", f.name));
+        }
+    }
+    line(w, "    (|| -> Result<Value, Thrown> {");
+    for body_line in function_body(&entity.constructor, ctx, 8)? {
+        line(w, &body_line);
+    }
+    line(w, "    })()?;");
+    line(w, "    Ok(this)");
+    line(w, "}");
+    for (i, getter) in entity.getters.iter().enumerate() {
+        line(
+            w,
+            &format!("/// `get {}()` of `{}`", getter.name, entity.name),
+        );
+        line(
+            w,
+            &format!("fn entity_{id}_get_{i}(this: &Value) -> Result<Value, Thrown> {{"),
+        );
+        line(w, "    let this = this.clone();");
+        for body_line in function_body(&getter.body, ctx, 4)? {
+            line(w, &body_line);
+        }
+        line(w, "}");
+    }
+    for (i, t) in entity.transforms.iter().enumerate() {
+        line(
+            w,
+            &format!("/// `@Transform(...)` of `{}.{}`", entity.name, t.property),
+        );
+        line(
+            w,
+            &format!(
+                "fn entity_{id}_transform_{i}(value: Value, key: Value, obj: Value) -> Result<Value, Thrown> {{"
+            ),
+        );
+        for binding in &t.bindings {
+            let source = match binding.field.as_str() {
+                "value" => "value.clone()",
+                "key" => "key.clone()",
+                "obj" => "obj.clone()",
+                // `TransformationType.CLASS_TO_PLAIN`
+                "type" => "Value::Number(1.0)",
+                other => return Err(format!("unknown transform field `{other}`")),
+            };
+            line(
+                w,
+                &format!("    let mut {} = {source};", local(&binding.name)),
+            );
+        }
+        for body_line in function_body(&t.body, ctx, 4)? {
+            line(w, &body_line);
+        }
+        line(w, "}");
+    }
+    Ok(())
 }
 
 fn global_var(kind: EnhancerKind) -> &'static str {
@@ -327,6 +571,9 @@ impl Enhancers<'_> {
                     "validation::validation_pipe({})",
                     validation_options(options)
                 ));
+            }
+            Enhancer::ClassSerializer => {
+                return Ok("serializer::class_serializer_interceptor()".to_owned());
             }
             Enhancer::ParsePipe { pipe } => {
                 let function = match pipe {

@@ -68,6 +68,11 @@ pub fn local(name: &str) -> String {
     format!("v_{}", name.replace('$', "_dollar_"))
 }
 
+/// The function that creates an instance of an entity: `entity_new_<id>`.
+pub fn entity_constructor(id: &str) -> String {
+    format!("entity_new_{}", id.replace('$', "_dollar_"))
+}
+
 /// The struct field of a class field: `f_<name>`.
 pub fn field(name: &str) -> String {
     format!("f_{}", name.replace('$', "_dollar_"))
@@ -133,6 +138,10 @@ fn statements(body: &[Stmt], ctx: &Ctx<'_>, out: &mut Lines) -> Result<(), Strin
                 block(body, ctx, out)?;
                 out.push("}".to_owned());
             }
+            Stmt::ThrowError { name, message } => out.push(format!(
+                "return Err(Thrown::Error({:?}.to_owned()));",
+                format!("{name}: {message}")
+            )),
             Stmt::Throw {
                 exception,
                 args,
@@ -196,6 +205,23 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
         Expr::Number { value } => format!("Value::Number({})", number_literal(value)?),
         Expr::String { value } => format!("Value::str({value:?})"),
         Expr::Local { name } => format!("{}.clone()", local(name)),
+        Expr::This => "this.clone()".to_owned(),
+        Expr::New { class, args } => format!(
+            "{}(vec![{}])?",
+            entity_constructor(class),
+            exprs(args, ctx)?.join(", ")
+        ),
+        Expr::Call {
+            callee: Global::ObjectAssign,
+            args,
+        } => {
+            let mut args = exprs(args, ctx)?.into_iter();
+            let target = args.next().unwrap_or_else(|| "Value::Undefined".to_owned());
+            format!(
+                "js::object_assign(&{target}, &[{}])?",
+                args.collect::<Vec<_>>().join(", ")
+            )
+        }
         Expr::Field { name } => format!("this.{}.get()", field(name)),
         Expr::Member { object, property } => {
             format!("js::get(&{}, {property:?})?", expr(object, ctx)?)
@@ -293,6 +319,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                 (Global::PromiseAll, Some(arg)) => format!("js::promise_all(&{arg})"),
                 (Global::PromiseAll, None) => "js::promise_all(&Value::Undefined)".to_owned(),
                 (Global::DateNow, _) => "pipeline::date_now()".to_owned(),
+                (Global::RandomUuid, _) => "js::random_uuid()?".to_owned(),
                 (Global::IsNaN, Some(arg)) => format!("js::is_nan(&{arg})?"),
                 (Global::IsNaN, None) => "Value::Bool(true)".to_owned(),
                 (Global::ParseInt, arg) => {
@@ -301,7 +328,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
                     let radix_ten = args.len() > 1;
                     format!("js::parse_int(&{arg}, {radix_ten})?")
                 }
-                (_, _) => unreachable!("console calls are handled above"),
+                (_, _) => unreachable!("console calls and `Object.assign` are handled above"),
             }
         }
         Expr::MethodCall {

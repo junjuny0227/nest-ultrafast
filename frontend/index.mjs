@@ -16,10 +16,11 @@ import { parseArgs } from 'node:util';
 
 import { readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
+import { compileEntities } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 6;
+export const IR_VERSION = 7;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -31,7 +32,8 @@ function main() {
     const bootstrap = readBootstrap(project, bag);
     if (bootstrap) {
       const { globals, modules, controllers, providers, dtos } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
-      if (!bag.hasErrors()) {
+      const entities = compileEntities(project, bag);
+      if (!bag.hasErrors() && entities) {
         reply(0, {
           ok: true,
           ir: {
@@ -42,11 +44,14 @@ function main() {
               source: bootstrap.source,
               globals,
               afterListen: bootstrap.afterListen,
+              globalPrefix: bootstrap.globalPrefix,
+              shutdownHooks: bootstrap.shutdownHooks,
             },
             modules,
             controllers,
             providers,
             dtos,
+            entities,
           },
         });
         return;

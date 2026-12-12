@@ -77,12 +77,17 @@ export class LoadOrder {
 
   /** Whether TypeScript emits `file` as an ES module (else CommonJS). */
   isEsm(file) {
-    const { module, target } = this.program.getCompilerOptions();
-    const kind = ts.ModuleKind;
-    if (module >= kind.Node16 && module <= kind.NodeNext) return file.impliedNodeFormat === kind.ESNext;
-    if (module === undefined) return (target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2015;
-    return module >= kind.ES2015 && module <= kind.ESNext;
+    return isEsmFile(this.program, file);
   }
+}
+
+/** Whether TypeScript emits `file` as an ES module (else CommonJS). */
+export function isEsmFile(program, file) {
+  const { module, target } = program.getCompilerOptions();
+  const kind = ts.ModuleKind;
+  if (module >= kind.Node16 && module <= kind.NodeNext) return file.impliedNodeFormat === kind.ESNext;
+  if (module === undefined) return (target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2015;
+  return module >= kind.ES2015 && module <= kind.ESNext;
 }
 
 /** The JavaScript TypeScript emits for each file, without writing anything. */

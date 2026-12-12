@@ -27,7 +27,7 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { packageExport, resolveSymbol } from './symbols.mjs';
+import { classDeclarationOf, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol } from './symbols.mjs';
 
 /**
  * Property names that some value a method can hold inherits (`toString`,
@@ -158,12 +158,61 @@ export function parameterKind(checker, parameter) {
   return 'value';
 }
 
-/** The statements after `await app.listen()`; `await app.getUrl()` is the URL. */
-export function compileBootstrapTail({ program, checker }, statements, appSymbol, bag) {
+/**
+ * The statements after `await app.listen()`; `await app.getUrl()` is the URL. `esm`
+ * says whether the entry file runs as an ES module (for webpack's hot-reload block).
+ */
+export function compileBootstrapTail({ program, checker }, statements, appSymbol, bag, { esm = false } = {}) {
   const compiler = new Compiler(program, checker, null, { async: true, route: false, returnsPromise: false });
   compiler.appSymbol = appSymbol;
   compiler.assigned = new Set();
-  return compiler.run(bag, () => compiler.statements(statements));
+  return compiler.run(bag, () => {
+    const out = [];
+    for (const statement of statements) {
+      if (!isHotReloadBlock(checker, statement)) {
+        out.push(...compiler.statement(statement));
+        continue;
+      }
+      // `if (module.hot) { module.hot.accept(); ... }` of webpack's HMR setup, run by
+      // plain Node: in CommonJS `module.hot` is undefined and the block is skipped; an
+      // ES module has no `module`, so the condition throws and bootstrap() rejects.
+      if (esm) {
+        out.push({ kind: 'throwError', name: 'ReferenceError', message: 'module is not defined in ES module scope' });
+        break;
+      }
+    }
+    return out;
+  });
+}
+
+/**
+ * Exactly `if (module.hot) { module.hot.x(...); ... }` without `else`, where `module`
+ * is the ambient CommonJS `module` (`declare const module: any`, or `@types/node`).
+ */
+function isHotReloadBlock(checker, statement) {
+  if (!ts.isIfStatement(statement) || statement.elseStatement || !ts.isBlock(statement.thenStatement)) return false;
+  const isModuleHot = (node) => {
+    node = unwrap(node);
+    if (!ts.isPropertyAccessExpression(node) || node.name.text !== 'hot' || !ts.isIdentifier(node.expression)) return false;
+    if (node.expression.text !== 'module') return false;
+    const declarations = resolveSymbol(checker, node.expression)?.declarations ?? [];
+    return declarations.length > 0 && declarations.every(isAmbient);
+  };
+  if (!isModuleHot(statement.expression)) return false;
+  return statement.thenStatement.statements.every((s) => {
+    if (!ts.isExpressionStatement(s) || !ts.isCallExpression(s.expression)) return false;
+    const callee = unwrap(s.expression.expression);
+    return ts.isPropertyAccessExpression(callee) && isModuleHot(callee.expression);
+  });
+}
+
+/** A declaration that emits no JavaScript: in a `.d.ts` file or under `declare`. */
+function isAmbient(declaration) {
+  if (declaration.getSourceFile().isDeclarationFile) return true;
+  for (let node = declaration; node && !ts.isSourceFile(node); node = node.parent) {
+    if ((ts.canHaveModifiers(node) ? ts.getModifiers(node) ?? [] : []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) return true;
+  }
+  return false;
 }
 
 /** The symbols of the variables a function body assigns or updates. */
@@ -428,6 +477,7 @@ class Compiler {
       case ts.SyntaxKind.NullKeyword:
         return { kind: 'null' };
       case ts.SyntaxKind.ThisKeyword:
+        if (this.entity) return { kind: 'this' };
         throw new Unsupported(node, this.owner ? THIS_USE : '`this` is not supported here', this.owner ? THIS_HELP : undefined);
     }
     if (ts.isIdentifier(node)) return this.identifier(node);
@@ -492,6 +542,7 @@ class Compiler {
     if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Promise') {
       throw new Unsupported(node, '`new Promise()` is not supported yet', PROMISE_HELP);
     }
+    if (ts.isNewExpression(node)) return this.newExpression(node);
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
       throw new Unsupported(node, 'functions are supported only as the callback of `find`, `findIndex`, `filter` and `map`', SUBSET_HELP);
     }
@@ -554,7 +605,10 @@ class Compiler {
   member(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
-    if (isThis(node.expression)) return this.thisMember(node, node.name.text);
+    if (isThis(node.expression)) {
+      if (this.entity) return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
+      return this.thisMember(node, node.name.text);
+    }
     const special = this.specialMember(node, node.expression, node.name.text);
     if (special) return special;
     return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
@@ -671,7 +725,7 @@ class Compiler {
 
   element(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
-    if (isThis(node.expression)) throw new Unsupported(node, THIS_USE, THIS_HELP);
+    if (isThis(node.expression) && !this.entity) throw new Unsupported(node, THIS_USE, THIS_HELP);
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
@@ -716,6 +770,9 @@ class Compiler {
       return { kind: 'local', name: local.name };
     }
     if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.name)) {
+      if (isThis(node.expression) && this.entity) {
+        return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
+      }
       if (isThis(node.expression)) {
         const name = node.name.text;
         if (!this.owner?.fields.has(name)) this.thisMember(node, name);
@@ -726,7 +783,7 @@ class Compiler {
       if (local?.kind === 'metadata') throw new Unsupported(node, 'assigning to `metadata` is not supported', ENHANCER_HELP);
       return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
     }
-    if (ts.isElementAccessExpression(node) && !node.questionDotToken && !isThis(node.expression)) {
+    if (ts.isElementAccessExpression(node) && !node.questionDotToken && (this.entity || !isThis(node.expression))) {
       const property = this.constantKey(node.argumentExpression);
       const local = this.localOf(node.expression);
       if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, property, true);
@@ -815,6 +872,11 @@ class Compiler {
         if (!CONSOLE_METHODS.has(name)) throw new Unsupported(node, `\`console.${name}()\` is not supported yet`, SUBSET_HELP);
         return { kind: 'call', callee: `console.${name}`, args: node.arguments.map((arg) => this.expression(arg)) };
       }
+      // `Object.assign(target, ...sources)`
+      if (ts.isIdentifier(receiver) && receiver.text === 'Object' && name === 'assign' && this.isGlobal(resolveSymbol(this.checker, receiver))) {
+        if (node.arguments.length === 0) throw new Unsupported(node, '`Object.assign()` needs a target');
+        return { kind: 'call', callee: 'Object.assign', args: node.arguments.map((arg) => this.expression(arg)) };
+      }
       if (['then', 'catch', 'finally'].includes(name) && isPromiseType(this.checker.getTypeAtLocation(receiver))) {
         throw new Unsupported(callee.name, `\`.${name}()\` is not supported: write \`await\` instead`, PROMISE_HELP);
       }
@@ -831,6 +893,12 @@ class Compiler {
         throw new Unsupported(node, `only \`${callee.text}(value)\` with one argument is supported`);
       }
       return { kind: 'call', callee: callee.text, args: args.map((arg) => this.expression(arg)) };
+    }
+    // `randomUUID()` imported from `node:crypto` (or `crypto`)
+    const builtin = ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) ? nodeBuiltinExport(this.checker, callee) : null;
+    if (builtin?.module === 'crypto' && builtin.name === 'randomUUID') {
+      if (node.arguments.length > 0) throw new Unsupported(node, '`randomUUID()` is supported without options here');
+      return { kind: 'call', callee: 'crypto.randomUUID', args: [] };
     }
     if (
       ts.isPropertyAccessExpression(callee) &&
@@ -968,6 +1036,19 @@ class Compiler {
     return key;
   }
 
+  /** `new Entity(...)` of a class of the application without decorators ([`compileEntities`]). */
+  newExpression(node) {
+    const callee = unwrap(node.expression);
+    const declaration = ts.isIdentifier(callee) ? classDeclarationOf(this.checker, callee) : null;
+    if (!declaration || isFromPackage(declaration)) {
+      throw new Unsupported(node, '`new` is supported for classes of this application only', ENTITY_HELP);
+    }
+    for (const arg of node.arguments ?? []) {
+      if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+    }
+    return { kind: 'new', class: entityId(declaration), args: (node.arguments ?? []).map((arg) => this.expression(arg)) };
+  }
+
   isAny(expression) {
     return Boolean(this.checker.getTypeAtLocation(expression).flags & ts.TypeFlags.Any);
   }
@@ -1096,6 +1177,224 @@ class Compiler {
 /** String keys read with `Reflector`, for the check against the keys an app sets. */
 export const reflectedStringKeys = [];
 
+/** Classes created with `new` in translated code: declaration -> IR id, in first-use order. */
+const entityIds = new Map();
+const usedEntityIds = new Set();
+
+function entityId(declaration) {
+  if (!entityIds.has(declaration)) {
+    const base = declaration.name?.text ?? 'Anonymous';
+    let id = base;
+    for (let n = 2; usedEntityIds.has(id); n++) id = `${base}_${n}`;
+    usedEntityIds.add(id);
+    entityIds.set(declaration, id);
+  }
+  return entityIds.get(declaration);
+}
+
+const TRANSFORMER_DECORATORS = new Set(['Exclude', 'Expose', 'Transform']);
+const TRANSFORM_FIELDS = new Set(['value', 'key', 'obj', 'type']);
+
+/**
+ * The IR of every class that translated code creates with `new` (also from inside
+ * another one's constructor or getters), or null after diagnostics. Such a class is
+ * an "entity": a plain class of the application (no class decorators, no `extends`)
+ * whose instances are JavaScript objects: fields, a constructor, getters, and the
+ * class-transformer decorators `@Exclude()`, `@Expose()` and `@Transform()` that
+ * `ClassSerializerInterceptor` reads.
+ */
+export function compileEntities(project, bag) {
+  const entities = [];
+  const done = new Set();
+  let ok = true;
+  for (let progress = true; progress; ) {
+    progress = false;
+    for (const [declaration, id] of entityIds) {
+      if (done.has(declaration)) continue;
+      done.add(declaration);
+      progress = true;
+      const entity = compileEntity(project, declaration, id, bag);
+      if (entity) entities.push(entity);
+      else ok = false;
+    }
+  }
+  return ok ? entities : null;
+}
+
+function compileEntity(project, declaration, id, bag) {
+  const { program, checker } = project;
+  let ok = true;
+  const fail = (node, message, code = Code.CLASS_MEMBER) => {
+    bag.at(node, code, message, { help: ENTITY_HELP });
+    ok = false;
+  };
+  const name = declaration.name?.text ?? 'Anonymous';
+  for (const decorator of ts.getDecorators(declaration) ?? []) {
+    fail(decorator, `\`${name}\` is created with \`new\`: class decorators on it are not supported yet`, Code.DECORATOR);
+  }
+  if (declaration.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)) {
+    fail(declaration.name ?? declaration, `\`${name}\` is created with \`new\`: \`extends\` is not supported yet`);
+  }
+  const options = program.getCompilerOptions();
+  const target = options.target ?? ts.ScriptTarget.ES5;
+  const defineFields = options.useDefineForClassFields ?? target >= ts.ScriptTarget.ES2022;
+  const entity = { id, name, source: bag.source(declaration), defineFields, fields: [], params: [], constructor: [], getters: [], exposed: [], excluded: [], transforms: [] };
+  const exposed = new Map();
+  const excluded = new Map();
+  const isStatic = (member) => (ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+  const memberName = (member) => {
+    if (member.name && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) return member.name.text;
+    fail(member.name ?? member, 'computed and private member names are not supported yet');
+    return null;
+  };
+  const entityCompiler = (body) => {
+    const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+    compiler.entity = true;
+    compiler.assigned = assignedSymbols(checker, body);
+    return compiler;
+  };
+  for (const member of declaration.members) {
+    if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) continue;
+    if (isStatic(member) || ts.isClassStaticBlockDeclaration(member)) {
+      fail(member, `static members of \`${name}\` are not supported yet`);
+      continue;
+    }
+    if (ts.isConstructorDeclaration(member)) {
+      if (!member.body) continue;
+      const compiler = entityCompiler(member.body);
+      for (const parameter of member.parameters) {
+        if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer || (ts.getModifiers(parameter) ?? []).length > 0) {
+          fail(parameter, 'constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here');
+          continue;
+        }
+        const local = parameterName(parameter.name);
+        if (!local) {
+          fail(parameter.name, 'non-ASCII identifiers are not supported yet');
+          continue;
+        }
+        compiler.declare(resolveSymbol(checker, parameter.name), local);
+        entity.params.push(local);
+      }
+      const body = compiler.run(bag, () => {
+        for (const statement of member.body.statements) {
+          if (ts.isReturnStatement(statement)) throw new Unsupported(statement, 'a constructor that returns is not supported');
+        }
+        return compiler.statements(member.body.statements);
+      });
+      if (body) entity.constructor = body;
+      else ok = false;
+      continue;
+    }
+    const property = memberName(member);
+    if (property === null) continue;
+    if (ts.isPropertyDeclaration(member)) {
+      if ((ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+      let value = null;
+      if (member.initializer) {
+        value = compileInitializer(project, member.initializer, bag);
+        if (!value) ok = false;
+      }
+      if (defineFields || value) entity.fields.push({ name: property, value: value ?? { kind: 'undefined' } });
+    } else if (ts.isGetAccessorDeclaration(member)) {
+      if (!member.body) continue;
+      const compiler = entityCompiler(member.body);
+      const body = compiler.run(bag, () => compiler.statements(member.body.statements));
+      if (body) entity.getters.push({ name: property, body });
+      else ok = false;
+    } else if (ts.isSetAccessorDeclaration(member)) {
+      fail(member, `setters of \`${name}\` are not supported yet`);
+      continue;
+    } else {
+      fail(member, `methods of \`${name}\` are not supported yet: it is created with \`new\` in translated code`);
+      continue;
+    }
+    for (const decorator of ts.getDecorators(member) ?? []) {
+      const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
+      const callee = call ? call.expression : decorator.expression;
+      if (packageExport(checker, callee, ['class-validator'])) continue;
+      const exported = packageExport(checker, callee, ['class-transformer']);
+      if (!exported || !TRANSFORMER_DECORATORS.has(exported.name) || !call) {
+        fail(decorator, `\`@${callee.getText()}\` is not supported yet on a class created with \`new\``, Code.DECORATOR);
+        continue;
+      }
+      const args = [...call.arguments];
+      if (exported.name === 'Transform') {
+        const transform = compileTransform(project, args[0], bag);
+        const flags = transformerOptions(args[1], ['toClassOnly', 'toPlainOnly'], fail);
+        if (transform && flags) entity.transforms.push({ property, ...transform, ...flags });
+        else ok = false;
+        continue;
+      }
+      if (args.length > 1) fail(args[1], `\`@${exported.name}()\` takes one options object`);
+      const flags = transformerOptions(args[0], ['toClassOnly', 'toPlainOnly'], fail);
+      // A property's metadata keeps its first position and the top decorator's options.
+      const map = exported.name === 'Expose' ? exposed : excluded;
+      if (flags && !map.has(property)) map.set(property, { property, ...flags });
+    }
+  }
+  entity.exposed = [...exposed.values()];
+  entity.excluded = [...excluded.values()];
+  return ok ? entity : null;
+}
+
+/** `{ toClassOnly: true, ... }`: the boolean literal options named in `allowed`. */
+function transformerOptions(node, allowed, fail) {
+  const flags = { toClassOnly: false, toPlainOnly: false };
+  if (!node) return flags;
+  const object = unwrap(node);
+  if (!ts.isObjectLiteralExpression(object)) {
+    fail(node, 'the options must be an object literal here', Code.DECORATOR);
+    return null;
+  }
+  for (const property of object.properties) {
+    const name = ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? property.name.text : null;
+    const value = name && unwrap(property.initializer);
+    if (!name || !allowed.includes(name) || (value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword)) {
+      fail(property, `only the options ${allowed.map((a) => `\`${a}\``).join(' and ')} (\`true\` or \`false\`) are supported here`, Code.DECORATOR);
+      return null;
+    }
+    flags[name] = value.kind === ts.SyntaxKind.TrueKeyword;
+  }
+  return flags;
+}
+
+/**
+ * The function of `@Transform(fn)`: `(({ value, key, obj, type }) => ...)` with any of
+ * those names (renamed or not), or no parameter. `{ bindings: [{ name, field }], body }`.
+ */
+function compileTransform({ program, checker }, node, bag) {
+  const fn = node && unwrap(node);
+  const fail = (at, message) => {
+    bag.at(at, Code.DECORATOR, message, { help: ENTITY_HELP });
+    return null;
+  };
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) return fail(node ?? fn, '`@Transform()` takes an arrow function here');
+  if (isAsync(fn) || fn.asteriskToken) return fail(fn, 'async and generator transform functions are not supported');
+  if (fn.parameters.length > 1) return fail(fn.parameters[1], 'a transform function takes one parameter');
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = assignedSymbols(checker, fn.body);
+  return compiler.run(bag, () => {
+    const bindings = [];
+    const [parameter] = fn.parameters;
+    if (parameter) {
+      if (!ts.isObjectBindingPattern(parameter.name) || parameter.initializer || parameter.dotDotDotToken) {
+        throw new Unsupported(parameter, 'the parameter of a transform function must be destructured here: `({ value, key, obj, type }) => ...`');
+      }
+      for (const element of parameter.name.elements) {
+        const field = element.propertyName ? (ts.isIdentifier(element.propertyName) ? element.propertyName.text : null) : element.name.getText();
+        if (element.dotDotDotToken || element.initializer || !ts.isIdentifier(element.name) || !TRANSFORM_FIELDS.has(field)) {
+          throw new Unsupported(element, 'a transform function may destructure `value`, `key`, `obj` and `type` here (no defaults, rest or `options`)');
+        }
+        const name = asciiName(element.name);
+        compiler.declare(resolveSymbol(checker, element.name), name);
+        bindings.push({ name, field });
+      }
+    }
+    const body = ts.isBlock(fn.body) ? compiler.statements(fn.body.statements) : [{ kind: 'return', value: compiler.expression(fn.body) }];
+    return { bindings, body };
+  });
+}
+
 const decoratorIds = new Map();
 const usedDecoratorIds = new Set();
 
@@ -1157,7 +1456,7 @@ export function findMethod(classDeclaration, name) {
 }
 
 const SUBSET_HELP =
-  'nest-ultrafast translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()` and `console.log()`';
+  'nest-ultrafast translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`';
 const PROMISE_HELP =
   'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
@@ -1165,6 +1464,8 @@ const THIS_HELP = 'M2 translates class fields, method calls on `this` and method
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, for example `throw new NotFoundException()`';
 const ENHANCER_HELP =
   'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`; pipes `metadata.type` and `metadata.data`';
+const ENTITY_HELP =
+  'a class that translated code creates with `new` has fields, a constructor (assignments, `Object.assign(this, ...)`), getters, and the class-transformer decorators `@Exclude()`, `@Expose()` and `@Transform()`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
 
 /** The initializer of a module-level `const` holding a literal, for `symbol`. */

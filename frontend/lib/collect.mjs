@@ -851,6 +851,15 @@ class AppReader {
         const options = this.validationOptions(args, fail);
         return options && { kind: 'validationPipe', options };
       }
+      if (kind === 'interceptor' && nest.name === 'ClassSerializerInterceptor') {
+        // `new ClassSerializerInterceptor(app.get(Reflector))`: the reflector only reads
+        // `@SerializeOptions()`, which is not supported; default options only.
+        if (args.length > 1) return fail(args[1], 'options of `ClassSerializerInterceptor` are not supported yet');
+        if (args.length === 1 && !this.isReflectorLookup(args[0])) {
+          return fail(args[0], '`new ClassSerializerInterceptor()` takes `app.get(Reflector)` here');
+        }
+        return { kind: 'classSerializer' };
+      }
       return fail(node, `\`${nest.name}\` is not supported yet`);
     }
     const declaration = classDeclarationOf(checker, reference);
@@ -877,6 +886,15 @@ class AppReader {
       return fail(node, `\`${ir.name}.${methodName}()\` must take ${types} here`);
     }
     return { kind: isNew ? 'instance' : 'class', class: ir.id };
+  }
+
+  /** `x.get(Reflector)` with `Reflector` of `@nestjs/core`. */
+  isReflectorLookup(node) {
+    const call = unwrapExpression(node);
+    if (!ts.isCallExpression(call) || call.arguments.length !== 1) return false;
+    const callee = unwrapExpression(call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'get') return false;
+    return packageExport(this.checker, unwrapExpression(call.arguments[0]), ['@nestjs/core'])?.name === 'Reflector';
   }
 
   /** `new ValidationPipe({ whitelist: true, ... })`: boolean literal options. */

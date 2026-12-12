@@ -1,9 +1,9 @@
 //! Nest semantics that do not depend on JavaScript evaluation.
 
-use nest_ultrafast_runtime::di::Entry;
+use nest_ultrafast_runtime::{di::Entry, path_pattern::PathPattern};
 
 use crate::{
-    ir::{Controller, HeaderDecorator, HttpMethod, Route},
+    ir::{Controller, GlobalPrefix, HeaderDecorator, HttpMethod, Route},
     wiring::{Class, Wiring},
 };
 
@@ -26,6 +26,87 @@ pub fn route_path(controller_path: Option<&str>, method_path: Option<&str>) -> S
         .filter(|segment| !segment.is_empty())
         .collect();
     format!("/{}", segments.join("/"))
+}
+
+/// Nest's `addLeadingSlash` (`@nestjs/common` utils): `''` stays empty.
+fn add_leading_slash(path: &str) -> String {
+    if path.is_empty() || path.starts_with('/') || path.starts_with("{/") {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    }
+}
+
+/// Nest's `stripEndSlash`: one trailing `/` removed.
+fn strip_end_slash(path: &str) -> &str {
+    path.strip_suffix('/').unwrap_or(path)
+}
+
+/// `ExpressAdapter.normalizePrefix`: `stripEndSlash(addLeadingSlash(prefix))`.
+pub fn normalize_prefix(prefix: &str) -> String {
+    strip_end_slash(&add_leading_slash(prefix)).to_owned()
+}
+
+/// The path `RoutePathFactory.create` tests against the global prefix's exclusions:
+/// the controller's and the method's paths (each `/` by default, with a leading slash)
+/// concatenated with `stripEndSlash(a) + addLeadingSlash(b)`.
+fn unprefixed_path(controller_path: Option<&str>, method_path: Option<&str>) -> String {
+    let mut path = String::new();
+    for part in [controller_path.unwrap_or("/"), method_path.unwrap_or("/")] {
+        let part = add_leading_slash(part);
+        if !part.is_empty() {
+            path = format!("{}{part}", strip_end_slash(&path));
+        }
+    }
+    path
+}
+
+/// The path a route is served at under `app.setGlobalPrefix()`: the prefix (Nest's
+/// `addLeadingSlash(prefix)`, without its trailing slash) before the joined path,
+/// unless an `exclude` entry matches the route (path and method), as
+/// `RoutePathFactory.create` does; then a leading slash and no trailing one.
+pub fn prefixed_path(
+    prefix: &GlobalPrefix,
+    controller_path: Option<&str>,
+    method_path: Option<&str>,
+    method: HttpMethod,
+) -> String {
+    let joined = route_path(controller_path, method_path);
+    let base = add_leading_slash(&prefix.prefix);
+    if base.is_empty() {
+        return joined;
+    }
+    let tested = add_leading_slash(&unprefixed_path(controller_path, method_path));
+    let excluded = prefix.exclude.iter().any(|route| {
+        let method_matches = match route.method.as_deref() {
+            Some("ALL") => true,
+            Some(name) => name == request_method(method),
+            None => false,
+        };
+        method_matches
+            && PathPattern::parse(&route.path).is_ok_and(|pattern| pattern.matches(&tested))
+    });
+    if excluded {
+        return joined;
+    }
+    let path = format!("{}{joined}", strip_end_slash(&base));
+    let path = add_leading_slash(if path.is_empty() { "/" } else { &path });
+    if path == "/" {
+        path
+    } else {
+        strip_end_slash(&path).to_owned()
+    }
+}
+
+/// The `RequestMethod` member of a route's method.
+fn request_method(method: HttpMethod) -> &'static str {
+    match method {
+        HttpMethod::Get => "GET",
+        HttpMethod::Post => "POST",
+        HttpMethod::Put => "PUT",
+        HttpMethod::Patch => "PATCH",
+        HttpMethod::Delete => "DELETE",
+    }
 }
 
 /// The `res.setHeader()` calls Nest makes for a handler's `@Header()` decorators.
@@ -85,7 +166,11 @@ pub struct MappedRoute<'a> {
 /// container's plan), controller by controller (`controllers` array order, each class
 /// once), method by method (declaration order). Express then uses the first match, so
 /// this order is part of the observable behavior.
-pub fn mapped_routes<'a>(wiring: &Wiring<'a>, module_order: &[usize]) -> Vec<MappedRoute<'a>> {
+pub fn mapped_routes<'a>(
+    wiring: &Wiring<'a>,
+    module_order: &[usize],
+    prefix: Option<&GlobalPrefix>,
+) -> Vec<MappedRoute<'a>> {
     let mut mapped = Vec::new();
     for &module in module_order {
         let mut seen = Vec::new();
@@ -106,7 +191,15 @@ pub fn mapped_routes<'a>(wiring: &Wiring<'a>, module_order: &[usize]) -> Vec<Map
                     class,
                     controller,
                     route,
-                    path: route_path(controller.path.as_deref(), route.path.as_deref()),
+                    path: match prefix {
+                        Some(prefix) => prefixed_path(
+                            prefix,
+                            controller.path.as_deref(),
+                            route.path.as_deref(),
+                            route.http_method,
+                        ),
+                        None => route_path(controller.path.as_deref(), route.path.as_deref()),
+                    },
                     status: route
                         .http_code
                         .unwrap_or_else(|| default_status(route.http_method)),
@@ -134,6 +227,77 @@ mod tests {
             route_path(Some("users/:id"), Some(":postId/")),
             "/users/:id/:postId"
         );
+    }
+
+    fn prefix(prefix: &str, exclude: Vec<(&str, Option<&str>)>) -> GlobalPrefix {
+        GlobalPrefix {
+            prefix: prefix.into(),
+            exclude: exclude
+                .into_iter()
+                .map(|(path, method)| crate::ir::ExcludedRoute {
+                    path: path.into(),
+                    mount: path.into(),
+                    method: method.map(Into::into),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn global_prefix_joins_like_nest() {
+        let api = prefix("api", vec![]);
+        let get = HttpMethod::Get;
+        assert_eq!(prefixed_path(&api, None, None, get), "/api");
+        assert_eq!(prefixed_path(&api, Some("cats"), None, get), "/api/cats");
+        assert_eq!(
+            prefixed_path(&api, Some("/cats/"), Some(":id/"), get),
+            "/api/cats/:id"
+        );
+        assert_eq!(
+            prefixed_path(&prefix("/api/v1/", vec![]), Some("cats"), None, get),
+            "/api/v1/cats"
+        );
+        assert_eq!(
+            prefixed_path(&prefix("", vec![]), Some("cats"), None, get),
+            "/cats"
+        );
+        assert_eq!(prefixed_path(&prefix("/", vec![]), None, None, get), "/");
+        assert_eq!(
+            prefixed_path(&prefix("/", vec![]), Some("cats"), None, get),
+            "/cats"
+        );
+    }
+
+    #[test]
+    fn excluded_routes_keep_their_path() {
+        let p = prefix(
+            "api",
+            vec![
+                ("/health", Some("ALL")),
+                ("/cats/:id", Some("GET")),
+                ("/none", None),
+            ],
+        );
+        let get = HttpMethod::Get;
+        assert_eq!(prefixed_path(&p, Some("health"), None, get), "/health");
+        assert_eq!(
+            prefixed_path(&p, Some("HEALTH"), None, HttpMethod::Post),
+            "/HEALTH"
+        );
+        assert_eq!(
+            prefixed_path(&p, Some("health"), Some("deep"), get),
+            "/api/health/deep"
+        );
+        assert_eq!(
+            prefixed_path(&p, Some("cats"), Some(":id"), get),
+            "/cats/:id"
+        );
+        assert_eq!(
+            prefixed_path(&p, Some("cats"), Some(":id"), HttpMethod::Delete),
+            "/api/cats/:id"
+        );
+        // A route object without a method matches nothing in Nest.
+        assert_eq!(prefixed_path(&p, Some("none"), None, get), "/api/none");
     }
 
     #[test]

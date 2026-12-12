@@ -4,9 +4,11 @@
 //
 // Normalization (docs/difftest.md): header names are compared lower-cased and in any
 // order; `date` (time-dependent) and the hop-by-hop `connection`/`keep-alive` are
-// dropped. Nothing else is normalized. A case with `"concurrent": n` sends n copies at
-// once, each on its own connection, and compares the n responses as a multiset (sorted
-// by body), since the order in which concurrent requests finish is not a behavior.
+// dropped. Nothing else is normalized by default. A case with `"concurrent": n` sends n
+// copies at once, each on its own connection, and compares the n responses as a multiset
+// (sorted by body), since the order in which concurrent requests finish is not a
+// behavior. A case may opt in to a `"mask"` for values that differ on every run (a
+// random UUID): regular expressions replaced in both responses before they are compared.
 
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -65,7 +67,7 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
 
   let mismatches = 0;
   cases.forEach((testCase, i) => {
-    const differences = compare(expected[i], actual[i]);
+    const differences = compare(mask(testCase, expected[i]), mask(testCase, actual[i]));
     if (differences.length === 0) {
       log(`   ok   ${testCase.name}`);
     } else {
@@ -195,6 +197,25 @@ function normalizeHeaders(rawHeaders) {
     headers.set(name, headers.has(name) ? `${headers.get(name)}, ${rawHeaders[i + 1]}` : rawHeaders[i + 1]);
   }
   return headers;
+}
+
+/**
+ * The response with the case's `mask` applied: `{ "body": [[regex, replacement], ...],
+ * "headers": { "<lower-case name>": [[regex, replacement], ...] } }`, each regex
+ * replaced globally (`String.prototype.replace` with the `g` flag). Without a mask the
+ * response is compared as it is.
+ */
+export function mask(testCase, response) {
+  const { mask: rules } = testCase;
+  if (!rules) return response;
+  const apply = (text, pairs = []) =>
+    pairs.reduce((value, [pattern, replacement]) => value.replace(new RegExp(pattern, 'g'), replacement), text);
+  const headers = new Map(response.headers);
+  for (const [name, pairs] of Object.entries(rules.headers ?? {})) {
+    if (headers.has(name)) headers.set(name, apply(headers.get(name), pairs));
+  }
+  const body = rules.body ? Buffer.from(apply(response.body.toString(), rules.body)) : response.body;
+  return { ...response, headers, body };
 }
 
 export function compare(expected, actual) {

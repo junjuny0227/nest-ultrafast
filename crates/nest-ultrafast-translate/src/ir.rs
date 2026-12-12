@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 6;
+pub const IR_VERSION: u32 = 7;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -22,6 +22,86 @@ pub struct Program {
     /// Classes used as the type of a handler parameter, with their class-validator
     /// decorators.
     pub dtos: Vec<Dto>,
+    /// Classes that translated code creates with `new`.
+    pub entities: Vec<Entity>,
+}
+
+/// A plain class of the application that translated code creates with `new`: its
+/// instances are JavaScript objects.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Entity {
+    /// Unique among the entities; the class name unless taken.
+    pub id: String,
+    pub name: String,
+    pub source: Source,
+    /// `useDefineForClassFields`: the fields are defined (every declared one, with
+    /// `undefined` if it has no initializer) rather than assigned.
+    pub define_fields: bool,
+    /// What the instance gets before the constructor's body runs, in declaration order.
+    pub fields: Vec<EntityField>,
+    /// The constructor's parameter names.
+    pub params: Vec<String>,
+    /// The constructor's body.
+    pub constructor: Vec<Stmt>,
+    pub getters: Vec<EntityGetter>,
+    /// `@Expose()`d members, in member order (the top decorator's options).
+    pub exposed: Vec<TransformerRule>,
+    /// `@Exclude()`d members.
+    pub excluded: Vec<TransformerRule>,
+    /// `@Transform()` decorators, in member order, each member's top to bottom.
+    pub transforms: Vec<EntityTransform>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntityField {
+    pub name: String,
+    pub value: Expr,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntityGetter {
+    pub name: String,
+    pub body: Vec<Stmt>,
+}
+
+/// A class-transformer decorator on `property`, with its `toClassOnly`/`toPlainOnly`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransformerRule {
+    pub property: String,
+    pub to_class_only: bool,
+    pub to_plain_only: bool,
+}
+
+impl TransformerRule {
+    /// Whether it applies to `instanceToPlain` (class-transformer's filter for
+    /// `CLASS_TO_PLAIN`).
+    pub fn to_plain(&self) -> bool {
+        !self.to_class_only || self.to_plain_only
+    }
+}
+
+/// `@Transform(({ value, ... }) => ...)` on `property`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EntityTransform {
+    pub property: String,
+    /// The destructured names: `{ value: v }` is `{ name: "v", field: "value" }`.
+    pub bindings: Vec<TransformBinding>,
+    pub body: Vec<Stmt>,
+    pub to_class_only: bool,
+    pub to_plain_only: bool,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct TransformBinding {
+    pub name: String,
+    /// `value`, `key`, `obj` or `type`.
+    pub field: String,
 }
 
 /// Where a construct came from, for comments in the generated code.
@@ -47,6 +127,36 @@ pub struct Bootstrap {
     pub globals: Vec<GlobalEnhancer>,
     /// The statements after `await app.listen()` (`console.log` of `await app.getUrl()`).
     pub after_listen: Vec<Stmt>,
+    /// `app.setGlobalPrefix(prefix, options)`: the last prefix, with the last options
+    /// given.
+    pub global_prefix: Option<GlobalPrefix>,
+    /// One entry per `app.enableShutdownHooks(signals)` call: the signal names given
+    /// (empty for Nest's default list).
+    pub shutdown_hooks: Vec<Vec<String>>,
+}
+
+/// `app.setGlobalPrefix(prefix, { exclude })`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GlobalPrefix {
+    pub prefix: String,
+    pub exclude: Vec<ExcludedRoute>,
+}
+
+/// An entry of `exclude`, as Nest's `mapToExcludeRoute` compiles it. Both paths are
+/// path-to-regexp 8 paths the frontend checked.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ExcludedRoute {
+    /// What the routes are matched against: the path after Nest's legacy conversion,
+    /// with a leading and no trailing slash.
+    pub path: String,
+    /// Where Nest mounts its not-found handler for it (`app.all(path)`): the converted
+    /// path with a leading slash.
+    pub mount: String,
+    /// The `RequestMethod` member name (`ALL` for a plain path); `None` for a route
+    /// object without a method, which Nest never matches.
+    pub method: Option<String>,
 }
 
 /// Guards, interceptors or pipes.
@@ -80,6 +190,8 @@ pub enum Enhancer {
     ValidationPipe { options: ValidationOptions },
     /// Nest's `ParseIntPipe`, `ParseFloatPipe` or `ParseBoolPipe` (class or `new X()`).
     ParsePipe { pipe: Pipe },
+    /// Nest's `ClassSerializerInterceptor` with its default options.
+    ClassSerializer,
 }
 
 /// `new ValidationPipe({ ... })`: the options given, as boolean literals.
@@ -555,6 +667,9 @@ pub enum Stmt {
     },
     /// `{ body }`
     Block { body: Vec<Stmt> },
+    /// An error JavaScript itself throws here, such as the `ReferenceError` of
+    /// `module.hot` in an ES module: `name: message`.
+    ThrowError { name: String, message: String },
     /// `throw new <exception>(args)` for an exception class of `@nestjs/common`.
     /// `status` is `HttpException`'s status argument, which must be a constant.
     Throw {
@@ -706,6 +821,13 @@ pub enum Expr {
     },
     /// `await app.getUrl()` after `app.listen()`.
     AppUrl,
+    /// `new Entity(args)` of a class in [`Program::entities`].
+    New {
+        class: String,
+        args: Vec<Expr>,
+    },
+    /// `this` in an entity's constructor or getter: the instance.
+    This,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -874,4 +996,10 @@ pub enum Global {
     ParseInt,
     #[serde(rename = "isNaN")]
     IsNaN,
+    /// `randomUUID()` of `node:crypto`.
+    #[serde(rename = "crypto.randomUUID")]
+    RandomUuid,
+    /// `Object.assign(target, ...sources)`
+    #[serde(rename = "Object.assign")]
+    ObjectAssign,
 }

@@ -24,6 +24,24 @@ export function packageExport(checker, expression, packages) {
   return pkg ? { pkg, name: symbol.name } : null;
 }
 
+/**
+ * `{ module, name }` if the symbol is an export of one of Node's built-in modules as
+ * `@types/node` declares it (`declare module 'crypto' { ... }`, `'node:crypto'`).
+ */
+export function nodeBuiltinExport(checker, expression) {
+  const symbol = resolveSymbol(checker, expression);
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration) return null;
+  const file = declaration.getSourceFile().fileName.split('\\').join('/');
+  if (!file.includes('/node_modules/@types/node/')) return null;
+  for (let node = declaration.parent; node; node = node.parent) {
+    if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
+      return { module: node.name.text.replace(/^node:/, ''), name: symbol.name };
+    }
+  }
+  return null;
+}
+
 /** A decorator: its callee, call arguments, and the Nest export it resolves to. */
 export function describeDecorator(checker, decorator) {
   const expression = decorator.expression;
