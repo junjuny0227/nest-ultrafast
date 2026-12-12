@@ -70,8 +70,14 @@ Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
   **104/104** and `difftest/apps/di` on **45/45**: status, headers and body byte for
   byte, after the normalization in [docs/difftest.md](docs/difftest.md).
   `node difftest/wiring.mjs` matches Nest's startup error on **8/8** wiring fixtures.
-- nestjs/nest's `sample/01-cats-app` does not build yet: 8 diagnostics for features
-  past M2 (guards, interceptors, `ValidationPipe`, ...). See [corpus/README.md](corpus/README.md).
+- The corpus runner (`npm run corpus`) builds all 39 nestjs/nest sample apps at a pinned
+  commit: **0/39 build** at M2. All 39 stop with located diagnostics (`unsupported`), none
+  crashes; `sample/01-cats-app` has 8, for features past M2 (guards, interceptors,
+  `ValidationPipe`, ...). Per-app results are in `corpus/results.json`; see
+  [corpus/README.md](corpus/README.md).
+- CI (`.github/workflows/ci.yml`, GitHub Actions on Ubuntu, Node.js 22) runs the tests,
+  rustfmt, clippy, both difftests and a `rust-version` (1.88) check on every push to
+  `main` and every pull request.
 - `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
   semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
   parsing) with a real Node.js process on thousands of generated inputs.
@@ -192,11 +198,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 npm run difftest                                            # = node difftest/run.mjs
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
+npm run corpus                                              # = node corpus/run.mjs (network on first run)
 ```
 
 `npm run difftest` builds each difftest app twice, once with `tsc` (the Node oracle) and
 once with `nest-ultrafast build`, sends both the same requests and compares the responses.
-See [docs/difftest.md](docs/difftest.md).
+See [docs/difftest.md](docs/difftest.md). CI runs every command above except the corpus,
+which needs the network and records measurements rather than pass/fail gates.
 
 ## Roadmap
 
@@ -218,10 +226,12 @@ crates/nest-ultrafast-runtime/    what generated apps link: JS values, DI contai
                              body parsing, pipes, exceptions, Express res.send, hyper server
 frontend/                    TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs             differential test runner
+difftest/lib.mjs             oracle/candidate comparison, shared with the corpus runner
 difftest/wiring.mjs          NU0009 diagnostics against Nest's startup errors
 difftest/cases/<app>.json    requests per app
 difftest/apps/<app>/         unchanged NestJS apps
-corpus/                      nestjs/nest sample apps to try (one run so far)
+corpus/                      nestjs/nest sample apps: list, runner (run.mjs), results.json
+.github/workflows/ci.yml     CI
 compat/                      plan for porting nestjs/nest's own tests
 docs/                        architecture, diagnostics, difftest
 ```

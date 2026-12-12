@@ -15,6 +15,8 @@ npm workspaces, so this installs their pinned NestJS packages too.
 
 ## What `difftest/run.mjs` does
 
+The steps below run in `difftest/run.mjs` and `difftest/lib.mjs`.
+
 For each app (every `difftest/cases/<app>.json`, sorted, or the names given on the command
 line):
 
@@ -112,6 +114,39 @@ the runtime was temporarily made case-sensitive (hello-world), and the `ParseInt
 message was temporarily changed (params: 95/104, every pipe case failed). For `di`,
 the container's module order for lifecycle hooks was temporarily reversed (43/45: both
 cases that read the hook log failed). All changes were reverted afterwards.
+
+## Shared code and the corpus
+
+The start, request and comparison logic lives in `difftest/lib.mjs`
+(`buildOracle`, `runCases`, `compare`). `difftest/run.mjs` and the corpus runner
+`corpus/run.mjs` both use it, so a corpus app is compared by exactly the rules above.
+`runCases` has one extra mode for the corpus: with a fixed `port` (nestjs/nest samples
+mostly call `app.listen(3000)` and ignore `PORT`), the oracle runs alone on that port and
+answers every case, then the candidate does, and the responses are compared afterwards.
+The difftest apps keep the default mode, both servers at once on free ports. See
+[corpus/README.md](../corpus/README.md) for the corpus.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, on
+`ubuntu-latest` with stable Rust and Node.js 22 (the `engines` minimum in
+`package.json`):
+
+1. `npm ci`
+2. `cargo fmt --all -- --check`
+3. `cargo clippy --workspace --all-targets --locked -- -D warnings`
+4. `cargo test --workspace --locked`
+5. `node difftest/run.mjs`: real NestJS against nest-ultrafast; any mismatch exits 1 and
+   fails the job.
+6. `node difftest/wiring.mjs`
+
+A second job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
+`rust-version` in `Cargo.toml`. Cargo's target directories, including the generated
+projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`), are cached.
+
+Neither job runs the corpus or fetches nestjs/nest; the corpus runner is run by hand and
+its results are committed. Locally, the difftest and the wiring check also match
+on Node.js 22.22 (8/8, 28/28, 104/104, 45/45), and `cargo check` passes on Rust 1.88.
 
 ## Adding cases
 
