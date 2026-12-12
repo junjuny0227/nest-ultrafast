@@ -4,7 +4,9 @@
 //
 // Normalization (docs/difftest.md): header names are compared lower-cased and in any
 // order; `date` (time-dependent) and the hop-by-hop `connection`/`keep-alive` are
-// dropped. Nothing else is normalized.
+// dropped. Nothing else is normalized. A case with `"concurrent": n` sends n copies at
+// once, each on its own connection, and compares the n responses as a multiset (sorted
+// by body), since the order in which concurrent requests finish is not a behavior.
 
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -154,7 +156,26 @@ function freePort() {
   });
 }
 
-function request(port, { method, path: target, headers = {}, body }) {
+function request(port, testCase) {
+  if (!testCase.concurrent) return requestOne(port, testCase);
+  return Promise.all(Array.from({ length: testCase.concurrent }, () => requestOne(port, testCase))).then(combine);
+}
+
+/** n responses as one: sorted by body, statuses, header values and bodies joined. */
+function combine(responses) {
+  const sorted = [...responses].sort((a, b) => Buffer.compare(a.body, b.body) || a.status - b.status);
+  const headers = new Map();
+  for (const name of new Set(sorted.flatMap((r) => [...r.headers.keys()]))) {
+    headers.set(name, sorted.map((r) => r.headers.get(name) ?? '(absent)').join(' | '));
+  }
+  return {
+    status: sorted.map((r) => r.status).join(','),
+    headers,
+    body: Buffer.concat(sorted.flatMap((r, i) => (i ? [Buffer.from('\n'), r.body] : [r.body]))),
+  };
+}
+
+function requestOne(port, { method, path: target, headers = {}, body }) {
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, method, path: target, headers, agent: false }, (res) => {
       const chunks = [];
