@@ -14,7 +14,7 @@ approximate binary.
 
 ## Status
 
-Pre-alpha. Milestones **M0**, **M1** and **M2** are done.
+Pre-alpha. Milestones **M0**, **M1** and **M2** are done, and **M3a** (async code) of M3.
 
 M0, the application shape:
 
@@ -50,9 +50,8 @@ M2, dependency injection:
 - Stateful services: class fields with initializers, `this.field` reads and writes,
   `this.method()`, `this.provider.method()`, `let`, assignment, `++`/`--`, arithmetic
   and comparisons, object spread, `push`, and `find`/`findIndex`/`filter`/`map` with
-  arrow functions, `async` methods and `await`. Arrays and objects are shared by
-  reference as in JavaScript, and a lock keeps Node's guarantee that synchronous code of
-  two requests never interleaves.
+  arrow functions. Arrays and objects are shared by reference as in JavaScript, and a
+  lock keeps Node's guarantee that two requests' code never interleaves.
 - The resolution runs in a runtime container (`di.rs`); the build runs the same
   container on the app's graph, so wiring that Nest rejects at startup (missing
   provider, not exported, provider or module cycle, unknown export, ...) fails the
@@ -64,11 +63,29 @@ M2, dependency injection:
   yet and get a logged 500 instead of a different answer: urlencoded bracket keys,
   compressed bodies and UTF-16/32 JSON.
 
+M3a, async code:
+
+- `async` handlers, service methods and lifecycle hooks, `await`, returned promises
+  (Nest awaits a handler's result), `Promise.resolve()` and `Promise.all()` over an
+  array or `array.map(...)`. Promises run on a microtask queue with V8's job order, so
+  async calls that interleave at their `await`s (and lose updates, or not) do so as in
+  Node. A rejection, before or after an `await`, becomes Nest's exception reply.
+- The realm lock covers a request's whole run, every `await` included, as Node's event
+  loop does for code that waits for no I/O: requests on different connections never
+  interleave. See [docs/architecture.md](docs/architecture.md#the-realm-lock-and-await).
+- `console.log`/`info`/`debug` (stdout) and `console.error`/`warn` (stderr) with Node's
+  `util.format` and `util.inspect` formatting.
+- A promise must be awaited, returned or passed to `Promise.all`/`Promise.resolve`;
+  `.then()`, `new Promise()`, `Promise.race()` and friends, async callbacks and
+  `for await` fail the build with `NU0004`. Pipes beyond the parse pipes, guards and
+  interceptors are the rest of M3.
+
 Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
 
 - `difftest/apps/hello-world` matches on **28/28** cases, `difftest/apps/params` on
-  **104/104** and `difftest/apps/di` on **45/45**: status, headers and body byte for
-  byte, after the normalization in [docs/difftest.md](docs/difftest.md).
+  **104/104**, `difftest/apps/di` on **45/45** and `difftest/apps/async` on **46/46**:
+  status, headers and body byte for byte, after the normalization in
+  [docs/difftest.md](docs/difftest.md).
   `node difftest/wiring.mjs` matches Nest's startup error on **8/8** wiring fixtures.
 - The corpus runner (`npm run corpus`) builds all 39 nestjs/nest sample apps at a pinned
   commit: **0/39 build** at M2. All 39 stop with located diagnostics (`unsupported`), none
@@ -80,7 +97,8 @@ Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
   `main` and every pull request.
 - `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
   semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
-  parsing) with a real Node.js process on thousands of generated inputs.
+  parsing, `console.log` formatting) with a real Node.js process on thousands of
+  generated inputs.
 - Release binaries are about 1.1 to 1.3 MB on macOS (hello-world 1,169,760 bytes, params
   1,302,752, di 1,302,992).
 
@@ -131,20 +149,21 @@ checkout. Set `NEST_ULTRAFAST_FRONTEND` or `NEST_ULTRAFAST_RUNTIME` to point els
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 3), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 4), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
         │             path joining, status codes, @Header order, exceptions, route order;
         │             DI wiring checked with the runtime's container (NU0009);
-        │             method bodies lowered to Rust over the runtime's JS value type
+        │             method bodies lowered to Rust over the runtime's JS value type,
+        │             async ones to async blocks resumed by the microtask queue
         ▼
  <app>/.nest-ultrafast/    generated Rust crate (src/main.rs + Cargo.toml)
         │
         ▼
  cargo build          links nest-ultrafast-runtime (hyper; Express 5 routing, body parsing
         │             and res.send; Nest pipes and exceptions; the DI container;
-        │             JavaScript values)
+        │             JavaScript values, promises and console.log)
         │
         ▼
  <app>/dist/app       native executable
@@ -171,7 +190,8 @@ An excerpt of `cargo run -q -p nest-ultrafast-cli -- build --emit --app difftest
 
 ```rust
     /// `@Delete(":id")` remove (src/users.controller.ts:28)
-    fn remove(&self, mut v_id: Value) -> Outcome {
+    fn remove(self: &Arc<Self>, mut v_id: Value) -> Outcome {
+        let this = self;
         if (Value::Bool(js::strict_equals(&v_id.clone(), &Value::Number(0.0)))).truthy() {
             return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[v_id.clone()])?]));
         }
@@ -212,7 +232,8 @@ which needs the network and records measurements rather than pass/fail gates.
    `@HttpCode`, `@Header`) and handler logic.~~ Done.
 2. ~~**M2**: dependency injection (providers, constructor injection, module imports).~~
    Done.
-3. More pipes (`ValidationPipe`), guards, interceptors and exception filters.
+3. **M3**: ~~async handlers and services, `console.log` (M3a)~~ done; more pipes
+   (`ValidationPipe`), guards, interceptors and exception filters.
 4. Parity with nestjs/nest's `sample/01-cats-app`.
 5. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
    and the [compat ledger](compat/README.md) of nestjs/nest's own tests.
@@ -222,8 +243,9 @@ which needs the network and records measurements rather than pass/fail gates.
 ```
 crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo
 crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
-crates/nest-ultrafast-runtime/    what generated apps link: JS values, DI container, routing,
-                             body parsing, pipes, exceptions, Express res.send, hyper server
+crates/nest-ultrafast-runtime/    what generated apps link: JS values, promises, console,
+                             DI container, routing, body parsing, pipes, exceptions,
+                             Express res.send, hyper server
 frontend/                    TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs             differential test runner
 difftest/lib.mjs             oracle/candidate comparison, shared with the corpus runner

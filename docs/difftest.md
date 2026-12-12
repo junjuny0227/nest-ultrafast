@@ -35,6 +35,10 @@ line):
 4. **Requests.** Sends each case to both servers with `node:http`. Each case has
    `method`, `path` (the raw request target, query string included), optional `headers`
    and optional `body`. Requests use `agent: false`, so each one opens a new connection.
+   A case with `"concurrent": n` is sent n times at once, each copy on its own
+   connection; the n responses are sorted by body and compared as one (statuses,
+   header values and bodies joined), because the order in which concurrent requests
+   finish is not part of the behavior, but what each of them answered is.
 5. **Compare** status, headers and body (see below). Prints `ok` or `FAIL` with every
    difference.
 6. Stops both servers and prints `<matched>/<total> matched`.
@@ -102,6 +106,24 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   (negative remainders, division by zero, `NaN`) and comparisons; object spread; and a
   `TypeError` as Nest's 500. See `difftest/cases/di.json`. The cases run in file order
   against one server per side, so each case sees the state the ones before it left.
+- `difftest/apps/async` (M3a): **46/46 matched**. Async handlers and services returning
+  strings, objects, `undefined` and `null`; `await` of values, of `Promise.resolve()`
+  (also of a promise) and inside `?:` and template literals; sync handlers returning
+  promises; `Promise.all` over mixed values, `[]` and `array.map` of async calls; chains
+  of async methods returning each other's promises; three async calls interleaving at
+  each `await` in Node's order; `return promise` settling two jobs after
+  `return await`; a lost update inside one request (`Promise.all` of read-await-write
+  calls) and none across requests (sequential and 40 concurrent `POST`s); a rejection
+  inside `Promise.all` as the exception reply, with the other call still running before
+  the next request; `HttpException` 418, `BadRequestException` thrown before the first
+  `await`, `NotFoundException` after one, a `TypeError` after an `await` as a 500;
+  `@HttpCode`, `@Header` (kept on a rejection), 204, HEAD, `If-None-Match` and
+  `ParseIntPipe` on async routes; async `onModuleInit` hooks of one hierarchy level
+  interleaving as in Nest's `Promise.all`; and handlers calling `console.log` and
+  `console.error`. See `difftest/cases/async.json`. stdout is not compared; a one-off
+  run of the `log` and `create` cases gave byte-identical `console.log` lines (Nest's
+  own logger lines aside), and `tests/js_semantics.rs` compares the formatting with Node
+  on generated values.
 
 `node difftest/wiring.mjs` checks the other half of M2: for each app in
 `crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
@@ -113,7 +135,10 @@ cycle, unknown export, provider in `imports`, class used before its declaration)
 the runtime was temporarily made case-sensitive (hello-world), and the `ParseIntPipe`
 message was temporarily changed (params: 95/104, every pipe case failed). For `di`,
 the container's module order for lifecycle hooks was temporarily reversed (43/45: both
-cases that read the hook log failed). All changes were reverted afterwards.
+cases that read the hook log failed). For `async`, `await` of an already settled
+promise was temporarily made to continue at once instead of in a microtask (41/46:
+the hook order, the interleaving, the return-versus-await order, the lost update and
+the log after a rejection failed). All changes were reverted afterwards.
 
 ## Shared code and the corpus
 
@@ -146,7 +171,7 @@ projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`), are ca
 
 Neither job runs the corpus or fetches nestjs/nest; the corpus runner is run by hand and
 its results are committed. Locally, the difftest and the wiring check also match
-on Node.js 22.22 (8/8, 28/28, 104/104, 45/45), and `cargo check` passes on Rust 1.88.
+on Node.js 22.22 (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on Rust 1.88.
 
 ## Adding cases
 
@@ -164,6 +189,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `path`    | yes      | Raw request target, sent without re-encoding           |
 | `headers` | no       | Request headers (an array value sends the header twice) |
 | `body`    | no       | Request body string                                    |
+| `concurrent` | no    | Send n copies at once, each on its own connection, and compare them as a multiset |
 
 A case does not state the expected response. The oracle produces it on every run.
 
