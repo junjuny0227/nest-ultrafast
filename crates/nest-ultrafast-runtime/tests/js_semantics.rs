@@ -747,3 +747,238 @@ fn urlencoded_bodies_match_body_parser() {
         );
     }
 }
+
+/// A value described in JSON, built the same way on both sides: numbers as their
+/// `String()` text, strings as UTF-16 units, `{"o": [[k, v]...]}` objects,
+/// `{"np": [...]}` null-prototype objects, `{"self": [...]}` an array that ends with
+/// itself, `{"u": 0}` undefined.
+fn build(description: &Json) -> Value {
+    match description {
+        Json::Null => Value::Null,
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Array(items) => Value::array(items.iter().map(build).collect()),
+        Json::Object(map) => {
+            let (kind, inner) = map.iter().next().unwrap();
+            match kind.as_str() {
+                "n" => Value::Number(number::from_js_string(&JsString::from(
+                    inner.as_str().unwrap(),
+                ))),
+                "s" => Value::String(from_units(inner)),
+                "u" => Value::Undefined,
+                "self" => {
+                    let list = Value::array(inner.as_array().unwrap().iter().map(build).collect());
+                    js::push(&list, "list.push", vec![list.clone()]).unwrap();
+                    list
+                }
+                "o" | "np" => {
+                    let mut object = if kind == "np" {
+                        Object::with_null_prototype()
+                    } else {
+                        Object::new()
+                    };
+                    for entry in inner.as_array().unwrap() {
+                        js::put(
+                            &mut object,
+                            &from_units(&entry[0]).to_string_lossy(),
+                            build(&entry[1]),
+                        );
+                    }
+                    Value::from_object(object)
+                }
+                other => panic!("unknown description {other}"),
+            }
+        }
+        Json::Number(_) | Json::String(_) => panic!("numbers and strings are described"),
+    }
+}
+
+fn s(text: &str) -> Json {
+    json!({ "s": text.encode_utf16().collect::<Vec<u16>>() })
+}
+
+fn n(text: &str) -> Json {
+    json!({ "n": text })
+}
+
+fn o(entries: &[(&str, Json)]) -> Json {
+    json!({ "o": entries.iter().map(|(k, v)| json!([k.encode_utf16().collect::<Vec<u16>>(), v])).collect::<Vec<_>>() })
+}
+
+fn random_value(rng: &mut Rng, depth: u32) -> Json {
+    let strings = [
+        "",
+        "a",
+        "Tom",
+        "it's",
+        "say \"hi\"",
+        "both ' and \"",
+        "all ' \" `",
+        "line\nbreak",
+        "tab\there",
+        "back\\slash",
+        "caf\u{e9}",
+        "\u{1F980}",
+        "\u{4E2D}\u{6587}",
+        "\u{7f}\u{85}",
+        "a fairly long string that keeps going and going past the line width of eighty",
+        "multi\nline\nstring that is long enough to be split by inspect at the newline chars ok",
+        "$x",
+        "1",
+        "key-with-dash",
+        "_ok9",
+    ];
+    let numbers = [
+        "0",
+        "-0",
+        "1",
+        "-1.5",
+        "3.14",
+        "1e+21",
+        "1e-7",
+        "NaN",
+        "Infinity",
+        "-Infinity",
+        "42",
+        "123456",
+    ];
+    match rng.below(if depth > 3 { 6 } else { 9 }) {
+        0 => s(rng.pick(&strings)),
+        1 | 2 => n(rng.pick(&numbers)),
+        3 => json!(rng.below(2) == 0),
+        4 => Json::Null,
+        5 => json!({ "u": 0 }),
+        6 => {
+            let len = match rng.below(4) {
+                0 => rng.below(4),
+                1 => 7 + rng.below(30),
+                2 => 101 + rng.below(5),
+                _ => rng.below(10),
+            };
+            let numeric = rng.below(2) == 0;
+            Json::Array(
+                (0..len)
+                    .map(|_| {
+                        if numeric {
+                            n(rng.pick(&numbers))
+                        } else {
+                            random_value(rng, depth + 1)
+                        }
+                    })
+                    .collect(),
+            )
+        }
+        7 => {
+            let len = rng.below(7);
+            let entries: Vec<(&str, Json)> = (0..len)
+                .map(|_| (rng.pick(&strings), random_value(rng, depth + 1)))
+                .collect();
+            let mut object = o(&entries);
+            if rng.below(5) == 0 {
+                object = json!({ "np": object["o"] });
+            }
+            object
+        }
+        _ => json!({ "self": [random_value(rng, depth + 1)] }),
+    }
+}
+
+#[test]
+fn console_log_formatting_matches_node() {
+    let mut cases: Vec<Json> = vec![
+        json!([o(&[
+            ("id", n("1")),
+            ("name", s("Tom")),
+            ("tags", json!([s("a"), s("b")]))
+        ])]),
+        json!([
+            s("cat"),
+            o(&[("a", o(&[("b", o(&[("c", o(&[("d", n("1"))]))]))]))])
+        ]),
+        json!([
+            s("%s is %d years, %i%% sure, %f, %j %o %O %c|"),
+            s("Tom"),
+            s("4.5"),
+            n("99.9"),
+            s("2.5e3x"),
+            o(&[("a", n("1"))]),
+            json!([n("1")]),
+            o(&[]),
+            s("color: red")
+        ]),
+        json!([
+            s("%s %s %s %s"),
+            json!([n("1"), json!([n("2"), json!([n("3")])])]),
+            o(&[("x", o(&[]))]),
+            n("-0"),
+            json!({"u": 0})
+        ]),
+        json!([s("%d %i %f"), json!([n("7")]), s("  0x1F"), s(" -.5e1z")]),
+        json!([s("no args %s")]),
+        json!([s("100%"), n("1")]),
+        json!([s("%j"), json!({ "self": [] })]),
+        json!([json!({ "np": [] }), o(&[]), json!([])]),
+        json!([(0..26).map(|i| n(&i.to_string())).collect::<Vec<_>>()]),
+        json!([(0..130)
+            .map(|i| n(&(i * 7).to_string()))
+            .collect::<Vec<_>>()]),
+        json!([(0..12).map(|i| s(&"x".repeat(i))).collect::<Vec<_>>()]),
+        json!([n("1"), s("two"), json!(true), Json::Null, json!({"u": 0})]),
+    ];
+    let mut rng = Rng(0xC0FF_EE00_1234_5678);
+    for _ in 0..600 {
+        let count = 1 + rng.below(3);
+        let mut args: Vec<Json> = (0..count).map(|_| random_value(&mut rng, 0)).collect();
+        if rng.below(4) == 0 {
+            args.insert(
+                0,
+                s(rng.pick(&["%s and %s", "%d|%i|%f", "%j %O", "%o", "x %% %s %c"])),
+            );
+        }
+        cases.push(Json::Array(args));
+    }
+    let expected = node(
+        &format!(
+            "{PRELUDE}const util = require('util');
+const build = (d) => {{
+  if (d === null || typeof d === 'boolean') return d;
+  if (Array.isArray(d)) return d.map(build);
+  if ('n' in d) return Number(d.n);
+  if ('s' in d) return str(d.s);
+  if ('u' in d) return undefined;
+  if ('self' in d) {{ const a = d.self.map(build); a.push(a); return a; }}
+  const o = 'np' in d ? Object.create(null) : {{}};
+  for (const [k, v] of d.o ?? d.np) o[str(k)] = build(v);
+  return o;
+}};
+out(input.map((args) => {{ try {{ return units(util.formatWithOptions({{}}, ...args.map(build))); }} catch (e) {{ return e.name; }} }}));"
+        ),
+        &json!(cases),
+    );
+    for (case, expected) in cases.iter().zip(expected.as_array().unwrap()) {
+        let args: Vec<Value> = case.as_array().unwrap().iter().map(build).collect();
+        // `%d` and `%i` of an object without a prototype throw, as in Node.
+        let Ok(actual) = js::inspect::format(&args) else {
+            assert_eq!(expected, "TypeError", "util.format({case})");
+            continue;
+        };
+        let (node, ours) = (
+            from_units(expected).to_string_lossy(),
+            actual.to_string_lossy(),
+        );
+        if node != ours {
+            // The first line that differs, with its neighbours.
+            let (node_lines, our_lines): (Vec<&str>, Vec<&str>) =
+                (node.lines().collect(), ours.lines().collect());
+            let at = (0..node_lines.len().max(our_lines.len()))
+                .find(|&i| node_lines.get(i) != our_lines.get(i))
+                .unwrap_or(0);
+            let window =
+                |lines: &[&str]| lines[at.saturating_sub(2)..(at + 3).min(lines.len())].join("\n");
+            panic!(
+                "util.format differs at line {at}\n-- node:\n{}\n-- ours:\n{}",
+                window(&node_lines),
+                window(&our_lines)
+            );
+        }
+    }
+}
