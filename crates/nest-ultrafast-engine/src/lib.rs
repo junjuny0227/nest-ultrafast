@@ -1,8 +1,8 @@
 //! The nest-ultrafast engine: the runtime plus a bytecode VM, built once per platform
-//! with no application inside. `nest-ultrafast build --engine` attaches an
-//! application's lowered program (LIR) to a copy of it; at startup the engine finds
-//! the program at the end of its own file ([`nest_ultrafast_lir::payload`]), checks its
-//! version and indices, and runs it ([`app`], [`vm`]).
+//! with no application inside. `nest-ultrafast build` attaches an application's lowered
+//! program (LIR) to a copy of it; at startup the engine finds the program at the end of
+//! its own file ([`nest_ultrafast_lir::payload`]), checks its version and indices, and
+//! runs it ([`app`], [`vm`]).
 
 pub mod app;
 pub mod packages;
