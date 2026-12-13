@@ -1,0 +1,963 @@
+/*
+ * nest-ultrafast docs, styled after docs.nestjs.com on top of VitePress's default theme.
+ *
+ *   - dark by default: near-black background with a faint red glow at the top
+ *   - a floating, rounded header card (logo, search pill, uppercase links, red pill button)
+ *   - a rounded sidebar card with UPPERCASE letter-spaced section titles; the active page
+ *     in red on a translucent red background
+ *   - an "On this page" outline with a red marker on the active heading
+ *   - code blocks that stay dark in both appearances, with a filename bar and a language tag
+ *   - HINT / NOTE / WARNING callouts with a coloured left border
+ *
+ * Layout overrides use !important where they replace a scoped rule of the default theme.
+ */
+
+/* ------------------------------------------------------------------ tokens */
+
+:root {
+  --nu-red: #e0234e;
+  --nu-red-a: #ea2845;
+  --nu-red-b: #ea2868;
+  --nu-red-text: #e0234e;
+  --nu-red-soft: rgba(234, 40, 78, 0.1);
+  --nu-blue: #1a7fd6;
+
+  --nu-card-bg: #ffffff;
+  --nu-card-border: #ececec;
+  --nu-card-shadow: 0 1px 2px rgba(16, 10, 12, 0.04), 0 8px 24px rgba(16, 10, 12, 0.04);
+  --nu-sidebar-bg: linear-gradient(180deg, rgba(234, 40, 78, 0.035), rgba(255, 255, 255, 0) 320px), #fcfbfb;
+  --nu-sidebar-text: #4a4547;
+  --nu-glow: rgba(234, 40, 78, 0.07);
+
+  --nu-code-bg: #1c1819;
+  --nu-code-border: #1c1819;
+  --nu-code-bar: rgba(255, 255, 255, 0.07);
+  --nu-code-head: #ece8e9;
+
+  --vp-c-brand-1: var(--nu-red-text);
+  --vp-c-brand-2: var(--nu-red-b);
+  --vp-c-brand-3: var(--nu-red-a);
+  --vp-c-brand-soft: var(--nu-red-soft);
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #faf8f8;
+  --vp-c-bg-soft: #f6f3f3;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-text-1: #151213;
+  --vp-c-text-2: #4b4648;
+  --vp-c-text-3: #8a8486;
+  --vp-c-divider: #ececec;
+  --vp-c-gutter: #f1eeee;
+
+  --vp-font-family-base: 'Manrope', 'Helvetica Neue', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    Arial, 'Apple SD Gothic Neo', 'Noto Sans KR', 'Malgun Gothic', sans-serif;
+  --vp-font-family-mono: 'Inconsolata', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --vp-nav-height: 72px;
+  --vp-nav-logo-height: 34px;
+  --vp-nav-bg-color: transparent;
+  --vp-local-nav-bg-color: var(--vp-c-bg);
+  --vp-sidebar-width: 304px;
+  --vp-layout-max-width: 100vw;
+  --vp-sidebar-bg-color: var(--vp-c-bg);
+
+  --vp-code-font-size: 16px;
+  --vp-code-line-height: 1.6;
+  --vp-code-bg: #f1f4f9;
+  --vp-code-color: #1f6fd1;
+  --vp-code-block-bg: var(--nu-code-bg);
+  --vp-code-block-color: #d4d4d4;
+  --vp-code-block-divider-color: rgba(255, 255, 255, 0.08);
+  --vp-code-lang-color: var(--nu-code-head);
+  --vp-code-copy-code-bg: rgba(255, 255, 255, 0.06);
+  --vp-code-copy-code-hover-bg: rgba(255, 255, 255, 0.12);
+  --vp-code-copy-code-border-color: rgba(255, 255, 255, 0.1);
+  --vp-code-copy-code-hover-border-color: rgba(255, 255, 255, 0.2);
+  --vp-code-copy-code-active-text: #ece8e9;
+  --vp-code-copy-copied-text-content: 'Copied';
+
+  /* callouts: tip = HINT, info = NOTE, warning = WARNING, danger = DANGER */
+  --nu-hint: #2f8ae0;
+  --nu-hint-bg: #f3f8fe;
+  --nu-hint-border: #cfe3f8;
+  --nu-note: #7c6ee6;
+  --nu-note-bg: #f6f5fe;
+  --nu-note-border: #dfdbf8;
+  --nu-warn: #d9860f;
+  --nu-warn-bg: #fff8ec;
+  --nu-warn-border: #f6e0b8;
+  --nu-danger: #e0234e;
+  --nu-danger-bg: #fff3f5;
+  --nu-danger-border: #f8d0d8;
+}
+
+.dark {
+  --nu-red-text: #f1455f;
+  --nu-red-soft: rgba(234, 40, 78, 0.16);
+  --nu-blue: #4aa3f0;
+
+  --nu-card-bg: rgba(19, 15, 16, 0.94);
+  --nu-card-border: rgba(255, 255, 255, 0.075);
+  --nu-card-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  --nu-sidebar-bg: linear-gradient(180deg, rgba(234, 40, 78, 0.075), rgba(234, 40, 78, 0) 360px), #0f0c0d;
+  --nu-sidebar-text: #cbc6c7;
+  --nu-glow: rgba(234, 40, 78, 0.13);
+
+  --nu-code-bg: #151112;
+  --nu-code-border: rgba(255, 255, 255, 0.08);
+
+  --vp-c-bg: #080606;
+  --vp-c-bg-alt: #0e0b0b;
+  --vp-c-bg-soft: #151112;
+  --vp-c-bg-elv: #141011;
+  --vp-c-text-1: #f3f0f0;
+  --vp-c-text-2: #aca8a9;
+  --vp-c-text-3: #777173;
+  --vp-c-divider: rgba(255, 255, 255, 0.08);
+  --vp-c-gutter: rgba(255, 255, 255, 0.05);
+  --vp-c-default-soft: rgba(255, 255, 255, 0.06);
+
+  --vp-code-bg: #181415;
+  --vp-code-color: #8ec2ff;
+
+  --nu-hint: #3ea0f2;
+  --nu-hint-bg: rgba(26, 115, 204, 0.08);
+  --nu-hint-border: rgba(62, 160, 242, 0.28);
+  --nu-note: #a094f5;
+  --nu-note-bg: rgba(124, 110, 230, 0.08);
+  --nu-note-border: rgba(160, 148, 245, 0.26);
+  --nu-warn: #f3a63b;
+  --nu-warn-bg: rgba(243, 166, 59, 0.07);
+  --nu-warn-border: rgba(243, 166, 59, 0.26);
+  --nu-danger: #f1455f;
+  --nu-danger-bg: rgba(234, 40, 78, 0.08);
+  --nu-danger-border: rgba(241, 69, 95, 0.3);
+}
+
+@media (min-width: 960px) {
+  :root {
+    --vp-nav-height: 94px;
+    --vp-nav-logo-height: 40px;
+  }
+}
+
+/* -------------------------------------------------------------- page glow */
+
+body {
+  background:
+    radial-gradient(900px 420px at 18% -140px, var(--nu-glow), transparent 70%),
+    radial-gradient(900px 380px at 78% -160px, var(--nu-glow), transparent 70%),
+    var(--vp-c-bg);
+  background-repeat: no-repeat;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(234, 40, 78, 0.28);
+}
+
+/* ---------------------------------------------------------- header card */
+
+.VPNav .VPNavBar,
+.VPNav .VPNavBar.screen-open,
+.VPNav .VPNavBar:not(.home) {
+  background-color: transparent !important;
+  border-bottom: 0 !important;
+}
+
+.VPNav .VPNavBar .divider {
+  display: none;
+}
+
+/* keep scrolled content from showing around the floating card */
+.VPNav .VPNavBar::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--vp-nav-height);
+  background: linear-gradient(var(--vp-c-bg) 70%, transparent);
+  pointer-events: none;
+}
+
+.VPNav .VPNavBar .wrapper {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  left: 8px;
+  height: calc(var(--vp-nav-height) - 16px);
+  padding: 0 6px 0 16px !important;
+  border: 1px solid var(--nu-card-border);
+  border-radius: 14px;
+  background: var(--nu-card-bg);
+  box-shadow: var(--nu-card-shadow);
+  -webkit-backdrop-filter: saturate(160%) blur(14px);
+  backdrop-filter: saturate(160%) blur(14px);
+}
+
+@media (min-width: 960px) {
+  .VPNav .VPNavBar .wrapper {
+    top: 12px;
+    right: 12px;
+    left: 12px;
+    height: calc(var(--vp-nav-height) - 24px);
+    padding: 0 28px 0 30px !important;
+    border-radius: 16px;
+  }
+}
+
+.VPNav .VPNavBar .wrapper > .container {
+  max-width: none !important;
+  height: 100% !important;
+}
+
+.VPNav .VPNavBar .title,
+.VPNav .VPNavBar.has-sidebar .title {
+  position: static !important;
+  width: auto !important;
+  height: 100% !important;
+  padding: 0 !important;
+  background: transparent !important;
+}
+
+.VPNav .VPNavBar .content,
+.VPNav .VPNavBar.has-sidebar .content {
+  padding: 0 !important;
+}
+
+.VPNav .VPNavBar .content-body {
+  height: 100% !important;
+  background: transparent !important;
+}
+
+.VPNav .VPNavBarHamburger,
+.VPNav .VPNavBarExtra .button,
+.VPNav .VPNavBarSearch .DocSearch-Button {
+  height: 100% !important;
+  max-height: 100%;
+}
+
+.VPNavBarTitle {
+  height: 100%;
+}
+
+.VPNavBarTitle .title {
+  height: 100% !important;
+  align-items: center;
+  border-bottom: 0 !important;
+  gap: 2px;
+  font-weight: 800 !important;
+  font-size: 17px !important;
+  letter-spacing: -0.01em;
+  color: var(--vp-c-text-1);
+}
+
+.VPNavBarTitle .logo {
+  margin-right: 10px;
+}
+
+/* search pill */
+.VPNavBarSearch {
+  justify-content: flex-end;
+}
+
+@media (min-width: 768px) {
+  .VPNavBarSearch {
+    padding-right: 18px;
+  }
+
+  .VPNavBarSearch .DocSearch-Button {
+    width: 214px !important;
+    height: 38px !important;
+    padding: 0 8px 0 14px !important;
+    border: 1px solid var(--nu-card-border) !important;
+    border-radius: 999px !important;
+    background: rgba(127, 127, 127, 0.05) !important;
+  }
+
+  .VPNavBarSearch .DocSearch-Button:hover {
+    border-color: rgba(234, 40, 78, 0.5) !important;
+  }
+
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Placeholder {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--vp-c-text-2);
+  }
+
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Keys {
+    margin-left: auto;
+  }
+
+  .VPNavBarSearch .DocSearch-Button .DocSearch-Button-Key {
+    border-color: var(--nu-card-border) !important;
+    background: rgba(127, 127, 127, 0.12);
+    font-family: var(--vp-font-family-base);
+  }
+}
+
+/* uppercase nav links; the last one is the red pill */
+.VPNavBarMenuLink {
+  padding: 0 14px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-1) !important;
+}
+
+.VPNavBarMenuLink:hover,
+.VPNavBarMenuLink.active {
+  color: var(--vp-c-brand-1) !important;
+}
+
+.VPNavBarMenu .VPNavBarMenuLink:last-child {
+  align-self: center;
+  margin-left: 10px;
+  padding: 0 16px !important;
+  height: 36px;
+  line-height: 36px !important;
+  border-radius: 8px;
+  background: linear-gradient(90deg, var(--nu-red-a), var(--nu-red-b));
+  box-shadow: 0 6px 18px rgba(234, 40, 78, 0.32);
+  color: #fff !important;
+  transition: filter 0.2s, box-shadow 0.2s;
+}
+
+.VPNavBarMenu .VPNavBarMenuLink:last-child:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 22px rgba(234, 40, 78, 0.45);
+}
+
+.VPNavBarMenu {
+  align-items: center;
+}
+
+.VPNavBarSocialLinks .VPSocialLink,
+.VPNavBarTranslations .button,
+.VPNavBarExtra .button {
+  color: var(--vp-c-text-1) !important;
+}
+
+/* appearance: an icon button (sun in dark mode, moon in light mode), not a switch */
+.VPNavBarAppearance .VPSwitchAppearance {
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+
+.VPNavBarAppearance .VPSwitchAppearance:hover {
+  background: rgba(127, 127, 127, 0.12);
+}
+
+.VPNavBarAppearance .VPSwitchAppearance .check {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  box-shadow: none;
+  transform: none !important;
+}
+
+.VPNavBarAppearance .VPSwitchAppearance .icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.VPNavBarAppearance .VPSwitchAppearance .icon [class^='vpi-'] {
+  top: 0;
+  left: 0;
+  width: 20px;
+  height: 20px;
+  color: var(--vp-c-text-1) !important;
+}
+
+.VPNavBarAppearance .VPSwitchAppearance .sun,
+.dark .VPNavBarAppearance .VPSwitchAppearance .moon {
+  opacity: 0 !important;
+}
+
+.VPNavBarAppearance .VPSwitchAppearance .moon,
+.dark .VPNavBarAppearance .VPSwitchAppearance .sun {
+  opacity: 1 !important;
+}
+
+/* ---------------------------------------------------------- sidebar card */
+
+@media (min-width: 960px) {
+  .VPSidebar {
+    top: var(--vp-nav-height) !important;
+    bottom: 12px !important;
+    left: 12px !important;
+    width: calc(var(--vp-sidebar-width) - 24px) !important;
+    padding: 30px 20px 32px 28px !important;
+    border: 1px solid var(--nu-card-border);
+    border-radius: 16px;
+    background: var(--nu-sidebar-bg) !important;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(127, 127, 127, 0.3) transparent;
+  }
+
+  .VPSidebar .curtain {
+    display: none !important;
+  }
+}
+
+@media (max-width: 959px) {
+  .VPSidebar {
+    background: var(--nu-sidebar-bg) !important;
+  }
+}
+
+.VPSidebar .group,
+.VPSidebar .group + .group {
+  width: auto !important;
+  padding-top: 0 !important;
+  border-top: 0 !important;
+}
+
+.VPSidebarItem.level-0 {
+  padding-bottom: 6px !important;
+}
+
+.VPSidebarItem.level-0.collapsed {
+  padding-bottom: 2px !important;
+}
+
+.VPSidebarItem.level-0 > .item > .text,
+.VPSidebarItem.level-0 > .item > .link > .text {
+  padding: 5px 0 !important;
+  font-size: 13px !important;
+  font-weight: 800 !important;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-1) !important;
+}
+
+.VPSidebarItem.level-0 > .items {
+  padding: 6px 0 12px 4px;
+}
+
+.VPSidebarItem.level-1 > .item {
+  margin: 1px 0;
+  padding: 0 12px;
+  border-radius: 7px;
+  transition: background-color 0.2s;
+}
+
+.VPSidebarItem.level-1 > .item .text {
+  padding: 3px 0 !important;
+  font-size: 15px !important;
+  font-weight: 500 !important;
+  color: var(--nu-sidebar-text) !important;
+}
+
+.VPSidebarItem.level-1.is-link > .item:hover .text {
+  color: var(--vp-c-brand-1) !important;
+}
+
+.VPSidebarItem.level-1.is-active > .item {
+  background: var(--nu-red-soft);
+}
+
+.VPSidebarItem.level-1.is-active > .item .text {
+  color: var(--vp-c-brand-1) !important;
+  font-weight: 600 !important;
+}
+
+.VPSidebarItem .indicator {
+  display: none;
+}
+
+/* Nest's chevrons: up when open, down when collapsed */
+.VPSidebarItem.level-0 .caret-icon {
+  transform: rotate(-90deg) !important;
+}
+
+.VPSidebarItem.level-0.collapsed .caret-icon {
+  transform: rotate(90deg) !important;
+}
+
+.VPSidebarItem.level-0:not(.collapsed) > .item .caret {
+  color: var(--vp-c-brand-1);
+}
+
+/* ------------------------------------------------------------ content */
+
+@media (min-width: 960px) {
+  .VPContent.has-sidebar {
+    padding-left: var(--vp-sidebar-width) !important;
+  }
+}
+
+.vp-doc {
+  font-size: 16px;
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc p,
+.vp-doc li {
+  line-height: 1.7;
+}
+
+.vp-doc strong {
+  color: var(--vp-c-text-1);
+  font-weight: 700;
+}
+
+.vp-doc h1,
+.vp-doc h2,
+.vp-doc h3,
+.vp-doc h4 {
+  color: var(--vp-c-text-1);
+  letter-spacing: -0.015em;
+}
+
+.vp-doc h1 {
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.vp-doc h2 {
+  margin: 52px 0 14px;
+  padding-top: 0;
+  border-top: 0;
+  font-size: 23px;
+  font-weight: 700;
+}
+
+.vp-doc h3 {
+  margin: 34px 0 8px;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.vp-doc a {
+  color: var(--vp-c-brand-1);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.vp-doc a:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.vp-doc .header-anchor {
+  color: var(--vp-c-brand-1);
+}
+
+/* inline code */
+.vp-doc :not(pre) > code {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.vp-doc a > code {
+  color: var(--vp-c-brand-1);
+}
+
+.vp-doc .custom-block a > code,
+.vp-doc h1 > code,
+.vp-doc h2 > code,
+.vp-doc h3 > code {
+  font-size: 0.9em;
+}
+
+/* --------------------------------------------------------- code blocks */
+
+.vp-doc div[class*='language-'] {
+  margin: 22px 0;
+  border: 1px solid var(--nu-code-border);
+}
+
+@media (min-width: 640px) {
+  .vp-doc div[class*='language-'] {
+    border-radius: 12px;
+  }
+}
+
+.vp-doc div[class*='language-'] pre {
+  padding: 22px 0;
+}
+
+.vp-doc div[class*='language-'] code {
+  padding: 0 30px;
+  font-weight: 400;
+}
+
+.vp-doc div[class*='language-'] > span.lang {
+  top: 10px;
+  right: 18px;
+  font-family: var(--vp-font-family-base);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* plain output blocks carry no language tag */
+.vp-doc div.language-txt > span.lang {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .vp-doc div[class*='language-'] {
+    border-radius: 10px;
+  }
+
+  .vp-doc div[class*='language-'] code {
+    padding: 0 20px;
+    font-size: 14px;
+  }
+
+  .vp-doc .nu-code-title {
+    padding-left: 20px;
+  }
+}
+
+/* filename bar: ```ts [src/app.controller.ts] */
+.vp-doc div[class*='language-'].nu-titled {
+  padding-top: 50px;
+}
+
+.vp-doc .nu-code-title {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 50px;
+  padding: 0 80px 0 30px;
+  border-bottom: 1px solid var(--nu-code-bar);
+  background: rgba(255, 255, 255, 0.025);
+  font-family: var(--vp-font-family-base);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 50px;
+  color: var(--nu-code-head);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vp-doc div[class*='language-'].nu-titled > span.lang {
+  top: 0;
+  right: 24px;
+  line-height: 50px;
+  opacity: 1 !important;
+}
+
+.vp-doc div[class*='language-'].nu-titled > button.copy {
+  top: 62px;
+}
+
+/* --------------------------------------------------------------- callouts */
+
+.vp-doc .custom-block {
+  margin: 24px 0;
+  padding: 16px 24px 14px;
+  border: 1px solid;
+  border-left-width: 4px;
+  border-radius: 8px;
+  font-size: 15.5px;
+  line-height: 1.65;
+}
+
+.vp-doc .custom-block p {
+  line-height: 1.65;
+}
+
+.vp-doc .custom-block .custom-block-title {
+  margin: 0 0 2px;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.vp-doc .custom-block.tip {
+  border-color: var(--nu-hint-border);
+  border-left-color: var(--nu-hint);
+  background: var(--nu-hint-bg);
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc .custom-block.tip .custom-block-title {
+  color: var(--nu-hint);
+}
+
+.vp-doc .custom-block.info {
+  border-color: var(--nu-note-border);
+  border-left-color: var(--nu-note);
+  background: var(--nu-note-bg);
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc .custom-block.info .custom-block-title {
+  color: var(--nu-note);
+}
+
+.vp-doc .custom-block.warning {
+  border-color: var(--nu-warn-border);
+  border-left-color: var(--nu-warn);
+  background: var(--nu-warn-bg);
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc .custom-block.warning .custom-block-title {
+  color: var(--nu-warn);
+}
+
+.vp-doc .custom-block.danger {
+  border-color: var(--nu-danger-border);
+  border-left-color: var(--nu-danger);
+  background: var(--nu-danger-bg);
+  color: var(--vp-c-text-2);
+}
+
+.vp-doc .custom-block.danger .custom-block-title {
+  color: var(--nu-danger);
+}
+
+.vp-doc .custom-block a {
+  color: var(--nu-blue);
+}
+
+.vp-doc .custom-block :not(pre) > code {
+  background-color: var(--vp-code-bg);
+  color: var(--vp-code-color);
+}
+
+.vp-doc .custom-block.danger a,
+.vp-doc .custom-block.warning a {
+  color: var(--vp-c-brand-1);
+}
+
+.vp-doc .custom-block div[class*='language-'] {
+  margin: 12px 0 6px;
+}
+
+/* ------------------------------------------------------------ tables */
+
+.vp-doc table {
+  display: table;
+  width: 100%;
+  margin: 22px 0;
+  border-collapse: separate;
+  border-spacing: 0;
+  border: 1px solid var(--nu-card-border);
+  border-radius: 10px;
+  overflow: hidden;
+  font-size: 14.5px;
+}
+
+@media (max-width: 767px) {
+  .vp-doc table {
+    display: block;
+    overflow-x: auto;
+  }
+
+  .vp-doc th {
+    white-space: nowrap;
+  }
+
+  .vp-doc td {
+    min-width: 88px;
+  }
+}
+
+.vp-doc tr {
+  border-top: 0;
+  background: transparent !important;
+}
+
+.vp-doc th,
+.vp-doc td {
+  border: 0;
+  border-top: 1px solid var(--nu-card-border);
+  padding: 10px 16px;
+}
+
+.vp-doc th {
+  border-top: 0;
+  background: var(--vp-c-bg-soft);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-1);
+}
+
+/* ------------------------------------------------------ outline (aside) */
+
+.VPDocAsideOutline .outline-title {
+  margin-bottom: 8px;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--vp-c-text-2);
+}
+
+.VPDocAsideOutline .content {
+  padding-left: 16px !important;
+  border-left: 1px solid var(--vp-c-divider) !important;
+}
+
+.VPDocAsideOutline .outline-link {
+  padding: 5px 0;
+  line-height: 1.45;
+  font-size: 13.5px;
+  font-weight: 500;
+  white-space: normal;
+  color: var(--vp-c-text-2);
+}
+
+.VPDocAsideOutline .outline-link:hover,
+.VPDocAsideOutline .outline-link.active {
+  color: var(--vp-c-brand-1);
+}
+
+.VPDocAsideOutline .outline-marker {
+  width: 2px !important;
+  border-radius: 0 !important;
+  background-color: var(--nu-red-a) !important;
+}
+
+/* ------------------------------------------------------ footer of a doc */
+
+.VPDocFooter .edit-link-button {
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+}
+
+.VPDocFooter .pager-link {
+  border: 1px solid var(--nu-card-border) !important;
+  border-radius: 12px !important;
+  background: var(--nu-card-bg);
+}
+
+.VPDocFooter .pager-link:hover {
+  border-color: rgba(234, 40, 78, 0.5) !important;
+}
+
+.VPDocFooter .pager-link .desc {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+/* ------------------------------------------------------- mobile local nav */
+
+.VPLocalNav {
+  border-bottom-color: var(--nu-card-border) !important;
+  background: var(--vp-c-bg) !important;
+}
+
+/* --------------------------------------------------- home / intro banner */
+
+.nu-banner {
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  margin: 8px 0 28px;
+}
+
+.nu-banner.nu-dark,
+.dark .nu-banner.nu-light {
+  display: none;
+}
+
+.dark .nu-banner.nu-dark {
+  display: block;
+}
+
+.nu-lead {
+  font-size: 18px;
+  line-height: 1.7 !important;
+  color: var(--vp-c-text-1);
+}
+
+.nu-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin: 26px 0 8px;
+}
+
+.vp-doc .nu-cards a.nu-card {
+  display: block;
+  padding: 18px 20px;
+  border: 1px solid var(--nu-card-border);
+  border-radius: 12px;
+  background: var(--nu-card-bg);
+  color: var(--vp-c-text-2);
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.vp-doc .nu-cards a.nu-card:hover {
+  border-color: rgba(234, 40, 78, 0.55);
+  transform: translateY(-1px);
+}
+
+.nu-card strong {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 15px;
+  color: var(--vp-c-text-1);
+}
+
+.nu-card span {
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* status chips: supported / build error */
+.nu-yes,
+.nu-no,
+.nu-later {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.nu-yes {
+  background: rgba(46, 160, 67, 0.14);
+  color: #2ea043;
+}
+
+.nu-no {
+  background: var(--nu-red-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.nu-later {
+  background: rgba(243, 166, 59, 0.14);
+  color: var(--nu-warn);
+}
+
+/* Korean: break lines between words, not inside them */
+:lang(ko) .vp-doc,
+:lang(ko) .VPSidebar,
+:lang(ko) .VPDocAside {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

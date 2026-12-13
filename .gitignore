@@ -4,3 +4,6 @@ dist/
 .nest-ultrafast/
 *.tsbuildinfo
 .DS_Store
+site/node_modules
+site/.vitepress/dist
+site/.vitepress/cache
