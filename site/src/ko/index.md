@@ -5,12 +5,9 @@ description: nest-ultrafast는 코드를 바꾸지 않은 NestJS 애플리케이
 
 # 소개
 
-<img class="nu-banner nu-light" src="/banner-light.svg" alt="nest-ultrafast: Rust 기어 rs 배지를 단 NestJS 고양이">
-<img class="nu-banner nu-dark" src="/banner-dark.svg" alt="nest-ultrafast: Rust 기어 rs 배지를 단 NestJS 고양이">
+nest-ultrafast는 [NestJS](https://nestjs.com) 애플리케이션의 [TypeScript](https://www.typescriptlang.org) 소스를 읽어, 같은 애플리케이션이 [Node.js](https://nodejs.org)에서 응답하는 것과 똑같이 HTTP 요청에 응답하는 네이티브 [Rust](https://www.rust-lang.org) 실행 파일을 빌드합니다. 애플리케이션 코드는 하나도 바꾸지 않습니다. `nest build` 대신 `nest-ultrafast build`를 실행하면 됩니다.
 
-<p class="nu-lead">nest-ultrafast는 <strong>NestJS</strong> 애플리케이션의 TypeScript 소스를 읽어, 같은 애플리케이션이 Node.js에서 응답하는 것과 똑같이 HTTP 요청에 응답하는 <strong>네이티브 Rust 실행 파일</strong>을 빌드합니다. 애플리케이션 코드는 하나도 바꾸지 않습니다. <code>nest build</code> 대신 <code>nest-ultrafast build</code>를 실행하면 됩니다.</p>
-
-이 아이디어는 Spring Boot에 대해 같은 일을 하는 [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast)에서 왔습니다.
+이 아이디어는 [Spring Boot](https://spring.io/projects/spring-boot)에 대해 같은 일을 하는 [spring-ultrafast](https://github.com/rlaope/spring-ultrafast)에서 왔습니다.
 
 ## 원칙 {#philosophy}
 
@@ -24,7 +21,7 @@ error[NU0003]: `ParseUUIDPipe` is not supported yet
 "원본과 똑같이 동작한다"는 코드를 읽고 내린 주장이 아니라 측정한 결과입니다. [차등 테스트](./verification)는 테스트 애플리케이션을 실제 Node.js 앱과 nest-ultrafast 빌드로 한 번씩, 두 번 빌드하고, 둘에 같은 요청을 보내 상태 코드, 헤더, 본문을 바이트 단위로 비교합니다.
 
 ::: tip 힌트
-네트워크에서 관찰되는 모든 동작은 런타임이 재현합니다. Express 5 라우팅, Nest의 본문 파서, `res.send`, 예외 본문, ETag, JavaScript의 숫자 포맷과 객체 키 순서까지 포함됩니다. [동작 원리](./how-it-works)를 참고하세요.
+네트워크에서 관찰되는 모든 동작은 런타임이 재현합니다. [Express](https://expressjs.com) 5 라우팅, Nest의 본문 파서, `res.send`, 예외 본문, ETag, JavaScript의 숫자 포맷과 객체 키 순서까지 포함됩니다. [동작 원리](./how-it-works)를 참고하세요.
 :::
 
 ## 현재 상태 {#status}
@@ -38,9 +35,9 @@ nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은
 | M2 | 의존성 주입: 프로바이더, 생성자 주입, 모듈 imports와 exports | <span class="nu-yes">완료</span> |
 | M3 | `async` 코드와 `console.log`(M3a), 파이프, `ValidationPipe`, 가드, 인터셉터(M3b) | <span class="nu-yes">완료</span> |
 | M4 | 커스텀 프로바이더, `@Inject` 토큰, 동적 모듈, 부트스트랩 quick win과 serializer | <span class="nu-yes">완료</span> |
-| M5 | 공식 패키지를 하나씩 지원: 현재 `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` | <span class="nu-later">진행 중</span> |
+| M5 | [공식 패키지](./packages)를 하나씩 지원: 현재 `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` | <span class="nu-later">진행 중</span> |
 
-nestjs/nest 저장소의 샘플 애플리케이션 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI는 push마다 이 여섯 개를 모두 확인합니다. 나머지 31개는 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
+nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI는 push마다 이 여섯 개를 모두 확인합니다. 나머지 31개는 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
 
 macOS에서 릴리스 바이너리 크기는 약 1.1~1.3MB입니다. **벤치마크는 아직 실행한 적이 없습니다.**
 

@@ -5,12 +5,9 @@ description: nest-ultrafast builds an unchanged NestJS application as a native R
 
 # Introduction
 
-<img class="nu-banner nu-light" src="/banner-light.svg" alt="nest-ultrafast: the NestJS cat with a Rust gear rs badge">
-<img class="nu-banner nu-dark" src="/banner-dark.svg" alt="nest-ultrafast: the NestJS cat with a Rust gear rs badge">
+nest-ultrafast reads the [TypeScript](https://www.typescriptlang.org) sources of a [NestJS](https://nestjs.com) application and builds a native [Rust](https://www.rust-lang.org) executable that answers HTTP requests the way the same application does on [Node.js](https://nodejs.org). Nothing in the application changes: you run `nest-ultrafast build` in place of `nest build`.
 
-<p class="nu-lead">nest-ultrafast reads the TypeScript sources of a <strong>NestJS</strong> application and builds a <strong>native Rust executable</strong> that answers HTTP requests the way the same application does on Node.js. Nothing in the application changes: you run <code>nest-ultrafast build</code> in place of <code>nest build</code>.</p>
-
-The idea comes from [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for Spring Boot.
+The idea comes from [spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for [Spring Boot](https://spring.io/projects/spring-boot).
 
 ## Philosophy
 
@@ -24,7 +21,7 @@ error[NU0003]: `ParseUUIDPipe` is not supported yet
 "Behaves like the original" is not a claim made by reading the code. It is measured: the [differential test](./verification) builds each test application twice, once as the real Node.js app and once with nest-ultrafast, sends both the same requests, and compares status, headers and body byte for byte.
 
 ::: tip
-Everything observable on the wire is reproduced in the runtime: Express 5 routing, Nest's body parsers, `res.send`, exception bodies, ETags, JavaScript's number formatting and object key order. See [How it works](./how-it-works).
+Everything observable on the wire is reproduced in the runtime: [Express](https://expressjs.com) 5 routing, Nest's body parsers, `res.send`, exception bodies, ETags, JavaScript's number formatting and object key order. See [How it works](./how-it-works).
 :::
 
 ## Status
@@ -38,9 +35,9 @@ nest-ultrafast is **pre-alpha**. The milestones so far:
 | M2 | Dependency injection: providers, constructor injection, module imports and exports | <span class="nu-yes">done</span> |
 | M3 | `async` code and `console.log` (M3a); pipes, `ValidationPipe`, guards and interceptors (M3b) | <span class="nu-yes">done</span> |
 | M4 | Custom providers, `@Inject` tokens, dynamic modules; bootstrap quick wins and the serializer | <span class="nu-yes">done</span> |
-| M5 | Official packages, one module each: `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` so far | <span class="nu-later">in progress</span> |
+| M5 | [Official packages](./packages), one module each: `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` so far | <span class="nu-later">in progress</span> |
 
-Of the 39 sample applications in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI checks every one of those six on every push. The other 31 stop with located diagnostics; none crashes. See [Verification](./verification#the-corpus).
+Of the 39 [sample applications](https://github.com/nestjs/nest/tree/master/sample) in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI checks every one of those six on every push. The other 31 stop with located diagnostics; none crashes. See [Verification](./verification#the-corpus).
 
 Release binaries are about 1.1 to 1.3 MB on macOS. **No benchmarks have been run.**
 
