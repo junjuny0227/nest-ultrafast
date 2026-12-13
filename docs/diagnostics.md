@@ -19,7 +19,9 @@ error: could not translate /path/to/app (10 errors)
   everything else, because nothing is translated from a program that does not type-check.
 
 The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by
-`crates/nest-ultrafast-cli/src/diagnostics.rs`.
+`crates/nest-ultrafast-cli/src/diagnostics.rs`. The translator reports some of them too:
+`NU0009` from its wiring check (`wiring.rs`), and `NU0011`, which only the translator's
+lowering (`crates/nest-ultrafast-translate/src/lower.rs`) reports.
 
 **Codes are never reused.** Once a code has shipped with a meaning, it keeps that
 meaning. If a construct becomes supported, its code just stops firing. A new kind of

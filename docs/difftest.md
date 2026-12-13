@@ -360,6 +360,13 @@ corpus.
 6. `node difftest/wiring.mjs`
 7. `node difftest/shutdown.mjs`
 
+An `engine` job checks engine mode, on Ubuntu with stable Rust and Node.js 22: it builds
+the release engine and the CLI, runs the engine without a program and requires exit 1
+with the "without an application" message, then runs `node difftest/run.mjs --engine`,
+`node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine`. On failure
+it prints, per app, what `dist/app` is, its payload trailer and what it does when started
+alone.
+
 A `corpus` job is the corpus parity guard, on Ubuntu with stable Rust and Node.js 22:
 
 1. A `node` step lists the apps whose status in the committed `corpus/results.json` is

@@ -85,9 +85,12 @@ time** and emits a Rust program that does the rest:
   bodies in a defined JavaScript subset) as a versioned JSON IR. Anything outside what is
   supported becomes a located `NUxxxx` diagnostic.
 - A **translator** applies Nest's semantics to the IR (path joining, status codes, route
-  order, the DI graph, checked with the same container the binary uses) and generates one
-  Rust source file.
-- A **runtime** that the generated crate links reproduces what the app observes on Node:
+  order, the DI graph, checked with the same container the binary uses) once, by
+  lowering it to a program of its own (LIR). The native build prints that program as one
+  Rust source file for cargo; engine mode (`--engine`) attaches it to a prebuilt engine,
+  the runtime plus a bytecode VM, with no Rust compiler.
+- A **runtime** that the generated crate links (and the engine contains) reproduces what
+  the app observes on Node:
   Express 5 routing, body parsing and `res.send`, Nest's exception filter, pipes, guards,
   interceptors and DI container, and JavaScript values, promises, microtasks, timers and
   `console.log` with JavaScript's own semantics.
@@ -271,23 +274,25 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 }
 ```
 
-An excerpt of `./target/debug/nest-ultrafast build --emit --app difftest/apps/params`:
+An excerpt of `./target/debug/nest-ultrafast build --emit --app difftest/apps/params`,
+the Rust the native backend prints from the method's lowered stack code (LIR):
 
 ```rust
-    /// `@Delete(":id")` remove (src/users.controller.ts:28)
-    fn remove(self: &Arc<Self>, mut v_id: Value) -> Outcome {
+    /// `UsersController.remove()` (src/users.controller.ts:28)
+    fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
         let this = self;
-        if (Value::Bool(js::strict_equals(&v_id.clone(), &Value::Number(0.0)))).truthy() {
-            return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[v_id.clone()])?]));
+        if (Value::Bool(js::strict_equals(&s0.clone(), &Value::Number(0.0)))).truthy() {
+            return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[s0.clone()])?]));
         }
-        return Ok(Value::object(vec![("removed", v_id.clone())]));
-        Ok(Value::Undefined)
+        return Ok(Value::object(vec![("removed", s0.clone())]));
     }
 ```
 
 Each JavaScript operation is one call into the runtime's `js` module, which follows
 JavaScript's rules: `===` on numbers, `${id}` through `String()`, the key order of
-`{ removed: id }`. `ParseIntPipe` answers `x` with Nest's
+`{ removed: id }`. LIR has slots, not names, so `id` is `s0`. In engine mode the same
+stack code (`build --engine --emit` prints it) runs in the engine's VM, one call of the
+same runtime functions per instruction. `ParseIntPipe` answers `x` with Nest's
 `{"message":"Validation failed (numeric string is expected)","error":"Bad Request","statusCode":400}`,
 and the 204 drops the body the way Express does.
 
@@ -341,18 +346,23 @@ Every code, with examples, is in [docs/diagnostics.md](docs/diagnostics.md).
  nest-ultrafast-translate  Nest semantics without JS evaluation:
         │             path joining, status codes, @Header order, exceptions, route order;
         │             DI wiring checked with the runtime's container (NU0009);
-        │             method bodies lowered to Rust over the runtime's JS value type,
-        │             async ones to async blocks resumed by the microtask queue
+        │             everything lowered once (lower.rs): routes, the DI graph, enhancers,
+        │             and every method body as stack code over the runtime's operations
+        │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- <app>/.nest-ultrafast/    generated Rust crate (src/main.rs + Cargo.toml)
+ LIR                  versioned (lirVersion 2), crates/nest-ultrafast-lir
         │
-        ▼
- cargo build          links nest-ultrafast-runtime (hyper; Express 5 routing, body parsing
-        │             and res.send; Nest pipes, ValidationPipe, guards, interceptors
-        │             and exceptions; the DI container; packages;
-        │             JavaScript values, promises, timers and console.log)
-        ▼
- <app>/dist/app       native executable
+        ├─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
+        │   (the default)       cargo build links nest-ultrafast-runtime (hyper; Express 5
+        │                       routing, body parsing and res.send; Nest pipes,
+        │                       ValidationPipe, guards, interceptors and exceptions; the DI
+        │                       container; packages; JavaScript values, promises, timers
+        │                       and console.log)
+        │                       ──► <app>/dist/app: native executable
+        │
+        └─► --engine            lir::encode, appended to a copy of the prebuilt engine
+                                (the whole runtime + a bytecode VM), signed again on macOS
+                                ──► <app>/dist/app: the engine with the app's program
 ```
 
 Each layer owns one kind of knowledge, so a wrong behaviour has one place to be fixed: the
@@ -362,7 +372,8 @@ package; the core never names a package. The reasons are in
 [docs/architecture.md](docs/architecture.md) ([why an IR boundary](docs/architecture.md#why-an-ir-boundary),
 [why TypeScript 6](docs/architecture.md#why-typescript-6),
 [why JavaScript semantics live in the runtime](docs/architecture.md#why-javascript-semantics-live-in-the-runtime),
-[packages](docs/architecture.md#packages)).
+[packages](docs/architecture.md#packages),
+[engine mode](docs/architecture.md#engine-mode)).
 
 Two choices keep the binary faithful to Node:
 
@@ -463,13 +474,13 @@ that is one sample from a correctness run, not a benchmark. A benchmark harness 
 
 | Path | What it is |
 |---|---|
-| [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, writes `<app>/.nest-ultrafast/` and runs `cargo build` |
+| [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, writes `<app>/.nest-ultrafast/` and runs `cargo build`, or with `--engine` attaches the program to the engine and signs it (`engine.rs`) |
 | [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
 | [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of `build --engine`: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
 | [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What generated apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `server.rs` (hyper), `signal.rs`, `packages/` |
 | [`frontend/`](frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
-| [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `apps/<app>/` (10 unchanged Nest apps), `cases/<app>.json` |
+| [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, `--engine` for engine mode), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `engine.json` (the apps checked in engine mode), `apps/<app>/` (10 unchanged Nest apps), `cases/<app>.json` |
 | [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs`, `cases/`, generated `results.json` |
 | [`compat/`](compat/README.md) | Plan for porting nestjs/nest's own tests; nothing ported yet |
 | [`docs/`](docs/architecture.md) | Architecture, diagnostics, difftest |
@@ -681,6 +692,7 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 
 `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures, and
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals.
+All three give the same results in engine mode (`--engine`: 531/531, 14/14, 3/3).
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
 semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
 parsing, `console.log` formatting) with a real Node.js process on thousands of generated
@@ -791,7 +803,8 @@ app.
 
 **Can I run my existing `dist/main.js` with it?**
 No. nest-ultrafast is not a JavaScript engine. It reads the TypeScript sources and the
-type checker's view of them, and generates Rust for what it understands.
+type checker's view of them, and lowers what it understands to a program of its own,
+which it prints as Rust (the native build) or attaches to a prebuilt engine (`--engine`).
 
 **What happens to code it does not understand?**
 The build fails with a located `NUxxxx` diagnostic. It never emits a binary that silently
@@ -821,8 +834,9 @@ behaviour change comes with difftest cases that compare it with real Nest
 ([adding cases](docs/difftest.md#adding-cases), [adding an app](docs/difftest.md#adding-an-app));
 a new package follows [adding a package](docs/architecture.md#adding-a-package). Before a
 pull request, run the checks in [Getting started](#getting-started): tests, rustfmt,
-clippy, the difftest, and the wiring and shutdown checks. A corpus run rewrites
-`corpus/results.json`; commit it only together with the change that moved it.
+clippy, the difftest, and the wiring and shutdown checks, natively and with `--engine`.
+A corpus run rewrites `corpus/results.json`; commit it only together with the change that
+moved it.
 
 ## License
 

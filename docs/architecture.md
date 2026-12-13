@@ -798,9 +798,9 @@ once per platform with no application inside. At startup it reads its own file, 
 the program at the end, checks it, assembles the runtime's container and routes from it
 and serves. The owner decided on 2026-12-13 that this becomes the default build: users
 need no Rust toolchain, a build takes as long as the frontend, and building for another
-platform is picking another engine. In M6 it is opt-in; M7 flips the default once every
-difftest app matches, and M8 ships the engines through npm. Today's cargo path stays as
-the native backend (`--native` from M7 on).
+platform is picking another engine. In M6 it is opt-in, and every difftest app already
+matches in it; M7 flips the default, and M8 ships the engines through npm. Today's
+cargo path stays as the native backend (`--native` from M7 on).
 
 ### One lowering, two backends
 
