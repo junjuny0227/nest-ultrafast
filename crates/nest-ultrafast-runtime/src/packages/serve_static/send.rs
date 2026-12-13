@@ -351,15 +351,22 @@ fn read_slice(full: &str, offset: u64, len: u64) -> io::Result<Vec<u8>> {
     Ok(body)
 }
 
-/// `stat.mtime.getTime()`: whole milliseconds, truncated as `new Date(mtimeMs)` does.
+/// `stat.mtime.getTime()`: Node builds the `Date` from `mtimeMs` (seconds times 1000
+/// plus nanoseconds over a million, in doubles) rounded with `Math.round`
+/// (`dateFromMs` in `lib/internal/fs/utils.js`).
 fn modified_ms(stat: &fs::Metadata) -> f64 {
     let Ok(modified) = stat.modified() else {
         return 0.0;
     };
-    match modified.duration_since(UNIX_EPOCH) {
-        Ok(after) => after.as_millis() as f64,
-        Err(before) => -(before.duration().as_millis() as f64),
-    }
+    let ms = match modified.duration_since(UNIX_EPOCH) {
+        Ok(after) => after.as_secs() as f64 * 1e3 + f64::from(after.subsec_nanos()) / 1e6,
+        Err(before) => {
+            let before = before.duration();
+            -(before.as_secs() as f64 * 1e3 + f64::from(before.subsec_nanos()) / 1e6)
+        }
+    };
+    // `Math.round`: halves go up.
+    (ms + 0.5).floor()
 }
 
 /// The `etag` package for a `Stats`: `W/"<size hex>-<mtime hex>"`.
