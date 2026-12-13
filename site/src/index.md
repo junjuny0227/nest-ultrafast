@@ -1,0 +1,54 @@
+---
+title: Introduction
+description: nest-ultrafast builds an unchanged NestJS application as a native Rust executable that answers HTTP requests the way the Node.js app does.
+---
+
+# Introduction
+
+<img class="nu-banner nu-light" src="/banner-light.svg" alt="nest-ultrafast: the NestJS cat with a Rust gear rs badge">
+<img class="nu-banner nu-dark" src="/banner-dark.svg" alt="nest-ultrafast: the NestJS cat with a Rust gear rs badge">
+
+<p class="nu-lead">nest-ultrafast reads the TypeScript sources of a <strong>NestJS</strong> application and builds a <strong>native Rust executable</strong> that answers HTTP requests the way the same application does on Node.js. Nothing in the application changes: you run <code>nest-ultrafast build</code> in place of <code>nest build</code>.</p>
+
+The idea comes from [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for Spring Boot.
+
+## Philosophy
+
+A translated application is only useful if it behaves like the original. nest-ultrafast therefore takes one rule further than a compiler usually does: **if it cannot translate something exactly, the build fails.** It names the construct with an `NUxxxx` code and a `file:line:column`, and it never falls back to a partial or approximate binary.
+
+```txt
+error[NU0003]: `ParseUUIDPipe` is not supported yet
+  --> src/cats.controller.ts:14:24
+```
+
+"Behaves like the original" is not a claim made by reading the code. It is measured: the [differential test](./verification) builds each test application twice, once as the real Node.js app and once with nest-ultrafast, sends both the same requests, and compares status, headers and body byte for byte.
+
+::: tip
+Everything observable on the wire is reproduced in the runtime: Express 5 routing, Nest's body parsers, `res.send`, exception bodies, ETags, JavaScript's number formatting and object key order. See [How it works](./how-it-works).
+:::
+
+## Status
+
+nest-ultrafast is **pre-alpha**. The milestones so far:
+
+| Milestone | Scope | State |
+| --- | --- | --- |
+| M0 | Controllers in a root module, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`, `NestFactory.create()` + `app.listen()` | <span class="nu-yes">done</span> |
+| M1 | Request input (`@Param`, `@Query`, `@Body`, `@Headers`, parse pipes, `@HttpCode`, `@Header`) and handler logic | <span class="nu-yes">done</span> |
+| M2 | Dependency injection: providers, constructor injection, module imports and exports | <span class="nu-yes">done</span> |
+| M3 | `async` code and `console.log` (M3a); pipes, `ValidationPipe`, guards and interceptors (M3b) | <span class="nu-yes">done</span> |
+| M4 | Custom providers, `@Inject` tokens, dynamic modules; bootstrap quick wins and the serializer | <span class="nu-yes">done</span> |
+| M5 | Official packages, one module each: `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` so far | <span class="nu-later">in progress</span> |
+
+Of the 39 sample applications in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI checks every one of those six on every push. The other 31 stop with located diagnostics; none crashes. See [Verification](./verification#the-corpus).
+
+Release binaries are about 1.1 to 1.3 MB on macOS. **No benchmarks have been run.**
+
+## Where to go next
+
+<div class="nu-cards">
+  <a class="nu-card" href="./getting-started.html"><strong>Getting started</strong><span>Build the CLI from a checkout, translate a Nest app, run the binary.</span></a>
+  <a class="nu-card" href="./overview/controllers.html"><strong>Overview</strong><span>Controllers, providers, modules, pipes, guards, interceptors: what translates and what fails the build.</span></a>
+  <a class="nu-card" href="./how-it-works.html"><strong>How it works</strong><span>Frontend, JSON IR, translator and runtime, and why the layers are split that way.</span></a>
+  <a class="nu-card" href="./diagnostics.html"><strong>Diagnostics</strong><span>Every <code>NUxxxx</code> code, with real compiler output.</span></a>
+</div>

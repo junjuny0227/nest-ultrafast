@@ -1,0 +1,42 @@
+---
+title: Known differences
+description: What nest-ultrafast knowingly does not reproduce, the requests it answers with a 500, and the versions its behavior was compared against.
+---
+
+# Known differences
+
+nest-ultrafast fails the build for source code it cannot translate exactly. Some differences are not visible in the source, though. They are listed here so that no difference is silent.
+
+## What the behavior is compared against
+
+The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**. `ValidationPipe` is reproduced over class-transformer 0.5 and class-validator 0.15, and each [supported package](./packages) is pinned to exact versions; any other installed version fails the build with `NU0010`.
+
+## Requests the binary answers with a 500
+
+A few kinds of request need parsing that nest-ultrafast does not implement yet. The binary does not guess: it answers `500 {"statusCode":500,"message":"Internal server error"}` and writes the reason to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not support ... yet`). Real Nest answers these normally.
+
+- urlencoded bodies with bracket keys (`a[b]=c`, `a[]=1`), which `qs` turns into nested objects and arrays;
+- request bodies with `Content-Encoding: gzip`, `deflate`, `br` or `zstd`;
+- JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset;
+- a JSON array body reaching a `ValidationPipe` with `whitelist` that no earlier `ValidationPipe` rejected, and a `ValidationPipe` on a parameter typed with a class from a package other than the JavaScript built-ins;
+- a conditional request for a static file with a date that is neither an HTTP date nor ISO 8601 in UTC but has a digit in it (`send` reads it with V8's `Date.parse`, which accepts many more forms).
+
+## Behavior that is not reproduced
+
+- **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several requests on one connection and they arrive in one TCP read, Node starts all their handlers in the same event-loop callback, so their `await`s interleave. nest-ultrafast serves a connection's pipelined requests one after another. Requests on different connections never interleave in either. Browsers do not pipeline.
+- **Guards, interceptors and pipes run under the realm lock.** Two requests' interceptors never interleave (in Node they could, around real I/O; there is none in the supported subset).
+- **`ValidationPipe` is reproduced, not run.** Other versions of class-validator may word messages differently.
+- **Provider creation order.** Nest starts loading all providers of a module at once and each waits for its dependencies; nest-ultrafast creates them one after another, each after its dependencies. The order is observable only through side effects of factories. Lifecycle hooks keep Nest's order.
+- **Nested dynamic modules** are added level by level instead of concurrently, which is the same order for the shapes tested (one level).
+- **`console.log` column widths.** When `util.inspect` lines up an array of more than six items in columns, a rarer wide or zero-width character can pad a column differently.
+- **Shutdown: signals on Unix only.** `app.enableShutdownHooks()` listens for signals with `signal(2)` on Unix; elsewhere the binary does not listen for them. A shutdown hook that throws is logged as `nest-ultrafast: X.onModuleDestroy() threw ...` instead of Nest's `Logger.error` with a stack.
+- **`ClassSerializerInterceptor` is reproduced, not run**, for the decorators the build accepts.
+- **`@nestjs/serve-static` is reproduced, not run.** A file is read whole and sent with a `Content-Length`, as `send` sends it, but not streamed: a file that changes while it is sent, or a read error after the first bytes, ends differently.
+
+::: info
+Nest's own logger lines (`[Nest] ... LOG`) are not compared by the difftest; stdout is compared only for cases that ask for it (`"stdout": true`), and stderr never.
+:::
+
+## Not supported yet
+
+Everything else that the build does not translate fails with a located diagnostic: see the [Overview](./overview/controllers) pages for each building block and [Diagnostics](./diagnostics) for every code. The biggest gaps today are exception filters, middleware of the application, request scopes, `forwardRef()`, and every package other than the three [supported packages](./packages).

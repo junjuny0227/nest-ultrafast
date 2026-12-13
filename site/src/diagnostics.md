@@ -1,0 +1,206 @@
+---
+title: Diagnostics
+description: The NUxxxx diagnostic codes of nest-ultrafast, what each one means, and real examples of the compiler output.
+---
+
+# Diagnostics
+
+When an application uses something nest-ultrafast cannot translate, `nest-ultrafast build` does not produce a binary. It prints one rustc-style diagnostic per problem and exits with status 1:
+
+```txt
+error[NU0003]: `@Req` is not supported yet
+  --> src/cats.controller.ts:20:9
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
+error: could not translate /path/to/app (10 errors)
+```
+
+- The location is `file:line:column`, 1-based, relative to the application root (`--app`).
+- The `= help:` line appears only when the diagnostic carries help text. Help that spans several lines (Nest's own messages, `NU0009`) is indented under its first line.
+- The frontend keeps going after the first problem, so one run reports as many problems as it can find. TypeScript errors (`NU0000`) and project errors (`NU0008`) stop everything else, because nothing is translated from a program that does not type-check.
+
+::: tip Codes are never reused
+Once a code has shipped with a meaning, it keeps that meaning. If a construct becomes supported, its code just stops firing; a new kind of problem gets the next unused number. Most messages end in "not supported yet": that marks a gap in the current milestone, not a rejection of the construct.
+:::
+
+## Codes at a glance
+
+| Code | Meaning |
+| --- | --- |
+| [NU0000](#nu0000) | TypeScript error: the program does not type-check |
+| [NU0001](#nu0001) | Unsupported decorator |
+| [NU0002](#nu0002) | Unsupported route path |
+| [NU0003](#nu0003) | Unsupported handler parameter |
+| [NU0004](#nu0004) | Unsupported method body |
+| [NU0005](#nu0005) | Unsupported module metadata or provider |
+| [NU0006](#nu0006) | Unsupported bootstrap |
+| [NU0007](#nu0007) | Unsupported class member |
+| [NU0008](#nu0008) | Project setup |
+| [NU0009](#nu0009) | Dependency injection that Nest rejects at startup |
+| [NU0010](#nu0010) | Unsupported package API or version |
+
+The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by `crates/nest-ultrafast-cli/src/diagnostics.rs`. The examples on this page are real frontend output, rendered in the CLI's format.
+
+## NU0000: TypeScript error {#nu0000}
+
+The program does not type-check. These are the errors `nest build` (`tsc`) would also report; the message is TypeScript's own, with its `TS` number.
+
+```txt
+error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
+  --> src/main.ts:1:7
+```
+
+## NU0001: unsupported decorator {#nu0001}
+
+A decorator that nest-ultrafast does not translate, a decorator that is used but not called, a controller listed in a module without `@Controller()`, or more than one route decorator on a handler. Translated: `@Module`, `@Injectable()` (without options), `@Controller`, the route decorators, `@HttpCode`, `@Header`, the parameter decorators of NU0003, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, metadata decorators, `ClassSerializerInterceptor` and class-transformer's `@Exclude`/`@Expose`/`@Transform` on entities.
+
+```txt
+error[NU0001]: `@UseFilters` is not supported yet
+  --> src/cats.controller.ts:7:1
+error[NU0001]: `transform` must be `true` or `false` here
+  --> src/cats.controller.ts:17:45
+   = help: guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest's `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes
+error[NU0001]: `@Redirect` is not supported yet
+  --> src/cats.controller.ts:19:3
+```
+
+## NU0002: unsupported route path {#nu0002}
+
+The path argument of `@Controller()` or a route decorator must be absent or a single string literal. Each segment is literal text or a whole-segment parameter `:name`. Wildcards (`*rest`), optional parts (`{/:id}`) and parameters inside a segment (`:id.json`) are rejected.
+
+```txt
+error[NU0002]: wildcards, optional parts and parameters inside a segment are not supported yet
+  --> src/cats.controller.ts:13:8
+   = help: M1 translates literal segments and whole-segment parameters such as `:id`
+```
+
+## NU0003: unsupported handler parameter {#nu0003}
+
+Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or `@Headers()`, optionally with pipes. A DTO that `ValidationPipe` applies to must use only the supported class-validator rules.
+
+```txt
+error[NU0003]: `ParseUUIDPipe` is not supported yet
+  --> src/cats.controller.ts:14:24
+error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
+  --> src/cats.dto.ts:7:3
+   = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
+```
+
+## NU0004: unsupported method body {#nu0004}
+
+Route handlers, provider and controller methods, lifecycle hooks and field initializers may use a defined subset of JavaScript, compiled to Rust over the runtime's JavaScript value type:
+
+- **statements:** `const` (with an initializer) and `let` without destructuring, `if`/`else`, blocks, `return`, expression statements, and `throw new X(...)` where `X` is `HttpException` or one of its built-in subclasses;
+- **expressions:** literals, `undefined`, `NaN`, `Infinity`, template literals, parameters and locals, property reads with a constant key, assignment (`=`, `+=`, `-=`), `++`/`--`, arithmetic, comparisons, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, array and object literals (with spread), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `randomUUID()` of `node:crypto`;
+- **classes:** `this.field`, `this.method()`, `this.provider.method()`, and `new X(...)` of the application's own non-provider classes (entities, DTOs);
+- **arrays:** `push`, and `find`, `findIndex`, `filter` and `map` with an arrow function;
+- **async:** `async` methods and `await`. A promise may only be awaited, returned, or passed to `Promise.resolve()`/`Promise.all()`; anywhere else it could be dropped while rejected, which crashes Node and which nest-ultrafast does not reproduce;
+- **guards, interceptors and pipes:** also `context.switchToHttp().getRequest()`, `Reflector` lookups, `next.handle()` with `map`/`tap`, `Date.now()`, `parseInt(s, 10)`, `isNaN(x)` and arrays' `some`.
+
+```txt
+error[NU0004]: the `**` operator is not supported yet
+  --> src/cats.controller.ts:27:21
+error[NU0004]: `work` is async: its promise must be awaited or returned here
+  --> src/jobs.service.ts:13:5
+   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
+```
+
+Property names that a JavaScript prototype provides (`toString`, `constructor`, `map`, `then`, ...; `length` is allowed) are rejected, because the runtime models own properties only.
+
+## NU0005: unsupported module metadata or provider {#nu0005}
+
+Modules are `@Module()` classes with `imports`, `providers`, `controllers` and `exports`; providers are `@Injectable()` classes, `APP_*` enhancers or custom providers; imports are modules or dynamic modules of the application (see [Modules](./overview/modules)).
+
+```txt
+error[NU0005]: dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)
+  --> src/app.module.ts:7:5
+error[NU0005]: `durable` in a custom provider is not supported yet
+  --> src/app.module.ts:7:62
+```
+
+After resolving the modules, the build also reports what only the resolution can say, for example a value injected where the code calls methods (`useValue: mockService` for a class type).
+
+## NU0006: unsupported bootstrap {#nu0006}
+
+The entry file (`src/main.ts` unless `nest-cli.json` says otherwise) must declare a bootstrap function and call it. Inside: `const app = await NestFactory.create(RootModule);`, optionally `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, then `[await] app.listen(port)`. Statements after `await app.listen()` run once the server listens. The port is a number literal or `process.env.NAME ?? <number>` (or `||`).
+
+```txt
+error[NU0006]: `app.enableCors();` is not supported yet
+  --> src/main.ts:6:3
+```
+
+`NestFactory.create()` options and a host argument to `app.listen()` are reported here too.
+
+## NU0007: unsupported class member {#nu0007}
+
+A provider or controller may contain fields, methods, `@Inject()` properties and a constructor whose parameters are injected and whose body is empty. A module class may only have static methods (its dynamic modules).
+
+```txt
+error[NU0007]: `static` fields are not supported yet
+  --> src/cats.controller.ts:29:3
+```
+
+Also: class inheritance (`implements` is fine), constructor bodies, injection decorators of packages (`@InjectRepository`), and services of packages without support (`ConfigService`).
+
+## NU0008: project setup {#nu0008}
+
+The application root cannot be loaded as a Nest project.
+
+```txt
+error[NU0008]: entry file src/main.ts is not part of the TypeScript program
+  --> src/main.ts:1:1
+   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig
+```
+
+## NU0009: dependency injection that Nest rejects at startup {#nu0009}
+
+Wiring that makes `NestFactory.create()` throw. The build resolves the modules with the runtime's own container and reports Nest's exception message word for word, at the source of the problem:
+
+```txt
+error[NU0009]: Nest cannot create the BModule instance.
+The module at index [0] of the BModule "imports" array is undefined.
+  --> src/b.module.ts:5:13
+   = help: Potential causes:
+           - A circular dependency between modules. Use forwardRef() to avoid it. Read more: https://docs.nestjs.com/fundamentals/circular-dependency
+           - The module at index [0] is of type "undefined". Check your import statements and the type of the module.
+
+           Scope [AppModule -> AModule]
+```
+
+| Fixture | Wiring | Nest's exception |
+| --- | --- | --- |
+| `missing-provider` | a dependency no visible module provides | `UnknownDependenciesException` |
+| `not-exported` | provided by an imported module that does not export it | `UnknownDependenciesException` |
+| `interface-token` | a parameter typed with an interface (its token is `Object`) | `UnknownDependenciesException` |
+| `provider-cycle` | two providers that inject each other from two files | `UndefinedDependencyException` |
+| `module-cycle` | two modules that import each other | `UndefinedModuleException` |
+| `unknown-export` | an export the module neither provides nor imports | `UnknownExportException` |
+| `provider-in-imports` | an `@Injectable()` class in `imports` | `InvalidClassModuleException` |
+| `declared-later` | a dependency declared further down the same file | Node's `ReferenceError` |
+| `unknown-token` | `@Inject('CONFIG')` that nothing provides | `UnknownDependenciesException` |
+| `token-not-exported` | a token a dynamic module provides but does not export | `UnknownDependenciesException` |
+| `factory-unknown-symbol` | a `useFactory` whose `inject` names a symbol nothing provides | `UnknownDependenciesException` |
+| `unknown-export-token` | an exported string token the module does not provide | `UnknownExportException` |
+| `property-token` | an `@Inject('PREFIX')` property nothing provides | `UnknownDependenciesException` |
+| `existing-missing` | `useExisting` of a token nothing provides | `UnknownDependenciesException` |
+
+`node difftest/wiring.mjs` compares these with what real Nest prints for every fixture.
+
+## NU0010: unsupported package API or version {#nu0010}
+
+For a [supported package](./packages), the build checks the **installed version** and the **API and its options** where the package is used. Each unsupported option is a diagnostic of its own, naming it.
+
+```txt
+error[NU0010]: `renderPath` is not supported yet: the fallback serves every path (`{*any}`)
+  --> src/app.module.ts:11:7
+error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet
+  --> src/app.module.ts:15:5
+   = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
+error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
+  --> src/app.module.ts:35:48
+```
+
+## Requests the build cannot see {#requests-the-build-cannot-see}
+
+Diagnostics cover the source code. A few kinds of *request* need parsing that nest-ultrafast does not implement yet. The binary answers them with `500 {"statusCode":500,"message":"Internal server error"}` and writes the reason to stderr instead of guessing. They are listed under [Known differences](./compatibility#requests-the-binary-answers-with-a-500).
+
+The complete reference, with every message of every code, is [docs/diagnostics.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md) in the repository.

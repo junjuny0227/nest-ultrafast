@@ -1,0 +1,38 @@
+---
+title: Roadmap
+description: The nest-ultrafast milestones - what is done, what is in progress, and what comes next.
+---
+
+# Roadmap
+
+nest-ultrafast grows milestone by milestone. A milestone is done when its features build, match real Nest in the [difftest](./verification), and everything outside them fails the build with a located diagnostic.
+
+## Done
+
+1. **M0**, the application shape: controllers in a root module, the route decorators, `NestFactory.create(AppModule)` plus `app.listen(port)`.
+2. **M1**, request input and handler logic: `@Param`, `@Query`, `@Body`, `@Headers`, parse pipes, `@HttpCode`, `@Header`, and handler bodies in a defined JavaScript subset.
+3. **M2**, dependency injection: providers, constructor injection, module imports and exports, lifecycle hooks, and wiring errors as build errors (`NU0009`).
+4. **M3**, async handlers and services and `console.log` (M3a); pipes, `ValidationPipe`, guards and interceptors (M3b).
+5. **Parity with nestjs/nest's `sample/01-cats-app`**: 20/20 corpus cases.
+6. **M4**, custom providers, `@Inject` tokens and dynamic modules of the application.
+7. **Bootstrap quick wins**: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`, `ClassSerializerInterceptor` and `randomUUID()` (corpus 5/39 build, 3 match).
+
+## In progress
+
+8. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
+
+## Next
+
+9. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options, server-sent events, standalone application contexts.
+10. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
+
+## The compatibility ledger
+
+The difftest checks apps written for it. The ledger will check nest-ultrafast against **nestjs/nest's own test suite** (`packages/*/test` and `integration/*`), at the same pinned commit as the corpus. Nothing has been ported yet, and no tests have been counted, so it gives no totals. The plan:
+
+1. **Inventory**: list the test files and cases at the pinned commit, with real counts.
+2. **Classify** each case as in scope (behavior a translated app shows over HTTP) or out of scope (Node-only internals), each with a written reason.
+3. **Port** in-scope cases: integration tests become difftest apps and cases; unit tests become Rust tests that cite the original file and test name.
+4. **Ledger**: one file per package or suite, each entry with its status (`not_ported`, `ported_pass`, `ported_fail`, `out_of_scope`), and a summary computed from those files, never written by hand.
+
+Tests for a feature are ported when the feature is built, so the ledger shows what is missing as well as what is done.

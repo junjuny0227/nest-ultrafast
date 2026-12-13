@@ -1,0 +1,99 @@
+---
+title: Contributing
+description: How to work on nest-ultrafast - the repository layout, the checks to run, and how to add difftest cases, apps, packages and documentation.
+---
+
+# Contributing
+
+nest-ultrafast is developed on [GitHub](https://github.com/junjuny0227/nest-ultrafast) and licensed under **Apache-2.0**.
+
+## Repository layout
+
+```txt
+crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo
+crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
+crates/nest-ultrafast-runtime/    what generated apps link: JS values, promises, console,
+                                  DI container, routing, body parsing, pipes, ValidationPipe,
+                                  guards, interceptors, exceptions, serializer,
+                                  Express res.send and middleware, packages/ (one
+                                  module per supported package), hyper server,
+                                  shutdown signals
+frontend/                         TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
+difftest/run.mjs                  differential test runner
+difftest/lib.mjs                  oracle/candidate comparison, shared with the corpus runner
+difftest/wiring.mjs               NU0009 diagnostics against Nest's startup errors
+difftest/shutdown.mjs             enableShutdownHooks() hook order and exit against Nest
+difftest/cases/<app>.json         requests per app
+difftest/apps/<app>/              unchanged NestJS apps
+corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
+compat/                           plan for porting nestjs/nest's own tests
+docs/                             architecture, diagnostics, difftest
+site/                             this documentation site (VitePress)
+```
+
+## Checks
+
+CI runs every one of these on every push to `main` and every pull request:
+
+```bash
+cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+npm run difftest                                            # = node difftest/run.mjs
+node difftest/run.mjs hello-world                           # one app
+node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
+node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
+npm run corpus                                              # = node corpus/run.mjs (network on first run)
+```
+
+## Rules of the project
+
+- **Fail the build rather than approximate.** A construct that cannot be translated exactly gets a located `NUxxxx` diagnostic, not a best effort.
+- **Codes are never reused.** A new kind of problem gets the next unused number; a supported construct's code just stops firing.
+- **Measure, do not estimate.** Results in the docs come from runs (`corpus/results.json`, the difftest output), and a status is only ever set by a run, never by hand.
+- **One place per kind of knowledge.** Facts of the program in the frontend, Nest's semantics in the translator, behavior on the wire in the runtime. See [How it works](./how-it-works).
+
+## Adding difftest cases
+
+Append objects to `difftest/cases/<app>.json`. A case does not state the expected response; the oracle produces it on every run.
+
+```json [difftest/cases/hello-world.json]
+{ "name": "matching If-None-Match is 304", "method": "GET", "path": "/",
+  "headers": { "If-None-Match": "W/\"c-Lve95gjOVATpfV8EL5X4nxwjKHE\"" } }
+```
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `name` | yes | shown in the output |
+| `method` | yes | HTTP method, sent as is |
+| `path` | yes | raw request target, sent without re-encoding |
+| `headers` | no | request headers (an array value sends the header twice) |
+| `body` | no | request body string |
+| `concurrent` | no | send n copies at once and compare them as a multiset |
+| `stdout` | no | `true`: also compare what each server printed to stdout |
+| `mask` | no | regular expressions replaced in both responses; only for values that differ on every run |
+
+## Adding a difftest app
+
+1. Create `difftest/apps/<app>/` as an ordinary Nest app (`package.json`, `tsconfig.json`, `tsconfig.build.json`, `nest-cli.json`, `src/main.ts`), pinning the `@nestjs/*` and `typescript` versions as `hello-world` does. Add nothing for nest-ultrafast: the point is that the app is unchanged.
+2. Read the port as `app.listen(process.env.PORT ?? <n>)`, because the runner assigns ports through `PORT`.
+3. Run `npm install` at the root; the app becomes an npm workspace through the `difftest/apps/*` glob.
+4. Add `difftest/cases/<app>.json`.
+
+## Adding a package
+
+See [Packages: adding a package](./packages#adding-a-package): one module in the frontend, one in the translator, one in the runtime, a difftest app and the package's row in the diagnostics reference.
+
+## This site
+
+The documentation site lives in `site/`, with its own `package.json` (it is not an npm workspace of the repository):
+
+```bash
+cd site
+npm ci
+npm run dev          # local preview with hot reload
+npm run build        # static site in site/.vitepress/dist
+npm run check-links  # every internal link and #anchor of the build
+```
+
+English pages are in `site/src/`, Korean translations in `site/src/ko/`. A pull request that changes a page should change its translation too. The site is deployed to GitHub Pages by `.github/workflows/pages.yml`.
