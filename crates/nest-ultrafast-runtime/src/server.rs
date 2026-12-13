@@ -14,7 +14,7 @@ use crate::{
     App, Route,
     app::{Listening, Shutdown},
     di::ShutdownPhase,
-    dispatch::{NotFound, dispatch},
+    dispatch::{self, Dispatched, NotFound},
     exception::Thrown,
     express::RequestHead,
     js::JsString,
@@ -143,7 +143,13 @@ async fn respond(routes: &Routes, request: Request<Incoming>) -> Response<Full<B
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
     };
-    let outgoing = dispatch(&routes.0, &routes.1, &routes.2, &head, &body);
+    let outgoing = match dispatch::start(&routes.0, &routes.1, &routes.2, &head, &body) {
+        Dispatched::Ready(outgoing) => outgoing,
+        // The handler waits for a timer; the realm is free meanwhile.
+        Dispatched::Pending(reply) => reply
+            .await
+            .expect("the timer that settles a handler's promise sends its reply"),
+    };
     let mut response = Response::builder().status(outgoing.status);
     for (name, value) in &outgoing.headers {
         response = response.header(name.as_str(), value.as_str());

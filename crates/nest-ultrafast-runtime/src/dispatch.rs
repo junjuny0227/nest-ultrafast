@@ -2,12 +2,14 @@
 
 use std::sync::Arc;
 
+use tokio::sync::oneshot;
+
 use crate::{
     Route,
     body::{self, Parsed},
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
-    js::{self, Value, json, number},
+    js::{self, Value, json, number, promise::Settled, timers},
     middleware::{Error, Flow, Layer, Response, status_text},
     path_pattern::PathPattern,
     realm,
@@ -29,10 +31,15 @@ pub(crate) enum NotFound {
     },
 }
 
-/// Handles one request the way the Nest application on Express would: the body
-/// parsers, the routes, the middleware that modules registered at `onModuleInit`
-/// (`layers`), then Nest's not-found handler, or its error handler for an error passed
-/// down the stack.
+/// The reply to a request: ready, or still waiting for a timer (the handler's promise
+/// settles in a later event-loop callback, which sends the reply).
+pub(crate) enum Dispatched {
+    Ready(Outgoing),
+    Pending(oneshot::Receiver<Outgoing>),
+}
+
+/// [`start`], waiting for a pending reply on this thread (outside a tokio runtime).
+#[cfg(test)]
 pub(crate) fn dispatch(
     routes: &[Route],
     layers: &[Box<dyn Layer>],
@@ -40,6 +47,23 @@ pub(crate) fn dispatch(
     request: &RequestHead,
     body: &[u8],
 ) -> Outgoing {
+    match start(routes, layers, not_found, request, body) {
+        Dispatched::Ready(outgoing) => outgoing,
+        Dispatched::Pending(reply) => reply.blocking_recv().expect("a pending reply is sent"),
+    }
+}
+
+/// Handles one request the way the Nest application on Express would: the body
+/// parsers, the routes, the middleware that modules registered at `onModuleInit`
+/// (`layers`), then Nest's not-found handler, or its error handler for an error passed
+/// down the stack.
+pub(crate) fn start(
+    routes: &[Route],
+    layers: &[Box<dyn Layer>],
+    not_found: &NotFound,
+    request: &RequestHead,
+    body: &[u8],
+) -> Dispatched {
     // `app.use(json())` and `app.use(urlencoded())` run before any route.
     let content_length = request.header("content-length");
     let has_body = request.header("transfer-encoding").is_some()
@@ -82,16 +106,42 @@ pub(crate) fn dispatch(
         // From the guards to `res.json`, and through every microtask the handler
         // causes, Node runs the request without another request's code in between.
         let _realm = realm::enter();
+        let outcome = (route.handler)(&input);
+        js::run_microtasks();
         // Nest sets the status and the `@Header()` headers after the guards and
         // before the interceptors and pipes run, so they stay on an error reply from
         // a pipe or the handler (which only changes the status), not on one from a
-        // guard.
-        return match settle((route.handler)(&input)) {
-            Ok(value) => reply(request, route.status, &route.headers, &value),
-            Err(thrown) if input.has_route_headers() => {
-                reply_thrown(request, &route.headers, &thrown)
+        // guard. Headers set while the pipeline ran stay on any reply.
+        let answer = {
+            let (request, status, route_headers) =
+                (request.clone(), route.status, route.headers.clone());
+            move |settled: Settled| {
+                let headers = input.reply_headers(&route_headers);
+                match settled {
+                    Ok(value) => reply(&request, status, &headers, &value),
+                    Err(thrown) => reply_thrown(&request, &headers, &thrown),
+                }
             }
-            Err(thrown) => reply_thrown(request, &[], &thrown),
+        };
+        // `await` of what the handler returned (Nest awaits a promise).
+        return match outcome {
+            Ok(Value::Promise(promise)) => match promise.result() {
+                Some(settled) => Dispatched::Ready(answer(settled)),
+                // Waiting for a timer: the timer's callback settles the promise, and
+                // the reply goes out from that callback's microtasks, as `res.json`
+                // does in Node. Other requests run in the meantime.
+                None if timers::pending() => {
+                    let (send, receive) = oneshot::channel();
+                    promise.then(move |settled| {
+                        let _ = send.send(answer(settled));
+                    });
+                    Dispatched::Pending(receive)
+                }
+                None => Dispatched::Ready(answer(Err(Thrown::unsupported(
+                    "a handler whose promise never settles".to_owned(),
+                )))),
+            },
+            other => Dispatched::Ready(answer(other)),
         };
     }
 
@@ -104,27 +154,27 @@ pub(crate) fn dispatch(
         match flow {
             Flow::Next => {}
             Flow::Error(error) => pending = Some(error),
-            Flow::Done(outgoing) => return outgoing,
+            Flow::Done(outgoing) => return Dispatched::Ready(outgoing),
         }
     }
     if let Some(error) = pending {
-        return nest_error_handler(request, &response, error);
+        return Dispatched::Ready(nest_error_handler(request, &response, error));
     }
 
     if let NotFound::Prefixed { prefix, excluded } = not_found
         && !prefix.matches_start(path)
         && !excluded.iter().any(|route| route.matches(path))
     {
-        return express::final_handler_not_found(request);
+        return Dispatched::Ready(express::final_handler_not_found(request));
     }
     // Nest registers a final handler that throws
     // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
     let message = format!("Cannot {} {}", request.method, request.original_url);
-    reply_thrown(
+    Dispatched::Ready(reply_thrown(
         request,
         &[],
         &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
-    )
+    ))
 }
 
 /// A body parser's error as `next(err)` passes it: Nest maps it to `thrown`.
@@ -193,21 +243,6 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
         );
     }
     reply_thrown(request, &response.headers, &thrown)
-}
-
-/// `await` of what the handler returned (Nest awaits a promise), after the microtask
-/// queue ran dry: nothing a translated handler does waits for I/O, so every promise it
-/// returns is settled by then.
-fn settle(outcome: Result<Value, Thrown>) -> Result<Value, Thrown> {
-    js::run_microtasks();
-    match outcome? {
-        Value::Promise(promise) => promise.result().unwrap_or_else(|| {
-            Err(Thrown::unsupported(
-                "a handler whose promise never settles".to_owned(),
-            ))
-        }),
-        value => Ok(value),
-    }
 }
 
 /// `ExpressAdapter.reply(response, body, status)`
@@ -473,6 +508,51 @@ mod tests {
             body(&out),
             r#"{"message":"gone","error":"Not Found","statusCode":404}"#
         );
+    }
+
+    #[test]
+    fn a_handler_waiting_for_a_timer_lets_other_requests_run() {
+        // `async wait() { await new Promise((r) => setTimeout(r, 200)); return this.n; }`
+        // and `bump() { return ++this.n; }`: while `wait` waits, `bump` runs, as on
+        // Node's event loop, and `wait` then reads what `bump` wrote.
+        let counter = std::sync::Arc::new(crate::js::Shared::new(Value::Number(0.0)));
+        let (read, write) = (
+            std::sync::Arc::clone(&counter),
+            std::sync::Arc::clone(&counter),
+        );
+        let routes = std::sync::Arc::new(vec![
+            Route::new(Method::Get, "/wait", 200, move |_| {
+                let field = std::sync::Arc::clone(&read);
+                Ok(js::async_fn(async move {
+                    js::await_value(js::timers::delay(&Value::Number(200.0))?).await?;
+                    Ok(field.borrow().clone())
+                }))
+            })
+            .header("X-Trace", "on"),
+            Route::new(Method::Post, "/bump", 201, move |_| {
+                let new = crate::js::add(&write.borrow().clone(), &Value::Number(1.0))?;
+                *write.borrow() = new.clone();
+                Ok(new)
+            }),
+        ]);
+        let waiting = {
+            let routes = std::sync::Arc::clone(&routes);
+            std::thread::spawn(move || {
+                dispatch(&routes, &[], &NotFound::Nest, &request("GET", "/wait"), b"")
+            })
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let bumped = dispatch(
+            &routes,
+            &[],
+            &NotFound::Nest,
+            &request("POST", "/bump"),
+            b"",
+        );
+        assert_eq!((bumped.status, body(&bumped)), (201, "1"));
+        let out = waiting.join().unwrap();
+        assert_eq!((out.status, body(&out)), (200, "1"));
+        assert_eq!(out.header("x-trace"), Some("on"));
     }
 
     #[test]

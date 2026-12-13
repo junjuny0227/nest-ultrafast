@@ -561,6 +561,7 @@ fn expr(e: &Expr, ctx: &Ctx<'_>) -> Result<String, String> {
             )
         }
         Expr::AppUrl => "Value::str(url)".to_owned(),
+        Expr::Delay { ms } => format!("js::timers::delay(&{})?", expr(ms, ctx)?),
     })
 }
 

@@ -539,8 +539,8 @@ class Compiler {
       this.observableOk = false;
       return { kind: 'await', value: this.expression(node.expression) };
     }
-    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Promise') {
-      throw new Unsupported(node, '`new Promise()` is not supported yet', PROMISE_HELP);
+    if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'Promise' && this.isGlobal(resolveSymbol(this.checker, node.expression))) {
+      return this.delay(node);
     }
     if (ts.isNewExpression(node)) return this.newExpression(node);
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
@@ -588,8 +588,8 @@ class Compiler {
     throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
   }
 
-  /** Node's global `console` (declared by @types/node, and by the DOM library if loaded). */
-  isGlobalConsole(symbol) {
+  /** A global of Node (`console`, `setTimeout`): declared by @types/node, or by the default library. */
+  isNodeGlobal(symbol) {
     return (symbol?.declarations ?? []).some((declaration) => {
       const file = declaration.getSourceFile();
       return this.program.isSourceFileDefaultLibrary(file) || file.fileName.includes('/node_modules/@types/node/');
@@ -868,7 +868,7 @@ class Compiler {
         return this.promiseCall(node, name);
       }
       // `console.log(...)`
-      if (ts.isIdentifier(receiver) && receiver.text === 'console' && this.isGlobalConsole(resolveSymbol(this.checker, receiver))) {
+      if (ts.isIdentifier(receiver) && receiver.text === 'console' && this.isNodeGlobal(resolveSymbol(this.checker, receiver))) {
         if (!CONSOLE_METHODS.has(name)) throw new Unsupported(node, `\`console.${name}()\` is not supported yet`, SUBSET_HELP);
         return { kind: 'call', callee: `console.${name}`, args: node.arguments.map((arg) => this.expression(arg)) };
       }
@@ -1034,6 +1034,35 @@ class Compiler {
       reflectedStringKeys.push({ key: key.value, node });
     }
     return key;
+  }
+
+  /**
+   * `new Promise((resolve) => setTimeout(resolve, ms))`, the one promise a program
+   * builds itself: fulfilled with `undefined` by a timer (`js/timers.rs`).
+   */
+  delay(node) {
+    const fail = () => {
+      throw new Unsupported(node, '`new Promise()` is supported only as `new Promise((resolve) => setTimeout(resolve, ms))` yet', PROMISE_HELP);
+    };
+    const [executor, ...rest] = node.arguments ?? [];
+    const fn = executor && unwrap(executor);
+    if (!fn || rest.length > 0 || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn))) fail();
+    if ((ts.getModifiers(fn) ?? []).length > 0 || fn.parameters.length !== 1 || !ts.isIdentifier(fn.parameters[0].name)) fail();
+    const resolve = resolveSymbol(this.checker, fn.parameters[0].name);
+    let call = fn.body;
+    if (ts.isBlock(call)) {
+      const [only, ...more] = call.statements;
+      if (!only || more.length > 0 || !ts.isExpressionStatement(only)) fail();
+      call = only.expression;
+    }
+    call = unwrap(call);
+    if (!ts.isCallExpression(call) || !ts.isIdentifier(unwrap(call.expression)) || call.arguments.length !== 2) fail();
+    const timer = resolveSymbol(this.checker, unwrap(call.expression));
+    if (unwrap(call.expression).text !== 'setTimeout' || !this.isNodeGlobal(timer)) fail();
+    const [callback, ms] = call.arguments;
+    if (!ts.isIdentifier(unwrap(callback)) || resolveSymbol(this.checker, unwrap(callback)) !== resolve) fail();
+    if (ts.isSpreadElement(ms)) fail();
+    return { kind: 'delay', ms: this.expression(ms) };
   }
 
   /** `new Entity(...)` of a class of the application without decorators ([`compileEntities`]). */

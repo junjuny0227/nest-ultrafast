@@ -2,7 +2,7 @@
 //! `context.switchToHttp().getRequest()` gives it to guards and interceptors.
 
 use std::sync::{
-    OnceLock,
+    Mutex, OnceLock, PoisonError,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -30,6 +30,9 @@ pub struct Request {
     /// Whether an error reply carries the route's `@Header()` headers: Nest sets them
     /// after the guards ran, so an exception from a guard goes out without them.
     route_headers: AtomicBool,
+    /// Headers set on the response while the pipeline runs (`res.setHeader()` through
+    /// the HTTP adapter), in order. They stay on whatever reply goes out.
+    set_headers: Mutex<Vec<(String, String)>>,
 }
 
 impl Request {
@@ -42,7 +45,39 @@ impl Request {
             headers_object: OnceLock::new(),
             js_object: OnceLock::new(),
             route_headers: AtomicBool::new(true),
+            set_headers: Mutex::new(Vec::new()),
         }
+    }
+
+    /// `res.setHeader(name, value)` while the pipeline runs: it replaces a header of
+    /// the same name (case-insensitively), also a route's `@Header()`.
+    pub fn set_response_header(&self, name: &str, value: &str) {
+        let mut headers = self
+            .set_headers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+        headers.push((name.to_owned(), value.to_owned()));
+    }
+
+    /// The headers a reply carries: the route's `@Header()` headers (when Nest set
+    /// them), then the ones set while the pipeline ran, each replacing its namesake.
+    pub(crate) fn reply_headers(&self, route: &[(String, String)]) -> Vec<(String, String)> {
+        let mut headers = if self.has_route_headers() {
+            route.to_vec()
+        } else {
+            Vec::new()
+        };
+        for (name, value) in self
+            .set_headers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
+            headers.push((name.clone(), value.clone()));
+        }
+        headers
     }
 
     /// The route's guards run before Nest sets the status and the `@Header()` headers.

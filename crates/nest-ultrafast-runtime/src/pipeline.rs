@@ -92,6 +92,11 @@ impl ExecutionContext {
         self.request.js_object()
     }
 
+    /// `httpAdapter.setHeader(context.switchToHttp().getResponse(), name, value)`
+    pub fn set_response_header(&self, name: &str, value: &str) {
+        self.request.set_response_header(name, value);
+    }
+
     /// `context.getClass().name` or `context.getHandler().name`
     pub fn name(&self, target: Target) -> Value {
         Value::str(match target {

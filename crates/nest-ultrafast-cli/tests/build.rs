@@ -62,7 +62,7 @@ fn emit_prints_ir_and_generated_rust() {
     let (success, stdout, stderr) =
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":8"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":9"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -143,7 +143,7 @@ fn emit_translates_guards_interceptors_and_validation() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":8",
+        "\"irVersion\":9",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         "let global_pipes: Vec<pipeline::Pipe> = vec![validation::validation_pipe(",
@@ -224,7 +224,7 @@ fn unsupported_async_forms_fail_the_build_with_every_location() {
         ),
         (
             "src/jobs.service.ts:26:12",
-            "`new Promise()` is not supported yet",
+            "`new Promise()` is supported only as `new Promise((resolve) => setTimeout(resolve, ms))` yet",
         ),
         (
             "src/jobs.service.ts:30:12",

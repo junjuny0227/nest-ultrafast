@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 8;
+pub const IR_VERSION: u32 = 9;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -851,6 +851,10 @@ pub enum Expr {
     },
     /// `this` in an entity's constructor or getter: the instance.
     This,
+    /// `new Promise((resolve) => setTimeout(resolve, ms))`
+    Delay {
+        ms: Box<Expr>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
