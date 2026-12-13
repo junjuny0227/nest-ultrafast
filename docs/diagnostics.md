@@ -572,6 +572,8 @@ checks two things where the package is used:
 | Package | Versions | What runs with it (pinned) | Translated |
 | --- | --- | --- | --- |
 | `@nestjs/serve-static` | 12.1.1 | `express` (any 5.x, as the core), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
+| `@nestjs/cache-manager` | 12.0.5 | `cache-manager` 7.2.9, `keyv` 5.6.0 | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
+| `@nestjs/event-emitter` | 12.0.3 | `eventemitter2` 6.4.9 | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
 object literal of them, a `const` holding one, or, for a path, `join`/`resolve`/`dirname`
@@ -618,6 +620,41 @@ reproduce: it supports send 1.2.1``. After the frontend, the translator checks w
 needs the whole program: ``` `exclude` entry "/api/{" of `ServeStaticModule.forRoot()` is
 not a path: ... ``` (path-to-regexp 8's own error) and ``` `useGlobalPrefix` with the
 global prefix ":v" is not supported yet: only plain prefixes such as 'api' are ```.
+
+For `@nestjs/cache-manager` and `@nestjs/event-emitter`, the fixture
+`crates/nest-ultrafast-cli/tests/fixtures/unsupported-cache-events` gives fourteen, among
+them:
+
+```
+error[NU0010]: `CacheInterceptor` of @nestjs/cache-manager is supported by class only (`@UseInterceptors(CacheInterceptor)` or `{ provide: APP_INTERCEPTOR, useClass: CacheInterceptor }`): Nest creates it with its dependencies
+  --> src/app.module.ts:8:18
+error[NU0010]: `@CacheTTL()`: a function is not supported here
+  --> src/app.module.ts:11:13
+error[NU0010]: `async` is not supported yet: nest-ultrafast calls listeners synchronously, as eventemitter2 does without it
+  --> src/app.module.ts:25:19
+   = help: nest-ultrafast reads `EventEmitterModule.forRoot()` with the literal option `global`, `emit` and `emitAsync` of an injected `EventEmitter2`, and `@OnEvent(event)` with a string event and the literal options `prependListener`, `priority` and `suppressErrors: true`
+error[NU0010]: `listenerCount()` of `EventEmitter2` (@nestjs/event-emitter) is not supported yet
+  --> src/app.module.ts:29:24
+   = help: nest-ultrafast supports `emit()`, `emitAsync()` of `EventEmitter2`
+error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
+  --> src/app.module.ts:35:48
+```
+
+Other messages: ``` `CacheModule.registerAsync()` of @nestjs/cache-manager is not
+supported yet ```, ``` `x` is not an option of `CacheModule.register()` that
+nest-ultrafast supports ``` (`max`, `namespace`, `refreshThreshold`, `nonBlocking`, ...),
+``` `ttl` must be a number of milliseconds here ```, ``` `@CacheKey()` takes a string
+here (a factory function is not supported yet) ```, ``` `x` is not an option of
+`EventEmitterModule.forRoot()` that nest-ultrafast supports ``` (`wildcard`, `delimiter`,
+`maxListeners`, `ignoreErrors`, ...), ``` `@OnEvent()` takes a string event name here
+(symbols and arrays are not supported yet) ```, ``` `suppressErrors` is supported as
+`true` (the default) only ``` (with `false` a listener's error becomes an unhandled
+rejection that ends the Node process), ``` `nextTick` / `promisify` / `objectify` is not
+supported yet ```, ``` `priority` must be a finite number here ```, ``` injecting
+`EventEmitterReadinessWatcher` of @nestjs/event-emitter is not supported yet ```, ``@OnEvent()``
+on a class instead of a method, and
+``@nestjs/cache-manager runs keyv 5.6.1, which nest-ultrafast does not reproduce: it supports
+keyv 5.6.0``.
 
 ## Requests the build cannot see
 
