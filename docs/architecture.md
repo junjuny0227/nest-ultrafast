@@ -531,9 +531,24 @@ Two consequences are recorded, not hidden:
   Nest all read the same value. hyper serves a connection's pipelined requests one after
   another, so nest-ultrafast does not interleave them. Browsers do not pipeline; this is
   listed in [diagnostics.md](diagnostics.md#known-differences).
-- **Real I/O.** Once translated code can wait for real I/O (a database, `fetch`,
-  timers), the lock will have to be released while that I/O is pending, where Node's
-  event loop would run other callbacks. Not at every `await`.
+- **Real I/O.** When translated code waits for real I/O, the lock is released while it
+  is pending, where Node's event loop would run other callbacks. Not at every `await`.
+  Timers are the first such wait ([Timers](#timers)); a database or `fetch` would be
+  next.
+
+### Timers
+
+Since IR v9 the core translates `new Promise((resolve) => setTimeout(resolve, ms))` (the
+20-cache sample's delay) and nothing else of `setTimeout` or `new Promise`
+(`crates/nest-ultrafast-runtime/src/js/timers.rs`). The delay follows Node's rules
+(`after * 1`; anything outside 1 to 2^31 - 1 is 1 ms), due timers fire in expiry order
+and then creation order, and each fired timer is one event-loop callback: a driver
+thread takes the realm lock, resolves the promise and drains the microtask queue. A
+handler waiting for a timer does not hold the lock: the dispatcher waits for its promise
+outside the realm, so other requests run meanwhile, as on Node's event loop (a request
+that arrives during the wait can change what the waiting handler reads after it), and
+the reply goes out from the timer's callback, with the headers set while the pipeline
+ran.
 
 A promise is never left unobserved: the frontend only lets promises be awaited,
 returned or combined, so a rejection always has a handler, as in the Node app (which
@@ -547,7 +562,8 @@ Most corpus apps that do not build are blocked by a package rather than by Nest'
 (31 of 34 before M5, see [corpus/README.md](../corpus/README.md)): `ServeStaticModule`,
 `CacheModule`, `EventEmitterModule`, `TypeOrmModule`, ... A package's behavior has to be
 reproduced like Express's and Nest's, and checked the same way. M5 adds the layer those
-packages go into, and `@nestjs/serve-static` as its first package.
+packages go into, and three packages: `@nestjs/serve-static`, `@nestjs/cache-manager` and
+`@nestjs/event-emitter`.
 
 ### One module per package, in each half
 
@@ -556,9 +572,9 @@ and has one module in each of the three places that know something about it:
 
 | Half | File | What it knows |
 | --- | --- | --- |
-| frontend | `frontend/lib/packages/serve-static.mjs` | which exports it handles (`ServeStaticModule.forRoot`), which versions are supported, how the call's options are read and checked; it records them as facts in the IR |
-| translate | `crates/nest-ultrafast-translate/src/packages/serve_static.rs` | what a module of the package means to the program: checks that need the whole program (the global prefix, path syntax), and the Rust code for what its `onModuleInit` mounts |
-| runtime | `crates/nest-ultrafast-runtime/src/packages/serve_static/` | what the package does while the app runs |
+| frontend | `frontend/lib/packages/<name>.mjs` (`serve-static.mjs`, `cache-manager.mjs`, `event-emitter.mjs`) | which exports it handles (`ServeStaticModule.forRoot`, `CacheInterceptor`, `@OnEvent`), which versions are supported, how the call's options are read and checked; it records them as facts in the IR |
+| translate | `crates/nest-ultrafast-translate/src/packages/<name>.rs` | what the package means to the program: checks that need the whole program (the global prefix, path syntax), what its modules provide and export, and the Rust code for what it mounts, creates and subscribes |
+| runtime | `crates/nest-ultrafast-runtime/src/packages/<name>/` | what the package does while the app runs |
 
 Each half has a **registry**: `PACKAGES` in `frontend/lib/packages/index.mjs` and in
 `crates/nest-ultrafast-translate/src/packages/mod.rs` (a `Package` trait object per
@@ -581,8 +597,82 @@ package). The core asks the registry and never names a package:
   error handler.
 
 A package module is a module of the container like the application's own: it takes part
-in the scan, the container order and the hook order. What it provides is invisible to
-the application (`ServeStaticModule` exports nothing), so its IR lists are empty.
+in the scan, the container order and the hook order. Its IR lists are empty; what it
+provides and exports comes from the translator's package module (`Package::module`).
+
+### What a package can contribute
+
+serve-static only mounts middleware. cache-manager and event-emitter need four more
+kinds of export, and each is one field of the frontend package module, one method of
+the translator's `Package` trait and runtime code, with the core still asking the
+registry:
+
+| Kind | Example | Frontend (`index.mjs`) | Translate (`Package`) | Runtime |
+| --- | --- | --- | --- | --- |
+| module | `CacheModule.register()`, `EventEmitterModule.forRoot()` | `modules`: reads the call's options | `module`: providers, exports, globality, and the classes that make them (a `di::Factory` each) | the factory's value (`Cache`, `EventEmitter`) and its methods by name (`Factory::dispatch`) |
+| injectable | `EventEmitter2` as a parameter type, `@Inject(CACHE_MANAGER)`, `Cache` | `injectables`: the token (IR `Token::Package`) and the methods translated code may call on it | `classes`: the token's class; the module's providers resolve it | `di::call` reaches the methods through the factory's dispatch |
+| enhancer class | `@UseInterceptors(CacheInterceptor)`, `APP_INTERCEPTOR` with `useClass` | `enhancers`: by class only (IR `Enhancer::Package`); `new CacheInterceptor()` is NU0010 | `classes` (its constructor parameters, resolved with Nest's rules) and `enhancer` (the interceptor made from the container's instance) | `pipeline::Interceptor` |
+| decorator | `@CacheTTL()`, `@CacheKey()`, `@OnEvent()` | `decorators`: `metadata` ones are `SetMetadata` (read by the `Reflector`), `method` ones are recorded on the method (IR `Method.decorators`) | `items`: Rust statics built from the whole program (every `@OnEvent()` listener) | a lifecycle hook of the package's class uses them with `di::discovered()` |
+
+`di::discovered()` is Nest's `DiscoveryService`: the class instances of every module's
+providers (container order, `providers` order, aliases left out), then of every
+module's controllers. A controller method whose only decorators are a package's method
+decorators is not a route.
+
+### @nestjs/cache-manager
+
+`CacheModule.register(options)` without `stores` is cache-manager 7's `createCache()`
+over one Keyv 5 instance with a `Map` and no serializer: an entry holds the value itself
+(an object is cached by reference). `set(key, value, ttl)` uses `ttl ?? options.ttl` in
+**milliseconds**; Keyv turns `0` into no expiry and a number into `expires =
+Date.now() + ttl`, and `get` deletes and misses an entry once `Date.now() > expires`
+(so a negative TTL has expired at once). Each `register()` call is a cache of its own;
+`isGlobal` makes it visible everywhere, and a module's own import wins over the global
+one. `Cache` is an alias of `CACHE_MANAGER` (`useExisting`).
+
+`CacheInterceptor` is created by the container in the module of the controller (or of
+the `APP_INTERCEPTOR` provider), with that module's `CACHE_MANAGER`. Its key is
+`@CacheKey()` of the handler if there is one, whatever the method, else
+`request.originalUrl` of a `GET` request (path and query as sent, global prefix
+included), else nothing and the request is not cached (`HEAD`, `POST`, ...). The TTL is
+`@CacheTTL()` of the handler, else of the class, else the module's. It sets
+`X-Cache: HIT` or `MISS` before the handler runs (so a miss's exception keeps it),
+answers a hit with `of(value)` without running the handler or the pipes, and on a miss
+stores what the handler emits in a `tap` nobody awaits; a cached `null` or `undefined`
+is a miss. Express's freshness check still runs on a hit (`If-None-Match` gives a 304).
+
+The sample delays its handler with `await new Promise(resolve => setTimeout(resolve,
+3000))`, which the core supports since IR v9 (see [Timers](#timers)), so concurrent
+requests for a new key all miss, as in Node.
+
+### @nestjs/event-emitter
+
+`EventEmitterModule.forRoot()` is global by default and provides one `EventEmitter2`
+(eventemitter2 6 without wildcards): listeners by event name, in the order they were
+added, `prependListener` putting one first. `emit(event, ...args)` calls the listeners
+of the event synchronously, on a copy of the list, and returns whether there was one;
+`emit('error')` without a listener throws (a 500 from a handler). `emitAsync` calls them
+the same way and returns `Promise.all` of their results. Names are plain property keys:
+`order.*` is an event name like any other.
+
+The package's `EventSubscribersLoader` subscribes the listeners in its
+`onApplicationBootstrap`, so an event emitted in an `onModuleInit` (or an application
+provider's `onApplicationBootstrap` that runs before it) reaches nobody. It walks the
+`DiscoveryService` order, each instance's methods in declaration order and each
+method's `@OnEvent()`s bottom to top, then registers the prepended subscriptions by
+ascending priority (each one prepended, so the highest runs first) and then the others
+by descending priority, ties in discovery order. Each listener is Nest's wrapper, an
+async function `try { return await instance[method](...args) } catch (e) {
+logger.error(...) }`: a listener that throws stops neither the others nor the emitting
+code, its error goes to stderr, and in `emitAsync`'s results it is `undefined`. An async
+listener runs up to its first `await` during `emit()`; the rest runs in the microtasks
+after the handler. The listeners are removed in `onApplicationShutdown`.
+
+What would change when or whether listeners run is not reproduced and is NU0010:
+wildcards and the other emitter options, `async`/`nextTick`/`promisify` listeners,
+`suppressErrors: false`, array or symbol events. eventemitter2's max-listeners warning
+(more than 10 listeners for one event) is a Node process warning on stderr and is not
+printed.
 
 ### Why it looks like this
 
@@ -647,11 +737,13 @@ directory (`FsPath::Cwd`).
 ### Version policy
 
 A package's support is written against, and difftested with, specific installed
-versions, which the package module lists: `@nestjs/serve-static` 12.1.1. The frontend
-reads the installed `package.json` next to the declaration it resolved, and also checks
-the packages the support reproduces, resolved the way Node loads them from it (for
+versions, which the package module lists: `@nestjs/serve-static` 12.1.1,
+`@nestjs/cache-manager` 12.0.5, `@nestjs/event-emitter` 12.0.3. The frontend reads the
+installed `package.json` next to the declaration it resolved, and also checks the
+packages the support reproduces, resolved the way Node loads them from it (for
 serve-static: `express`, then its `serve-static` 2.2.1, `send` 1.2.1, `mime-types`
-3.0.2, `mime-db` 1.54.0). Any other version fails the build with `NU0010` at the call,
+3.0.2, `mime-db` 1.54.0; for cache-manager: `cache-manager` 7.2.9, then its `keyv`
+5.6.0; for event-emitter: `eventemitter2` 6.4.9). Any other version fails the build with `NU0010` at the call,
 rather than produce a binary that may answer differently. Supporting a new version
 means rerunning the difftest against it and adding it to the list; exact versions, not
 ranges, because only those were compared.
@@ -671,20 +763,14 @@ ranges, because only those were compared.
 4. A difftest app that uses every supported option, the corpus app's cases, and the
    package's row in [diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version).
 
-The next packages need kinds of export that serve-static does not have, and the layer is
-meant to grow there, in the same three places: an **injectable service** of a package
-(`EventEmitter2` injected by class, `CACHE_MANAGER` by token) is a provider the package
-module contributes and exports, with a runtime value the translator's package module
-builds; a **decorator** on application classes (`@OnEvent`) is a fact the frontend's
-package module reads from the class and the runtime package wires; an **enhancer class**
-of a package (`CacheInterceptor` in `@UseInterceptors`) is an interceptor the runtime
-package implements. Each becomes a field of the frontend package module, a method of
-the `Package` trait and a runtime module; the core keeps asking the registry.
+A package with services, enhancers or decorators fills the other fields and trait
+methods ([What a package can contribute](#what-a-package-can-contribute)); cache-manager
+and event-emitter are the examples.
 
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-8: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+10: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -692,7 +778,10 @@ controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 string and symbol tokens, a dependency's `optional`, `kind` and `usage`, modules'
 `metatype`, `global`, `dynamicImports` and `args`, and exports by token; version 7 the
 bootstrap's global prefix and exclusions, shutdown hooks, `module.hot` and the entities; version 8 a module's `package`
-record, the call of a supported package's dynamic module). On the Rust side it is
+record, the call of a supported package's dynamic module; version 9 the
+`new Promise(resolve => setTimeout(resolve, ms))` expression; version 10 a package's
+tokens (`Token::Package`), enhancer classes (`Enhancer::Package`) and method decorators
+(`Method.decorators`)). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
