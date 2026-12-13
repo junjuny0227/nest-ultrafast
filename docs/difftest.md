@@ -59,10 +59,23 @@ listed in `difftest/engine.json` (`{ "apps": [...] }`): the apps expected to mat
 engine mode. An app is added to the list once it matches; the default run stays native
 and still covers every app.
 
-At M6 the list is `hello-world` (28/28), `params` (104/104), `di` (45/45), `providers`
-(43/43) and `async` (46/46). The other apps stop at their engine-mode diagnostics
-(`NU0011`): `bootstrap` and `pipeline` use entities, guards and interceptors, the
-package apps their packages.
+At M6 the list is every app: `hello-world` (28/28), `params` (104/104), `di` (45/45),
+`providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
+`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (30/30).
+
+`node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine` run the
+wiring and shutdown checks (below) with `build --engine`: 14/14 and 3/3. The wiring is
+checked before anything is lowered, in both backends, so `--engine` shows that an
+engine build stops with the same `NU0009` instead of attaching a program; the engine's
+container itself reports a wiring error with Nest's words too (a unit test of
+`crates/nest-ultrafast-engine/src/app.rs`). `shutdown.mjs --engine` builds the engine
+first, like `run.mjs --engine`.
+
+**Negative controls** (M6, each reverted after the run): with the VM's RxJS `map`
+running as `tap`, `pipeline` dropped to 37/59 (every case whose interceptor maps the
+response); with entity getters returning `undefined`, `bootstrap` dropped to 46/56 (the
+serializer and getter cases); with the engine's event-emitter package ignoring
+`@OnEvent({ priority })`, `event-emitter` dropped to 23/30 (the listener-order cases).
 
 ## Normalization
 

@@ -660,41 +660,27 @@ keyv 5.6.0``.
 
 `nest-ultrafast build --engine` (M6, see
 [architecture.md](architecture.md#engine-mode)) runs the application on the prebuilt
-engine. What the engine cannot run yet fails the build there, at the construct, even
-when the native build (without `--engine`) translates it: an engine build never leaves
-code out and never falls back to the native backend on its own. The construct still has
-to pass every other check first, so a program with other diagnostics reports those.
+engine. What the engine cannot run fails the build there, at the construct, even when
+the native build (without `--engine`) translates it: an engine build never leaves code
+out and never falls back to the native backend on its own. The construct still has to
+pass every other check first, so a program with other diagnostics reports those.
 
-Rejected so far (LIR 1): classes created with `new` (entities, reported at the class),
-modules, tokens and decorators of supported packages, guards, interceptors, pipes other
-than `ParseIntPipe`, `ParseFloatPipe` and `ParseBoolPipe` (at the decorator's route or
-class, or at `app.useGlobal*()`), `APP_GUARD`/`APP_INTERCEPTOR`/`APP_PIPE` providers,
-methods taking an `ExecutionContext` or a `CallHandler`, and, in method bodies (at the
-method), `context.switchToHttp().getRequest()`, `context.getClass()`/`getHandler()`,
-`Reflector`, `request.query`, `next.handle()`, RxJS `pipe()`, and an arrow function used
-as a value. Application-level constructs are reported before bodies are lowered.
-
-`difftest/apps/bootstrap` gives:
+Since LIR 2 the engine runs everything the native backend does: guards, interceptors and
+pipes (with `ExecutionContext`, `Reflector`, `request.query`, `next.handle()` and RxJS
+`pipe()`), `APP_*` providers, classes created with `new`, and the supported packages.
+What is left are constructs LIR has no instruction for, reported at the method: an arrow
+function used as a value (``an arrow function used as a value is not supported in engine
+mode yet``), a callback that is not an arrow function, a call of a method that takes an
+`ExecutionContext` or a `CallHandler`, and a package module whose middleware the engine
+cannot mount (at the module call). The frontend rejects the first three in applications
+already (`NU0004`) and every supported package has its engine side, so no difftest app
+reaches `NU0011` today; the translator's tests cover it on hand-written IR:
 
 ```
-error[NU0011]: `new UserEntity()` (a class created with `new`) is not supported in engine mode yet
-  --> src/users/user.entity.ts:4:1
+error[NU0011]: an arrow function used as a value is not supported in engine mode yet
+  --> src/cats.controller.ts:15:3
    = help: the engine (`nest-ultrafast build --engine`) does not run this yet; build without `--engine` to use the native backend, which does
-error[NU0011]: `new RoleEntity()` (a class created with `new`) is not supported in engine mode yet
-  --> src/users/role.entity.ts:3:1
-   = help: the engine (`nest-ultrafast build --engine`) does not run this yet; build without `--engine` to use the native backend, which does
-error[NU0011]: interceptors are not supported in engine mode yet
-  --> src/users/users.controller.ts:18:14
-   = help: the engine (`nest-ultrafast build --engine`) does not run this yet; build without `--engine` to use the native backend, which does
-error: could not translate /path/to/difftest/apps/bootstrap (3 errors)
 ```
-
-Other messages: ``guards are not supported in engine mode yet``, ``pipes other than
-`ParseIntPipe`, `ParseFloatPipe` and `ParseBoolPipe` are not supported in engine mode
-yet``, ``` `APP_GUARD` providers are not supported in engine mode yet ```, ```
-`CacheModule.register()` of @nestjs/cache-manager is not supported in engine mode yet ```,
-``` `@OnEvent()` of @nestjs/event-emitter is not supported in engine mode yet ```, ```
-`Reflector` is not supported in engine mode yet ```.
 
 These codes come from the translator (`crates/nest-ultrafast-translate/src/lower.rs`),
 not the frontend. Problems with the engine binary itself (missing, another LIR

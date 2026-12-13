@@ -823,24 +823,27 @@ them at startup from data.
 them, the engine reads them), and nothing else: no runtime, no Nest semantics.
 
 - **`Program`**: `bootstrap` (port, global prefix, shutdown signals, the statements
-  after `listen()`), `graph` (modules, classes, providers, exports, symbols: the
-  container's input as data), `classes` (each class's fields in constructor order, its
-  hooks, its methods by name), `functions` (every method, handler, `useFactory`,
-  `useValue`, field initializer, metadata value and module argument), `globals`,
-  `values`, `factories` (indices into `functions`), `dtos`, and `routes` (method, path,
-  status, headers, controller instance, handler, metadata, parameters with their
-  readers and pipes).
-- **`Function`**: parameter and slot counts, `async`, the class of `this`, its code,
+  after `listen()`, the middleware package modules mount), `graph` (modules, classes,
+  providers, exports, symbols: the container's input as data), `classes` (each class's
+  fields in constructor order, its hooks, its methods by name), `functions` (every
+  method, handler, `useFactory`, `useValue`, field initializer, metadata value, module
+  argument, entity constructor, getter and `@Transform()`), `globals`, `values`,
+  `factories` (indices into `functions`), `dtos`, `entities`, `instances` (the `new X()`
+  enhancers), `packages` and `package_classes`, and `routes` (method, path, status,
+  headers, controller instance, handler, metadata, guards, interceptors, parameters with
+  their readers and pipes).
+- **`Function`**: parameter and slot counts, what each parameter is (a value, an
+  `ExecutionContext`, a `CallHandler`), `async`, the class or entity of `this`, its code,
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 1) changes with every change an older engine could
-not read or would read differently. It is checked three times: the build reads the
+**Versioning.** `LIR_VERSION` (now 2: LIR 1 had no enhancers, entities or packages)
+changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
 the payload trailer carries the version, so the engine refuses another one before
 parsing; and `decode()` reads the JSON's `lirVersion` before the rest, so a newer
-program is reported as "built for LIR version 2" rather than as an unknown field.
+program is reported as "built for LIR version 3" rather than as an unknown field.
 Then `verify()` checks every index (functions, slots, fields, dependencies, closures,
 classes, modules, tokens) and that `await` appears only in async functions, so the VM
 can index without checks and a corrupt payload fails at startup, not in a request.
@@ -877,15 +880,22 @@ nested block ends.
 
 **Frames and slots.** A call has a vector of slots (parameters first, then every
 `const`, `let`, closure parameter and temporary the lowering allocated; `undefined` at
-the start) and `this` (an engine `Instance`: the injected dependencies by index and the
-fields as `di::Field`s). Calls pad missing arguments with `undefined` and drop extra
-ones, which are still evaluated, as the native backend does.
+the start) and what the call was given besides its arguments (`vm::Call`): `this` (an
+engine `Instance`: the injected dependencies by index and the fields as `di::Field`s),
+the object that is `this` in an entity's code, and a guard's or interceptor's
+`ExecutionContext` and `CallHandler`. Calls pad missing arguments with `undefined` and
+drop extra ones, which are still evaluated, as the native backend does.
 
 **Closures** (arrow functions) run on the slots of the function that contains them: a
 JavaScript closure sees the enclosing *variables*, not copies, and in the supported
 subset an arrow never outlives the call that runs it (it is an array method's callback
 or a local `const` that is only called). So a closure needs no environment object;
 `Iterate` and `CallClosure` set its parameter slots and run its block on the same frame.
+The one closure that outlives its call is an RxJS operator's callback (`map`, `tap`
+inside an interceptor): `RxPipe` gives it a copy of the frame taken when the operator is
+made, and each call runs on a fresh copy of that. That is the JavaScript meaning here
+because the frontend lets such a callback read only locals that are never assigned
+again (the native backend copies the same locals into its Rust closure).
 
 **`async`.** An async function's body is a Rust `async` block that runs the interpreter;
 at `Await` it does `js::await_value(value).await`. `js::async_fn` runs it up to the
@@ -956,21 +966,93 @@ executable applications inject with `postject`). It survives signing without the
 engine, where the trailer is one format for all three. If notarization (M8) needs it,
 only `attach`/`find` change.
 
+### Guards, interceptors, pipes and entities
+
+LIR 2 carries the request pipeline the way `pipeline::run` takes it:
+
+- **Enhancer lists per route.** `Route::guards` and `Route::interceptors`, and each
+  parameter's `pipes`, are complete and in Nest's order: the `APP_*` providers (in the
+  container's module order), then `app.useGlobal*()`, then the controller's, then the
+  handler's (and the parameter's own pipes; `@Headers()` gets none, not even the global
+  ones). The lowering expands the global ones into every route, so a backend builds each
+  route from its own lists and never re-derives Nest's order. Expanding costs nothing at
+  run time: an enhancer is data that names a shared instance.
+- **What an enhancer is.** A parse pipe, `ValidationPipe` (with its options),
+  `ClassSerializerInterceptor`, `Class` (the container's instance of an application
+  class in a module, as an injectable or as an `APP_*` provider), `Instance` (a
+  `new X()`, created once at startup in the order the native backend creates them,
+  before the container), or `Package` (an enhancer class of a package, below). `Class`
+  and `Instance` name the method to call (`canActivate`, `intercept`, `transform`) and
+  `args`, what each of its parameters gets (`Context`, `Next`, `Value`, `Metadata`,
+  `Undefined`). The lowering decides that, as it decides argument evaluation elsewhere,
+  so neither backend has to know Nest's enhancer interfaces.
+- **The context is not a value.** `ExecutionContext` and `CallHandler` are Rust objects
+  of the runtime, not JavaScript values, and the frontend lets code only use them in set
+  ways (`context.switchToHttp().getRequest()`, `context.getClass()`,
+  `this.reflector.get(key, context.getHandler())`, `next.handle()`). So a function lists
+  its `param_kinds`, such a parameter keeps its slot (holding `undefined`), the frame
+  holds the object, and dedicated instructions read it: `ContextRequest`,
+  `ContextName`, `Reflect` and `Handle`, each naming the parameter's slot. Rejected: a
+  host-object variant of `Value` that could hold them. It would let them flow anywhere a
+  value can, which neither the frontend nor the native backend's types allow, and
+  every `Value` match in the runtime would have to handle it.
+- **Entities.** A class created with `new` has a constructor function (the field
+  initializers, defined with `Define` or assigned with `Set` as
+  `useDefineForClassFields` says, then the constructor's body; what it returns is
+  dropped), getters, and `@Transform()` functions, and the class-transformer metadata
+  that applies to `instanceToPlain`, already filtered by the lowering. Their code has an
+  `entity` instead of a `class`: `This` pushes the instance, a JavaScript object of the
+  runtime's `js::Class`. The engine makes that `js::Class` at startup, with getters and
+  transforms that call back into the VM; for that, `js::Getter` and `js::Transform` are
+  `&'static dyn Fn` rather than function pointers (the native backend passes a reference
+  to the generated function).
+
+### Packages in engine mode
+
+The packages go through the same registries as in the native backend, one module per
+package on each side, and the core never names one:
+
+- The translator's package module (`crates/nest-ultrafast-translate/src/packages/`)
+  writes, next to its Rust for the native backend, the same things as data: each
+  package class's factory data, the `onModuleInit` middleware's configuration
+  (`Package::layers`), and what the whole program contributes (`Package::data`: the
+  `@OnEvent()` listeners).
+- The program lists the packages it uses (`packages`, by specifier), the package
+  classes after the application's in the graph (`package_classes`, each with its
+  package, its name and its factory data, or none for a class that is only a token),
+  the middleware in hook order (`bootstrap.layers`) and package enhancers
+  (`Enhancer::Package`).
+- The engine links every supported package (it is built before any application
+  exists). Its package module of the same specifier
+  (`crates/nest-ultrafast-engine/src/packages/`) turns the data into the runtime's
+  `di::Factory`s, `Layer`s and interceptors: exactly what the generated `main()` of the
+  native backend builds from the same runtime functions.
+- The data's shapes live in `nest_ultrafast_lir::packages`, one module per package,
+  with `deny_unknown_fields`: the writer and the reader share one definition, and a
+  change of a shape is a change of `LIR_VERSION`. The `Program` type itself only holds
+  JSON values there, so adding a package adds a module on each side, not a variant to
+  the core types. Rejected: **a typed variant per package in `Program`** (the LIR core
+  would name every package, against the rule that only the registries do); **passing
+  the frontend's option JSON through** (the engine would then depend on the IR's format
+  and version, which LIR exists to hide).
+
 ### What the engine runs today
 
-LIR 1 covers controllers and providers with constructor and property injection
-(static, by-name and value dependencies), fields, `useValue`/`useFactory`/`useClass`/
-`useExisting`, string and symbol tokens, dynamic and global modules with their
-arguments, lifecycle and shutdown hooks, the global prefix, the statements after
-`listen()`, `@Param`/`@Query`/`@Body`/`@Headers` with the parse pipes (also global),
-`@HttpCode`, `@Header`, `SetMetadata` values, and every statement and expression of
-the subset but the pipeline-only ones. Not yet (each a located `NU0011`): classes
-created with `new` (entities), supported packages, guards, interceptors, pipes other
-than the parse pipes, `APP_*` providers, and `ExecutionContext`, `Reflector`,
-`request.query`, `next.handle()` and RxJS `pipe()`. In difftest, `hello-world`,
-`params`, `di`, `providers` and `async` match real Nest in engine mode
-(`difftest/engine.json`); `bootstrap` and `pipeline` need interceptors and entities,
-the three package apps need packages.
+Everything the native backend runs: in difftest, all ten apps match real Nest in engine
+mode (`difftest/engine.json`: 531/531 cases), and so do the 14 wiring errors and the 3
+shutdown signals (`difftest/wiring.mjs --engine`, `difftest/shutdown.mjs --engine`).
+`NU0011` remains for what LIR cannot express: an arrow function used as a value, a
+callback that is not an arrow function, a call of a method that takes an
+`ExecutionContext` or a `CallHandler`, and a package whose module the engine cannot
+mount. The frontend already rejects the first three in applications and every
+supported package has its engine side, so today it is a guard against a gap between the
+layers, tested on hand-written IR.
+
+The native backend still prints its Rust from the IR; it is to print it from this same
+program next (M6, c4). What it needs from LIR is all here: the classes, fields and
+methods by index, the graph and its package classes with their factory data, the routes
+with their enhancer lists and the arguments of each enhancer method, the functions'
+parameter kinds, and the bodies as structured stack code.
 
 ### Numbers
 
