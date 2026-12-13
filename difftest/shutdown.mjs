@@ -7,6 +7,7 @@
 //
 //   node difftest/shutdown.mjs                  # SIGTERM, SIGINT, SIGHUP
 //   node difftest/shutdown.mjs SIGINT           # one signal
+//   node difftest/shutdown.mjs --engine         # the app built with `build --engine`
 
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -69,9 +70,17 @@ async function observe(command, args, signal) {
 }
 
 async function main() {
-  const signals = process.argv.length > 2 ? process.argv.slice(2) : ['SIGTERM', 'SIGINT', 'SIGHUP'];
+  const args = process.argv.slice(2);
+  const engine = args.includes('--engine');
+  const requested = args.filter((arg) => arg !== '--engine');
+  const signals = requested.length > 0 ? requested : ['SIGTERM', 'SIGINT', 'SIGHUP'];
   buildOracle(appDir);
-  run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', '--app', appDir], root, 'nest-ultrafast build');
+  if (engine) {
+    console.log('engine mode');
+    run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
+  }
+  const mode = engine ? ['--engine'] : [];
+  run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
   let failed = 0;
   for (const signal of signals) {
     const nest = await observe(process.execPath, ['dist/main.js'], signal);

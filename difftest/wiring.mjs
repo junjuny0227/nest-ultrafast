@@ -5,6 +5,11 @@
 //
 //   node difftest/wiring.mjs              # every fixture
 //   node difftest/wiring.mjs module-cycle # one fixture
+//   node difftest/wiring.mjs --engine     # with `nest-ultrafast build --engine`
+//
+// Both backends check the wiring before they lower anything, so `--engine` shows that
+// the engine build path stops with the same diagnostics instead of attaching a program
+// whose container would refuse to start.
 //
 // Nest's side is the message of the exception it prints (`ERROR [ExceptionHandler]
 // <Name> [Error]: <message>`) or Node's uncaught `ReferenceError`. nest-ultrafast's side is
@@ -22,8 +27,11 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const fixtures = path.join(root, 'crates', 'nest-ultrafast-cli', 'tests', 'fixtures', 'wiring');
 
 function main() {
-  const requested = process.argv.slice(2);
+  const args = process.argv.slice(2);
+  const engine = args.includes('--engine');
+  const requested = args.filter((arg) => arg !== '--engine');
   const apps = requested.length > 0 ? requested : fs.readdirSync(fixtures).sort();
+  if (engine) console.log('engine mode');
   const build = spawnSync('cargo', ['build', '-q', '-p', 'nest-ultrafast-cli'], { cwd: root, stdio: 'inherit' });
   if (build.status !== 0) throw new Error('cargo build failed');
   const cli = path.join(root, 'target', 'debug', 'nest-ultrafast');
@@ -31,7 +39,7 @@ function main() {
   for (const app of apps) {
     const dir = path.join(fixtures, app);
     const nest = nestError(dir);
-    const ours = nestUltrafastError(cli, dir);
+    const ours = nestUltrafastError(cli, dir, engine);
     if (nest !== null && nest === ours) {
       console.log(`ok   ${app}: ${firstLine(nest)}`);
     } else {
@@ -70,8 +78,9 @@ function nestError(dir) {
 }
 
 /** Runs `nest-ultrafast build` and re-assembles its first NU0009 diagnostic. */
-function nestUltrafastError(cli, dir) {
-  const run = spawnSync(cli, ['build', '--emit', '--app', dir], { encoding: 'utf8' });
+function nestUltrafastError(cli, dir, engine) {
+  const mode = engine ? ['--engine'] : [];
+  const run = spawnSync(cli, ['build', ...mode, '--emit', '--app', dir], { encoding: 'utf8' });
   const lines = run.stderr.split('\n');
   const start = lines.findIndex((line) => line.startsWith('error[NU0009]: '));
   if (start < 0) return null;

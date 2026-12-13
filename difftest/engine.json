@@ -1,3 +1,14 @@
 {
-  "apps": ["hello-world", "params", "di", "providers", "async"]
+  "apps": [
+    "hello-world",
+    "params",
+    "di",
+    "providers",
+    "async",
+    "pipeline",
+    "bootstrap",
+    "serve-static",
+    "cache-manager",
+    "event-emitter"
+  ]
 }
