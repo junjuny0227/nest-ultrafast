@@ -9,6 +9,9 @@
 // (sorted by body), since the order in which concurrent requests finish is not a
 // behavior. A case may opt in to a `"mask"` for values that differ on every run (a
 // random UUID): regular expressions replaced in both responses before they are compared.
+// A case with `"stdout": true` also compares what the server wrote to stdout while it
+// was answered (`console.log` in a handler or an event listener), from the request
+// until the output has been quiet for STDOUT_SETTLE_MS.
 
 import { spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
@@ -17,6 +20,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 
 const IGNORED_HEADERS = new Set(['date', 'connection', 'keep-alive']);
+const STDOUT_SETTLE_MS = 100;
 const children = new Set();
 
 /** Compiles the app with its own TypeScript into `dist/` (the oracle build). */
@@ -49,7 +53,7 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
       log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept)`);
       [expected, actual] = [[], []];
       for (const testCase of cases) {
-        const pair = await Promise.all([request(oraclePort, testCase), request(candidatePort, testCase)]);
+        const pair = await Promise.all([request(oracle, oraclePort, testCase), request(candidate, candidatePort, testCase)]);
         expected.push(pair[0]);
         actual.push(pair[1]);
       }
@@ -59,9 +63,9 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
     }
   } else {
     const oracle = await startOracle(port);
-    try { expected = await requestAll(port, cases); } finally { await stop(oracle.child); }
+    try { expected = await requestAll(oracle, port, cases); } finally { await stop(oracle.child); }
     const candidate = await startCandidate(port);
-    try { actual = await requestAll(port, cases); } finally { await stop(candidate.child); }
+    try { actual = await requestAll(candidate, port, cases); } finally { await stop(candidate.child); }
     log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept, one after the other on port ${port})`);
   }
 
@@ -80,9 +84,9 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
   return mismatches;
 }
 
-async function requestAll(port, cases) {
+async function requestAll(server, port, cases) {
   const responses = [];
-  for (const testCase of cases) responses.push(await request(port, testCase));
+  for (const testCase of cases) responses.push(await request(server, port, testCase));
   return responses;
 }
 
@@ -112,8 +116,11 @@ export function run(command, args, cwd, label) {
 async function start(label, command, args, cwd, port) {
   if (await canConnect(port)) throw new Error(`${label}: port ${port} is already in use`);
   const started = performance.now();
-  const child = spawn(command, args, { cwd, env: { ...process.env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(command, args, { cwd, env: { ...process.env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
+  const output = { stdout: '', last: performance.now() };
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => { output.stdout += chunk; output.last = performance.now(); });
   let stderr = '';
   child.stderr.on('data', (chunk) => { stderr += chunk; });
   child.on('error', (error) => { stderr += String(error); });
@@ -125,7 +132,20 @@ async function start(label, command, args, cwd, port) {
     }
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-  return { child, readyMs: Math.round(performance.now() - started) };
+  return { child, output, readyMs: Math.round(performance.now() - started) };
+}
+
+/** What the server writes to stdout from now until it has been quiet for a while. */
+function captureStdout(server) {
+  const from = server.output.stdout.length;
+  return async () => {
+    for (;;) {
+      const quiet = performance.now() - server.output.last;
+      if (quiet >= STDOUT_SETTLE_MS) break;
+      await new Promise((resolve) => setTimeout(resolve, STDOUT_SETTLE_MS - quiet));
+    }
+    return server.output.stdout.slice(from);
+  };
 }
 
 /** Sends SIGTERM and waits for the exit, so that a fixed port is free again. */
@@ -158,9 +178,16 @@ function freePort() {
   });
 }
 
-function request(port, testCase) {
-  if (!testCase.concurrent) return requestOne(port, testCase);
-  return Promise.all(Array.from({ length: testCase.concurrent }, () => requestOne(port, testCase))).then(combine);
+async function request(server, port, testCase) {
+  const stdout = testCase.stdout ? captureStdout(server) : undefined;
+  const response = testCase.concurrent
+    ? combine(await Promise.all(Array.from({ length: testCase.concurrent }, () => requestOne(port, testCase))))
+    : await requestOne(port, testCase);
+  if (stdout) {
+    server.output.last = Math.max(server.output.last, performance.now());
+    response.stdout = await stdout();
+  }
+  return response;
 }
 
 /** n responses as one: sorted by body, statuses, header values and bodies joined. */
@@ -229,6 +256,9 @@ export function compare(expected, actual) {
   }
   if (!expected.body.equals(actual.body)) {
     differences.push(`body: nest ${show(expected.body.toString())}, nest-ultrafast ${show(actual.body.toString())}`);
+  }
+  if (expected.stdout !== actual.stdout) {
+    differences.push(`stdout: nest ${show(expected.stdout)}, nest-ultrafast ${show(actual.stdout)}`);
   }
   return differences;
 }

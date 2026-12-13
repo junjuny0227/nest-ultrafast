@@ -460,6 +460,74 @@ fn unsupported_package_options_fail_the_build_with_every_location() {
     assert!(stderr.contains("(7 errors)"), "{stderr}");
 }
 
+/// `@nestjs/cache-manager` and `@nestjs/event-emitter` beyond what is reproduced: other
+/// stores and options, factories, instances of `CacheInterceptor`, wildcards, async
+/// listeners, other events and services of the package. Each one is located.
+#[test]
+fn unsupported_cache_and_event_usage_fails_the_build_with_every_location() {
+    let app =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-cache-events");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "`CacheInterceptor` of @nestjs/cache-manager is supported by class only",
+            "src/app.module.ts:8:18",
+        ),
+        (
+            "`@CacheTTL()`: a function is not supported here",
+            "src/app.module.ts:11:13",
+        ),
+        (
+            "`@CacheKey()` takes a string here",
+            "src/app.module.ts:12:13",
+        ),
+        (
+            "injecting `EventEmitterReadinessWatcher` of @nestjs/event-emitter is not supported yet",
+            "src/app.module.ts:20:41",
+        ),
+        (
+            "`@OnEvent()` takes a string event name here",
+            "src/app.module.ts:22:12",
+        ),
+        ("`async` is not supported yet", "src/app.module.ts:25:19"),
+        (
+            "`suppressErrors` is supported as `true` (the default) only",
+            "src/app.module.ts:25:48",
+        ),
+        ("`nextTick` is not supported yet", "src/app.module.ts:25:55"),
+        (
+            "`listenerCount()` of `EventEmitter2` (@nestjs/event-emitter) is not supported yet",
+            "src/app.module.ts:29:24",
+        ),
+        (
+            "`ttl` must be a number of milliseconds here",
+            "src/app.module.ts:35:33",
+        ),
+        ("`stores` is not supported yet", "src/app.module.ts:35:48"),
+        (
+            "`max` is not an option of `CacheModule.register()` that nest-ultrafast supports",
+            "src/app.module.ts:35:60",
+        ),
+        (
+            "`CacheModule.registerAsync()` of @nestjs/cache-manager is not supported yet",
+            "src/app.module.ts:36:5",
+        ),
+        (
+            "`wildcard` is not an option of `EventEmitterModule.forRoot()` that nest-ultrafast supports",
+            "src/app.module.ts:37:34",
+        ),
+    ];
+    for (message, location) in expected {
+        assert!(
+            stderr.contains(&format!("error[NU0010]: {message}"))
+                && stderr.contains(&format!("--> {location}")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(14 errors)"), "{stderr}");
+}
+
 /// The version policy: a supported package in another version than the ones its
 /// support was difftested against fails the build where it is used. The app gets an
 /// `@nestjs/serve-static` 12.0.0 of its own; the rest resolves from the repository.
