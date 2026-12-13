@@ -1,0 +1,20 @@
+{
+  "port": 3000,
+  "cases": [
+    {"name": "the first GET / is a miss: the handler waits 3 s, X-Cache: MISS", "method": "GET", "path": "/"},
+    {"name": "the second GET / is a hit: X-Cache: HIT, the same body and ETag, at once", "method": "GET", "path": "/"},
+    {"name": "request headers are not part of the key: a hit with another Accept", "method": "GET", "path": "/", "headers": {"accept": "text/plain"}},
+    {"name": "a hit still goes through Express's freshness check: If-None-Match with the ETag is a 304 with X-Cache: HIT", "method": "GET", "path": "/", "headers": {"if-none-match": "W/\"18-fNv5o2a+LaKsXwiy1VrBVgO0rsM\""}},
+    {"name": "HEAD is not a cacheable method: the handler runs (3 s) and there is no X-Cache", "method": "HEAD", "path": "/"},
+    {"name": "the query string is part of the key (request.originalUrl): /?page=1 is a miss", "method": "GET", "path": "/?page=1"},
+    {"name": "/?page=1 again is a hit", "method": "GET", "path": "/?page=1"},
+    {"name": "/?page=1 does not make / a miss: / is still a hit", "method": "GET", "path": "/"},
+    {"name": "the key is the URL as sent, not decoded: /?page=%31 is another key, a miss", "method": "GET", "path": "/?page=%31"},
+    {"name": "three concurrent GETs of a new key all miss (none is stored before the handler returns)", "method": "GET", "path": "/?c=1", "concurrent": 3},
+    {"name": "after them the key is a hit", "method": "GET", "path": "/?c=1"},
+    {"name": "a hit for three concurrent GETs", "method": "GET", "path": "/?c=1", "concurrent": 3},
+    {"name": "POST / has no route: the interceptor never runs, a 404 without X-Cache", "method": "POST", "path": "/"},
+    {"name": "an unknown path is a 404 without X-Cache", "method": "GET", "path": "/missing"},
+    {"name": "an unknown path with a query is not cached either", "method": "GET", "path": "/missing?page=1"}
+  ]
+}

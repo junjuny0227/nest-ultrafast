@@ -1,0 +1,22 @@
+{
+  "port": 3000,
+  "cases": [
+    {"name": "create: the sample's e2e order is id 3; the listener console.logs the OrderCreatedEvent", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"test order\",\"description\":\"test\"}"},
+    {"name": "the second order is id 4: the service keeps its array across requests", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"second\",\"description\":\"another\"}"},
+    {"name": "a missing description: the event shows description: undefined, the body leaves it out", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"only a name\"}"},
+    {"name": "no body at all: name and description undefined, the order is just its id", "method": "POST", "path": "/orders", "stdout": true},
+    {"name": "extra fields stay in the order but not in the event", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"n\",\"description\":\"d\",\"qty\":2,\"tags\":[\"a\",\"b\"]}"},
+    {"name": "a number and a boolean are printed by util.inspect without quotes", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":42,\"description\":true}"},
+    {"name": "null is printed as null", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":null,\"description\":null}"},
+    {"name": "a string with a single quote is printed in double quotes", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"it's\",\"description\":\"say \\\"hi\\\"\"}"},
+    {"name": "a nested object: util.inspect's depth 2 prints [Object] below it", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"deep\",\"description\":{\"a\":{\"b\":{\"c\":{\"d\":1}}}}}"},
+    {"name": "an array of objects in the event", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"list\",\"description\":[{\"x\":1},{\"y\":[1,2,3]}]}"},
+    {"name": "a long string wraps the event over several lines (breakLength 80)", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"description\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}"},
+    {"name": "a newline is escaped in the printed string, unicode is not", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"caf\\u00e9 \\u2615\",\"description\":\"line1\\nline2\"}"},
+    {"name": "a text/plain body is not parsed: the order is just its id, the event fields undefined", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "text/plain"}, "body": "name=plain"},
+    {"name": "malformed JSON is the body parser's 400; no event is emitted", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":"},
+    {"name": "GET /orders has no route: 404 and no event", "method": "GET", "path": "/orders", "stdout": true},
+    {"name": "three orders at once each emit their event (ids and lines compared as sets)", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"same\",\"description\":\"same\"}", "concurrent": 3},
+    {"name": "after them the next id is 18: nothing was lost", "method": "POST", "path": "/orders", "stdout": true, "headers": {"content-type": "application/json"}, "body": "{\"name\":\"last\",\"description\":\"last\"}"}
+  ]
+}

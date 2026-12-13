@@ -5,22 +5,22 @@
     "commit": "41d2d064e13c48999ef71f60cbefd6e549b88012",
     "directory": "sample"
   },
-  "nestUltrafast": "a4919bb90b0590acc220d66e1e2cbd9f8bfd9b91",
-  "node": "v26.13.0",
+  "nestUltrafast": "aa715b188ee315c357688238794627d0651cd58b",
+  "node": "v24.21.0",
   "summary": {
     "total": 39,
-    "build": 6,
-    "match": 4,
+    "build": 8,
+    "match": 6,
     "statuses": {
       "builds": 2,
-      "matches": 4,
-      "unsupported": 33
+      "matches": 6,
+      "unsupported": 31
     },
     "codes": {
-      "NU0005": 18,
-      "NU0004": 14,
-      "NU0001": 12,
+      "NU0005": 16,
+      "NU0004": 13,
       "NU0006": 11,
+      "NU0001": 10,
       "NU0007": 8,
       "NU0003": 4,
       "NU0000": 3,
@@ -1020,7 +1020,7 @@
     },
     {
       "name": "20-cache",
-      "status": "unsupported",
+      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1029,35 +1029,13 @@
         }
       },
       "diagnostics": {
-        "count": 3,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 6,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`CacheModule.register()`)"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 5,
-            "column": 18,
-            "message": "an interceptor must be a class of this application"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/app.controller.ts",
-            "line": 11,
-            "column": 11,
-            "message": "`new Promise()` is not supported yet"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
+      },
+      "cases": {
+        "total": 15,
+        "matched": 15
       }
     },
     {
@@ -1473,7 +1451,7 @@
     },
     {
       "name": "30-event-emitter",
-      "status": "unsupported",
+      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1482,27 +1460,13 @@
         }
       },
       "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0001",
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 6,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`EventEmitterModule.forRoot()`)"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/orders/listeners/order-created.listener.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`@OnEvent` is not supported yet"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
+      },
+      "cases": {
+        "total": 17,
+        "matched": 17
       }
     },
     {
