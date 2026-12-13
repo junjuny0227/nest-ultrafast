@@ -1,0 +1,80 @@
+{
+  "comment": "Input of bench/run.mjs. Each route is sent unchanged to all three builds of the app; `status` is the status every response must have (checked before and during the load). See bench/README.md.",
+  "load": {
+    "connections": 50,
+    "warmupSeconds": 2,
+    "durationSeconds": 5
+  },
+  "repeats": 3,
+  "startups": 10,
+  "port": 4300,
+  "apps": [
+    {
+      "name": "hello-world",
+      "source": "difftest/apps/hello-world",
+      "routes": [
+        { "name": "GET / (string)", "method": "GET", "path": "/", "status": 200 },
+        { "name": "GET /info (JSON object)", "method": "GET", "path": "/info", "status": 200 }
+      ]
+    },
+    {
+      "name": "params",
+      "source": "difftest/apps/params",
+      "routes": [
+        { "name": "GET /users/:id/posts/:postId (@Param, ParseIntPipe)", "method": "GET", "path": "/users/42/posts/7", "status": 200 },
+        {
+          "name": "POST /body (JSON body echo)",
+          "method": "POST",
+          "path": "/body",
+          "headers": { "content-type": "application/json" },
+          "body": "{\"id\":7,\"title\":\"benchmark\",\"done\":false,\"tags\":[\"a\",\"b\",\"c\"],\"owner\":{\"name\":\"ann\",\"roles\":[\"admin\",\"reader\"]},\"ratio\":0.25,\"note\":null}",
+          "status": 201
+        }
+      ]
+    },
+    {
+      "name": "pipeline",
+      "source": "difftest/apps/pipeline",
+      "routes": [
+        { "name": "GET /items (3 guards, 3 interceptors)", "method": "GET", "path": "/items", "status": 200 },
+        {
+          "name": "POST /items (admin, ValidationPipe 400)",
+          "method": "POST",
+          "path": "/items",
+          "headers": { "content-type": "application/json", "x-user": "ann", "x-role": "admin" },
+          "body": "{\"qty\":0,\"code\":\"x\",\"gift\":\"yes\",\"price\":-2}",
+          "status": 400
+        }
+      ]
+    },
+    {
+      "name": "01-cats-app",
+      "corpus": "01-cats-app",
+      "edits": [
+        {
+          "file": "src/main.ts",
+          "from": "app.listen(3000)",
+          "to": "app.listen(process.env.PORT ?? 3000)",
+          "why": "the sample listens on the fixed port 3000; the benchmark runs on its own port"
+        },
+        {
+          "file": "tsconfig.json",
+          "from": "\"vitest/globals\"",
+          "to": "\"vitest/globals\", \"node\"",
+          "why": "the types of `process` (the sample's own devDependency @types/node), which the first edit uses"
+        }
+      ],
+      "routes": [
+        { "name": "GET /cats/:id (custom ParseIntPipe, 2 interceptors)", "method": "GET", "path": "/cats/1", "status": 200 },
+        {
+          "name": "POST /cats (RolesGuard 403)",
+          "method": "POST",
+          "path": "/cats",
+          "headers": { "content-type": "application/json" },
+          "body": "{\"name\":\"Tom\",\"age\":3,\"breed\":\"tabby\"}",
+          "status": 403
+        }
+      ]
+    }
+  ]
+}
