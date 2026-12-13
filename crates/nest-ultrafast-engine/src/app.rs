@@ -636,3 +636,93 @@ pub fn graph(graph: &lir::Graph) -> Graph {
         symbols: graph.symbols.clone(),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn source() -> lir::Source {
+        lir::Source {
+            file: "src/app.ts".into(),
+            line: 1,
+            column: 1,
+        }
+    }
+
+    fn class(name: &str) -> lir::Class {
+        lir::Class {
+            name: name.into(),
+            source: source(),
+            fields: vec![],
+            hooks: vec![],
+            dispatch: None,
+        }
+    }
+
+    /// The engine's container refuses a wiring Nest refuses, with Nest's words: the
+    /// build checks it first (`difftest/wiring.mjs --engine`), and a program that got
+    /// past that would still not start differently from Nest.
+    #[test]
+    fn a_wiring_error_stops_the_engine_with_nests_message() {
+        let program = lir::Program {
+            lir_version: lir::LIR_VERSION,
+            bootstrap: lir::Bootstrap {
+                port: lir::Port::Fixed { value: 3000 },
+                global_prefix: None,
+                shutdown_signals: None,
+                after_listen: None,
+                layers: vec![],
+            },
+            graph: lir::Graph {
+                classes: vec![
+                    lir::ClassDef {
+                        name: "AppController".into(),
+                        deps: vec![lir::Dep {
+                            token: lir::Token::Class { index: 1 },
+                            optional: false,
+                            key: None,
+                        }],
+                    },
+                    lir::ClassDef {
+                        name: "CatsService".into(),
+                        deps: vec![],
+                    },
+                ],
+                modules: vec![lir::ModuleDef {
+                    name: "AppModule".into(),
+                    metatype: "AppModule".into(),
+                    global: false,
+                    imports: vec![],
+                    dynamic_imports: 0,
+                    providers: vec![],
+                    controllers: vec![Some(0)],
+                    exports: vec![],
+                    injectables: vec![],
+                    enhancers: vec![],
+                }],
+                symbols: vec![],
+            },
+            classes: vec![class("AppController"), class("CatsService")],
+            functions: vec![],
+            globals: vec![],
+            values: vec![],
+            factories: vec![],
+            dtos: vec![],
+            entities: vec![],
+            instances: vec![],
+            packages: vec![],
+            package_classes: vec![],
+            routes: vec![],
+        };
+        lir::verify(&program).unwrap();
+        let Err(message) = build(Box::leak(Box::new(program))) else {
+            panic!("the container started");
+        };
+        assert!(
+            message.starts_with(
+                "Nest can't resolve dependencies of the AppController (?). Please make sure that the argument CatsService at index [0] is available in the AppModule module."
+            ),
+            "{message}"
+        );
+    }
+}
