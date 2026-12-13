@@ -17,10 +17,11 @@ approximate binary.
 Pre-alpha. Milestones **M0**, **M1**, **M2**, **M3** (async code, then pipes, guards
 and interceptors) and **M4** (custom providers, tokens and dynamic modules, then the
 bootstrap and serializer quick wins) are done; **M5** (support for official packages)
-has its layer and its first package, `@nestjs/serve-static`. Six nestjs/nest samples
-build unchanged; `01-cats-app`, `21-serializer`, `24-serve-static` and
-`25-dynamic-modules` answer like real Nest on their corpus cases, and CI checks every
-one of them on every push.
+has its layer and three packages: `@nestjs/serve-static`, `@nestjs/cache-manager` and
+`@nestjs/event-emitter`. Eight nestjs/nest samples build unchanged; `01-cats-app`,
+`20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules` and
+`30-event-emitter` answer like real Nest on their corpus cases, and CI checks every one
+of them on every push.
 
 M0, the application shape:
 
@@ -165,34 +166,51 @@ M5, official packages, one module per package
   `Last-Modified`, `Cache-Control`, conditional requests, ranges, `HEAD`, index files,
   extensions, dotfiles, directory redirects, path traversal, the `index.html` fallback
   with `exclude`, and how its errors reach Nest's exception filter or Express's 404.
+- `@nestjs/cache-manager` 12.0.5 (on cache-manager 7.2.9 and keyv 5.6.0):
+  `CacheModule.register()` with `ttl` (milliseconds) and `isGlobal`, the in-memory cache
+  injected as `CACHE_MANAGER` or `Cache` (`get`, `set`, `del`, `clear`),
+  `CacheInterceptor` on controllers, handlers or as `APP_INTERCEPTOR`, and `@CacheTTL()`
+  and `@CacheKey()`: keys from `request.originalUrl` of `GET` requests, TTLs and expiry
+  as Keyv computes them, `X-Cache: HIT`/`MISS`.
+- `@nestjs/event-emitter` 12.0.3 (on eventemitter2 6.4.9): `EventEmitterModule.forRoot()`,
+  `emit` and `emitAsync` of the injected `EventEmitter2`, and `@OnEvent()` listeners in
+  providers and controllers with `priority` and `prependListener`, subscribed at
+  bootstrap in the real loader's order, each wrapped so that its error is logged and
+  stops nothing.
+- In the core: `await new Promise(resolve => setTimeout(resolve, ms))`, a real timer
+  during which other requests run, as on Node's event loop.
 - Express middleware after the routes is a runtime extension point now
-  (`middleware.rs`), with Express's error flow and Nest's error handler.
-- Not yet: `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular
-  expressions in `exclude`, and every other package (`NU0005` as before).
+  (`middleware.rs`), with Express's error flow and Nest's error handler; package
+  services, interceptors and decorators are extension points of the container.
+- Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`,
+  `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or
+  async listeners, and every other package (`NU0005` as before).
 
 Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
 
 - `difftest/apps/hello-world` matches on **28/28** cases, `difftest/apps/params` on
   **104/104**, `difftest/apps/di` on **45/45**, `difftest/apps/async` on **46/46**,
   `difftest/apps/pipeline` on **59/59**, `difftest/apps/providers` on **43/43**,
-  `difftest/apps/bootstrap` on **56/56** and `difftest/apps/serve-static` on **60/60**:
-  status, headers and body byte for byte, after the normalization in
+  `difftest/apps/bootstrap` on **56/56**, `difftest/apps/serve-static` on **60/60**,
+  `difftest/apps/cache-manager` on **60/60** and `difftest/apps/event-emitter` on
+  **30/30** (with stdout): status, headers and body byte for byte, after the normalization in
   [docs/difftest.md](docs/difftest.md).
   `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures,
   and `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3**
   signals.
 - The corpus runner (`npm run corpus`) builds all 39 nestjs/nest sample apps at a pinned
-  commit: **6/39 build, 4 match** (5/39 and 3 before M5, 1/39 at M4 and M3b).
-  `01-cats-app` matches real Nest on **20/20** cases, `21-serializer` on **12/12**,
-  `24-serve-static` on **23/23** and `25-dynamic-modules` on **15/15** (its random ids
-  are masked, nothing else). `08-webpack` and `34-hmr-esm` build, but the real apps exit
+  commit: **8/39 build, 6 match** (5/39 and 3 before M5, 1/39 at M4 and M3b).
+  `01-cats-app` matches real Nest on **20/20** cases, `20-cache` on **15/15**,
+  `21-serializer` on **12/12**, `24-serve-static` on **23/23**, `25-dynamic-modules` on
+  **15/15** (its random ids are masked, nothing else) and `30-event-emitter` on **17/17**
+  (its listener's `console.log` compared). `08-webpack` and `34-hmr-esm` build, but the real apps exit
   right after listening (`module.hot` in an ES module), so there is nothing to compare.
-  The other 33 stop with located diagnostics (`unsupported`), none crashes: 30 of them
+  The other 31 stop with located diagnostics (`unsupported`), none crashes: 28 of them
   need the runtime of a package
   (TypeORM, Mongoose, GraphQL, microservices, websockets, Fastify, Swagger, ...) and 3
   need larger core features (a Babel build, a standalone application context,
   server-sent events). Per-app results are in `corpus/results.json`; see
-  [corpus/README.md](corpus/README.md#current-state-639-build-4-match).
+  [corpus/README.md](corpus/README.md#current-state-839-build-6-match).
 - CI (`.github/workflows/ci.yml`, GitHub Actions on Ubuntu, Node.js 22) runs the tests,
   rustfmt, clippy, the difftest, the wiring and shutdown checks and a `rust-version`
   (1.88) check on every push to `main` and every pull request, and the corpus parity
@@ -256,7 +274,7 @@ checkout. Set `NEST_ULTRAFAST_FRONTEND` or `NEST_ULTRAFAST_RUNTIME` to point els
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 6), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 10), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -349,9 +367,9 @@ records measurements rather than pass/fail gates).
    Done.
 6. ~~Bootstrap quick wins: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`,
    `ClassSerializerInterceptor` and `randomUUID()`.~~ Done (corpus 5/39 build, 3 match).
-7. **M5**: official packages, one module each. The layer and `@nestjs/serve-static`
-   are done (corpus 6/39 build, 4 match); `@nestjs/cache-manager` and
-   `@nestjs/event-emitter` are next.
+7. **M5**: official packages, one module each. The layer, `@nestjs/serve-static`,
+   `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build,
+   6 match).
 8. Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
    options, server-sent events, standalone application contexts).
 9. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
