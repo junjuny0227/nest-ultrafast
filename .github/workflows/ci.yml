@@ -66,6 +66,116 @@ jobs:
       - name: shutdown difftest
         run: node difftest/shutdown.mjs
 
+  # Engine mode (`nest-ultrafast build --engine`): the prebuilt engine plus each app's
+  # lowered program, no cargo per app. The apps come from difftest/engine.json, so an
+  # app added there is guarded without touching this file. A job of its own so the
+  # release build gets its own rust-cache entry and runs next to `check`.
+  engine:
+    name: engine-mode difftest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      # target/: the release dependencies of the engine and the debug build of the CLI.
+      # The workspace crates themselves are rebuilt on every run (rust-cache default).
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Built once here; `run.mjs --engine` repeats the same cargo command, which is then
+      # a no-op. Run with no payload, the engine must say so and exit 1: anything else
+      # (a crash, a hang, exit 0) means it misreads its own file before any app is built.
+      - name: build the engine and the CLI
+        run: |
+          cargo build --release --locked -p nest-ultrafast-engine
+          cargo build --locked -p nest-ultrafast-cli
+          engine=target/release/nest-ultrafast-engine
+          file "$engine"
+          ls -l "$engine"
+          status=0
+          timeout 10 "$engine" > engine.out 2>&1 || status=$?
+          cat engine.out
+          if [ "$status" -ne 1 ] || ! grep -q 'without an application' engine.out; then
+            echo "::error::the engine without a payload exited $status; expected exit 1 and the 'without an application' message"
+            exit 1
+          fi
+          rm engine.out
+
+      # Real NestJS against each app of difftest/engine.json built in engine mode.
+      - name: engine-mode difftest
+        run: node difftest/run.mjs --engine
+
+      # wiring.mjs and shutdown.mjs gain engine mode later; each step turns on by itself
+      # once its script accepts --engine.
+      - name: engine-mode wiring difftest
+        run: |
+          if grep -qE "[\"']--engine[\"']" difftest/wiring.mjs; then
+            node difftest/wiring.mjs --engine
+          else
+            echo "difftest/wiring.mjs has no --engine flag yet; skipped"
+          fi
+
+      - name: engine-mode shutdown difftest
+        run: |
+          if grep -qE "[\"']--engine[\"']" difftest/shutdown.mjs; then
+            node difftest/shutdown.mjs --engine
+          else
+            echo "difftest/shutdown.mjs has no --engine flag yet; skipped"
+          fi
+
+      # On failure: what each engine-mode dist/app is and what it does when started alone.
+      # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),
+      # last in the file on Linux, before the ad hoc signature on macOS; the marker carries
+      # the LIR version the engine was built for.
+      - name: engine diagnostics (on failure)
+        if: failure()
+        run: |
+          set +e
+          engine=target/release/nest-ultrafast-engine
+          echo "::group::engine"
+          file "$engine"
+          ls -l "$engine"
+          grep -a -o 'nest-ultrafast-engine:lir=....;' "$engine" | od -A n -c
+          echo "::endgroup::"
+          for app in $(node -p "require('./difftest/engine.json').apps.join(' ')"); do
+            bin="difftest/apps/$app/dist/app"
+            echo "::group::$app"
+            if [ ! -f "$bin" ]; then
+              echo "$bin was not built"
+              echo "::endgroup::"
+              continue
+            fi
+            file "$bin"
+            ls -l "$bin"
+            magic=$(grep -a -b -o NUAPPLIR "$bin" | tail -n 1 | cut -d: -f1)
+            if [ -n "$magic" ]; then
+              echo "trailer: bytes $((magic - 24))..$((magic + 8)) of $(wc -c < "$bin")"
+              tail -c "+$((magic - 23))" "$bin" | head -c 32 | od -A d -t x1
+            else
+              echo "no NUAPPLIR trailer in $bin"
+            fi
+            PORT=3999 timeout -k 2 5 "$bin" > app.out 2>&1 &
+            pid=$!
+            sleep 2
+            curl -sS -i --max-time 2 http://127.0.0.1:3999/
+            echo
+            wait "$pid"
+            echo "exit status: $? (124: still serving after 5 s, as it should)"
+            echo "output:"
+            cat app.out
+            echo "::endgroup::"
+          done
+          rm -f app.out
+
   # The corpus parity guard: every nestjs/nest sample whose committed status in
   # corpus/results.json is "matches" must build again and answer every case in
   # corpus/cases/<app>.json exactly as real Nest does. Re-recording an app as matching
