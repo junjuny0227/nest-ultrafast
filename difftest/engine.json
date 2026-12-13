@@ -1,0 +1,3 @@
+{
+  "apps": ["hello-world", "params", "di", "providers", "async"]
+}
