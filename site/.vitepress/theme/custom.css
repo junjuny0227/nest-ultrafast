@@ -711,7 +711,16 @@ body {
   text-underline-offset: 3px;
 }
 
-.vp-doc .header-anchor {
+/*
+ * Heading permalinks as docs.nestjs.com draws them: a red "#" right after the
+ * heading text, shown on hover. VitePress hangs it in the left gutter with
+ * absolute positioning and a top offset per level (h2 gets top: 24px for the
+ * padding we removed), which put it on the line below our headings.
+ */
+.vp-doc .header-anchor.header-anchor {
+  position: static;
+  display: inline;
+  margin-left: 0;
   color: var(--vp-c-brand-1);
 }
 
