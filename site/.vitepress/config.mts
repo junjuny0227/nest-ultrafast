@@ -22,6 +22,7 @@ const PAGES = {
   how: 'how-it-works',
   packages: 'packages',
   verification: 'verification',
+  bench: 'benchmarks',
   diagnostics: 'diagnostics',
   compat: 'compatibility',
   roadmap: 'roadmap',
@@ -79,6 +80,7 @@ const S: Record<Locale, Strings> = {
       how: 'How it works',
       packages: 'Packages',
       verification: 'Verification',
+      bench: 'Benchmarks',
       diagnostics: 'Diagnostics',
       compat: 'Known differences',
       roadmap: 'Roadmap',
@@ -138,6 +140,7 @@ const S: Record<Locale, Strings> = {
       how: '동작 원리',
       packages: '패키지',
       verification: '검증',
+      bench: '벤치마크',
       diagnostics: '진단 코드',
       compat: '알려진 차이',
       roadmap: '로드맵',
@@ -183,7 +186,7 @@ function link(locale: Locale, page: Page) {
 }
 
 // The newest area of the docs carries a small red NEW badge, as on docs.nestjs.com.
-const NEW_PAGES: Page[] = ['packages']
+const NEW_PAGES: Page[] = ['packages', 'bench']
 
 function badged(locale: Locale, text: string, page: Page) {
   return NEW_PAGES.includes(page) ? `<span class="nu-new">${S[locale].isNew}</span>${text}` : text
@@ -211,7 +214,7 @@ function sidebar(locale: Locale): DefaultTheme.SidebarItem[] {
         item('filters')
       ]
     },
-    { text: s.groups.internals, collapsed: true, items: [item('how'), item('packages'), item('verification')] },
+    { text: s.groups.internals, collapsed: true, items: [item('how'), item('packages'), item('verification'), item('bench')] },
     { text: s.groups.reference, collapsed: true, items: [item('diagnostics'), item('compat')] },
     { text: s.groups.project, collapsed: true, items: [item('roadmap'), item('contrib')] }
   ]
@@ -221,7 +224,7 @@ function themeConfig(locale: Locale): DefaultTheme.Config {
   const s = S[locale]
   return {
     nav: [
-      { text: s.nav.how, link: link(locale, 'how'), activeMatch: `${prefix(locale)}(how-it-works|verification)` },
+      { text: s.nav.how, link: link(locale, 'how'), activeMatch: `${prefix(locale)}(how-it-works|verification|benchmarks)` },
       { text: s.nav.diagnostics, link: link(locale, 'diagnostics') },
       { text: badged(locale, s.nav.packages, 'packages'), link: link(locale, 'packages') },
       // The last nav item is drawn as the red pill button (custom.css).
