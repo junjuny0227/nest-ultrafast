@@ -9,14 +9,17 @@ use super::Value;
 use crate::exception::Thrown;
 
 /// A getter on the class's prototype (`get fullName() { ... }`), called with the
-/// instance as `this`.
-pub type Getter = fn(&Value) -> Result<Value, Thrown>;
+/// instance as `this`. A reference to a function rather than a function pointer, so
+/// that the engine can make one at startup from the program it runs (a closure over its
+/// VM); generated code takes the reference of a function item (`&get_full_name`).
+pub type Getter = &'static (dyn Fn(&Value) -> Result<Value, Thrown> + Send + Sync);
 
 /// A `@Transform(({ value, key, obj, type }) => ...)` function: `value`, `key` and
 /// `obj` (the instance).
-pub type Transform = fn(Value, Value, Value) -> Result<Value, Thrown>;
+pub type Transform = &'static (dyn Fn(Value, Value, Value) -> Result<Value, Thrown> + Send + Sync);
 
-/// A class of the application, generated as a `static`.
+/// A class of the application: a `static` in generated code, made once at startup by
+/// the engine.
 pub struct Class {
     pub name: &'static str,
     /// Getters, by property name.

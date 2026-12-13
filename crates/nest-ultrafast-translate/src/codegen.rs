@@ -437,7 +437,7 @@ fn entity_code(w: &mut String, entity: &Entity, ctx: &Ctx<'_>) -> Result<(), Str
         .getters
         .iter()
         .enumerate()
-        .map(|(i, g)| format!("({:?}, entity_{id}_get_{i} as js::Getter)", g.name))
+        .map(|(i, g)| format!("({:?}, &entity_{id}_get_{i} as js::Getter)", g.name))
         .collect();
     let names = |rules: &[crate::ir::TransformerRule]| -> String {
         rules
@@ -452,7 +452,7 @@ fn entity_code(w: &mut String, entity: &Entity, ctx: &Ctx<'_>) -> Result<(), Str
         if t.to_class_only && !t.to_plain_only {
             continue;
         }
-        let f = format!("entity_{id}_transform_{i} as js::Transform");
+        let f = format!("&entity_{id}_transform_{i} as js::Transform");
         match by_property.iter_mut().find(|(p, _)| *p == t.property) {
             Some((_, list)) => list.push(f),
             None => by_property.push((&t.property, vec![f])),

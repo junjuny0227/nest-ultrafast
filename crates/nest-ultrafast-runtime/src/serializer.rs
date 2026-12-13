@@ -188,10 +188,10 @@ mod tests {
 
     static USER: Class = Class {
         name: "UserEntity",
-        getters: &[("fullName", full_name)],
+        getters: &[("fullName", &full_name)],
         exposed: &["fullName"],
         excluded: &["password"],
-        transforms: &[("role", &[role_name as Transform])],
+        transforms: &[("role", &[&role_name as Transform])],
     };
 
     fn json(value: &Value) -> String {
