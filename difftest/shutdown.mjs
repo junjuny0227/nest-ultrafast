@@ -5,9 +5,11 @@
 // `[Nest]` logger lines dropped) and end the same way: killed by the signal, which Nest
 // re-raises after `onApplicationShutdown` (`process.kill(process.pid, signal)`).
 //
-//   node difftest/shutdown.mjs                  # SIGTERM, SIGINT, SIGHUP
+//   node difftest/shutdown.mjs                  # SIGTERM, SIGINT, SIGHUP (engine mode)
 //   node difftest/shutdown.mjs SIGINT           # one signal
-//   node difftest/shutdown.mjs --engine         # the app built with `build --engine`
+//   node difftest/shutdown.mjs --native         # the app built with `build --native`
+//
+// `--engine` is accepted and changes nothing: engine mode is the default.
 
 import { spawn } from 'node:child_process';
 import http from 'node:http';
@@ -71,26 +73,25 @@ async function observe(command, args, signal) {
 
 async function main() {
   const args = process.argv.slice(2);
-  const engine = args.includes('--engine');
-  const requested = args.filter((arg) => arg !== '--engine');
+  const native = args.includes('--native');
+  if (native && args.includes('--engine')) throw new Error('--native and --engine are two modes: pick one');
+  const requested = args.filter((arg) => arg !== '--native' && arg !== '--engine');
   const signals = requested.length > 0 ? requested : ['SIGTERM', 'SIGINT', 'SIGHUP'];
   buildOracle(appDir);
-  if (engine) {
-    console.log('engine mode');
-    run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
-  }
-  const mode = engine ? ['--engine'] : [];
+  console.log(native ? 'native mode' : 'engine mode');
+  if (!native) run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
+  const mode = native ? ['--native'] : [];
   run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
   let failed = 0;
   for (const signal of signals) {
     const nest = await observe(process.execPath, ['dist/main.js'], signal);
-    const native = await observe(path.join(appDir, 'dist', 'app'), [], signal);
-    const same = JSON.stringify(nest) === JSON.stringify(native);
+    const ours = await observe(path.join(appDir, 'dist', 'app'), [], signal);
+    const same = JSON.stringify(nest) === JSON.stringify(ours);
     console.log(`${same ? 'ok  ' : 'FAIL'} ${signal}: ${nest.lines.length} hook lines, ended by ${nest.exit.signal ?? `exit ${nest.exit.code}`}`);
     if (!same) {
       failed += 1;
       console.log(`     nest:           ${JSON.stringify(nest)}`);
-      console.log(`     nest-ultrafast: ${JSON.stringify(native)}`);
+      console.log(`     nest-ultrafast: ${JSON.stringify(ours)}`);
     }
   }
   console.log(`${signals.length - failed}/${signals.length} matched`);

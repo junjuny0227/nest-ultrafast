@@ -3,13 +3,14 @@
 // must refuse to start, `nest-ultrafast build` must refuse to build, and both must say
 // the same thing.
 //
-//   node difftest/wiring.mjs              # every fixture
+//   node difftest/wiring.mjs              # every fixture (engine mode, the default)
 //   node difftest/wiring.mjs module-cycle # one fixture
-//   node difftest/wiring.mjs --engine     # with `nest-ultrafast build --engine`
+//   node difftest/wiring.mjs --native     # with `nest-ultrafast build --native`
 //
-// Both backends check the wiring before they lower anything, so `--engine` shows that
-// the engine build path stops with the same diagnostics instead of attaching a program
-// whose container would refuse to start.
+// Both backends check the wiring before they lower anything, so both modes show that
+// the build stops with the same diagnostics instead of attaching a program or compiling
+// a binary whose container would refuse to start. `--engine` is accepted and changes
+// nothing.
 //
 // Nest's side is the message of the exception it prints (`ERROR [ExceptionHandler]
 // <Name> [Error]: <message>`) or Node's uncaught `ReferenceError`. nest-ultrafast's side is
@@ -28,10 +29,11 @@ const fixtures = path.join(root, 'crates', 'nest-ultrafast-cli', 'tests', 'fixtu
 
 function main() {
   const args = process.argv.slice(2);
-  const engine = args.includes('--engine');
-  const requested = args.filter((arg) => arg !== '--engine');
+  const native = args.includes('--native');
+  if (native && args.includes('--engine')) throw new Error('--native and --engine are two modes: pick one');
+  const requested = args.filter((arg) => arg !== '--native' && arg !== '--engine');
   const apps = requested.length > 0 ? requested : fs.readdirSync(fixtures).sort();
-  if (engine) console.log('engine mode');
+  console.log(native ? 'native mode' : 'engine mode');
   const build = spawnSync('cargo', ['build', '-q', '-p', 'nest-ultrafast-cli'], { cwd: root, stdio: 'inherit' });
   if (build.status !== 0) throw new Error('cargo build failed');
   const cli = path.join(root, 'target', 'debug', 'nest-ultrafast');
@@ -39,7 +41,7 @@ function main() {
   for (const app of apps) {
     const dir = path.join(fixtures, app);
     const nest = nestError(dir);
-    const ours = nestUltrafastError(cli, dir, engine);
+    const ours = nestUltrafastError(cli, dir, native);
     if (nest !== null && nest === ours) {
       console.log(`ok   ${app}: ${firstLine(nest)}`);
     } else {
@@ -78,8 +80,8 @@ function nestError(dir) {
 }
 
 /** Runs `nest-ultrafast build` and re-assembles its first NU0009 diagnostic. */
-function nestUltrafastError(cli, dir, engine) {
-  const mode = engine ? ['--engine'] : [];
+function nestUltrafastError(cli, dir, native) {
+  const mode = native ? ['--native'] : [];
   const run = spawnSync(cli, ['build', ...mode, '--emit', '--app', dir], { encoding: 'utf8' });
   const lines = run.stderr.split('\n');
   const start = lines.findIndex((line) => line.startsWith('error[NU0009]: '));

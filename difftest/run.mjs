@@ -4,13 +4,18 @@
 // status, headers and body byte for byte. The comparison lives in difftest/lib.mjs,
 // shared with corpus/run.mjs.
 //
-//   node difftest/run.mjs                    # every app with a cases file (native backend)
+//   node difftest/run.mjs                    # every app with a cases file (engine mode)
 //   node difftest/run.mjs hello-world        # one app
-//   node difftest/run.mjs --engine           # engine mode: the apps listed in engine.json
-//   node difftest/run.mjs --engine params    # engine mode, one app
+//   node difftest/run.mjs --native           # every app, built with `build --native`
+//   node difftest/run.mjs --native params    # native, one app
 //
-// Engine mode builds the engine once (`cargo build --release -p nest-ultrafast-engine`),
-// then each app with `nest-ultrafast build --engine`, which runs no cargo.
+// Engine mode, the default, builds the engine once (`cargo build --release -p
+// nest-ultrafast-engine`), then each app with `nest-ultrafast build`, which runs no
+// cargo. `--native` builds each app with `nest-ultrafast build --native` (Rust printed
+// from the same program, compiled by cargo). `--engine` is accepted and changes nothing.
+//
+// Every app runs in both modes. An app that works in one mode only is listed in
+// `excluded` below with the reason, so a full run says what it skips.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,33 +25,37 @@ import { buildOracle, run, runCases, stopAll, stopOnSignal } from './lib.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const casesDir = path.join(root, 'difftest', 'cases');
 
+/** Apps a full run leaves out per mode, each with why: `{ engine: { app: reason } }`. */
+const excluded = { engine: {}, native: {} };
+
 async function main() {
   const args = process.argv.slice(2);
-  const engine = args.includes('--engine');
-  const requested = args.filter((arg) => arg !== '--engine');
-  const apps = requested.length > 0
-    ? requested
-    : engine
-      ? JSON.parse(fs.readFileSync(path.join(root, 'difftest', 'engine.json'), 'utf8')).apps
-      : fs.readdirSync(casesDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
-  if (engine) {
-    console.log(`engine mode: ${apps.join(', ')}`);
-    run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
+  const native = args.includes('--native');
+  if (native && args.includes('--engine')) throw new Error('--native and --engine are two modes: pick one');
+  const mode = native ? 'native' : 'engine';
+  const requested = args.filter((arg) => arg !== '--native' && arg !== '--engine');
+  let apps = requested;
+  if (apps.length === 0) {
+    const all = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+    apps = all.filter((app) => !(app in excluded[mode]));
+    for (const [app, reason] of Object.entries(excluded[mode])) console.log(`skipped in ${mode} mode: ${app} (${reason})`);
   }
+  console.log(`${mode} mode: ${apps.join(', ')}`);
+  if (!native) run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
   let failed = 0;
   for (const app of apps) {
-    failed += await runApp(app, engine);
+    failed += await runApp(app, native);
   }
   process.exitCode = failed > 0 ? 1 : 0;
 }
 
-async function runApp(app, engine) {
+async function runApp(app, native) {
   const appDir = path.join(root, 'difftest', 'apps', app);
   const cases = JSON.parse(fs.readFileSync(path.join(casesDir, `${app}.json`), 'utf8'));
-  console.log(`\n== ${app}: ${cases.length} cases${engine ? ' (engine)' : ''}`);
+  console.log(`\n== ${app}: ${cases.length} cases (${native ? 'native' : 'engine'})`);
 
   buildOracle(appDir);
-  const mode = engine ? ['--engine'] : [];
+  const mode = native ? ['--native'] : [];
   run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
   return runCases(appDir, cases);
 }
