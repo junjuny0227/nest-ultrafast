@@ -87,7 +87,9 @@ status, the other headers (`content-length` included), and the rest of the body.
 the pattern for the shape of the value, not `.*`, so that a value of the wrong shape is
 left alone and shows up as a difference; mask a header such as `etag` only when it hashes
 a masked body. Cases without `mask` are compared as above. `corpus/cases/25-dynamic-modules.json`
-is the only user so far.
+is the only user so far. Static files need none: their `Last-Modified` and `ETag` come
+from the files' modification times, and the oracle and the candidate serve the same
+files in the same checkout, so they are compared as they are.
 
 ## Current result
 
@@ -204,6 +206,32 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   ETag on a serialized body. The bootstrap also calls `app.enableShutdownHooks()`; the
   shutdown itself is checked by `difftest/shutdown.mjs` (below).
 
+- `difftest/apps/serve-static` (M5): **60/60 matched**. `@nestjs/serve-static` with three
+  roots and `app.setGlobalPrefix('api', { exclude: ['health'] })`. `public/` at the root
+  with the defaults (a single-page app): every content type the files have (HTML, CSS,
+  JavaScript, JSON, PNG byte for byte, no extension, an empty file), a space and a UTF-8
+  name in the path, ranges (one, the last bytes, overlapping ones combined, two that are
+  not, an unsatisfiable one on an empty file, which Nest's filter answers with `send`'s
+  headers), `If-Modified-Since`, `If-None-Match: *` over a stale date, `Cache-Control:
+  no-cache`, `If-Match`, an unreadable date; the `index.html` fallback for unknown paths
+  (also for `HEAD`, a conditional request, and a failed precondition, which the
+  `sendFile` callback answers as a 404 JSON body with `send`'s `text/html`), for an
+  ignored dotfile, for `..` (send's 403 falls through) and for a directory without an
+  index; directory redirects with the query kept; a malformed escape (send's 400 falls
+  through, then the fallback route fails to decode its parameter, also for `POST`);
+  `exclude`d paths left to Nest's 404 under the prefix, case-insensitively; `POST`
+  outside the prefix reaching Express's own 404; the controller's routes (also the one
+  excluded from the prefix, `/health`) before a file of the same name. `assets/` mounted
+  at `/assets` without fallthrough: its own index, the redirect at the mount,
+  case-insensitive mounting, `extensions` in order, `maxAge` and `immutable` (also on a
+  206), a denied dotfile's 403, `ENOENT` as Nest's `Cannot GET` 404 (also for a
+  directory without the index), 405 for other methods, send's 400 staying the error,
+  and a path next to the mount. `docs/` under the global prefix (`useGlobalPrefix`)
+  without validators, ranges or redirects, with dotfiles allowed and `readme.html` as
+  the index: those options, the directory 404 falling through to Nest's 404, and the
+  fallback serving docs' own `index.html` with `send`'s defaults. See
+  `difftest/cases/serve-static.json`.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -232,7 +260,9 @@ the hook order, the interleaving, the return-versus-await order, the lost update
 the log after a rejection failed). For `pipeline`, the interceptor chain was temporarily
 nested in reverse (54/59: both envelope orders, the async interceptor's wrapping and two
 trace reads failed), and class-validator's rule order per property was temporarily
-reversed (51/59: every multi-message 400 failed). All changes were reverted afterwards.
+reversed (51/59: every multi-message 400 failed). For `serve-static`, `immutable` was
+temporarily left out of `Cache-Control` (55/60: the five cases of the mounted assets
+that `send` answered failed). All changes were reverted afterwards.
 
 ## Shared code and the corpus
 
@@ -259,33 +289,39 @@ corpus.
 5. `node difftest/run.mjs`: real NestJS against nest-ultrafast; any mismatch exits 1 and
    fails the job.
 6. `node difftest/wiring.mjs`
+7. `node difftest/shutdown.mjs`
 
 A `corpus` job is the corpus parity guard, on Ubuntu with stable Rust and Node.js 22:
 
-1. `npm ci` (TypeScript for the frontend).
-2. `rm -f corpus/results.json`, then `node corpus/run.mjs --app 01-cats-app`. Deleting
-   the committed file first means a stale `matches` cannot pass: the status the next
-   step reads was written by this run. The runner exits 0 whatever the status is.
-3. A `node` step reads the fresh `corpus/results.json` and fails the job unless
-   `01-cats-app` has status `matches`, a positive integer `cases.total`, and
+1. A `node` step lists the apps whose status in the committed `corpus/results.json` is
+   `matches` (since M5: `01-cats-app`, `21-serializer`, `24-serve-static`,
+   `25-dynamic-modules`). Re-recording an app as matching puts it under the guard
+   without touching the workflow.
+2. `npm ci` (TypeScript for the frontend).
+3. `rm -f corpus/results.json`, then `node corpus/run.mjs --app <app>` for every listed
+   app. Deleting the committed file first means a stale `matches` cannot pass: the
+   status the next step reads was written by this run. The runner exits 0 whatever the
+   status is.
+4. A `node` step reads the fresh `corpus/results.json` and fails the job unless every
+   listed app has status `matches`, a positive integer `cases.total`, and
    `cases.matched === cases.total`. On failure it prints the app's whole result entry.
 
 Caches: `corpus/.cache/nest` (the sparse nestjs/nest checkout and each sample's
-installed `node_modules`) under the key `corpus-nest-<os>-node22-<hash of apps.toml>`,
-so it changes exactly when the pinned commit or the app list does; the samples'
-generated Rust projects (`corpus/.cache/nest/sample/*/.nest-ultrafast/target`) are
-excluded there and cached with `target/` by `Swatinem/rust-cache`.
-
-Only `01-cats-app` is guarded. `21-serializer` and `25-dynamic-modules` also match
-locally (see [corpus/README.md](../corpus/README.md)), but are not yet in the job, and
-neither is `difftest/shutdown.mjs`.
+installed `node_modules`) under a key of the OS, Node 22, the hash of `apps.toml` and
+the list of guarded apps, so it changes exactly when the pinned commit or the guarded
+apps do; the samples' generated Rust projects
+(`corpus/.cache/nest/sample/*/.nest-ultrafast/target`) are excluded there and cached
+with `target/` by `Swatinem/rust-cache`. The actions run on Node 24 (`checkout@v7`,
+`setup-node@v7`, `cache@v6`). A sample installed fresh resolves its dependencies'
+ranges again; a package version that the support does not list (for example a new
+`send`) then fails the app's build with `NU0010`, and the guard with it.
 
 A third job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
 `rust-version` in `Cargo.toml`. Cargo's target directories, including the generated
 projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`), are cached.
 
-The full corpus is run by hand and its results are committed; CI runs only
-`01-cats-app`, as a guard. Locally, the difftest and the wiring check also matched on
+The full corpus is run by hand and its results are committed; CI runs the apps
+committed as matching, as a guard. Locally, the difftest and the wiring check also matched on
 Node.js 22.22 at M3a (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on
 Rust 1.88.
 
