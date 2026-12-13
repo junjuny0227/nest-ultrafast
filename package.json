@@ -9,7 +9,9 @@
   ],
   "scripts": {
     "difftest": "node difftest/run.mjs",
-    "corpus": "node corpus/run.mjs"
+    "corpus": "node corpus/run.mjs",
+    "npm:pack": "node scripts/npm/pack.mjs",
+    "npm:test": "node --test npm/test/launcher.test.mjs"
   },
   "engines": {
     "node": ">=22"
