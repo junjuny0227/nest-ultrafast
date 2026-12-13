@@ -661,8 +661,9 @@ keyv 5.6.0``.
 ## NU0011: no lowering yet
 
 Both backends build from one lowered program (LIR, see
-[architecture.md](architecture.md#one-lowering-two-backends)): the engine
-(`nest-ultrafast build --engine`) runs it, and the native build prints Rust from it.
+[architecture.md](architecture.md#one-lowering-two-backends)): the engine (engine mode,
+`nest-ultrafast build`, the default) runs it, and the native build
+(`nest-ultrafast build --native`) prints Rust from it.
 What the lowering cannot express fails the build, at the construct, whichever backend
 was asked for: a build never leaves code out, and never falls back to the other backend
 on its own. The construct still has to pass every other check first, so a program with
@@ -687,9 +688,18 @@ error[NU0011]: an arrow function used as a value is not supported yet
 ```
 
 These codes come from the translator (`crates/nest-ultrafast-translate/src/lower.rs`),
-not the frontend. Problems with the engine binary itself (missing, another LIR
-version, not an engine) are build errors without a code, since they are not about the
-application's source.
+not the frontend; the help line still calls engine mode `--engine`, the flag it had
+before M7, which is still accepted. Problems with the engine binary itself (missing,
+another LIR version, not an engine) are build errors without a code, since they are not
+about the application's source; they come after the application's diagnostics, and a
+missing engine names `--native` as the alternative:
+
+```
+error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-ultrafast-engine: build it with `cargo build --release -p nest-ultrafast-engine`, or set NEST_ULTRAFAST_ENGINE to an engine binary (or build with `--native`, which compiles the application with cargo instead)
+```
+
+A `--native` build without cargo stops with
+``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
 
 ## Requests the build cannot see
 
