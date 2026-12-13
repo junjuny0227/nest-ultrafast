@@ -864,6 +864,43 @@ body {
   background: var(--vp-c-bg) !important;
 }
 
+/* ------------------------------------------- right outline from 1100px */
+
+/*
+ * VitePress shows the right-hand "On this page" outline only from 1280px and
+ * folds it into a dropdown bar above the page below that. docs.nestjs.com keeps
+ * its outline on the right on ordinary laptop widths, so the aside comes in
+ * from 1100px here, a little narrower, and the dropdown bar goes away with it.
+ * (Selectors carry an extra class to outrank the theme's scoped styles.)
+ */
+@media (min-width: 1100px) and (max-width: 1279px) {
+  .VPLocalNav.VPLocalNav {
+    display: none;
+  }
+
+  .VPDoc .container.container {
+    display: flex;
+    justify-content: center;
+  }
+
+  .VPDoc .container .aside {
+    display: block;
+    max-width: 216px;
+    padding-left: 24px;
+  }
+
+  .VPDoc .container .aside-container,
+  .VPDoc .container .aside-curtain {
+    width: 192px;
+  }
+
+  .VPDoc .container .content {
+    order: 1;
+    margin: 0;
+    min-width: 0;
+  }
+}
+
 /* --------------------------------------------------- home / intro banner */
 
 .nu-banner {
