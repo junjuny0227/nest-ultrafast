@@ -8,10 +8,10 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 `nest-ultrafast build --app <dir>`는 세 단계를 실행하며, `crates/nest-ultrafast-cli`는 그 사이를 잇는 접착제일 뿐입니다.
 
 1. **frontend**(`frontend/`, Node.js)는 TypeScript 컴파일러 API로 애플리케이션을 읽고 IR 또는 진단 목록을 JSON으로 출력합니다.
-2. **translate**(`crates/nest-ultrafast-translate`)는 IR을 파싱하고 Nest의 의미를 한 번 적용해 **LIR**(lowering된 프로그램)로 낮춘 뒤, LIR을 Rust 소스 파일 하나로 출력합니다.
-3. **cargo**는 생성된 크레이트를 `<app>/.nest-ultrafast/`에서 `crates/nest-ultrafast-runtime`과 함께 빌드하고 바이너리를 `<app>/dist/app`으로 복사합니다.
+2. **translate**(`crates/nest-ultrafast-translate`)는 IR을 파싱하고 연결(wiring)을 검사한 뒤 Nest의 의미를 한 번 적용해 **LIR**(lowering된 프로그램)로 낮춥니다.
+3. **attach**는 인코딩한 LIR을 미리 빌드한 **엔진**의 복사본 뒤에 붙여 `<app>/dist/app`을 만들며, Rust 컴파일러는 관여하지 않습니다. [엔진 모드](#engine-mode)를 참고하세요.
 
-`nest-ultrafast build --engine`(M6, 옵트인)은 출력 단계와 3단계를 대신합니다. CLI가 같은 LIR을 미리 빌드한 **엔진**의 복사본에 붙이며, Rust 컴파일러는 관여하지 않습니다. [엔진 모드](#engine-mode)를 참고하세요.
+`nest-ultrafast build --native`(M7 이전의 기본값)는 3단계를 대신합니다. 번역기가 LIR을 Rust 소스 파일 하나로 출력하고, cargo가 생성된 크레이트를 `<app>/.nest-ultrafast/`에서 `crates/nest-ultrafast-runtime`과 함께 빌드해 바이너리를 `<app>/dist/app`으로 복사합니다.
 
 ```txt
  NestJS app (unchanged TypeScript)
@@ -36,16 +36,16 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         ▼
  LIR                  versioned (lirVersion 2), crates/nest-ultrafast-lir
         │
-        ├─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
-        │   (the default)       cargo build links nest-ultrafast-runtime
-        │                       ──► <app>/dist/app: native executable
+        ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
+        │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
+        │                       ──► <app>/dist/app: the engine with the app's program
         │
-        └─► --engine            lir::encode, appended to a copy of the prebuilt engine
-                                (the whole runtime + a bytecode VM), signed again on macOS
-                                ──► <app>/dist/app: the engine with the app's program
+        └─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
+            (--native)          cargo build links nest-ultrafast-runtime
+                                ──► <app>/dist/app: native executable
 ```
 
-런타임(hyper, Express 5 라우팅·본문 파싱·`res.send`, Nest의 파이프·`ValidationPipe`·가드·인터셉터·예외, DI 컨테이너, JavaScript 값·promise·`console.log`)은 두 방식에서 같습니다. 네이티브 바이너리는 런타임을 링크하고, 엔진은 런타임을 담고 있습니다.
+런타임(hyper, Express 5 라우팅·본문 파싱·`res.send`, Nest의 파이프·`ValidationPipe`·가드·인터셉터·예외, DI 컨테이너, JavaScript 값·promise·`console.log`)은 두 방식에서 같습니다. 엔진은 런타임을 담고 있고, 네이티브 바이너리는 런타임을 링크합니다.
 
 각 계층은 한 종류의 지식만 맡습니다. 그래서 동작이 틀렸을 때 고칠 곳이 한 군데입니다.
 
@@ -64,7 +64,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 - **각 절반을 교체할 수 있습니다.** TypeScript 리더를 다른 TypeScript 구현으로 옮겨도 Rust 쪽은 건드리지 않습니다.
 - **각 절반을 따로 테스트할 수 있습니다.** `tests/codegen.rs`는 손으로 쓴 IR 문서를 코드 생성기에 넣습니다. Node는 관여하지 않습니다.
-- **`--emit`이 경계를 보여 줍니다.** IR과 생성된 Rust 코드를 출력합니다(`--engine`과 함께 쓰면 IR과 LIR).
+- **`--emit`이 경계를 보여 줍니다.** IR과 LIR을 출력합니다(`--native`와 함께 쓰면 IR과 생성된 Rust 코드).
 
 프론트엔드는 **TypeScript 6.0.3**에 고정되어 있습니다. 프로그래밍 방식의 컴파일러 API(`ts.createProgram`, 타입 체커, `ts.getDecorators`)가 필요한데, 네이티브 포트인 TypeScript 7에는 이 API가 없습니다.
 
@@ -83,7 +83,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 }
 ```
 
-```json [nest-ultrafast build --engine --emit (excerpt, formatted)]
+```json [nest-ultrafast build --emit (excerpt, formatted)]
 { "name": "UsersController.remove", "params": 1, "locals": 1, "async": false,
   "code": [
     { "op": "load", "slot": 0 },
@@ -102,7 +102,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 
 네이티브 백엔드(`codegen.rs`와 `codegen/body.rs`)는 LIR만 읽습니다. 클래스마다 Rust 구조체 하나, 함수마다 Rust 메서드 하나를 출력하며, 스택 코드를 다시 중첩된 Rust 식으로 바꿉니다. 값을 계산하는 명령은 그 값을 계산하는 식이 되고, Rust는 인자를 왼쪽부터 평가하므로 스택 코드가 값을 쌓은 순서가 그대로 유지됩니다.
 
-```rust [nest-ultrafast build --emit (excerpt)]
+```rust [nest-ultrafast build --native --emit (excerpt)]
 /// `UsersController.remove()` (src/users.controller.ts:28)
 fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
     let this = self;
@@ -117,20 +117,20 @@ fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
 
 ## 엔진 모드 {#engine-mode}
 
-`nest-ultrafast build --engine`은 Rust 컴파일러 없이 빌드합니다. **엔진**(`crates/nest-ultrafast-engine`)은 런타임에 바이트코드 VM을 더한 것으로, 애플리케이션 없이 플랫폼마다 한 번 빌드합니다. CLI는 위와 같이 앱을 낮추고, LIR을 JSON으로 인코딩해 32바이트 트레일러와 함께 엔진 복사본 뒤에 붙이며, macOS에서는 결과물에 다시 서명합니다. 엔진은 시작할 때 자기 파일을 끝에서부터 읽어 프로그램의 버전과 모든 인덱스를 확인하고, 그것으로 런타임의 컨테이너와 라우트를 조립해 요청을 받습니다. VM 명령 하나는 네이티브 백엔드의 생성 코드가 부르는 것과 같은 런타임 함수 호출 하나이므로, 런타임에 엔진 전용 의미 규칙은 생기지 않았습니다.
+M7부터 기본 빌드인 `nest-ultrafast build`에는 Rust 컴파일러가 필요 없습니다. **엔진**(`crates/nest-ultrafast-engine`)은 런타임에 바이트코드 VM을 더한 것으로, 애플리케이션 없이 플랫폼마다 한 번 빌드합니다. CLI는 위와 같이 앱을 낮추고, LIR을 JSON으로 인코딩해 32바이트 트레일러와 함께 엔진 복사본 뒤에 붙이며, macOS에서는 결과물에 다시 서명합니다. 엔진은 시작할 때 자기 파일을 끝에서부터 읽어 프로그램의 버전과 모든 인덱스를 확인하고, 그것으로 런타임의 컨테이너와 라우트를 조립해 요청을 받습니다. VM 명령 하나는 네이티브 백엔드의 생성 코드가 부르는 것과 같은 런타임 함수 호출 하나이므로, 런타임에 엔진 전용 의미 규칙은 생기지 않았습니다.
 
 ```bash
-cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
-./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine, once
+./target/debug/nest-ultrafast build --app difftest/apps/hello-world
 ```
 
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
-- **지금 실행하는 것.** 차등 테스트 앱 열 개 모두가 엔진 모드에서 실제 Nest와 일치하고(531/531 케이스), 연결 오류 14개와 종료 시그널 3개도 일치합니다.
-- **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고(`hello-world`에서 0.5초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다.
+- **지금 실행하는 것.** 차등 테스트 앱 열 개 모두가 엔진 모드에서 실제 Nest와 일치하고(531/531 케이스), 연결 오류 14개와 종료 시그널 3개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다.
+- **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
-::: info M6에서는 옵트인, M7에서 기본값
-M6에서 엔진 모드는 옵트인(`--engine`)입니다. M7에서 기본 빌드가 되고, 지금의 cargo 경로는 `--native`로 남습니다. M8에서는 엔진을 npm으로 배포합니다. [로드맵](./roadmap)을 참고하세요.
+::: info M6에서는 옵트인, M7부터 기본값
+M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 기본 빌드가 되었고, cargo 경로는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 계속 받아들입니다. M8에서 미리 빌드한 엔진을 npm으로 배포하기 전까지 엔진은 체크아웃에서 빌드합니다. [로드맵](./roadmap)을 참고하세요.
 :::
 
 ## 런타임: Express, Nest, JavaScript {#runtime-express-nest-and-javascript}

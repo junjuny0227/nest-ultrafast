@@ -1,33 +1,36 @@
 ---
 title: 시작하기
-description: 체크아웃에서 nest-ultrafast CLI를 빌드하고, NestJS 애플리케이션을 네이티브 실행 파일로 번역해 실행합니다.
+description: 체크아웃에서 nest-ultrafast CLI와 엔진을 빌드하고, NestJS 애플리케이션을 하나의 실행 파일로 번역해 실행합니다.
 ---
 
 # 시작하기
 
-nest-ultrafast는 저장소의 소스 체크아웃에서 사용합니다. CLI인 `nest-ultrafast`는 Node.js로 TypeScript 프론트엔드를 실행하고 그 결과를 한 번 낮춥니다(lowering). 기본 빌드는 그것을 Rust로 출력해 cargo로 빌드하고, `--engine`은 cargo 없이 미리 빌드한 엔진에 붙입니다.
+nest-ultrafast는 저장소의 소스 체크아웃에서 사용합니다. CLI인 `nest-ultrafast`는 Node.js로 TypeScript 프론트엔드를 실행하고 그 결과를 한 번 낮춰(lowering) 자체 프로그램으로 만듭니다. 기본 빌드는 이 프로그램을 미리 빌드한 **엔진**에 붙이며, Rust 컴파일러가 필요 없습니다. `--native`를 주면 대신 Rust로 출력해 cargo로 빌드합니다.
 
 ## 준비물 {#prerequisites}
 
-- **Rust 1.88** 이상(워크스페이스의 `rust-version`이며 CI에서 확인합니다).
 - **Node.js 22** 이상(`engines`의 최소 버전).
 - 의존성이 설치된 NestJS 애플리케이션. 프론트엔드는 `nest build`처럼 프로그램 전체를 타입 검사합니다.
+- **Rust 1.88** 이상(워크스페이스의 `rust-version`이며 CI에서 확인합니다). 체크아웃에서 CLI와 엔진을 한 번 빌드하는 데 필요합니다. 애플리케이션을 빌드할 때는 Rust가 필요 없고, `--native` 빌드에만 필요합니다. 미리 빌드한 엔진을 npm으로 배포하는 일은 M8 계획입니다([로드맵](./roadmap)).
 
 ## 설치 {#installation}
 
-저장소를 클론하고, Node 쪽 의존성(프론트엔드용 TypeScript 6.0.3과 테스트 애플리케이션용 NestJS)을 설치한 뒤 CLI를 빌드합니다.
+저장소를 클론하고, Node 쪽 의존성(프론트엔드용 TypeScript 6.0.3과 테스트 애플리케이션용 NestJS)을 설치한 뒤 CLI와 엔진을 빌드합니다.
 
 ```bash
 git clone https://github.com/junjuny0227/nest-ultrafast.git
 cd nest-ultrafast
-npm install                      # TypeScript 6.0.3 for the frontend, NestJS for the difftest apps
-cargo build -p nest-ultrafast-cli     # builds ./target/debug/nest-ultrafast
+npm ci                                                    # TypeScript 6.0.3 for the frontend, NestJS for the difftest apps
+cargo build --locked -p nest-ultrafast-cli                # ./target/debug/nest-ultrafast
+cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nest-ultrafast-engine
 ```
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
 nest-ultrafast 0.0.1
 ```
+
+엔진 빌드는 런타임을 릴리스 모드로 한 번 컴파일합니다. 그 뒤로 모든 애플리케이션은 엔진의 복사본에 자기 프로그램을 붙여 빌드됩니다.
 
 ## 애플리케이션 빌드 {#build-an-application}
 
@@ -57,11 +60,11 @@ export class AppController {
 }
 ```
 
-번역하고 빌드합니다. 릴리스 빌드이며 결과물은 `<app>/dist/app`에 생깁니다.
+번역하고 빌드합니다. cargo는 실행되지 않으며, 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고 결과물은 `<app>/dist/app`에 생깁니다.
 
 ```bash
 $ ./target/debug/nest-ultrafast build --app difftest/apps/hello-world
-nest-ultrafast: built /path/to/nest-ultrafast/difftest/apps/hello-world/dist/app
+nest-ultrafast: built /path/to/nest-ultrafast/difftest/apps/hello-world/dist/app (engine /path/to/nest-ultrafast/target/release/nest-ultrafast-engine, 8250 bytes of program)
 ```
 
 ## 바이너리 실행 {#run-the-binary}
@@ -90,23 +93,21 @@ $ curl http://localhost:3000/info
 헤더는 Express의 것(`X-Powered-By`, weak `ETag`, `res.send`가 고르는 content type)이고, JSON은 JavaScript의 프로퍼티 순서를 지킵니다. `JSON.stringify`가 그렇듯 정수처럼 보이는 키 `10`이 맨 앞에 옵니다.
 
 ::: tip 힌트
-`--emit`은 빌드하지 않고 IR과 생성된 Rust 코드를 출력하므로(`--engine`과 함께 쓰면 IR과 LIR) 각 단계의 결과를 볼 수 있습니다. `--debug`는 생성된 크레이트를 `--release` 없이 빌드해 더 빨리 컴파일됩니다.
+`--emit`은 빌드하지 않고 IR과 lowering된 프로그램(LIR)을 출력하므로 각 단계의 결과를 볼 수 있습니다. `--native`와 함께 쓰면 IR과 생성된 Rust 코드를 출력합니다.
 :::
 
-## 엔진 모드 {#engine-mode}
+## 네이티브 빌드 {#the-native-build}
 
-`--engine`(M6, 옵트인)은 같은 애플리케이션을 Rust 컴파일러 없이 빌드합니다. 앱의 lowering된 프로그램(LIR)을 미리 빌드한 엔진(런타임과 바이트코드 VM)의 복사본에 붙이며, 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸립니다. 체크아웃에서 엔진을 한 번 빌드한 뒤 다음처럼 씁니다.
+`--native`는 M7 이전의 모든 빌드와 같은 방식으로 애플리케이션을 빌드합니다. lowering된 프로그램을 Rust로 출력해 `<app>/.nest-ultrafast/`(자체 `target/` 포함)에 쓰고, 런타임 크레이트에 대해 cargo로 컴파일합니다. Rust 툴체인이 필요합니다.
 
 ```bash
-cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
-./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+./target/debug/nest-ultrafast build --native --app difftest/apps/hello-world
+./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 네이티브 빌드와 똑같이 응답합니다. 차등 테스트 앱 열 개 모두가 두 방식에서 실제 Nest와 일치합니다. `NEST_ULTRAFAST_ENGINE`으로 다른 엔진을 지정할 수 있습니다. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제인지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다. [동작 원리](./how-it-works#engine-mode)를 참고하세요.
+결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 열 개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
 
-::: info 참고
-M6에서 엔진 모드는 옵트인입니다. M7에서 기본 빌드가 되고, 지금의 cargo 빌드는 `--native`로 남습니다.
-:::
+**언제 쓰나.** [벤치마크](./benchmarks)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다.
 
 ## 내 애플리케이션 빌드 {#your-own-application}
 
@@ -114,26 +115,27 @@ M6에서 엔진 모드는 옵트인입니다. M7에서 기본 빌드가 되고, 
 
 ```bash
 ./target/debug/nest-ultrafast build --app path/to/your-app
-./target/debug/nest-ultrafast build --emit --app path/to/your-app     # IR + generated Rust, no build
-./target/debug/nest-ultrafast build --debug --app path/to/your-app    # without optimizations
-./target/debug/nest-ultrafast build --engine --app path/to/your-app   # engine mode, no cargo
+./target/debug/nest-ultrafast build --emit --app path/to/your-app            # IR + LIR, no build
+./target/debug/nest-ultrafast build --native --app path/to/your-app          # cargo build of generated Rust
+./target/debug/nest-ultrafast build --native --emit --app path/to/your-app   # IR + generated Rust, no build
 ```
 
 | 옵션 | 의미 |
 | --- | --- |
 | `--app <APP>` | 애플리케이션 루트, `tsconfig.json`이 있는 디렉터리(기본값 `.`) |
 | `--out <OUT>` | 실행 파일을 둘 위치(기본값 `<app>/dist/app`) |
-| `--emit` | IR과 생성된 Rust 코드(`--engine`과 함께면 LIR)를 출력하고 빌드하지 않음 |
-| `--debug` | 생성된 크레이트를 `--release` 없이 빌드 |
-| `--engine` | 엔진 모드(M6, 옵트인): Rust를 컴파일하지 않고 앱의 lowering된 프로그램을 미리 빌드한 엔진에 붙임 |
+| `--emit` | IR과 lowering된 프로그램(LIR)을 출력하고 빌드하지 않음. `--native`와 함께면 IR과 생성된 Rust 코드 |
+| `--native` | 프로그램을 미리 빌드한 엔진에 붙이는 대신 Rust를 생성해 cargo로 컴파일(Rust 툴체인 필요) |
+| `--debug` | `--native`와 함께: 생성된 크레이트를 `--release` 없이 빌드(더 빨리 컴파일됨) |
+| `--engine` | 폐기 예정: 엔진 모드가 기본입니다. 기존 스크립트가 계속 동작하도록 받아들이며, `--native`나 `--debug`와 함께 쓸 수 없음 |
 
-프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용합니다. 생성된 Cargo 프로젝트는 자체 `target/`과 함께 `<app>/.nest-ultrafast/`에 만들어집니다.
+프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용합니다.
 
-CLI는 자신의 소스 체크아웃을 기준으로 `frontend/index.mjs`와 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND` 또는 `NEST_ULTRAFAST_RUNTIME`을 설정하세요.
+CLI는 자신의 소스 체크아웃을 기준으로 `frontend/index.mjs`, 엔진 `target/release/nest-ultrafast-engine`, 그리고 `--native`일 때 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`을 설정하세요. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제이고 어떻게 고치는지(엔진 빌드, `NEST_ULTRAFAST_ENGINE` 설정, 또는 `--native`로 빌드) 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다.
 
 ## 빌드가 실패할 때 {#when-the-build-fails}
 
-nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 바이너리를 얻지 못합니다. 빌드는 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다.
+nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다.
 
 ```txt
 error[NU0006]: `app.enableCors();` is not supported yet

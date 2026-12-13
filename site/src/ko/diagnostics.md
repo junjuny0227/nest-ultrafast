@@ -202,7 +202,7 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
 
 ## NU0011: 아직 lowering이 없음 {#nu0011}
 
-두 백엔드는 lowering된 프로그램 하나(LIR, [동작 원리](./how-it-works#engine-mode) 참고)에서 빌드합니다. 엔진(`nest-ultrafast build --engine`)은 그 프로그램을 실행하고, 네이티브 빌드는 그 프로그램에서 Rust를 출력합니다. lowering이 표현할 수 없는 것은 어느 백엔드를 요청했든 그 구문 위치에서 빌드를 실패시킵니다. 빌드는 코드를 빼먹지 않으며, 스스로 다른 백엔드로 바꿔 빌드하지도 않습니다. 그 구문도 다른 모든 검사를 먼저 통과해야 하므로, 다른 진단이 있는 프로그램은 그 진단을 보고합니다.
+두 백엔드는 lowering된 프로그램 하나(LIR, [동작 원리](./how-it-works#engine-mode) 참고)에서 빌드합니다. 엔진(기본값인 `nest-ultrafast build`)은 그 프로그램을 실행하고, 네이티브 빌드(`nest-ultrafast build --native`)는 그 프로그램에서 Rust를 출력합니다. lowering이 표현할 수 없는 것은 어느 백엔드를 요청했든 그 구문 위치에서 빌드를 실패시킵니다. 빌드는 코드를 빼먹지 않으며, 스스로 다른 백엔드로 바꿔 빌드하지도 않습니다. 그 구문도 다른 모든 검사를 먼저 통과해야 하므로, 다른 진단이 있는 프로그램은 그 진단을 보고합니다.
 
 lowering은 번역기가 지원하는 모든 것을 다룹니다. 가드, 인터셉터, 파이프(`ExecutionContext`, `Reflector`, `request.query`, `next.handle()`, RxJS `pipe()` 포함), `APP_*` 프로바이더, `new`로 만드는 클래스, 지원하는 패키지입니다. 남은 것은 LIR에 해당 명령이 없는 구문이며, 메서드 위치에서 보고됩니다. 값으로 쓰인 화살표 함수, 화살표 함수가 아닌 콜백, `ExecutionContext`나 `CallHandler`를 받는 메서드의 호출, 그리고 lowering이 미들웨어를 기술할 수 없는 패키지 모듈(모듈 호출 위치)입니다.
 
@@ -216,7 +216,15 @@ error[NU0011]: an arrow function used as a value is not supported yet
 프론트엔드가 앞의 세 구문을 애플리케이션에서 이미 거부하고(`NU0004`), 지원하는 모든 패키지가 자기 미들웨어를 기술하므로, `NU0011`에 도달하는 차등 테스트 앱은 없습니다. 번역기 테스트가 손으로 쓴 IR로 이 진단을 확인합니다. 계층 사이의 빈틈을 막는 안전장치입니다.
 :::
 
-엔진 바이너리 자체의 문제(없음, 다른 LIR 버전, 엔진이 아닌 파일)는 애플리케이션 소스에 관한 것이 아니므로 코드 없는 빌드 오류입니다.
+help 줄은 엔진 모드를 M7 이전의 플래그인 `--engine`으로 부르며, 이 플래그는 지금도 받아들입니다.
+
+엔진 바이너리 자체의 문제(없음, 다른 LIR 버전, 엔진이 아닌 파일)는 애플리케이션 소스에 관한 것이 아니므로 코드 없는 빌드 오류입니다. 애플리케이션 자체의 진단 다음에 나오며, 엔진이 없으면 해결 방법을 알려 줍니다.
+
+```txt
+error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-ultrafast-engine: build it with `cargo build --release -p nest-ultrafast-engine`, or set NEST_ULTRAFAST_ENGINE to an engine binary (or build with `--native`, which compiles the application with cargo instead)
+```
+
+cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``로 멈춥니다.
 
 ## 빌드가 볼 수 없는 요청 {#requests-the-build-cannot-see}
 

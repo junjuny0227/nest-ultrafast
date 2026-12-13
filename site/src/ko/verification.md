@@ -8,8 +8,9 @@ description: 번역된 앱이 실제 NestJS처럼 응답하는지 nest-ultrafast
 여기서 "실제 NestJS와 일치한다"의 정의는 하나, **차등 테스트**입니다. 코드를 바꾸지 않은 Nest 앱을 실제 Node.js 애플리케이션(**oracle**)과 `nest-ultrafast build`의 결과(**candidate**)로 두 번 빌드하고, 둘에 같은 요청을 보내 응답을 비교합니다.
 
 ```bash
-npm run difftest                    # every app that has a cases file
-node difftest/run.mjs hello-world   # one app
+npm run difftest                     # every app that has a cases file, engine mode (the default build)
+node difftest/run.mjs hello-world    # one app
+node difftest/run.mjs --native       # the same, with the native build
 ```
 
 ## 차등 테스트가 하는 일 {#what-the-difftest-does}
@@ -17,7 +18,7 @@ node difftest/run.mjs hello-world   # one app
 `difftest/cases/<app>.json`이 있는 `difftest/apps/`의 앱마다 다음을 실행합니다.
 
 1. 앱 자신의 `tsc -p tsconfig.build.json`으로 **oracle을 빌드**해 `dist/main.js`를 만듭니다.
-2. `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>`(릴리스)으로 **candidate를 빌드**해 `dist/app`을 만듭니다.
+2. `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>`으로 **candidate를 빌드**해 `dist/app`을 만듭니다. 러너가 릴리스 엔진을 한 번 빌드한 뒤의 엔진 모드 빌드입니다. `--native`를 주면 `build --native`(릴리스 cargo 빌드)입니다.
 3. 빈 포트에서 `PORT=<port>`와 `NO_COLOR=1`로 **둘 다 시작**합니다.
 4. `node:http`로 각 케이스를 둘 모두에 **보냅니다**. 요청마다 새 연결을 씁니다. `"concurrent": n`인 케이스는 동시에 n번 보내고, n개의 응답을 multiset으로 비교합니다.
 5. 상태 코드, 헤더, 본문을 **비교**하고 `ok` 또는 모든 차이를 담은 `FAIL`을 출력합니다.
@@ -57,7 +58,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 14/14 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
 
-**엔진 모드.** `node difftest/run.mjs --engine`은 같은 케이스를 `difftest/engine.json`에 나열된 앱의 [엔진 모드](./how-it-works#engine-mode) 빌드에 대해 실행합니다. M6부터 이 목록은 앱 열 개 전부이며 531/531 일치합니다. `node difftest/wiring.mjs --engine`과 `node difftest/shutdown.mjs --engine`은 14/14, 3/3 일치합니다. 러너는 먼저 릴리스 엔진을 빌드하고, 케이스와 비교 방식을 포함한 나머지는 모두 같습니다.
+**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 531/531). `node difftest/wiring.mjs`와 `node difftest/shutdown.mjs`도 같은 플래그를 받으며 두 모드에서 14/14, 3/3 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
 
 ::: tip 음성 대조
 러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60) 등입니다. 모든 변경은 이후 되돌렸습니다.
@@ -70,15 +71,16 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 코퍼스는 실제 코드에 대한 진척을 잽니다. nestjs/nest 저장소의 **샘플 앱 39개**(`sample/01-cats-app`부터 `sample/39-file-storage`까지)를 커밋 `41d2d064e13c48999ef71f60cbefd6e549b88012`에 고정하고, 코드를 바꾸지 않고 빌드합니다.
 
 ```bash
-npm run corpus                          # node corpus/run.mjs: all 39 apps
-node corpus/run.mjs --app 01-cats-app   # one app
+npm run corpus                                       # node corpus/run.mjs: all 39 apps, both modes
+node corpus/run.mjs --app 01-cats-app                # one app
+node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native or both (the default)
 ```
 
-러너는 앱마다 의존성을 설치하고, `nest-ultrafast build`로 빌드하고, 빌드가 성공했고 `corpus/cases/<app>.json`이 있으면 차등 테스트의 코드로 실제 Nest와 비교합니다. 결과는 `corpus/results.json`이며, diff에 실제 변화만 나타나도록 결정적으로 만들어집니다.
+러너는 앱마다 의존성을 설치하고, 엔진 모드(`nest-ultrafast build`)로 빌드한 다음 네이티브 모드(`nest-ultrafast build --native`)로 빌드합니다. 빌드가 성공했고 `corpus/cases/<app>.json`이 있으면, 다음 빌드가 덮어쓰기 전에 차등 테스트의 코드로 그 빌드를 실제 Nest와 비교합니다. 결과는 앱과 모드마다 결과 하나를 담은 `corpus/results.json`이며, diff에 실제 변화만 나타나도록 결정적으로 만들어집니다. 러너는 마지막에 두 모드의 결과가 어디서든 다른지 알려 줍니다.
 
-**현재 상태: 39개 중 8개 빌드, 6개 일치.**
+**현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다.
 
-| 앱 | 상태 | 케이스 |
+| 앱 | 상태(엔진, 네이티브 공통) | 케이스 |
 | --- | --- | --- |
 | `01-cats-app` | matches | 20/20 |
 | `20-cache` | matches | 15/15 |
@@ -100,12 +102,11 @@ node corpus/run.mjs --app 01-cats-app   # one app
 
 ## CI {#ci}
 
-`.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행됩니다.
+`.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행되며, job은 네 개입니다.
 
-1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`
-2. `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`
-3. **엔진 모드** job: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs --engine`, `node difftest/wiring.mjs --engine`, `node difftest/shutdown.mjs --engine`을 실행합니다.
-4. **코퍼스 일치 가드**: `corpus/results.json`에 `matches`로 커밋된 모든 앱을 새 `results.json`에서 다시 빌드하고, 각 앱이 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
-5. 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`
+2. **difftest (engine mode, the default)**: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`를 실행합니다.
+3. **corpus parity (matching apps, engine and native mode)**: `corpus/results.json`에 모드별로 `matches`로 커밋된 모든 앱을 새 `results.json`에서 두 모드로 다시 빌드하고, 각 앱이 `matches`로 커밋된 모든 모드에서 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
+4. **rust-version (1.88)**: 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
 
-전체 코퍼스는 직접 실행하고 결과를 커밋하며, CI는 일치하는 앱을 가드로 실행합니다. 벤치마크는 실행한 적이 없습니다. 차등 테스트가 두 서버의 "spawn부터 첫 TCP accept까지" 시간을 출력하지만, 이는 정확성 검사 중 얻은 표본 하나일 뿐 벤치마크가 아닙니다.
+전체 코퍼스는 직접 실행하고 결과를 커밋하며, CI는 일치하는 앱을 가드로 실행합니다. 성능은 [벤치마크](./benchmarks)가 CI와 따로, 직접 실행해 측정합니다. 차등 테스트가 두 서버의 "spawn부터 첫 TCP accept까지" 시간을 출력하지만, 이는 정확성 검사 중 얻은 표본 하나일 뿐 측정값이 아닙니다.

@@ -5,7 +5,7 @@ description: nest-ultrafast builds an unchanged NestJS application as a native R
 
 # Introduction
 
-nest-ultrafast reads the [TypeScript](https://www.typescriptlang.org) sources of a [NestJS](https://nestjs.com) application and builds a native [Rust](https://www.rust-lang.org) executable that answers HTTP requests the way the same application does on [Node.js](https://nodejs.org). Nothing in the application changes: you run `nest-ultrafast build` in place of `nest build`.
+nest-ultrafast reads the [TypeScript](https://www.typescriptlang.org) sources of a [NestJS](https://nestjs.com) application and builds a native [Rust](https://www.rust-lang.org) executable that answers HTTP requests the way the same application does on [Node.js](https://nodejs.org). Nothing in the application changes: you run `nest-ultrafast build` in place of `nest build`. By default the build attaches the application's lowered program to a prebuilt engine and needs no Rust compiler; `--native` compiles it with cargo instead.
 
 The idea comes from [spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for [Spring Boot](https://spring.io/projects/spring-boot).
 
@@ -36,11 +36,13 @@ nest-ultrafast is **pre-alpha**. The milestones so far:
 | M3 | `async` code and `console.log` (M3a); pipes, `ValidationPipe`, guards and interceptors (M3b) | <span class="nu-yes">done</span> |
 | M4 | Custom providers, `@Inject` tokens, dynamic modules; bootstrap quick wins and the serializer | <span class="nu-yes">done</span> |
 | M5 | [Official packages](./packages), one module each: `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` so far | <span class="nu-later">in progress</span> |
-| M6 | [Engine mode](./how-it-works#engine-mode), `build --engine` (opt-in): a prebuilt engine runs the app's lowered program, no Rust toolchain; the native build prints Rust from the same lowering | <span class="nu-yes">done</span> |
+| M6 | [Engine mode](./how-it-works#engine-mode), then opt-in as `build --engine`: a prebuilt engine runs the app's lowered program, no Rust toolchain; the native build prints Rust from the same lowering | <span class="nu-yes">done</span> |
+| M7 | Engine mode is the default build, the cargo build stays as `--native`; difftest and corpus checked in both modes; a [benchmark](./benchmarks) of Node, native and engine | <span class="nu-yes">done</span> |
+| M8 | Distribution through npm: prebuilt engines per platform, a check command, `--target` | <span class="nu-later">next</span> |
 
-Of the 39 [sample applications](https://github.com/nestjs/nest/tree/master/sample) in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI checks every one of those six on every push. The other 31 stop with located diagnostics; none crashes. See [Verification](./verification#the-corpus).
+Of the 39 [sample applications](https://github.com/nestjs/nest/tree/master/sample) in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`), in engine mode and with `--native` alike. CI checks every one of those six in both modes on every push. The other 31 stop with the same located diagnostics in both modes; none crashes. See [Verification](./verification#the-corpus).
 
-Release binaries are about 1.4 to 1.7 MB on macOS arm64, and about 2.8 MB in engine mode (the ten difftest apps on an Apple M5, 2026-12-14). **No benchmarks have been run.**
+Binaries are about 2.8 MB in engine mode and 1.4 to 1.7 MB with `--native` on macOS arm64 (the ten difftest apps on an Apple M5, 2026-12-14). On the [benchmark](./benchmarks) (four apps, one shared Apple M5, Node.js v24.21.0), both builds were ready in 6 to 9 ms against 160 to 194 ms for Nest on Node, idled at 3 to 7 MiB against 99 to 107 MiB, and served 0.84 to 1.55 times Node's requests per second; on the app with the most guards and interceptors per request they were no faster than Node.
 
 ## Where to go next
 

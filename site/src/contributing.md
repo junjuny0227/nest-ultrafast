@@ -10,30 +10,31 @@ nest-ultrafast is developed on [GitHub](https://github.com/junjuny0227/nest-ultr
 ## Repository layout
 
 ```txt
-crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo,
-                                  or attaches the program to the engine (--engine)
+crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend and translator, attaches
+                                  the program to the engine, or runs cargo (--native)
 crates/nest-ultrafast-translate/  IR types, Nest semantics, the lowering to LIR (lower.rs),
                                   Rust code generation from LIR (codegen.rs, codegen/body.rs)
 crates/nest-ultrafast-lir/        the lowered program both backends share: types, JSON codec
                                   with a version check, verify, the payload format
-crates/nest-ultrafast-engine/     the prebuilt engine of --engine: the runtime plus a
+crates/nest-ultrafast-engine/     the prebuilt engine of the default build: the runtime plus a
                                   bytecode VM, and its side of the supported packages
-crates/nest-ultrafast-runtime/    what generated apps link: JS values, promises, console,
+crates/nest-ultrafast-runtime/    in the engine and linked by --native apps: JS values, promises, console,
                                   DI container, routing, body parsing, pipes, ValidationPipe,
                                   guards, interceptors, exceptions, serializer,
                                   Express res.send and middleware, packages/ (one
                                   module per supported package), hyper server,
                                   shutdown signals
 frontend/                         TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
-difftest/run.mjs                  differential test runner
+difftest/run.mjs                  differential test runner (engine mode; --native for the cargo build)
 difftest/lib.mjs                  oracle/candidate comparison, shared with the corpus runner
 difftest/wiring.mjs               NU0009 diagnostics against Nest's startup errors
 difftest/shutdown.mjs             enableShutdownHooks() hook order and exit against Nest
 difftest/cases/<app>.json         requests per app
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
+bench/                            benchmark of Node, native and engine builds (run.mjs, results/)
 compat/                           plan for porting nestjs/nest's own tests
-docs/                             architecture, diagnostics, difftest
+docs/                             architecture, diagnostics, difftest, benchmarks
 site/                             this documentation site (VitePress)
 ```
 
@@ -45,21 +46,21 @@ CI runs every one of these on every push to `main` and every pull request:
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs
+npm run difftest                                            # = node difftest/run.mjs, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
-node difftest/run.mjs --engine                              # engine mode (builds the release engine first)
-node difftest/wiring.mjs --engine                           # the wiring check with build --engine
-node difftest/shutdown.mjs --engine                         # the shutdown check with build --engine
-npm run corpus                                              # = node corpus/run.mjs (network on first run)
+node difftest/run.mjs --native                              # the same three with build --native
+node difftest/wiring.mjs --native
+node difftest/shutdown.mjs --native
+npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
 ```
 
 ## Rules of the project
 
 - **Fail the build rather than approximate.** A construct that cannot be translated exactly gets a located `NUxxxx` diagnostic, not a best effort.
 - **Codes are never reused.** A new kind of problem gets the next unused number; a supported construct's code just stops firing.
-- **Measure, do not estimate.** Results in the docs come from runs (`corpus/results.json`, the difftest output), and a status is only ever set by a run, never by hand.
+- **Measure, do not estimate.** Results in the docs come from runs (`corpus/results.json`, the difftest output, `bench/results/`), and a status is only ever set by a run, never by hand.
 - **One place per kind of knowledge.** Facts of the program in the frontend, Nest's semantics in the translator, behavior on the wire in the runtime. See [How it works](./how-it-works).
 
 ## Adding difftest cases

@@ -16,16 +16,16 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 5. **nestjs/nest의 `sample/01-cats-app`과 일치**: 코퍼스 케이스 20/20.
 6. **M4**, 커스텀 프로바이더, `@Inject` 토큰, 애플리케이션의 동적 모듈.
 7. **부트스트랩 quick win**: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`, `ClassSerializerInterceptor`, `randomUUID()`(코퍼스 39개 중 5개 빌드, 3개 일치).
-8. **M6**, [엔진 모드](./how-it-works#engine-mode), `build --engine`(옵트인): 미리 빌드한 엔진(런타임과 바이트코드 VM)에 앱의 lowering된 프로그램(LIR)을 붙이며, Rust 툴체인이 필요 없습니다. 차등 테스트 앱 열 개 모두가 엔진 모드에서 일치하고(531/531), 연결 오류 14개와 종료 시그널 3개도 일치하며, 네이티브 백엔드도 같은 lowering에서 Rust를 출력합니다(새 진단 [`NU0011`](./diagnostics#nu0011)).
+8. **M6**, [엔진 모드](./how-it-works#engine-mode), 당시에는 `build --engine`(옵트인): 미리 빌드한 엔진(런타임과 바이트코드 VM)에 앱의 lowering된 프로그램(LIR)을 붙이며, Rust 툴체인이 필요 없습니다. 차등 테스트 앱 열 개 모두가 엔진 모드에서 일치하고(531/531), 연결 오류 14개와 종료 시그널 3개도 일치하며, 네이티브 백엔드도 같은 lowering에서 Rust를 출력합니다(새 진단 [`NU0011`](./diagnostics#nu0011)).
+9. **M7**, 엔진 모드가 기본 빌드: `nest-ultrafast build`에 Rust 툴체인이 필요 없고, cargo 빌드는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 받아들입니다. 차등 테스트(531/531), 연결(14/14)·종료(3/3) 검사, 코퍼스(39개 중 8개 빌드, 6개 일치)를 CI에서도 두 모드로 실행하고, [벤치마크](./benchmarks)가 같은 앱으로 Node, 네이티브, 엔진을 비교합니다.
 
 ## 진행 중 {#in-progress}
 
-9. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
+10. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
 
 ## 다음 {#next}
 
-10. **M7**, 엔진 모드가 기본 빌드가 됩니다. 지금의 cargo 경로는 `--native`로 남습니다.
-11. **M8**, 엔진을 npm으로 배포합니다.
+11. **M8**, npm 배포: 플랫폼별로 미리 빌드한 엔진을 배포해 앱 빌드에 Node.js만 있으면 되게 합니다(지금은 체크아웃에서 Rust로 엔진을 빌드합니다). check 명령, 그리고 다른 엔진을 골라 다른 플랫폼용으로 빌드하는 `--target`.
 12. **예외 필터**와 남은 코어 부트스트랩 호출: `NestFactory.create()` 옵션, server-sent events, 독립 실행 애플리케이션 컨텍스트.
 13. 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, 그리고 nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 

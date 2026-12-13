@@ -11,7 +11,7 @@ nest-ultrafast fails the build for source code it cannot translate exactly. Some
 
 The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**. `ValidationPipe` is reproduced over class-transformer 0.5 and class-validator 0.15, and each [supported package](./packages) is pinned to exact versions; any other installed version fails the build with `NU0010`.
 
-Both build modes are compared: the native build and [engine mode](./how-it-works#engine-mode) (`--engine`) run the same lowered program on the same runtime and match real Nest on the same cases, and the differences below apply to both. What the lowering cannot express fails both with `NU0011`.
+Both build modes are compared: [engine mode](./how-it-works#engine-mode), the default, and the native build (`--native`) run the same lowered program on the same runtime and match real Nest on the same cases, in the difftest and in the corpus, and the differences below apply to both. What the lowering cannot express fails both with `NU0011`.
 
 ## Requests the binary answers with a 500
 

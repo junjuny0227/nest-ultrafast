@@ -8,8 +8,9 @@ description: How nest-ultrafast checks that a translated app answers like real N
 "Matches real NestJS" has one definition here: the **differential test**. It builds an unchanged Nest app twice, once as the real Node.js application (the **oracle**) and once with `nest-ultrafast build` (the **candidate**), sends both the same requests and compares the responses.
 
 ```bash
-npm run difftest                    # every app that has a cases file
-node difftest/run.mjs hello-world   # one app
+npm run difftest                     # every app that has a cases file, engine mode (the default build)
+node difftest/run.mjs hello-world    # one app
+node difftest/run.mjs --native       # the same, with the native build
 ```
 
 ## What the difftest does
@@ -17,7 +18,7 @@ node difftest/run.mjs hello-world   # one app
 For each app in `difftest/apps/` with a `difftest/cases/<app>.json`:
 
 1. **Oracle build** with the app's own `tsc -p tsconfig.build.json`, writing `dist/main.js`.
-2. **Candidate build** with `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>` (release), writing `dist/app`.
+2. **Candidate build** with `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>`, writing `dist/app`: an engine-mode build, after the runner has built the release engine once. With `--native`, `build --native` (a release cargo build).
 3. **Start both** on free ports with `PORT=<port>` and `NO_COLOR=1`.
 4. **Send** each case to both with `node:http`, each request on a new connection. A case with `"concurrent": n` is sent n times at once and the n responses are compared as a multiset.
 5. **Compare** status, headers and body, and print `ok` or `FAIL` with every difference.
@@ -57,7 +58,7 @@ Two more checks run against real Nest:
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 14/14 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
 
-**Engine mode.** `node difftest/run.mjs --engine` runs the same cases against the [engine-mode](./how-it-works#engine-mode) build of the apps listed in `difftest/engine.json`, which since M6 is all ten: 531/531 match. `node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine` match 14/14 and 3/3. The runner builds the release engine first; everything else, the cases and the comparison included, is the same.
+**Both build modes.** Each run checks one mode: [engine mode](./how-it-works#engine-mode), the default, or the native build with `--native`. Every app runs in both and matches in both (531/531 each); `node difftest/wiring.mjs` and `node difftest/shutdown.mjs` take the same flag and match 14/14 and 3/3 in both modes. `--engine` is still accepted and changes nothing. An app that worked in one mode only would be listed, with the reason, in the `excluded` table of `difftest/run.mjs`, and a full run would say that it skipped it; the table is empty. Everything but the candidate build, the cases and the comparison included, is the same in both modes.
 
 ::: tip Negative controls
 To check that the runner can actually fail, behavior in the runtime was temporarily broken and the difftest run again: route matching made case-sensitive, the `ParseIntPipe` message changed (params: 95/104), the lifecycle hook order reversed (di: 43/45), the interceptor chain nested in reverse (pipeline: 54/59), the cache key taken from `request.path` (cache-manager: 19/60), and more. Every change was reverted afterwards.
@@ -70,15 +71,16 @@ To check that the runner can actually fail, behavior in the runtime was temporar
 The corpus measures progress against real-world code: the **39 sample apps** of the nestjs/nest repository (`sample/01-cats-app` to `sample/39-file-storage`), pinned to commit `41d2d064e13c48999ef71f60cbefd6e549b88012` and built unchanged.
 
 ```bash
-npm run corpus                          # node corpus/run.mjs: all 39 apps
-node corpus/run.mjs --app 01-cats-app   # one app
+npm run corpus                                       # node corpus/run.mjs: all 39 apps, both modes
+node corpus/run.mjs --app 01-cats-app                # one app
+node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native or both (the default)
 ```
 
-For each app the runner installs the dependencies, builds with `nest-ultrafast build`, and, if the build succeeded and `corpus/cases/<app>.json` exists, compares it with real Nest using the difftest's code. The result is `corpus/results.json`, deterministic so that a diff shows only real changes.
+For each app the runner installs the dependencies, builds it in engine mode (`nest-ultrafast build`) and then in native mode (`nest-ultrafast build --native`), and, if a build succeeded and `corpus/cases/<app>.json` exists, compares that build with real Nest using the difftest's code before the next one replaces it. The result is `corpus/results.json`, with one result per app and mode, deterministic so that a diff shows only real changes. The runner ends by saying whether the two modes' results differ anywhere.
 
-**Current state: 8/39 build, 6 match.**
+**Current state: 8/39 build, 6 match, in both modes.** The two modes agree on every app, down to every located diagnostic of the 31 that do not build.
 
-| App | Status | Cases |
+| App | Status (engine and native) | Cases |
 | --- | --- | --- |
 | `01-cats-app` | matches | 20/20 |
 | `20-cache` | matches | 15/15 |
@@ -100,12 +102,11 @@ The other **31 apps stop with located diagnostics** (`unsupported`); none instal
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request, on `ubuntu-latest` with Node.js 22:
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, on `ubuntu-latest` with Node.js 22, in four jobs:
 
-1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`;
-2. `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`;
-3. an **engine-mode** job: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs --engine`, `node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine`;
-4. the **corpus parity guard**: every app committed as `matches` in `corpus/results.json` is rebuilt from a fresh `results.json` and the job fails unless each one is `matches` with every case matched;
-5. `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`.
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, then `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native` and `node difftest/shutdown.mjs --native`;
+2. **difftest (engine mode, the default)**: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs` and `node difftest/shutdown.mjs`;
+3. **corpus parity (matching apps, engine and native mode)**: every app committed as `matches` in `corpus/results.json`, per mode, is rebuilt in both modes from a fresh `results.json`, and the job fails unless each one is `matches` with every case matched in every mode it was committed as matching in;
+4. **rust-version (1.88)**: `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`.
 
-The full corpus is run by hand and its results are committed; CI runs the matching apps as a guard. No benchmarks have been run: the difftest prints a "spawn to first TCP accept" time for both servers, but that is a single sample from a correctness run, not a benchmark.
+The full corpus is run by hand and its results are committed; CI runs the matching apps as a guard. Performance is measured separately, by hand, by the [benchmark](./benchmarks); the "spawn to first TCP accept" time the difftest prints for both servers is a single sample from a correctness run, not a measurement.

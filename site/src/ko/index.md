@@ -5,7 +5,7 @@ description: nest-ultrafast는 코드를 바꾸지 않은 NestJS 애플리케이
 
 # 소개
 
-nest-ultrafast는 [NestJS](https://nestjs.com) 애플리케이션의 [TypeScript](https://www.typescriptlang.org) 소스를 읽어, 같은 애플리케이션이 [Node.js](https://nodejs.org)에서 응답하는 것과 똑같이 HTTP 요청에 응답하는 네이티브 [Rust](https://www.rust-lang.org) 실행 파일을 빌드합니다. 애플리케이션 코드는 하나도 바꾸지 않습니다. `nest build` 대신 `nest-ultrafast build`를 실행하면 됩니다.
+nest-ultrafast는 [NestJS](https://nestjs.com) 애플리케이션의 [TypeScript](https://www.typescriptlang.org) 소스를 읽어, 같은 애플리케이션이 [Node.js](https://nodejs.org)에서 응답하는 것과 똑같이 HTTP 요청에 응답하는 네이티브 [Rust](https://www.rust-lang.org) 실행 파일을 빌드합니다. 애플리케이션 코드는 하나도 바꾸지 않습니다. `nest build` 대신 `nest-ultrafast build`를 실행하면 됩니다. 기본 빌드는 애플리케이션의 lowering된 프로그램을 미리 빌드한 엔진에 붙이므로 Rust 컴파일러가 필요 없고, `--native`를 주면 cargo로 컴파일합니다.
 
 이 아이디어는 [Spring Boot](https://spring.io/projects/spring-boot)에 대해 같은 일을 하는 [spring-ultrafast](https://github.com/rlaope/spring-ultrafast)에서 왔습니다.
 
@@ -36,11 +36,13 @@ nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은
 | M3 | `async` 코드와 `console.log`(M3a), 파이프, `ValidationPipe`, 가드, 인터셉터(M3b) | <span class="nu-yes">완료</span> |
 | M4 | 커스텀 프로바이더, `@Inject` 토큰, 동적 모듈, 부트스트랩 quick win과 serializer | <span class="nu-yes">완료</span> |
 | M5 | [공식 패키지](./packages)를 하나씩 지원: 현재 `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` | <span class="nu-later">진행 중</span> |
-| M6 | [엔진 모드](./how-it-works#engine-mode), `build --engine`(옵트인): 미리 빌드한 엔진이 앱의 lowering된 프로그램을 실행, Rust 툴체인 불필요. 네이티브 빌드도 같은 lowering에서 Rust를 출력 | <span class="nu-yes">완료</span> |
+| M6 | [엔진 모드](./how-it-works#engine-mode), 당시에는 `build --engine`(옵트인): 미리 빌드한 엔진이 앱의 lowering된 프로그램을 실행, Rust 툴체인 불필요. 네이티브 빌드도 같은 lowering에서 Rust를 출력 | <span class="nu-yes">완료</span> |
+| M7 | 엔진 모드가 기본 빌드, cargo 빌드는 `--native`로 유지. 차등 테스트와 코퍼스를 두 모드에서 확인. Node, 네이티브, 엔진을 비교하는 [벤치마크](./benchmarks) | <span class="nu-yes">완료</span> |
+| M8 | npm 배포: 플랫폼별 미리 빌드한 엔진, check 명령, `--target` | <span class="nu-later">다음</span> |
 
-nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI는 push마다 이 여섯 개를 모두 확인합니다. 나머지 31개는 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
+nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). 엔진 모드와 `--native` 모두 그렇습니다. CI는 push마다 이 여섯 개를 두 모드에서 모두 확인합니다. 나머지 31개는 두 모드에서 똑같이 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
 
-macOS arm64에서 릴리스 바이너리 크기는 약 1.4~1.7MB, 엔진 모드에서는 약 2.8MB입니다(difftest 앱 10개, Apple M5, 2026-12-14 측정). **벤치마크는 아직 실행한 적이 없습니다.**
+macOS arm64에서 바이너리 크기는 엔진 모드에서 약 2.8MB, `--native`로는 약 1.4~1.7MB입니다(difftest 앱 10개, Apple M5, 2026-12-14 측정). [벤치마크](./benchmarks)(앱 네 개, 다른 작업과 함께 쓰던 Apple M5 한 대, Node.js v24.21.0)에서 두 빌드는 Node 위의 Nest가 160~194 ms 걸린 데 비해 6~9 ms 만에 준비됐고, 유휴 메모리는 99~107 MiB 대비 3~7 MiB였으며, 초당 요청 처리량은 Node의 0.84~1.55배였습니다. 요청당 가드와 인터셉터가 가장 많은 앱에서는 Node보다 빠르지 않았습니다.
 
 ## 다음으로 볼 곳 {#where-to-go-next}
 

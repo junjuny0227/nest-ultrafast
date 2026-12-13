@@ -8,10 +8,10 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
 `nest-ultrafast build --app <dir>` runs three stages, and `crates/nest-ultrafast-cli` is only glue between them:
 
 1. **frontend** (`frontend/`, Node.js) reads the application with the TypeScript compiler API and prints either the IR or a list of diagnostics as JSON.
-2. **translate** (`crates/nest-ultrafast-translate`) parses the IR, applies Nest's semantics once by lowering it to **LIR** (the lowered program), and prints LIR as one Rust source file.
-3. **cargo** builds the generated crate in `<app>/.nest-ultrafast/` against `crates/nest-ultrafast-runtime` and copies the binary to `<app>/dist/app`.
+2. **translate** (`crates/nest-ultrafast-translate`) parses the IR, checks the wiring and applies Nest's semantics once by lowering it to **LIR** (the lowered program).
+3. **attach** appends the encoded LIR to a copy of a prebuilt **engine** and writes `<app>/dist/app`, with no Rust compiler involved. See [Engine mode](#engine-mode).
 
-`nest-ultrafast build --engine` (M6, opt-in) replaces the printing and stage 3: the CLI attaches the same LIR to a copy of a prebuilt **engine**, with no Rust compiler involved. See [Engine mode](#engine-mode).
+`nest-ultrafast build --native` (the default until M7) replaces stage 3: the translator prints LIR as one Rust source file, and cargo builds the generated crate in `<app>/.nest-ultrafast/` against `crates/nest-ultrafast-runtime` and copies the binary to `<app>/dist/app`.
 
 ```txt
  NestJS app (unchanged TypeScript)
@@ -36,16 +36,16 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         ▼
  LIR                  versioned (lirVersion 2), crates/nest-ultrafast-lir
         │
-        ├─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
-        │   (the default)       cargo build links nest-ultrafast-runtime
-        │                       ──► <app>/dist/app: native executable
+        ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
+        │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
+        │                       ──► <app>/dist/app: the engine with the app's program
         │
-        └─► --engine            lir::encode, appended to a copy of the prebuilt engine
-                                (the whole runtime + a bytecode VM), signed again on macOS
-                                ──► <app>/dist/app: the engine with the app's program
+        └─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
+            (--native)          cargo build links nest-ultrafast-runtime
+                                ──► <app>/dist/app: native executable
 ```
 
-The runtime (hyper; Express 5 routing, body parsing and `res.send`; Nest pipes, `ValidationPipe`, guards, interceptors and exceptions; the DI container; JavaScript values, promises and `console.log`) is the same in both: the native binary links it, the engine contains it.
+The runtime (hyper; Express 5 routing, body parsing and `res.send`; Nest pipes, `ValidationPipe`, guards, interceptors and exceptions; the DI container; JavaScript values, promises and `console.log`) is the same in both: the engine contains it, a native binary links it.
 
 Each layer owns one kind of knowledge, so when a behavior is wrong there is one place to fix it.
 
@@ -64,7 +64,7 @@ The frontend and the translator meet at a versioned JSON document (`irVersion`, 
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.
-- **`--emit` shows the boundary.** It prints the IR and the generated Rust (with `--engine`, the IR and the LIR).
+- **`--emit` shows the boundary.** It prints the IR and the LIR (with `--native`, the IR and the generated Rust).
 
 The frontend pins **TypeScript 6.0.3**: it needs the programmatic compiler API (`ts.createProgram`, the type checker, `ts.getDecorators`), which TypeScript 7, the native port, drops.
 
@@ -83,7 +83,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 }
 ```
 
-```json [nest-ultrafast build --engine --emit (excerpt, formatted)]
+```json [nest-ultrafast build --emit (excerpt, formatted)]
 { "name": "UsersController.remove", "params": 1, "locals": 1, "async": false,
   "code": [
     { "op": "load", "slot": 0 },
@@ -102,7 +102,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 
 The native backend (`codegen.rs` and `codegen/body.rs`) reads only LIR. It prints one Rust struct per class and one Rust method per function, turning the stack code back into nested Rust expressions: an instruction that computes a value becomes the expression that computes it, and Rust evaluates arguments left to right, which is the order the stack code pushed them.
 
-```rust [nest-ultrafast build --emit (excerpt)]
+```rust [nest-ultrafast build --native --emit (excerpt)]
 /// `UsersController.remove()` (src/users.controller.ts:28)
 fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
     let this = self;
@@ -117,20 +117,20 @@ fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
 
 ## Engine mode
 
-`nest-ultrafast build --engine` builds without a Rust compiler. The **engine** (`crates/nest-ultrafast-engine`) is the runtime plus a bytecode VM, built once per platform with no application inside. The CLI lowers the app as above, encodes the LIR as JSON and appends it, with a 32-byte trailer, to a copy of the engine; on macOS it signs the result again. At startup the engine reads its own file from the end, checks the program's version and every index, assembles the runtime's container and routes from it and serves. A VM instruction is one call of the same runtime function the native backend's generated code calls, so the runtime gained no engine-specific semantics.
+`nest-ultrafast build`, the default build since M7, needs no Rust compiler. The **engine** (`crates/nest-ultrafast-engine`) is the runtime plus a bytecode VM, built once per platform with no application inside. The CLI lowers the app as above, encodes the LIR as JSON and appends it, with a 32-byte trailer, to a copy of the engine; on macOS it signs the result again. At startup the engine reads its own file from the end, checks the program's version and every index, assembles the runtime's container and routes from it and serves. A VM instruction is one call of the same runtime function the native backend's generated code calls, so the runtime gained no engine-specific semantics.
 
 ```bash
-cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
-./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine, once
+./target/debug/nest-ultrafast build --app difftest/apps/hello-world
 ```
 
 - **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
 - **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
-- **What it runs today.** All ten difftest apps match real Nest in engine mode (531/531 cases), and so do the 14 wiring errors and the 3 shutdown signals.
-- **What it costs.** An engine build takes about as long as the TypeScript frontend (0.5 s for `hello-world`) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches.
+- **What it runs today.** All ten difftest apps match real Nest in engine mode (531/531 cases), and so do the 14 wiring errors and the 3 shutdown signals; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`.
+- **What it costs.** An engine build takes about as long as the TypeScript frontend (0.51 to 0.57 s for the four apps of the [benchmark](./benchmarks)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches. It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the benchmark, the most on the route with the most application code per request.
 
-::: info Opt-in in M6, the default in M7
-In M6 engine mode is opt-in (`--engine`). M7 makes it the default build and keeps today's cargo path as `--native`; M8 ships the engines through npm. See the [Roadmap](./roadmap).
+::: info Opt-in in M6, the default since M7
+M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; the cargo path stays as `--native`, and `--engine` is still accepted as a deprecated alias. Until M8 ships prebuilt engines through npm, the engine is built from the checkout. See the [Roadmap](./roadmap).
 :::
 
 ## Runtime: Express, Nest and JavaScript

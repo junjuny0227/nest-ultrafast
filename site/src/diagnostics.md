@@ -202,7 +202,7 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
 
 ## NU0011: no lowering yet {#nu0011}
 
-Both backends build from one lowered program (LIR, see [How it works](./how-it-works#engine-mode)): the engine (`nest-ultrafast build --engine`) runs it, and the native build prints Rust from it. What the lowering cannot express fails the build, at the construct, whichever backend was asked for: a build never leaves code out, and never falls back to the other backend on its own. The construct still has to pass every other check first, so a program with other diagnostics reports those.
+Both backends build from one lowered program (LIR, see [How it works](./how-it-works#engine-mode)): the engine (`nest-ultrafast build`, the default) runs it, and the native build (`nest-ultrafast build --native`) prints Rust from it. What the lowering cannot express fails the build, at the construct, whichever backend was asked for: a build never leaves code out, and never falls back to the other backend on its own. The construct still has to pass every other check first, so a program with other diagnostics reports those.
 
 The lowering covers everything the translator supports: guards, interceptors and pipes (with `ExecutionContext`, `Reflector`, `request.query`, `next.handle()` and RxJS `pipe()`), `APP_*` providers, classes created with `new`, and the supported packages. What is left are constructs LIR has no instruction for, reported at the method: an arrow function used as a value, a callback that is not an arrow function, a call of a method that takes an `ExecutionContext` or a `CallHandler`, and a package module whose middleware the lowering cannot describe (at the module call).
 
@@ -216,7 +216,15 @@ error[NU0011]: an arrow function used as a value is not supported yet
 The frontend already rejects the first three constructs in applications (`NU0004`), and every supported package describes its middleware, so no difftest app reaches `NU0011`; the translator's tests cover it on hand-written IR. It guards against a gap between the layers.
 :::
 
-Problems with the engine binary itself (missing, another LIR version, not an engine) are build errors without a code, since they are not about the application's source.
+The help line still calls engine mode `--engine`, the flag it had before M7, which is still accepted.
+
+Problems with the engine binary itself (missing, another LIR version, not an engine) are build errors without a code, since they are not about the application's source. They come after the application's own diagnostics, and a missing engine names the ways out:
+
+```txt
+error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-ultrafast-engine: build it with `cargo build --release -p nest-ultrafast-engine`, or set NEST_ULTRAFAST_ENGINE to an engine binary (or build with `--native`, which compiles the application with cargo instead)
+```
+
+A `--native` build on a machine without cargo stops with ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
 
 ## Requests the build cannot see {#requests-the-build-cannot-see}
 
