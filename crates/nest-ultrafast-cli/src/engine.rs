@@ -56,7 +56,7 @@ pub fn build(
     let temporary = temporary_path(&out);
     fs::write(&temporary, &binary)
         .with_context(|| format!("cannot write {}", temporary.display()))?;
-    let finished = finish(&temporary, payload::is_macho(&binary)).and_then(|()| {
+    let finished = finish(&temporary, &out, payload::is_macho(&binary)).and_then(|()| {
         fs::rename(&temporary, &out).with_context(|| format!("cannot write {}", out.display()))
     });
     if let Err(error) = finished {
@@ -80,8 +80,10 @@ fn temporary_path(out: &Path) -> PathBuf {
 }
 
 /// Makes the file executable and, for a Mach-O binary, signs it ad hoc (as the linker
-/// signed the engine): arm64 macOS runs no unsigned code.
-fn finish(path: &Path, macho: bool) -> Result<()> {
+/// signed the engine): arm64 macOS runs no unsigned code. The signature's identifier is
+/// the final file name, not the temporary one `codesign` would take by default, so the
+/// same app and engine always give byte-identical output.
+fn finish(path: &Path, out: &Path, macho: bool) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -93,14 +95,17 @@ fn finish(path: &Path, macho: bool) -> Result<()> {
     if !cfg!(target_os = "macos") {
         bail!("the engine is a macOS binary, which only macOS can sign (`codesign`)");
     }
+    let identifier = out
+        .file_name()
+        .map_or_else(|| "app".into(), |name| name.to_string_lossy().into_owned());
     let output = Command::new("codesign")
-        .args(["--sign", "-", "--force"])
+        .args(["--sign", "-", "--force", "--identifier", &identifier])
         .arg(path)
         .output()
         .context("cannot run `codesign`")?;
     if !output.status.success() {
         bail!(
-            "`codesign --sign - --force {}` failed ({}): {}",
+            "`codesign --sign - --force --identifier {identifier} {}` failed ({}): {}",
             path.display(),
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
