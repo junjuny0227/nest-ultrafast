@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -38,7 +38,7 @@ jobs:
             difftest/apps/*/.nest-ultrafast/target
 
       # package.json engines: node >= 22.
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -62,14 +62,20 @@ jobs:
       - name: wiring difftest
         run: node difftest/wiring.mjs
 
-  # The corpus parity guard: the 01-cats-app sample of nestjs/nest must build and answer
-  # every case in corpus/cases/01-cats-app.json exactly as real Nest does.
+      # enableShutdownHooks() against Nest: hook order and exit per signal (Unix only).
+      - name: shutdown difftest
+        run: node difftest/shutdown.mjs
+
+  # The corpus parity guard: every nestjs/nest sample whose committed status in
+  # corpus/results.json is "matches" must build again and answer every case in
+  # corpus/cases/<app>.json exactly as real Nest does. Re-recording an app as matching
+  # puts it under the guard without touching this file.
   corpus:
-    name: corpus parity (01-cats-app)
+    name: corpus parity (matching apps)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -80,54 +86,84 @@ jobs:
           cache-directories: |
             corpus/.cache/nest/sample/*/.nest-ultrafast/target
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
+      # Read from the committed results.json, before the run below deletes it.
+      - name: list the apps committed as matching
+        id: apps
+        shell: node {0}
+        run: |
+          const crypto = require('node:crypto');
+          const fs = require('node:fs');
+          const results = JSON.parse(fs.readFileSync('corpus/results.json', 'utf8'));
+          const apps = (results.apps ?? []).filter((app) => app.status === 'matches').map((app) => app.name);
+          if (apps.length === 0) {
+            console.error('::error::corpus/results.json has no app with status "matches"');
+            process.exit(1);
+          }
+          console.log(`guarding ${apps.length} apps: ${apps.join(', ')}`);
+          const hash = crypto.createHash('sha256').update(apps.join(' ')).digest('hex').slice(0, 16);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `list=${apps.join(' ')}\nhash=${hash}\n`);
+
       # The sparse nestjs/nest checkout and each sample's installed node_modules. The pinned
-      # commit lives in apps.toml, so the key changes exactly when the sources do. The
-      # generated Rust projects are left to rust-cache above.
-      - uses: actions/cache@v4
+      # commit lives in apps.toml and the guarded apps decide which samples get installed,
+      # so both are in the key; a new app list starts from the previous entry and saves a
+      # fuller one. The generated Rust projects are left to rust-cache above.
+      - uses: actions/cache@v6
         with:
           path: |
             corpus/.cache/nest
             !corpus/.cache/nest/sample/*/.nest-ultrafast
-          key: corpus-nest-${{ runner.os }}-node22-${{ hashFiles('corpus/apps.toml') }}
+          key: corpus-nest-${{ runner.os }}-node22-${{ hashFiles('corpus/apps.toml') }}-${{ steps.apps.outputs.hash }}
+          restore-keys: |
+            corpus-nest-${{ runner.os }}-node22-${{ hashFiles('corpus/apps.toml') }}-
 
       # TypeScript for the frontend that `nest-ultrafast build` runs.
       - run: npm ci
 
-      # corpus/run.mjs exits 0 whatever the app's status, so the next step reads the result.
+      # corpus/run.mjs exits 0 whatever the apps' status, so the next step reads the result.
       # Removing the committed results.json first means a stale "matches" cannot pass.
       - name: corpus run
+        env:
+          APPS: ${{ steps.apps.outputs.list }}
         run: |
           rm -f corpus/results.json
-          node corpus/run.mjs --app 01-cats-app
+          args=()
+          for app in $APPS; do args+=(--app "$app"); done
+          node corpus/run.mjs "${args[@]}"
 
-      - name: require 01-cats-app to match on every case
+      - name: require every guarded app to match on every case
         shell: node {0}
+        env:
+          APPS: ${{ steps.apps.outputs.list }}
         run: |
           const fs = require('node:fs');
-          const app = '01-cats-app';
           const results = JSON.parse(fs.readFileSync('corpus/results.json', 'utf8'));
-          const result = (results.apps ?? []).find((entry) => entry.name === app);
-          const cases = result?.cases;
-          const ok = result?.status === 'matches'
-            && Number.isInteger(cases?.total) && cases.total > 0 && cases.matched === cases.total;
-          if (!ok) {
-            console.error(`::error::${app}: expected status "matches" with every case matched`);
-            console.error(JSON.stringify(result ?? null, null, 2));
-            process.exit(1);
+          let failed = 0;
+          for (const app of process.env.APPS.split(' ').filter(Boolean)) {
+            const result = (results.apps ?? []).find((entry) => entry.name === app);
+            const cases = result?.cases;
+            const ok = result?.status === 'matches'
+              && Number.isInteger(cases?.total) && cases.total > 0 && cases.matched === cases.total;
+            if (ok) {
+              console.log(`${app}: ${result.status}, ${cases.matched}/${cases.total} cases matched`);
+            } else {
+              failed++;
+              console.error(`::error::${app}: expected status "matches" with every case matched`);
+              console.error(JSON.stringify(result ?? null, null, 2));
+            }
           }
-          console.log(`${app}: ${result.status}, ${cases.matched}/${cases.total} cases matched`);
+          if (failed > 0) process.exit(1);
 
   msrv:
     name: rust-version (1.88)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # Keep in step with `rust-version` in Cargo.toml.
       - uses: dtolnay/rust-toolchain@1.88
