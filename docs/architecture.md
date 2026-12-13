@@ -182,7 +182,22 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   `app.setGlobalPrefix()`, Nest mounts that not-found handler only under the prefix
   (`app.use(prefix, router)`) and on each excluded route's path (`app.all(path)`); any
   other unmatched request falls through to Express's `finalhandler`, whose HTML 404 page
-  `express::final_handler_not_found` reproduces.
+  `express::final_handler_not_found` reproduces. Between the routes and that handler run
+  the Express layers that modules mounted in `onModuleInit` (`middleware.rs`, see
+  [Packages](#packages)); an error passed down the stack (`next(err)`) goes to Nest's
+  error handler, which maps it (`mapException`) and answers through
+  `BaseExceptionFilter`, keeping the headers earlier layers set.
+- `middleware.rs`: Express's model of that part of the stack. A `Layer` is one
+  `app.use()`/`app.get()` entry with `handle` (`(req, res, next)`) and `handle_error`
+  (`(err, req, res, next)`); errors are `http-errors` objects, errors Nest maps
+  (`SyntaxError`, the router's `URIError`) or thrown exceptions.
+- `packages/`: what supported packages do at run time, one module each
+  ([Packages](#packages)). `packages/serve_static` is `@nestjs/serve-static`'s Express
+  loader: serve-static 2.2.1 and `send` 1.2.1 (index files, extensions, dotfiles,
+  `ETag`/`Last-Modified`/`Cache-Control`, conditional requests, ranges, `HEAD`, path
+  traversal), the `index.html` fallback and the missing-file handler.
+- `js/path.rs` and `js/date.rs`: Node's `path` (`normalize`, `join`, `resolve`,
+  `dirname`, `extname`) and `Date`'s `toUTCString` and HTTP-date parsing, for `send`.
 - `express.rs`: `res.send` semantics. It sets `X-Powered-By: Express`, the
   `Content-Type` (`text/html; charset=utf-8` for text, `application/json; charset=utf-8`
   for JSON), `Content-Length` and the weak ETag (SHA-1, base64, like the `etag`
@@ -439,7 +454,8 @@ visible everywhere without an import, after the module's own imports. A global
 module's distance is `Number.MAX_VALUE`, so its lifecycle hooks run first.
 
 Not supported yet, each with a located diagnostic: `forwardRef()`, `ConfigurableModuleBuilder`,
-dynamic modules of packages (`TypeOrmModule.forRoot()`), async dynamic modules
+dynamic modules of packages without support (`TypeOrmModule.forRoot()`; see
+[Packages](#packages)), async dynamic modules
 (`forRootAsync()` of the application), spread elements in metadata arrays, scopes, and
 factories that take class instances.
 
@@ -525,16 +541,159 @@ would otherwise crash). A handler promise that is still pending after the queue 
 cannot be built from the supported subset; the dispatcher would answer it with a logged
 500.
 
+## Packages
+
+Most corpus apps that do not build are blocked by a package rather than by Nest's core
+(31 of 34 before M5, see [corpus/README.md](../corpus/README.md)): `ServeStaticModule`,
+`CacheModule`, `EventEmitterModule`, `TypeOrmModule`, ... A package's behavior has to be
+reproduced like Express's and Nest's, and checked the same way. M5 adds the layer those
+packages go into, and `@nestjs/serve-static` as its first package.
+
+### One module per package, in each half
+
+A supported package is identified by its **import specifier** (`@nestjs/serve-static`),
+and has one module in each of the three places that know something about it:
+
+| Half | File | What it knows |
+| --- | --- | --- |
+| frontend | `frontend/lib/packages/serve-static.mjs` | which exports it handles (`ServeStaticModule.forRoot`), which versions are supported, how the call's options are read and checked; it records them as facts in the IR |
+| translate | `crates/nest-ultrafast-translate/src/packages/serve_static.rs` | what a module of the package means to the program: checks that need the whole program (the global prefix, path syntax), and the Rust code for what its `onModuleInit` mounts |
+| runtime | `crates/nest-ultrafast-runtime/src/packages/serve_static/` | what the package does while the app runs |
+
+Each half has a **registry**: `PACKAGES` in `frontend/lib/packages/index.mjs` and in
+`crates/nest-ultrafast-translate/src/packages/mod.rs` (a `Package` trait object per
+package). The core asks the registry and never names a package:
+
+- `collect.mjs` meets `X.method(...)` in `imports` where `X` is declared in
+  `node_modules/<specifier>/`. If a registered package declares it, the registry checks
+  the installed versions and calls the package's reader for that method, which returns
+  the options as JSON (or reports diagnostics); the IR module gets a `package` record
+  (`specifier`, `version`, `export`, `method`, `options`). Any other package keeps the
+  old `NU0005` ("dynamic modules of packages are not supported yet").
+- The translator's `packages::check` runs the package's own checks before the wiring,
+  and codegen asks `packages::on_module_init` for each package module, in the order of
+  the modules' `onModuleInit` hooks (`Plan::init_modules`), and adds what it returns to
+  the `App` (`.layers(...)`).
+- The runtime core provides extension points, not packages: `middleware::Layer` (an
+  Express `app.use()`/`app.get()` entry) and `App::layers`. The dispatcher runs the
+  layers after the routes and before Nest's not-found handler, with Express's rules for
+  errors (an error skips ordinary middleware and reaches error middleware), then Nest's
+  error handler.
+
+A package module is a module of the container like the application's own: it takes part
+in the scan, the container order and the hook order. What it provides is invisible to
+the application (`ServeStaticModule` exports nothing), so its IR lists are empty.
+
+### Why it looks like this
+
+- **Facts, meaning and behavior stay apart, per package.** This is the split the rest of
+  the project already has (frontend: facts of the program; translate: Nest's semantics;
+  runtime: what is observable on the wire), applied to each package. The frontend is the
+  only half that has source locations, so it validates options and reports them where
+  they are written; the translator re-reads the JSON with `deny_unknown_fields`, so the
+  IR contract between the two is checked, not trusted.
+- **Rejected: special cases in the core.** `if (name === 'ServeStaticModule')` in
+  `collect.mjs` and a matching branch in `codegen.rs` would have been shorter for one
+  package. With twenty, every package would be spread over every core file, and nothing
+  would say which packages are supported. A registry makes the list one array, and a
+  new package a set of new files plus one line in each registry.
+- **Rejected: translating the package's JavaScript like application code.** Following
+  `forRoot()` into `node_modules` (as the frontend follows the application's own dynamic
+  modules) reaches `fs`, streams, Express internals and `require()` at run time, far
+  outside the translated subset, and it would differ with every package release anyway.
+  The package's behavior is reimplemented instead, and difftested against the real one.
+- **Rejected: embedding a JavaScript engine for packages.** It would keep Node's
+  behavior by running Node's code, and lose the point of the project (no JavaScript at
+  run time).
+- **Rejected: serving static files from a route.** A route answers by method and path;
+  `express.static` is `app.use()` middleware that runs after every route, answers
+  `405` for other methods, falls through or passes errors on, and is followed by
+  another layer (the fallback) and an error middleware. Modelling Express's layer
+  stack once (`middleware.rs`) reproduces that order and error flow, and is what other
+  packages that mount middleware (multer, sessions) need too.
+- **Rejected: a plugin system loaded at run time.** The registries are static lists
+  compiled into each half; packages ship with nest-ultrafast, so there is nothing to
+  discover.
+
+### Middleware order and errors
+
+Nest's `init()` registers the routes (`registerRouter`), then calls `onModuleInit`
+(`callInitHook`), then mounts its not-found and error handlers (`registerRouterHooks`).
+`ExpressLoader.register` runs in `ServeStaticModule`'s `onModuleInit`, so for each options
+object it mounts, between the two: `express.static` (on `serveRoot` if there is one),
+`app.get('{*any}', renderFn)` (the `index.html` fallback, unless the URL matches
+`exclude`), and an error middleware that turns `ENOENT` into
+`NotFoundException('Cannot GET /x')`. Several `forRoot()` modules mount in the order their
+hooks run (deepest module first, then container order), which `Plan::init_modules` gives.
+
+The error flow follows Express and Nest exactly, because it is visible: `send` raises
+`http-errors` (`createError(404, err)` for a missing file, `403` for `..`, `400` for a bad
+escape, `412`, `416`); with `fallthrough` (the default) a 4xx before a file was found
+calls `next()` instead; the missing-file middleware rethrows `HttpException`s and maps
+anything whose `code` or `message` mentions `ENOENT`; Nest's error handler, mounted at
+the root, maps an `http-errors` 4xx to `HttpException(message or status text, status)`
+and answers through `BaseExceptionFilter`. That reply keeps the headers `send` had set:
+a `416` carries the file's `ETag`, `Last-Modified` and `Content-Range`, and a non-JSON
+`Content-Type` is replaced (Nest logs a warning). The `sendFile` callback of the
+fallback answers its own errors with `res.status(404).send(...)`, which keeps `send`'s
+`text/html` `Content-Type` on a JSON body. Each of these is a difftest case.
+
+A path option is computed when the application starts, as in Node: `join(__dirname,
+'..', 'client')` and `dirname(fileURLToPath(import.meta.url))` are relative to the
+compiled module, which the binary stands in for (`FsPath::App`, resolved from
+`<app>/dist/app`); `process.cwd()` and relative strings are relative to the working
+directory (`FsPath::Cwd`).
+
+### Version policy
+
+A package's support is written against, and difftested with, specific installed
+versions, which the package module lists: `@nestjs/serve-static` 12.1.1. The frontend
+reads the installed `package.json` next to the declaration it resolved, and also checks
+the packages the support reproduces, resolved the way Node loads them from it (for
+serve-static: `express`, then its `serve-static` 2.2.1, `send` 1.2.1, `mime-types`
+3.0.2, `mime-db` 1.54.0). Any other version fails the build with `NU0010` at the call,
+rather than produce a binary that may answer differently. Supporting a new version
+means rerunning the difftest against it and adding it to the list; exact versions, not
+ranges, because only those were compared.
+
+### Adding a package
+
+1. `frontend/lib/packages/<name>.mjs`: export `{ specifier, versions, runtime, help,
+   modules: { Export: { method(context, call) } } }`. Read each option with
+   `values.mjs` (`literal`, `objectEntries`, `fsPath`) and `context.report(node,
+   message)` every option you do not support, naming it. Add it to `PACKAGES`.
+2. `crates/nest-ultrafast-translate/src/packages/<name>.rs`: implement `Package`
+   (`specifier`, `versions`, `check`, `on_module_init`), parse the options into a typed
+   struct with `deny_unknown_fields`, and add it to `PACKAGES`.
+3. `crates/nest-ultrafast-runtime/src/packages/<name>/`: the behavior, against the core's
+   extension points; compare its helpers with Node in a `tests/` file where they are
+   ports of npm code.
+4. A difftest app that uses every supported option, the corpus app's cases, and the
+   package's row in [diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version).
+
+The next packages need kinds of export that serve-static does not have, and the layer is
+meant to grow there, in the same three places: an **injectable service** of a package
+(`EventEmitter2` injected by class, `CACHE_MANAGER` by token) is a provider the package
+module contributes and exports, with a runtime value the translator's package module
+builds; a **decorator** on application classes (`@OnEvent`) is a fact the frontend's
+package module reads from the class and the runtime package wires; an **enhancer class**
+of a package (`CacheInterceptor` in `@UseInterceptors`) is an interceptor the runtime
+package implements. Each becomes a field of the frontend package module, a method of
+the `Package` trait and a runtime module; the core keeps asking the registry.
+
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-6: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+8: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
 `ExecutionContext`/`Reflector`/RxJS expressions; version 6 added custom providers,
 string and symbol tokens, a dependency's `optional`, `kind` and `usage`, modules'
-`metatype`, `global`, `dynamicImports` and `args`, and exports by token). On the Rust side it is defined in `crates/nest-ultrafast-translate/src/ir.rs` with
+`metatype`, `global`, `dynamicImports` and `args`, and exports by token; version 7 the
+bootstrap's global prefix and exclusions, shutdown hooks, `module.hot` and the entities; version 8 a module's `package`
+record, the call of a supported package's dynamic module). On the Rust side it is
+defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript
