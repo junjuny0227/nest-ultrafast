@@ -42,7 +42,7 @@ the four apps; throughput as a ratio to Node on the same route:
 | Ready after spawn | 160 to 194 ms | 6.0 to 6.9 ms | 8.3 to 9.4 ms |
 | Idle RSS | 99 to 107 MiB | 3.0 to 3.3 MiB | 6.5 to 7.1 MiB |
 | Peak RSS under load (not `pipeline`) | 133 to 158 MiB | 4.7 to 5.0 MiB | 8.3 to 8.6 MiB |
-| Throughput, times Node's | 1 | 0.97 to 1.55 | 0.84 to 1.46 |
+| Throughput, times Node's | 1 | 0.97 to 1.55 | 0.84 to 1.47 |
 | Server CPU cores under load | 1.01 to 1.04 | 1.39 to 2.63 | 1.33 to 2.61 |
 | Build | `tsc` 0.34 to 0.39 s | 7.7 to 9.3 s cold, 0.9 to 1.6 s rebuild | 0.51 to 0.57 s |
 | Output | 8.6 to 37.5 KiB of JavaScript, plus Node.js and `node_modules` | 1.35 to 1.60 MiB | 2.65 to 2.70 MiB |

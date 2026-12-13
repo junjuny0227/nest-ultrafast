@@ -449,7 +449,7 @@ same route:
 |---|---:|---:|---:|
 | Ready after spawn | 160 to 194 ms | 6.0 to 6.9 ms | 8.3 to 9.4 ms |
 | Idle RSS | 99 to 107 MiB | 3.0 to 3.3 MiB | 6.5 to 7.1 MiB |
-| Throughput, times Node's | 1 | 0.97 to 1.55 | 0.84 to 1.46 |
+| Throughput, times Node's | 1 | 0.97 to 1.55 | 0.84 to 1.47 |
 | `hello-world` `GET /`, req/s | 60,986 | 94,703 | 88,783 |
 | `pipeline` `GET /items` (3 guards, 3 interceptors), req/s | 42,731 | 41,589 | 35,791 |
 | Build | `tsc` 0.34 to 0.39 s | 7.7 to 9.3 s cold, 0.9 to 1.6 s after a change | 0.51 to 0.57 s |
