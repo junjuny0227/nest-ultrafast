@@ -39,7 +39,7 @@ nest-ultrafast is **pre-alpha**. The milestones so far:
 
 Of the 39 [sample applications](https://github.com/nestjs/nest/tree/master/sample) in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI checks every one of those six on every push. The other 31 stop with located diagnostics; none crashes. See [Verification](./verification#the-corpus).
 
-Release binaries are about 1.1 to 1.3 MB on macOS. **No benchmarks have been run.**
+Release binaries are about 1.4 to 1.7 MB on macOS arm64, and about 2.8 MB in engine mode (the ten difftest apps on an Apple M5, 2026-12-14). **No benchmarks have been run.**
 
 ## Where to go next
 

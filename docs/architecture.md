@@ -1174,11 +1174,19 @@ layers, tested on hand-written IR.
 | `build`, warm, app recompiled | 0.79 s | 0.49 s |
 | `build`, warm, nothing changed | 0.57 s | 0.49 s |
 | of which the frontend | 0.47 s | 0.47 s |
-| `dist/app` size | 1,427,120 B | 2,225,552 B |
-| engine (no app) | | 2,230,992 B |
+| `dist/app` size | 1,410,592 B | 2,780,848 B |
+| engine (no app) | | 2,788,672 B |
 
-An engine app is about 0.8 MB larger: it carries the whole runtime and the JSON reader,
-where the native build links only what the app's code reaches. The engine build is the
+The sizes were measured on 2026-12-14 (Apple M5, macOS arm64, at `50bf878`):
+`cargo build --release -p nest-ultrafast-engine`, then `cargo run -q -p
+nest-ultrafast-cli -- build --app difftest/apps/<app>` with and without `--engine`, and
+`stat -f%z` of `dist/app`. Across the ten difftest apps a native `dist/app` is 1,410,592 B
+(`hello-world`) to 1,677,536 B (`pipeline`), an engine one 2,776,288 B (`serve-static`)
+to 2,826,448 B (`pipeline`).
+
+An engine app is about 1.1 to 1.4 MB larger (1,370,256 B for `hello-world`, 1,148,912 B
+for `pipeline`): it carries the whole runtime, every supported package and the JSON
+reader, where the native build links only what the app's code reaches. The engine build is the
 frontend plus about 20 ms to lower, copy, append and sign, the same for every app, and
 needs no Rust toolchain.
 

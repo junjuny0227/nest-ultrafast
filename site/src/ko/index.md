@@ -39,7 +39,7 @@ nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은
 
 nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI는 push마다 이 여섯 개를 모두 확인합니다. 나머지 31개는 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
 
-macOS에서 릴리스 바이너리 크기는 약 1.1~1.3MB입니다. **벤치마크는 아직 실행한 적이 없습니다.**
+macOS arm64에서 릴리스 바이너리 크기는 약 1.4~1.7MB, 엔진 모드에서는 약 2.8MB입니다(difftest 앱 10개, Apple M5, 2026-12-14 측정). **벤치마크는 아직 실행한 적이 없습니다.**
 
 ## 다음으로 볼 곳 {#where-to-go-next}
 

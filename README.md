@@ -228,9 +228,10 @@ export class RolesGuard implements CanActivate {
 }
 ```
 
-Built with `nest-ultrafast build --app <sample>` (a 1,527,104-byte executable on macOS
-arm64) and run, it answers as the real app does; the corpus compares it with real Nest on
-20 cases and all 20 match (the `Date` header is left out below):
+Built with `nest-ultrafast build --app <sample>` (a 1,528,016-byte executable on macOS
+arm64, Apple M5, 2026-12-14) and run, it answers as the real app does; the corpus
+compares it with real Nest on 20 cases and all 20 match (the `Date` header is left out
+below):
 
 ```text
 $ curl -i localhost:3000/cats
@@ -388,8 +389,10 @@ Node, where it does not, and one local measurement.
   touches are still dynamic JavaScript values (`Value` in the runtime), so an app whose own
   data dominates memory gains less.
 - **One artifact.** The output is a single executable of about 1.4-1.7 MB on macOS arm64
-  (the 10 difftest apps: 1,409,728 bytes for `hello-world` to 1,660,048 for `pipeline`),
-  with no Node.js or `node_modules` needed at run time.
+  (the 10 difftest apps: 1,410,592 bytes for `hello-world` to 1,677,536 for `pipeline`;
+  about 2.8 MB with `--engine`: 2,776,288 to 2,826,448 bytes, the engine alone 2,788,672;
+  `stat -f%z` of `dist/app` on an Apple M5, 2026-12-14), with no Node.js or `node_modules`
+  needed at run time.
 - **Where it does not help (yet).** Handler code runs under the realm lock, one request at
   a time as on Node, so there is no multi-core parallelism for application code. Every
   JavaScript operation goes through the runtime's dynamic `Value` type; a hot loop is not
