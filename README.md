@@ -16,9 +16,11 @@ approximate binary.
 
 Pre-alpha. Milestones **M0**, **M1**, **M2**, **M3** (async code, then pipes, guards
 and interceptors) and **M4** (custom providers, tokens and dynamic modules, then the
-bootstrap and serializer quick wins) are done. Five nestjs/nest samples build unchanged;
-`01-cats-app`, `21-serializer` and `25-dynamic-modules` answer like real Nest on their
-corpus cases, and CI checks `01-cats-app` on every push.
+bootstrap and serializer quick wins) are done; **M5** (support for official packages)
+has its layer and its first package, `@nestjs/serve-static`. Six nestjs/nest samples
+build unchanged; `01-cats-app`, `21-serializer`, `24-serve-static` and
+`25-dynamic-modules` answer like real Nest on their corpus cases, and CI checks every
+one of them on every push.
 
 M0, the application shape:
 
@@ -147,32 +149,56 @@ M4 quick wins, the bootstrap calls and the serializer the corpus hit:
   `@Exclude()`, `@Expose()` (fields and getters) and `@Transform()`; `new` of the
   application's own classes, `Object.assign()`, and `randomUUID()` of `node:crypto`.
 
+M5, official packages, one module per package
+([docs/architecture.md](docs/architecture.md#packages)):
+
+- A package layer: each supported package (by import specifier) has a module in the
+  frontend (which exports, which installed versions, how options are read), in the
+  translator (what its modules contribute) and in the runtime (what it does), behind a
+  registry in each half; the core never names a package. A version other than the
+  supported ones, an unsupported method or an option that is not a literal fails the
+  build with `NU0010`, naming the option.
+- `@nestjs/serve-static` 12.1.1: `ServeStaticModule.forRoot(...options)` with `rootPath`
+  (also computed from `__dirname` or `import.meta.url`), `serveRoot`, `useGlobalPrefix`,
+  `exclude` and the `serveStaticOptions` of `express.static`. The runtime reproduces
+  serve-static 2.2.1 and `send` 1.2.1 byte for byte: content types, `ETag`,
+  `Last-Modified`, `Cache-Control`, conditional requests, ranges, `HEAD`, index files,
+  extensions, dotfiles, directory redirects, path traversal, the `index.html` fallback
+  with `exclude`, and how its errors reach Nest's exception filter or Express's 404.
+- Express middleware after the routes is a runtime extension point now
+  (`middleware.rs`), with Express's error flow and Nest's error handler.
+- Not yet: `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular
+  expressions in `exclude`, and every other package (`NU0005` as before).
+
 Observed so far, against NestJS 12.6.3 on Express 5.3.0 and Node 26:
 
 - `difftest/apps/hello-world` matches on **28/28** cases, `difftest/apps/params` on
   **104/104**, `difftest/apps/di` on **45/45**, `difftest/apps/async` on **46/46**,
-  `difftest/apps/pipeline` on **59/59**, `difftest/apps/providers` on **43/43** and
-  `difftest/apps/bootstrap` on **56/56**: status, headers and body byte for byte, after
-  the normalization in [docs/difftest.md](docs/difftest.md).
+  `difftest/apps/pipeline` on **59/59**, `difftest/apps/providers` on **43/43**,
+  `difftest/apps/bootstrap` on **56/56** and `difftest/apps/serve-static` on **60/60**:
+  status, headers and body byte for byte, after the normalization in
+  [docs/difftest.md](docs/difftest.md).
   `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures,
   and `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3**
   signals.
 - The corpus runner (`npm run corpus`) builds all 39 nestjs/nest sample apps at a pinned
-  commit: **5/39 build, 3 match** (1/39 at M4 and M3b). `01-cats-app` matches real
-  Nest on **20/20** cases, `21-serializer` on **12/12** and `25-dynamic-modules` on
-  **15/15** (its random ids are masked, nothing else). `08-webpack` and `34-hmr-esm`
-  build, but the real apps exit right after listening (`module.hot` in an ES module), so
-  there is nothing to compare. The other 34 stop with located diagnostics
-  (`unsupported`), none crashes: 31 of them need the runtime of a package
+  commit: **6/39 build, 4 match** (5/39 and 3 before M5, 1/39 at M4 and M3b).
+  `01-cats-app` matches real Nest on **20/20** cases, `21-serializer` on **12/12**,
+  `24-serve-static` on **23/23** and `25-dynamic-modules` on **15/15** (its random ids
+  are masked, nothing else). `08-webpack` and `34-hmr-esm` build, but the real apps exit
+  right after listening (`module.hot` in an ES module), so there is nothing to compare.
+  The other 33 stop with located diagnostics (`unsupported`), none crashes: 30 of them
+  need the runtime of a package
   (TypeORM, Mongoose, GraphQL, microservices, websockets, Fastify, Swagger, ...) and 3
   need larger core features (a Babel build, a standalone application context,
   server-sent events). Per-app results are in `corpus/results.json`; see
-  [corpus/README.md](corpus/README.md#current-state-539-build-3-match).
+  [corpus/README.md](corpus/README.md#current-state-639-build-4-match).
 - CI (`.github/workflows/ci.yml`, GitHub Actions on Ubuntu, Node.js 22) runs the tests,
-  rustfmt, clippy, both difftests and a `rust-version` (1.88) check on every push to
-  `main` and every pull request, and the corpus parity guard: it builds
-  `sample/01-cats-app` with `node corpus/run.mjs --app 01-cats-app` from a fresh
-  `results.json` and fails unless the app's status is `matches` with every case matched.
+  rustfmt, clippy, the difftest, the wiring and shutdown checks and a `rust-version`
+  (1.88) check on every push to `main` and every pull request, and the corpus parity
+  guard: it builds every app committed as `matches` in `corpus/results.json` with
+  `node corpus/run.mjs` from a fresh `results.json` and fails unless each is `matches`
+  with every case matched.
   The difftest apps' generated builds (`difftest/apps/*/.nest-ultrafast/target`) and the
   corpus checkout are cached.
 - `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
@@ -306,9 +332,9 @@ npm run corpus                                              # = node corpus/run.
 
 `npm run difftest` builds each difftest app twice, once with `tsc` (the Node oracle) and
 once with `nest-ultrafast build`, sends both the same requests and compares the responses.
-See [docs/difftest.md](docs/difftest.md). CI runs every command above except
-`difftest/shutdown.mjs`; of the corpus it runs `01-cats-app` alone and requires it to
-match (the full corpus records measurements rather than pass/fail gates).
+See [docs/difftest.md](docs/difftest.md). CI runs every command above; of the corpus
+it runs the apps committed as matching and requires them to match (the full corpus
+records measurements rather than pass/fail gates).
 
 ## Roadmap
 
@@ -323,9 +349,12 @@ match (the full corpus records measurements rather than pass/fail gates).
    Done.
 6. ~~Bootstrap quick wins: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`,
    `ClassSerializerInterceptor` and `randomUUID()`.~~ Done (corpus 5/39 build, 3 match).
-7. Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
+7. **M5**: official packages, one module each. The layer and `@nestjs/serve-static`
+   are done (corpus 6/39 build, 4 match); `@nestjs/cache-manager` and
+   `@nestjs/event-emitter` are next.
+8. Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
    options, server-sent events, standalone application contexts).
-8. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
+9. Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and pass,
    and the [compat ledger](compat/README.md) of nestjs/nest's own tests.
 
 ## Layout
@@ -336,7 +365,9 @@ crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
 crates/nest-ultrafast-runtime/    what generated apps link: JS values, promises, console,
                              DI container, routing, body parsing, pipes, ValidationPipe,
                              guards, interceptors, exceptions, serializer,
-                             Express res.send, hyper server, shutdown signals
+                             Express res.send and middleware, packages/ (one
+                             module per supported package), hyper server,
+                             shutdown signals
 frontend/                    TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs             differential test runner
 difftest/lib.mjs             oracle/candidate comparison, shared with the corpus runner
