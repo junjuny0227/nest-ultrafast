@@ -5,7 +5,7 @@ description: 체크아웃에서 nest-ultrafast CLI를 빌드하고, NestJS 애�
 
 # 시작하기
 
-nest-ultrafast는 저장소의 소스 체크아웃에서 사용합니다. CLI인 `nest-ultrafast`는 Node.js로 TypeScript 프론트엔드를 실행하고, 그 결과를 Rust로 번역한 뒤 cargo로 빌드합니다.
+nest-ultrafast는 저장소의 소스 체크아웃에서 사용합니다. CLI인 `nest-ultrafast`는 Node.js로 TypeScript 프론트엔드를 실행하고 그 결과를 한 번 낮춥니다(lowering). 기본 빌드는 그것을 Rust로 출력해 cargo로 빌드하고, `--engine`은 cargo 없이 미리 빌드한 엔진에 붙입니다.
 
 ## 준비물 {#prerequisites}
 
@@ -90,7 +90,22 @@ $ curl http://localhost:3000/info
 헤더는 Express의 것(`X-Powered-By`, weak `ETag`, `res.send`가 고르는 content type)이고, JSON은 JavaScript의 프로퍼티 순서를 지킵니다. `JSON.stringify`가 그렇듯 정수처럼 보이는 키 `10`이 맨 앞에 옵니다.
 
 ::: tip 힌트
-`--emit`은 빌드하지 않고 IR과 생성된 Rust 코드를 출력하므로 각 단계의 결과를 볼 수 있습니다. `--debug`는 생성된 크레이트를 `--release` 없이 빌드해 더 빨리 컴파일됩니다.
+`--emit`은 빌드하지 않고 IR과 생성된 Rust 코드를 출력하므로(`--engine`과 함께 쓰면 IR과 LIR) 각 단계의 결과를 볼 수 있습니다. `--debug`는 생성된 크레이트를 `--release` 없이 빌드해 더 빨리 컴파일됩니다.
+:::
+
+## 엔진 모드 {#engine-mode}
+
+`--engine`(M6, 옵트인)은 같은 애플리케이션을 Rust 컴파일러 없이 빌드합니다. 앱의 lowering된 프로그램(LIR)을 미리 빌드한 엔진(런타임과 바이트코드 VM)의 복사본에 붙이며, 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸립니다. 체크아웃에서 엔진을 한 번 빌드한 뒤 다음처럼 씁니다.
+
+```bash
+cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
+./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+```
+
+결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 네이티브 빌드와 똑같이 응답합니다. 차등 테스트 앱 열 개 모두가 두 방식에서 실제 Nest와 일치합니다. `NEST_ULTRAFAST_ENGINE`으로 다른 엔진을 지정할 수 있습니다. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제인지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다. [동작 원리](./how-it-works#engine-mode)를 참고하세요.
+
+::: info 참고
+M6에서 엔진 모드는 옵트인입니다. M7에서 기본 빌드가 되고, 지금의 cargo 빌드는 `--native`로 남습니다.
 :::
 
 ## 내 애플리케이션 빌드 {#your-own-application}
@@ -101,14 +116,16 @@ $ curl http://localhost:3000/info
 ./target/debug/nest-ultrafast build --app path/to/your-app
 ./target/debug/nest-ultrafast build --emit --app path/to/your-app     # IR + generated Rust, no build
 ./target/debug/nest-ultrafast build --debug --app path/to/your-app    # without optimizations
+./target/debug/nest-ultrafast build --engine --app path/to/your-app   # engine mode, no cargo
 ```
 
 | 옵션 | 의미 |
 | --- | --- |
 | `--app <APP>` | 애플리케이션 루트, `tsconfig.json`이 있는 디렉터리(기본값 `.`) |
 | `--out <OUT>` | 실행 파일을 둘 위치(기본값 `<app>/dist/app`) |
-| `--emit` | IR과 생성된 Rust 코드를 출력하고 빌드하지 않음 |
+| `--emit` | IR과 생성된 Rust 코드(`--engine`과 함께면 LIR)를 출력하고 빌드하지 않음 |
 | `--debug` | 생성된 크레이트를 `--release` 없이 빌드 |
+| `--engine` | 엔진 모드(M6, 옵트인): Rust를 컴파일하지 않고 앱의 lowering된 프로그램을 미리 빌드한 엔진에 붙임 |
 
 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용합니다. 생성된 Cargo 프로젝트는 자체 `target/`과 함께 `<app>/.nest-ultrafast/`에 만들어집니다.
 

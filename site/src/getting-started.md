@@ -5,7 +5,7 @@ description: Build the nest-ultrafast CLI from a checkout, translate a NestJS ap
 
 # Getting started
 
-nest-ultrafast is used from a source checkout of the repository. The CLI, `nest-ultrafast`, runs the TypeScript frontend with Node.js, translates the result to Rust and builds it with cargo.
+nest-ultrafast is used from a source checkout of the repository. The CLI, `nest-ultrafast`, runs the TypeScript frontend with Node.js and lowers the result once; the default build prints that as Rust and builds it with cargo, and `--engine` attaches it to a prebuilt engine without cargo.
 
 ## Prerequisites
 
@@ -90,7 +90,22 @@ $ curl http://localhost:3000/info
 The headers are Express's (`X-Powered-By`, the weak `ETag`, the content type `res.send` picks), and the JSON keeps JavaScript's property order: the integer-like key `10` comes first, as `JSON.stringify` puts it.
 
 ::: tip
-`--emit` prints the IR and the generated Rust instead of building, so you can see what each stage produced. `--debug` builds the generated crate without `--release`, which compiles faster.
+`--emit` prints the IR and the generated Rust instead of building (with `--engine`, the IR and the LIR), so you can see what each stage produced. `--debug` builds the generated crate without `--release`, which compiles faster.
+:::
+
+## Engine mode
+
+`--engine` (M6, opt-in) builds the same application without a Rust compiler: the app's lowered program (LIR) is attached to a copy of a prebuilt engine, the runtime plus a bytecode VM, and the build takes about as long as the TypeScript frontend. Build the engine once from the checkout, then:
+
+```bash
+cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
+./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+```
+
+The result is the same `<app>/dist/app`, run the same way, and answers the same as the native build: all ten difftest apps match real Nest in both modes. `NEST_ULTRAFAST_ENGINE` points the CLI at another engine. A missing engine, an engine of another LIR version or a file that is not an engine fails the build with a message that says which; there is no silent fallback to cargo. See [How it works](./how-it-works#engine-mode).
+
+::: info
+Engine mode is opt-in in M6. M7 makes it the default build and keeps today's cargo build as `--native`.
 :::
 
 ## Your own application
@@ -101,14 +116,16 @@ Point `--app` at the directory that holds the application's `tsconfig.json`:
 ./target/debug/nest-ultrafast build --app path/to/your-app
 ./target/debug/nest-ultrafast build --emit --app path/to/your-app     # IR + generated Rust, no build
 ./target/debug/nest-ultrafast build --debug --app path/to/your-app    # without optimizations
+./target/debug/nest-ultrafast build --engine --app path/to/your-app   # engine mode, no cargo
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `--app <APP>` | Application root, the directory with `tsconfig.json` (default `.`) |
 | `--out <OUT>` | Where to put the executable (default `<app>/dist/app`) |
-| `--emit` | Print the IR and the generated Rust, build nothing |
+| `--emit` | Print the IR and the generated Rust (the LIR with `--engine`), build nothing |
 | `--debug` | Build the generated crate without `--release` |
+| `--engine` | Engine mode (M6, opt-in): attach the app's lowered program to the prebuilt engine instead of compiling Rust |
 
 The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`). The generated Cargo project goes in `<app>/.nest-ultrafast/`, with its own `target/`.
 

@@ -8,8 +8,10 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
 `nest-ultrafast build --app <dir>` runs three stages, and `crates/nest-ultrafast-cli` is only glue between them:
 
 1. **frontend** (`frontend/`, Node.js) reads the application with the TypeScript compiler API and prints either the IR or a list of diagnostics as JSON.
-2. **translate** (`crates/nest-ultrafast-translate`) parses the IR, applies Nest's semantics and prints one Rust source file.
+2. **translate** (`crates/nest-ultrafast-translate`) parses the IR, applies Nest's semantics once by lowering it to **LIR** (the lowered program), and prints LIR as one Rust source file.
 3. **cargo** builds the generated crate in `<app>/.nest-ultrafast/` against `crates/nest-ultrafast-runtime` and copies the binary to `<app>/dist/app`.
+
+`nest-ultrafast build --engine` (M6, opt-in) replaces the printing and stage 3: the CLI attaches the same LIR to a copy of a prebuilt **engine**, with no Rust compiler involved. See [Engine mode](#engine-mode).
 
 ```txt
  NestJS app (unchanged TypeScript)
@@ -28,19 +30,22 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
  nest-ultrafast-translate  Nest semantics without JS evaluation:
         │             path joining, status codes, @Header order, exceptions, route order;
         │             DI wiring checked with the runtime's container (NU0009);
-        │             method bodies lowered to Rust over the runtime's JS value type,
-        │             async ones to async blocks resumed by the microtask queue
+        │             everything lowered once (lower.rs): routes, the DI graph, enhancers,
+        │             and every method body as stack code over the runtime's operations
+        │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- <app>/.nest-ultrafast/    generated Rust crate (src/main.rs + Cargo.toml)
+ LIR                  versioned (lirVersion 2), crates/nest-ultrafast-lir
         │
-        ▼
- cargo build          links nest-ultrafast-runtime (hyper; Express 5 routing, body parsing
-        │             and res.send; Nest pipes, ValidationPipe, guards, interceptors
-        │             and exceptions; the DI container;
-        │             JavaScript values, promises and console.log)
-        ▼
- <app>/dist/app       native executable
+        ├─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
+        │   (the default)       cargo build links nest-ultrafast-runtime
+        │                       ──► <app>/dist/app: native executable
+        │
+        └─► --engine            lir::encode, appended to a copy of the prebuilt engine
+                                (the whole runtime + a bytecode VM), signed again on macOS
+                                ──► <app>/dist/app: the engine with the app's program
 ```
+
+The runtime (hyper; Express 5 routing, body parsing and `res.send`; Nest pipes, `ValidationPipe`, guards, interceptors and exceptions; the DI container; JavaScript values, promises and `console.log`) is the same in both: the native binary links it, the engine contains it.
 
 Each layer owns one kind of knowledge, so when a behavior is wrong there is one place to fix it.
 
@@ -59,13 +64,13 @@ The frontend and the translator meet at a versioned JSON document (`irVersion`, 
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.
-- **`--emit` shows the boundary.** It prints the IR and the generated Rust.
+- **`--emit` shows the boundary.** It prints the IR and the generated Rust (with `--engine`, the IR and the LIR).
 
 The frontend pins **TypeScript 6.0.3**: it needs the programmatic compiler API (`ts.createProgram`, the type checker, `ts.getDecorators`), which TypeScript 7, the native port, drops.
 
 ## Translate: Nest semantics
 
-`nest.rs` holds the Nest rules that need no JavaScript evaluation: path joining, default status codes, `@Header` order, the built-in exceptions, which request part each parameter decorator reads, the global prefix and its exclusions, and the registration order. `wiring.rs` resolves the module graph with the runtime's own container. `codegen.rs` prints one Rust struct per provider and controller and one Rust method per TypeScript method; `handler.rs` lowers each body to **one runtime call per JavaScript operation**.
+`nest.rs` holds the Nest rules that need no JavaScript evaluation: path joining, default status codes, `@Header` order, the built-in exceptions, which request part each parameter decorator reads, the global prefix and its exclusions, and the registration order. `wiring.rs` resolves the module graph with the runtime's own container. `lower.rs` then writes down everything that decides *what* the application does, once, as LIR: the routes in the order Express sees them, the dependency injection graph, the guards, interceptors and pipes of each route in Nest's order, and every method body as **stack code with one instruction per JavaScript operation** (`load`, `binary`, `template`, `throwBuiltin`, ...), each of which is one call into the runtime.
 
 ```ts [difftest/apps/params/src/users.controller.ts]
 @Delete(':id')
@@ -78,19 +83,55 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 }
 ```
 
+```json [nest-ultrafast build --engine --emit (excerpt, formatted)]
+{ "name": "UsersController.remove", "params": 1, "locals": 1, "async": false,
+  "code": [
+    { "op": "load", "slot": 0 },
+    { "op": "number", "value": "0.0" },
+    { "op": "binary", "operator": "strictEquals" },
+    { "op": "if", "then": [
+        { "op": "load", "slot": 0 },
+        { "op": "template", "quasis": ["User ", " not found"] },
+        { "op": "throwBuiltin", "status": 404, "description": "Not Found", "argc": 1 }
+      ], "otherwise": [] },
+    { "op": "load", "slot": 0 },
+    { "op": "object", "entries": [{ "kind": "property", "key": "removed" }] },
+    { "op": "return" }
+  ] }
+```
+
+The native backend (`codegen.rs` and `codegen/body.rs`) reads only LIR. It prints one Rust struct per class and one Rust method per function, turning the stack code back into nested Rust expressions: an instruction that computes a value becomes the expression that computes it, and Rust evaluates arguments left to right, which is the order the stack code pushed them.
+
 ```rust [nest-ultrafast build --emit (excerpt)]
-/// `@Delete(":id")` remove (src/users.controller.ts:28)
-fn remove(self: &Arc<Self>, mut v_id: Value) -> Outcome {
+/// `UsersController.remove()` (src/users.controller.ts:28)
+fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
     let this = self;
-    if (Value::Bool(js::strict_equals(&v_id.clone(), &Value::Number(0.0)))).truthy() {
-        return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[v_id.clone()])?]));
+    if (Value::Bool(js::strict_equals(&s0.clone(), &Value::Number(0.0)))).truthy() {
+        return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[s0.clone()])?]));
     }
-    return Ok(Value::object(vec![("removed", v_id.clone())]));
-    Ok(Value::Undefined)
+    return Ok(Value::object(vec![("removed", s0.clone())]));
 }
 ```
 
-`===` on numbers, `${id}` through `String()`, the key order of `{ removed: id }`: each is a call into the runtime's `js` module, which follows JavaScript's rules. Comments in the generated code point back to the TypeScript source lines.
+`===` on numbers, `${id}` through `String()`, the key order of `{ removed: id }`: each is a call into the runtime's `js` module, which follows JavaScript's rules. LIR has slots, not names, so the parameter `id` is `s0`; comments in the generated code point back to the TypeScript source lines.
+
+## Engine mode
+
+`nest-ultrafast build --engine` builds without a Rust compiler. The **engine** (`crates/nest-ultrafast-engine`) is the runtime plus a bytecode VM, built once per platform with no application inside. The CLI lowers the app as above, encodes the LIR as JSON and appends it, with a 32-byte trailer, to a copy of the engine; on macOS it signs the result again. At startup the engine reads its own file from the end, checks the program's version and every index, assembles the runtime's container and routes from it and serves. A VM instruction is one call of the same runtime function the native backend's generated code calls, so the runtime gained no engine-specific semantics.
+
+```bash
+cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
+./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+```
+
+- **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
+- **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
+- **What it runs today.** All ten difftest apps match real Nest in engine mode (531/531 cases), and so do the 14 wiring errors and the 3 shutdown signals.
+- **What it costs.** An engine build takes about as long as the TypeScript frontend (0.5 s for `hello-world`) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches.
+
+::: info Opt-in in M6, the default in M7
+In M6 engine mode is opt-in (`--engine`). M7 makes it the default build and keeps today's cargo path as `--native`; M8 ships the engines through npm. See the [Roadmap](./roadmap).
+:::
 
 ## Runtime: Express, Nest and JavaScript
 
@@ -133,7 +174,7 @@ The one real wait so far is a timer: `await new Promise(resolve => setTimeout(re
 
 ## Packages
 
-Most corpus apps that do not build are blocked by a package rather than by Nest's core. M5 adds the layer those packages go into: each supported package, identified by its import specifier, has **one module in each half** (frontend, translator, runtime) behind a registry, and the core never names a package. See [Packages](./packages).
+Most corpus apps that do not build are blocked by a package rather than by Nest's core. M5 adds the layer those packages go into: each supported package, identified by its import specifier, has **one module in each half** (frontend, translator, runtime) behind a registry, and the core never names a package. In engine mode the translator's module writes what the package contributes as LIR data, and the engine, which links every supported package, has a module of the same specifier that turns that data into the runtime's objects; the native backend prints Rust from the same data. See [Packages](./packages).
 
 ::: info Rejected designs
 **Special cases in the core** (`if (name === 'ServeStaticModule')`) would spread every package over every core file. **Translating the package's JavaScript** reaches `fs`, streams and Express internals, far outside the translated subset. **Embedding a JavaScript engine** would lose the point of the project: no JavaScript at run time.

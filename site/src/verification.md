@@ -57,6 +57,8 @@ Two more checks run against real Nest:
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 14/14 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
 
+**Engine mode.** `node difftest/run.mjs --engine` runs the same cases against the [engine-mode](./how-it-works#engine-mode) build of the apps listed in `difftest/engine.json`, which since M6 is all ten: 531/531 match. `node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine` match 14/14 and 3/3. The runner builds the release engine first; everything else, the cases and the comparison included, is the same.
+
 ::: tip Negative controls
 To check that the runner can actually fail, behavior in the runtime was temporarily broken and the difftest run again: route matching made case-sensitive, the `ParseIntPipe` message changed (params: 95/104), the lifecycle hook order reversed (di: 43/45), the interceptor chain nested in reverse (pipeline: 54/59), the cache key taken from `request.path` (cache-manager: 19/60), and more. Every change was reverted afterwards.
 :::
@@ -102,7 +104,8 @@ The other **31 apps stop with located diagnostics** (`unsupported`); none instal
 
 1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`;
 2. `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`;
-3. the **corpus parity guard**: every app committed as `matches` in `corpus/results.json` is rebuilt from a fresh `results.json` and the job fails unless each one is `matches` with every case matched;
-4. `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`.
+3. an **engine-mode** job: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs --engine`, `node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine`;
+4. the **corpus parity guard**: every app committed as `matches` in `corpus/results.json` is rebuilt from a fresh `results.json` and the job fails unless each one is `matches` with every case matched;
+5. `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`.
 
 The full corpus is run by hand and its results are committed; CI runs the matching apps as a guard. No benchmarks have been run: the difftest prints a "spawn to first TCP accept" time for both servers, but that is a single sample from a correctness run, not a benchmark.

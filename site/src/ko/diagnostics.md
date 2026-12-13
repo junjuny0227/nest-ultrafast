@@ -37,8 +37,9 @@ error: could not translate /path/to/app (10 errors)
 | [NU0008](#nu0008) | 프로젝트 설정 |
 | [NU0009](#nu0009) | Nest가 시작 시 거부하는 의존성 주입 |
 | [NU0010](#nu0010) | 지원하지 않는 패키지 API나 버전 |
+| [NU0011](#nu0011) | 아직 lowering이 없음(두 빌드 방식 모두) |
 
-코드는 `frontend/lib/diagnostics.mjs`에 정의되어 있고 `crates/nest-ultrafast-cli/src/diagnostics.rs`가 출력합니다. 이 페이지의 예시는 CLI 형식으로 출력한 실제 프론트엔드 출력입니다.
+코드는 `frontend/lib/diagnostics.mjs`에 정의되어 있고 `crates/nest-ultrafast-cli/src/diagnostics.rs`가 출력합니다. `NU0011`은 번역기의 lowering(`crates/nest-ultrafast-translate/src/lower.rs`)에서 나옵니다. 이 페이지의 예시는 CLI 형식으로 출력한 실제 출력입니다.
 
 ## NU0000: TypeScript 오류 {#nu0000}
 
@@ -198,6 +199,24 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
 error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
   --> src/app.module.ts:35:48
 ```
+
+## NU0011: 아직 lowering이 없음 {#nu0011}
+
+두 백엔드는 lowering된 프로그램 하나(LIR, [동작 원리](./how-it-works#engine-mode) 참고)에서 빌드합니다. 엔진(`nest-ultrafast build --engine`)은 그 프로그램을 실행하고, 네이티브 빌드는 그 프로그램에서 Rust를 출력합니다. lowering이 표현할 수 없는 것은 어느 백엔드를 요청했든 그 구문 위치에서 빌드를 실패시킵니다. 빌드는 코드를 빼먹지 않으며, 스스로 다른 백엔드로 바꿔 빌드하지도 않습니다. 그 구문도 다른 모든 검사를 먼저 통과해야 하므로, 다른 진단이 있는 프로그램은 그 진단을 보고합니다.
+
+lowering은 번역기가 지원하는 모든 것을 다룹니다. 가드, 인터셉터, 파이프(`ExecutionContext`, `Reflector`, `request.query`, `next.handle()`, RxJS `pipe()` 포함), `APP_*` 프로바이더, `new`로 만드는 클래스, 지원하는 패키지입니다. 남은 것은 LIR에 해당 명령이 없는 구문이며, 메서드 위치에서 보고됩니다. 값으로 쓰인 화살표 함수, 화살표 함수가 아닌 콜백, `ExecutionContext`나 `CallHandler`를 받는 메서드의 호출, 그리고 lowering이 미들웨어를 기술할 수 없는 패키지 모듈(모듈 호출 위치)입니다.
+
+```txt
+error[NU0011]: an arrow function used as a value is not supported yet
+  --> src/cats.controller.ts:15:3
+   = help: nest-ultrafast lowers an application once for both backends (the native build and `--engine`), and this has no lowering yet
+```
+
+::: info 지금은 어떤 앱도 도달하지 않음
+프론트엔드가 앞의 세 구문을 애플리케이션에서 이미 거부하고(`NU0004`), 지원하는 모든 패키지가 자기 미들웨어를 기술하므로, `NU0011`에 도달하는 차등 테스트 앱은 없습니다. 번역기 테스트가 손으로 쓴 IR로 이 진단을 확인합니다. 계층 사이의 빈틈을 막는 안전장치입니다.
+:::
+
+엔진 바이너리 자체의 문제(없음, 다른 LIR 버전, 엔진이 아닌 파일)는 애플리케이션 소스에 관한 것이 아니므로 코드 없는 빌드 오류입니다.
 
 ## 빌드가 볼 수 없는 요청 {#requests-the-build-cannot-see}
 

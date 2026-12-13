@@ -16,15 +16,18 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 5. **Parity with nestjs/nest's `sample/01-cats-app`**: 20/20 corpus cases.
 6. **M4**, custom providers, `@Inject` tokens and dynamic modules of the application.
 7. **Bootstrap quick wins**: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`, `ClassSerializerInterceptor` and `randomUUID()` (corpus 5/39 build, 3 match).
+8. **M6**, [engine mode](./how-it-works#engine-mode), `build --engine` (opt-in): a prebuilt engine (the runtime plus a bytecode VM) with the app's lowered program (LIR) attached, no Rust toolchain needed. All ten difftest apps match in engine mode (531/531), with the 14 wiring errors and the 3 shutdown signals, and the native backend prints its Rust from the same lowering (new diagnostic [`NU0011`](./diagnostics#nu0011)).
 
 ## In progress
 
-8. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
+9. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
 
 ## Next
 
-9. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options, server-sent events, standalone application contexts.
-10. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
+10. **M7**, engine mode becomes the default build; today's cargo path stays as `--native`.
+11. **M8**, the engines ship through npm.
+12. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options, server-sent events, standalone application contexts.
+13. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 
 ## The compatibility ledger
 

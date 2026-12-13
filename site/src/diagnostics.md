@@ -37,8 +37,9 @@ Once a code has shipped with a meaning, it keeps that meaning. If a construct be
 | [NU0008](#nu0008) | Project setup |
 | [NU0009](#nu0009) | Dependency injection that Nest rejects at startup |
 | [NU0010](#nu0010) | Unsupported package API or version |
+| [NU0011](#nu0011) | No lowering yet (both build modes) |
 
-The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by `crates/nest-ultrafast-cli/src/diagnostics.rs`. The examples on this page are real frontend output, rendered in the CLI's format.
+The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by `crates/nest-ultrafast-cli/src/diagnostics.rs`; `NU0011` comes from the translator's lowering (`crates/nest-ultrafast-translate/src/lower.rs`). The examples on this page are real output, rendered in the CLI's format.
 
 ## NU0000: TypeScript error {#nu0000}
 
@@ -198,6 +199,24 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
 error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
   --> src/app.module.ts:35:48
 ```
+
+## NU0011: no lowering yet {#nu0011}
+
+Both backends build from one lowered program (LIR, see [How it works](./how-it-works#engine-mode)): the engine (`nest-ultrafast build --engine`) runs it, and the native build prints Rust from it. What the lowering cannot express fails the build, at the construct, whichever backend was asked for: a build never leaves code out, and never falls back to the other backend on its own. The construct still has to pass every other check first, so a program with other diagnostics reports those.
+
+The lowering covers everything the translator supports: guards, interceptors and pipes (with `ExecutionContext`, `Reflector`, `request.query`, `next.handle()` and RxJS `pipe()`), `APP_*` providers, classes created with `new`, and the supported packages. What is left are constructs LIR has no instruction for, reported at the method: an arrow function used as a value, a callback that is not an arrow function, a call of a method that takes an `ExecutionContext` or a `CallHandler`, and a package module whose middleware the lowering cannot describe (at the module call).
+
+```txt
+error[NU0011]: an arrow function used as a value is not supported yet
+  --> src/cats.controller.ts:15:3
+   = help: nest-ultrafast lowers an application once for both backends (the native build and `--engine`), and this has no lowering yet
+```
+
+::: info Not reached by any app today
+The frontend already rejects the first three constructs in applications (`NU0004`), and every supported package describes its middleware, so no difftest app reaches `NU0011`; the translator's tests cover it on hand-written IR. It guards against a gap between the layers.
+:::
+
+Problems with the engine binary itself (missing, another LIR version, not an engine) are build errors without a code, since they are not about the application's source.
 
 ## Requests the build cannot see {#requests-the-build-cannot-see}
 

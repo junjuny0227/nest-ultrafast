@@ -36,6 +36,7 @@ nest-ultrafast is **pre-alpha**. The milestones so far:
 | M3 | `async` code and `console.log` (M3a); pipes, `ValidationPipe`, guards and interceptors (M3b) | <span class="nu-yes">done</span> |
 | M4 | Custom providers, `@Inject` tokens, dynamic modules; bootstrap quick wins and the serializer | <span class="nu-yes">done</span> |
 | M5 | [Official packages](./packages), one module each: `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` so far | <span class="nu-later">in progress</span> |
+| M6 | [Engine mode](./how-it-works#engine-mode), `build --engine` (opt-in): a prebuilt engine runs the app's lowered program, no Rust toolchain; the native build prints Rust from the same lowering | <span class="nu-yes">done</span> |
 
 Of the 39 [sample applications](https://github.com/nestjs/nest/tree/master/sample) in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI checks every one of those six on every push. The other 31 stop with located diagnostics; none crashes. See [Verification](./verification#the-corpus).
 

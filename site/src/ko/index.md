@@ -36,6 +36,7 @@ nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은
 | M3 | `async` 코드와 `console.log`(M3a), 파이프, `ValidationPipe`, 가드, 인터셉터(M3b) | <span class="nu-yes">완료</span> |
 | M4 | 커스텀 프로바이더, `@Inject` 토큰, 동적 모듈, 부트스트랩 quick win과 serializer | <span class="nu-yes">완료</span> |
 | M5 | [공식 패키지](./packages)를 하나씩 지원: 현재 `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` | <span class="nu-later">진행 중</span> |
+| M6 | [엔진 모드](./how-it-works#engine-mode), `build --engine`(옵트인): 미리 빌드한 엔진이 앱의 lowering된 프로그램을 실행, Rust 툴체인 불필요. 네이티브 빌드도 같은 lowering에서 Rust를 출력 | <span class="nu-yes">완료</span> |
 
 nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI는 push마다 이 여섯 개를 모두 확인합니다. 나머지 31개는 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
 

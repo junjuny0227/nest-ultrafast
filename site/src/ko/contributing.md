@@ -10,8 +10,14 @@ nest-ultrafast는 [GitHub](https://github.com/junjuny0227/nest-ultrafast)에서 
 ## 저장소 구조 {#repository-layout}
 
 ```txt
-crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo
-crates/nest-ultrafast-translate/  IR types, Nest semantics, Rust code generation
+crates/nest-ultrafast-cli/        `nest-ultrafast` binary: runs the frontend, translator and cargo,
+                                  or attaches the program to the engine (--engine)
+crates/nest-ultrafast-translate/  IR types, Nest semantics, the lowering to LIR (lower.rs),
+                                  Rust code generation from LIR (codegen.rs, codegen/body.rs)
+crates/nest-ultrafast-lir/        the lowered program both backends share: types, JSON codec
+                                  with a version check, verify, the payload format
+crates/nest-ultrafast-engine/     the prebuilt engine of --engine: the runtime plus a
+                                  bytecode VM, and its side of the supported packages
 crates/nest-ultrafast-runtime/    what generated apps link: JS values, promises, console,
                                   DI container, routing, body parsing, pipes, ValidationPipe,
                                   guards, interceptors, exceptions, serializer,
@@ -43,6 +49,9 @@ npm run difftest                                            # = node difftest/ru
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
+node difftest/run.mjs --engine                              # engine mode (builds the release engine first)
+node difftest/wiring.mjs --engine                           # the wiring check with build --engine
+node difftest/shutdown.mjs --engine                         # the shutdown check with build --engine
 npm run corpus                                              # = node corpus/run.mjs (network on first run)
 ```
 

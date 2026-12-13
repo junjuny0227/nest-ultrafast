@@ -8,8 +8,10 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 `nest-ultrafast build --app <dir>`는 세 단계를 실행하며, `crates/nest-ultrafast-cli`는 그 사이를 잇는 접착제일 뿐입니다.
 
 1. **frontend**(`frontend/`, Node.js)는 TypeScript 컴파일러 API로 애플리케이션을 읽고 IR 또는 진단 목록을 JSON으로 출력합니다.
-2. **translate**(`crates/nest-ultrafast-translate`)는 IR을 파싱하고 Nest의 의미를 적용해 Rust 소스 파일 하나를 출력합니다.
+2. **translate**(`crates/nest-ultrafast-translate`)는 IR을 파싱하고 Nest의 의미를 한 번 적용해 **LIR**(lowering된 프로그램)로 낮춘 뒤, LIR을 Rust 소스 파일 하나로 출력합니다.
 3. **cargo**는 생성된 크레이트를 `<app>/.nest-ultrafast/`에서 `crates/nest-ultrafast-runtime`과 함께 빌드하고 바이너리를 `<app>/dist/app`으로 복사합니다.
+
+`nest-ultrafast build --engine`(M6, 옵트인)은 출력 단계와 3단계를 대신합니다. CLI가 같은 LIR을 미리 빌드한 **엔진**의 복사본에 붙이며, Rust 컴파일러는 관여하지 않습니다. [엔진 모드](#engine-mode)를 참고하세요.
 
 ```txt
  NestJS app (unchanged TypeScript)
@@ -28,19 +30,22 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
  nest-ultrafast-translate  Nest semantics without JS evaluation:
         │             path joining, status codes, @Header order, exceptions, route order;
         │             DI wiring checked with the runtime's container (NU0009);
-        │             method bodies lowered to Rust over the runtime's JS value type,
-        │             async ones to async blocks resumed by the microtask queue
+        │             everything lowered once (lower.rs): routes, the DI graph, enhancers,
+        │             and every method body as stack code over the runtime's operations
+        │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- <app>/.nest-ultrafast/    generated Rust crate (src/main.rs + Cargo.toml)
+ LIR                  versioned (lirVersion 2), crates/nest-ultrafast-lir
         │
-        ▼
- cargo build          links nest-ultrafast-runtime (hyper; Express 5 routing, body parsing
-        │             and res.send; Nest pipes, ValidationPipe, guards, interceptors
-        │             and exceptions; the DI container;
-        │             JavaScript values, promises and console.log)
-        ▼
- <app>/dist/app       native executable
+        ├─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
+        │   (the default)       cargo build links nest-ultrafast-runtime
+        │                       ──► <app>/dist/app: native executable
+        │
+        └─► --engine            lir::encode, appended to a copy of the prebuilt engine
+                                (the whole runtime + a bytecode VM), signed again on macOS
+                                ──► <app>/dist/app: the engine with the app's program
 ```
+
+런타임(hyper, Express 5 라우팅·본문 파싱·`res.send`, Nest의 파이프·`ValidationPipe`·가드·인터셉터·예외, DI 컨테이너, JavaScript 값·promise·`console.log`)은 두 방식에서 같습니다. 네이티브 바이너리는 런타임을 링크하고, 엔진은 런타임을 담고 있습니다.
 
 각 계층은 한 종류의 지식만 맡습니다. 그래서 동작이 틀렸을 때 고칠 곳이 한 군데입니다.
 
@@ -59,13 +64,13 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 - **각 절반을 교체할 수 있습니다.** TypeScript 리더를 다른 TypeScript 구현으로 옮겨도 Rust 쪽은 건드리지 않습니다.
 - **각 절반을 따로 테스트할 수 있습니다.** `tests/codegen.rs`는 손으로 쓴 IR 문서를 코드 생성기에 넣습니다. Node는 관여하지 않습니다.
-- **`--emit`이 경계를 보여 줍니다.** IR과 생성된 Rust 코드를 출력합니다.
+- **`--emit`이 경계를 보여 줍니다.** IR과 생성된 Rust 코드를 출력합니다(`--engine`과 함께 쓰면 IR과 LIR).
 
 프론트엔드는 **TypeScript 6.0.3**에 고정되어 있습니다. 프로그래밍 방식의 컴파일러 API(`ts.createProgram`, 타입 체커, `ts.getDecorators`)가 필요한데, 네이티브 포트인 TypeScript 7에는 이 API가 없습니다.
 
 ## 번역기: Nest의 의미 {#translate-nest-semantics}
 
-`nest.rs`에는 JavaScript를 평가하지 않아도 되는 Nest의 규칙이 있습니다. 경로 결합, 기본 상태 코드, `@Header` 순서, 내장 예외, 각 파라미터 데코레이터가 읽는 요청 부분, 전역 접두사와 제외 규칙, 등록 순서입니다. `wiring.rs`는 런타임과 같은 컨테이너로 모듈 그래프를 해석합니다. `codegen.rs`는 프로바이더와 컨트롤러마다 Rust 구조체 하나, TypeScript 메서드마다 Rust 메서드 하나를 출력하고, `handler.rs`는 각 본문을 **JavaScript 연산 하나당 런타임 호출 하나**로 낮춥니다.
+`nest.rs`에는 JavaScript를 평가하지 않아도 되는 Nest의 규칙이 있습니다. 경로 결합, 기본 상태 코드, `@Header` 순서, 내장 예외, 각 파라미터 데코레이터가 읽는 요청 부분, 전역 접두사와 제외 규칙, 등록 순서입니다. `wiring.rs`는 런타임과 같은 컨테이너로 모듈 그래프를 해석합니다. 그다음 `lower.rs`가 애플리케이션이 *무엇을* 하는지 정하는 모든 것을 한 번에 LIR로 적습니다. Express가 보는 순서대로의 라우트, 의존성 주입 그래프, 라우트마다 Nest의 순서대로 놓인 가드·인터셉터·파이프, 그리고 모든 메서드 본문을 **JavaScript 연산 하나당 명령 하나인 스택 코드**(`load`, `binary`, `template`, `throwBuiltin`, ...)로 적으며, 명령 하나는 런타임 호출 하나입니다.
 
 ```ts [difftest/apps/params/src/users.controller.ts]
 @Delete(':id')
@@ -78,19 +83,55 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 }
 ```
 
+```json [nest-ultrafast build --engine --emit (excerpt, formatted)]
+{ "name": "UsersController.remove", "params": 1, "locals": 1, "async": false,
+  "code": [
+    { "op": "load", "slot": 0 },
+    { "op": "number", "value": "0.0" },
+    { "op": "binary", "operator": "strictEquals" },
+    { "op": "if", "then": [
+        { "op": "load", "slot": 0 },
+        { "op": "template", "quasis": ["User ", " not found"] },
+        { "op": "throwBuiltin", "status": 404, "description": "Not Found", "argc": 1 }
+      ], "otherwise": [] },
+    { "op": "load", "slot": 0 },
+    { "op": "object", "entries": [{ "kind": "property", "key": "removed" }] },
+    { "op": "return" }
+  ] }
+```
+
+네이티브 백엔드(`codegen.rs`와 `codegen/body.rs`)는 LIR만 읽습니다. 클래스마다 Rust 구조체 하나, 함수마다 Rust 메서드 하나를 출력하며, 스택 코드를 다시 중첩된 Rust 식으로 바꿉니다. 값을 계산하는 명령은 그 값을 계산하는 식이 되고, Rust는 인자를 왼쪽부터 평가하므로 스택 코드가 값을 쌓은 순서가 그대로 유지됩니다.
+
 ```rust [nest-ultrafast build --emit (excerpt)]
-/// `@Delete(":id")` remove (src/users.controller.ts:28)
-fn remove(self: &Arc<Self>, mut v_id: Value) -> Outcome {
+/// `UsersController.remove()` (src/users.controller.ts:28)
+fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
     let this = self;
-    if (Value::Bool(js::strict_equals(&v_id.clone(), &Value::Number(0.0)))).truthy() {
-        return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[v_id.clone()])?]));
+    if (Value::Bool(js::strict_equals(&s0.clone(), &Value::Number(0.0)))).truthy() {
+        return Err(Thrown::builtin(404, "Not Found", &[js::template(&["User ", " not found"], &[s0.clone()])?]));
     }
-    return Ok(Value::object(vec![("removed", v_id.clone())]));
-    Ok(Value::Undefined)
+    return Ok(Value::object(vec![("removed", s0.clone())]));
 }
 ```
 
-숫자에 대한 `===`, `String()`을 거치는 `${id}`, `{ removed: id }`의 키 순서는 각각 JavaScript 규칙을 따르는 런타임 `js` 모듈 호출입니다. 생성된 코드의 주석은 TypeScript 소스의 줄을 가리킵니다.
+숫자에 대한 `===`, `String()`을 거치는 `${id}`, `{ removed: id }`의 키 순서는 각각 JavaScript 규칙을 따르는 런타임 `js` 모듈 호출입니다. LIR에는 이름이 아니라 슬롯이 있으므로 파라미터 `id`는 `s0`이 됩니다. 생성된 코드의 주석은 TypeScript 소스의 줄을 가리킵니다.
+
+## 엔진 모드 {#engine-mode}
+
+`nest-ultrafast build --engine`은 Rust 컴파일러 없이 빌드합니다. **엔진**(`crates/nest-ultrafast-engine`)은 런타임에 바이트코드 VM을 더한 것으로, 애플리케이션 없이 플랫폼마다 한 번 빌드합니다. CLI는 위와 같이 앱을 낮추고, LIR을 JSON으로 인코딩해 32바이트 트레일러와 함께 엔진 복사본 뒤에 붙이며, macOS에서는 결과물에 다시 서명합니다. 엔진은 시작할 때 자기 파일을 끝에서부터 읽어 프로그램의 버전과 모든 인덱스를 확인하고, 그것으로 런타임의 컨테이너와 라우트를 조립해 요청을 받습니다. VM 명령 하나는 네이티브 백엔드의 생성 코드가 부르는 것과 같은 런타임 함수 호출 하나이므로, 런타임에 엔진 전용 의미 규칙은 생기지 않았습니다.
+
+```bash
+cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafast-engine
+./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+```
+
+- **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
+- **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
+- **지금 실행하는 것.** 차등 테스트 앱 열 개 모두가 엔진 모드에서 실제 Nest와 일치하고(531/531 케이스), 연결 오류 14개와 종료 시그널 3개도 일치합니다.
+- **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고(`hello-world`에서 0.5초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다.
+
+::: info M6에서는 옵트인, M7에서 기본값
+M6에서 엔진 모드는 옵트인(`--engine`)입니다. M7에서 기본 빌드가 되고, 지금의 cargo 경로는 `--native`로 남습니다. M8에서는 엔진을 npm으로 배포합니다. [로드맵](./roadmap)을 참고하세요.
+:::
 
 ## 런타임: Express, Nest, JavaScript {#runtime-express-nest-and-javascript}
 
@@ -133,7 +174,7 @@ Node는 이벤트 루프 콜백 하나를 실행한 뒤 다음 콜백 전에 마
 
 ## 패키지 {#packages}
 
-빌드되지 않는 코퍼스 앱 대부분은 Nest 코어가 아니라 패키지 때문에 막혀 있습니다. M5는 이런 패키지가 들어갈 계층을 추가합니다. 지원하는 패키지는 import 지정자로 식별되고, **세 절반(프론트엔드, 번역기, 런타임)마다 모듈 하나**를 레지스트리 뒤에 두며, 코어는 패키지 이름을 직접 언급하지 않습니다. [패키지](./packages)를 참고하세요.
+빌드되지 않는 코퍼스 앱 대부분은 Nest 코어가 아니라 패키지 때문에 막혀 있습니다. M5는 이런 패키지가 들어갈 계층을 추가합니다. 지원하는 패키지는 import 지정자로 식별되고, **세 절반(프론트엔드, 번역기, 런타임)마다 모듈 하나**를 레지스트리 뒤에 두며, 코어는 패키지 이름을 직접 언급하지 않습니다. 엔진 모드에서는 번역기의 패키지 모듈이 패키지가 기여하는 것을 LIR 데이터로 적고, 지원하는 모든 패키지를 링크한 엔진에는 같은 지정자의 모듈이 있어 그 데이터를 런타임의 객체로 바꿉니다. 네이티브 백엔드는 같은 데이터에서 Rust를 출력합니다. [패키지](./packages)를 참고하세요.
 
 ::: info 채택하지 않은 설계
 **코어 안의 특수 처리**(`if (name === 'ServeStaticModule')`)는 패키지마다 코어 파일 전체에 흩어집니다. **패키지의 JavaScript를 번역**하면 `fs`, 스트림, Express 내부까지 닿아 번역 가능한 부분집합을 크게 벗어납니다. **JavaScript 엔진 내장**은 실행 시점에 JavaScript가 없다는 이 프로젝트의 핵심을 잃게 합니다.

@@ -11,6 +11,8 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 [차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교합니다. `ValidationPipe`는 class-transformer 0.5와 class-validator 0.15 기준으로 재현하고, [지원하는 패키지](./packages)는 정확한 버전에 고정되어 있어 다른 버전이 설치되어 있으면 `NU0010`으로 빌드가 실패합니다.
 
+두 빌드 방식을 모두 비교합니다. 네이티브 빌드와 [엔진 모드](./how-it-works#engine-mode)(`--engine`)는 같은 런타임에서 같은 lowering된 프로그램을 실행하고 같은 케이스에서 실제 Nest와 일치하며, 아래의 차이는 두 방식 모두에 해당합니다. lowering이 표현할 수 없는 것은 두 방식 모두에서 `NU0011`로 실패합니다.
+
 ## 바이너리가 500으로 응답하는 요청 {#requests-the-binary-answers-with-a-500}
 
 몇 가지 요청은 nest-ultrafast가 아직 구현하지 않은 파싱이 필요합니다. 바이너리는 추측하지 않고 `500 {"statusCode":500,"message":"Internal server error"}`로 응답하며 이유를 stderr에 씁니다(`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not support ... yet`). 실제 Nest는 이런 요청에 정상적으로 응답합니다.

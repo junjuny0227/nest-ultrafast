@@ -57,6 +57,8 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 14/14 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
 
+**엔진 모드.** `node difftest/run.mjs --engine`은 같은 케이스를 `difftest/engine.json`에 나열된 앱의 [엔진 모드](./how-it-works#engine-mode) 빌드에 대해 실행합니다. M6부터 이 목록은 앱 열 개 전부이며 531/531 일치합니다. `node difftest/wiring.mjs --engine`과 `node difftest/shutdown.mjs --engine`은 14/14, 3/3 일치합니다. 러너는 먼저 릴리스 엔진을 빌드하고, 케이스와 비교 방식을 포함한 나머지는 모두 같습니다.
+
 ::: tip 음성 대조
 러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60) 등입니다. 모든 변경은 이후 되돌렸습니다.
 :::
@@ -102,7 +104,8 @@ node corpus/run.mjs --app 01-cats-app   # one app
 
 1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`
 2. `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`
-3. **코퍼스 일치 가드**: `corpus/results.json`에 `matches`로 커밋된 모든 앱을 새 `results.json`에서 다시 빌드하고, 각 앱이 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
-4. 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
+3. **엔진 모드** job: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs --engine`, `node difftest/wiring.mjs --engine`, `node difftest/shutdown.mjs --engine`을 실행합니다.
+4. **코퍼스 일치 가드**: `corpus/results.json`에 `matches`로 커밋된 모든 앱을 새 `results.json`에서 다시 빌드하고, 각 앱이 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
+5. 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
 
 전체 코퍼스는 직접 실행하고 결과를 커밋하며, CI는 일치하는 앱을 가드로 실행합니다. 벤치마크는 실행한 적이 없습니다. 차등 테스트가 두 서버의 "spawn부터 첫 TCP accept까지" 시간을 출력하지만, 이는 정확성 검사 중 얻은 표본 하나일 뿐 벤치마크가 아닙니다.
