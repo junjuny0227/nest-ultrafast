@@ -10,6 +10,7 @@ publish = false
 license = "Apache-2.0"
 
 [workspace.dependencies]
+nest-ultrafast-lir = { path = "crates/nest-ultrafast-lir" }
 nest-ultrafast-runtime = { path = "crates/nest-ultrafast-runtime" }
 nest-ultrafast-translate = { path = "crates/nest-ultrafast-translate" }
 
