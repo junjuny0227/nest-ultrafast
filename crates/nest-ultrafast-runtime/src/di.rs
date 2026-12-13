@@ -41,8 +41,10 @@ pub type Instance = Arc<dyn Any + Send + Sync>;
 
 /// Calls method `name` of an instance with JavaScript arguments, or `None` when its class
 /// has no such method. Generated per class, for calls through a token whose provider is
-/// another class (`useClass`).
-pub type Dispatch = fn(&Instance, &str, Vec<Value>) -> Option<Result<Value, Thrown>>;
+/// another class (`useClass`). A closure, so that the engine can give each class one
+/// that knows the class's bytecode.
+pub type Dispatch =
+    Arc<dyn Fn(&Instance, &str, Vec<Value>) -> Option<Result<Value, Thrown>> + Send + Sync>;
 
 /// What a provider gives the classes that inject it: an instance of a class (with the
 /// way to call its methods by name), or a JavaScript value (`useValue`, `useFactory`, an
@@ -1284,15 +1286,17 @@ fn class_deps(graph: &Graph, class: usize) -> Vec<(Dep, Site)> {
 
 /// A lifecycle hook of a class: `onModuleInit()`, `onApplicationBootstrap()` or
 /// `onModuleDestroy()`.
-pub type Hook = fn(&Instance) -> Result<Value, Thrown>;
+pub type Hook = Arc<dyn Fn(&Instance) -> Result<Value, Thrown> + Send + Sync>;
 /// A shutdown hook that gets the signal: `beforeApplicationShutdown(signal)` or
 /// `onApplicationShutdown(signal)`.
-pub type SignalHook = fn(&Instance, Value) -> Result<Value, Thrown>;
+pub type SignalHook = Arc<dyn Fn(&Instance, Value) -> Result<Value, Thrown> + Send + Sync>;
+/// Creates an instance from its dependencies.
+pub type Construct = Arc<dyn Fn(&[Injected]) -> Result<Instance, Thrown> + Send + Sync>;
 
 /// How to build one class: generated code for its constructor (field initializers and
 /// injected dependencies), its lifecycle hooks, and its methods by name.
 pub struct Factory {
-    construct: fn(&[Injected]) -> Result<Instance, Thrown>,
+    construct: Construct,
     on_module_init: Option<Hook>,
     on_application_bootstrap: Option<Hook>,
     shutdown: ShutdownHooks,
@@ -1300,7 +1304,7 @@ pub struct Factory {
 }
 
 /// The shutdown hooks of a class.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct ShutdownHooks {
     on_module_destroy: Option<Hook>,
     before_application_shutdown: Option<SignalHook>,
@@ -1330,9 +1334,11 @@ impl ShutdownPhase {
 }
 
 impl Factory {
-    pub fn new(construct: fn(&[Injected]) -> Result<Instance, Thrown>) -> Self {
+    pub fn new(
+        construct: impl Fn(&[Injected]) -> Result<Instance, Thrown> + Send + Sync + 'static,
+    ) -> Self {
         Factory {
-            construct,
+            construct: Arc::new(construct),
             on_module_init: None,
             on_application_bootstrap: None,
             shutdown: ShutdownHooks::default(),
@@ -1340,33 +1346,54 @@ impl Factory {
         }
     }
 
-    pub fn on_module_destroy(mut self, hook: Hook) -> Self {
-        self.shutdown.on_module_destroy = Some(hook);
+    pub fn on_module_destroy(
+        mut self,
+        hook: impl Fn(&Instance) -> Result<Value, Thrown> + Send + Sync + 'static,
+    ) -> Self {
+        self.shutdown.on_module_destroy = Some(Arc::new(hook));
         self
     }
 
-    pub fn before_application_shutdown(mut self, hook: SignalHook) -> Self {
-        self.shutdown.before_application_shutdown = Some(hook);
+    pub fn before_application_shutdown(
+        mut self,
+        hook: impl Fn(&Instance, Value) -> Result<Value, Thrown> + Send + Sync + 'static,
+    ) -> Self {
+        self.shutdown.before_application_shutdown = Some(Arc::new(hook));
         self
     }
 
-    pub fn on_application_shutdown(mut self, hook: SignalHook) -> Self {
-        self.shutdown.on_application_shutdown = Some(hook);
+    pub fn on_application_shutdown(
+        mut self,
+        hook: impl Fn(&Instance, Value) -> Result<Value, Thrown> + Send + Sync + 'static,
+    ) -> Self {
+        self.shutdown.on_application_shutdown = Some(Arc::new(hook));
         self
     }
 
-    pub fn on_module_init(mut self, hook: Hook) -> Self {
-        self.on_module_init = Some(hook);
+    pub fn on_module_init(
+        mut self,
+        hook: impl Fn(&Instance) -> Result<Value, Thrown> + Send + Sync + 'static,
+    ) -> Self {
+        self.on_module_init = Some(Arc::new(hook));
         self
     }
 
-    pub fn on_application_bootstrap(mut self, hook: Hook) -> Self {
-        self.on_application_bootstrap = Some(hook);
+    pub fn on_application_bootstrap(
+        mut self,
+        hook: impl Fn(&Instance) -> Result<Value, Thrown> + Send + Sync + 'static,
+    ) -> Self {
+        self.on_application_bootstrap = Some(Arc::new(hook));
         self
     }
 
-    pub fn dispatch(mut self, dispatch: Dispatch) -> Self {
-        self.dispatch = Some(dispatch);
+    pub fn dispatch(
+        mut self,
+        dispatch: impl Fn(&Instance, &str, Vec<Value>) -> Option<Result<Value, Thrown>>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.dispatch = Some(Arc::new(dispatch));
         self
     }
 }
@@ -1423,7 +1450,7 @@ impl Container {
                     let factory = &code.classes[*class];
                     let made = (factory.construct)(&args).map(|instance| Injected::Object {
                         instance,
-                        dispatch: factory.dispatch,
+                        dispatch: factory.dispatch.clone(),
                     });
                     (graph.classes[*class].name.clone(), made)
                 }
@@ -1466,11 +1493,11 @@ impl Container {
                 .filter_map(|&i| Some((plan.instances[i].class()?, instances[i].clone())))
                 .collect(),
         );
-        type HookOf = fn(&Factory) -> Option<Hook>;
+        type HookOf = fn(&Factory) -> Option<&Hook>;
         let hooks: [(&str, HookOf); 2] = [
-            ("onModuleInit", |factory| factory.on_module_init),
+            ("onModuleInit", |factory| factory.on_module_init.as_ref()),
             ("onApplicationBootstrap", |factory| {
-                factory.on_application_bootstrap
+                factory.on_application_bootstrap.as_ref()
             }),
         ];
         for (name, hook_of) in hooks {
@@ -1510,7 +1537,7 @@ impl Container {
             .classes
             .iter()
             .zip(&code.classes)
-            .map(|(class, factory)| (class.name.clone(), factory.shutdown))
+            .map(|(class, factory)| (class.name.clone(), factory.shutdown.clone()))
             .collect();
         Ok(Container {
             plan,
@@ -1537,12 +1564,16 @@ impl Container {
                 };
                 let hooks = &self.shutdown[class].1;
                 let outcome = match phase {
-                    ShutdownPhase::Destroy => hooks.on_module_destroy.map(|hook| hook(instance)),
+                    ShutdownPhase::Destroy => {
+                        hooks.on_module_destroy.as_ref().map(|hook| hook(instance))
+                    }
                     ShutdownPhase::BeforeShutdown => hooks
                         .before_application_shutdown
+                        .as_ref()
                         .map(|hook| hook(instance, Value::str(signal))),
                     ShutdownPhase::Shutdown => hooks
                         .on_application_shutdown
+                        .as_ref()
                         .map(|hook| hook(instance, Value::str(signal))),
                 };
                 if let Some(outcome) = outcome {
@@ -1653,6 +1684,7 @@ pub fn call(
 ) -> Result<Value, Thrown> {
     match target {
         Injected::Object { instance, dispatch } => dispatch
+            .as_ref()
             .and_then(|dispatch| dispatch(instance, method, args))
             .unwrap_or_else(|| Err(TypeError(format!("{callee} is not a function")).into())),
         Injected::Value(Value::Undefined) => Err(TypeError(format!(

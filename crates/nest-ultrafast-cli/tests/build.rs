@@ -80,7 +80,7 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "ParamSpec { index: 1, extract: |req| req.param(\"postId\"), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: [global_pipes.clone(), vec![pipeline::parse_pipe(pipes::parse_int)]].concat() }",
+        "ParamSpec { index: 1, extract: Box::new(|req: &Request| req.param(\"postId\")), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: [global_pipes.clone(), vec![pipeline::parse_pipe(pipes::parse_int)]].concat() }",
         "Route::pipeline(Method::Delete, \"/users/:id\", 204,",
         ".header(\"X-Custom\", \"bottom\").header(\"X-Custom\", \"top\")",
         "return Err(Thrown::builtin(401, \"Unauthorized\", &[]));",

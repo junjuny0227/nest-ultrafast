@@ -777,7 +777,7 @@ fn handler_code(
             Metatype::Class { id } => format!("Metatype::Class(Arc::clone(&{}))", dto_var(id)),
         };
         params.push(format!(
-            "ParamSpec {{ index: {index}, extract: |req| {}, metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype} }}, pipes: {pipes} }}",
+            "ParamSpec {{ index: {index}, extract: Box::new(|req: &Request| {}), metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype} }}, pipes: {pipes} }}",
             param_extract(param)
         ));
     }

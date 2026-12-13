@@ -291,7 +291,7 @@ mod tests {
                 log: log.clone(),
                 name,
             }),
-            dispatch: Some(dispatch),
+            dispatch: Some(Arc::new(dispatch)),
         }
     }
 

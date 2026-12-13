@@ -253,11 +253,14 @@ impl ArgumentMetadata {
     }
 }
 
+/// How Nest's route params factory reads a parameter from the request.
+pub type Extract = Box<dyn Fn(&Request) -> Value + Send + Sync>;
+
 /// A handler parameter: how to read it, and its pipes.
 pub struct ParamSpec {
     /// The position in the handler's argument list.
     pub index: usize,
-    pub extract: fn(&Request) -> Value,
+    pub extract: Extract,
     pub metadata: ArgumentMetadata,
     /// Global, controller and handler pipes, then the parameter's own. Empty for a
     /// parameter that is not pipeable (`@Headers()`).
@@ -604,7 +607,7 @@ mod tests {
             })],
             params: vec![ParamSpec {
                 index: 0,
-                extract: |req| req.param("id"),
+                extract: Box::new(|req: &Request| req.param("id")),
                 metadata: ArgumentMetadata {
                     param_type: ParamType::Param,
                     data: Some("id"),
