@@ -15,6 +15,8 @@ pub struct Options {
     pub out: Option<PathBuf>,
     pub emit: bool,
     pub debug: bool,
+    /// Engine mode: the prebuilt engine with the program attached ([`crate::engine`]).
+    pub engine: bool,
 }
 
 pub fn run(options: &Options) -> Result<ExitCode> {
@@ -33,6 +35,15 @@ pub fn run(options: &Options) -> Result<ExitCode> {
     if !wiring.is_empty() {
         let found: Vec<diagnostics::Diagnostic> = wiring.into_iter().map(Into::into).collect();
         return Ok(fail(&app, &found));
+    }
+    if options.engine {
+        return crate::engine::build(
+            &app,
+            options.out.as_deref(),
+            options.emit,
+            &ir_json,
+            &program,
+        );
     }
     let main_rs = nest_ultrafast_translate::generate(&program).map_err(anyhow::Error::msg)?;
 
@@ -58,7 +69,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn fail(app: &Path, found: &[diagnostics::Diagnostic]) -> ExitCode {
+pub(crate) fn fail(app: &Path, found: &[diagnostics::Diagnostic]) -> ExitCode {
     for diagnostic in found {
         eprint!("{}", diagnostics::render(diagnostic));
     }

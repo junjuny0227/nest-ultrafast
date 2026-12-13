@@ -307,6 +307,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
+ "nest-ultrafast-lir",
  "nest-ultrafast-translate",
  "serde",
  "serde_json",

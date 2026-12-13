@@ -1,7 +1,8 @@
 //! Locations of the checkout's own parts (frontend script, runtime crate).
 //!
-//! nest-ultrafast is installed from a checkout for now, so both are found relative to this
-//! crate's source directory. `NEST_ULTRAFAST_FRONTEND` / `NEST_ULTRAFAST_RUNTIME` override them.
+//! nest-ultrafast is installed from a checkout for now, so they are found relative to this
+//! crate's source directory. `NEST_ULTRAFAST_FRONTEND` / `NEST_ULTRAFAST_RUNTIME` /
+//! `NEST_ULTRAFAST_ENGINE` override them.
 
 use std::path::PathBuf;
 
@@ -19,6 +20,19 @@ pub fn runtime_crate() -> Result<PathBuf> {
         "NEST_ULTRAFAST_RUNTIME",
         concat!(env!("CARGO_MANIFEST_DIR"), "/../nest-ultrafast-runtime"),
     )
+}
+
+/// The prebuilt engine: the workspace's release build of `nest-ultrafast-engine`.
+pub fn engine_binary() -> Result<PathBuf> {
+    let default = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/release/nest-ultrafast-engine"
+    );
+    locate(
+        "NEST_ULTRAFAST_ENGINE",
+        &format!("{default}{}", std::env::consts::EXE_SUFFIX),
+    )
+    .context("the engine is built with `cargo build --release -p nest-ultrafast-engine`")
 }
 
 fn locate(variable: &str, default: &str) -> Result<PathBuf> {

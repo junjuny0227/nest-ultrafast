@@ -117,6 +117,12 @@ pub fn checksum(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// Whether `binary` is a (thin, 64-bit) Mach-O file: one that must be signed again
+/// after [`attach`] before macOS on arm64 runs it.
+pub fn is_macho(binary: &[u8]) -> bool {
+    binary.get(0..4) == Some(&0xfeed_facf_u32.to_le_bytes()[..])
+}
+
 /// The application binary: `engine` with `program` attached. A Mach-O engine loses its
 /// code signature and must be signed again (see the module documentation).
 pub fn attach(engine: &[u8], program: &[u8]) -> Result<Vec<u8>, PayloadError> {

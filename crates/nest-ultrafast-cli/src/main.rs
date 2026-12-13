@@ -1,8 +1,10 @@
 //! `nest-ultrafast build`: frontend (TypeScript → IR), translate (IR → Rust), cargo (Rust →
-//! executable).
+//! executable); with `--engine`, translate (IR → LIR) and a copy of the prebuilt engine
+//! with the program attached, without cargo.
 
 mod build;
 mod diagnostics;
+mod engine;
 mod frontend;
 mod paths;
 
@@ -31,12 +33,17 @@ enum Command {
         /// Where to put the executable [default: <app>/dist/app].
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Print the IR and the generated Rust instead of building.
+        /// Print the IR and the generated Rust (the LIR with `--engine`) instead of
+        /// building.
         #[arg(long)]
         emit: bool,
         /// Build without optimizations (faster to compile).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "engine")]
         debug: bool,
+        /// Attach the application's lowered program to the prebuilt engine instead of
+        /// compiling Rust (no Rust toolchain needed).
+        #[arg(long)]
+        engine: bool,
     },
 }
 
@@ -47,12 +54,14 @@ fn main() -> ExitCode {
             out,
             emit,
             debug,
+            engine,
         } => {
             match build::run(&build::Options {
                 app,
                 out,
                 emit,
                 debug,
+                engine,
             }) {
                 Ok(code) => code,
                 Err(error) => {
