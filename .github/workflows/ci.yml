@@ -114,8 +114,9 @@ jobs:
       - name: engine-mode difftest
         run: node difftest/run.mjs --engine
 
-      # wiring.mjs and shutdown.mjs gain engine mode later; each step turns on by itself
-      # once its script accepts --engine.
+      # The wiring errors and the shutdown signals in engine mode: both scripts take
+      # --engine (M6), so on main both steps always run; the grep is left from before
+      # they did and only skips a step on a checkout whose script lacks the flag.
       - name: engine-mode wiring difftest
         run: |
           if grep -qE "[\"']--engine[\"']" difftest/wiring.mjs; then
