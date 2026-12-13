@@ -5,7 +5,8 @@
 1. **frontend** (`frontend/`, Node.js). Reads the app with the TypeScript compiler API
    and prints either the IR or a list of diagnostics as JSON.
 2. **translate** (`crates/nest-ultrafast-translate`). Parses the IR, applies Nest semantics
-   and prints one Rust source file.
+   once by lowering it to LIR (the lowered program), and prints LIR as one Rust source
+   file.
 3. **cargo**. Builds the generated crate in `<app>/.nest-ultrafast/` against
    `crates/nest-ultrafast-runtime` and copies the binary to `<app>/dist/app`.
 
@@ -14,9 +15,10 @@ renders diagnostics, calls the translator, writes the generated project (it skip
 whose contents are unchanged, so cargo stays incremental) and runs `cargo build`
 (`--release` unless `--debug` is given).
 
-`nest-ultrafast build --engine` (M6, opt-in) replaces stages 2 and 3: translate lowers
-the program to LIR, and the CLI attaches it to a copy of the prebuilt engine, with no
-Rust compiler involved. See [Engine mode](#engine-mode).
+`nest-ultrafast build --engine` (M6, opt-in) replaces the printing and stage 3: the CLI
+attaches the same LIR to a copy of the prebuilt engine, with no Rust compiler involved.
+See [Engine mode](#engine-mode) and [One lowering, two
+backends](#one-lowering-two-backends).
 
 ## Layer responsibilities
 
@@ -126,14 +128,17 @@ resolves it with the runtime's own container (see [Dependency injection](#depend
 Whatever Nest would reject while it starts becomes an `NU0009` diagnostic at the import,
 export or constructor parameter it is about.
 
-`codegen.rs` then prints a `main.rs` with one Rust struct per provider and controller
-(its injected dependencies and its fields), one Rust method per TypeScript method, the
-graph and a factory per class for the container, and an `App` built from `Route`s in
-registration order (the container's module order). `handler.rs` lowers each method body
-to Rust over the runtime's JavaScript value type, one runtime call per JavaScript
-operation (`a + b` is `js::add(&a, &b)?`; a `TypeError` propagates with `?` like a
-JavaScript throw; an arrow callback is a Rust closure). Comments in the generated code
-point back to the TypeScript source lines.
+`lower.rs` then applies all of that, and every method body, once: its result is the
+lowered program (LIR), which both backends take ([Engine mode](#engine-mode)).
+`codegen.rs` prints a `main.rs` from LIR alone: one Rust struct per provider and
+controller (the dependencies its code calls and its fields), one Rust method per method
+of the class, the graph and a factory per class for the container, and an `App` built
+from `Route`s in the program's order. `codegen/body.rs` prints each function's stack code
+back as Rust over the runtime's JavaScript value type, one runtime call per instruction
+(`Binary{add}` is `js::add(&a, &b)?`; a `TypeError` propagates with `?` like a
+JavaScript throw; an arrow callback is a Rust closure); see [The native backend: Rust
+from LIR](#the-native-backend-rust-from-lir). Comments in the generated code point back
+to the TypeScript source lines.
 
 ### runtime: Express, Nest and JavaScript semantics
 
@@ -577,7 +582,7 @@ and has one module in each of the three places that know something about it:
 | Half | File | What it knows |
 | --- | --- | --- |
 | frontend | `frontend/lib/packages/<name>.mjs` (`serve-static.mjs`, `cache-manager.mjs`, `event-emitter.mjs`) | which exports it handles (`ServeStaticModule.forRoot`, `CacheInterceptor`, `@OnEvent`), which versions are supported, how the call's options are read and checked; it records them as facts in the IR |
-| translate | `crates/nest-ultrafast-translate/src/packages/<name>.rs` | what the package means to the program: checks that need the whole program (the global prefix, path syntax), what its modules provide and export, and the Rust code for what it mounts, creates and subscribes |
+| translate | `crates/nest-ultrafast-translate/src/packages/<name>.rs` | what the package means to the program: checks that need the whole program (the global prefix, path syntax), what its modules provide and export, what it mounts, creates and subscribes as data of the lowered program, and the Rust the native backend prints from that data |
 | runtime | `crates/nest-ultrafast-runtime/src/packages/<name>/` | what the package does while the app runs |
 
 Each half has a **registry**: `PACKAGES` in `frontend/lib/packages/index.mjs` and in
@@ -591,9 +596,10 @@ package). The core asks the registry and never names a package:
   (`specifier`, `version`, `export`, `method`, `options`). Any other package keeps the
   old `NU0005` ("dynamic modules of packages are not supported yet").
 - The translator's `packages::check` runs the package's own checks before the wiring,
-  and codegen asks `packages::on_module_init` for each package module, in the order of
-  the modules' `onModuleInit` hooks (`Plan::init_modules`), and adds what it returns to
-  the `App` (`.layers(...)`).
+  and the lowering asks `Package::layers` for each package module, in the order of the
+  modules' `onModuleInit` hooks (`Plan::init_modules`), and lists what it returns in
+  `bootstrap.layers`; codegen prints each with `Package::rust_layers` and adds it to the
+  `App` (`.layers(...)`).
 - The runtime core provides extension points, not packages: `middleware::Layer` (an
   Express `app.use()`/`app.get()` entry) and `App::layers`. The dispatcher runs the
   layers after the routes and before Nest's not-found handler, with Express's rules for
@@ -613,10 +619,10 @@ registry:
 
 | Kind | Example | Frontend (`index.mjs`) | Translate (`Package`) | Runtime |
 | --- | --- | --- | --- | --- |
-| module | `CacheModule.register()`, `EventEmitterModule.forRoot()` | `modules`: reads the call's options | `module`: providers, exports, globality, and the classes that make them (a `di::Factory` each) | the factory's value (`Cache`, `EventEmitter`) and its methods by name (`Factory::dispatch`) |
+| module | `CacheModule.register()`, `EventEmitterModule.forRoot()` | `modules`: reads the call's options | `module`: providers, exports, globality, and the classes that make them (factory data each, printed by `rust_factory` as a `di::Factory`) | the factory's value (`Cache`, `EventEmitter`) and its methods by name (`Factory::dispatch`) |
 | injectable | `EventEmitter2` as a parameter type, `@Inject(CACHE_MANAGER)`, `Cache` | `injectables`: the token (IR `Token::Package`) and the methods translated code may call on it | `classes`: the token's class; the module's providers resolve it | `di::call` reaches the methods through the factory's dispatch |
-| enhancer class | `@UseInterceptors(CacheInterceptor)`, `APP_INTERCEPTOR` with `useClass` | `enhancers`: by class only (IR `Enhancer::Package`); `new CacheInterceptor()` is NU0010 | `classes` (its constructor parameters, resolved with Nest's rules) and `enhancer` (the interceptor made from the container's instance) | `pipeline::Interceptor` |
-| decorator | `@CacheTTL()`, `@CacheKey()`, `@OnEvent()` | `decorators`: `metadata` ones are `SetMetadata` (read by the `Reflector`), `method` ones are recorded on the method (IR `Method.decorators`) | `items`: Rust statics built from the whole program (every `@OnEvent()` listener) | a lifecycle hook of the package's class uses them with `di::discovered()` |
+| enhancer class | `@UseInterceptors(CacheInterceptor)`, `APP_INTERCEPTOR` with `useClass` | `enhancers`: by class only (IR `Enhancer::Package`); `new CacheInterceptor()` is NU0010 | `classes` (its constructor parameters, resolved with Nest's rules) and `rust_enhancer` (the interceptor made from the container's instance) | `pipeline::Interceptor` |
+| decorator | `@CacheTTL()`, `@CacheKey()`, `@OnEvent()` | `decorators`: `metadata` ones are `SetMetadata` (read by the `Reflector`), `method` ones are recorded on the method (IR `Method.decorators`) | `data`: what the whole program contributes (every `@OnEvent()` listener), printed by `rust_items` as Rust statics | a lifecycle hook of the package's class uses them with `di::discovered()` |
 
 `di::discovered()` is Nest's `DiscoveryService`: the class instances of every module's
 providers (container order, `providers` order, aliases left out), then of every
@@ -759,8 +765,11 @@ ranges, because only those were compared.
    `values.mjs` (`literal`, `objectEntries`, `fsPath`) and `context.report(node,
    message)` every option you do not support, naming it. Add it to `PACKAGES`.
 2. `crates/nest-ultrafast-translate/src/packages/<name>.rs`: implement `Package`
-   (`specifier`, `versions`, `check`, `on_module_init`), parse the options into a typed
-   struct with `deny_unknown_fields`, and add it to `PACKAGES`.
+   (`specifier`, `versions`, `check`, `layers` and the native side `rust_factory`,
+   `rust_layers`), parse the options into a typed struct with `deny_unknown_fields`,
+   write them as a shape of `nest_ultrafast_lir::packages`, and add it to `PACKAGES`.
+   The engine's package module (`crates/nest-ultrafast-engine/src/packages/`) reads the
+   same shape.
 3. `crates/nest-ultrafast-runtime/src/packages/<name>/`: the behavior, against the core's
    extension points; compare its helpers with Node in a `tests/` file where they are
    ports of npm code.
@@ -778,9 +787,9 @@ Rust or running cargo:
 
 1. **frontend**, as above: the IR, or diagnostics.
 2. **lower** (`crates/nest-ultrafast-translate/src/lower.rs`): the IR, with Nest's
-   semantics applied, as a [`lir::Program`](../crates/nest-ultrafast-lir/src/lib.rs).
-   What the engine cannot run yet is a located `NU0011`
-   ([diagnostics.md](diagnostics.md#nu0011-not-supported-in-engine-mode-yet)).
+   semantics applied, as a [`lir::Program`](../crates/nest-ultrafast-lir/src/lib.rs),
+   the same program the native backend prints. What it cannot express is a located
+   `NU0011` in both modes ([diagnostics.md](diagnostics.md#nu0011-no-lowering-yet)).
 3. **attach** (`crates/nest-ultrafast-cli/src/engine.rs`): copy the prebuilt engine,
    append the encoded program with a trailer, and on macOS sign the result again.
 
@@ -795,18 +804,36 @@ the native backend (`--native` from M7 on).
 
 ### One lowering, two backends
 
+```text
+ the app's TypeScript
+   │  frontend (Node): the program's facts, or located diagnostics
+   ▼
+ IR (versioned JSON)
+   │  translate: check the wiring with the runtime's container (NU0009, NU0005),
+   │             then lower it once, with Nest's semantics (lower.rs; NU0011)
+   ▼
+ LIR (lir::Program)
+   ├──▶ codegen.rs: main.rs ──▶ cargo ──▶ dist/app                 native backend
+   └──▶ lir::encode ──▶ appended to the prebuilt engine ──▶ dist/app  --engine
+```
+
 Everything that decides *what* the application does happens once, in `lower.rs`, and
 is written down in the LIR: which routes exist and in which order Express sees them
 (`nest::mapped_routes`), paths with the global prefix, status codes, `@Header()` order,
-the dependency injection graph (the same `di::Graph` the build checks), how each
-class holds each dependency (`wiring::Shape`), which methods are lifecycle hooks and
-which can be called by name, how each handler parameter is read and piped, and for
-every body which runtime operation runs in which order (including what the native
-backend never evaluates: the status argument of `HttpException`, the arguments
-`String()` ignores). A backend only carries that out: the engine interprets it, and
-the native backend is to print Rust from the same program (the next M6 step moves
-`codegen.rs` onto the LIR). A difference between the two backends is then a bug in one
-backend's *execution*, never two readings of Nest.
+the dependency injection graph (the same `di::Graph` the build checks), which calls go
+to a statically known class and which go by name (`wiring::Shape`), which methods are
+lifecycle hooks and which can be called by name, how each handler parameter is read
+and piped, which guards, interceptors and pipes run in which order, and for every body
+which runtime operation runs in which order (including what is never evaluated: the
+status argument of `HttpException`, the arguments `String()` ignores). A backend only
+carries that out: the engine interprets the program, and the native backend
+(`codegen.rs`) prints it as Rust and has cargo compile it. Neither backend reads the
+IR. A difference between the two backends is then a bug in one backend's *execution*,
+never two readings of Nest.
+
+Since the native backend reads LIR, what the lowering cannot express fails both builds
+with the same `NU0011`, and the wiring is checked once before lowering, so the
+fourteen Nest-worded startup errors of `difftest/wiring.mjs` are the same in both modes.
 
 The engine reuses the runtime for every semantic rule. A VM instruction is one call of
 the same function the native backend's generated code calls: `Binary{add}` is
@@ -895,7 +922,8 @@ The one closure that outlives its call is an RxJS operator's callback (`map`, `t
 inside an interceptor): `RxPipe` gives it a copy of the frame taken when the operator is
 made, and each call runs on a fresh copy of that. That is the JavaScript meaning here
 because the frontend lets such a callback read only locals that are never assigned
-again (the native backend copies the same locals into its Rust closure).
+again (the native backend copies the same locals into its Rust `move` closure, see
+below).
 
 **`async`.** An async function's body is a Rust `async` block that runs the interpreter;
 at `Await` it does `js::await_value(value).await`. `js::async_fn` runs it up to the
@@ -908,6 +936,92 @@ that poll. Everything runs under the realm lock that `pipeline::run` and
 
 The program is leaked at startup (it lives as long as the process), so its strings are
 the `&'static str` the runtime takes for names, keys, paths and the port's variable.
+
+### The native backend: Rust from LIR
+
+`codegen.rs` reads a `lir::Program` and nothing else. The generated code still calls the
+runtime directly (no VM in a native binary), so the native backend keeps what it is
+for: handler code compiled by rustc, linked with only the runtime the app reaches.
+
+**Stack code back to expressions.** `codegen/body.rs` walks a function's stack code with
+a stack of Rust *expressions* instead of values. An instruction that computes a value
+pushes the expression that computes it (`Load{3}` pushes `s3.clone()`, `Get{"id"}` pops
+`x` and pushes `js::get(&x, "id")?`); an instruction that consumes values nests their
+expressions in its own. Rust evaluates arguments left to right, which is the order the
+stack code pushed them, so the nesting keeps the evaluation order, and a typical
+statement prints as one line, like the old IR printer's. Only an instruction with an
+effect of its own becomes a statement (`Store`, `SetField`, `Set`, `Pop`, `Return`, a
+throw, an `if` that leaves no value, `Update`, `MethodOf`). Before it, every expression
+still waiting on the stack is computed into a `let` ("flushed"): those values were
+pushed before the effect, so they must be computed before it. That is what keeps
+`a + (a = 5)` adding the old `a` without the printer knowing anything about
+assignments. `Dup` flushes too, so no expression is ever printed twice.
+
+**Blocks.** `If` becomes a Rust `if`: a statement when its blocks leave no value, an
+expression when each leaves one (`cond ? a : b`); `And`/`Or`/`Nullish` become
+`{ let l = left; if l.truthy() { right } else { l } }`, or, when the right side has
+statements (an assignment), a `let mut` that the right side overwrites. Structured
+control flow is what makes this a printer: there are no jumps to reconstruct.
+
+**Slots.** A slot is a Rust variable `s<n>`, declared `Value::Undefined` at the top of
+the code that uses it: the function, or the closure that alone uses it (a slot used
+only inside an arrow function, its parameters included, lives in that Rust closure; a
+slot several pieces of code use lives in the innermost one that covers them all).
+Parameters are the Rust parameters; an `ExecutionContext` or `CallHandler` parameter
+is typed as one (`s0: Arc<ExecutionContext>`), and `ContextRequest{param: 0}` prints
+`s0.request()`. Declaring every slot up front instead of at its first `Store` costs one
+`Value::Undefined` per slot and keeps the printer from having to prove where a slot is
+first written; `unused_assignments` is allowed in the generated file for it.
+
+**Closures.** An arrow function is printed as a Rust closure where it is used (an
+`Iterate` callback, or each `CallClosure` of a `const f = () => ...`), so it borrows
+the slots it uses only while it runs, like the VM's closures that run on the frame.
+The arguments of a `CallClosure` are computed into `let`s first, so the closure never
+borrows a slot an argument reads. An RxJS operator's callback (`RxPipe`) runs after the
+method returned, so it is a `move` closure that owns `this` and a copy of every slot
+it reads that lives outside it. LIR does not list those captures: the printer finds
+them from the closure's slot reads (its code and its nested closures'), minus the slots
+it declares itself. That is the same set the IR's `captures` listed (the frontend lets
+such a callback read only locals that are never assigned again), so no LIR field was
+added for a list the code already implies.
+
+**Classes.** A class is a struct with a field per `lir::Class::fields` entry
+(`f_<name>: Field`) and one per dependency its code calls: `d<i>: Arc<T>` where a
+`Call` names a method of class `T` through dependency `i` (the lowering only does that
+when every instance gets an instance of `T`), `d<i>: Injected` where a `CallByName` goes
+through it. A dependency nothing calls is not held (a value is a field already;
+`Reflector` is read through the context). Methods keep their names (`snake_case` of the
+method's name, unique per class), so the generated code still reads like the source.
+
+**Enhancers** are made once each (`let e3: pipeline::Pipe = ...;`) and cloned into every
+route that lists them. LIR expands the global ones into every route; two equal
+`lir::Enhancer`s name the same container instance (or the same `new X()`), so sharing
+the closure is what the native backend did before for the global ones, and it keeps the
+generated file from growing with routes × global enhancers.
+
+**What it no longer has.** `handler.rs` (IR bodies to Rust), the IR-reading half of
+`codegen.rs`, the packages' IR-based `on_module_init` and `items`, and the Rust strings
+`PackageClass` carried next to its engine data are gone; a package's native side now
+prints from the same data the engine reads (`rust_factory`, `rust_layers`,
+`rust_enhancer`, `rust_items`). Local names are gone from the generated code too: LIR
+has slots, not names, so `v_cat` became `s1`. Comments still give each method's source
+location.
+
+Rejected:
+
+- **Generated Rust that mirrors the stack machine** (a `Vec<Value>` per call, one
+  statement per instruction). Trivial to print, but every value would go through a
+  vector, rustc could not keep values in registers, and the code would no longer read
+  like the source. The expression stack costs one small function (`flush`) and gives
+  back what the IR printer produced.
+- **Running the VM in native binaries** (the engine with the program compiled in). That
+  is the engine; the native backend exists to compile handler code.
+- **Keeping the IR printer and diffing it against the VM in tests.** Two lowerings that
+  agree on today's tests can still disagree on tomorrow's code; one lowering cannot.
+- **Adding local names, dependency shapes or capture lists to LIR.** They would make
+  the generated code a little nicer or the printer a little shorter, but they are
+  derivable (shapes and captures) or cosmetic (names), every engine payload would carry
+  them, and each would be an LIR version change with no change in behaviour.
 
 ### The engine binary
 
@@ -1013,10 +1127,11 @@ The packages go through the same registries as in the native backend, one module
 package on each side, and the core never names one:
 
 - The translator's package module (`crates/nest-ultrafast-translate/src/packages/`)
-  writes, next to its Rust for the native backend, the same things as data: each
-  package class's factory data, the `onModuleInit` middleware's configuration
-  (`Package::layers`), and what the whole program contributes (`Package::data`: the
-  `@OnEvent()` listeners).
+  writes what the package contributes as data: each package class's factory data, the
+  `onModuleInit` middleware's configuration (`Package::layers`), and what the whole
+  program contributes (`Package::data`: the `@OnEvent()` listeners). For the native
+  backend the same module prints that data, and only that data, as Rust
+  (`rust_factory`, `rust_layers`, `rust_enhancer`, `rust_items`).
 - The program lists the packages it uses (`packages`, by specifier), the package
   classes after the application's in the graph (`package_classes`, each with its
   package, its name and its factory data, or none for a class that is only a token),
@@ -1041,18 +1156,13 @@ package on each side, and the core never names one:
 Everything the native backend runs: in difftest, all ten apps match real Nest in engine
 mode (`difftest/engine.json`: 531/531 cases), and so do the 14 wiring errors and the 3
 shutdown signals (`difftest/wiring.mjs --engine`, `difftest/shutdown.mjs --engine`).
-`NU0011` remains for what LIR cannot express: an arrow function used as a value, a
-callback that is not an arrow function, a call of a method that takes an
-`ExecutionContext` or a `CallHandler`, and a package whose module the engine cannot
-mount. The frontend already rejects the first three in applications and every
-supported package has its engine side, so today it is a guard against a gap between the
+`NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
+a value, a callback that is not an arrow function, a call of a method that takes an
+`ExecutionContext` or a `CallHandler`, and a package whose middleware the lowering
+cannot describe. The frontend already rejects the first three in applications (and the
+native backend could not compile them when it still read the IR) and every supported
+package describes its middleware, so today it is a guard against a gap between the
 layers, tested on hand-written IR.
-
-The native backend still prints its Rust from the IR; it is to print it from this same
-program next (M6, c4). What it needs from LIR is all here: the classes, fields and
-methods by index, the graph and its package classes with their factory data, the routes
-with their enhancer lists and the arguments of each enhancer method, the functions'
-parameter kinds, and the bodies as structured stack code.
 
 ### Numbers
 
@@ -1071,6 +1181,26 @@ An engine app is about 0.8 MB larger: it carries the whole runtime and the JSON 
 where the native build links only what the app's code reaches. The engine build is the
 frontend plus about 20 ms to lower, copy, append and sign, the same for every app, and
 needs no Rust toolchain.
+
+Moving the native backend onto LIR made its output slightly smaller and faster to
+compile (same machine; the app crate rebuilt alone against the same runtime build, two
+rounds each, identical results; `dist/app` after a full `build`):
+
+| | before (IR printer) | after (LIR printer) |
+| --- | --- | --- |
+| hello-world: `main.rs` | 189 lines, 12,088 B | 173 lines, 10,833 B |
+| hello-world: app crate compile (release) | 0.33 s | 0.30 s |
+| hello-world: `dist/app` | 1,427,120 B | 1,410,592 B |
+| params: `main.rs` | 478 lines, 45,698 B | 443 lines, 40,890 B |
+| params: app crate compile (release) | 0.97 s | 0.73 s |
+| params: `dist/app` | 1,527,056 B | 1,510,512 B |
+| `build`, warm, nothing changed (hello-world / params) | 0.51 s / 0.54 s | 0.51 s / 0.54 s |
+
+The visible difference in the generated code is that routes no longer build their lists
+with `[global.clone(), vec![...]].concat()` (every route did, even with no enhancers)
+and each enhancer is made once; where exactly the 16 KB of binary went was not
+measured. A cold `build` (new target directory) stays 6.5 to 7.5 s on this machine,
+almost all of it compiling the runtime and its dependencies, which did not change.
 
 ### Rejected alternatives
 

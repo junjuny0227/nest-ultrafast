@@ -144,10 +144,12 @@ cargo build --release -p nest-ultrafast-engine                        # target/r
 ./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
 ```
 
-`NEST_ULTRAFAST_ENGINE` points the CLI at another engine. What the engine cannot run
-fails the build with `NU0011`; it never falls back to the native build. All ten difftest
-apps, the wiring errors and the shutdown signals match real Nest in engine mode; see
-[architecture](docs/architecture.md#engine-mode).
+`NEST_ULTRAFAST_ENGINE` points the CLI at another engine. Both builds come from one
+lowering: the engine runs the lowered program and the native build prints it as Rust,
+so what the lowering cannot express fails either build with `NU0011`, and one never
+falls back to the other. All ten difftest apps, the wiring errors and the shutdown
+signals match real Nest in both modes; see
+[architecture](docs/architecture.md#one-lowering-two-backends).
 
 To check everything the way CI does:
 
@@ -456,7 +458,7 @@ that is one sample from a correctness run, not a benchmark. A benchmark harness 
 | Path | What it is |
 |---|---|
 | [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, writes `<app>/.nest-ultrafast/` and runs `cargo build` |
-| [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), method bodies (`handler.rs`), Rust generation (`codegen.rs`), lowering to LIR (`lower.rs`), `packages/` |
+| [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
 | [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of `build --engine`: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
 | [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What generated apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `server.rs` (hyper), `signal.rs`, `packages/` |
@@ -727,9 +729,9 @@ and fails unless each still matches on every case.
    6 match). More packages follow the corpus's blockers.
 9. **M6**: engine mode, `build --engine`: a prebuilt engine (runtime + bytecode VM) with
    the app's lowered program attached, no Rust toolchain needed. In progress: all ten
-   difftest apps match in engine mode (531/531), with the wiring and shutdown checks;
-   the native backend is to print from the same lowering. M7 makes it the default, M8
-   ships the engines through npm.
+   difftest apps match in engine mode (531/531), with the wiring and shutdown checks,
+   and the native backend prints its Rust from the same lowering. M7 makes it the
+   default, M8 ships the engines through npm.
 
 Next:
 

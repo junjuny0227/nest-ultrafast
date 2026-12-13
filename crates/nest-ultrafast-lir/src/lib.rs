@@ -4,8 +4,8 @@
 //! registration order, the dependency injection graph, which methods are lifecycle
 //! hooks, how a handler parameter is read) and turning every method body into
 //! instructions for a small stack machine ([`Op`]). The engine runs a [`Program`]; the
-//! native backend will print Rust from the same program, so both backends share one
-//! lowering (see docs/architecture.md, "Engine mode").
+//! native backend prints Rust from the same program, so both backends share one
+//! lowering (see docs/architecture.md, "One lowering, two backends").
 //!
 //! A program travels as JSON ([`encode`], [`decode`]) inside the application binary
 //! ([`payload`]). [`LIR_VERSION`] changes with every incompatible change of these
@@ -586,7 +586,9 @@ pub enum ParamKind {
 /// one exception is an RxJS operator's callback ([`Op::RxPipe`]), which runs after
 /// the function returned: it runs on a copy of the slots taken when the operator is
 /// made, which is the same thing because the frontend lets it read only locals that
-/// are never assigned again.
+/// are never assigned again. (The native backend copies exactly the slots the closure
+/// reads that live outside it into a `move` closure; it finds them from the slots the
+/// closure's code names, so they are not listed here.)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Closure {
