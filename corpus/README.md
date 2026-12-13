@@ -9,8 +9,10 @@ is in the header of `apps.toml`.
 ## Running it
 
 ```sh
-npm run corpus                          # node corpus/run.mjs: all 39 apps
+npm run corpus                          # node corpus/run.mjs: all 39 apps, both modes
 node corpus/run.mjs --app 01-cats-app   # one app (repeat --app for more); other results are kept
+node corpus/run.mjs --mode engine       # one mode: engine, native or both (the default);
+                                        # the other mode's results are kept
 ```
 
 Prerequisites: `git`, `npm`, the Rust toolchain, and network access for the first run
@@ -28,22 +30,36 @@ For each app, `corpus/run.mjs`:
    that it was needed. The installed `@nestjs/core` and `typescript` versions are recorded
    too, because a lockless `npm install` resolves them at run time. An install is cached
    (`node_modules/.nest-ultrafast-corpus-install.json`); delete `corpus/.cache` to start over.
-3. **Builds** it with `nest-ultrafast build --app <dir>` (the debug CLI, built once at the
-   start with `cargo build -p nest-ultrafast-cli`) and parses the `error[NUxxxx]` lines
-   and their `--> file:line:column` locations.
+3. **Builds** it in each mode with the debug CLI (built once at the start with
+   `cargo build -p nest-ultrafast-cli`) and parses the `error[NUxxxx]` lines and their
+   `--> file:line:column` locations:
+   - **engine mode**, the CLI's default: `nest-ultrafast build --app <dir>` attaches the
+     app's lowered program to the prebuilt engine, which the runner builds once at the
+     start with `cargo build --release -p nest-ultrafast-engine`;
+   - **native mode**: `nest-ultrafast build --native --app <dir>` prints Rust from the
+     same program and compiles it with cargo in `<dir>/.nest-ultrafast/`.
+
+   Both write `<dir>/dist/app`; engine mode runs first, and each mode's binary is
+   compared before the next mode replaces it.
 4. **Compares** it with real Nest if the build succeeded and `corpus/cases/<app>.json`
    exists. This uses the same code as the difftest (`difftest/lib.mjs`): the oracle is
-   compiled with the app's own `tsc -p tsconfig.build.json` and started as
+   compiled once per app, for both modes, with the app's own
+   `tsc -p tsconfig.build.json` and started as
    `node dist/main.js`. A cases file is either an array of cases as in `difftest/cases`, or
    `{ "port": 3000, "cases": [...] }` for an app that listens on a fixed port (most samples
    call `app.listen(3000)`). With a port, the oracle runs alone and answers every case,
    then the candidate does, on that port.
 
-It then writes `corpus/results.json` and prints the counts per status, the diagnostic
-codes by the number of apps that hit them, and a last line like:
+It then writes `corpus/results.json` and prints, per mode, the counts per status, the
+diagnostic codes by the number of apps that hit them and a line like
+`corpus (engine): 8/39 build, 6 match`, then whether the two modes' recorded results
+differ anywhere:
 
 ```
-corpus: 8/39 build, 6 match
+corpus (engine): 8/39 build, 6 match
+corpus (native): 8/39 build, 6 match
+
+engine vs native: the same on every app
 ```
 
 `build` counts `builds`, `matches` and `mismatch`. The runner exits with 0 when it ran
@@ -63,36 +79,58 @@ writes its output to a separate, generated `results.json` because:
   codes sorted. Two runs on the same commit give the same file, so a diff shows only
   real changes.
 
-Each app entry has `name`, `status`, `install` (`command`, `versions`), `diagnostics`
-(`count`, sorted unique `codes`, and `items` with code, file, line, column and the first
-line of the message), `cases` (`total`, `matched`) after a difftest, and `error` (the last
-lines of output) for `install_failed`, `build_error` and an aborted difftest. The top
-records the nestjs/nest commit, the nest-ultrafast commit the CLI was built from
-(`+dirty` if `crates/` or `frontend/` had uncommitted changes, `+changed-during-run` if
-they changed while it ran) and the Node.js version, both of the last full run. An app
-run alone with `--app` under another revision or Node.js version carries its own
-`nestUltrafast` and `node` fields.
+Each app entry has `name`, `install` (`command`, `versions`, and `error`, the last lines
+of npm's output, if it failed) and one result per mode, `engine` and `native`. A mode's
+result has `status`, `diagnostics` (`count`, sorted unique `codes`, and `items` with
+code, file, line, column and the first line of the message), `cases` (`total`,
+`matched`) after a difftest, and `error` (the last lines of output) for `build_error`
+and an aborted difftest. The top records the nestjs/nest commit and, under `modes`, per
+mode: the nest-ultrafast commit the CLI was built from (`+dirty` if `crates/` or
+`frontend/` had uncommitted changes, `+changed-during-run` if they changed while it ran)
+and the Node.js version, both of that mode's last full run, and the mode's `summary`. An
+app run alone with `--app` under another revision or Node.js version carries its own
+`nestUltrafast` and `node` fields in that mode's result.
+
+The CI corpus job reads the apps whose committed status is `matches` in each mode,
+reruns them in both modes and fails unless every one of them matches on every case in
+each mode it was committed as matching in.
 
 ## Statuses
 
 | Status           | Meaning                                                                                                        |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
-| `install_failed` | `npm` could not install the dependencies, even with `--legacy-peer-deps`.                                      |
+| `install_failed` | `npm` could not install the dependencies, even with `--legacy-peer-deps` (both modes; see `install.error`).   |
 | `unsupported`    | `nest-ultrafast build` stops with located `NUxxxx` diagnostics. That is the correct failure mode for missing features. |
 | `build_error`    | `nest-ultrafast build` fails any other way (frontend crash, generated Rust does not compile). This is a bug.  |
 | `builds`         | `nest-ultrafast build` succeeds; there is no `corpus/cases/<app>.json`, so nothing was compared.               |
 | `mismatch`       | Builds, but a difftest case differs from real Nest, or the difftest could not run to the end (see `error`).    |
 | `matches`        | Builds, and every case in `corpus/cases/<app>.json` matches real Nest.                                         |
-| `not_run`        | Only after `--app` on a fresh `results.json`: the other apps have not been run.                               |
+| `not_run`        | Only after `--app` or `--mode` on a fresh `results.json`: the app has not been run in that mode.              |
 
 A status is only ever set by a run, never by hand.
 
-## Current state: 8/39 build, 6 match
+## Current state: 8/39 build, 6 match, in both modes
 
-Recorded in `results.json` (nest-ultrafast after M5's package layer with
-`@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter`, Node.js
-24.21, macOS arm64; the run before it, on Node.js 26.13, gave the same statuses and case
-counts for every other app):
+Recorded in `results.json` (nest-ultrafast at M7, where engine mode became the default
+build, Node.js 24.21, macOS arm64). Engine mode and native mode give the same result on
+all 39 apps: the same status, the same cases matched, and for the 31 `unsupported` apps
+the same diagnostics, code, location and message alike (the frontend, the wiring check
+and lowering are shared, and the diagnostics come from them). The statuses, case counts
+and diagnostics are also those of the M5 native run before it:
+
+| App | Engine mode | Native mode |
+| --- | --- | --- |
+| `01-cats-app` | `matches`, 20/20 | `matches`, 20/20 |
+| `20-cache` | `matches`, 15/15 | `matches`, 15/15 |
+| `21-serializer` | `matches`, 12/12 | `matches`, 12/12 |
+| `24-serve-static` | `matches`, 23/23 | `matches`, 23/23 |
+| `25-dynamic-modules` | `matches`, 15/15 | `matches`, 15/15 |
+| `30-event-emitter` | `matches`, 17/17 | `matches`, 17/17 |
+| `08-webpack` | `builds` | `builds` |
+| `34-hmr-esm` | `builds` | `builds` |
+| the other 31 | `unsupported` | `unsupported`, the same diagnostics |
+
+What each app's cases cover (they are the same files in both modes):
 
 - **`01-cats-app` is `matches`: 20/20 cases** in `cases/01-cats-app.json` answer byte for
   byte like real Nest 12 (after the difftest's normalization). The sample is built
@@ -173,10 +211,10 @@ counts for every other app):
   Nest starts, logs `Application is running on: ...`, and the process then dies of the
   uncaught `ReferenceError` (`ERR_AMBIGUOUS_MODULE_SYNTAX` on Node 26, `module is not
   defined in ES module scope` before) with exit status 1. The nest-ultrafast binary does
-  the same: it listens, prints the line, prints the `ReferenceError` and exits with 1.
-  (In a CommonJS entry, `module.hot` is `undefined` and the block is skipped.) There is
-  no server left to send requests to, so no cases file can make them `matches`; they
-  stay `builds` rather than be counted as matching.
+  the same in both modes: it listens, prints the line, prints the `ReferenceError` and
+  exits with 1. (In a CommonJS entry, `module.hot` is `undefined` and the block is
+  skipped.) There is no server left to send requests to, so no cases file can make them
+  `matches`; they stay `builds` rather than be counted as matching.
 - **The other 31 apps are `unsupported`.** None installs or builds wrongly; every one stops
   with located diagnostics.
 - **Install:** 30 apps need `npm install --legacy-peer-deps`, 7 install with plain

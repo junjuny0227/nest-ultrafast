@@ -5,32 +5,59 @@
     "commit": "41d2d064e13c48999ef71f60cbefd6e549b88012",
     "directory": "sample"
   },
-  "nestUltrafast": "aa715b188ee315c357688238794627d0651cd58b",
-  "node": "v24.21.0",
-  "summary": {
-    "total": 39,
-    "build": 8,
-    "match": 6,
-    "statuses": {
-      "builds": 2,
-      "matches": 6,
-      "unsupported": 31
+  "modes": {
+    "engine": {
+      "nestUltrafast": "4ca6e5bca964cec1cb82194904d3709474ff8510",
+      "node": "v24.21.0",
+      "summary": {
+        "total": 39,
+        "build": 8,
+        "match": 6,
+        "statuses": {
+          "builds": 2,
+          "matches": 6,
+          "unsupported": 31
+        },
+        "codes": {
+          "NU0005": 16,
+          "NU0004": 13,
+          "NU0006": 11,
+          "NU0001": 10,
+          "NU0007": 8,
+          "NU0003": 4,
+          "NU0000": 3,
+          "NU0008": 3
+        }
+      }
     },
-    "codes": {
-      "NU0005": 16,
-      "NU0004": 13,
-      "NU0006": 11,
-      "NU0001": 10,
-      "NU0007": 8,
-      "NU0003": 4,
-      "NU0000": 3,
-      "NU0008": 3
+    "native": {
+      "nestUltrafast": "4ca6e5bca964cec1cb82194904d3709474ff8510",
+      "node": "v24.21.0",
+      "summary": {
+        "total": 39,
+        "build": 8,
+        "match": 6,
+        "statuses": {
+          "builds": 2,
+          "matches": 6,
+          "unsupported": 31
+        },
+        "codes": {
+          "NU0005": 16,
+          "NU0004": 13,
+          "NU0006": 11,
+          "NU0001": 10,
+          "NU0007": 8,
+          "NU0003": 4,
+          "NU0000": 3,
+          "NU0008": 3
+        }
+      }
     }
   },
   "apps": [
     {
       "name": "01-cats-app",
-      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -38,19 +65,33 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 20,
+          "matched": 20
+        }
       },
-      "cases": {
-        "total": 20,
-        "matched": 20
+      "native": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 20,
+          "matched": 20
+        }
       }
     },
     {
       "name": "02-gateways",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -58,25 +99,45 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/events/events.module.ts",
-            "line": 5,
-            "column": 15,
-            "message": "`EventsGateway` is not an @Injectable() class"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/events/events.module.ts",
+              "line": 5,
+              "column": 15,
+              "message": "`EventsGateway` is not an @Injectable() class"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/events/events.module.ts",
+              "line": 5,
+              "column": 15,
+              "message": "`EventsGateway` is not an @Injectable() class"
+            }
+          ]
+        }
       }
     },
     {
       "name": "03-microservices",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -84,56 +145,107 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 5,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0005",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 18,
-            "column": 3,
-            "message": "`app.connectMicroservice<MicroserviceOptions>({` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 23,
-            "column": 3,
-            "message": "`await app.startAllMicroservices();` is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/math/math.module.ts",
-            "line": 8,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/math/math.controller.ts",
-            "line": 14,
-            "column": 12,
-            "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/math/math.controller.ts",
-            "line": 17,
-            "column": 3,
-            "message": "`@MessagePattern` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`app.connectMicroservice<MicroserviceOptions>({` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 23,
+              "column": 3,
+              "message": "`await app.startAllMicroservices();` is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/math/math.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/math/math.controller.ts",
+              "line": 14,
+              "column": 12,
+              "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/math/math.controller.ts",
+              "line": 17,
+              "column": 3,
+              "message": "`@MessagePattern` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`app.connectMicroservice<MicroserviceOptions>({` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 23,
+              "column": 3,
+              "message": "`await app.startAllMicroservices();` is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/math/math.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/math/math.controller.ts",
+              "line": 14,
+              "column": 12,
+              "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/math/math.controller.ts",
+              "line": 17,
+              "column": 3,
+              "message": "`@MessagePattern` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "04-grpc",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -141,70 +253,135 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 7,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0005",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 22,
-            "column": 3,
-            "message": "`app.connectMicroservice<MicroserviceOptions>(grpcClientOp...` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 24,
-            "column": 3,
-            "message": "`await app.startAllMicroservices();` is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/hero/hero.module.ts",
-            "line": 8,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/hero/hero.controller.ts",
-            "line": 33,
-            "column": 18,
-            "message": "`new` is supported for classes of this application only"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/hero/hero.controller.ts",
-            "line": 44,
-            "column": 12,
-            "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/hero/hero.controller.ts",
-            "line": 47,
-            "column": 3,
-            "message": "`@GrpcMethod` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/hero/hero.controller.ts",
-            "line": 52,
-            "column": 3,
-            "message": "`@GrpcStreamMethod` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 22,
+              "column": 3,
+              "message": "`app.connectMicroservice<MicroserviceOptions>(grpcClientOp...` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 24,
+              "column": 3,
+              "message": "`await app.startAllMicroservices();` is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/hero/hero.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/hero/hero.controller.ts",
+              "line": 33,
+              "column": 18,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/hero/hero.controller.ts",
+              "line": 44,
+              "column": 12,
+              "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/hero/hero.controller.ts",
+              "line": 47,
+              "column": 3,
+              "message": "`@GrpcMethod` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/hero/hero.controller.ts",
+              "line": 52,
+              "column": 3,
+              "message": "`@GrpcStreamMethod` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 22,
+              "column": 3,
+              "message": "`app.connectMicroservice<MicroserviceOptions>(grpcClientOp...` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 24,
+              "column": 3,
+              "message": "`await app.startAllMicroservices();` is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/hero/hero.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`ClientsModule.register()`)"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/hero/hero.controller.ts",
+              "line": 33,
+              "column": 18,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/hero/hero.controller.ts",
+              "line": 44,
+              "column": 12,
+              "message": "an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/hero/hero.controller.ts",
+              "line": 47,
+              "column": 3,
+              "message": "`@GrpcMethod` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/hero/hero.controller.ts",
+              "line": 52,
+              "column": 3,
+              "message": "`@GrpcStreamMethod` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "05-sql-typeorm",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -212,105 +389,205 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 12,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 7,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/users/users.module.ts",
-            "line": 8,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/users/users.service.ts",
-            "line": 10,
-            "column": 5,
-            "message": "`@InjectRepository` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 19,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 23,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 27,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 31,
-            "column": 11,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/users/user.entity.ts",
-            "line": 3,
-            "column": 1,
-            "message": "`User` is created with `new`: class decorators on it are not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/users/user.entity.ts",
-            "line": 5,
-            "column": 3,
-            "message": "`@PrimaryGeneratedColumn` is not supported yet on a class created with `new`"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/users/user.entity.ts",
-            "line": 8,
-            "column": 3,
-            "message": "`@Column` is not supported yet on a class created with `new`"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/users/user.entity.ts",
-            "line": 11,
-            "column": 3,
-            "message": "`@Column` is not supported yet on a class created with `new`"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/users/user.entity.ts",
-            "line": 14,
-            "column": 3,
-            "message": "`@Column` is not supported yet on a class created with `new`"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 12,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 7,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/users/users.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/users/users.service.ts",
+              "line": 10,
+              "column": 5,
+              "message": "`@InjectRepository` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 19,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 23,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 27,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 31,
+              "column": 11,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 3,
+              "column": 1,
+              "message": "`User` is created with `new`: class decorators on it are not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 5,
+              "column": 3,
+              "message": "`@PrimaryGeneratedColumn` is not supported yet on a class created with `new`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 8,
+              "column": 3,
+              "message": "`@Column` is not supported yet on a class created with `new`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 11,
+              "column": 3,
+              "message": "`@Column` is not supported yet on a class created with `new`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 14,
+              "column": 3,
+              "message": "`@Column` is not supported yet on a class created with `new`"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 12,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 7,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/users/users.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/users/users.service.ts",
+              "line": 10,
+              "column": 5,
+              "message": "`@InjectRepository` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 19,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 23,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 27,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 31,
+              "column": 11,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 3,
+              "column": 1,
+              "message": "`User` is created with `new`: class decorators on it are not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 5,
+              "column": 3,
+              "message": "`@PrimaryGeneratedColumn` is not supported yet on a class created with `new`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 8,
+              "column": 3,
+              "message": "`@Column` is not supported yet on a class created with `new`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 11,
+              "column": 3,
+              "message": "`@Column` is not supported yet on a class created with `new`"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/users/user.entity.ts",
+              "line": 14,
+              "column": 3,
+              "message": "`@Column` is not supported yet on a class created with `new`"
+            }
+          ]
+        }
       }
     },
     {
       "name": "06-mongoose",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -318,76 +595,147 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 8,
-        "codes": [
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 7,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`MongooseModule.forRoot()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/cats/cats.module.ts",
-            "line": 8,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`MongooseModule.forFeature()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/cats/cats.service.ts",
-            "line": 10,
-            "column": 15,
-            "message": "`@InjectModel` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 13,
-            "column": 30,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 18,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 22,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 26,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 32,
-            "column": 30,
-            "message": "this call is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 8,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 7,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`MongooseModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`MongooseModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/cats/cats.service.ts",
+              "line": 10,
+              "column": 15,
+              "message": "`@InjectModel` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 13,
+              "column": 30,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 18,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 22,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 26,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 32,
+              "column": 30,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 8,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 7,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`MongooseModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`MongooseModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/cats/cats.service.ts",
+              "line": 10,
+              "column": 15,
+              "message": "`@InjectModel` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 13,
+              "column": 30,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 18,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 22,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 26,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 32,
+              "column": 30,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "07-sequelize",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -395,69 +743,133 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 7,
-        "codes": [
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 7,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forRoot()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/users/users.module.ts",
-            "line": 8,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forFeature()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/users/users.service.ts",
-            "line": 9,
-            "column": 5,
-            "message": "`@InjectModel` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 14,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 21,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 25,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/users/users.service.ts",
-            "line": 34,
-            "column": 11,
-            "message": "this call is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 7,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/users/users.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/users/users.service.ts",
+              "line": 9,
+              "column": 5,
+              "message": "`@InjectModel` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 14,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 21,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 25,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 34,
+              "column": 11,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 7,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/users/users.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`SequelizeModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/users/users.service.ts",
+              "line": 9,
+              "column": 5,
+              "message": "`@InjectModel` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 14,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 21,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 25,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/users/users.service.ts",
+              "line": 34,
+              "column": 11,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "08-webpack",
-      "status": "builds",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -465,40 +877,70 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "builds",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        }
+      },
+      "native": {
+        "status": "builds",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        }
       }
     },
     {
       "name": "09-babel-example",
-      "status": "unsupported",
       "install": {
         "command": "npm install",
         "versions": {
           "@nestjs/core": "12.6.2"
         }
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0008"
-        ],
-        "items": [
-          {
-            "code": "NU0008",
-            "file": "tsconfig.json",
-            "line": 1,
-            "column": 1,
-            "message": "no tsconfig.json in the application root"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0008"
+          ],
+          "items": [
+            {
+              "code": "NU0008",
+              "file": "tsconfig.json",
+              "line": 1,
+              "column": 1,
+              "message": "no tsconfig.json in the application root"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0008"
+          ],
+          "items": [
+            {
+              "code": "NU0008",
+              "file": "tsconfig.json",
+              "line": 1,
+              "column": 1,
+              "message": "no tsconfig.json in the application root"
+            }
+          ]
+        }
       }
     },
     {
       "name": "10-fastify",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -506,25 +948,45 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 21,
-            "message": "options to `NestFactory.create()` are not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 10,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 10,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "11-swagger",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -532,83 +994,161 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 9,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 10,
-            "column": 3,
-            "message": "`const options = new DocumentBuilder()` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 17,
-            "column": 3,
-            "message": "`const document = SwaggerModule.createDocument(app, options);` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 18,
-            "column": 3,
-            "message": "`SwaggerModule.setup('api', app, document);` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 12,
-            "column": 1,
-            "message": "`@ApiBearerAuth` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 13,
-            "column": 1,
-            "message": "`@ApiTags` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 19,
-            "column": 3,
-            "message": "`@ApiOperation` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 20,
-            "column": 3,
-            "message": "`@ApiResponse` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/cats/cats.controller.ts",
-            "line": 26,
-            "column": 3,
-            "message": "`@ApiResponse` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 15,
-            "column": 22,
-            "message": "only constant keys are supported in `object[key]` yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 9,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 10,
+              "column": 3,
+              "message": "`const options = new DocumentBuilder()` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 17,
+              "column": 3,
+              "message": "`const document = SwaggerModule.createDocument(app, options);` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`SwaggerModule.setup('api', app, document);` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 12,
+              "column": 1,
+              "message": "`@ApiBearerAuth` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 13,
+              "column": 1,
+              "message": "`@ApiTags` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 19,
+              "column": 3,
+              "message": "`@ApiOperation` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 20,
+              "column": 3,
+              "message": "`@ApiResponse` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 26,
+              "column": 3,
+              "message": "`@ApiResponse` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 15,
+              "column": 22,
+              "message": "only constant keys are supported in `object[key]` yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 9,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 10,
+              "column": 3,
+              "message": "`const options = new DocumentBuilder()` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 17,
+              "column": 3,
+              "message": "`const document = SwaggerModule.createDocument(app, options);` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`SwaggerModule.setup('api', app, document);` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 12,
+              "column": 1,
+              "message": "`@ApiBearerAuth` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 13,
+              "column": 1,
+              "message": "`@ApiTags` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 19,
+              "column": 3,
+              "message": "`@ApiOperation` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 20,
+              "column": 3,
+              "message": "`@ApiResponse` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/cats/cats.controller.ts",
+              "line": 26,
+              "column": 3,
+              "message": "`@ApiResponse` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 15,
+              "column": 22,
+              "message": "only constant keys are supported in `object[key]` yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "12-graphql-schema-first",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -616,39 +1156,73 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 3,
-        "codes": [
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/cats/cats.module.ts",
-            "line": 9,
-            "column": 28,
-            "message": "`CatsResolver` is not an @Injectable() class"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/cats/cats.module.ts",
-            "line": 9,
-            "column": 42,
-            "message": "`CatOwnerResolver` is not an @Injectable() class"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 10,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`GraphQLModule.forRoot()`)"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 3,
+          "codes": [
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 9,
+              "column": 28,
+              "message": "`CatsResolver` is not an @Injectable() class"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 9,
+              "column": 42,
+              "message": "`CatOwnerResolver` is not an @Injectable() class"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 10,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`GraphQLModule.forRoot()`)"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 3,
+          "codes": [
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 9,
+              "column": 28,
+              "message": "`CatsResolver` is not an @Injectable() class"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 9,
+              "column": 42,
+              "message": "`CatOwnerResolver` is not an @Injectable() class"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 10,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`GraphQLModule.forRoot()`)"
+            }
+          ]
+        }
       }
     },
     {
       "name": "13-mongo-typeorm",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -656,48 +1230,91 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 4,
-        "codes": [
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 8,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/photo/photo.module.ts",
-            "line": 8,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/photo/photo.service.ts",
-            "line": 9,
-            "column": 5,
-            "message": "`@InjectRepository` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/photo/photo.service.ts",
-            "line": 14,
-            "column": 12,
-            "message": "this call is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/photo/photo.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/photo/photo.service.ts",
+              "line": 9,
+              "column": 5,
+              "message": "`@InjectRepository` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/photo/photo.service.ts",
+              "line": 14,
+              "column": 12,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/photo/photo.module.ts",
+              "line": 8,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`TypeOrmModule.forFeature()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/photo/photo.service.ts",
+              "line": 9,
+              "column": 5,
+              "message": "`@InjectRepository` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/photo/photo.service.ts",
+              "line": 14,
+              "column": 12,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "14-mongoose-base",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -705,54 +1322,103 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 5,
-        "codes": [
-          "NU0004",
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/database/database.module.ts",
-            "line": 5,
-            "column": 15,
-            "message": "spread elements in `providers` are not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/database/database.module.ts",
-            "line": 6,
-            "column": 13,
-            "message": "spread elements in `exports` are not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 11,
-            "column": 24,
-            "message": "this promise must be awaited or returned here"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/cats/cats.service.ts",
-            "line": 16,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/cats/cats.module.ts",
-            "line": 10,
-            "column": 28,
-            "message": "spread elements in `providers` are not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0004",
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/database/database.module.ts",
+              "line": 5,
+              "column": 15,
+              "message": "spread elements in `providers` are not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/database/database.module.ts",
+              "line": 6,
+              "column": 13,
+              "message": "spread elements in `exports` are not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 11,
+              "column": 24,
+              "message": "this promise must be awaited or returned here"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 16,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 10,
+              "column": 28,
+              "message": "spread elements in `providers` are not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0004",
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/database/database.module.ts",
+              "line": 5,
+              "column": 15,
+              "message": "spread elements in `providers` are not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/database/database.module.ts",
+              "line": 6,
+              "column": 13,
+              "message": "spread elements in `exports` are not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 11,
+              "column": 24,
+              "message": "this promise must be awaited or returned here"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/cats/cats.service.ts",
+              "line": 16,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/cats/cats.module.ts",
+              "line": 10,
+              "column": 28,
+              "message": "spread elements in `providers` are not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "15-mvc",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -760,54 +1426,103 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 5,
-        "codes": [
-          "NU0001",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 1,
-            "message": "unsupported statement in the entry file"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 12,
-            "column": 3,
-            "message": "`app.useStaticAssets(join(__dirname, '..', 'public'));` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 13,
-            "column": 3,
-            "message": "`app.setBaseViewsDir(join(__dirname, '..', 'views'));` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 14,
-            "column": 3,
-            "message": "`app.setViewEngine('hbs');` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 6,
-            "column": 3,
-            "message": "`@Render` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0001",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 1,
+              "message": "unsupported statement in the entry file"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 12,
+              "column": 3,
+              "message": "`app.useStaticAssets(join(__dirname, '..', 'public'));` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 13,
+              "column": 3,
+              "message": "`app.setBaseViewsDir(join(__dirname, '..', 'views'));` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 14,
+              "column": 3,
+              "message": "`app.setViewEngine('hbs');` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 6,
+              "column": 3,
+              "message": "`@Render` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0001",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 1,
+              "message": "unsupported statement in the entry file"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 12,
+              "column": 3,
+              "message": "`app.useStaticAssets(join(__dirname, '..', 'public'));` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 13,
+              "column": 3,
+              "message": "`app.setBaseViewsDir(join(__dirname, '..', 'views'));` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 14,
+              "column": 3,
+              "message": "`app.setViewEngine('hbs');` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 6,
+              "column": 3,
+              "message": "`@Render` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "16-gateways-ws",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -815,33 +1530,61 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0005",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 3,
-            "message": "`app.useWebSocketAdapter(new WsAdapter(app));` is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/events/events.module.ts",
-            "line": 5,
-            "column": 15,
-            "message": "`EventsGateway` is not an @Injectable() class"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 2,
+          "codes": [
+            "NU0005",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 3,
+              "message": "`app.useWebSocketAdapter(new WsAdapter(app));` is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/events/events.module.ts",
+              "line": 5,
+              "column": 15,
+              "message": "`EventsGateway` is not an @Injectable() class"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 2,
+          "codes": [
+            "NU0005",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 3,
+              "message": "`app.useWebSocketAdapter(new WsAdapter(app));` is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/events/events.module.ts",
+              "line": 5,
+              "column": 15,
+              "message": "`EventsGateway` is not an @Injectable() class"
+            }
+          ]
+        }
       }
     },
     {
       "name": "17-mvc-fastify",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -849,46 +1592,87 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 4,
-        "codes": [
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 11,
-            "column": 1,
-            "message": "unsupported statement in the entry file"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 14,
-            "column": 21,
-            "message": "options to `NestFactory.create()` are not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 18,
-            "column": 3,
-            "message": "`app.useStaticAssets({` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 22,
-            "column": 3,
-            "message": "`app.setViewEngine({` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 11,
+              "column": 1,
+              "message": "unsupported statement in the entry file"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 14,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`app.useStaticAssets({` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 22,
+              "column": 3,
+              "message": "`app.setViewEngine({` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 11,
+              "column": 1,
+              "message": "unsupported statement in the entry file"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 14,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`app.useStaticAssets({` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 22,
+              "column": 3,
+              "message": "`app.setViewEngine({` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "18-context",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -896,60 +1680,115 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 6,
-        "codes": [
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 6,
-            "column": 3,
-            "message": "`const app = await NestFactory.createApplicationContext(Ap...` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 8,
-            "column": 3,
-            "message": "`const appService = app.get(AppService);` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 9,
-            "column": 3,
-            "message": "`console.log('AppService#getHello:', appService.getHello());` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 12,
-            "column": 3,
-            "message": "`const myDynamicProviderValue = app` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 15,
-            "column": 3,
-            "message": "`console.log('MyDynamicProvider:', myDynamicProviderValue);` is not supported yet"
-          },
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 17,
-            "column": 3,
-            "message": "`return app.close();` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 6,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 6,
+              "column": 3,
+              "message": "`const app = await NestFactory.createApplicationContext(Ap...` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 8,
+              "column": 3,
+              "message": "`const appService = app.get(AppService);` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 9,
+              "column": 3,
+              "message": "`console.log('AppService#getHello:', appService.getHello());` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 12,
+              "column": 3,
+              "message": "`const myDynamicProviderValue = app` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 15,
+              "column": 3,
+              "message": "`console.log('MyDynamicProvider:', myDynamicProviderValue);` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 17,
+              "column": 3,
+              "message": "`return app.close();` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 6,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 6,
+              "column": 3,
+              "message": "`const app = await NestFactory.createApplicationContext(Ap...` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 8,
+              "column": 3,
+              "message": "`const appService = app.get(AppService);` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 9,
+              "column": 3,
+              "message": "`console.log('AppService#getHello:', appService.getHello());` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 12,
+              "column": 3,
+              "message": "`const myDynamicProviderValue = app` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 15,
+              "column": 3,
+              "message": "`console.log('MyDynamicProvider:', myDynamicProviderValue);` is not supported yet"
+            },
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 17,
+              "column": 3,
+              "message": "`return app.close();` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "19-auth-jwt",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -957,70 +1796,135 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 7,
-        "codes": [
-          "NU0003",
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/auth/auth.module.ts",
-            "line": 13,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`JwtModule.register()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/auth/auth.service.ts",
-            "line": 9,
-            "column": 25,
-            "message": "injecting `JwtService` from a package is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/auth/auth.service.ts",
-            "line": 14,
-            "column": 9,
-            "message": "optional chaining is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/auth/auth.guard.ts",
-            "line": 16,
-            "column": 25,
-            "message": "injecting `JwtService` from a package is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/auth/auth.guard.ts",
-            "line": 31,
-            "column": 47,
-            "message": "`request` can only be used for reading and writing its properties (`request.user`) here"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/auth/auth.guard.ts",
-            "line": 49,
-            "column": 11,
-            "message": "destructuring is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/auth/auth.controller.ts",
-            "line": 25,
-            "column": 14,
-            "message": "`@Request` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0003",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/auth/auth.module.ts",
+              "line": 13,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`JwtModule.register()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/auth/auth.service.ts",
+              "line": 9,
+              "column": 25,
+              "message": "injecting `JwtService` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/auth/auth.service.ts",
+              "line": 14,
+              "column": 9,
+              "message": "optional chaining is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/auth/auth.guard.ts",
+              "line": 16,
+              "column": 25,
+              "message": "injecting `JwtService` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/auth/auth.guard.ts",
+              "line": 31,
+              "column": 47,
+              "message": "`request` can only be used for reading and writing its properties (`request.user`) here"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/auth/auth.guard.ts",
+              "line": 49,
+              "column": 11,
+              "message": "destructuring is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/auth/auth.controller.ts",
+              "line": 25,
+              "column": 14,
+              "message": "`@Request` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0003",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/auth/auth.module.ts",
+              "line": 13,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`JwtModule.register()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/auth/auth.service.ts",
+              "line": 9,
+              "column": 25,
+              "message": "injecting `JwtService` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/auth/auth.service.ts",
+              "line": 14,
+              "column": 9,
+              "message": "optional chaining is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/auth/auth.guard.ts",
+              "line": 16,
+              "column": 25,
+              "message": "injecting `JwtService` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/auth/auth.guard.ts",
+              "line": 31,
+              "column": 47,
+              "message": "`request` can only be used for reading and writing its properties (`request.user`) here"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/auth/auth.guard.ts",
+              "line": 49,
+              "column": 11,
+              "message": "destructuring is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/auth/auth.controller.ts",
+              "line": 25,
+              "column": 14,
+              "message": "`@Request` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "20-cache",
-      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1028,19 +1932,33 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 15,
+          "matched": 15
+        }
       },
-      "cases": {
-        "total": 15,
-        "matched": 15
+      "native": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 15,
+          "matched": 15
+        }
       }
     },
     {
       "name": "21-serializer",
-      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1048,19 +1966,33 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 12,
+          "matched": 12
+        }
       },
-      "cases": {
-        "total": 12,
-        "matched": 12
+      "native": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 12,
+          "matched": 12
+        }
       }
     },
     {
       "name": "22-graphql-prisma",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1068,74 +2000,143 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 8,
-        "codes": [
-          "NU0000"
-        ],
-        "items": [
-          {
-            "code": "NU0000",
-            "file": "src/posts/posts.service.ts",
-            "line": 2,
-            "column": 22,
-            "message": "TS2307: Cannot find module '../generated/prisma/client.js' or its corresponding type declarations."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/posts/posts.service.ts",
-            "line": 11,
-            "column": 24,
-            "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/posts/posts.service.ts",
-            "line": 19,
-            "column": 24,
-            "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/posts/posts.service.ts",
-            "line": 23,
-            "column": 24,
-            "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/posts/posts.service.ts",
-            "line": 31,
-            "column": 24,
-            "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/posts/posts.service.ts",
-            "line": 42,
-            "column": 24,
-            "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/prisma/prisma.service.ts",
-            "line": 3,
-            "column": 30,
-            "message": "TS2307: Cannot find module '../generated/prisma/client.js' or its corresponding type declarations."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/prisma/prisma.service.ts",
-            "line": 16,
-            "column": 16,
-            "message": "TS2339: Property '$connect' does not exist on type 'PrismaService'."
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 8,
+          "codes": [
+            "NU0000"
+          ],
+          "items": [
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 2,
+              "column": 22,
+              "message": "TS2307: Cannot find module '../generated/prisma/client.js' or its corresponding type declarations."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 11,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 19,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 23,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 31,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 42,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/prisma/prisma.service.ts",
+              "line": 3,
+              "column": 30,
+              "message": "TS2307: Cannot find module '../generated/prisma/client.js' or its corresponding type declarations."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/prisma/prisma.service.ts",
+              "line": 16,
+              "column": 16,
+              "message": "TS2339: Property '$connect' does not exist on type 'PrismaService'."
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 8,
+          "codes": [
+            "NU0000"
+          ],
+          "items": [
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 2,
+              "column": 22,
+              "message": "TS2307: Cannot find module '../generated/prisma/client.js' or its corresponding type declarations."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 11,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 19,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 23,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 31,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/posts/posts.service.ts",
+              "line": 42,
+              "column": 24,
+              "message": "TS2339: Property 'post' does not exist on type 'PrismaService'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/prisma/prisma.service.ts",
+              "line": 3,
+              "column": 30,
+              "message": "TS2307: Cannot find module '../generated/prisma/client.js' or its corresponding type declarations."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/prisma/prisma.service.ts",
+              "line": 16,
+              "column": 16,
+              "message": "TS2339: Property '$connect' does not exist on type 'PrismaService'."
+            }
+          ]
+        }
       }
     },
     {
       "name": "23-graphql-code-first",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1143,46 +2144,87 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 4,
-        "codes": [
-          "NU0000"
-        ],
-        "items": [
-          {
-            "code": "NU0000",
-            "file": "src/common/scalars/date.scalar.ts",
-            "line": 8,
-            "column": 3,
-            "message": "TS2416: Property 'parseValue' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/common/scalars/date.scalar.ts",
-            "line": 12,
-            "column": 3,
-            "message": "TS2416: Property 'serialize' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/common/scalars/date.scalar.ts",
-            "line": 20,
-            "column": 5,
-            "message": "TS2322: Type 'null' is not assignable to type 'Date'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/recipes/recipes.resolver.ts",
-            "line": 11,
-            "column": 11,
-            "message": "TS7006: Parameter 'of' implicitly has an 'any' type."
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0000"
+          ],
+          "items": [
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 8,
+              "column": 3,
+              "message": "TS2416: Property 'parseValue' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 12,
+              "column": 3,
+              "message": "TS2416: Property 'serialize' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 20,
+              "column": 5,
+              "message": "TS2322: Type 'null' is not assignable to type 'Date'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/recipes/recipes.resolver.ts",
+              "line": 11,
+              "column": 11,
+              "message": "TS7006: Parameter 'of' implicitly has an 'any' type."
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0000"
+          ],
+          "items": [
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 8,
+              "column": 3,
+              "message": "TS2416: Property 'parseValue' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 12,
+              "column": 3,
+              "message": "TS2416: Property 'serialize' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 20,
+              "column": 5,
+              "message": "TS2322: Type 'null' is not assignable to type 'Date'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/recipes/recipes.resolver.ts",
+              "line": 11,
+              "column": 11,
+              "message": "TS7006: Parameter 'of' implicitly has an 'any' type."
+            }
+          ]
+        }
       }
     },
     {
       "name": "24-serve-static",
-      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1190,19 +2232,33 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 23,
+          "matched": 23
+        }
       },
-      "cases": {
-        "total": 23,
-        "matched": 23
+      "native": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 23,
+          "matched": 23
+        }
       }
     },
     {
       "name": "25-dynamic-modules",
-      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1210,19 +2266,33 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 15,
+          "matched": 15
+        }
       },
-      "cases": {
-        "total": 15,
-        "matched": 15
+      "native": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 15,
+          "matched": 15
+        }
       }
     },
     {
       "name": "26-queues",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1230,55 +2300,105 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 5,
-        "codes": [
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 8,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`BullModule.forRoot()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 14,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`BullModule.registerQueue()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/audio/audio.controller.ts",
-            "line": 7,
-            "column": 15,
-            "message": "`@InjectQueue` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/audio/audio.controller.ts",
-            "line": 11,
-            "column": 11,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 19,
-            "column": 15,
-            "message": "`AudioProcessor` is not an @Injectable() class"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`BullModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 14,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`BullModule.registerQueue()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/audio/audio.controller.ts",
+              "line": 7,
+              "column": 15,
+              "message": "`@InjectQueue` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/audio/audio.controller.ts",
+              "line": 11,
+              "column": 11,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 19,
+              "column": 15,
+              "message": "`AudioProcessor` is not an @Injectable() class"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 5,
+          "codes": [
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 8,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`BullModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 14,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`BullModule.registerQueue()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/audio/audio.controller.ts",
+              "line": 7,
+              "column": 15,
+              "message": "`@InjectQueue` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/audio/audio.controller.ts",
+              "line": 11,
+              "column": 11,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 19,
+              "column": 15,
+              "message": "`AudioProcessor` is not an @Injectable() class"
+            }
+          ]
+        }
       }
     },
     {
       "name": "27-scheduling",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1286,76 +2406,147 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 8,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 6,
-            "column": 13,
-            "message": "dynamic modules of packages are not supported yet (`ScheduleModule.forRoot()`)"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 6,
-            "column": 29,
-            "message": "`new` is supported for classes of this application only"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 8,
-            "column": 3,
-            "message": "`@Cron` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 10,
-            "column": 5,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 13,
-            "column": 3,
-            "message": "`@Interval` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 15,
-            "column": 5,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 18,
-            "column": 3,
-            "message": "`@Timeout` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/tasks/tasks.service.ts",
-            "line": 20,
-            "column": 5,
-            "message": "this call is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 8,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 6,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`ScheduleModule.forRoot()`)"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 6,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 8,
+              "column": 3,
+              "message": "`@Cron` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 10,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 13,
+              "column": 3,
+              "message": "`@Interval` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 15,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`@Timeout` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 20,
+              "column": 5,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 8,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 6,
+              "column": 13,
+              "message": "dynamic modules of packages are not supported yet (`ScheduleModule.forRoot()`)"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 6,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 8,
+              "column": 3,
+              "message": "`@Cron` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 10,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 13,
+              "column": 3,
+              "message": "`@Interval` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 15,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 18,
+              "column": 3,
+              "message": "`@Timeout` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/tasks/tasks.service.ts",
+              "line": 20,
+              "column": 5,
+              "message": "this call is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "28-sse",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1363,25 +2554,45 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 5,
-            "column": 21,
-            "message": "options to `NestFactory.create()` are not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 5,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 5,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "29-file-upload",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1389,69 +2600,133 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 7,
-        "codes": [
-          "NU0001",
-          "NU0003",
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 9,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`MulterModule.register()`)"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 23,
-            "column": 20,
-            "message": "this interceptor is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/app.controller.ts",
-            "line": 27,
-            "column": 5,
-            "message": "`@UploadedFile` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 35,
-            "column": 20,
-            "message": "this interceptor is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/app.controller.ts",
-            "line": 39,
-            "column": 5,
-            "message": "`@UploadedFile` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 56,
-            "column": 20,
-            "message": "this interceptor is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/app.controller.ts",
-            "line": 60,
-            "column": 5,
-            "message": "`@UploadedFile` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0001",
+            "NU0003",
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 9,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`MulterModule.register()`)"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 23,
+              "column": 20,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/app.controller.ts",
+              "line": 27,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 35,
+              "column": 20,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/app.controller.ts",
+              "line": 39,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 56,
+              "column": 20,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/app.controller.ts",
+              "line": 60,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 7,
+          "codes": [
+            "NU0001",
+            "NU0003",
+            "NU0005"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 9,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`MulterModule.register()`)"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 23,
+              "column": 20,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/app.controller.ts",
+              "line": 27,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 35,
+              "column": 20,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/app.controller.ts",
+              "line": 39,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 56,
+              "column": 20,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/app.controller.ts",
+              "line": 60,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "30-event-emitter",
-      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1459,65 +2734,119 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 17,
+          "matched": 17
+        }
       },
-      "cases": {
-        "total": 17,
-        "matched": 17
+      "native": {
+        "status": "matches",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 17,
+          "matched": 17
+        }
       }
     },
     {
       "name": "31-graphql-federation-code-first",
-      "status": "unsupported",
       "install": {
         "command": null,
         "note": "no package.json in the sample root"
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0008"
-        ],
-        "items": [
-          {
-            "code": "NU0008",
-            "file": "tsconfig.json",
-            "line": 1,
-            "column": 1,
-            "message": "no tsconfig.json in the application root"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0008"
+          ],
+          "items": [
+            {
+              "code": "NU0008",
+              "file": "tsconfig.json",
+              "line": 1,
+              "column": 1,
+              "message": "no tsconfig.json in the application root"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0008"
+          ],
+          "items": [
+            {
+              "code": "NU0008",
+              "file": "tsconfig.json",
+              "line": 1,
+              "column": 1,
+              "message": "no tsconfig.json in the application root"
+            }
+          ]
+        }
       }
     },
     {
       "name": "32-graphql-federation-schema-first",
-      "status": "unsupported",
       "install": {
         "command": null,
         "note": "no package.json in the sample root"
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0008"
-        ],
-        "items": [
-          {
-            "code": "NU0008",
-            "file": "tsconfig.json",
-            "line": 1,
-            "column": 1,
-            "message": "no tsconfig.json in the application root"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0008"
+          ],
+          "items": [
+            {
+              "code": "NU0008",
+              "file": "tsconfig.json",
+              "line": 1,
+              "column": 1,
+              "message": "no tsconfig.json in the application root"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0008"
+          ],
+          "items": [
+            {
+              "code": "NU0008",
+              "file": "tsconfig.json",
+              "line": 1,
+              "column": 1,
+              "message": "no tsconfig.json in the application root"
+            }
+          ]
+        }
       }
     },
     {
       "name": "33-graphql-mercurius",
-      "status": "unsupported",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1525,46 +2854,87 @@
           "typescript": "5.9.3"
         }
       },
-      "diagnostics": {
-        "count": 4,
-        "codes": [
-          "NU0000"
-        ],
-        "items": [
-          {
-            "code": "NU0000",
-            "file": "src/common/scalars/date.scalar.ts",
-            "line": 8,
-            "column": 3,
-            "message": "TS2416: Property 'parseValue' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/common/scalars/date.scalar.ts",
-            "line": 12,
-            "column": 3,
-            "message": "TS2416: Property 'serialize' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/common/scalars/date.scalar.ts",
-            "line": 20,
-            "column": 5,
-            "message": "TS2322: Type 'null' is not assignable to type 'Date'."
-          },
-          {
-            "code": "NU0000",
-            "file": "src/recipes/recipes.resolver.ts",
-            "line": 16,
-            "column": 11,
-            "message": "TS7006: Parameter 'of' implicitly has an 'any' type."
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0000"
+          ],
+          "items": [
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 8,
+              "column": 3,
+              "message": "TS2416: Property 'parseValue' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 12,
+              "column": 3,
+              "message": "TS2416: Property 'serialize' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 20,
+              "column": 5,
+              "message": "TS2322: Type 'null' is not assignable to type 'Date'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/recipes/recipes.resolver.ts",
+              "line": 16,
+              "column": 11,
+              "message": "TS7006: Parameter 'of' implicitly has an 'any' type."
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 4,
+          "codes": [
+            "NU0000"
+          ],
+          "items": [
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 8,
+              "column": 3,
+              "message": "TS2416: Property 'parseValue' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 12,
+              "column": 3,
+              "message": "TS2416: Property 'serialize' in type 'DateScalar' is not assignable to the same property in base type 'CustomScalar<number, Date>'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/common/scalars/date.scalar.ts",
+              "line": 20,
+              "column": 5,
+              "message": "TS2322: Type 'null' is not assignable to type 'Date'."
+            },
+            {
+              "code": "NU0000",
+              "file": "src/recipes/recipes.resolver.ts",
+              "line": 16,
+              "column": 11,
+              "message": "TS7006: Parameter 'of' implicitly has an 'any' type."
+            }
+          ]
+        }
       }
     },
     {
       "name": "34-hmr-esm",
-      "status": "builds",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1572,15 +2942,25 @@
           "typescript": "6.0.3"
         }
       },
-      "diagnostics": {
-        "count": 0,
-        "codes": [],
-        "items": []
+      "engine": {
+        "status": "builds",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        }
+      },
+      "native": {
+        "status": "builds",
+        "diagnostics": {
+          "count": 0,
+          "codes": [],
+          "items": []
+        }
       }
     },
     {
       "name": "35-zod-validation",
-      "status": "unsupported",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1588,33 +2968,61 @@
           "typescript": "6.0.3"
         }
       },
-      "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0003",
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 22,
-            "message": "`StandardSchemaValidationPipe` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/cats/cats.controller.ts",
-            "line": 11,
-            "column": 16,
-            "message": "this pipe is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 2,
+          "codes": [
+            "NU0003",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 22,
+              "message": "`StandardSchemaValidationPipe` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/cats/cats.controller.ts",
+              "line": 11,
+              "column": 16,
+              "message": "this pipe is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 2,
+          "codes": [
+            "NU0003",
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 22,
+              "message": "`StandardSchemaValidationPipe` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/cats/cats.controller.ts",
+              "line": 11,
+              "column": 16,
+              "message": "this pipe is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "36-valibot-serializer",
-      "status": "unsupported",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1622,32 +3030,59 @@
           "typescript": "6.0.3"
         }
       },
-      "diagnostics": {
-        "count": 2,
-        "codes": [
-          "NU0001"
-        ],
-        "items": [
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 12,
-            "column": 18,
-            "message": "`StandardSchemaSerializerInterceptor` is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/app.controller.ts",
-            "line": 15,
-            "column": 3,
-            "message": "`@SerializeOptions` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 2,
+          "codes": [
+            "NU0001"
+          ],
+          "items": [
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 12,
+              "column": 18,
+              "message": "`StandardSchemaSerializerInterceptor` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 15,
+              "column": 3,
+              "message": "`@SerializeOptions` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 2,
+          "codes": [
+            "NU0001"
+          ],
+          "items": [
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 12,
+              "column": 18,
+              "message": "`StandardSchemaSerializerInterceptor` is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/app.controller.ts",
+              "line": 15,
+              "column": 3,
+              "message": "`@SerializeOptions` is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "37-outbox",
-      "status": "unsupported",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1655,182 +3090,359 @@
           "typescript": "6.0.3"
         }
       },
-      "diagnostics": {
-        "count": 23,
-        "codes": [
-          "NU0001",
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 22,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`DrizzleModule.forRootAsync()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 30,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`OutboxModule.forRootAsync()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/orders/orders.service.ts",
-            "line": 18,
-            "column": 5,
-            "message": "`@InjectDrizzle` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/orders/orders.service.ts",
-            "line": 19,
-            "column": 30,
-            "message": "injecting `Outbox` from a package is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/orders/orders.service.ts",
-            "line": 22,
-            "column": 20,
-            "message": "method parameters must be plain ASCII names (no defaults, rest or destructuring) here"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/orders/orders.service.ts",
-            "line": 63,
-            "column": 25,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/notifications/mailer.service.ts",
-            "line": 7,
-            "column": 29,
-            "message": "`new` is supported for classes of this application only"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/notifications/mailer.service.ts",
-            "line": 10,
-            "column": 5,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/notifications/order-emails.handler.ts",
-            "line": 11,
-            "column": 3,
-            "message": "`@OnOutboxMessage` is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/inventory/stock-reservation.handler.ts",
-            "line": 17,
-            "column": 15,
-            "message": "`@InjectDrizzle` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/inventory/stock-reservation.handler.ts",
-            "line": 15,
-            "column": 29,
-            "message": "`new` is supported for classes of this application only"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/inventory/stock-reservation.handler.ts",
-            "line": 19,
-            "column": 3,
-            "message": "`@OnOutboxMessage` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/inventory/stock-reservation.handler.ts",
-            "line": 21,
-            "column": 11,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/admin.guard.ts",
-            "line": 15,
-            "column": 19,
-            "message": "`process` is not a parameter or a local of this method"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/outbox-admin/outbox-admin.controller.ts",
-            "line": 20,
-            "column": 41,
-            "message": "injecting `OutboxDeadLetters` from a package is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/outbox-admin.controller.ts",
-            "line": 26,
-            "column": 12,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/outbox-admin.controller.ts",
-            "line": 32,
-            "column": 30,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/outbox-admin.controller.ts",
-            "line": 37,
-            "column": 28,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/outbox-admin/outbox-metrics.service.ts",
-            "line": 16,
-            "column": 36,
-            "message": "injecting `OutboxEvents` from a package is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/outbox-admin/outbox-metrics.service.ts",
-            "line": 17,
-            "column": 35,
-            "message": "injecting `OutboxRelay` from a package is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/outbox-metrics.service.ts",
-            "line": 21,
-            "column": 5,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/outbox-admin/outbox-metrics.service.ts",
-            "line": 42,
-            "column": 25,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 71,
-            "column": 16,
-            "message": "this token is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 23,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 22,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`DrizzleModule.forRootAsync()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 30,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`OutboxModule.forRootAsync()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/orders/orders.service.ts",
+              "line": 18,
+              "column": 5,
+              "message": "`@InjectDrizzle` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/orders/orders.service.ts",
+              "line": 19,
+              "column": 30,
+              "message": "injecting `Outbox` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 22,
+              "column": 20,
+              "message": "method parameters must be plain ASCII names (no defaults, rest or destructuring) here"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 63,
+              "column": 25,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/notifications/mailer.service.ts",
+              "line": 7,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/notifications/mailer.service.ts",
+              "line": 10,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/notifications/order-emails.handler.ts",
+              "line": 11,
+              "column": 3,
+              "message": "`@OnOutboxMessage` is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 17,
+              "column": 15,
+              "message": "`@InjectDrizzle` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 15,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 19,
+              "column": 3,
+              "message": "`@OnOutboxMessage` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 21,
+              "column": 11,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/admin.guard.ts",
+              "line": 15,
+              "column": 19,
+              "message": "`process` is not a parameter or a local of this method"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 20,
+              "column": 41,
+              "message": "injecting `OutboxDeadLetters` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 26,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 32,
+              "column": 30,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 37,
+              "column": 28,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 16,
+              "column": 36,
+              "message": "injecting `OutboxEvents` from a package is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 17,
+              "column": 35,
+              "message": "injecting `OutboxRelay` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 21,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 42,
+              "column": 25,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 71,
+              "column": 16,
+              "message": "this token is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 23,
+          "codes": [
+            "NU0001",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 22,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`DrizzleModule.forRootAsync()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 30,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`OutboxModule.forRootAsync()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/orders/orders.service.ts",
+              "line": 18,
+              "column": 5,
+              "message": "`@InjectDrizzle` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/orders/orders.service.ts",
+              "line": 19,
+              "column": 30,
+              "message": "injecting `Outbox` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 22,
+              "column": 20,
+              "message": "method parameters must be plain ASCII names (no defaults, rest or destructuring) here"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 63,
+              "column": 25,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/notifications/mailer.service.ts",
+              "line": 7,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/notifications/mailer.service.ts",
+              "line": 10,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/notifications/order-emails.handler.ts",
+              "line": 11,
+              "column": 3,
+              "message": "`@OnOutboxMessage` is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 17,
+              "column": 15,
+              "message": "`@InjectDrizzle` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 15,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 19,
+              "column": 3,
+              "message": "`@OnOutboxMessage` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/inventory/stock-reservation.handler.ts",
+              "line": 21,
+              "column": 11,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/admin.guard.ts",
+              "line": 15,
+              "column": 19,
+              "message": "`process` is not a parameter or a local of this method"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 20,
+              "column": 41,
+              "message": "injecting `OutboxDeadLetters` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 26,
+              "column": 12,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 32,
+              "column": 30,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-admin.controller.ts",
+              "line": 37,
+              "column": 28,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 16,
+              "column": 36,
+              "message": "injecting `OutboxEvents` from a package is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 17,
+              "column": 35,
+              "message": "injecting `OutboxRelay` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 21,
+              "column": 5,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/outbox-admin/outbox-metrics.service.ts",
+              "line": 42,
+              "column": 25,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 71,
+              "column": 16,
+              "message": "this token is not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "38-webhooks",
-      "status": "unsupported",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1838,25 +3450,45 @@
           "typescript": "6.0.3"
         }
       },
-      "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0006"
-        ],
-        "items": [
-          {
-            "code": "NU0006",
-            "file": "src/main.ts",
-            "line": 7,
-            "column": 21,
-            "message": "options to `NestFactory.create()` are not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 1,
+          "codes": [
+            "NU0006"
+          ],
+          "items": [
+            {
+              "code": "NU0006",
+              "file": "src/main.ts",
+              "line": 7,
+              "column": 21,
+              "message": "options to `NestFactory.create()` are not supported yet"
+            }
+          ]
+        }
       }
     },
     {
       "name": "39-file-storage",
-      "status": "unsupported",
       "install": {
         "command": "npm install",
         "versions": {
@@ -1864,178 +3496,357 @@
           "typescript": "6.0.3"
         }
       },
-      "diagnostics": {
-        "count": 23,
-        "codes": [
-          "NU0001",
-          "NU0003",
-          "NU0004",
-          "NU0005",
-          "NU0007"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 12,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)"
-          },
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 13,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`StorageModule.forRootAsync()`)"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/products/photos.controller.ts",
-            "line": 34,
-            "column": 5,
-            "message": "`@InjectDisk` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0001",
-            "file": "src/products/photos.controller.ts",
-            "line": 39,
-            "column": 5,
-            "message": "this interceptor is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/products/photos.controller.ts",
-            "line": 50,
-            "column": 5,
-            "message": "`@UploadedFile` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/products/photos.controller.ts",
-            "line": 76,
-            "column": 5,
-            "message": "`@Req` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/products/photos.controller.ts",
-            "line": 77,
-            "column": 5,
-            "message": "`@Res` is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/products/products.service.ts",
-            "line": 7,
-            "column": 31,
-            "message": "`new` is supported for classes of this application only"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/products/products.service.ts",
-            "line": 23,
-            "column": 21,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/products/photos.service.ts",
-            "line": 33,
-            "column": 5,
-            "message": "`@InjectDisk` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/products/photos.service.ts",
-            "line": 34,
-            "column": 5,
-            "message": "`@InjectDisk` on constructor parameters is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/products/photos.service.ts",
-            "line": 42,
-            "column": 5,
-            "message": "`try` statements are not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/products/photos.service.ts",
-            "line": 58,
-            "column": 10,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/products/photos.service.ts",
-            "line": 84,
-            "column": 7,
-            "message": "this expression is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/orders/orders.service.ts",
-            "line": 7,
-            "column": 29,
-            "message": "`new` is supported for classes of this application only"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/orders/orders.service.ts",
-            "line": 43,
-            "column": 19,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/invoices/invoices.service.ts",
-            "line": 11,
-            "column": 35,
-            "message": "injecting `StorageDisk` from a package is not supported yet"
-          },
-          {
-            "code": "NU0004",
-            "file": "src/invoices/invoices.service.ts",
-            "line": 20,
-            "column": 17,
-            "message": "this call is not supported yet"
-          },
-          {
-            "code": "NU0007",
-            "file": "src/files/files.controller.ts",
-            "line": 15,
-            "column": 45,
-            "message": "injecting `StorageDisk` from a package is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/files/files.controller.ts",
-            "line": 18,
-            "column": 12,
-            "message": "`@Req` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/files/files.controller.ts",
-            "line": 18,
-            "column": 33,
-            "message": "`@Res` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/files/files.controller.ts",
-            "line": 23,
-            "column": 10,
-            "message": "`@Req` is not supported yet"
-          },
-          {
-            "code": "NU0003",
-            "file": "src/files/files.controller.ts",
-            "line": 23,
-            "column": 31,
-            "message": "`@Res` is not supported yet"
-          }
-        ]
+      "engine": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 23,
+          "codes": [
+            "NU0001",
+            "NU0003",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 12,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 13,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`StorageModule.forRootAsync()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/products/photos.controller.ts",
+              "line": 34,
+              "column": 5,
+              "message": "`@InjectDisk` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/products/photos.controller.ts",
+              "line": 39,
+              "column": 5,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/products/photos.controller.ts",
+              "line": 50,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/products/photos.controller.ts",
+              "line": 76,
+              "column": 5,
+              "message": "`@Req` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/products/photos.controller.ts",
+              "line": 77,
+              "column": 5,
+              "message": "`@Res` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/products.service.ts",
+              "line": 7,
+              "column": 31,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/products.service.ts",
+              "line": 23,
+              "column": 21,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/products/photos.service.ts",
+              "line": 33,
+              "column": 5,
+              "message": "`@InjectDisk` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/products/photos.service.ts",
+              "line": 34,
+              "column": 5,
+              "message": "`@InjectDisk` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/photos.service.ts",
+              "line": 42,
+              "column": 5,
+              "message": "`try` statements are not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/photos.service.ts",
+              "line": 58,
+              "column": 10,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/photos.service.ts",
+              "line": 84,
+              "column": 7,
+              "message": "this expression is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 7,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 43,
+              "column": 19,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/invoices/invoices.service.ts",
+              "line": 11,
+              "column": 35,
+              "message": "injecting `StorageDisk` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/invoices/invoices.service.ts",
+              "line": 20,
+              "column": 17,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/files/files.controller.ts",
+              "line": 15,
+              "column": 45,
+              "message": "injecting `StorageDisk` from a package is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 18,
+              "column": 12,
+              "message": "`@Req` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 18,
+              "column": 33,
+              "message": "`@Res` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 23,
+              "column": 10,
+              "message": "`@Req` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 23,
+              "column": 31,
+              "message": "`@Res` is not supported yet"
+            }
+          ]
+        }
+      },
+      "native": {
+        "status": "unsupported",
+        "diagnostics": {
+          "count": 23,
+          "codes": [
+            "NU0001",
+            "NU0003",
+            "NU0004",
+            "NU0005",
+            "NU0007"
+          ],
+          "items": [
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 12,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)"
+            },
+            {
+              "code": "NU0005",
+              "file": "src/app.module.ts",
+              "line": 13,
+              "column": 5,
+              "message": "dynamic modules of packages are not supported yet (`StorageModule.forRootAsync()`)"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/products/photos.controller.ts",
+              "line": 34,
+              "column": 5,
+              "message": "`@InjectDisk` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0001",
+              "file": "src/products/photos.controller.ts",
+              "line": 39,
+              "column": 5,
+              "message": "this interceptor is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/products/photos.controller.ts",
+              "line": 50,
+              "column": 5,
+              "message": "`@UploadedFile` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/products/photos.controller.ts",
+              "line": 76,
+              "column": 5,
+              "message": "`@Req` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/products/photos.controller.ts",
+              "line": 77,
+              "column": 5,
+              "message": "`@Res` is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/products.service.ts",
+              "line": 7,
+              "column": 31,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/products.service.ts",
+              "line": 23,
+              "column": 21,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/products/photos.service.ts",
+              "line": 33,
+              "column": 5,
+              "message": "`@InjectDisk` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/products/photos.service.ts",
+              "line": 34,
+              "column": 5,
+              "message": "`@InjectDisk` on constructor parameters is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/photos.service.ts",
+              "line": 42,
+              "column": 5,
+              "message": "`try` statements are not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/photos.service.ts",
+              "line": 58,
+              "column": 10,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/products/photos.service.ts",
+              "line": 84,
+              "column": 7,
+              "message": "this expression is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 7,
+              "column": 29,
+              "message": "`new` is supported for classes of this application only"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/orders/orders.service.ts",
+              "line": 43,
+              "column": 19,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/invoices/invoices.service.ts",
+              "line": 11,
+              "column": 35,
+              "message": "injecting `StorageDisk` from a package is not supported yet"
+            },
+            {
+              "code": "NU0004",
+              "file": "src/invoices/invoices.service.ts",
+              "line": 20,
+              "column": 17,
+              "message": "this call is not supported yet"
+            },
+            {
+              "code": "NU0007",
+              "file": "src/files/files.controller.ts",
+              "line": 15,
+              "column": 45,
+              "message": "injecting `StorageDisk` from a package is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 18,
+              "column": 12,
+              "message": "`@Req` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 18,
+              "column": 33,
+              "message": "`@Res` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 23,
+              "column": 10,
+              "message": "`@Req` is not supported yet"
+            },
+            {
+              "code": "NU0003",
+              "file": "src/files/files.controller.ts",
+              "line": 23,
+              "column": 31,
+              "message": "`@Res` is not supported yet"
+            }
+          ]
+        }
       }
     }
   ]

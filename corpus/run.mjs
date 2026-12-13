@@ -1,19 +1,24 @@
 #!/usr/bin/env node
 // Corpus runner: builds every pinned nestjs/nest sample app (corpus/apps.toml) with
-// nest-ultrafast and records the outcome in corpus/results.json. See corpus/README.md.
+// nest-ultrafast, in engine mode and in native mode, and records the outcome per mode
+// in corpus/results.json. See corpus/README.md.
 //
-//   node corpus/run.mjs                    # all apps
+//   node corpus/run.mjs                    # all apps, both modes
 //   node corpus/run.mjs --app 01-cats-app  # one app (repeatable); other results are kept
+//   node corpus/run.mjs --mode engine      # one mode (engine|native|both, default both);
+//                                          # the other mode's results are kept
 //
 // Steps per app:
 //   1. The pinned nestjs/nest commit is fetched once into corpus/.cache/nest (sparse
 //      checkout of sample/, gitignored). The sources are used unchanged.
 //   2. Dependencies are installed with `npm ci` (lockfile) or `npm install`; if that
 //      fails, again with --legacy-peer-deps, which is recorded.
-//   3. `nest-ultrafast build --app <dir>`. Exit 0 is `builds`; located NUxxxx
-//      diagnostics are `unsupported`; any other failure is `build_error` (a bug).
+//   3. Per mode: `nest-ultrafast build --app <dir>` (engine mode, the default; the
+//      release engine is built once at the start) or `nest-ultrafast build --native
+//      --app <dir>` (cargo). Exit 0 is `builds`; located NUxxxx diagnostics are
+//      `unsupported`; any other failure is `build_error` (a bug).
 //   4. If corpus/cases/<app>.json exists and the app built, the differential test of
-//      difftest/lib.mjs runs it against real Nest: `matches` or `mismatch`.
+//      difftest/lib.mjs runs that mode's binary against real Nest: `matches` or `mismatch`.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -28,9 +33,12 @@ const cacheDir = path.join(corpusDir, '.cache', 'nest');
 const resultsFile = path.join(corpusDir, 'results.json');
 const casesDir = path.join(corpusDir, 'cases');
 const INSTALL_MARKER = '.nest-ultrafast-corpus-install.json';
+/** The build modes, in the order they run and are recorded; engine is the CLI's default. */
+const MODES = ['engine', 'native'];
+const MODE_FLAGS = { engine: [], native: ['--native'] };
 
 async function main() {
-  const requested = parseArgs(process.argv.slice(2));
+  const { apps: requested, modes } = parseArgs(process.argv.slice(2));
   const { source, apps } = readAppsToml(path.join(corpusDir, 'apps.toml'));
   const unknown = requested.filter((name) => !apps.some((app) => app.name === name));
   if (unknown.length > 0) throw new Error(`not in corpus/apps.toml: ${unknown.join(', ')}`);
@@ -38,8 +46,12 @@ async function main() {
 
   fetchSources(source);
   const startRevision = revision();
-  console.log('corpus: building nest-ultrafast');
+  console.log(`corpus: building nest-ultrafast (modes: ${modes.join(', ')})`);
   check(spawnSync('cargo', ['build', '-q', '-p', 'nest-ultrafast-cli'], { cwd: root, stdio: 'inherit' }), 'cargo build -p nest-ultrafast-cli');
+  // Engine mode attaches each app to this prebuilt engine, where the CLI looks by default.
+  if (modes.includes('engine')) {
+    check(spawnSync('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], { cwd: root, stdio: 'inherit' }), 'cargo build --release -p nest-ultrafast-engine');
+  }
   const cli = path.join(root, 'target', 'debug', process.platform === 'win32' ? 'nest-ultrafast.exe' : 'nest-ultrafast');
 
   const previous = fs.existsSync(resultsFile) ? JSON.parse(fs.readFileSync(resultsFile, 'utf8')) : { apps: [] };
@@ -47,49 +59,74 @@ async function main() {
   const fresh = [];
   for (const app of selected) {
     console.log(`\n== ${app.name}`);
-    const result = await runApp(app, path.join(cacheDir, app.path), cli);
-    console.log(`   ${result.status}${result.diagnostics ? ` (${result.diagnostics.count} diagnostics: ${result.diagnostics.codes.join(', ') || '-'})` : ''}`);
-    results.set(app.name, result);
+    const result = await runApp(app, path.join(cacheDir, app.path), cli, modes);
     fresh.push(result);
+    // A mode that did not run keeps its previous result.
+    const kept = results.get(app.name) ?? {};
+    const entry = { name: app.name, install: result.install };
+    for (const mode of MODES) entry[mode] = result[mode] ?? kept[mode] ?? { status: 'not_run' };
+    results.set(app.name, entry);
   }
 
-  // The top-level revision and Node.js version are those of the last full run. An app run
-  // alone (--app) under a different one records its own.
+  // Each mode's revision and Node.js version are those of its last full run. An app run
+  // alone (--app) under a different one records its own in that mode's result.
   const thisRun = {
     nestUltrafast: changedSince(startRevision) ? `${startRevision}+changed-during-run` : startRevision,
     node: process.version,
   };
-  const top = requested.length === 0 || previous.nestUltrafast === undefined
-    ? thisRun
-    : { nestUltrafast: previous.nestUltrafast, node: previous.node };
-  for (const result of fresh) {
-    if (thisRun.nestUltrafast !== top.nestUltrafast || thisRun.node !== top.node) Object.assign(result, thisRun);
+  const ordered = apps.map((app) => results.get(app.name)
+    ?? { name: app.name, ...Object.fromEntries(MODES.map((mode) => [mode, { status: 'not_run' }])) });
+  const recorded = {};
+  for (const mode of MODES) {
+    const before = previous.modes?.[mode];
+    const top = (modes.includes(mode) && requested.length === 0) || before === undefined
+      ? thisRun
+      : { nestUltrafast: before.nestUltrafast, node: before.node };
+    for (const result of fresh) {
+      const own = result[mode];
+      if (own && (thisRun.nestUltrafast !== top.nestUltrafast || thisRun.node !== top.node)) Object.assign(own, thisRun);
+    }
+    recorded[mode] = { ...top, summary: summarize(ordered.map((app) => app[mode])) };
   }
 
-  const ordered = apps.map((app) => results.get(app.name) ?? { name: app.name, status: 'not_run' });
-  const summary = summarize(ordered);
   const document = {
     comment: 'Generated by `node corpus/run.mjs`. Do not edit by hand; see corpus/README.md.',
     source: { repo: source.repo, commit: source.commit, directory: source.directory },
-    ...top,
-    summary,
+    modes: recorded,
     apps: ordered,
   };
   fs.writeFileSync(resultsFile, `${JSON.stringify(document, null, 2)}\n`);
 
-  console.log(`\nstatuses: ${Object.entries(summary.statuses).map(([status, count]) => `${status} ${count}`).join(', ')}`);
-  console.log(`codes:    ${Object.entries(summary.codes).map(([code, count]) => `${code} ${count}`).join(', ') || '-'}`);
-  console.log(`corpus: ${summary.build}/${summary.total} build, ${summary.match} match`);
+  for (const mode of modes) {
+    const { summary } = recorded[mode];
+    console.log(`\n${mode} mode`);
+    console.log(`statuses: ${Object.entries(summary.statuses).map(([status, count]) => `${status} ${count}`).join(', ')}`);
+    console.log(`codes:    ${Object.entries(summary.codes).map(([code, count]) => `${code} ${count}`).join(', ') || '-'}`);
+    console.log(`corpus (${mode}): ${summary.build}/${summary.total} build, ${summary.match} match`);
+  }
+  // Where the recorded results of the two backends disagree (status, diagnostics, cases).
+  const differ = ordered.filter((app) => modeView(app.engine) !== modeView(app.native));
+  console.log(`\nengine vs native: ${differ.length === 0 ? 'the same on every app' : `different on ${differ.map((app) => app.name).join(', ')}`}`);
+}
+
+/** What a mode's result says about the app, without the run's revision and Node.js version. */
+function modeView({ nestUltrafast, node, ...result }) {
+  return JSON.stringify(result);
 }
 
 function parseArgs(args) {
+  const usage = 'usage: node corpus/run.mjs [--app <name>]... [--mode engine|native|both]';
   const apps = [];
+  let mode = 'both';
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--app' && i + 1 < args.length) apps.push(args[++i]);
     else if (args[i].startsWith('--app=')) apps.push(args[i].slice('--app='.length));
-    else throw new Error(`usage: node corpus/run.mjs [--app <name>]...  (unexpected ${JSON.stringify(args[i])})`);
+    else if (args[i] === '--mode' && i + 1 < args.length) mode = args[++i];
+    else if (args[i].startsWith('--mode=')) mode = args[i].slice('--mode='.length);
+    else throw new Error(`${usage}  (unexpected ${JSON.stringify(args[i])})`);
   }
-  return apps;
+  if (mode !== 'both' && !MODES.includes(mode)) throw new Error(`${usage}  (unknown mode ${JSON.stringify(mode)})`);
+  return { apps, modes: mode === 'both' ? MODES : [mode] };
 }
 
 /** The subset of TOML that apps.toml uses: one [source] table and [[app]] tables of strings. */
@@ -131,14 +168,18 @@ function fetchSources({ repo, commit, directory }) {
   }
 }
 
-async function runApp(app, dir, cli) {
-  const result = { name: app.name, status: '' };
+/** Installs the app once, then builds and compares it in each of `modes`. */
+async function runApp(app, dir, cli, modes) {
+  const result = { name: app.name };
   if (fs.existsSync(path.join(dir, 'package.json'))) {
     const install = installDependencies(dir);
     result.install = { command: install.command };
     if (!install.ok) {
-      result.status = 'install_failed';
-      result.error = tail(install.output);
+      result.install.error = tail(install.output);
+      for (const mode of modes) {
+        result[mode] = { status: 'install_failed' };
+        console.log(`   ${mode}: install_failed`);
+      }
       return result;
     }
     result.install.versions = installedVersions(dir);
@@ -148,25 +189,42 @@ async function runApp(app, dir, cli) {
     result.install = { command: null, note: 'no package.json in the sample root' };
   }
 
-  const build = spawnSync(cli, ['build', '--app', dir], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
+  const casesFile = path.join(casesDir, `${app.name}.json`);
+  let oracleBuilt = false;
+  for (const mode of modes) {
+    const outcome = await runMode(app, dir, cli, mode, casesFile, oracleBuilt);
+    oracleBuilt ||= outcome.oracleBuilt;
+    result[mode] = outcome.result;
+    const { status, diagnostics, cases } = outcome.result;
+    console.log(`   ${mode}: ${status}${diagnostics ? ` (${diagnostics.count} diagnostics: ${diagnostics.codes.join(', ') || '-'})` : ''}${cases ? `, ${cases.matched}/${cases.total} cases` : ''}`);
+  }
+  return result;
+}
+
+/** One mode of one app: build it, and if it has cases, compare its binary with real Nest. */
+async function runMode(app, dir, cli, mode, casesFile, oracleBuilt) {
+  const result = { status: '' };
+  console.log(`   ${mode}: nest-ultrafast build ${[...MODE_FLAGS[mode], '--app'].join(' ')} ...`);
+  const build = spawnSync(cli, ['build', ...MODE_FLAGS[mode], '--app', dir], { cwd: root, encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } });
   const diagnostics = parseDiagnostics(build.stderr, dir);
   result.diagnostics = { count: diagnostics.length, codes: [...new Set(diagnostics.map((d) => d.code))].sort(), items: diagnostics };
   if (build.status !== 0) {
     const translated = diagnostics.length > 0 && /^error: could not translate /m.test(build.stderr);
     result.status = translated ? 'unsupported' : 'build_error';
     if (!translated) result.error = tail(`${build.stderr ?? ''}${build.error ?? ''}`);
-    return result;
+    return { result, oracleBuilt };
   }
   result.status = 'builds';
 
-  const casesFile = path.join(casesDir, `${app.name}.json`);
-  if (!fs.existsSync(casesFile)) return result;
+  if (!fs.existsSync(casesFile)) return { result, oracleBuilt };
   // An array of cases as in difftest/cases, or `{ "port": n, "cases": [...] }` for an
   // app that listens on a fixed port.
   const file = JSON.parse(fs.readFileSync(casesFile, 'utf8'));
   const { port, cases } = Array.isArray(file) ? { cases: file } : file;
   try {
-    buildOracle(dir);
+    // The oracle (tsc into dist/, next to dist/app) is the same for both modes.
+    if (!oracleBuilt) buildOracle(dir);
+    oracleBuilt = true;
     const mismatches = await runCases(dir, cases, { port });
     result.cases = { total: cases.length, matched: cases.length - mismatches };
     result.status = mismatches === 0 ? 'matches' : 'mismatch';
@@ -175,7 +233,7 @@ async function runApp(app, dir, cli) {
     result.status = 'mismatch';
     result.error = tail(`difftest did not run to the end: ${error.message}`);
   }
-  return result;
+  return { result, oracleBuilt };
 }
 
 /** `npm ci` with a lockfile, else `npm install`; retried once with --legacy-peer-deps. */
