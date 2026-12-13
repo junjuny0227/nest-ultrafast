@@ -302,7 +302,20 @@ export default defineConfig({
       fs.copyFileSync(path.join(site.srcDir, page), out)
     }
   },
-  vite: { plugins: [rawMarkdownInDev('/nest-ultrafast/')] },
+  vite: {
+    plugins: [rawMarkdownInDev('/nest-ultrafast/')],
+    resolve: {
+      // Our useAside() turns outline tracking on at the same 1100px the CSS
+      // shows the outline (see theme/composables/aside.ts).
+      alias: [
+        {
+          // outline.js imports it as './aside', VPCarbonAds.vue as '../composables/aside'.
+          find: /^(\.\/|.*\/composables\/)aside(\.js)?$/,
+          replacement: fileURLToPath(new URL('./theme/composables/aside.ts', import.meta.url))
+        }
+      ]
+    }
+  },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/nest-ultrafast/logo.svg' }],
     ['meta', { name: 'theme-color', content: '#e0234e' }]
