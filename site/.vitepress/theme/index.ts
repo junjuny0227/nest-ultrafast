@@ -1,6 +1,8 @@
 // The default VitePress theme, restyled after docs.nestjs.com in custom.css:
 // a floating header card, a sidebar card with uppercase section titles, red accents,
-// dark code blocks with a filename bar, and HINT/NOTE/WARNING callouts.
+// dark code blocks with a filename bar, and HINT/NOTE/WARNING callouts. The only
+// added component is the "Copy markdown" button in the page title row.
+import { h } from 'vue'
 import DefaultTheme from 'vitepress/theme'
 import type { Theme } from 'vitepress'
 
@@ -13,8 +15,10 @@ import '@fontsource/manrope/800.css'
 import '@fontsource/inconsolata/400.css'
 import '@fontsource/inconsolata/600.css'
 
+import CopyMarkdown from './CopyMarkdown.vue'
 import './custom.css'
 
 export default {
-  extends: DefaultTheme
+  extends: DefaultTheme,
+  Layout: () => h(DefaultTheme.Layout, null, { 'doc-before': () => h(CopyMarkdown) })
 } satisfies Theme

@@ -1,3 +1,7 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Plugin } from 'vite'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
 const REPO = 'https://github.com/junjuny0227/nest-ultrafast'
@@ -261,6 +265,26 @@ const locales = Object.fromEntries(
   ])
 )
 
+// The "Copy markdown" button fetches each page's source: the build writes every page's .md
+// next to its .html, and the dev server answers the same URLs from srcDir.
+const SRC_DIR = fileURLToPath(new URL('../src', import.meta.url))
+
+function rawMarkdownInDev(base: string): Plugin {
+  return {
+    name: 'nu-raw-markdown',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const url = decodeURIComponent((req.url ?? '').split('?')[0])
+        if (!url.startsWith(base) || !url.endsWith('.md')) return next()
+        const file = path.join(SRC_DIR, url.slice(base.length))
+        if (!file.startsWith(SRC_DIR) || !fs.existsSync(file)) return next()
+        res.setHeader('Content-Type', 'text/markdown; charset=utf-8')
+        res.end(fs.readFileSync(file))
+      })
+    }
+  }
+}
+
 const escapeHtml = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
@@ -271,6 +295,14 @@ export default defineConfig({
   cleanUrls: false,
   lastUpdated: true,
   appearance: 'dark',
+  buildEnd(site) {
+    for (const page of site.pages) {
+      const out = path.join(site.outDir, page)
+      fs.mkdirSync(path.dirname(out), { recursive: true })
+      fs.copyFileSync(path.join(site.srcDir, page), out)
+    }
+  },
+  vite: { plugins: [rawMarkdownInDev('/nest-ultrafast/')] },
   head: [
     ['link', { rel: 'icon', type: 'image/svg+xml', href: '/nest-ultrafast/logo.svg' }],
     ['meta', { name: 'theme-color', content: '#e0234e' }]
