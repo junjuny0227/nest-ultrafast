@@ -1,0 +1,206 @@
+---
+title: 진단 코드
+description: nest-ultrafast의 NUxxxx 진단 코드, 각 코드의 의미, 그리고 실제 컴파일러 출력 예시.
+---
+
+# 진단 코드
+
+애플리케이션이 nest-ultrafast가 번역할 수 없는 것을 사용하면 `nest-ultrafast build`는 바이너리를 만들지 않습니다. 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다.
+
+```txt
+error[NU0003]: `@Req` is not supported yet
+  --> src/cats.controller.ts:20:9
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
+error: could not translate /path/to/app (10 errors)
+```
+
+- 위치는 애플리케이션 루트(`--app`) 기준의 상대 경로이며, 1부터 세는 `file:line:column`입니다.
+- `= help:` 줄은 진단에 도움말이 있을 때만 나옵니다. 여러 줄짜리 도움말(Nest 자신의 메시지, `NU0009`)은 첫 줄 아래에 들여 씁니다.
+- 프론트엔드는 첫 문제에서 멈추지 않으므로 한 번의 실행으로 최대한 많은 문제를 보고합니다. 다만 TypeScript 오류(`NU0000`)와 프로젝트 오류(`NU0008`)는 나머지를 모두 멈춥니다. 타입 검사를 통과하지 않는 프로그램에서는 아무것도 번역하지 않기 때문입니다.
+
+::: tip 코드는 재사용하지 않습니다
+한 번 어떤 의미로 배포된 코드는 그 의미를 유지합니다. 구문이 지원되면 그 코드가 더 이상 나오지 않을 뿐이고, 새로운 종류의 문제는 다음 미사용 번호를 받습니다. 대부분의 메시지는 "not supported yet"으로 끝나는데, 이는 현재 마일스톤의 빈 곳이라는 뜻이지 그 구문을 거부한다는 뜻이 아닙니다.
+:::
+
+## 코드 한눈에 보기 {#codes-at-a-glance}
+
+| 코드 | 의미 |
+| --- | --- |
+| [NU0000](#nu0000) | TypeScript 오류: 프로그램이 타입 검사를 통과하지 않음 |
+| [NU0001](#nu0001) | 지원하지 않는 데코레이터 |
+| [NU0002](#nu0002) | 지원하지 않는 라우트 경로 |
+| [NU0003](#nu0003) | 지원하지 않는 핸들러 파라미터 |
+| [NU0004](#nu0004) | 지원하지 않는 메서드 본문 |
+| [NU0005](#nu0005) | 지원하지 않는 모듈 메타데이터나 프로바이더 |
+| [NU0006](#nu0006) | 지원하지 않는 부트스트랩 |
+| [NU0007](#nu0007) | 지원하지 않는 클래스 멤버 |
+| [NU0008](#nu0008) | 프로젝트 설정 |
+| [NU0009](#nu0009) | Nest가 시작 시 거부하는 의존성 주입 |
+| [NU0010](#nu0010) | 지원하지 않는 패키지 API나 버전 |
+
+코드는 `frontend/lib/diagnostics.mjs`에 정의되어 있고 `crates/nest-ultrafast-cli/src/diagnostics.rs`가 출력합니다. 이 페이지의 예시는 CLI 형식으로 출력한 실제 프론트엔드 출력입니다.
+
+## NU0000: TypeScript 오류 {#nu0000}
+
+프로그램이 타입 검사를 통과하지 않습니다. `nest build`(`tsc`)도 보고할 오류이며, 메시지는 `TS` 번호를 포함한 TypeScript 자신의 것입니다.
+
+```txt
+error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
+  --> src/main.ts:1:7
+```
+
+## NU0001: 지원하지 않는 데코레이터 {#nu0001}
+
+nest-ultrafast가 번역하지 않는 데코레이터, 사용했지만 호출하지 않은 데코레이터, `@Controller()` 없이 모듈에 등록한 컨트롤러, 또는 한 핸들러에 붙은 둘 이상의 라우트 데코레이터입니다. 번역하는 것은 `@Module`, 옵션 없는 `@Injectable()`, `@Controller`, 라우트 데코레이터, `@HttpCode`, `@Header`, NU0003의 파라미터 데코레이터, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, 메타데이터 데코레이터, `ClassSerializerInterceptor`, 엔티티의 class-transformer `@Exclude`/`@Expose`/`@Transform`입니다.
+
+```txt
+error[NU0001]: `@UseFilters` is not supported yet
+  --> src/cats.controller.ts:7:1
+error[NU0001]: `transform` must be `true` or `false` here
+  --> src/cats.controller.ts:17:45
+   = help: guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest's `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes
+error[NU0001]: `@Redirect` is not supported yet
+  --> src/cats.controller.ts:19:3
+```
+
+## NU0002: 지원하지 않는 라우트 경로 {#nu0002}
+
+`@Controller()`나 라우트 데코레이터의 경로 인자는 없거나 문자열 리터럴 하나여야 합니다. 각 세그먼트는 리터럴 텍스트이거나 세그먼트 전체 파라미터 `:name`입니다. 와일드카드(`*rest`), 선택적 부분(`{/:id}`), 세그먼트 안의 파라미터(`:id.json`)는 거부합니다.
+
+```txt
+error[NU0002]: wildcards, optional parts and parameters inside a segment are not supported yet
+  --> src/cats.controller.ts:13:8
+   = help: M1 translates literal segments and whole-segment parameters such as `:id`
+```
+
+## NU0003: 지원하지 않는 핸들러 파라미터 {#nu0003}
+
+모든 핸들러 파라미터에는 `@Param()`, `@Query()`, `@Body()`, `@Headers()` 중 정확히 하나가 필요하며 파이프를 붙일 수 있습니다. `ValidationPipe`가 적용되는 DTO는 지원하는 class-validator 규칙만 사용해야 합니다.
+
+```txt
+error[NU0003]: `ParseUUIDPipe` is not supported yet
+  --> src/cats.controller.ts:14:24
+error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
+  --> src/cats.dto.ts:7:3
+   = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
+```
+
+## NU0004: 지원하지 않는 메서드 본문 {#nu0004}
+
+라우트 핸들러, 프로바이더와 컨트롤러의 메서드, 라이프사이클 훅, 필드 초기화식은 정해진 JavaScript 부분집합을 쓸 수 있으며, 런타임의 JavaScript 값 타입 위의 Rust 코드로 컴파일됩니다.
+
+- **문장:** 초기화식이 있는 `const`와 구조 분해 없는 `let`, `if`/`else`, 블록, `return`, 표현식 문장, `X`가 `HttpException`이나 그 내장 하위 클래스인 `throw new X(...)`
+- **표현식:** 리터럴, `undefined`, `NaN`, `Infinity`, 템플릿 리터럴, 파라미터와 지역 변수, 상수 키로 읽는 프로퍼티, 대입(`=`, `+=`, `-=`), `++`/`--`, 산술, 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 배열·객체 리터럴(스프레드 포함), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `node:crypto`의 `randomUUID()`
+- **클래스:** `this.field`, `this.method()`, `this.provider.method()`, 그리고 애플리케이션 자신의 프로바이더가 아닌 클래스(엔티티, DTO)의 `new X(...)`
+- **배열:** `push`, 그리고 화살표 함수를 받는 `find`, `findIndex`, `filter`, `map`
+- **비동기:** `async` 메서드와 `await`. promise는 await하거나, 반환하거나, `Promise.resolve()`/`Promise.all()`에 넘기는 것만 가능합니다. 다른 곳에서는 reject된 채 버려질 수 있는데, 이는 Node를 크래시시키고 nest-ultrafast는 이를 재현하지 않습니다.
+- **가드, 인터셉터, 파이프:** 추가로 `context.switchToHttp().getRequest()`, `Reflector` 조회, `map`/`tap`을 쓰는 `next.handle()`, `Date.now()`, `parseInt(s, 10)`, `isNaN(x)`, 배열의 `some`
+
+```txt
+error[NU0004]: the `**` operator is not supported yet
+  --> src/cats.controller.ts:27:21
+error[NU0004]: `work` is async: its promise must be awaited or returned here
+  --> src/jobs.service.ts:13:5
+   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
+```
+
+JavaScript 프로토타입이 제공하는 프로퍼티 이름(`toString`, `constructor`, `map`, `then` 등, `length`는 허용)은 거부합니다. 런타임은 자기 자신의 프로퍼티만 모델링하기 때문입니다.
+
+## NU0005: 지원하지 않는 모듈 메타데이터나 프로바이더 {#nu0005}
+
+모듈은 `imports`, `providers`, `controllers`, `exports`를 가진 `@Module()` 클래스이고, 프로바이더는 `@Injectable()` 클래스, `APP_*` enhancer, 커스텀 프로바이더이며, imports는 모듈이나 애플리케이션의 동적 모듈입니다([모듈](./overview/modules) 참고).
+
+```txt
+error[NU0005]: dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)
+  --> src/app.module.ts:7:5
+error[NU0005]: `durable` in a custom provider is not supported yet
+  --> src/app.module.ts:7:62
+```
+
+모듈을 해석한 뒤에는 해석 결과만 알 수 있는 것도 보고합니다. 예를 들어 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`)입니다.
+
+## NU0006: 지원하지 않는 부트스트랩 {#nu0006}
+
+엔트리 파일(`nest-cli.json`에 다른 설정이 없으면 `src/main.ts`)은 부트스트랩 함수를 선언하고 호출해야 합니다. 그 안에는 `const app = await NestFactory.create(RootModule);`, 선택적으로 `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, 그리고 `[await] app.listen(port)`가 옵니다. `await app.listen()` 뒤의 문장은 서버가 listen을 시작한 뒤 실행됩니다. 포트는 숫자 리터럴이거나 `process.env.NAME ?? <number>`(또는 `||`)입니다.
+
+```txt
+error[NU0006]: `app.enableCors();` is not supported yet
+  --> src/main.ts:6:3
+```
+
+`NestFactory.create()` 옵션과 `app.listen()`의 host 인자도 여기서 보고합니다.
+
+## NU0007: 지원하지 않는 클래스 멤버 {#nu0007}
+
+프로바이더나 컨트롤러에는 필드, 메서드, `@Inject()` 프로퍼티, 그리고 파라미터를 주입받고 본문이 비어 있는 생성자가 올 수 있습니다. 모듈 클래스에는 static 메서드(동적 모듈)만 올 수 있습니다.
+
+```txt
+error[NU0007]: `static` fields are not supported yet
+  --> src/cats.controller.ts:29:3
+```
+
+그 밖에 클래스 상속(`implements`는 가능), 생성자 본문, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스(`ConfigService`)도 해당합니다.
+
+## NU0008: 프로젝트 설정 {#nu0008}
+
+애플리케이션 루트를 Nest 프로젝트로 읽을 수 없습니다.
+
+```txt
+error[NU0008]: entry file src/main.ts is not part of the TypeScript program
+  --> src/main.ts:1:1
+   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig
+```
+
+## NU0009: Nest가 시작 시 거부하는 의존성 주입 {#nu0009}
+
+`NestFactory.create()`가 예외를 던지게 만드는 연결입니다. 빌드는 런타임과 같은 컨테이너로 모듈을 해석하고, Nest의 예외 메시지를 한 글자도 바꾸지 않고 문제의 위치에 보고합니다.
+
+```txt
+error[NU0009]: Nest cannot create the BModule instance.
+The module at index [0] of the BModule "imports" array is undefined.
+  --> src/b.module.ts:5:13
+   = help: Potential causes:
+           - A circular dependency between modules. Use forwardRef() to avoid it. Read more: https://docs.nestjs.com/fundamentals/circular-dependency
+           - The module at index [0] is of type "undefined". Check your import statements and the type of the module.
+
+           Scope [AppModule -> AModule]
+```
+
+| 픽스처 | 연결 | Nest의 예외 |
+| --- | --- | --- |
+| `missing-provider` | 보이는 모듈 어디에서도 제공하지 않는 의존성 | `UnknownDependenciesException` |
+| `not-exported` | import한 모듈이 제공하지만 export하지 않음 | `UnknownDependenciesException` |
+| `interface-token` | 인터페이스 타입 파라미터(토큰이 `Object`) | `UnknownDependenciesException` |
+| `provider-cycle` | 두 파일에서 서로를 주입하는 두 프로바이더 | `UndefinedDependencyException` |
+| `module-cycle` | 서로를 import하는 두 모듈 | `UndefinedModuleException` |
+| `unknown-export` | 제공하지도 import하지도 않은 export | `UnknownExportException` |
+| `provider-in-imports` | `imports`에 넣은 `@Injectable()` 클래스 | `InvalidClassModuleException` |
+| `declared-later` | 같은 파일 더 아래에서 선언한 의존성 | Node의 `ReferenceError` |
+| `unknown-token` | 아무도 제공하지 않는 `@Inject('CONFIG')` | `UnknownDependenciesException` |
+| `token-not-exported` | 동적 모듈이 제공하지만 export하지 않는 토큰 | `UnknownDependenciesException` |
+| `factory-unknown-symbol` | `inject`가 아무도 제공하지 않는 심볼을 가리키는 `useFactory` | `UnknownDependenciesException` |
+| `unknown-export-token` | 모듈이 제공하지 않는 문자열 토큰을 export | `UnknownExportException` |
+| `property-token` | 아무도 제공하지 않는 `@Inject('PREFIX')` 프로퍼티 | `UnknownDependenciesException` |
+| `existing-missing` | 아무도 제공하지 않는 토큰에 대한 `useExisting` | `UnknownDependenciesException` |
+
+`node difftest/wiring.mjs`는 모든 픽스처에 대해 실제 Nest가 출력하는 것과 이 진단을 비교합니다.
+
+## NU0010: 지원하지 않는 패키지 API나 버전 {#nu0010}
+
+[지원하는 패키지](./packages)에 대해 빌드는 패키지를 사용하는 곳에서 **설치된 버전**과 **API 및 옵션**을 확인합니다. 지원하지 않는 옵션은 각각 이름을 밝힌 별도의 진단이 됩니다.
+
+```txt
+error[NU0010]: `renderPath` is not supported yet: the fallback serves every path (`{*any}`)
+  --> src/app.module.ts:11:7
+error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet
+  --> src/app.module.ts:15:5
+   = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
+error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
+  --> src/app.module.ts:35:48
+```
+
+## 빌드가 볼 수 없는 요청 {#requests-the-build-cannot-see}
+
+진단은 소스 코드를 다룹니다. 몇 가지 *요청*은 nest-ultrafast가 아직 구현하지 않은 파싱이 필요합니다. 바이너리는 추측하지 않고 `500 {"statusCode":500,"message":"Internal server error"}`로 응답하며 이유를 stderr에 씁니다. 목록은 [알려진 차이](./compatibility#requests-the-binary-answers-with-a-500)에 있습니다.
+
+모든 코드의 모든 메시지를 담은 전체 레퍼런스는 저장소의 [docs/diagnostics.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md)입니다.

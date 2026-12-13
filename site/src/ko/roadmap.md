@@ -1,0 +1,38 @@
+---
+title: 로드맵
+description: nest-ultrafast의 마일스톤. 끝난 것, 진행 중인 것, 다음에 올 것.
+---
+
+# 로드맵
+
+nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기능들이 빌드되고, [차등 테스트](./verification)에서 실제 Nest와 일치하고, 범위 밖의 모든 것이 위치가 표시된 진단으로 빌드를 실패시킬 때 끝납니다.
+
+## 완료 {#done}
+
+1. **M0**, 애플리케이션의 뼈대: 루트 모듈의 컨트롤러, 라우트 데코레이터, `NestFactory.create(AppModule)`과 `app.listen(port)`.
+2. **M1**, 요청 입력과 핸들러 로직: `@Param`, `@Query`, `@Body`, `@Headers`, 파싱 파이프, `@HttpCode`, `@Header`, 그리고 정해진 JavaScript 부분집합으로 쓴 핸들러 본문.
+3. **M2**, 의존성 주입: 프로바이더, 생성자 주입, 모듈 imports와 exports, 라이프사이클 훅, 빌드 오류가 되는 연결 오류(`NU0009`).
+4. **M3**, 비동기 핸들러·서비스와 `console.log`(M3a), 파이프, `ValidationPipe`, 가드, 인터셉터(M3b).
+5. **nestjs/nest의 `sample/01-cats-app`과 일치**: 코퍼스 케이스 20/20.
+6. **M4**, 커스텀 프로바이더, `@Inject` 토큰, 애플리케이션의 동적 모듈.
+7. **부트스트랩 quick win**: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`, `ClassSerializerInterceptor`, `randomUUID()`(코퍼스 39개 중 5개 빌드, 3개 일치).
+
+## 진행 중 {#in-progress}
+
+8. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
+
+## 다음 {#next}
+
+9. **예외 필터**와 남은 코어 부트스트랩 호출: `NestFactory.create()` 옵션, server-sent events, 독립 실행 애플리케이션 컨텍스트.
+10. 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, 그리고 nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
+
+## 호환성 원장 {#the-compatibility-ledger}
+
+차등 테스트는 그 테스트를 위해 작성한 앱을 확인합니다. 원장은 nest-ultrafast를 **nestjs/nest 자체의 테스트 스위트**(`packages/*/test`와 `integration/*`)에 대해, 코퍼스와 같은 고정 커밋에서 확인할 것입니다. 아직 아무것도 옮기지 않았고 테스트 수도 세지 않았으므로 합계는 없습니다. 계획은 다음과 같습니다.
+
+1. **목록 작성**: 고정 커밋에서 테스트 파일과 케이스를 실제 개수로 나열합니다.
+2. **분류**: 각 케이스를 범위 안(번역된 앱이 HTTP로 보여 주는 동작) 또는 범위 밖(Node 전용 내부 구현)으로 나누고, 각각 이유를 적습니다.
+3. **이식**: 범위 안의 케이스를 옮깁니다. 통합 테스트는 차등 테스트 앱과 케이스가 되고, 단위 테스트는 원래 파일과 테스트 이름을 인용하는 Rust 테스트가 됩니다.
+4. **원장**: 패키지나 스위트마다 파일 하나, 각 항목에는 상태(`not_ported`, `ported_pass`, `ported_fail`, `out_of_scope`)를 두고, 요약은 손으로 쓰지 않고 이 파일들에서 계산합니다.
+
+기능의 테스트는 그 기능을 만들 때 옮기므로, 원장은 끝난 것뿐 아니라 빠진 것도 보여 줍니다.

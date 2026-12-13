@@ -1,0 +1,54 @@
+---
+title: 소개
+description: nest-ultrafast는 코드를 바꾸지 않은 NestJS 애플리케이션을, Node.js 앱과 똑같이 HTTP 요청에 응답하는 네이티브 Rust 실행 파일로 빌드합니다.
+---
+
+# 소개
+
+<img class="nu-banner nu-light" src="/banner-light.svg" alt="nest-ultrafast: Rust 기어 rs 배지를 단 NestJS 고양이">
+<img class="nu-banner nu-dark" src="/banner-dark.svg" alt="nest-ultrafast: Rust 기어 rs 배지를 단 NestJS 고양이">
+
+<p class="nu-lead">nest-ultrafast는 <strong>NestJS</strong> 애플리케이션의 TypeScript 소스를 읽어, 같은 애플리케이션이 Node.js에서 응답하는 것과 똑같이 HTTP 요청에 응답하는 <strong>네이티브 Rust 실행 파일</strong>을 빌드합니다. 애플리케이션 코드는 하나도 바꾸지 않습니다. <code>nest build</code> 대신 <code>nest-ultrafast build</code>를 실행하면 됩니다.</p>
+
+이 아이디어는 Spring Boot에 대해 같은 일을 하는 [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast)에서 왔습니다.
+
+## 원칙 {#philosophy}
+
+번역된 애플리케이션은 원본과 똑같이 동작할 때만 쓸모가 있습니다. 그래서 nest-ultrafast는 보통의 컴파일러보다 규칙 하나를 더 엄격하게 지킵니다. **정확하게 번역할 수 없는 것이 있으면 빌드가 실패합니다.** 해당 구문을 `NUxxxx` 코드와 `file:line:column` 위치로 알려 주고, 일부만 동작하거나 근사한 바이너리로 대신하지 않습니다.
+
+```txt
+error[NU0003]: `ParseUUIDPipe` is not supported yet
+  --> src/cats.controller.ts:14:24
+```
+
+"원본과 똑같이 동작한다"는 코드를 읽고 내린 주장이 아니라 측정한 결과입니다. [차등 테스트](./verification)는 테스트 애플리케이션을 실제 Node.js 앱과 nest-ultrafast 빌드로 한 번씩, 두 번 빌드하고, 둘에 같은 요청을 보내 상태 코드, 헤더, 본문을 바이트 단위로 비교합니다.
+
+::: tip 힌트
+네트워크에서 관찰되는 모든 동작은 런타임이 재현합니다. Express 5 라우팅, Nest의 본문 파서, `res.send`, 예외 본문, ETag, JavaScript의 숫자 포맷과 객체 키 순서까지 포함됩니다. [동작 원리](./how-it-works)를 참고하세요.
+:::
+
+## 현재 상태 {#status}
+
+nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은 다음과 같습니다.
+
+| 마일스톤 | 범위 | 상태 |
+| --- | --- | --- |
+| M0 | 루트 모듈의 컨트롤러, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`, `NestFactory.create()` + `app.listen()` | <span class="nu-yes">완료</span> |
+| M1 | 요청 입력(`@Param`, `@Query`, `@Body`, `@Headers`, 파싱 파이프, `@HttpCode`, `@Header`)과 핸들러 로직 | <span class="nu-yes">완료</span> |
+| M2 | 의존성 주입: 프로바이더, 생성자 주입, 모듈 imports와 exports | <span class="nu-yes">완료</span> |
+| M3 | `async` 코드와 `console.log`(M3a), 파이프, `ValidationPipe`, 가드, 인터셉터(M3b) | <span class="nu-yes">완료</span> |
+| M4 | 커스텀 프로바이더, `@Inject` 토큰, 동적 모듈, 부트스트랩 quick win과 serializer | <span class="nu-yes">완료</span> |
+| M5 | 공식 패키지를 하나씩 지원: 현재 `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` | <span class="nu-later">진행 중</span> |
+
+nestjs/nest 저장소의 샘플 애플리케이션 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). CI는 push마다 이 여섯 개를 모두 확인합니다. 나머지 31개는 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.
+
+macOS에서 릴리스 바이너리 크기는 약 1.1~1.3MB입니다. **벤치마크는 아직 실행한 적이 없습니다.**
+
+## 다음으로 볼 곳 {#where-to-go-next}
+
+<div class="nu-cards">
+  <a class="nu-card" href="./getting-started.html"><strong>시작하기</strong><span>체크아웃에서 CLI를 빌드하고, Nest 앱을 번역하고, 바이너리를 실행합니다.</span></a>
+  <a class="nu-card" href="./overview/controllers.html"><strong>개요</strong><span>컨트롤러, 프로바이더, 모듈, 파이프, 가드, 인터셉터: 무엇이 번역되고 무엇이 빌드를 실패시키는지.</span></a>
+  <a class="nu-card" href="./how-it-works.html"><strong>동작 원리</strong><span>프론트엔드, JSON IR, 번역기, 런타임, 그리고 계층을 이렇게 나눈 이유.</span></a>
+  <a class="nu-card" href="./diagnostics.html"><strong>진단 코드</strong><span>모든 <code>NUxxxx</code> 코드와 실제 컴파일러 출력.</span></a>
+</div>

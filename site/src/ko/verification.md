@@ -1,0 +1,108 @@
+---
+title: 검증
+description: 번역된 앱이 실제 NestJS처럼 응답하는지 nest-ultrafast가 확인하는 방법. 차등 테스트, 연결·종료 검사, nestjs/nest 샘플 코퍼스, CI.
+---
+
+# 검증
+
+여기서 "실제 NestJS와 일치한다"의 정의는 하나, **차등 테스트**입니다. 코드를 바꾸지 않은 Nest 앱을 실제 Node.js 애플리케이션(**oracle**)과 `nest-ultrafast build`의 결과(**candidate**)로 두 번 빌드하고, 둘에 같은 요청을 보내 응답을 비교합니다.
+
+```bash
+npm run difftest                    # every app that has a cases file
+node difftest/run.mjs hello-world   # one app
+```
+
+## 차등 테스트가 하는 일 {#what-the-difftest-does}
+
+`difftest/cases/<app>.json`이 있는 `difftest/apps/`의 앱마다 다음을 실행합니다.
+
+1. 앱 자신의 `tsc -p tsconfig.build.json`으로 **oracle을 빌드**해 `dist/main.js`를 만듭니다.
+2. `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>`(릴리스)으로 **candidate를 빌드**해 `dist/app`을 만듭니다.
+3. 빈 포트에서 `PORT=<port>`와 `NO_COLOR=1`로 **둘 다 시작**합니다.
+4. `node:http`로 각 케이스를 둘 모두에 **보냅니다**. 요청마다 새 연결을 씁니다. `"concurrent": n`인 케이스는 동시에 n번 보내고, n개의 응답을 multiset으로 비교합니다.
+5. 상태 코드, 헤더, 본문을 **비교**하고 `ok` 또는 모든 차이를 담은 `FAIL`을 출력합니다.
+
+케이스에는 기대 응답을 적지 않습니다. 매 실행마다 oracle이 기대 응답을 만듭니다.
+
+### 정규화 {#normalization}
+
+적용하는 정규화는 다음뿐입니다.
+
+- 헤더 이름은 소문자로 바꾸고 헤더 순서는 무시합니다. 반복된 헤더는 `", "`로 합칩니다.
+- `date`, `connection`, `keep-alive`는 양쪽에서 제외합니다.
+- 상태 코드는 같아야 하고, 헤더 값은 문자열로 같아야 하며(`x-powered-by`, `content-type`, `content-length`, `etag` 포함), 본문은 **바이트 단위로** 같아야 합니다.
+- `"stdout": true`인 케이스는 실행 중에 각 서버가 stdout에 출력한 것도 같아야 합니다.
+
+매 실행마다 달라지는 값(`randomUUID()`의 UUID)이 응답에 들어가는 케이스는 `mask`를 가질 수 있습니다. 비교 전에 양쪽 응답에서 치환할 정규식이며, 마스크가 치환하지 않은 나머지는 모두 그대로 비교합니다.
+
+## 현재 결과 {#current-result}
+
+NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준입니다.
+
+| 앱 | 마일스톤 | 일치한 케이스 |
+| --- | --- | --- |
+| `hello-world` | M0 | 28/28 |
+| `params` | M1 | 104/104 |
+| `di` | M2 | 45/45 |
+| `async` | M3a | 46/46 |
+| `pipeline` | M3b | 59/59 |
+| `providers` | M4 | 43/43 |
+| `bootstrap` | quick wins | 56/56 |
+| `serve-static` | M5 | 60/60 |
+| `cache-manager` | M5 | 60/60 |
+| `event-emitter` | M5 | 30/30(stdout 비교) |
+
+실제 Nest와 비교하는 검사가 두 가지 더 있습니다.
+
+- `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 14/14 일치.
+- `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
+
+::: tip 음성 대조
+러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60) 등입니다. 모든 변경은 이후 되돌렸습니다.
+:::
+
+`crates/nest-ultrafast-runtime/tests/js_semantics.rs`는 런타임의 JavaScript 의미(숫자 포맷, `JSON.parse` 오류, 프로퍼티 순서, `+`, 쿼리·본문 파싱, `console.log` 포맷)를 생성한 수천 개의 입력으로 실제 Node.js 프로세스와 비교합니다.
+
+## 코퍼스 {#the-corpus}
+
+코퍼스는 실제 코드에 대한 진척을 잽니다. nestjs/nest 저장소의 **샘플 앱 39개**(`sample/01-cats-app`부터 `sample/39-file-storage`까지)를 커밋 `41d2d064e13c48999ef71f60cbefd6e549b88012`에 고정하고, 코드를 바꾸지 않고 빌드합니다.
+
+```bash
+npm run corpus                          # node corpus/run.mjs: all 39 apps
+node corpus/run.mjs --app 01-cats-app   # one app
+```
+
+러너는 앱마다 의존성을 설치하고, `nest-ultrafast build`로 빌드하고, 빌드가 성공했고 `corpus/cases/<app>.json`이 있으면 차등 테스트의 코드로 실제 Nest와 비교합니다. 결과는 `corpus/results.json`이며, diff에 실제 변화만 나타나도록 결정적으로 만들어집니다.
+
+**현재 상태: 39개 중 8개 빌드, 6개 일치.**
+
+| 앱 | 상태 | 케이스 |
+| --- | --- | --- |
+| `01-cats-app` | matches | 20/20 |
+| `20-cache` | matches | 15/15 |
+| `21-serializer` | matches | 12/12 |
+| `24-serve-static` | matches | 23/23 |
+| `25-dynamic-modules` | matches | 15/15(무작위 id 마스킹) |
+| `30-event-emitter` | matches | 17/17(stdout 비교) |
+| `08-webpack`, `34-hmr-esm` | builds | 없음: 실제 앱이 listen 직후 종료하므로(ES 모듈의 `module.hot`) 비교할 대상이 없음 |
+
+나머지 **31개는 위치가 표시된 진단으로 멈춥니다**(`unsupported`). 설치나 빌드가 잘못되는 앱은 없습니다. 이 중 28개는 패키지의 런타임(TypeORM, Mongoose, Sequelize, GraphQL, microservices, websockets, Fastify, Swagger, `@nestjs/jwt`, Bull, `@nestjs/schedule`, multer 등)이 필요하고, 3개는 더 큰 코어 기능이 필요합니다. Babel 빌드(`09-babel-example`), 독립 실행 애플리케이션 컨텍스트(`18-context`), server-sent events(`28-sse`)입니다.
+
+| 상태 | 의미 |
+| --- | --- |
+| `unsupported` | 빌드가 위치가 표시된 `NUxxxx` 진단으로 멈춤. 아직 없는 기능에 대한 올바른 실패 방식 |
+| `build_error` | 빌드가 다른 방식으로 실패함. 버그 |
+| `builds` | 빌드는 성공했지만 케이스 파일이 없어 비교하지 않음 |
+| `mismatch` | 빌드되지만 실제 Nest와 다른 케이스가 있음 |
+| `matches` | 빌드되고 모든 케이스가 실제 Nest와 일치함 |
+
+## CI {#ci}
+
+`.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행됩니다.
+
+1. `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`
+2. `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`
+3. **코퍼스 일치 가드**: `corpus/results.json`에 `matches`로 커밋된 모든 앱을 새 `results.json`에서 다시 빌드하고, 각 앱이 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
+4. 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
+
+전체 코퍼스는 직접 실행하고 결과를 커밋하며, CI는 일치하는 앱을 가드로 실행합니다. 벤치마크는 실행한 적이 없습니다. 차등 테스트가 두 서버의 "spawn부터 첫 TCP accept까지" 시간을 출력하지만, 이는 정확성 검사 중 얻은 표본 하나일 뿐 벤치마크가 아닙니다.

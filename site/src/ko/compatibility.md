@@ -1,0 +1,42 @@
+---
+title: 알려진 차이
+description: nest-ultrafast가 의도적으로 재현하지 않는 것, 500으로 응답하는 요청, 그리고 동작을 비교한 기준 버전.
+---
+
+# 알려진 차이
+
+nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드를 실패시킵니다. 하지만 소스에 드러나지 않는 차이도 있습니다. 어떤 차이도 조용히 숨지 않도록 여기에 정리합니다.
+
+## 비교 기준 {#what-the-behavior-is-compared-against}
+
+[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교합니다. `ValidationPipe`는 class-transformer 0.5와 class-validator 0.15 기준으로 재현하고, [지원하는 패키지](./packages)는 정확한 버전에 고정되어 있어 다른 버전이 설치되어 있으면 `NU0010`으로 빌드가 실패합니다.
+
+## 바이너리가 500으로 응답하는 요청 {#requests-the-binary-answers-with-a-500}
+
+몇 가지 요청은 nest-ultrafast가 아직 구현하지 않은 파싱이 필요합니다. 바이너리는 추측하지 않고 `500 {"statusCode":500,"message":"Internal server error"}`로 응답하며 이유를 stderr에 씁니다(`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not support ... yet`). 실제 Nest는 이런 요청에 정상적으로 응답합니다.
+
+- 대괄호 키가 있는 urlencoded 본문(`a[b]=c`, `a[]=1`). `qs`는 이를 중첩 객체와 배열로 바꿉니다.
+- `Content-Encoding: gzip`, `deflate`, `br`, `zstd`인 요청 본문.
+- UTF-16이나 UTF-32(또는 UTF-7) charset의 JSON 본문.
+- 앞선 `ValidationPipe`가 거부하지 않은 JSON 배열 본문이 `whitelist`가 켜진 `ValidationPipe`에 도달하는 경우, 그리고 JavaScript 내장 타입이 아닌 다른 패키지의 클래스로 타입이 지정된 파라미터의 `ValidationPipe`.
+- HTTP 날짜도 UTC ISO 8601도 아니면서 숫자를 포함한 날짜를 담은 정적 파일 조건부 요청(`send`는 훨씬 많은 형식을 받아들이는 V8의 `Date.parse`로 읽습니다).
+
+## 재현하지 않는 동작 {#behavior-that-is-not-reproduced}
+
+- **Node에서는 파이프라인된 요청이 교차합니다.** HTTP/1.1 클라이언트가 한 연결에 여러 요청을 파이프라인으로 보내 한 번의 TCP read로 도착하면, Node는 같은 이벤트 루프 콜백에서 모든 핸들러를 시작하므로 `await`이 서로 교차합니다. nest-ultrafast는 한 연결의 파이프라인 요청을 하나씩 처리합니다. 서로 다른 연결의 요청은 양쪽 모두 교차하지 않습니다. 브라우저는 파이프라이닝을 쓰지 않습니다.
+- **가드, 인터셉터, 파이프는 realm lock 아래에서 실행됩니다.** 두 요청의 인터셉터는 교차하지 않습니다(Node에서는 실제 I/O 주변에서 교차할 수 있지만, 지원하는 부분집합에는 실제 I/O가 없습니다).
+- **`ValidationPipe`는 실행하는 것이 아니라 재현한 것입니다.** 다른 버전의 class-validator는 메시지 표현이 다를 수 있습니다.
+- **프로바이더 생성 순서.** Nest는 모듈의 모든 프로바이더를 한꺼번에 로드하기 시작하고 각자 의존성을 기다립니다. nest-ultrafast는 의존성 다음에 하나씩 만듭니다. 이 순서는 팩토리의 부수 효과로만 관찰됩니다. 라이프사이클 훅은 Nest의 순서를 지킵니다.
+- **중첩 동적 모듈**은 동시에가 아니라 레벨별로 추가합니다. 테스트한 형태(한 레벨)에서는 순서가 같습니다.
+- **`console.log`의 열 너비.** `util.inspect`가 항목이 여섯 개를 넘는 배열을 열로 맞출 때, 드문 전각·폭 없는 문자는 열 패딩이 다를 수 있습니다.
+- **종료: 시그널은 Unix에서만.** `app.enableShutdownHooks()`는 Unix에서 `signal(2)`로 시그널을 받으며, 다른 시스템에서는 시그널을 받지 않습니다. 예외를 던지는 종료 훅은 Nest의 스택 포함 `Logger.error` 대신 `nest-ultrafast: X.onModuleDestroy() threw ...`로 로그를 남깁니다.
+- **`ClassSerializerInterceptor`는 실행하는 것이 아니라 재현한 것입니다.** 빌드가 받아들이는 데코레이터에 대해서입니다.
+- **`@nestjs/serve-static`은 실행하는 것이 아니라 재현한 것입니다.** 파일은 `send`처럼 통째로 읽어 `Content-Length`와 함께 보내지만 스트리밍하지는 않습니다. 보내는 도중 바뀌는 파일이나 첫 바이트 이후의 읽기 오류는 다르게 끝납니다.
+
+::: info 참고
+Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트가 비교하지 않습니다. stdout은 이를 요청한 케이스(`"stdout": true`)에서만 비교하고, stderr는 비교하지 않습니다.
+:::
+
+## 아직 지원하지 않는 것 {#not-supported-yet}
+
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 예외 필터, 애플리케이션의 미들웨어, 요청 스코프, `forwardRef()`, 그리고 세 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
