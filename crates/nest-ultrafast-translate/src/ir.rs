@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 7;
+pub const IR_VERSION: u32 = 8;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -333,6 +333,29 @@ pub struct Module {
     /// A dynamic module's method parameters, each with the argument of the call, which
     /// its providers' values and factories may use.
     pub args: Vec<ModuleArg>,
+    /// A dynamic module of a supported package (`ServeStaticModule.forRoot(...)`):
+    /// its metadata lists are empty, the package's module in `src/packages` knows the
+    /// rest.
+    #[serde(default)]
+    pub package: Option<PackageModule>,
+}
+
+/// One call of a package's dynamic module method, as the frontend's package module
+/// read it (`frontend/lib/packages/`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageModule {
+    /// The import specifier, `@nestjs/serve-static`.
+    pub specifier: String,
+    /// The installed version, one the package's support lists.
+    pub version: String,
+    /// The exported class, `ServeStaticModule`.
+    pub export: String,
+    /// The static method, `forRoot`.
+    pub method: String,
+    /// The call's arguments, checked and written as JSON by the frontend's package
+    /// module; their shape is the package's own.
+    pub options: serde_json::Value,
 }
 
 /// A parameter of a dynamic module's method and the argument it gets.

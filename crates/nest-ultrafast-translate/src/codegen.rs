@@ -334,6 +334,23 @@ pub fn generate(program: &Program) -> Result<String, String> {
             ),
         );
     }
+    // What package modules mount in `onModuleInit`: after the routes, in hook order.
+    for &m in &plan.init_modules {
+        let module = &program.modules[m];
+        let Some(call) = &module.package else {
+            continue;
+        };
+        if let Some(layers) = crate::packages::on_module_init(call, program)? {
+            line(
+                w,
+                &format!(
+                    "        // `{}.{}()` ({}:{}): `onModuleInit`",
+                    call.export, call.method, module.source.file, module.source.line
+                ),
+            );
+            line(w, &format!("        .layers({layers})"));
+        }
+    }
     if !program.bootstrap.after_listen.is_empty() {
         line(
             w,

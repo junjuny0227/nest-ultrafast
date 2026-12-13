@@ -4,7 +4,7 @@
 use nest_ultrafast_translate::{check, generate, parse_ir};
 
 const IR: &str = r#"{
-  "irVersion": 7,
+  "irVersion": 8,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -350,14 +350,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 7", "\"irVersion\": 6")).unwrap_err();
-    assert!(error.contains("IR version 6"), "{error}");
+    let error = parse_ir(&IR.replace("\"irVersion\": 8", "\"irVersion\": 7")).unwrap_err();
+    assert!(error.contains("IR version 7"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 7", "\"irVersion\": 7, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 8", "\"irVersion\": 8, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 
@@ -388,5 +388,59 @@ fn reports_a_value_where_methods_are_called() {
             .message
             .starts_with("`cats` is an object whose methods are called here, but `CatsService` is provided by a value"),
         "{diagnostics:?}"
+    );
+}
+
+/// `ServeStaticModule.forRoot({ rootPath: join(__dirname, '..', 'client'), exclude })`
+/// imported before `CatsModule`, as the frontend's package module records it.
+fn with_serve_static(version: &str, exclude: &str) -> String {
+    let module = format!(
+        r#"    {{ "id": "ServeStaticModule", "name": "ServeStaticModule", "metatype": "ServeStaticModule", "source": {{ "file": "src/app.module.ts", "line": 9, "column": 5 }},
+      "global": false, "dynamicImports": 0, "args": [], "imports": [], "providers": [], "controllers": [], "exports": [], "enhancers": [],
+      "package": {{ "specifier": "@nestjs/serve-static", "version": "{version}", "export": "ServeStaticModule", "method": "forRoot",
+        "options": [{{ "rootPath": {{ "base": "app", "path": "client" }}, "exclude": ["{exclude}"] }}] }} }}"#
+    );
+    IR.replacen(
+        r#""imports": [{ "class": "CatsModule""#,
+        r#""imports": [{ "class": "ServeStaticModule", "name": "ServeStaticModule.forRoot({...})", "source": { "file": "src/app.module.ts", "line": 9, "column": 5 } }, { "class": "CatsModule""#,
+        1,
+    )
+    .replacen("\n  ],\n  \"providers\": [", &format!(",\n{module}\n  ],\n  \"providers\": ["), 1)
+}
+
+#[test]
+fn a_package_module_mounts_its_middleware_after_the_routes() {
+    let program = parse_ir(&with_serve_static("12.1.1", "/api/{*rest}")).expect("valid IR");
+    assert_eq!(check(&program).expect("checks"), vec![]);
+    let main_rs = generate(&program).expect("generates");
+    let layers = main_rs.find("        .layers(packages::serve_static::register(vec![packages::serve_static::Options { root_path: FsPath::app(\"client\"), exclude: vec![\"/api/{*rest}\".to_owned()], ..Default::default() }], \"\"))").expect("mounts serve-static");
+    let last_route = main_rs.rfind(".route(Route::pipeline(").expect("routes");
+    assert!(last_route < layers, "after the routes:\n{main_rs}");
+}
+
+#[test]
+fn package_versions_and_options_the_build_cannot_reproduce_are_located_errors() {
+    let program = parse_ir(&with_serve_static("12.0.0", "/api/{*rest}")).expect("valid IR");
+    let diagnostics = check(&program).expect("checks");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].code, "NU0010");
+    assert_eq!(
+        diagnostics[0].message,
+        "`@nestjs/serve-static` 12.0.0 is installed; nest-ultrafast supports 12.1.1"
+    );
+    assert_eq!(
+        (diagnostics[0].file.as_str(), diagnostics[0].line),
+        ("src/app.module.ts", 9)
+    );
+
+    let program = parse_ir(&with_serve_static("12.1.1", "/api/{")).expect("valid IR");
+    let diagnostics = check(&program).expect("checks");
+    assert_eq!(diagnostics.len(), 1);
+    assert!(
+        diagnostics[0].message.starts_with(
+            "`exclude` entry \"/api/{\" of `ServeStaticModule.forRoot()` is not a path: "
+        ),
+        "{}",
+        diagnostics[0].message
     );
 }

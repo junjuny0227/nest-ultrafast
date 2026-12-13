@@ -499,6 +499,10 @@ pub fn injectable_classes<'a>(program: &'a Program, module: &'a ir::Module) -> V
 /// providers whose kind the class's code cannot use (`NU0005`). Empty when Nest would
 /// start it and nest-ultrafast can build it.
 pub fn check(program: &Program) -> Result<Vec<Diagnostic>, String> {
+    let packages = crate::packages::check(program);
+    if !packages.is_empty() {
+        return Ok(packages);
+    }
     let wiring = Wiring::new(program)?;
     Ok(match wiring.plan() {
         Err(diagnostics) => diagnostics,

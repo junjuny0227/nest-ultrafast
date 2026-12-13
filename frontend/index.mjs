@@ -20,7 +20,7 @@ import { compileEntities } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 7;
+export const IR_VERSION = 8;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });

@@ -18,6 +18,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
+import { readPackageModule } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 const ROUTE_DECORATORS = new Map([
@@ -245,8 +246,12 @@ class AppReader {
       if (key === 'imports' && !ts.isSpreadElement(node)) {
         const dynamic = this.dynamicModule(hostClass, node);
         if (dynamic === null) return;
-        if (dynamic) {
+        if (dynamic?.package) {
+          this.packageModule(dynamic);
+        } else if (dynamic) {
           this.module(dynamic.declaration, inner, dynamic);
+        }
+        if (dynamic) {
           const imported = this.modules.get(dynamic.call);
           ir.imports.push({ class: imported?.id ?? null, name: element.getText(), source: bag.source(element) });
           return;
@@ -280,6 +285,31 @@ class AppReader {
   }
 
   /**
+   * A dynamic module of a supported package (`ServeStaticModule.forRoot(...)`): a module
+   * of its own per call, with no metadata the application can see; the translator's
+   * package module knows what it does (the IR's `package` record).
+   */
+  packageModule({ call, declaration, package: record }) {
+    if (this.modules.has(call)) return;
+    const metatype = this.ids.idOf(declaration);
+    this.modules.set(call, {
+      id: this.ids.idFor(call, declaration.name.text),
+      name: declaration.name.text,
+      metatype,
+      source: this.bag.source(call),
+      global: false,
+      imports: [],
+      dynamicImports: 0,
+      providers: [],
+      controllers: [],
+      exports: [],
+      enhancers: [],
+      args: [],
+      package: record,
+    });
+  }
+
+  /**
    * `CounterModule.register({ ... })` in `imports`: a static method of a `@Module()`
    * class of the application that returns `{ module, imports, providers, controllers,
    * exports, global }`. Returns what `module()` reads, null after a diagnostic, false
@@ -306,6 +336,12 @@ class AppReader {
     if (packageExport(checker, callee, ['@nestjs/common'])?.name === 'forwardRef') return fail(node, '`forwardRef()` are not supported yet');
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return fail(node, 'dynamic modules are not supported yet');
     const owner = classDeclarationOf(checker, unwrapExpression(callee.expression));
+    if (owner && isFromPackage(owner)) {
+      // A supported package's module: its package module reads the call.
+      const record = readPackageModule(this.project, bag, call, owner, callee.name.text);
+      if (record) return { call, declaration: owner, package: record };
+      if (record === null) return null;
+    }
     if (!owner || isFromPackage(owner)) {
       const name = callee.getText();
       return fail(node, `dynamic modules of packages are not supported yet (\`${name}()\`)`);

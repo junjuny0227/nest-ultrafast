@@ -62,7 +62,7 @@ fn emit_prints_ir_and_generated_rust() {
     let (success, stdout, stderr) =
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":7"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":8"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -143,7 +143,7 @@ fn emit_translates_guards_interceptors_and_validation() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":7",
+        "\"irVersion\":8",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         "let global_pipes: Vec<pipeline::Pipe> = vec![validation::validation_pipe(",
@@ -413,4 +413,94 @@ fn alias_of_an_unknown_token() {
         "error[NU0009]: Nest can't resolve dependencies of the ALIAS (?). Please make sure that the argument \
          \"DOGS\" at index [0] is available in the AppModule module.\n  --> src/app.module.ts:6:5\n"
     ), "{stderr}");
+}
+
+#[test]
+fn unsupported_package_options_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-packages");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "`rootPath`: `where` is not a literal",
+            "src/app.module.ts:10:17",
+        ),
+        (
+            "`renderPath` is not supported yet",
+            "src/app.module.ts:11:7",
+        ),
+        (
+            "`serveRoot` must be a plain path",
+            "src/app.module.ts:12:18",
+        ),
+        (
+            "`serveStaticOptions.setHeaders` is not supported yet",
+            "src/app.module.ts:13:29",
+        ),
+        (
+            "`serveStaticOptions.maxAge` must be a number",
+            "src/app.module.ts:13:66",
+        ),
+        (
+            "`serveStaticOptions.index` must be `false`",
+            "src/app.module.ts:13:79",
+        ),
+        (
+            "`ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet",
+            "src/app.module.ts:15:5",
+        ),
+    ];
+    for (message, location) in expected {
+        assert!(
+            stderr.contains(&format!("error[NU0010]: {message}"))
+                && stderr.contains(&format!("--> {location}")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(7 errors)"), "{stderr}");
+}
+
+/// The version policy: a supported package in another version than the ones its
+/// support was difftested against fails the build where it is used. The app gets an
+/// `@nestjs/serve-static` 12.0.0 of its own; the rest resolves from the repository.
+#[test]
+fn an_unsupported_package_version_fails_the_build() {
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("serve-static-12.0.0");
+    let _ = std::fs::remove_dir_all(&app);
+    let package = app.join("node_modules/@nestjs/serve-static");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let files = [
+        (
+            package.join("package.json"),
+            r#"{ "name": "@nestjs/serve-static", "version": "12.0.0", "types": "index.d.ts" }"#,
+        ),
+        (
+            package.join("index.d.ts"),
+            "export declare class ServeStaticModule { static forRoot(...options: object[]): any; }\n",
+        ),
+        (
+            app.join("tsconfig.json"),
+            include_str!("fixtures/unsupported-packages/tsconfig.json"),
+        ),
+        (
+            app.join("src/main.ts"),
+            include_str!("fixtures/unsupported-packages/src/main.ts"),
+        ),
+        (
+            app.join("src/app.module.ts"),
+            "import { Module } from '@nestjs/common';\nimport { ServeStaticModule } from '@nestjs/serve-static';\n\n@Module({ imports: [ServeStaticModule.forRoot({ rootPath: 'client' })] })\nexport class AppModule {}\n",
+        ),
+    ];
+    for (path, text) in files {
+        std::fs::write(path, text).unwrap();
+    }
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert!(
+        stderr.contains(
+            "error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1\n  --> src/app.module.ts:4:21"
+        ),
+        "{stderr}"
+    );
 }

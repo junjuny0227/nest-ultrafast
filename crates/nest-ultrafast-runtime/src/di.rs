@@ -688,6 +688,10 @@ impl Planned {
 pub struct Plan {
     /// Modules in Nest's container order. Routes are registered in this order.
     pub modules: Vec<usize>,
+    /// Modules in the order their `onModuleInit` hooks run (`callModuleInitHook`). A
+    /// module class's own hook runs after those of the module's providers, so this is
+    /// also the order in which modules mount middleware there.
+    pub init_modules: Vec<usize>,
     /// Every instance, each after its dependencies.
     pub instances: Vec<Planned>,
     /// Class instances in the order Nest calls their lifecycle hooks.
@@ -835,6 +839,7 @@ impl Graph {
             .flat_map(|levels| levels.iter().rev().cloned())
             .collect();
         Ok(Plan {
+            init_modules: self.init_order(&order),
             modules: order,
             instances: resolver.instances,
             hook_order: hook_groups.concat(),
@@ -942,16 +947,22 @@ impl Graph {
         depth
     }
 
+    /// The modules in the order Nest calls their `onModuleInit` hooks: deepest first,
+    /// a stable sort of the container order by distance from the root.
+    fn init_order(&self, order: &[usize]) -> Vec<usize> {
+        let distance = self.distances();
+        let mut modules = order.to_vec();
+        modules.sort_by(|a, b| distance[*b].cmp(&distance[*a]));
+        modules
+    }
+
     /// `callModuleInitHook` for each module, deepest first (a stable sort of the
     /// container order); inside a module by hierarchy level, controllers before
     /// providers before injectables within a level. Only class instances have hooks;
     /// aliases are not instances of their own. One list of level groups per module.
     fn hook_groups(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<Vec<Vec<usize>>> {
-        let distance = self.distances();
-        let mut modules = order.to_vec();
-        modules.sort_by(|a, b| distance[*b].cmp(&distance[*a]));
         let mut hooks = Vec::new();
-        for m in modules {
+        for m in self.init_order(order) {
             let module = &self.modules[m];
             let providers = module
                 .tokens()

@@ -14,6 +14,7 @@ export const Code = Object.freeze({
   CLASS_MEMBER: 'NU0007',
   PROJECT: 'NU0008',
   WIRING: 'NU0009',
+  PACKAGE: 'NU0010',
 });
 
 export class DiagnosticBag {

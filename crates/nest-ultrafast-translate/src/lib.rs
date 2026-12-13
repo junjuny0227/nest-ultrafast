@@ -6,7 +6,8 @@
 //! order, [`nest`]) and prints a Rust program against `nest-ultrafast-runtime`
 //! ([`codegen`], with method bodies lowered by [`handler`]). Dependency injection is
 //! resolved by the runtime's own container, at build time too: [`wiring`] turns what
-//! Nest would reject at startup into located diagnostics.
+//! Nest would reject at startup into located diagnostics. Official packages that the
+//! build supports each have a module in [`packages`].
 //!
 //! The JSON IR is the boundary between the two halves: the frontend can move to another
 //! TypeScript implementation without touching this crate, and the other way round.
@@ -16,6 +17,7 @@ pub mod handler;
 pub mod ir;
 mod naming;
 pub mod nest;
+pub mod packages;
 pub mod wiring;
 
 pub use codegen::generate;
