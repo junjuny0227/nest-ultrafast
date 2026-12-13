@@ -15,9 +15,11 @@ fn program() -> Program {
         name: "AppController.get".into(),
         source: source(),
         params: 1,
+        param_kinds: vec![],
         locals: 2,
         is_async: false,
         class: Some(0),
+        entity: None,
         code: vec![
             Op::Load { slot: 0 },
             Op::Store { slot: 1 },
@@ -49,9 +51,11 @@ fn program() -> Program {
         name: "AppController.wait".into(),
         source: source(),
         params: 0,
+        param_kinds: vec![],
         locals: 0,
         is_async: true,
         class: Some(0),
+        entity: None,
         code: vec![Op::Null, Op::Await, Op::Return],
         closures: vec![],
     };
@@ -66,6 +70,7 @@ fn program() -> Program {
             global_prefix: None,
             shutdown_signals: None,
             after_listen: None,
+            layers: vec![],
         },
         graph: Graph {
             classes: vec![ClassDef {
@@ -98,6 +103,10 @@ fn program() -> Program {
         values: vec![],
         factories: vec![],
         dtos: vec![],
+        entities: vec![],
+        instances: vec![],
+        packages: vec![],
+        package_classes: vec![],
         routes: vec![Route {
             method: HttpMethod::Get,
             path: "/:id".into(),
@@ -110,6 +119,8 @@ fn program() -> Program {
             handler_name: "get".into(),
             class_metadata: vec![],
             handler_metadata: vec![],
+            guards: vec![],
+            interceptors: vec![],
             params: vec![Param {
                 index: 0,
                 extract: Extract::Param {
@@ -228,4 +239,104 @@ fn verify_rejects_dangling_indices() {
     );
     assert!(check(&|p| p.graph.modules[0].controllers.push(Some(4))).contains("class 4"));
     assert!(check(&|p| p.routes[0].params[0].index = 1).contains("arity"));
+}
+
+#[test]
+fn verify_checks_what_lir_2_added() {
+    let check = |edit: &dyn Fn(&mut Program)| {
+        let mut program = program();
+        edit(&mut program);
+        verify(&program).unwrap_err()
+    };
+    // `this` of an entity, outside an entity's code.
+    assert!(check(&|p| p.functions[0].code.push(Op::This)).contains("entity"));
+    assert!(
+        check(&|p| p.functions[0].code.push(Op::New { entity: 0, argc: 0 })).contains("entity 0")
+    );
+    // The context and `next` are parameters of their kind.
+    assert!(
+        check(&|p| p.functions[0].code.push(Op::ContextRequest { param: 0 })).contains("Context")
+    );
+    assert!(
+        check(&|p| {
+            p.functions[0].param_kinds = vec![ParamKind::Context];
+            p.functions[0].code.push(Op::Handle { param: 0 });
+        })
+        .contains("CallHandler")
+    );
+    let mut ok = program();
+    ok.functions[0].param_kinds = vec![ParamKind::Context];
+    ok.functions[0].code.push(Op::ContextRequest { param: 0 });
+    assert!(verify(&ok).is_ok());
+    assert!(
+        check(&|p| p.functions[0].param_kinds = vec![ParamKind::Value, ParamKind::Value])
+            .contains("kinds")
+    );
+    // An enhancer's method belongs to its class; a package class to its package.
+    assert!(
+        check(&|p| p.routes[0].guards.push(Enhancer::Class {
+            module: 0,
+            class: 0,
+            role: Role::Injectable,
+            method: 7,
+            args: vec![EnhancerArg::Context],
+        }))
+        .contains("function 7")
+    );
+    assert!(
+        check(&|p| p.routes[0].interceptors.push(Enhancer::Package {
+            package: 0,
+            name: "CacheInterceptor".into(),
+            module: 0,
+            class: 1,
+            role: Role::Injectable,
+        }))
+        .contains("not a class of package")
+    );
+    assert!(
+        check(&|p| p.functions[0].code.push(Op::RxPipe {
+            callee: "x.pipe".into(),
+            operators: vec![RxOperator {
+                kind: RxOperatorKind::Map,
+                closure: 3
+            }],
+        }))
+        .contains("closure 3")
+    );
+    // The graph's classes are the application's, the packages' and then token classes.
+    assert!(
+        check(&|p| p.package_classes.push(PackageClass {
+            package: 0,
+            name: "Extra".into(),
+            factory: None,
+        }))
+        .contains("more classes than the graph has")
+    );
+}
+
+#[test]
+fn package_data_has_one_shape() {
+    use packages::{cache_manager::CacheManager, read, write};
+    let data = write(&CacheManager { ttl: Some(5000.0) });
+    assert_eq!(data, serde_json::json!({ "ttl": 5000.0 }));
+    assert_eq!(
+        read::<CacheManager>(&data, "the cache").unwrap(),
+        CacheManager { ttl: Some(5000.0) }
+    );
+    // A factory without data stays a factory through JSON (`null` would not).
+    let class = PackageClass {
+        package: 0,
+        name: "CacheInterceptor".into(),
+        factory: Some(packages::no_data()),
+    };
+    let json = serde_json::to_vec(&class).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<PackageClass>(&json).unwrap(),
+        class
+    );
+    let error = read::<CacheManager>(&serde_json::json!({ "max": 1 }), "the cache").unwrap_err();
+    assert!(
+        error.contains("the cache is invalid") && error.contains("max"),
+        "{error}"
+    );
 }

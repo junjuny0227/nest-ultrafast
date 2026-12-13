@@ -51,7 +51,7 @@ fn emit_prints_the_lowered_program() {
     );
     assert!(success, "{stderr}");
     assert!(stdout.contains("\"irVersion\":10"), "{stdout}");
-    assert!(stdout.contains("\"lirVersion\": 1"), "{stdout}");
+    assert!(stdout.contains("\"lirVersion\": 2"), "{stdout}");
     assert!(
         stdout.contains("\"name\": \"AppController.getHello\""),
         "{stdout}"
@@ -155,38 +155,37 @@ fn an_engine_of_another_lir_version_is_refused_at_build_time() {
     assert!(stderr.contains("NEST_ULTRAFAST_ENGINE"), "{stderr}");
 }
 
-/// No silent fallback: what the engine cannot run fails the build, located, and
-/// nothing is written.
+/// What the native backend builds, the engine builds: guards, interceptors and
+/// pipes, entities and the supported packages (the bootstrap and cache-manager apps)
+/// are lowered and attached. What LIR cannot express is a located `NU0011`, which the
+/// translator's tests cover (`tests/lower.rs`): no real application reaches it today.
 #[test]
-fn what_the_engine_cannot_run_fails_the_build() {
-    let dir = tmp("engine-unsupported");
+fn the_engine_builds_what_the_native_backend_builds() {
+    let dir = tmp("engine-parity");
     let engine = fake_engine(&dir, lir::LIR_VERSION);
-    let out = dir.join("app");
-    let app = repo().join("difftest/apps/bootstrap");
-    let (success, _, stderr) = nest_ultrafast(
-        &[
-            "build",
-            "--engine",
-            "--app",
-            app.to_str().unwrap(),
-            "--out",
-            out.to_str().unwrap(),
-        ],
-        Some(&engine),
-    );
-    assert!(!success);
-    assert!(
-        stderr.contains(
-            "error[NU0011]: `new UserEntity()` (a class created with `new`) is not supported in engine mode yet\n  --> src/users/user.entity.ts:4:1"
-        ),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("error[NU0011]: interceptors are not supported in engine mode yet"),
-        "{stderr}"
-    );
-    assert!(stderr.contains("(3 errors)"), "{stderr}");
-    assert!(!out.exists());
+    for app in [
+        "bootstrap",
+        "cache-manager",
+        "event-emitter",
+        "pipeline",
+        "serve-static",
+    ] {
+        let out = dir.join(app);
+        let path = repo().join("difftest/apps").join(app);
+        let (success, _, stderr) = nest_ultrafast(
+            &[
+                "build",
+                "--engine",
+                "--app",
+                path.to_str().unwrap(),
+                "--out",
+                out.to_str().unwrap(),
+            ],
+            Some(&engine),
+        );
+        assert!(success, "{app}: {stderr}");
+        assert!(out.exists(), "{app}");
+    }
 }
 
 #[test]

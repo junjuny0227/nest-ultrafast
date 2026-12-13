@@ -14,6 +14,7 @@
 use serde::{Deserialize, Serialize};
 
 mod number;
+pub mod packages;
 pub mod payload;
 mod verify;
 
@@ -21,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 1;
+pub const LIR_VERSION: u32 = 2;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -36,7 +37,8 @@ pub struct Program {
     /// The modules, classes and providers, for the runtime's container.
     pub graph: Graph,
     /// The application's classes: class `i` of [`Graph::classes`] for every
-    /// `i < classes.len()` (the graph lists only token classes after them).
+    /// `i < classes.len()` (the graph lists the packages' classes after them, then
+    /// classes that are only tokens).
     pub classes: Vec<Class>,
     pub functions: Vec<Function>,
     /// The arguments of dynamic modules (`X.forRoot(value)`): zero-parameter functions
@@ -48,8 +50,85 @@ pub struct Program {
     pub factories: Vec<FuncId>,
     /// Classes used as the type of a handler parameter (`metadata.metatype`).
     pub dtos: Vec<Dto>,
+    /// Plain classes that code creates with `new` ([`Op::New`]): their instances are
+    /// JavaScript objects.
+    pub entities: Vec<Entity>,
+    /// `new X()` enhancers (`@UseGuards(new RolesGuard())`): instances of classes of
+    /// the application (by class index) created once at startup, in this order, before
+    /// the container starts; [`Enhancer::Instance`] refers to them by index.
+    pub instances: Vec<u32>,
+    /// The supported packages the application uses ([`packages`]).
+    pub packages: Vec<Package>,
+    /// The packages' classes: [`Graph::classes`]`[classes.len() + i]` is
+    /// `package_classes[i]`. The graph's classes after them are only tokens (a class
+    /// that the program names but no module lists): the container never creates them.
+    pub package_classes: Vec<PackageClass>,
     /// In Nest's registration order: Express uses the first match.
     pub routes: Vec<Route>,
+}
+
+/// A supported package the application uses. `data` is what the package's support
+/// needs from the whole application (the `@OnEvent()` listeners), in the package's own
+/// shape ([`packages`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Package {
+    /// The import specifier: `@nestjs/cache-manager`.
+    pub specifier: String,
+    pub data: serde_json::Value,
+}
+
+/// A class a package contributes to the container (`CACHE_MANAGER`, `EventEmitter2`,
+/// `CacheInterceptor`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageClass {
+    /// Index into [`Program::packages`].
+    pub package: u32,
+    /// The class as the package names it.
+    pub name: String,
+    /// What the package makes the instance from, in the package's own shape
+    /// ([`packages`]); `None` for a class that is only a token (no provider creates
+    /// it under its own name).
+    pub factory: Option<serde_json::Value>,
+}
+
+/// The middleware a package module mounts in its `onModuleInit`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageLayers {
+    /// Index into [`Program::packages`].
+    pub package: u32,
+    /// In the package's own shape ([`packages`]).
+    pub config: serde_json::Value,
+}
+
+/// A plain class of the application that code creates with `new`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Entity {
+    pub name: String,
+    pub source: Source,
+    /// The field initializers, then the constructor's body, with the new object as
+    /// `this` ([`Op::This`]); what it returns is dropped.
+    pub constructor: FuncId,
+    /// `get name() { ... }` on the prototype: zero-parameter functions with the
+    /// instance as `this`.
+    pub getters: Vec<MethodRef>,
+    /// The class-transformer metadata that applies to `instanceToPlain`, as
+    /// `ClassSerializerInterceptor` reads it: `@Expose()`d and `@Exclude()`d properties.
+    pub exposed: Vec<String>,
+    pub excluded: Vec<String>,
+    /// `@Transform()` functions by property, each list in the order class-transformer
+    /// applies them. Each takes `value`, `key` and `obj`.
+    pub transforms: Vec<PropertyTransforms>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PropertyTransforms {
+    pub property: String,
+    pub functions: Vec<FuncId>,
 }
 
 /// What `bootstrap()` does around `NestFactory.create()` and `app.listen()`.
@@ -61,6 +140,9 @@ pub struct Bootstrap {
     pub global_prefix: Option<GlobalPrefix>,
     /// `app.enableShutdownHooks()`: the signals as Nest registers them.
     pub shutdown_signals: Option<Vec<String>>,
+    /// What package modules mount in `onModuleInit`, in Nest's hook order, after the
+    /// routes.
+    pub layers: Vec<PackageLayers>,
     /// The statements after `await app.listen()`: a function of one parameter, the URL
     /// `app.getUrl()` resolves to.
     pub after_listen: Option<FuncId>,
@@ -267,6 +349,11 @@ pub struct Route {
     pub handler_name: String,
     pub class_metadata: Vec<Metadata>,
     pub handler_metadata: Vec<Metadata>,
+    /// Global (the `APP_GUARD` providers in module order, then `useGlobalGuards()`),
+    /// controller and handler guards, in the order Nest runs them.
+    pub guards: Vec<Enhancer>,
+    /// Global, controller and handler interceptors, outermost first.
+    pub interceptors: Vec<Enhancer>,
     /// In the order of Nest's `ROUTE_ARGS_METADATA` keys: the last parameter first.
     pub params: Vec<Param>,
     pub arity: u32,
@@ -334,12 +421,84 @@ pub enum Metatype {
     Dto { index: u32 },
 }
 
-/// A guard, interceptor or pipe. LIR 1 has the parse pipes only; the translator
-/// rejects the others in engine mode (NU0011).
+/// A guard, interceptor or pipe. Which of the three it is follows from the list it is
+/// in ([`Route::guards`], [`Route::interceptors`], [`Param::pipes`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Enhancer {
+    /// `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`
     ParsePipe { pipe: ParsePipe },
+    /// `new ValidationPipe(options)` (or the class)
+    ValidationPipe { options: ValidationOptions },
+    /// `ClassSerializerInterceptor` with its default options
+    ClassSerializer,
+    /// The container's instance of class `class` in module `module` (an injectable of
+    /// the module, or the provider of an `APP_*` entry): its method `method`
+    /// (`canActivate`, `intercept` or `transform`) gets `args`.
+    #[serde(rename_all = "camelCase")]
+    Class {
+        module: u32,
+        class: u32,
+        role: Role,
+        method: FuncId,
+        args: Vec<EnhancerArg>,
+    },
+    /// `new X()`: [`Program::instances`]`[instance]`, with its method `method`.
+    Instance {
+        instance: u32,
+        method: FuncId,
+        args: Vec<EnhancerArg>,
+    },
+    /// An enhancer class of a package (`CacheInterceptor`): the container's instance
+    /// of package class `class` (a graph index) in module `module`, which the package
+    /// turns into the enhancer.
+    Package {
+        package: u32,
+        name: String,
+        module: u32,
+        class: u32,
+        role: Role,
+    },
+}
+
+/// How Nest keeps an enhancer class's instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Role {
+    /// Named by `@UseGuards()` and the like, or `app.useGlobal*()`: one instance per
+    /// module in `module.injectables`.
+    Injectable,
+    /// `{ provide: APP_GUARD, useClass }`
+    Enhancer,
+}
+
+/// An argument an enhancer's method gets: the lowering decides it from the method's
+/// parameters, the backends only pass it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EnhancerArg {
+    /// The `ExecutionContext` (a [`ParamKind::Context`] parameter).
+    Context,
+    /// The `CallHandler` (a [`ParamKind::CallHandler`] parameter).
+    Next,
+    /// A pipe's value.
+    Value,
+    /// A pipe's `ArgumentMetadata`, as the object `{ type, data }`.
+    Metadata,
+    Undefined,
+}
+
+/// `new ValidationPipe({ ... })`: what the application gave (`None`: not given).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ValidationOptions {
+    pub transform: bool,
+    pub disable_error_messages: bool,
+    pub whitelist: Option<bool>,
+    pub forbid_non_whitelisted: Option<bool>,
+    pub forbid_unknown_values: Option<bool>,
+    pub skip_missing_properties: Option<bool>,
+    pub stop_at_first_error: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -391,20 +550,43 @@ pub struct Function {
     pub name: String,
     pub source: Source,
     pub params: u32,
+    /// What each parameter is, when one is not a JavaScript value (empty: all are). An
+    /// `ExecutionContext` or `CallHandler` parameter still has its slot (holding
+    /// `undefined`); [`Op::ContextRequest`], [`Op::Handle`] and the like name it by
+    /// that slot.
+    pub param_kinds: Vec<ParamKind>,
     pub locals: u32,
     /// Returns a promise at once and runs up to its first `await`.
     #[serde(rename = "async")]
     pub is_async: bool,
     /// The class whose instance is `this`, if any.
     pub class: Option<u32>,
+    /// The entity whose instance (a JavaScript object) is `this` ([`Op::This`]): its
+    /// constructor, a getter, a transform.
+    pub entity: Option<u32>,
     pub code: Vec<Op>,
     /// Arrow functions of the body ([`Op::Iterate`], [`Op::CallClosure`]).
     pub closures: Vec<Closure>,
 }
 
+/// What a parameter of a method is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ParamKind {
+    Value,
+    /// `ExecutionContext`
+    Context,
+    /// `CallHandler`
+    CallHandler,
+}
+
 /// An arrow function. It runs on its function's slots (a JavaScript closure sees the
 /// enclosing variables themselves, not copies) and never outlives the call that runs
-/// it, so it needs no environment of its own. Its own parameters are slots too.
+/// it, so it needs no environment of its own. Its own parameters are slots too. The
+/// one exception is an RxJS operator's callback ([`Op::RxPipe`]), which runs after
+/// the function returned: it runs on a copy of the slots taken when the operator is
+/// made, which is the same thing because the frontend lets it read only locals that
+/// are never assigned again.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Closure {
@@ -574,6 +756,80 @@ pub enum Op {
     },
     /// `new Promise((resolve) => setTimeout(resolve, ms))`
     Delay,
+    /// `this` of an entity's code: the instance.
+    This,
+    /// `new Entity(args)` of [`Program::entities`]`[entity]`: pops `argc` arguments.
+    New {
+        entity: u32,
+        argc: u32,
+    },
+    /// `this.key = value` of a field with `useDefineForClassFields` (an own property,
+    /// whatever the class's getters): pops the value, then the object.
+    Define {
+        key: String,
+    },
+    /// `context.switchToHttp().getRequest()` of the `ExecutionContext` parameter in
+    /// slot `param`.
+    ContextRequest {
+        param: u32,
+    },
+    /// `context.getClass().name` or `context.getHandler().name`
+    ContextName {
+        param: u32,
+        target: ReflectTarget,
+    },
+    /// `this.reflector.get(key, ...)`, `getAllAndOverride` or `getAllAndMerge` with the
+    /// handler and the class of the context in slot `param`. `key` is the metadata's
+    /// key as [`Metadata::key`] has it.
+    Reflect {
+        param: u32,
+        method: ReflectMethod,
+        key: String,
+        targets: Vec<ReflectTarget>,
+    },
+    /// `request.query` (Express's getter): pops the request.
+    RequestQuery,
+    /// `next.handle()` of the `CallHandler` parameter in slot `param`.
+    Handle {
+        param: u32,
+    },
+    /// `source.pipe(map(...), tap(...))`: pops the source. `callee` is the source text
+    /// of `source.pipe`, for V8's message.
+    RxPipe {
+        callee: String,
+        operators: Vec<RxOperator>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReflectTarget {
+    Handler,
+    Class,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReflectMethod {
+    Get,
+    GetAllAndOverride,
+    GetAllAndMerge,
+}
+
+/// `map(callback)` or `tap(callback)`: closure `closure` of the function gets the
+/// value and its index.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RxOperator {
+    pub kind: RxOperatorKind,
+    pub closure: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RxOperatorKind {
+    Map,
+    Tap,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

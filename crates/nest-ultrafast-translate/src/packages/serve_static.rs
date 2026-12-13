@@ -5,6 +5,7 @@
 
 use serde::Deserialize;
 
+use nest_ultrafast_lir::packages::{self as lir, serve_static as engine};
 use nest_ultrafast_runtime::path_pattern::PathPattern;
 
 use super::{Package, rust_str};
@@ -44,7 +45,7 @@ struct StaticOptions {
     max_age: Option<f64>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Dotfiles {
     Allow,
@@ -60,7 +61,7 @@ struct FsPath {
     path: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Base {
     App,
@@ -157,6 +158,51 @@ impl Package for ServeStatic {
             items.join(", "),
             rust_str(global_prefix(program))
         )))
+    }
+
+    fn layers(
+        &self,
+        module: &PackageModule,
+        program: &Program,
+    ) -> Result<Option<serde_json::Value>, String> {
+        let options = parse(module)?;
+        Ok(Some(lir::write(&engine::Layers {
+            options: options.iter().map(engine_options).collect(),
+            global_prefix: global_prefix(program).to_owned(),
+        })))
+    }
+}
+
+/// The options as engine data: the same fields, the same defaults left to the runtime.
+fn engine_options(options: &Options) -> engine::Options {
+    let s = &options.serve_static_options;
+    engine::Options {
+        root_path: options.root_path.as_ref().map(|root| engine::FsPath {
+            base: match root.base {
+                Base::App => engine::Base::App,
+                Base::Cwd => engine::Base::Cwd,
+                Base::Absolute => engine::Base::Absolute,
+            },
+            path: root.path.clone(),
+        }),
+        serve_root: options.serve_root.clone(),
+        use_global_prefix: options.use_global_prefix,
+        exclude: options.exclude.clone(),
+        fallthrough: s.fallthrough,
+        redirect: s.redirect,
+        accept_ranges: s.accept_ranges,
+        cache_control: s.cache_control,
+        etag: s.etag,
+        dotfiles: s.dotfiles.map(|d| match d {
+            Dotfiles::Allow => engine::Dotfiles::Allow,
+            Dotfiles::Deny => engine::Dotfiles::Deny,
+            Dotfiles::Ignore => engine::Dotfiles::Ignore,
+        }),
+        extensions: s.extensions.clone(),
+        immutable: s.immutable,
+        index: s.index.clone(),
+        last_modified: s.last_modified,
+        max_age: s.max_age,
     }
 }
 

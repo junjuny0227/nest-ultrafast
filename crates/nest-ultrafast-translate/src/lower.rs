@@ -6,7 +6,10 @@
 //! and in which order. Backends only carry the result out: the engine interprets the
 //! program, and the native backend is to print Rust from it.
 //!
-//! LIR 1 covers what the engine runs today. Everything else is reported as a located
+//! LIR covers everything the native backend supports: guards, interceptors and pipes
+//! (with the `ExecutionContext`, `Reflector`, `next.handle()` and RxJS operators their
+//! methods use), entities created with `new`, and the supported packages (through their
+//! registry, [`crate::packages`]). What it cannot express is reported as a located
 //! `NU0011` diagnostic ([`ENGINE_CODE`]) instead of being left out: an engine build
 //! never behaves differently from what the source says, and never quietly falls back
 //! to the native backend.
@@ -19,9 +22,10 @@ use nest_ultrafast_runtime::di::{self, Entry};
 use crate::{
     codegen::{meta_key, shutdown_signals},
     ir::{
-        ArrayMethod, AssignOp, BinaryOp, DepKind, Enhancer, EnhancerKind, Expr, Fallback, Global,
-        HttpMethod, LogicalOp, MetadataEntry, Metatype, ParamDecorator, ParamKind, Pipe, PortExpr,
-        Program, Property, Receiver, Source, Stmt, Target, UnaryOp, UpdateOp,
+        ArrayMethod, AssignOp, BinaryOp, DepKind, Enhancer, EnhancerKind, Entity, Expr, Fallback,
+        Global, HttpMethod, LogicalOp, MetadataEntry, Metatype, ParamDecorator, ParamKind, Pipe,
+        PortExpr, Program, Property, Receiver, ReflectMethod, ReflectTarget, RxOperatorKind,
+        Source, Stmt, Target, UnaryOp, UpdateOp,
     },
     nest::{builtin_exception, mapped_routes, normalize_prefix},
     wiring::{Class, Diagnostic, Shape, Wiring},
@@ -57,10 +61,6 @@ const HOOKS: [(&str, lir::Hook, bool); 5] = [
 /// Lowers a program that [`crate::check`] accepted. `Ok(Err(diagnostics))` lists what
 /// the engine cannot run; `Err` is a translator bug.
 pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>, String> {
-    let mut diagnostics = unsupported_application_parts(program);
-    if !diagnostics.is_empty() {
-        return Ok(Err(diagnostics));
-    }
     let wiring = Wiring::new(program)?;
     let plan = wiring
         .plan()
@@ -69,6 +69,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         .shapes(&plan)
         .map_err(|found| format!("the providers cannot be translated: {}", found[0].message))?;
 
+    let packages = crate::packages::used(program);
     let mut lowering = Lowering {
         program,
         wiring: &wiring,
@@ -76,10 +77,13 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         methods: HashMap::new(),
         functions: Vec::new(),
         globals: HashMap::new(),
+        instances: new_instances(program),
+        packages: packages.iter().map(|p| p.specifier()).collect(),
         diagnostics: Vec::new(),
     };
     lowering.declare_methods();
     let classes = lowering.classes()?;
+    let entities = lowering.entities()?;
     let mut globals = Vec::new();
     for (m, module) in program.modules.iter().enumerate() {
         for arg in &module.args {
@@ -98,8 +102,46 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
     let values = lowering.values()?;
     let factories = lowering.factories()?;
     let routes = lowering.routes(&plan.modules)?;
-    let bootstrap = lowering.bootstrap()?;
-    diagnostics.append(&mut lowering.diagnostics);
+    let mut bootstrap = lowering.bootstrap()?;
+    let mut diagnostics = std::mem::take(&mut lowering.diagnostics);
+    // What the packages contribute, from their registry.
+    let class_index = |id: &str| wiring.class_index(id);
+    let mut lir_packages = Vec::new();
+    for package in &packages {
+        lir_packages.push(lir::Package {
+            specifier: package.specifier().to_owned(),
+            data: package.data(program, &class_index)?,
+        });
+    }
+    let package_index = |specifier: &str| -> Result<u32, String> {
+        packages
+            .iter()
+            .position(|p| p.specifier() == specifier)
+            .map(|i| i as u32)
+            .ok_or_else(|| format!("{specifier} is not among the packages used"))
+    };
+    let mut package_classes = Vec::new();
+    for (specifier, class) in &wiring.package_classes {
+        package_classes.push(lir::PackageClass {
+            package: package_index(specifier)?,
+            name: class.name.clone(),
+            factory: class.engine.clone(),
+        });
+    }
+    for &m in &plan.init_modules {
+        let module = &program.modules[m];
+        let Some(call) = &module.package else {
+            continue;
+        };
+        match crate::packages::support(call)?.layers(call, program) {
+            Ok(Some(config)) => bootstrap.layers.push(lir::PackageLayers {
+                package: package_index(&call.specifier)?,
+                config,
+            }),
+            Ok(None) => {}
+            Err(message) => diagnostics.push(diagnostic(&module.source, message)),
+        }
+    }
     if !diagnostics.is_empty() {
         diagnostics.dedup();
         return Ok(Err(diagnostics));
@@ -118,6 +160,19 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         globals,
         values,
         factories,
+        entities,
+        instances: lowering
+            .instances
+            .iter()
+            .map(|(_, class)| {
+                wiring
+                    .class_index(class)
+                    .map(|i| i as u32)
+                    .ok_or_else(|| format!("unknown class `{class}` of `new`"))
+            })
+            .collect::<Result<_, _>>()?,
+        packages: lir_packages,
+        package_classes,
         dtos: program
             .dtos
             .iter()
@@ -150,130 +205,44 @@ fn diagnostic(source: &Source, message: String) -> Diagnostic {
     }
 }
 
-/// What LIR 1 has no instructions for: entities, packages, and every guard,
-/// interceptor and pipe but Nest's parse pipes.
-fn unsupported_application_parts(program: &Program) -> Vec<Diagnostic> {
-    let mut found = Vec::new();
-    for entity in &program.entities {
-        found.push(diagnostic(
-            &entity.source,
-            format!(
-                "`new {}()` (a class created with `new`) is not supported in engine mode yet",
-                entity.name
-            ),
-        ));
-    }
-    for module in &program.modules {
-        if let Some(call) = &module.package {
-            found.push(diagnostic(
-                &module.source,
-                format!(
-                    "`{}.{}()` of {} is not supported in engine mode yet",
-                    call.export, call.method, call.specifier
-                ),
-            ));
-        }
-        for app in &module.enhancers {
-            found.push(diagnostic(
-                &app.source,
-                format!(
-                    "`APP_{}` providers are not supported in engine mode yet",
-                    kind_name(app.kind).to_uppercase()
-                ),
-            ));
-        }
-    }
-    for global in &program.bootstrap.globals {
-        if !(global.kind == EnhancerKind::Pipe
-            && matches!(global.enhancer, Enhancer::ParsePipe { .. }))
-        {
-            found.push(diagnostic(&global.source, enhancer_message(global.kind)));
-        }
-    }
-    let classes = program
-        .providers
-        .iter()
-        .map(|p| (&p.name, &p.deps, &p.methods))
-        .chain(
-            program
-                .controllers
-                .iter()
-                .map(|c| (&c.name, &c.deps, &c.methods)),
-        );
-    for (name, deps, methods) in classes {
-        for dep in deps {
-            if let crate::ir::Token::Package {
-                specifier,
-                name: class,
-            } = &dep.token
-            {
-                found.push(diagnostic(
-                    &dep.source,
-                    format!("`{class}` of {specifier} is not supported in engine mode yet"),
-                ));
-            }
-        }
-        for method in methods {
-            if let Some(decorator) = method.decorators.first() {
-                found.push(diagnostic(
-                    &decorator.source,
-                    format!(
-                        "`@{}()` of {} is not supported in engine mode yet",
-                        decorator.name, decorator.specifier
-                    ),
-                ));
-            }
-            if method.param_kinds.iter().any(|k| *k != ParamKind::Value) {
-                found.push(diagnostic(&method.source, format!("`{name}.{}()` takes an `ExecutionContext` or a `CallHandler`, which the engine does not support yet", method.name)));
-            }
-        }
-    }
+/// Every `new X()` enhancer of the program, in the IR's order (the order the native
+/// backend creates them in): the address of its IR node, and the class's IR id.
+fn new_instances(program: &Program) -> Vec<(usize, String)> {
+    let mut all: Vec<&Enhancer> = Vec::new();
+    all.extend(program.bootstrap.globals.iter().map(|g| &g.enhancer));
+    all.extend(
+        program
+            .modules
+            .iter()
+            .flat_map(|m| m.enhancers.iter().map(|e| &e.enhancer)),
+    );
     for controller in &program.controllers {
-        let mut enhancers = |kind: EnhancerKind, list: &[Enhancer], source: &Source| {
-            for enhancer in list {
-                if !(kind == EnhancerKind::Pipe && matches!(enhancer, Enhancer::ParsePipe { .. })) {
-                    found.push(diagnostic(source, enhancer_message(kind)));
-                }
-            }
-        };
-        enhancers(EnhancerKind::Guard, &controller.guards, &controller.source);
-        enhancers(
-            EnhancerKind::Interceptor,
-            &controller.interceptors,
-            &controller.source,
+        all.extend(
+            controller
+                .guards
+                .iter()
+                .chain(&controller.interceptors)
+                .chain(&controller.pipes),
         );
-        enhancers(EnhancerKind::Pipe, &controller.pipes, &controller.source);
         for route in &controller.routes {
-            enhancers(EnhancerKind::Guard, &route.guards, &route.source);
-            enhancers(
-                EnhancerKind::Interceptor,
-                &route.interceptors,
-                &route.source,
+            all.extend(
+                route
+                    .guards
+                    .iter()
+                    .chain(&route.interceptors)
+                    .chain(&route.pipes),
             );
-            enhancers(EnhancerKind::Pipe, &route.pipes, &route.source);
-            for param in &route.params {
-                enhancers(EnhancerKind::Pipe, &param.pipes, &route.source);
-            }
+            all.extend(route.params.iter().flat_map(|p| p.pipes.iter()));
         }
     }
-    found.dedup();
-    found
-}
-
-fn enhancer_message(kind: EnhancerKind) -> String {
-    match kind {
-        EnhancerKind::Guard => "guards are not supported in engine mode yet".to_owned(),
-        EnhancerKind::Interceptor => "interceptors are not supported in engine mode yet".to_owned(),
-        EnhancerKind::Pipe => "pipes other than `ParseIntPipe`, `ParseFloatPipe` and `ParseBoolPipe` are not supported in engine mode yet".to_owned(),
-    }
-}
-
-fn kind_name(kind: EnhancerKind) -> &'static str {
-    match kind {
-        EnhancerKind::Guard => "guard",
-        EnhancerKind::Interceptor => "interceptor",
-        EnhancerKind::Pipe => "pipe",
-    }
+    all.into_iter()
+        .filter_map(|enhancer| match enhancer {
+            Enhancer::Instance { class } => {
+                Some((enhancer as *const Enhancer as usize, class.clone()))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 /// A method's function and what calls need to know about it.
@@ -292,6 +261,10 @@ struct Lowering<'a> {
     functions: Vec<Option<lir::Function>>,
     /// `(module, argument name)` of a dynamic module's argument.
     globals: HashMap<(usize, String), u32>,
+    /// The `new X()` enhancers ([`lir::Program::instances`]), by IR node.
+    instances: Vec<(usize, String)>,
+    /// The specifiers of the packages used ([`lir::Program::packages`]).
+    packages: Vec<&'static str>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -382,6 +355,8 @@ impl<'a> Lowering<'a> {
                             this: Some(&this),
                             module: None,
                             url: false,
+                            kinds: &[],
+                            entity: None,
                         },
                         Body::Statements(&route.body),
                     )?;
@@ -403,6 +378,8 @@ impl<'a> Lowering<'a> {
                         this: Some(&this),
                         module: None,
                         url: false,
+                        kinds: &method.param_kinds,
+                        entity: None,
                     },
                     Body::Statements(&method.body),
                 )?;
@@ -423,9 +400,14 @@ impl<'a> Lowering<'a> {
                         })
                 })
                 .collect();
-            // A provider's methods can be called by name (`useClass`); methods that
-            // take an `ExecutionContext` or a `CallHandler` cannot.
-            let dispatch = matches!(class, Class::Provider(_)).then(|| {
+            // A provider's methods can be called by name (`useClass`), and a
+            // controller's when a package calls them (`@OnEvent()`); methods that take
+            // an `ExecutionContext` or a `CallHandler` cannot.
+            let dispatchable = match class {
+                Class::Provider(_) => true,
+                Class::Controller(_) => class.methods().iter().any(|m| !m.decorators.is_empty()),
+            };
+            let dispatch = dispatchable.then(|| {
                 class
                     .methods()
                     .iter()
@@ -442,6 +424,100 @@ impl<'a> Lowering<'a> {
                 fields,
                 hooks,
                 dispatch,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The entities: each one's constructor, getters and `@Transform()` functions, with
+    /// the class-transformer metadata that applies to `instanceToPlain`.
+    fn entities(&mut self) -> Result<Vec<lir::Entity>, String> {
+        let program = self.program;
+        let mut out = Vec::new();
+        for (index, entity) in program.entities.iter().enumerate() {
+            let index = index as u32;
+            let params: Vec<&str> = entity.params.iter().map(String::as_str).collect();
+            let constructor = self.function(
+                Spec {
+                    name: format!("new {}", entity.name),
+                    source: &entity.source,
+                    params: &params,
+                    is_async: false,
+                    this: None,
+                    module: None,
+                    url: false,
+                    kinds: &[],
+                    entity: Some(index),
+                },
+                Body::Constructor(entity),
+            )?;
+            let constructor = self.add(constructor);
+            let mut getters = Vec::new();
+            for getter in &entity.getters {
+                let function = self.function(
+                    Spec {
+                        name: format!("{}.{}", entity.name, getter.name),
+                        source: &entity.source,
+                        params: &[],
+                        is_async: false,
+                        this: None,
+                        module: None,
+                        url: false,
+                        kinds: &[],
+                        entity: Some(index),
+                    },
+                    Body::Statements(&getter.body),
+                )?;
+                getters.push(lir::MethodRef {
+                    name: getter.name.clone(),
+                    function: self.add(function),
+                });
+            }
+            // Only what applies to `instanceToPlain`, grouped by property in order.
+            let mut transforms: Vec<lir::PropertyTransforms> = Vec::new();
+            for t in &entity.transforms {
+                if t.to_class_only && !t.to_plain_only {
+                    continue;
+                }
+                let function = self.function(
+                    Spec {
+                        name: format!("{}.{} @Transform", entity.name, t.property),
+                        source: &entity.source,
+                        // Not names a body can refer to: the bindings are.
+                        params: &["#value", "#key", "#obj"],
+                        is_async: false,
+                        this: None,
+                        module: None,
+                        url: false,
+                        kinds: &[],
+                        entity: Some(index),
+                    },
+                    Body::Transform(t),
+                )?;
+                let function = self.add(function);
+                match transforms.iter_mut().find(|p| p.property == t.property) {
+                    Some(list) => list.functions.push(function),
+                    None => transforms.push(lir::PropertyTransforms {
+                        property: t.property.clone(),
+                        functions: vec![function],
+                    }),
+                }
+            }
+            let names = |rules: &[crate::ir::TransformerRule]| -> Vec<String> {
+                rules
+                    .iter()
+                    .filter(|r| r.to_plain())
+                    .map(|r| r.property.clone())
+                    .collect()
+            };
+            out.push(lir::Entity {
+                name: entity.name.clone(),
+                source: lir_source(&entity.source),
+                constructor,
+                getters,
+                exposed: names(&entity.exposed),
+                excluded: names(&entity.excluded),
+                transforms,
             });
         }
         Ok(out)
@@ -465,6 +541,8 @@ impl<'a> Lowering<'a> {
                 this: None,
                 module,
                 url: false,
+                kinds: &[],
+                entity: None,
             },
             Body::Return(value),
         )?;
@@ -505,6 +583,8 @@ impl<'a> Lowering<'a> {
                     this: None,
                     module: Some(m),
                     url: false,
+                    kinds: &[],
+                    entity: None,
                 },
                 Body::Statements(&factory.body),
             )?;
@@ -528,15 +608,134 @@ impl<'a> Lowering<'a> {
         Ok(out)
     }
 
-    /// `app.useGlobalPipes()` (the only global enhancers LIR 1 has).
-    fn global_pipes(&self) -> Vec<lir::Enhancer> {
-        self.program
-            .bootstrap
-            .globals
+    /// The global enhancers of one kind: the `APP_*` providers in module order, then
+    /// `app.useGlobal*()` in call order.
+    fn global_enhancers(
+        &self,
+        kind: EnhancerKind,
+        module_order: &[usize],
+    ) -> Result<Vec<lir::Enhancer>, String> {
+        let program = self.program;
+        let mut out = Vec::new();
+        for &m in module_order {
+            for app in program.modules[m]
+                .enhancers
+                .iter()
+                .filter(|e| e.kind == kind)
+            {
+                out.push(self.enhancer(kind, &app.enhancer, m, lir::Role::Enhancer)?);
+            }
+        }
+        for global in program.bootstrap.globals.iter().filter(|g| g.kind == kind) {
+            out.push(self.enhancer(kind, &global.enhancer, 0, lir::Role::Injectable)?);
+        }
+        Ok(out)
+    }
+
+    /// One guard, interceptor or pipe, for a route of `module` (or the `APP_*`
+    /// provider of `module`).
+    fn enhancer(
+        &self,
+        kind: EnhancerKind,
+        enhancer: &Enhancer,
+        module: usize,
+        role: lir::Role,
+    ) -> Result<lir::Enhancer, String> {
+        let wiring = self.wiring;
+        let (class, instance) = match enhancer {
+            Enhancer::ParsePipe { .. } => {
+                return pipe(enhancer).ok_or_else(|| "a parse pipe".to_owned());
+            }
+            Enhancer::ValidationPipe { options } => {
+                return Ok(lir::Enhancer::ValidationPipe {
+                    options: lir::ValidationOptions {
+                        transform: options.transform.unwrap_or(false),
+                        disable_error_messages: options.disable_error_messages.unwrap_or(false),
+                        whitelist: options.whitelist,
+                        forbid_non_whitelisted: options.forbid_non_whitelisted,
+                        forbid_unknown_values: options.forbid_unknown_values,
+                        skip_missing_properties: options.skip_missing_properties,
+                        stop_at_first_error: options.stop_at_first_error,
+                    },
+                });
+            }
+            Enhancer::ClassSerializer => return Ok(lir::Enhancer::ClassSerializer),
+            Enhancer::Package { specifier, name } => {
+                let class = wiring
+                    .package_class(specifier, name)
+                    .ok_or_else(|| format!("unknown enhancer class `{name}` of {specifier}"))?;
+                let package = self
+                    .packages
+                    .iter()
+                    .position(|p| p == specifier)
+                    .ok_or_else(|| format!("{specifier} is not among the packages used"))?;
+                return Ok(lir::Enhancer::Package {
+                    package: package as u32,
+                    name: name.clone(),
+                    module: module as u32,
+                    class: class as u32,
+                    role,
+                });
+            }
+            Enhancer::Instance { class } => {
+                let address = enhancer as *const Enhancer as usize;
+                let index = self
+                    .instances
+                    .iter()
+                    .position(|(a, _)| *a == address)
+                    .ok_or_else(|| format!("no instance of `{class}`"))?;
+                (class, Some(index as u32))
+            }
+            Enhancer::Class { class } => (class, None),
+        };
+        let index = wiring
+            .class_index(class)
+            .ok_or_else(|| format!("unknown enhancer class `{class}`"))?;
+        let method_name = match kind {
+            EnhancerKind::Guard => "canActivate",
+            EnhancerKind::Interceptor => "intercept",
+            EnhancerKind::Pipe => "transform",
+        };
+        let method = wiring.classes[index]
+            .methods()
             .iter()
-            .filter(|g| g.kind == EnhancerKind::Pipe)
-            .filter_map(|g| pipe(&g.enhancer))
-            .collect()
+            .find(|m| m.name == method_name)
+            .ok_or_else(|| format!("`{class}` has no `{method_name}()` method"))?;
+        // What the method's parameters get, as the native backend passes them.
+        let args = (0..method.params.len())
+            .map(|i| {
+                match (
+                    method
+                        .param_kinds
+                        .get(i)
+                        .copied()
+                        .unwrap_or(ParamKind::Value),
+                    kind,
+                    i,
+                ) {
+                    (ParamKind::Context, _, _) => lir::EnhancerArg::Context,
+                    (ParamKind::CallHandler, _, _) => lir::EnhancerArg::Next,
+                    (ParamKind::Value, EnhancerKind::Pipe, 0) => lir::EnhancerArg::Value,
+                    (ParamKind::Value, EnhancerKind::Pipe, 1) => lir::EnhancerArg::Metadata,
+                    _ => lir::EnhancerArg::Undefined,
+                }
+            })
+            .collect();
+        let function = self.method(class, method_name);
+        Ok(match instance {
+            Some(instance) => lir::Enhancer::Instance {
+                instance,
+                method: function,
+                args,
+            },
+            None => lir::Enhancer::Class {
+                module: module as u32,
+                class: index as u32,
+                role,
+                method: function,
+                args,
+            },
+        })
     }
 
     fn routes(&mut self, module_order: &[usize]) -> Result<Vec<lir::Route>, String> {
@@ -546,11 +745,38 @@ impl<'a> Lowering<'a> {
             module_order,
             program.bootstrap.global_prefix.as_ref(),
         );
-        let global_pipes = self.global_pipes();
+        let global_guards = self.global_enhancers(EnhancerKind::Guard, module_order)?;
+        let global_interceptors = self.global_enhancers(EnhancerKind::Interceptor, module_order)?;
+        let global_pipes = self.global_enhancers(EnhancerKind::Pipe, module_order)?;
         let mut out = Vec::new();
         for route in mapped {
             let controller = route.controller;
             let r = route.route;
+            let list = |kind: EnhancerKind,
+                        global: &[lir::Enhancer],
+                        own: &mut dyn Iterator<Item = &Enhancer>|
+             -> Result<Vec<lir::Enhancer>, String> {
+                let mut list = global.to_vec();
+                for enhancer in own {
+                    list.push(self.enhancer(
+                        kind,
+                        enhancer,
+                        route.module,
+                        lir::Role::Injectable,
+                    )?);
+                }
+                Ok(list)
+            };
+            let guards = list(
+                EnhancerKind::Guard,
+                &global_guards,
+                &mut controller.guards.iter().chain(&r.guards),
+            )?;
+            let interceptors = list(
+                EnhancerKind::Interceptor,
+                &global_interceptors,
+                &mut controller.interceptors.iter().chain(&r.interceptors),
+            )?;
             let mut params = Vec::new();
             // `Object.keys(ROUTE_ARGS_METADATA)`: the last parameter first.
             for (index, param) in r.params.iter().enumerate().rev() {
@@ -559,18 +785,11 @@ impl<'a> Lowering<'a> {
                 let pipes = if param.decorator == ParamDecorator::Headers {
                     Vec::new()
                 } else {
-                    global_pipes
-                        .iter()
-                        .cloned()
-                        .chain(
-                            controller
-                                .pipes
-                                .iter()
-                                .chain(&r.pipes)
-                                .chain(&param.pipes)
-                                .filter_map(pipe),
-                        )
-                        .collect()
+                    list(
+                        EnhancerKind::Pipe,
+                        &global_pipes,
+                        &mut controller.pipes.iter().chain(&r.pipes).chain(&param.pipes),
+                    )?
                 };
                 let key = param.key.clone();
                 let (extract, param_type) = match param.decorator {
@@ -643,6 +862,8 @@ impl<'a> Lowering<'a> {
                 handler_name: r.handler.clone(),
                 class_metadata: self.metadata(&controller.metadata, &controller.source)?,
                 handler_metadata: self.metadata(&r.metadata, &r.source)?,
+                guards,
+                interceptors,
                 params,
                 arity: r.params.len() as u32,
             });
@@ -664,6 +885,8 @@ impl<'a> Lowering<'a> {
                     this: None,
                     module: None,
                     url: true,
+                    kinds: &[],
+                    entity: None,
                 },
                 Body::Statements(&b.after_listen),
             )?;
@@ -693,6 +916,7 @@ impl<'a> Lowering<'a> {
             shutdown_signals: (!b.shutdown_hooks.is_empty())
                 .then(|| shutdown_signals(&b.shutdown_hooks)),
             after_listen,
+            layers: Vec::new(),
         })
     }
 
@@ -702,6 +926,7 @@ impl<'a> Lowering<'a> {
             lowering: self,
             source: spec.source,
             this: spec.this,
+            entity: spec.entity,
             module: spec.module,
             is_async: spec.is_async,
             in_closure: false,
@@ -710,9 +935,14 @@ impl<'a> Lowering<'a> {
             closures: Vec::new(),
             url: None,
         };
-        for param in spec.params {
+        for (i, param) in spec.params.iter().enumerate() {
             let slot = builder.slot();
-            builder.bind(param, Binding::Slot(slot));
+            let binding = match spec.kinds.get(i) {
+                Some(ParamKind::Context) => Binding::Context(slot),
+                Some(ParamKind::CallHandler) => Binding::Next(slot),
+                Some(ParamKind::Value) | None => Binding::Slot(slot),
+            };
+            builder.bind(param, binding);
         }
         // `after_listen` gets the URL `await app.getUrl()` resolves to.
         if spec.url {
@@ -725,15 +955,63 @@ impl<'a> Lowering<'a> {
                 builder.expr(value, &mut code)?;
                 code.push(lir::Op::Return);
             }
+            Body::Constructor(entity) => {
+                // The fields, defined or assigned, then the body.
+                for f in &entity.fields {
+                    code.push(lir::Op::This);
+                    builder.expr(&f.value, &mut code)?;
+                    code.push(if entity.define_fields {
+                        lir::Op::Define {
+                            key: f.name.clone(),
+                        }
+                    } else {
+                        lir::Op::Set {
+                            key: f.name.clone(),
+                        }
+                    });
+                }
+                builder.statements(&entity.constructor, &mut code)?;
+            }
+            Body::Transform(transform) => {
+                // `({ value: v, key, obj, type })`: copies of the arguments, and
+                // `TransformationType.CLASS_TO_PLAIN`.
+                for binding in &transform.bindings {
+                    match binding.field.as_str() {
+                        "value" => code.push(lir::Op::Load { slot: 0 }),
+                        "key" => code.push(lir::Op::Load { slot: 1 }),
+                        "obj" => code.push(lir::Op::Load { slot: 2 }),
+                        "type" => code.push(lir::Op::Number { value: 1.0 }),
+                        other => return Err(format!("unknown transform field `{other}`")),
+                    }
+                    let slot = builder.slot();
+                    code.push(lir::Op::Store { slot });
+                    builder.bind(&binding.name, Binding::Slot(slot));
+                }
+                builder.statements(&transform.body, &mut code)?;
+            }
         }
         let (locals, closures) = (builder.locals, builder.closures);
+        let param_kinds = if spec.kinds.iter().all(|k| *k == ParamKind::Value) {
+            Vec::new()
+        } else {
+            spec.kinds
+                .iter()
+                .map(|kind| match kind {
+                    ParamKind::Value => lir::ParamKind::Value,
+                    ParamKind::Context => lir::ParamKind::Context,
+                    ParamKind::CallHandler => lir::ParamKind::CallHandler,
+                })
+                .collect()
+        };
         Ok(lir::Function {
             name: spec.name,
             source: lir_source(spec.source),
             params: spec.params.len() as u32 + u32::from(spec.url),
+            param_kinds,
             locals,
             is_async: spec.is_async,
             class: spec.this.map(|t| t.index),
+            entity: spec.entity,
             code,
             closures,
         })
@@ -742,6 +1020,10 @@ impl<'a> Lowering<'a> {
 
 /// What a function is, besides its body.
 struct Spec<'s, 'a> {
+    /// What each parameter is (empty: all values).
+    kinds: &'s [ParamKind],
+    /// The entity whose instance is `this`.
+    entity: Option<u32>,
     /// `Class.method`, for messages.
     name: String,
     source: &'s Source,
@@ -758,6 +1040,10 @@ enum Body<'b> {
     Statements(&'b [Stmt]),
     /// `return value;`
     Return(&'b Expr),
+    /// An entity's field initializers and constructor body.
+    Constructor(&'b Entity),
+    /// A `@Transform()` function: its bindings, then its body.
+    Transform(&'b crate::ir::EntityTransform),
 }
 
 /// The class whose method is being lowered.
@@ -773,6 +1059,10 @@ enum Binding {
     Slot(u32),
     Closure(u32),
     Global(u32),
+    /// The `ExecutionContext` parameter in this slot.
+    Context(u32),
+    /// The `CallHandler` parameter in this slot.
+    Next(u32),
 }
 
 /// Lowers the statements of one function.
@@ -780,6 +1070,8 @@ struct Builder<'l, 'a> {
     lowering: &'l mut Lowering<'a>,
     source: &'l Source,
     this: Option<&'l ThisClass<'a>>,
+    /// The entity whose instance is `this` ([`lir::Op::This`]).
+    entity: Option<u32>,
     module: Option<usize>,
     is_async: bool,
     in_closure: bool,
@@ -1011,6 +1303,11 @@ impl Builder<'_, '_> {
                     self.unsupported("an arrow function used as a value");
                     code.push(Op::Undefined);
                 }
+                Some(Binding::Context(_) | Binding::Next(_)) => {
+                    return Err(format!(
+                        "`{name}` is an `ExecutionContext` or a `CallHandler` used as a value"
+                    ));
+                }
                 None => return Err(format!("unknown local `{name}`")),
             },
             Expr::Field { name } => {
@@ -1227,36 +1524,100 @@ impl Builder<'_, '_> {
                 self.expr(ms, code)?;
                 code.push(Op::Delay);
             }
-            Expr::ContextRequest { .. } => {
-                self.unsupported("`context.switchToHttp().getRequest()`");
-                code.push(Op::Undefined);
+            Expr::ContextRequest { context } => {
+                let param = self.context(context)?;
+                code.push(Op::ContextRequest { param });
             }
-            Expr::ContextName { .. } => {
-                self.unsupported("`context.getClass()` and `context.getHandler()`");
-                code.push(Op::Undefined);
+            Expr::ContextName { context, target } => {
+                let param = self.context(context)?;
+                code.push(Op::ContextName {
+                    param,
+                    target: reflect_target(*target),
+                });
             }
-            Expr::Reflect { .. } => {
-                self.unsupported("`Reflector`");
-                code.push(Op::Undefined);
+            Expr::Reflect {
+                method,
+                key,
+                context,
+                targets,
+            } => {
+                let param = self.context(context)?;
+                code.push(Op::Reflect {
+                    param,
+                    method: match method {
+                        ReflectMethod::Get => lir::ReflectMethod::Get,
+                        ReflectMethod::GetAllAndOverride => lir::ReflectMethod::GetAllAndOverride,
+                        ReflectMethod::GetAllAndMerge => lir::ReflectMethod::GetAllAndMerge,
+                    },
+                    key: meta_key(key),
+                    targets: targets.iter().map(|t| reflect_target(*t)).collect(),
+                });
             }
-            Expr::RequestQuery { .. } => {
-                self.unsupported("`request.query`");
-                code.push(Op::Undefined);
+            Expr::RequestQuery { object } => {
+                self.expr(object, code)?;
+                code.push(Op::RequestQuery);
             }
-            Expr::Handle { .. } => {
-                self.unsupported("`next.handle()`");
-                code.push(Op::Undefined);
+            Expr::Handle { next } => match self.lookup(next) {
+                Some(Binding::Next(param)) => code.push(Op::Handle { param }),
+                _ => return Err(format!("`{next}` is not a `CallHandler` parameter")),
+            },
+            Expr::RxPipe {
+                source,
+                callee,
+                operators,
+            } => {
+                self.expr(source, code)?;
+                let mut lowered = Vec::new();
+                for operator in operators {
+                    let Expr::Arrow { params, body } = &operator.callback else {
+                        return Err("an RxJS operator takes an arrow function".to_owned());
+                    };
+                    if params.len() > 2 {
+                        return Err("an operator callback takes at most two parameters".to_owned());
+                    }
+                    lowered.push(lir::RxOperator {
+                        kind: match operator.kind {
+                            RxOperatorKind::Map => lir::RxOperatorKind::Map,
+                            RxOperatorKind::Tap => lir::RxOperatorKind::Tap,
+                        },
+                        closure: self.closure(params, body)?,
+                    });
+                }
+                code.push(Op::RxPipe {
+                    callee: callee.clone(),
+                    operators: lowered,
+                });
             }
-            Expr::RxPipe { .. } => {
-                self.unsupported("RxJS `pipe()`");
-                code.push(Op::Undefined);
+            Expr::New { class, args } => {
+                let entity = self
+                    .lowering
+                    .program
+                    .entities
+                    .iter()
+                    .position(|e| &e.id == class)
+                    .ok_or_else(|| format!("`new {class}()` of no entity"))?;
+                self.exprs(args, code)?;
+                code.push(Op::New {
+                    entity: entity as u32,
+                    argc: args.len() as u32,
+                });
             }
-            Expr::New { .. } | Expr::This => {
-                self.unsupported("a class created with `new`");
-                code.push(Op::Undefined);
+            Expr::This => {
+                if self.entity.is_none() {
+                    return Err("`this` outside an entity's code".to_owned());
+                }
+                code.push(Op::This);
             }
         }
         Ok(())
+    }
+
+    /// The slot of the `ExecutionContext` parameter `name`.
+    fn context(&self, name: &str) -> Result<u32, String> {
+        match self.lookup(name) {
+            Some(Binding::Context(slot)) => Ok(slot),
+            _ => Err(format!("`{name}` is not an `ExecutionContext` parameter")),
+        }
     }
 
     fn local_slot(&self, name: &str) -> Result<u32, String> {
@@ -1470,6 +1831,7 @@ impl Builder<'_, '_> {
     }
 }
 
+/// One of Nest's parse pipes.
 fn pipe(enhancer: &Enhancer) -> Option<lir::Enhancer> {
     match enhancer {
         Enhancer::ParsePipe { pipe } => Some(lir::Enhancer::ParsePipe {
@@ -1480,6 +1842,13 @@ fn pipe(enhancer: &Enhancer) -> Option<lir::Enhancer> {
             },
         }),
         _ => None,
+    }
+}
+
+fn reflect_target(target: ReflectTarget) -> lir::ReflectTarget {
+    match target {
+        ReflectTarget::Handler => lir::ReflectTarget::Handler,
+        ReflectTarget::Class => lir::ReflectTarget::Class,
     }
 }
 

@@ -12,6 +12,10 @@
 //! [`Op::Await`] it awaits `js::await_value`, so the runtime's microtask queue suspends
 //! and resumes it exactly like a native async method (docs/architecture.md, "Promises
 //! and await"). A plain function runs the same interpreter to completion at once.
+//!
+//! A frame holds what a call can refer to besides its slots: the class instance or
+//! entity object that is `this`, and the `ExecutionContext` and `CallHandler` a guard
+//! or an interceptor gets (they are no JavaScript values, so they have no slot value).
 
 use std::{
     future::Future,
@@ -20,12 +24,15 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-use nest_ultrafast_lir::{self as lir, ArrayMethod, BinaryOp, GlobalFunction, ObjectEntry, Op};
+use nest_ultrafast_lir::{
+    self as lir, ArrayMethod, BinaryOp, GlobalFunction, ObjectEntry, Op, ReflectMethod,
+    ReflectTarget, RxOperatorKind,
+};
 use nest_ultrafast_runtime::{
     Outcome, Thrown, Value,
     di::{self, Field, Injected},
     js::{self, Object},
-    pipeline,
+    pipeline::{self, CallHandler, ExecutionContext, Reflect, Target},
 };
 
 /// An instance of a class of the application: its injected dependencies (by
@@ -40,6 +47,8 @@ pub struct Instance {
 pub struct Vm {
     pub program: &'static lir::Program,
     globals: std::sync::OnceLock<Vec<Value>>,
+    /// The runtime's class of each entity ([`lir::Program::entities`]).
+    entities: std::sync::OnceLock<Vec<&'static js::Class>>,
 }
 
 /// How a block ended.
@@ -48,9 +57,32 @@ enum Flow {
     End,
 }
 
-/// The slots of one call, and `this`.
+/// What a call gets besides its arguments.
+#[derive(Clone, Default)]
+pub struct Call {
+    /// The instance of a class of the application whose method runs.
+    pub this: Option<Arc<Instance>>,
+    /// The object that is `this` in an entity's code.
+    pub object: Option<Value>,
+    /// A guard's or an interceptor's `ExecutionContext`.
+    pub context: Option<Arc<ExecutionContext>>,
+    /// An interceptor's `CallHandler`.
+    pub next: Option<CallHandler>,
+}
+
+impl Call {
+    pub fn method(this: Arc<Instance>) -> Call {
+        Call {
+            this: Some(this),
+            ..Call::default()
+        }
+    }
+}
+
+/// The slots of one call, and what [`Call`] gave it.
+#[derive(Clone)]
 struct Frame {
-    this: Option<Arc<Instance>>,
+    call: Call,
     slots: Vec<Value>,
 }
 
@@ -64,7 +96,72 @@ impl Vm {
         Vm {
             program,
             globals: std::sync::OnceLock::new(),
+            entities: std::sync::OnceLock::new(),
         }
+    }
+
+    /// Makes the runtime's class of every entity: its getters and `@Transform()`
+    /// functions are calls into this VM. Done once, before anything runs.
+    pub fn init_entities(&'static self) -> Result<(), Thrown> {
+        fn leak<T>(items: Vec<T>) -> &'static [T] {
+            Box::leak(items.into_boxed_slice())
+        }
+        let mut classes = Vec::new();
+        for entity in &self.program.entities {
+            let getters = entity
+                .getters
+                .iter()
+                .map(|getter| -> (&'static str, js::Getter) {
+                    let f = getter.function;
+                    let call = move |this: &Value| -> Outcome {
+                        self.invoke(
+                            f,
+                            Call {
+                                object: Some(this.clone()),
+                                ..Call::default()
+                            },
+                            Vec::new(),
+                        )
+                    };
+                    (&getter.name, Box::leak(Box::new(call)))
+                })
+                .collect();
+            let transforms = entity
+                .transforms
+                .iter()
+                .map(|t| -> (&'static str, &'static [js::Transform]) {
+                    let functions = t
+                        .functions
+                        .iter()
+                        .map(|&f| -> js::Transform {
+                            let call = move |value: Value, key: Value, obj: Value| -> Outcome {
+                                self.invoke(
+                                    f,
+                                    Call {
+                                        object: Some(obj.clone()),
+                                        ..Call::default()
+                                    },
+                                    vec![value, key, obj],
+                                )
+                            };
+                            Box::leak(Box::new(call))
+                        })
+                        .collect();
+                    (&t.property, leak(functions))
+                })
+                .collect();
+            let names = |list: &'static [String]| leak(list.iter().map(String::as_str).collect());
+            classes.push(&*Box::leak(Box::new(js::Class {
+                name: &entity.name,
+                getters: leak(getters),
+                exposed: names(&entity.exposed),
+                excluded: names(&entity.excluded),
+                transforms: leak(transforms),
+            })));
+        }
+        self.entities
+            .set(classes)
+            .map_err(|_| invalid("entities set twice"))
     }
 
     /// Evaluates the arguments of the dynamic modules, in order.
@@ -87,12 +184,24 @@ impl Vm {
         this: Option<Arc<Instance>>,
         args: Vec<Value>,
     ) -> Outcome {
+        self.invoke(
+            function,
+            Call {
+                this,
+                ..Call::default()
+            },
+            args,
+        )
+    }
+
+    /// [`Vm::call`] with everything a [`Call`] can give.
+    pub fn invoke(&'static self, function: lir::FuncId, call: Call, args: Vec<Value>) -> Outcome {
         let f = &self.program.functions[function as usize];
         let mut slots = vec![Value::Undefined; f.locals as usize];
         for (slot, arg) in slots.iter_mut().zip(args).take(f.params as usize) {
             *slot = arg;
         }
-        let mut frame = Frame { this, slots };
+        let mut frame = Frame { call, slots };
         if f.is_async {
             Ok(js::async_fn(async move {
                 let flow = self.run(&mut frame, &f.code, &f.closures).await?;
@@ -164,6 +273,52 @@ impl Vm {
             frame.slots[slot as usize] = args.next().unwrap_or(Value::Undefined);
         }
         Ok(flow_value(self.run_sync(frame, &closure.code, closures)?))
+    }
+
+    /// `new Entity(args)`: the object, after the field initializers and the constructor
+    /// ran with it as `this`.
+    fn construct_entity(&'static self, index: u32, args: Vec<Value>) -> Outcome {
+        let class = self
+            .entities
+            .get()
+            .and_then(|classes| classes.get(index as usize))
+            .ok_or_else(|| invalid("an entity used before the entities were made"))?;
+        let object = Value::from_object(Object::instance_of_class(class));
+        let constructor = self.program.entities[index as usize].constructor;
+        self.invoke(
+            constructor,
+            Call {
+                object: Some(object.clone()),
+                ..Call::default()
+            },
+            args,
+        )?;
+        Ok(object)
+    }
+
+    /// `source.pipe(...)`: each operator's callback runs, after this call returned, on
+    /// a copy of the frame as it is now.
+    fn rx_pipe(
+        &'static self,
+        frame: &Frame,
+        closures: &'static [lir::Closure],
+        source: &Value,
+        callee: &str,
+        operators: &'static [lir::RxOperator],
+    ) -> Outcome {
+        let mut built = Vec::new();
+        for operator in operators {
+            let (snapshot, closure) = (frame.clone(), operator.closure);
+            let callback = move |value: Value, index: Value| -> Outcome {
+                let mut frame = snapshot.clone();
+                self.call_closure(&mut frame, closures, closure, vec![value, index])
+            };
+            built.push(match operator.kind {
+                RxOperatorKind::Map => pipeline::map(callback),
+                RxOperatorKind::Tap => pipeline::tap(callback),
+            });
+        }
+        pipeline::rx_pipe(source, callee, built)
     }
 
     fn global(&self, index: u32) -> Result<Value, Thrown> {
@@ -383,6 +538,56 @@ impl Vm {
                     let ms = pop(&mut stack)?;
                     stack.push(js::timers::delay(&ms)?);
                 }
+                Op::This => stack.push(
+                    frame
+                        .call
+                        .object
+                        .clone()
+                        .ok_or_else(|| invalid("`this` outside an entity"))?,
+                ),
+                Op::New { entity, argc } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    stack.push(self.construct_entity(*entity, args)?);
+                }
+                Op::Define { key } => {
+                    let value = pop(&mut stack)?;
+                    let object = pop(&mut stack)?;
+                    js::define_field(&object, key, value);
+                }
+                Op::ContextRequest { .. } => stack.push(context(frame)?.request()),
+                Op::ContextName { target, .. } => {
+                    stack.push(context(frame)?.name(target_of(*target)))
+                }
+                Op::Reflect {
+                    method,
+                    key,
+                    targets,
+                    ..
+                } => {
+                    let method = match method {
+                        ReflectMethod::Get => Reflect::Get,
+                        ReflectMethod::GetAllAndOverride => Reflect::GetAllAndOverride,
+                        ReflectMethod::GetAllAndMerge => Reflect::GetAllAndMerge,
+                    };
+                    let targets: Vec<Target> = targets.iter().map(|t| target_of(*t)).collect();
+                    stack.push(context(frame)?.reflect(method, key, &targets)?);
+                }
+                Op::RequestQuery => {
+                    let request = pop(&mut stack)?;
+                    stack.push(pipeline::request_query(&request)?);
+                }
+                Op::Handle { .. } => {
+                    let next = frame
+                        .call
+                        .next
+                        .as_ref()
+                        .ok_or_else(|| invalid("`next.handle()` without a `CallHandler`"))?;
+                    stack.push(next.handle());
+                }
+                Op::RxPipe { callee, operators } => {
+                    let source = pop(&mut stack)?;
+                    stack.push(self.rx_pipe(frame, closures, &source, callee, operators)?);
+                }
             }
         }
     }
@@ -397,9 +602,25 @@ fn flow_value(flow: Flow) -> Value {
 
 fn this(frame: &Frame) -> Result<&Arc<Instance>, Thrown> {
     frame
+        .call
         .this
         .as_ref()
         .ok_or_else(|| invalid("`this` outside a method"))
+}
+
+fn context(frame: &Frame) -> Result<&Arc<ExecutionContext>, Thrown> {
+    frame
+        .call
+        .context
+        .as_ref()
+        .ok_or_else(|| invalid("an `ExecutionContext` the call did not get"))
+}
+
+fn target_of(target: ReflectTarget) -> Target {
+    match target {
+        ReflectTarget::Handler => Target::Handler,
+        ReflectTarget::Class => Target::Class,
+    }
 }
 
 fn pop(stack: &mut Vec<Value>) -> Result<Value, Thrown> {

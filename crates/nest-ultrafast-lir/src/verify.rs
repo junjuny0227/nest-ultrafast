@@ -2,7 +2,10 @@
 //! the engine then indexes without checking, and a corrupt or hand-edited payload is
 //! an error at startup instead of a crash in the middle of a request.
 
-use crate::{Class, Export, FieldInit, Function, Metatype, Op, Program, Provide, Receiver, Token};
+use crate::{
+    Class, Enhancer, Export, FieldInit, Function, Metatype, Op, ParamKind, Program, Provide,
+    Receiver, Token,
+};
 
 pub fn verify(program: &Program) -> Result<(), String> {
     let functions = program.functions.len();
@@ -16,8 +19,43 @@ pub fn verify(program: &Program) -> Result<(), String> {
         }
     };
     graph(program)?;
-    if program.classes.len() > program.graph.classes.len() {
+    // The application's classes, the packages' classes, then classes that are only
+    // tokens (which the container never creates).
+    if program.classes.len() + program.package_classes.len() > program.graph.classes.len() {
         return Err("more classes than the graph has".to_owned());
+    }
+    let packages = program.packages.len();
+    for class in &program.package_classes {
+        if class.package as usize >= packages {
+            return Err(format!("package class `{}` of no package", class.name));
+        }
+    }
+    for layers in &program.bootstrap.layers {
+        if layers.package as usize >= packages {
+            return Err("layers of no package".to_owned());
+        }
+    }
+    for &class in &program.instances {
+        if class as usize >= program.classes.len() {
+            return Err(format!("`new` of class {class}, which does not exist"));
+        }
+    }
+    for (index, entity) in program.entities.iter().enumerate() {
+        let what = format!("entity `{}`", entity.name);
+        let ids = std::iter::once(entity.constructor)
+            .chain(entity.getters.iter().map(|g| g.function))
+            .chain(
+                entity
+                    .transforms
+                    .iter()
+                    .flat_map(|t| t.functions.iter().copied()),
+            );
+        for id in ids {
+            function(id, &what)?;
+            if program.functions[id as usize].entity != Some(index as u32) {
+                return Err(format!("{what} has a function of another `this`"));
+            }
+        }
     }
     for &id in program
         .globals
@@ -67,11 +105,75 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 return Err(format!("{what} names a DTO that does not exist"));
             }
         }
+        let pipes = route.params.iter().flat_map(|p| &p.pipes);
+        for enhancer in route.guards.iter().chain(&route.interceptors).chain(pipes) {
+            self::enhancer(program, enhancer).map_err(|error| format!("{what}: {error}"))?;
+        }
     }
     for f in &program.functions {
         function_body(program, f).map_err(|error| format!("`{}`: {error}", f.name))?;
     }
     Ok(())
+}
+
+fn enhancer(program: &Program, enhancer: &Enhancer) -> Result<(), String> {
+    let method = |id: u32, class: u32| -> Result<(), String> {
+        match program.functions.get(id as usize) {
+            Some(f) if f.class == Some(class) => Ok(()),
+            Some(f) => Err(format!("`{}` is not a method of the enhancer", f.name)),
+            None => Err(format!("function {id} does not exist")),
+        }
+    };
+    let module = |m: u32| -> Result<(), String> {
+        if (m as usize) < program.graph.modules.len() {
+            Ok(())
+        } else {
+            Err(format!("module {m} does not exist"))
+        }
+    };
+    match enhancer {
+        Enhancer::ParsePipe { .. }
+        | Enhancer::ValidationPipe { .. }
+        | Enhancer::ClassSerializer => Ok(()),
+        Enhancer::Class {
+            module: m,
+            class,
+            method: id,
+            ..
+        } => {
+            module(*m)?;
+            if *class as usize >= program.classes.len() {
+                return Err(format!("enhancer class {class} does not exist"));
+            }
+            method(*id, *class)
+        }
+        Enhancer::Instance {
+            instance,
+            method: id,
+            ..
+        } => {
+            let class = program
+                .instances
+                .get(*instance as usize)
+                .ok_or_else(|| format!("instance {instance} does not exist"))?;
+            method(*id, *class)
+        }
+        Enhancer::Package {
+            package,
+            module: m,
+            class,
+            ..
+        } => {
+            module(*m)?;
+            let own = (*class as usize)
+                .checked_sub(program.classes.len())
+                .and_then(|i| program.package_classes.get(i));
+            match own {
+                Some(c) if c.package == *package => Ok(()),
+                _ => Err(format!("class {class} is not a class of package {package}")),
+            }
+        }
+    }
 }
 
 fn graph(program: &Program) -> Result<(), String> {
@@ -158,6 +260,14 @@ fn function_body(program: &Program, f: &Function) -> Result<(), String> {
     if f.params > f.locals {
         return Err("more parameters than slots".to_owned());
     }
+    if !f.param_kinds.is_empty() && f.param_kinds.len() != f.params as usize {
+        return Err("parameter kinds for some parameters only".to_owned());
+    }
+    if let Some(entity) = f.entity
+        && entity as usize >= program.entities.len()
+    {
+        return Err(format!("entity {entity} does not exist"));
+    }
     let class = match f.class {
         Some(c) => Some(
             program
@@ -200,6 +310,15 @@ impl Scope<'_> {
         match (self.function.class, self.class) {
             (Some(index), Some(class)) => Ok((index, class)),
             _ => Err("`this` in a function without one".to_owned()),
+        }
+    }
+
+    /// Parameter `slot`, which must be of `kind`.
+    fn param(&self, slot: u32, kind: ParamKind) -> Result<(), String> {
+        if self.function.param_kinds.get(slot as usize) == Some(&kind) {
+            Ok(())
+        } else {
+            Err(format!("slot {slot} is no {kind:?} parameter"))
         }
     }
 
@@ -266,6 +385,23 @@ fn block(scope: &Scope<'_>, code: &[Op]) -> Result<(), String> {
             Op::And { right } | Op::Or { right } | Op::Nullish { right } => block(scope, right)?,
             Op::Await if !scope.awaits => {
                 return Err("`await` outside an async function".to_owned());
+            }
+            Op::This if scope.function.entity.is_none() => {
+                return Err("`this` of an entity outside its code".to_owned());
+            }
+            Op::New { entity, .. } if *entity as usize >= scope.program.entities.len() => {
+                return Err(format!("entity {entity} does not exist"));
+            }
+            Op::ContextRequest { param }
+            | Op::ContextName { param, .. }
+            | Op::Reflect { param, .. } => scope.param(*param, ParamKind::Context)?,
+            Op::Handle { param } => scope.param(*param, ParamKind::CallHandler)?,
+            Op::RxPipe { operators, .. } => {
+                for operator in operators {
+                    if operator.closure as usize >= scope.function.closures.len() {
+                        return Err(format!("closure {} does not exist", operator.closure));
+                    }
+                }
             }
             _ => {}
         }

@@ -5,6 +5,7 @@
 //! version and indices, and runs it ([`app`], [`vm`]).
 
 pub mod app;
+pub mod packages;
 pub mod vm;
 
 use std::process::ExitCode;

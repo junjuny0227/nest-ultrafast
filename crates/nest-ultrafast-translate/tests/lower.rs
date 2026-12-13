@@ -266,30 +266,93 @@ fn the_program_round_trips_and_verifies() {
 }
 
 #[test]
-fn what_the_engine_cannot_run_is_a_located_diagnostic() {
-    // The global `ValidationPipe` of the document.
-    let found = lower(&ir(|_| {})).unwrap().unwrap_err();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[0].code, "NU0011");
+fn enhancers_are_lowered_in_nest_order_with_their_arguments() {
+    // The global `ValidationPipe`, then a guard class with `canActivate(context)` on
+    // the route: the guard's method gets the context, the pipe applies to every
+    // pipeable parameter before the parameter's own pipes.
+    let program = lower(&ir(|json| {
+        let methods = &mut json["providers"][0]["methods"];
+        methods.as_array_mut().unwrap().push(serde_json::json!({
+            "name": "canActivate", "params": ["context"], "paramKinds": ["context"], "async": false,
+            "source": { "file": "src/cats.service.ts", "line": 20, "column": 3 },
+            "body": [{ "kind": "return", "value": { "kind": "contextName", "context": "context", "target": "handler" } }]
+        }));
+        let route = &mut json["controllers"][1]["routes"][0];
+        route["guards"] = serde_json::json!([{ "kind": "class", "class": "CatsService" }]);
+    }))
+    .unwrap()
+    .unwrap();
+    let find = &program.routes[1];
+    let can_activate = function_index(&program, "CatsService.canActivate");
     assert_eq!(
-        (found[0].file.as_str(), found[0].line, found[0].column),
-        ("src/main.ts", 6, 22)
+        find.guards,
+        vec![lir::Enhancer::Class {
+            module: 1,
+            class: 0,
+            role: lir::Role::Injectable,
+            method: can_activate,
+            args: vec![lir::EnhancerArg::Context],
+        }]
     );
-    assert!(found[0].message.contains("pipes other than `ParseIntPipe`"));
-    // A guard on a route stops the lowering before the bodies (the body's
-    // `context.switchToHttp()` would be the next diagnostic).
+    assert_eq!(
+        find.params[1].pipes[0],
+        lir::Enhancer::ValidationPipe {
+            options: lir::ValidationOptions {
+                whitelist: Some(true),
+                ..Default::default()
+            }
+        }
+    );
+    assert!(matches!(
+        find.params[1].pipes[1],
+        lir::Enhancer::ParsePipe { .. }
+    ));
+    // `@Headers()` gets no pipes, not even the global ones.
+    assert!(find.params[0].pipes.is_empty());
+    // The context is no value: its slot is named by the instruction that reads it.
+    let guard = &program.functions[can_activate as usize];
+    assert_eq!(guard.param_kinds, vec![lir::ParamKind::Context]);
+    assert_eq!(
+        guard.code,
+        vec![
+            Op::ContextName {
+                param: 0,
+                target: lir::ReflectTarget::Handler
+            },
+            Op::Return
+        ]
+    );
+    // A provider's method that takes a context cannot be called by name.
+    let names: Vec<&str> = program.classes[0]
+        .dispatch
+        .as_ref()
+        .unwrap()
+        .iter()
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(names, vec!["create", "findOne"]);
+}
+
+#[test]
+fn what_the_engine_cannot_run_is_a_located_diagnostic() {
+    // An arrow function as a value (not called, not a callback): nothing in LIR holds a
+    // function as a value, so the build stops where the function is.
     let found = lower(&ir(|json| {
         without_global_pipe(json);
         let route = &mut json["controllers"][1]["routes"][1];
-        route["guards"] = serde_json::json!([{ "kind": "class", "class": "CatsService" }]);
-        route["body"] = serde_json::json!([{ "kind": "return", "value": { "kind": "contextRequest", "context": "ctx" } }]);
+        route["body"] = serde_json::json!([{ "kind": "return", "value": { "kind": "arrow", "params": [], "body": [] } }]);
     }))
     .unwrap()
     .unwrap_err();
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(found[0].message.contains("guards"));
+    assert_eq!(found[0].code, "NU0011");
+    assert!(
+        found[0]
+            .message
+            .contains("an arrow function used as a value")
+    );
     assert_eq!(
-        (found[0].file.as_str(), found[0].line),
-        ("src/cats.controller.ts", 15)
+        (found[0].file.as_str(), found[0].line, found[0].column),
+        ("src/cats.controller.ts", 15, 3)
     );
 }

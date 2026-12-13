@@ -5,6 +5,8 @@
 
 use serde::Deserialize;
 
+use nest_ultrafast_lir::packages::{self as lir, cache_manager as engine};
+
 use super::{ModuleShape, Package, PackageClass, PackageDep, PackageToken, Provided};
 use crate::ir::{EnhancerKind, PackageModule, Program};
 
@@ -54,6 +56,14 @@ impl Package for CacheManager {
         Ok(None)
     }
 
+    fn layers(
+        &self,
+        _module: &PackageModule,
+        _program: &Program,
+    ) -> Result<Option<serde_json::Value>, String> {
+        Ok(None)
+    }
+
     /// `{ global: options.isGlobal, module: CacheModule, providers: [createCacheManager(),
     /// { provide: Cache, useExisting: CACHE_MANAGER }, { provide: MODULE_OPTIONS_TOKEN,
     /// useValue: options }], exports: [CACHE_MANAGER, Cache] }`. The options provider is
@@ -70,11 +80,12 @@ impl Package for CacheManager {
             global: options.is_global.unwrap_or(false),
             classes: vec![PackageClass {
                 key: key.clone(),
-                name: "CACHE_MANAGER".to_owned(),
+                name: engine::CACHE_MANAGER.to_owned(),
                 deps: Vec::new(),
                 factory: Some(format!(
                     "Factory::new(|_| {RUNTIME}::Cache::construct({ttl})).dispatch({RUNTIME}::Cache::dispatch)"
                 )),
+                engine: Some(lir::write(&engine::CacheManager { ttl: options.ttl })),
             }],
             providers: vec![
                 (manager.clone(), Provided::Class(key)),
@@ -95,11 +106,12 @@ impl Package for CacheManager {
                 name: "Cache".to_owned(),
                 deps: Vec::new(),
                 factory: None,
+                engine: None,
             },
             // `constructor(@Inject(CACHE_MANAGER) cacheManager, reflector: Reflector)`
             PackageClass {
-                key: "CacheInterceptor".to_owned(),
-                name: "CacheInterceptor".to_owned(),
+                key: engine::CACHE_INTERCEPTOR.to_owned(),
+                name: engine::CACHE_INTERCEPTOR.to_owned(),
                 deps: vec![
                     PackageDep {
                         token: PackageToken::Name("CACHE_MANAGER".to_owned()),
@@ -113,6 +125,7 @@ impl Package for CacheManager {
                 factory: Some(format!(
                     "Factory::new({RUNTIME}::CacheInterceptor::construct)"
                 )),
+                engine: Some(lir::no_data()),
             },
         ]
     }

@@ -26,6 +26,13 @@
 //! - [`Package::items`]: Rust items the package's factories use, built from the whole
 //!   program (the listeners of `@OnEvent()` methods).
 //!
+//! For engine mode the same package module describes the same things as data of the
+//! lowered program, in the shapes of `nest_ultrafast_lir::packages`: a class's
+//! [`PackageClass::engine`] factory data, [`Package::layers`] for what `onModuleInit`
+//! mounts and [`Package::data`] for what the whole program contributes. The engine's
+//! package module of the same specifier (`nest_ultrafast_engine::packages`) turns them
+//! into the runtime's factories, layers and enhancers.
+//!
 //! A package module is a module of the container like any other (it takes part in the
 //! scan, the module order and the hook order). Its classes are classes of the graph
 //! after the application's own, so the container resolves, orders and reports them
@@ -58,6 +65,9 @@ pub struct PackageClass {
     /// A Rust expression of type `di::Factory`; `None` for a class that is only a
     /// token (no provider creates it under its own name).
     pub factory: Option<String>,
+    /// The same factory as engine data ([`nest_ultrafast_lir::PackageClass::factory`]):
+    /// `None` exactly when `factory` is.
+    pub engine: Option<serde_json::Value>,
 }
 
 #[derive(Clone, Debug)]
@@ -116,6 +126,26 @@ pub trait Package: Sync {
         module: &PackageModule,
         program: &Program,
     ) -> Result<Option<String>, String>;
+
+    /// [`Package::on_module_init`] as engine data
+    /// ([`nest_ultrafast_lir::PackageLayers::config`]). `Err` is a located `NU0011`: what
+    /// the engine cannot mount.
+    fn layers(
+        &self,
+        module: &PackageModule,
+        program: &Program,
+    ) -> Result<Option<serde_json::Value>, String>;
+
+    /// What the engine's package needs from the whole program
+    /// ([`nest_ultrafast_lir::Package::data`]), like [`Package::items`] for the native
+    /// backend. `class_index` gives the graph index of a class of the application.
+    fn data(
+        &self,
+        _program: &Program,
+        _class_index: &dyn Fn(&str) -> Option<usize>,
+    ) -> Result<serde_json::Value, String> {
+        Ok(serde_json::Value::Null)
+    }
 
     /// The providers, exports and globality of one module call (whose module id is
     /// `id`), with the classes that make its providers.

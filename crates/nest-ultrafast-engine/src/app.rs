@@ -14,11 +14,14 @@ use nest_ultrafast_runtime::{
     pipeline::{
         self, ArgumentMetadata, Handler, Metadata, Metatype, ParamSpec, ParamType, RouteInfo,
     },
-    pipes,
-    validation::{Dto, Rule},
+    pipes, serializer,
+    validation::{self, Dto, Rule},
 };
 
-use crate::vm::{Instance, Vm};
+use crate::{
+    packages::{self, InstanceOf, Kind},
+    vm::{Call, Instance, Vm},
+};
 
 /// Starts the application and serves until the process is stopped, like the
 /// `bootstrap()` of the native backend's `main()`.
@@ -36,15 +39,34 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
 /// `onApplicationBootstrap` run). An error is what the process prints before exiting.
 pub fn build(program: &'static lir::Program) -> Result<App, String> {
     let vm: &'static Vm = Box::leak(Box::new(Vm::new(program)));
+    vm.init_entities()
+        .map_err(|thrown| format!("the entities are invalid: {}", thrown.describe()))?;
+    // `new X()` enhancers, created when their decorator runs: before the dynamic
+    // modules' arguments, as in the native `main()`.
+    let mut instances = Vec::new();
+    for &class in &program.instances {
+        let instance = vm.construct(class, &[]).map_err(|thrown| {
+            format!(
+                "new {}() threw {}",
+                program.classes[class as usize].name,
+                thrown.describe()
+            )
+        })?;
+        instances.push(instance);
+    }
     vm.init_globals().map_err(|thrown| {
         format!(
             "the argument of a dynamic module threw {}",
             thrown.describe()
         )
     })?;
-    let container = Container::start(&graph(&program.graph), code(vm))?;
+    let container = Container::start(&graph(&program.graph), code(vm)?)?;
     let dtos: Vec<Arc<Dto>> = program.dtos.iter().map(dto).collect();
-    let pipes = |list: &[lir::Enhancer]| -> Vec<pipeline::Pipe> { list.iter().map(pipe).collect() };
+    let enhancers = Enhancers {
+        vm,
+        container: &container,
+        instances: &instances,
+    };
 
     let mut app = App::new(port(&program.bootstrap.port));
     for route in &program.routes {
@@ -63,28 +85,34 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         let params = route
             .params
             .iter()
-            .map(|param| ParamSpec {
-                index: param.index as usize,
-                extract: extract(&param.extract),
-                metadata: ArgumentMetadata {
-                    param_type: match param.param_type {
-                        lir::ParamType::Body => ParamType::Body,
-                        lir::ParamType::Query => ParamType::Query,
-                        lir::ParamType::Param => ParamType::Param,
-                        lir::ParamType::Headers => ParamType::Headers,
+            .map(|param| -> Result<ParamSpec, String> {
+                Ok(ParamSpec {
+                    index: param.index as usize,
+                    extract: extract(&param.extract),
+                    metadata: ArgumentMetadata {
+                        param_type: match param.param_type {
+                            lir::ParamType::Body => ParamType::Body,
+                            lir::ParamType::Query => ParamType::Query,
+                            lir::ParamType::Param => ParamType::Param,
+                            lir::ParamType::Headers => ParamType::Headers,
+                        },
+                        data: param.data.as_deref(),
+                        metatype: match &param.metatype {
+                            lir::Metatype::Undefined => Metatype::Undefined,
+                            lir::Metatype::Global { name } => Metatype::Global(name),
+                            lir::Metatype::Dto { index } => {
+                                Metatype::Class(Arc::clone(&dtos[*index as usize]))
+                            }
+                        },
                     },
-                    data: param.data.as_deref(),
-                    metatype: match &param.metatype {
-                        lir::Metatype::Undefined => Metatype::Undefined,
-                        lir::Metatype::Global { name } => Metatype::Global(name),
-                        lir::Metatype::Dto { index } => {
-                            Metatype::Class(Arc::clone(&dtos[*index as usize]))
-                        }
-                    },
-                },
-                pipes: pipes(&param.pipes),
+                    pipes: param
+                        .pipes
+                        .iter()
+                        .map(|e| enhancers.pipe(e))
+                        .collect::<Result<_, _>>()?,
+                })
             })
-            .collect();
+            .collect::<Result<_, String>>()?;
         let handler = route.handler;
         let handler = Handler {
             route: Arc::new(RouteInfo {
@@ -93,8 +121,16 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
                 class_metadata: metadata(&route.class_metadata)?,
                 handler_metadata: metadata(&route.handler_metadata)?,
             }),
-            guards: Vec::new(),
-            interceptors: Vec::new(),
+            guards: route
+                .guards
+                .iter()
+                .map(|e| enhancers.guard(e))
+                .collect::<Result<_, _>>()?,
+            interceptors: route
+                .interceptors
+                .iter()
+                .map(|e| enhancers.interceptor(e))
+                .collect::<Result<_, _>>()?,
             params,
             arity: route.arity as usize,
             call: Box::new(move |args| vm.call(handler, Some(Arc::clone(&controller)), args)),
@@ -106,6 +142,10 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         app = app.route(mapped);
     }
     let bootstrap = &program.bootstrap;
+    // What package modules mount in `onModuleInit`: after the routes, in hook order.
+    for layers in &bootstrap.layers {
+        app = app.layers(packages::of(program, layers.package)?.layers(&layers.config)?);
+    }
     if let Some(function) = bootstrap.after_listen {
         app = app.after_listen(move |url| vm.call(function, None, vec![Value::str(url)]));
     }
@@ -169,13 +209,221 @@ fn extract(extract: &'static lir::Extract) -> pipeline::Extract {
     }
 }
 
-fn pipe(enhancer: &lir::Enhancer) -> pipeline::Pipe {
-    match enhancer {
-        lir::Enhancer::ParsePipe { pipe } => pipeline::parse_pipe(match pipe {
-            lir::ParsePipe::Int => pipes::parse_int,
-            lir::ParsePipe::Float => pipes::parse_float,
-            lir::ParsePipe::Bool => pipes::parse_bool,
-        }),
+/// Makes the guards, interceptors and pipes of the program.
+struct Enhancers<'a> {
+    vm: &'static Vm,
+    container: &'a Container,
+    /// [`lir::Program::instances`]
+    instances: &'a [Arc<Instance>],
+}
+
+/// What an enhancer's method is called with.
+struct Given<'a> {
+    context: Option<&'a Arc<pipeline::ExecutionContext>>,
+    next: Option<pipeline::CallHandler>,
+    value: Value,
+    metadata: Option<&'a ArgumentMetadata>,
+}
+
+/// The call of an enhancer's method: its instance, and its arguments as the lowering
+/// decided them.
+fn enhancer_call(
+    vm: &'static Vm,
+    function: lir::FuncId,
+    this: &Arc<Instance>,
+    args: &[lir::EnhancerArg],
+    given: Given<'_>,
+) -> nest_ultrafast_runtime::Outcome {
+    let values = args
+        .iter()
+        .map(|arg| match arg {
+            lir::EnhancerArg::Value => given.value.clone(),
+            lir::EnhancerArg::Metadata => given.metadata.map_or(Value::Undefined, |m| m.to_js()),
+            // The context and `next` are no values: the frame holds them.
+            lir::EnhancerArg::Context | lir::EnhancerArg::Next | lir::EnhancerArg::Undefined => {
+                Value::Undefined
+            }
+        })
+        .collect();
+    vm.invoke(
+        function,
+        Call {
+            this: Some(Arc::clone(this)),
+            object: None,
+            context: given.context.map(Arc::clone),
+            next: given.next,
+        },
+        values,
+    )
+}
+
+impl Enhancers<'_> {
+    /// The instance, method and arguments of an enhancer of the application.
+    fn target(
+        &self,
+        enhancer: &'static lir::Enhancer,
+    ) -> Option<(Arc<Instance>, lir::FuncId, &'static [lir::EnhancerArg])> {
+        match enhancer {
+            lir::Enhancer::Class {
+                module,
+                class,
+                role,
+                method,
+                args,
+            } => Some((
+                self.container.instance::<Instance>(
+                    *module as usize,
+                    *class as usize,
+                    role_of(*role),
+                ),
+                *method,
+                args,
+            )),
+            lir::Enhancer::Instance {
+                instance,
+                method,
+                args,
+            } => Some((
+                Arc::clone(&self.instances[*instance as usize]),
+                *method,
+                args,
+            )),
+            _ => None,
+        }
+    }
+
+    /// A package's enhancer, through its package.
+    fn package(
+        &self,
+        enhancer: &'static lir::Enhancer,
+        kind: Kind,
+    ) -> Result<packages::Enhancer, String> {
+        let lir::Enhancer::Package {
+            package,
+            name,
+            module,
+            class,
+            role,
+        } = enhancer
+        else {
+            return Err("not a package's enhancer".to_owned());
+        };
+        packages::of(self.vm.program, *package)?.enhancer(
+            name,
+            kind,
+            InstanceOf {
+                container: self.container,
+                module: *module as usize,
+                class: *class as usize,
+                role: role_of(*role),
+            },
+        )
+    }
+
+    fn guard(&self, enhancer: &'static lir::Enhancer) -> Result<pipeline::Guard, String> {
+        let vm = self.vm;
+        if let Some((this, function, args)) = self.target(enhancer) {
+            return Ok(pipeline::guard(move |context| {
+                enhancer_call(
+                    vm,
+                    function,
+                    &this,
+                    args,
+                    Given {
+                        context: Some(context),
+                        next: None,
+                        value: Value::Undefined,
+                        metadata: None,
+                    },
+                )
+            }));
+        }
+        match self.package(enhancer, Kind::Guard)? {
+            packages::Enhancer::Guard(guard) => Ok(guard),
+            _ => Err("a package's guard that is no guard".to_owned()),
+        }
+    }
+
+    fn interceptor(
+        &self,
+        enhancer: &'static lir::Enhancer,
+    ) -> Result<pipeline::Interceptor, String> {
+        let vm = self.vm;
+        if let lir::Enhancer::ClassSerializer = enhancer {
+            return Ok(serializer::class_serializer_interceptor());
+        }
+        if let Some((this, function, args)) = self.target(enhancer) {
+            return Ok(pipeline::interceptor(move |context, next| {
+                enhancer_call(
+                    vm,
+                    function,
+                    &this,
+                    args,
+                    Given {
+                        context: Some(context),
+                        next: Some(next),
+                        value: Value::Undefined,
+                        metadata: None,
+                    },
+                )
+            }));
+        }
+        match self.package(enhancer, Kind::Interceptor)? {
+            packages::Enhancer::Interceptor(interceptor) => Ok(interceptor),
+            _ => Err("a package's interceptor that is no interceptor".to_owned()),
+        }
+    }
+
+    fn pipe(&self, enhancer: &'static lir::Enhancer) -> Result<pipeline::Pipe, String> {
+        let vm = self.vm;
+        match enhancer {
+            lir::Enhancer::ParsePipe { pipe } => {
+                return Ok(pipeline::parse_pipe(match pipe {
+                    lir::ParsePipe::Int => pipes::parse_int,
+                    lir::ParsePipe::Float => pipes::parse_float,
+                    lir::ParsePipe::Bool => pipes::parse_bool,
+                }));
+            }
+            lir::Enhancer::ValidationPipe { options } => {
+                return Ok(validation::validation_pipe(validation::Options {
+                    transform: options.transform,
+                    disable_error_messages: options.disable_error_messages,
+                    whitelist: options.whitelist,
+                    forbid_non_whitelisted: options.forbid_non_whitelisted,
+                    forbid_unknown_values: options.forbid_unknown_values,
+                    skip_missing_properties: options.skip_missing_properties,
+                    stop_at_first_error: options.stop_at_first_error,
+                }));
+            }
+            _ => {}
+        }
+        if let Some((this, function, args)) = self.target(enhancer) {
+            return Ok(pipeline::pipe(move |value, metadata| {
+                enhancer_call(
+                    vm,
+                    function,
+                    &this,
+                    args,
+                    Given {
+                        context: None,
+                        next: None,
+                        value,
+                        metadata: Some(metadata),
+                    },
+                )
+            }));
+        }
+        match self.package(enhancer, Kind::Pipe)? {
+            packages::Enhancer::Pipe(pipe) => Ok(pipe),
+            _ => Err("a package's pipe that is no pipe".to_owned()),
+        }
+    }
+}
+
+fn role_of(role: lir::Role) -> di::Role {
+    match role {
+        lir::Role::Injectable => di::Role::Injectable,
+        lir::Role::Enhancer => di::Role::Enhancer,
     }
 }
 
@@ -215,8 +463,9 @@ fn instance(instance: &di::Instance) -> Arc<Instance> {
 }
 
 /// The container's code: one factory per class of the application (its hooks and, for
-/// a provider, its methods by name), and the `useValue`/`useFactory` functions.
-fn code(vm: &'static Vm) -> Code {
+/// a provider, its methods by name), one per class of a package (from the package),
+/// and the `useValue`/`useFactory` functions.
+fn code(vm: &'static Vm) -> Result<Code, String> {
     let program = vm.program;
     let mut classes = Vec::new();
     for (index, class) in program.classes.iter().enumerate() {
@@ -256,6 +505,17 @@ fn code(vm: &'static Vm) -> Code {
         }
         classes.push(factory);
     }
+    for class in &program.package_classes {
+        let package = &program.packages[class.package as usize];
+        classes.push(match &class.factory {
+            None => Factory::new(di::token_only),
+            Some(factory) => packages::of(program, class.package)?.factory(
+                &class.name,
+                factory,
+                &package.data,
+            )?,
+        });
+    }
     let values: Vec<di::ValueFn> = program
         .values
         .iter()
@@ -266,11 +526,11 @@ fn code(vm: &'static Vm) -> Code {
         .iter()
         .map(|&f| -> di::FactoryFn { Box::new(move |args| vm.call(f, None, args)) })
         .collect();
-    Code {
+    Ok(Code {
         classes,
         values,
         factories,
-    }
+    })
 }
 
 fn token(token: &lir::Token) -> di::Token {

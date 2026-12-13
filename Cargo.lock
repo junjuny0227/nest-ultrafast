@@ -319,6 +319,7 @@ version = "0.0.1"
 dependencies = [
  "nest-ultrafast-lir",
  "nest-ultrafast-runtime",
+ "serde_json",
 ]
 
 [[package]]

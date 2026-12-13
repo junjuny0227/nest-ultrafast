@@ -10,6 +10,8 @@ use std::fmt::Write;
 
 use serde::Deserialize;
 
+use nest_ultrafast_lir::packages::{self as lir, event_emitter as engine};
+
 use super::{ModuleShape, Package, PackageClass, PackageDep, PackageToken, Provided};
 use crate::ir::{PackageModule, Program};
 
@@ -34,6 +36,49 @@ struct OnEvent {
     prepend_listener: Option<bool>,
     priority: Option<f64>,
     suppress_errors: Option<bool>,
+}
+
+/// Every `@OnEvent()` of every class, each class's methods in declaration order, each
+/// method's decorators bottom to top (the order of `EVENT_LISTENER_METADATA`), with
+/// where it is written.
+fn listeners(
+    program: &Program,
+    class_index: &dyn Fn(&str) -> Option<usize>,
+) -> Result<Vec<(engine::Listener, String)>, String> {
+    let classes = program
+        .providers
+        .iter()
+        .map(|p| (&p.id, &p.methods))
+        .chain(program.controllers.iter().map(|c| (&c.id, &c.methods)));
+    let mut out = Vec::new();
+    for (id, methods) in classes {
+        let class = class_index(id).ok_or_else(|| format!("unknown class `{id}`"))?;
+        for method in methods {
+            for decorator in &method.decorators {
+                if decorator.specifier != SPECIFIER || decorator.name != "OnEvent" {
+                    continue;
+                }
+                let on: OnEvent = serde_json::from_value(decorator.options.clone())
+                    .map_err(|error| format!("the IR's `@OnEvent()` is invalid: {error}"))?;
+                if on.suppress_errors == Some(false) {
+                    return Err(
+                        "`@OnEvent()` with `suppressErrors: false` is not supported".to_owned()
+                    );
+                }
+                out.push((
+                    engine::Listener {
+                        class: class as u32,
+                        method: method.name.clone(),
+                        event: on.event,
+                        priority: on.priority.unwrap_or(0.0),
+                        prepend: on.prepend_listener.unwrap_or(false),
+                    },
+                    format!("{}:{}", decorator.source.file, decorator.source.line),
+                ));
+            }
+        }
+    }
+    Ok(out)
 }
 
 fn parse(module: &PackageModule) -> Result<Options, String> {
@@ -69,6 +114,27 @@ impl Package for EventEmitter {
         Ok(None)
     }
 
+    fn layers(
+        &self,
+        _module: &PackageModule,
+        _program: &Program,
+    ) -> Result<Option<serde_json::Value>, String> {
+        Ok(None)
+    }
+
+    fn data(
+        &self,
+        program: &Program,
+        class_index: &dyn Fn(&str) -> Option<usize>,
+    ) -> Result<serde_json::Value, String> {
+        Ok(lir::write(&engine::Data {
+            listeners: listeners(program, class_index)?
+                .into_iter()
+                .map(|(listener, _)| listener)
+                .collect(),
+        }))
+    }
+
     /// `{ global: options?.global ?? true, module: EventEmitterModule, imports:
     /// [DiscoveryModule], providers: [EventSubscribersLoader, EventsMetadataAccessor,
     /// EventEmitterReadinessWatcher, { provide: EVENT_EMITTER_MODULE_OPTIONS, ... },
@@ -84,7 +150,7 @@ impl Package for EventEmitter {
             classes: vec![
                 PackageClass {
                     key: loader.clone(),
-                    name: "EventSubscribersLoader".to_owned(),
+                    name: engine::LOADER.to_owned(),
                     deps: vec![PackageDep {
                         token: PackageToken::Class("EventEmitter2".to_owned()),
                         optional: false,
@@ -92,14 +158,16 @@ impl Package for EventEmitter {
                     factory: Some(format!(
                         "Factory::new({RUNTIME}::Loader::construct).on_application_bootstrap(|i| {RUNTIME}::Loader::bootstrap(i, {LISTENERS})).on_application_shutdown(|i, _| {RUNTIME}::Loader::shutdown(i))"
                     )),
+                    engine: Some(lir::no_data()),
                 },
                 PackageClass {
                     key: emitter.clone(),
-                    name: "EventEmitter2".to_owned(),
+                    name: engine::EVENT_EMITTER.to_owned(),
                     deps: Vec::new(),
                     factory: Some(format!(
                         "Factory::new({RUNTIME}::EventEmitter::construct).dispatch({RUNTIME}::EventEmitter::dispatch)"
                     )),
+                    engine: Some(lir::no_data()),
                 },
             ],
             providers: vec![
@@ -117,9 +185,10 @@ impl Package for EventEmitter {
         // `EventEmitter2`, the token.
         vec![PackageClass {
             key: "EventEmitter2".to_owned(),
-            name: "EventEmitter2".to_owned(),
+            name: engine::EVENT_EMITTER.to_owned(),
             deps: Vec::new(),
             factory: None,
+            engine: None,
         }]
     }
 
@@ -131,40 +200,19 @@ impl Package for EventEmitter {
         program: &Program,
         class_index: &dyn Fn(&str) -> Option<usize>,
     ) -> Result<String, String> {
-        let classes = program
-            .providers
-            .iter()
-            .map(|p| (&p.id, &p.methods))
-            .chain(program.controllers.iter().map(|c| (&c.id, &c.methods)));
         let mut out = String::new();
         let mut entries = Vec::new();
-        for (id, methods) in classes {
-            let class = class_index(id).ok_or_else(|| format!("unknown class `{id}`"))?;
-            for method in methods {
-                for decorator in &method.decorators {
-                    if decorator.specifier != SPECIFIER || decorator.name != "OnEvent" {
-                        continue;
-                    }
-                    let on: OnEvent = serde_json::from_value(decorator.options.clone())
-                        .map_err(|error| format!("the IR's `@OnEvent()` is invalid: {error}"))?;
-                    if on.suppress_errors == Some(false) {
-                        return Err(
-                            "`@OnEvent()` with `suppressErrors: false` is not supported".to_owned()
-                        );
-                    }
-                    entries.push(format!(
-                        "    // `@OnEvent({:?})` on `{}()` ({}:{})\n    {RUNTIME}::Listen {{ class: {class}, method: {:?}, event: {:?}, priority: {:?}, prepend: {} }},",
-                        on.event,
-                        method.name,
-                        decorator.source.file,
-                        decorator.source.line,
-                        method.name,
-                        on.event,
-                        on.priority.unwrap_or(0.0),
-                        on.prepend_listener.unwrap_or(false),
-                    ));
-                }
-            }
+        for (listener, at) in listeners(program, class_index)? {
+            entries.push(format!(
+                "    // `@OnEvent({:?})` on `{}()` ({at})\n    {RUNTIME}::Listen {{ class: {}, method: {:?}, event: {:?}, priority: {:?}, prepend: {} }},",
+                listener.event,
+                listener.method,
+                listener.class,
+                listener.method,
+                listener.event,
+                listener.priority,
+                listener.prepend,
+            ));
         }
         writeln!(
             out,

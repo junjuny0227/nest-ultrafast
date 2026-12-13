@@ -18,9 +18,11 @@ fn function(params: u32, locals: u32, is_async: bool, code: Vec<Op>) -> Function
         name: "Test.f".into(),
         source: source(),
         params,
+        param_kinds: vec![],
         locals,
         is_async,
         class: Some(0),
+        entity: None,
         code,
         closures: vec![],
     }
@@ -28,15 +30,22 @@ fn function(params: u32, locals: u32, is_async: bool, code: Vec<Op>) -> Function
 
 /// A program of one class (`Test`, one field `count = 0`) and these functions.
 fn vm(functions: Vec<Function>) -> &'static Vm {
+    vm_with(functions, vec![])
+}
+
+/// [`vm`] with entities.
+fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm {
     let mut functions = functions;
     // The field initializer: `count = 0`.
     functions.push(Function {
         name: "Test.count".into(),
         source: source(),
         params: 0,
+        param_kinds: vec![],
         locals: 0,
         is_async: false,
         class: None,
+        entity: None,
         code: vec![Op::Number { value: 0.0 }, Op::Return],
         closures: vec![],
     });
@@ -48,6 +57,7 @@ fn vm(functions: Vec<Function>) -> &'static Vm {
             global_prefix: None,
             shutdown_signals: None,
             after_listen: None,
+            layers: vec![],
         },
         graph: lir::Graph {
             classes: vec![lir::ClassDef {
@@ -72,11 +82,16 @@ fn vm(functions: Vec<Function>) -> &'static Vm {
         values: vec![],
         factories: vec![],
         dtos: vec![],
+        entities,
+        instances: vec![],
+        packages: vec![],
+        package_classes: vec![],
         routes: vec![],
     };
     lir::verify(&program).unwrap();
     let program: &'static lir::Program = Box::leak(Box::new(program));
     let vm: &'static Vm = Box::leak(Box::new(Vm::new(program)));
+    vm.init_entities().unwrap();
     vm.init_globals().unwrap();
     vm
 }
@@ -518,5 +533,121 @@ fn malformed_code_is_an_error_not_a_crash() {
     assert!(matches!(
         call(vm, 0, vec![]),
         Err(Thrown::Error(message)) if message.contains("invalid engine bytecode")
+    ));
+}
+
+/// A function of entity 0, whose instance is `this`.
+fn entity_function(params: u32, code: Vec<Op>) -> Function {
+    Function {
+        class: None,
+        entity: Some(0),
+        ..function(params, params, false, code)
+    }
+}
+
+#[test]
+fn entities_are_objects_of_their_class() {
+    // class User {
+    //   first; last = 'x';                       (`useDefineForClassFields`)
+    //   constructor(first, last) { this.last = last; }
+    //   get fullName() { return `${this.first} ${this.last}`; }
+    // }
+    // (u = new User('Ada', 'Lovelace')) => [u.fullName, JSON.stringify(u)]
+    // and `u.fullName = 'x'`, which strict code may not do.
+    let get = |key: &str| Op::Get { key: key.into() };
+    let functions = vec![
+        // 0: `new User('Ada', 'Lovelace')` and the reads
+        function(
+            0,
+            1,
+            false,
+            vec![
+                string("Ada"),
+                string("Lovelace"),
+                Op::New { entity: 0, argc: 2 },
+                Op::Store { slot: 0 },
+                Op::Load { slot: 0 },
+                get("fullName"),
+                Op::Load { slot: 0 },
+                Op::CallGlobal {
+                    function: GlobalFunction::JsonStringify,
+                    argc: 1,
+                },
+                Op::Array { count: 2 },
+                Op::Return,
+            ],
+        ),
+        // 1: the constructor
+        entity_function(
+            2,
+            vec![
+                Op::This,
+                Op::Load { slot: 0 },
+                Op::Define {
+                    key: "first".into(),
+                },
+                Op::This,
+                string("x"),
+                Op::Define { key: "last".into() },
+                Op::This,
+                Op::Load { slot: 1 },
+                Op::Set { key: "last".into() },
+                // What a constructor returns is dropped.
+                string("ignored"),
+                Op::Return,
+            ],
+        ),
+        // 2: the getter
+        entity_function(
+            0,
+            vec![
+                Op::This,
+                get("first"),
+                Op::This,
+                get("last"),
+                Op::Template {
+                    quasis: vec!["".into(), " ".into(), "".into()],
+                },
+                Op::Return,
+            ],
+        ),
+        // 3: `new User('a', 'b').fullName = 'x'`
+        function(
+            0,
+            0,
+            false,
+            vec![
+                string("a"),
+                string("b"),
+                Op::New { entity: 0, argc: 2 },
+                string("x"),
+                Op::Set {
+                    key: "fullName".into(),
+                },
+                Op::Undefined,
+                Op::Return,
+            ],
+        ),
+    ];
+    let user = lir::Entity {
+        name: "User".into(),
+        source: source(),
+        constructor: 1,
+        getters: vec![lir::MethodRef {
+            name: "fullName".into(),
+            function: 2,
+        }],
+        exposed: vec![],
+        excluded: vec![],
+        transforms: vec![],
+    };
+    let vm = vm_with(functions, vec![user]);
+    assert_eq!(
+        json(&call(vm, 0, vec![]).unwrap()),
+        r#"["Ada Lovelace","{\"first\":\"Ada\",\"last\":\"Lovelace\"}"]"#
+    );
+    assert!(matches!(
+        call(vm, 3, vec![]),
+        Err(Thrown::Error(message)) if message == "TypeError: Cannot set property fullName of #<User> which has only a getter"
     ));
 }
