@@ -15,6 +15,7 @@
 pub mod codegen;
 pub mod handler;
 pub mod ir;
+pub mod lower;
 mod naming;
 pub mod nest;
 pub mod packages;
@@ -22,6 +23,7 @@ pub mod wiring;
 
 pub use codegen::generate;
 pub use ir::{IR_VERSION, Program};
+pub use lower::lower;
 pub use wiring::{Diagnostic, check};
 
 /// Parses the frontend's JSON output.
