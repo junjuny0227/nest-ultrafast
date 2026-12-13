@@ -3,8 +3,8 @@
 use std::{process::ExitCode, sync::Arc};
 
 use crate::{
-    di::Container, dispatch::NotFound, exception::Thrown, js::Value, path_pattern::PathPattern,
-    pipeline, request::Request, router::Pattern,
+    di::Container, dispatch::NotFound, exception::Thrown, js::Value, middleware::Layer,
+    path_pattern::PathPattern, pipeline, request::Request, router::Pattern,
 };
 
 /// HTTP method of a route handler (Nest's `@Get`, `@Post`, ...).
@@ -152,6 +152,8 @@ pub struct App {
     pub(crate) listening: Option<Listening>,
     pub(crate) shutdown: Option<Shutdown>,
     pub(crate) not_found: NotFound,
+    /// Middleware that modules register in `onModuleInit`, in Nest's hook order.
+    pub(crate) layers: Vec<Box<dyn Layer>>,
 }
 
 /// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
@@ -171,6 +173,7 @@ impl App {
             listening: None,
             shutdown: None,
             not_found: NotFound::Nest,
+            layers: Vec::new(),
         }
     }
 
@@ -210,6 +213,14 @@ impl App {
         f: impl FnOnce(&str) -> Result<Value, Thrown> + Send + 'static,
     ) -> Self {
         self.listening = Some(Box::new(f));
+        self
+    }
+
+    /// What a module's `onModuleInit` mounts with `app.use()`/`app.get()`: Express
+    /// layers after every route and before Nest's not-found handler, in the order the
+    /// modules' hooks run ([`crate::middleware`]).
+    pub fn layers(mut self, layers: Vec<Box<dyn Layer>>) -> Self {
+        self.layers.extend(layers);
         self
     }
 

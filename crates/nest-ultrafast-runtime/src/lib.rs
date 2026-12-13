@@ -18,6 +18,8 @@
 //! - [`serializer`]: `ClassSerializerInterceptor` with class-transformer's `instanceToPlain`.
 //! - [`exception`]: Nest's `HttpException` bodies and the built-in exception filter.
 //! - [`express`]: `res.send` semantics (headers, weak ETag, freshness/304, HEAD).
+//! - [`middleware`]: Express layers that modules mount after the routes;
+//!   [`packages`]: what official Nest packages do at run time, one module each.
 //! - `server`: the hyper HTTP/1.1 listener; `signal`: `enableShutdownHooks()` signals.
 
 mod app;
@@ -27,6 +29,8 @@ mod dispatch;
 pub mod exception;
 pub mod express;
 pub mod js;
+pub mod middleware;
+pub mod packages;
 pub mod path_pattern;
 pub mod pipeline;
 pub mod pipes;
@@ -54,6 +58,7 @@ pub mod prelude {
             Instance, ModuleDef, Provide, ProviderDef, Token,
         },
         js::{self, Object},
+        packages::{self, FsPath},
         pipeline::{
             self, ArgumentMetadata, CallHandler, ExecutionContext, Handler, Metadata, Metatype,
             ParamSpec, ParamType, Reflect, RouteInfo, Target,

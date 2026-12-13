@@ -8,6 +8,7 @@ use crate::{
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
     js::{self, Value, json, number},
+    middleware::{Error, Flow, Layer, Response, status_text},
     path_pattern::PathPattern,
     realm,
     request::Request,
@@ -28,9 +29,13 @@ pub(crate) enum NotFound {
     },
 }
 
-/// Handles one request the way the Nest application on Express would.
+/// Handles one request the way the Nest application on Express would: the body
+/// parsers, the routes, the middleware that modules registered at `onModuleInit`
+/// (`layers`), then Nest's not-found handler, or its error handler for an error passed
+/// down the stack.
 pub(crate) fn dispatch(
     routes: &[Route],
+    layers: &[Box<dyn Layer>],
     not_found: &NotFound,
     request: &RequestHead,
     body: &[u8],
@@ -48,23 +53,25 @@ pub(crate) fn dispatch(
         content_length.and_then(|length| length.to_string_lossy().trim().parse().ok()),
         body,
     );
+    let mut pending = None;
     let body = match parsed {
         Parsed::Body(body) => body,
-        Parsed::Failed(thrown) => return reply_thrown(request, &[], &thrown),
+        Parsed::Failed(thrown) => {
+            pending = Some(parser_error(thrown));
+            Value::Undefined
+        }
     };
 
     let path = request.path();
-    for route in routes {
+    // Express skips the routes while an error is pending.
+    for route in routes.iter().filter(|_| pending.is_none()) {
         // Express matches (and decodes) a route's path before it looks at the method.
         let params = match route.pattern.matches(path) {
             Match::No => continue,
             Match::BadParam(raw) => {
-                let message = format!("Failed to decode param '{raw}'");
-                return reply_thrown(
-                    request,
-                    &[],
-                    &Thrown::bad_request_message(Value::str(&message)),
-                );
+                // `next(err)`: no later route matches with an error pending.
+                pending = Some(Error::bad_param(&raw));
+                break;
             }
             Match::Yes(params) => params,
         };
@@ -87,6 +94,23 @@ pub(crate) fn dispatch(
             Err(thrown) => reply_thrown(request, &[], &thrown),
         };
     }
+
+    let mut response = Response::default();
+    for layer in layers {
+        let flow = match pending.take() {
+            None => layer.handle(request, &mut response),
+            Some(error) => layer.handle_error(error, request, &mut response),
+        };
+        match flow {
+            Flow::Next => {}
+            Flow::Error(error) => pending = Some(error),
+            Flow::Done(outgoing) => return outgoing,
+        }
+    }
+    if let Some(error) = pending {
+        return nest_error_handler(request, &response, error);
+    }
+
     if let NotFound::Prefixed { prefix, excluded } = not_found
         && !prefix.matches_start(path)
         && !excluded.iter().any(|route| route.matches(path))
@@ -101,6 +125,74 @@ pub(crate) fn dispatch(
         &[],
         &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
     )
+}
+
+/// A body parser's error as `next(err)` passes it: Nest maps it to `thrown`.
+fn parser_error(thrown: Thrown) -> Error {
+    match &thrown {
+        Thrown::Http { body, .. } => {
+            let message = match js::get(body, "message") {
+                Ok(Value::String(message)) => message.to_string_lossy(),
+                _ => String::new(),
+            };
+            Error::Mapped { message, thrown }
+        }
+        _ => Error::Thrown(thrown),
+    }
+}
+
+/// Nest's error handler (`registerExceptionHandler`, mounted at the root): the error
+/// goes through `ExpressAdapter.mapException`, then `BaseExceptionFilter`, whose reply
+/// keeps the headers earlier middleware set (`send`'s `ETag`, `Content-Range`, ...).
+fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) -> Outgoing {
+    let thrown = match error {
+        Error::Thrown(thrown) | Error::Mapped { thrown, .. } => thrown,
+        // `new HttpException(message, status)`; an error that must not reach the
+        // client only gets the status text.
+        Error::Http(error) if error.status < 500 => {
+            let message = if error.expose {
+                error.message.clone()
+            } else {
+                status_text(error.status)
+                    .unwrap_or("Internal server error")
+                    .to_owned()
+            };
+            Thrown::http_error(error.status, &message)
+        }
+        // A server fault stays unmapped: `handleUnknownError` answers its status and
+        // status text, and logs it.
+        Error::Http(error) => {
+            eprintln!(
+                "nest-ultrafast: ERROR [ExceptionsHandler] {}",
+                error.message
+            );
+            let message = if error.expose {
+                error.message.as_str()
+            } else {
+                status_text(error.status).unwrap_or("Internal server error")
+            };
+            Thrown::Http {
+                status: error.status,
+                body: Value::object(vec![
+                    ("statusCode", Value::Number(f64::from(error.status))),
+                    ("message", Value::str(message)),
+                ]),
+            }
+        }
+    };
+    // `ExpressAdapter.reply` replaces a Content-Type that is not JSON, with a warning.
+    let content_type = response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    if let Some((_, content_type)) = content_type
+        && !content_type.to_ascii_lowercase().contains("json")
+    {
+        eprintln!(
+            "nest-ultrafast: WARN [ExpressAdapter] Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses"
+        );
+    }
+    reply_thrown(request, &response.headers, &thrown)
 }
 
 /// `await` of what the handler returned (Nest awaits a promise), after the microtask
@@ -129,7 +221,7 @@ fn reply(
         Value::Undefined | Value::Null => None,
         Value::Array(_) | Value::Object(_) => match json::stringify(value) {
             Ok(body) => Some(Payload {
-                content_type: APPLICATION_JSON,
+                content_type: APPLICATION_JSON.into(),
                 body: body.expect("objects always serialize").to_utf8(),
             }),
             // `res.json()` throws (a value that contains itself); the exception filter
@@ -137,7 +229,7 @@ fn reply(
             Err(error) => return reply_thrown(request, headers, &Thrown::from(error)),
         },
         primitive => Some(Payload {
-            content_type: TEXT_HTML,
+            content_type: TEXT_HTML.into(),
             body: primitive
                 .to_js_string()
                 .expect("primitives always convert to strings")
@@ -203,29 +295,54 @@ mod tests {
 
     #[test]
     fn routes_by_method_and_path_ignoring_query() {
-        let out = dispatch(&routes(), &NotFound::Nest, &request("GET", "/?x=1"), b"");
+        let out = dispatch(
+            &routes(),
+            &[],
+            &NotFound::Nest,
+            &request("GET", "/?x=1"),
+            b"",
+        );
         assert_eq!((out.status, body(&out)), (200, "Hello World!"));
         assert_eq!(
-            dispatch(&routes(), &NotFound::Nest, &request("POST", "/items"), b"").status,
+            dispatch(
+                &routes(),
+                &[],
+                &NotFound::Nest,
+                &request("POST", "/items"),
+                b""
+            )
+            .status,
             201
         );
         assert_eq!(
-            dispatch(&routes(), &NotFound::Nest, &request("GET", "/cats"), b"")
-                .header("content-type"),
+            dispatch(
+                &routes(),
+                &[],
+                &NotFound::Nest,
+                &request("GET", "/cats"),
+                b""
+            )
+            .header("content-type"),
             Some("application/json; charset=utf-8")
         );
     }
 
     #[test]
     fn head_uses_the_get_route() {
-        let out = dispatch(&routes(), &NotFound::Nest, &request("HEAD", "/"), b"");
+        let out = dispatch(&routes(), &[], &NotFound::Nest, &request("HEAD", "/"), b"");
         assert_eq!(out.status, 200);
         assert!(out.body.is_empty());
     }
 
     #[test]
     fn unmatched_is_nest_not_found_with_original_url() {
-        let out = dispatch(&routes(), &NotFound::Nest, &request("POST", "/?x=1"), b"");
+        let out = dispatch(
+            &routes(),
+            &[],
+            &NotFound::Nest,
+            &request("POST", "/?x=1"),
+            b"",
+        );
         assert_eq!(out.status, 404);
         assert_eq!(
             body(&out),
@@ -235,10 +352,22 @@ mod tests {
 
     #[test]
     fn pipe_errors_keep_route_headers() {
-        let out = dispatch(&routes(), &NotFound::Nest, &request("GET", "/cats/x"), b"");
+        let out = dispatch(
+            &routes(),
+            &[],
+            &NotFound::Nest,
+            &request("GET", "/cats/x"),
+            b"",
+        );
         assert_eq!(out.status, 400);
         assert_eq!(out.header("x-trace"), Some("on"));
-        let out = dispatch(&routes(), &NotFound::Nest, &request("GET", "/cats/7"), b"");
+        let out = dispatch(
+            &routes(),
+            &[],
+            &NotFound::Nest,
+            &request("GET", "/cats/7"),
+            b"",
+        );
         assert_eq!((out.status, body(&out)), (200, "7"));
     }
 
@@ -261,7 +390,7 @@ mod tests {
                 std::thread::spawn(move || {
                     for _ in 0..500 {
                         assert_eq!(
-                            dispatch(&routes, &NotFound::Nest, &request("POST", "/inc"), b"")
+                            dispatch(&routes, &[], &NotFound::Nest, &request("POST", "/inc"), b"")
                                 .status,
                             201
                         );
@@ -304,7 +433,7 @@ mod tests {
                 std::thread::spawn(move || {
                     for _ in 0..300 {
                         assert_eq!(
-                            dispatch(&routes, &NotFound::Nest, &request("POST", "/inc"), b"")
+                            dispatch(&routes, &[], &NotFound::Nest, &request("POST", "/inc"), b"")
                                 .status,
                             201
                         );
@@ -335,9 +464,9 @@ mod tests {
             })
             .header("X-Trace", "on"),
         ];
-        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/ok"), b"");
+        let out = dispatch(&routes, &[], &NotFound::Nest, &request("GET", "/ok"), b"");
         assert_eq!((out.status, body(&out)), (200, "done"));
-        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/gone"), b"");
+        let out = dispatch(&routes, &[], &NotFound::Nest, &request("GET", "/gone"), b"");
         assert_eq!(out.status, 404);
         assert_eq!(out.header("x-trace"), Some("on"));
         assert_eq!(
@@ -356,7 +485,13 @@ mod tests {
             })
             .header("X-Trace", "on"),
         ];
-        let out = dispatch(&routes, &NotFound::Nest, &request("GET", "/cycle"), b"");
+        let out = dispatch(
+            &routes,
+            &[],
+            &NotFound::Nest,
+            &request("GET", "/cycle"),
+            b"",
+        );
         assert_eq!(out.status, 500);
         assert_eq!(out.header("x-trace"), Some("on"));
         assert_eq!(
@@ -369,6 +504,7 @@ mod tests {
     fn bad_param_encoding_is_400_for_any_method() {
         let out = dispatch(
             &routes(),
+            &[],
             &NotFound::Nest,
             &request("POST", "/cats/%FF"),
             b"",

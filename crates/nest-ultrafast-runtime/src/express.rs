@@ -119,7 +119,7 @@ impl RequestHead {
 /// A body plus the `Content-Type` that `res.send`/`res.json` sets for it.
 #[derive(Debug)]
 pub struct Payload {
-    pub content_type: &'static str,
+    pub content_type: std::borrow::Cow<'static, str>,
     pub body: Vec<u8>,
 }
 
@@ -142,10 +142,10 @@ impl Outgoing {
 
 /// Response headers in the order they were set; `set` replaces case-insensitively,
 /// as `res.setHeader` does.
-struct Headers(Vec<(String, String)>);
+pub(crate) struct Headers(pub(crate) Vec<(String, String)>);
 
 impl Headers {
-    fn set(&mut self, name: &str, value: String) {
+    pub(crate) fn set(&mut self, name: &str, value: String) {
         match self
             .0
             .iter_mut()
@@ -156,14 +156,14 @@ impl Headers {
         }
     }
 
-    fn get(&self, name: &str) -> Option<&str> {
+    pub(crate) fn get(&self, name: &str) -> Option<&str> {
         self.0
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
     }
 
-    fn remove(&mut self, name: &str) {
+    pub(crate) fn remove(&mut self, name: &str) {
         self.0.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
     }
 }
@@ -206,7 +206,7 @@ pub fn final_handler_not_found(request: &RequestHead) -> Outgoing {
 
 /// `encodeurl`: characters outside its allowed set percent-encoded as UTF-8, `%` kept
 /// when a valid escape follows.
-fn encode_url(url: &str) -> String {
+pub(crate) fn encode_url(url: &str) -> String {
     let bytes = url.as_bytes();
     let mut out = String::with_capacity(url.len());
     for (i, c) in url.char_indices() {
@@ -227,7 +227,7 @@ fn encode_url(url: &str) -> String {
 }
 
 /// `escape-html`: `"`, `&`, `'`, `<` and `>`.
-fn escape_html(text: &str) -> String {
+pub(crate) fn escape_html(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -259,9 +259,12 @@ pub fn send(
     let mut status = status;
     let mut body = Vec::new();
     if let Some(payload) = payload {
-        headers.set("Content-Type", payload.content_type.to_owned());
+        headers.set("Content-Type", payload.content_type.into_owned());
         headers.set("Content-Length", payload.body.len().to_string());
-        headers.set("ETag", weak_etag(&payload.body));
+        // `res.send` generates an ETag only if no one set one.
+        if headers.get("ETag").is_none() {
+            headers.set("ETag", weak_etag(&payload.body));
+        }
         body = payload.body;
     }
 
@@ -351,6 +354,112 @@ fn has_no_cache(cache_control: &str) -> bool {
         .any(|directive| directive.trim() == "no-cache")
 }
 
+/// The `fresh` package (2.0.0) for a response with these validators: `Ok(true)` when
+/// the client's copy is current. `If-None-Match` decides alone when it is present;
+/// otherwise `If-Modified-Since` against `Last-Modified`. `Err` carries a date that
+/// [`js::date::parse`](crate::js::date::parse) cannot read the way V8 would.
+pub fn fresh(
+    request: &RequestHead,
+    etag: Option<&str>,
+    last_modified: Option<&str>,
+) -> Result<bool, String> {
+    let modified_since = request
+        .header_text("if-modified-since")
+        .filter(|v| !v.is_empty());
+    let none_match = request
+        .header_text("if-none-match")
+        .filter(|v| !v.is_empty());
+    if modified_since.is_none() && none_match.is_none() {
+        return Ok(false);
+    }
+    if request
+        .header_text("cache-control")
+        .is_some_and(|value| has_no_cache(&value))
+    {
+        return Ok(false);
+    }
+    if let Some(none_match) = none_match {
+        if none_match == "*" {
+            return Ok(true);
+        }
+        let Some(etag) = etag else {
+            return Ok(false);
+        };
+        return Ok(fresh_token_list(&none_match)
+            .iter()
+            .any(|tag| tag == etag || format!("W/{etag}") == *tag || format!("W/{tag}") == etag));
+    }
+    if let Some(modified_since) = modified_since {
+        let Some(last_modified) = last_modified else {
+            return Ok(false);
+        };
+        let modified = http_date(last_modified)?;
+        let since = http_date(&modified_since)?;
+        // `!(modified <= since)`: a `NaN` on either side is stale.
+        if modified
+            .partial_cmp(&since)
+            .is_none_or(|order| order.is_gt())
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `parseHttpDate` of `fresh` and `send`: `Date.parse(date)`, `NaN` when invalid.
+pub fn http_date(text: &str) -> Result<f64, String> {
+    match crate::js::date::parse(text) {
+        crate::js::date::DateParse::Time(time) => Ok(time),
+        crate::js::date::DateParse::Invalid => Ok(f64::NAN),
+        crate::js::date::DateParse::Unsupported => Err(format!("the date {text:?}")),
+    }
+}
+
+/// `parseTokenList` of `fresh` 2.0.0: split at commas, spaces before a token skipped;
+/// empty tokens are kept.
+fn fresh_token_list(value: &str) -> Vec<String> {
+    let units: Vec<char> = value.chars().collect();
+    let (mut start, mut end) = (0, 0);
+    let mut list = Vec::new();
+    for (i, c) in units.iter().enumerate() {
+        match c {
+            ' ' => {
+                if start == end {
+                    start = i + 1;
+                    end = i + 1;
+                }
+            }
+            ',' => {
+                list.push(units[start..end].iter().collect());
+                start = i + 1;
+                end = i + 1;
+            }
+            _ => end = i + 1,
+        }
+    }
+    list.push(units[start..end].iter().collect());
+    list
+}
+
+/// `setCharset(type, 'utf-8')` as `res.send` applies it to a string body: the media
+/// type lower-cased, its parameters kept, `charset` replaced.
+pub fn with_utf8_charset(content_type: &str) -> String {
+    let mut parts = content_type.split(';');
+    let media = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    let mut out = media;
+    for parameter in parts {
+        let parameter = parameter.trim();
+        let name = parameter.split('=').next().unwrap_or("").trim();
+        if parameter.is_empty() || name.eq_ignore_ascii_case("charset") {
+            continue;
+        }
+        out.push_str("; ");
+        out.push_str(parameter);
+    }
+    out.push_str("; charset=utf-8");
+    out
+}
+
 /// `parseTokenList` from `fresh`: tokens separated by spaces and commas.
 fn token_list(value: &str) -> impl Iterator<Item = &str> {
     value.split([' ', ',']).filter(|token| !token.is_empty())
@@ -373,7 +482,7 @@ mod tests {
 
     fn hello() -> Option<Payload> {
         Some(Payload {
-            content_type: TEXT_HTML,
+            content_type: TEXT_HTML.into(),
             body: b"Hello World!".to_vec(),
         })
     }

@@ -18,6 +18,7 @@ use crate::{
     exception::Thrown,
     express::RequestHead,
     js::JsString,
+    middleware::Layer,
     signal,
 };
 
@@ -26,14 +27,14 @@ pub(crate) fn serve(app: App, port: u16) -> io::Result<()> {
         .enable_all()
         .build()?;
     runtime.block_on(accept_loop(
-        Arc::new((app.routes, app.not_found)),
+        Arc::new((app.routes, app.layers, app.not_found)),
         port,
         app.listening,
         app.shutdown,
     ))
 }
 
-type Routes = (Vec<Route>, NotFound);
+type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound);
 
 async fn accept_loop(
     routes: Arc<Routes>,
@@ -142,7 +143,7 @@ async fn respond(routes: &Routes, request: Request<Incoming>) -> Response<Full<B
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
     };
-    let outgoing = dispatch(&routes.0, &routes.1, &head, &body);
+    let outgoing = dispatch(&routes.0, &routes.1, &routes.2, &head, &body);
     let mut response = Response::builder().status(outgoing.status);
     for (name, value) in &outgoing.headers {
         response = response.header(name.as_str(), value.as_str());

@@ -15,9 +15,11 @@
 
 pub mod class;
 pub mod crypto;
+pub mod date;
 pub mod inspect;
 pub mod json;
 pub mod number;
+pub mod path;
 pub mod promise;
 pub mod rx;
 mod string;
