@@ -17,8 +17,10 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Native mode (`build --native`) runs here, next to the tests: the job that caches each
+  # difftest app's generated cargo project. The default, engine mode, is the `difftest` job.
   check:
-    name: tests, rustfmt, clippy, difftest
+    name: tests, rustfmt, clippy, native-mode difftest
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -56,22 +58,22 @@ jobs:
         run: cargo test --workspace --locked
 
       # Real NestJS (the oracle) against nest-ultrafast; exits non-zero on any mismatch.
-      - name: difftest
-        run: node difftest/run.mjs
+      - name: native-mode difftest
+        run: node difftest/run.mjs --native
 
-      - name: wiring difftest
-        run: node difftest/wiring.mjs
+      - name: native-mode wiring difftest
+        run: node difftest/wiring.mjs --native
 
       # enableShutdownHooks() against Nest: hook order and exit per signal (Unix only).
-      - name: shutdown difftest
-        run: node difftest/shutdown.mjs
+      - name: native-mode shutdown difftest
+        run: node difftest/shutdown.mjs --native
 
-  # Engine mode (`nest-ultrafast build --engine`): the prebuilt engine plus each app's
-  # lowered program, no cargo per app. The apps come from difftest/engine.json, so an
-  # app added there is guarded without touching this file. A job of its own so the
-  # release build gets its own rust-cache entry and runs next to `check`.
-  engine:
-    name: engine-mode difftest
+  # Engine mode, the default (`nest-ultrafast build`): the prebuilt engine plus each
+  # app's lowered program, no cargo per app. Every app with a cases file runs, so a new
+  # app is guarded without touching this file. A job of its own so the release build
+  # gets its own rust-cache entry and runs next to `check`.
+  difftest:
+    name: difftest (engine mode, the default)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -91,8 +93,7 @@ jobs:
 
       - run: npm ci
 
-      # Built once here; `run.mjs --engine` repeats the same cargo command, which is then
-      # a no-op. Run with no payload, the engine must say so and exit 1: anything else
+      # Built once here; `run.mjs` repeats the same cargo command, which is then a no-op. Run with no payload, the engine must say so and exit 1: anything else
       # (a crash, a hang, exit 0) means it misreads its own file before any app is built.
       - name: build the engine and the CLI
         run: |
@@ -110,28 +111,15 @@ jobs:
           fi
           rm engine.out
 
-      # Real NestJS against each app of difftest/engine.json built in engine mode.
+      # Real NestJS against every difftest app built in engine mode.
       - name: engine-mode difftest
-        run: node difftest/run.mjs --engine
+        run: node difftest/run.mjs
 
-      # The wiring errors and the shutdown signals in engine mode: both scripts take
-      # --engine (M6), so on main both steps always run; the grep is left from before
-      # they did and only skips a step on a checkout whose script lacks the flag.
       - name: engine-mode wiring difftest
-        run: |
-          if grep -qE "[\"']--engine[\"']" difftest/wiring.mjs; then
-            node difftest/wiring.mjs --engine
-          else
-            echo "difftest/wiring.mjs has no --engine flag yet; skipped"
-          fi
+        run: node difftest/wiring.mjs
 
       - name: engine-mode shutdown difftest
-        run: |
-          if grep -qE "[\"']--engine[\"']" difftest/shutdown.mjs; then
-            node difftest/shutdown.mjs --engine
-          else
-            echo "difftest/shutdown.mjs has no --engine flag yet; skipped"
-          fi
+        run: node difftest/shutdown.mjs
 
       # On failure: what each engine-mode dist/app is and what it does when started alone.
       # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),
@@ -147,7 +135,8 @@ jobs:
           ls -l "$engine"
           grep -a -o 'nest-ultrafast-engine:lir=....;' "$engine" | od -A n -c
           echo "::endgroup::"
-          for app in $(node -p "require('./difftest/engine.json').apps.join(' ')"); do
+          for cases in difftest/cases/*.json; do
+            app=$(basename "$cases" .json)
             bin="difftest/apps/$app/dist/app"
             echo "::group::$app"
             if [ ! -f "$bin" ]; then
