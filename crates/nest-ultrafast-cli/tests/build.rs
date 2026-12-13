@@ -1,4 +1,6 @@
-//! End-to-end checks of `nest-ultrafast build` through the real TypeScript frontend.
+//! End-to-end checks of `nest-ultrafast build` through the real TypeScript frontend: the
+//! diagnostics both backends share and, with `--native`, the generated Rust (`engine.rs`
+//! covers the default, engine mode).
 //!
 //! These need Node.js and `npm install` at the repository root (for TypeScript and the
 //! `@nestjs/*` type declarations the fixtures import).
@@ -59,8 +61,13 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
 #[test]
 fn emit_prints_ir_and_generated_rust() {
     let app = repo().join("difftest/apps/hello-world");
-    let (success, stdout, stderr) =
-        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    let (success, stdout, stderr) = nest_ultrafast(&[
+        "build",
+        "--native",
+        "--emit",
+        "--app",
+        app.to_str().unwrap(),
+    ]);
     assert!(success, "{stderr}");
     assert!(stdout.contains("\"irVersion\":10"), "{stdout}");
     assert!(
@@ -73,11 +80,48 @@ fn emit_prints_ir_and_generated_rust() {
     );
 }
 
+/// `--native` needs cargo; without it the build says that only `--native` does.
+#[test]
+fn native_without_cargo_says_rust_is_needed_only_for_native() {
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("native-without-cargo");
+    let _ = std::fs::remove_dir_all(&app);
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    let hello = repo().join("difftest/apps/hello-world");
+    for file in ["package.json", "tsconfig.json"] {
+        std::fs::copy(hello.join(file), app.join(file)).unwrap();
+    }
+    for entry in std::fs::read_dir(hello.join("src")).unwrap() {
+        let entry = entry.unwrap();
+        std::fs::copy(entry.path(), app.join("src").join(entry.file_name())).unwrap();
+    }
+    let missing = app.join("no-cargo-here");
+    let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
+        .args(["build", "--native", "--app", app.to_str().unwrap()])
+        .env("CARGO", &missing)
+        .output()
+        .expect("run nest-ultrafast");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "error: cannot run `{}`: Rust (cargo) is needed only for `--native` builds",
+            missing.display()
+        )),
+        "{stderr}"
+    );
+    assert!(!app.join("dist/app").exists());
+}
+
 #[test]
 fn emit_translates_parameters_pipes_and_handler_logic() {
     let app = repo().join("difftest/apps/params");
-    let (success, stdout, stderr) =
-        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    let (success, stdout, stderr) = nest_ultrafast(&[
+        "build",
+        "--native",
+        "--emit",
+        "--app",
+        app.to_str().unwrap(),
+    ]);
     assert!(success, "{stderr}");
     for expected in [
         "let e0: pipeline::Pipe = pipeline::parse_pipe(pipes::parse_int);",
@@ -97,8 +141,13 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
 #[test]
 fn emit_builds_the_container_and_stateful_services() {
     let app = repo().join("difftest/apps/di");
-    let (success, stdout, stderr) =
-        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    let (success, stdout, stderr) = nest_ultrafast(&[
+        "build",
+        "--native",
+        "--emit",
+        "--app",
+        app.to_str().unwrap(),
+    ]);
     assert!(success, "{stderr}");
     for expected in [
         "d0: Arc<LoggerService>,",
@@ -119,8 +168,13 @@ fn emit_builds_the_container_and_stateful_services() {
 #[test]
 fn emit_translates_async_methods_to_the_microtask_queue() {
     let app = repo().join("difftest/apps/async");
-    let (success, stdout, stderr) =
-        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    let (success, stdout, stderr) = nest_ultrafast(&[
+        "build",
+        "--native",
+        "--emit",
+        "--app",
+        app.to_str().unwrap(),
+    ]);
     assert!(success, "{stderr}");
     for expected in [
         "\"async\":true",
@@ -140,8 +194,13 @@ fn emit_translates_async_methods_to_the_microtask_queue() {
 #[test]
 fn emit_translates_guards_interceptors_and_validation() {
     let app = repo().join("difftest/apps/pipeline");
-    let (success, stdout, stderr) =
-        nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    let (success, stdout, stderr) = nest_ultrafast(&[
+        "build",
+        "--native",
+        "--emit",
+        "--app",
+        app.to_str().unwrap(),
+    ]);
     assert!(success, "{stderr}");
     for expected in [
         "\"irVersion\":10",

@@ -1,4 +1,5 @@
-//! The build pipeline and the generated Cargo project under `<app>/.nest-ultrafast/`.
+//! The build pipeline, and for `--native` the generated Cargo project under
+//! `<app>/.nest-ultrafast/`.
 
 use std::{
     fs,
@@ -15,8 +16,9 @@ pub struct Options {
     pub out: Option<PathBuf>,
     pub emit: bool,
     pub debug: bool,
-    /// Engine mode: the prebuilt engine with the program attached ([`crate::engine`]).
-    pub engine: bool,
+    /// The native backend: Rust printed from the program and compiled by cargo. Without
+    /// it, the prebuilt engine with the program attached ([`crate::engine`]).
+    pub native: bool,
 }
 
 pub fn run(options: &Options) -> Result<ExitCode> {
@@ -44,7 +46,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
             return Ok(fail(&app, &found));
         }
     };
-    if options.engine {
+    if !options.native {
         return crate::engine::build(
             &app,
             options.out.as_deref(),
@@ -141,7 +143,13 @@ fn cargo_build(project: &Path, debug: bool) -> Result<PathBuf> {
     if !debug {
         cargo.arg("--release");
     }
-    let status = cargo.status().context("cannot run `cargo`")?;
+    let status = cargo.status().with_context(|| {
+        format!(
+            "cannot run `{}`: Rust (cargo) is needed only for `--native` builds; install it \
+             (https://rustup.rs) or build without `--native` (engine mode needs no Rust)",
+            Path::new(cargo.get_program()).display()
+        )
+    })?;
     if !status.success() {
         bail!("cargo build of the generated code failed ({status}); this is a nest-ultrafast bug");
     }

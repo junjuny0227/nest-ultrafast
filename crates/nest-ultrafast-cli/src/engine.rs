@@ -1,5 +1,5 @@
-//! `nest-ultrafast build --engine`: the application's lowered program attached to a
-//! copy of the prebuilt engine. No Rust is generated and cargo does not run.
+//! `nest-ultrafast build` (engine mode, the default): the application's lowered program
+//! attached to a copy of the prebuilt engine. No Rust is generated and cargo does not run.
 
 use std::{
     fs,

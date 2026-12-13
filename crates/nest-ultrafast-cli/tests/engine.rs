@@ -1,6 +1,6 @@
-//! `nest-ultrafast build --engine` through the real TypeScript frontend: the lowered
-//! program, the diagnostics of what the engine cannot run, and the payload attached to
-//! the engine binary. The real engine is exercised by `node difftest/run.mjs --engine`;
+//! `nest-ultrafast build` in engine mode (the default) through the real TypeScript
+//! frontend: the lowered program, the payload attached to the engine binary and the
+//! flags that choose the backend. The real engine is exercised by `node difftest/run.mjs`;
 //! here a stand-in file with the engine's marker plays it, so `cargo test` needs no
 //! release build.
 //!
@@ -46,8 +46,8 @@ fn hello_world() -> String {
 #[test]
 fn emit_prints_the_lowered_program() {
     let (success, stdout, stderr) = nest_ultrafast(
-        &["build", "--engine", "--emit", "--app", &hello_world()],
-        None,
+        &["build", "--emit", "--app", &hello_world()],
+        Some(&PathBuf::from("/no/engine/needed/to/emit")),
     );
     assert!(success, "{stderr}");
     assert!(stdout.contains("\"irVersion\":10"), "{stdout}");
@@ -57,6 +57,17 @@ fn emit_prints_the_lowered_program() {
         "{stdout}"
     );
     assert!(stdout.contains("\"op\": \"return\""), "{stdout}");
+    assert!(!stdout.contains("fn get_hello("), "{stdout}");
+
+    // `--native` prints the IR and the Rust printed from the same program instead.
+    let (success, stdout, stderr) = nest_ultrafast(
+        &["build", "--native", "--emit", "--app", &hello_world()],
+        None,
+    );
+    assert!(success, "{stderr}");
+    assert!(stdout.contains("\"irVersion\":10"), "{stdout}");
+    assert!(stdout.contains("fn get_hello("), "{stdout}");
+    assert!(!stdout.contains("\"lirVersion\""), "{stdout}");
 }
 
 /// A stand-in engine: arbitrary bytes with the marker of the given LIR version.
@@ -79,7 +90,6 @@ fn the_program_is_attached_to_a_copy_of_the_engine() {
     let (success, _, stderr) = nest_ultrafast(
         &[
             "build",
-            "--engine",
             "--app",
             &hello_world(),
             "--out",
@@ -116,7 +126,6 @@ fn an_engine_of_another_lir_version_is_refused_at_build_time() {
     let (success, _, stderr) = nest_ultrafast(
         &[
             "build",
-            "--engine",
             "--app",
             &hello_world(),
             "--out",
@@ -133,7 +142,6 @@ fn an_engine_of_another_lir_version_is_refused_at_build_time() {
     let (success, _, stderr) = nest_ultrafast(
         &[
             "build",
-            "--engine",
             "--app",
             &hello_world(),
             "--out",
@@ -146,13 +154,68 @@ fn an_engine_of_another_lir_version_is_refused_at_build_time() {
         stderr.contains("is not a nest-ultrafast engine"),
         "{stderr}"
     );
+}
 
+/// An engine the variable names but that is not there fails the build; the message for
+/// an empty default location is a unit test in `src/paths.rs`.
+#[test]
+fn an_engine_variable_naming_no_file_fails_the_build() {
+    let dir = tmp("engine-missing");
+    let missing = dir.join("missing");
+    let out = dir.join("app");
     let (success, _, stderr) = nest_ultrafast(
-        &["build", "--engine", "--app", &hello_world()],
-        Some(&dir.join("missing")),
+        &[
+            "build",
+            "--app",
+            &hello_world(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        Some(&missing),
     );
     assert!(!success);
-    assert!(stderr.contains("NEST_ULTRAFAST_ENGINE"), "{stderr}");
+    assert!(
+        stderr.contains(&format!(
+            "error: cannot find the nest-ultrafast engine at {}: NEST_ULTRAFAST_ENGINE names no file",
+            missing.display()
+        )),
+        "{stderr}"
+    );
+    assert!(stderr.contains("--native"), "{stderr}");
+    assert!(!out.exists());
+}
+
+/// `--engine`, from when engine mode was opt-in, still builds the same binary.
+#[test]
+fn engine_is_an_accepted_alias_of_the_default() {
+    let dir = tmp("engine-alias");
+    let engine = fake_engine(&dir, lir::LIR_VERSION);
+    let app = hello_world();
+    let mut built = Vec::new();
+    for flags in [&[][..], &["--engine"][..]] {
+        let out = dir.join(format!("app{}", built.len()));
+        let mut args = vec!["build"];
+        args.extend_from_slice(flags);
+        args.extend(["--app", &app, "--out", out.to_str().unwrap()]);
+        let (success, _, stderr) = nest_ultrafast(&args, Some(&engine));
+        assert!(success, "{flags:?}: {stderr}");
+        assert!(stderr.contains("(engine "), "{flags:?}: {stderr}");
+        built.push(std::fs::read(&out).unwrap());
+    }
+    assert_eq!(built[0], built[1]);
+}
+
+#[test]
+fn engine_and_native_cannot_be_combined() {
+    let (success, _, stderr) = nest_ultrafast(
+        &["build", "--engine", "--native", "--app", &hello_world()],
+        None,
+    );
+    assert!(!success);
+    assert!(
+        stderr.contains("'--engine' cannot be used with '--native'"),
+        "{stderr}"
+    );
 }
 
 /// What the native backend builds, the engine builds: guards, interceptors and
@@ -175,7 +238,6 @@ fn the_engine_builds_what_the_native_backend_builds() {
         let (success, _, stderr) = nest_ultrafast(
             &[
                 "build",
-                "--engine",
                 "--app",
                 path.to_str().unwrap(),
                 "--out",
@@ -188,12 +250,26 @@ fn the_engine_builds_what_the_native_backend_builds() {
     }
 }
 
+/// `--debug` chooses the cargo profile, so it needs `--native`.
 #[test]
 fn debug_has_no_meaning_in_engine_mode() {
-    let (success, _, stderr) = nest_ultrafast(
-        &["build", "--engine", "--debug", "--app", &hello_world()],
-        None,
-    );
-    assert!(!success);
-    assert!(stderr.contains("cannot be used with"), "{stderr}");
+    let cases: [(&[&str], &str); 2] = [
+        (
+            &["--debug"],
+            "error: the following required arguments were not provided:\n  --native\n",
+        ),
+        (
+            &["--engine", "--debug"],
+            "error: the argument '--engine' cannot be used with '--debug'",
+        ),
+    ];
+    let app = hello_world();
+    for (flags, expected) in cases {
+        let mut args = vec!["build"];
+        args.extend_from_slice(flags);
+        args.extend(["--app", &app]);
+        let (success, _, stderr) = nest_ultrafast(&args, None);
+        assert!(!success, "{flags:?}");
+        assert!(stderr.contains(expected), "{flags:?}: {stderr}");
+    }
 }

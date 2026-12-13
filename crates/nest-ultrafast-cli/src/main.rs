@@ -1,6 +1,6 @@
-//! `nest-ultrafast build`: frontend (TypeScript → IR), translate (IR → Rust), cargo (Rust →
-//! executable); with `--engine`, translate (IR → LIR) and a copy of the prebuilt engine
-//! with the program attached, without cargo.
+//! `nest-ultrafast build`: frontend (TypeScript → IR), translate (IR → LIR) and a copy of
+//! the prebuilt engine with the program attached, without cargo; with `--native`, the
+//! LIR printed as Rust and compiled by cargo into a native executable.
 
 mod build;
 mod diagnostics;
@@ -33,16 +33,22 @@ enum Command {
         /// Where to put the executable [default: <app>/dist/app].
         #[arg(long)]
         out: Option<PathBuf>,
-        /// Print the IR and the generated Rust (the LIR with `--engine`) instead of
-        /// building.
+        /// Print the IR and the lowered program (LIR) instead of building; with
+        /// `--native`, the IR and the generated Rust.
         #[arg(long)]
         emit: bool,
-        /// Build without optimizations (faster to compile).
-        #[arg(long, conflicts_with = "engine")]
-        debug: bool,
-        /// Attach the application's lowered program to the prebuilt engine instead of
-        /// compiling Rust (no Rust toolchain needed).
+        /// Generate Rust and compile it with cargo instead of attaching the program to
+        /// the prebuilt engine (needs a Rust toolchain).
         #[arg(long)]
+        native: bool,
+        /// With `--native`: compile without optimizations (faster to compile).
+        // clap checks `requires` only against arguments nothing present conflicts with,
+        // so `--engine --debug` needs its own conflict.
+        #[arg(long, requires = "native", conflicts_with = "engine")]
+        debug: bool,
+        /// Deprecated: engine mode is the default. Accepted so existing scripts keep
+        /// working; it does the same as no flag.
+        #[arg(long, conflicts_with = "native")]
         engine: bool,
     },
 }
@@ -53,15 +59,16 @@ fn main() -> ExitCode {
             app,
             out,
             emit,
+            native,
             debug,
-            engine,
+            engine: _,
         } => {
             match build::run(&build::Options {
                 app,
                 out,
                 emit,
                 debug,
-                engine,
+                native,
             }) {
                 Ok(code) => code,
                 Err(error) => {
