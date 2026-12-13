@@ -31,9 +31,11 @@
 ```
 
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
-executable to `dist/app`. The CLI is **not published** to npm or crates.io (every crate is
-`publish = false`, the frontend package is private); build it from a checkout as in
-[Getting started](#getting-started). If the app uses something nest-ultrafast cannot
+executable to `dist/app`. By default it attaches the app's program to a prebuilt engine
+and needs no Rust compiler; `--native` compiles the app with cargo instead. The CLI and
+the engine are **not published** yet (every crate is `publish = false`, the frontend
+package is private; prebuilt engines through npm are [M8](#roadmap)); build them from a
+checkout as in [Getting started](#getting-started). If the app uses something nest-ultrafast cannot
 translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -43,16 +45,21 @@ for Spring Boot.
 **Status: pre-alpha; not for production use.** Of the **39** sample apps in
 [nestjs/nest](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
 built unchanged at a pinned commit, **8 build** and **6 match** real Nest on every corpus
-case ([corpus/README.md](corpus/README.md#current-state-839-build-6-match)); the other 31 stop
-with located diagnostics, none crashes. The [differential test](docs/difftest.md) runs
-**10** apps written for it against NestJS 12.6.3 on Express 5.3.0 and matches on
-**531/531** cases, plus **14/14** startup wiring errors and **3/3** shutdown signals, in
-both build modes: the native build and [engine mode](#getting-started) (`build
---engine`, M6) match on the same cases. `cargo test --workspace` runs **221** tests. CI
-checks all of it in both modes, and re-runs the 6 matching corpus apps, on every push.
+case, in engine mode and with `--native` alike
+([corpus/README.md](corpus/README.md#current-state-839-build-6-match-in-both-modes)); the
+other 31 stop with the same located diagnostics in both modes, none crashes. The
+[differential test](docs/difftest.md) runs **10** apps written for it against NestJS
+12.6.3 on Express 5.3.0 and matches on **531/531** cases, plus **14/14** startup wiring
+errors and **3/3** shutdown signals, in both build modes: [engine mode](#getting-started)
+(the default since M7) and the native build (`--native`). `cargo test --workspace` runs
+**227** tests. CI checks all of it in both modes, and re-runs the 6 matching corpus apps
+in both modes, on every push.
 
-No benchmarks have been run. [Why Rust?](#why-rust) has one local startup and memory
-measurement of one app, and says what it does and does not show.
+[The benchmark](#benchmark) compares real Nest on Node.js with both builds on four apps
+on one machine: the binaries start in 6 to 9 ms instead of 160 to 194 ms and idle at 3
+to 7 MiB instead of 99 to 107 MiB; throughput is 0.84 to 1.55 times Node's, and on the
+app with the most guards and interceptors per request they are no faster than Node.
+Method, every number and what they do not show: [bench/README.md](bench/README.md).
 
 ## Contents
 
@@ -62,6 +69,7 @@ measurement of one app, and says what it does and does not show.
 - [Looks like Nest](#looks-like-nest)
 - [How it works](#how-it-works)
 - [Why Rust?](#why-rust)
+- [Benchmark](#benchmark)
 - [Module map](#module-map)
 - [Compatibility](#compatibility)
 - [Roadmap](#roadmap)
@@ -86,10 +94,10 @@ time** and emits a Rust program that does the rest:
   supported becomes a located `NUxxxx` diagnostic.
 - A **translator** applies Nest's semantics to the IR (path joining, status codes, route
   order, the DI graph, checked with the same container the binary uses) once, by
-  lowering it to a program of its own (LIR). The native build prints that program as one
-  Rust source file for cargo; engine mode (`--engine`) attaches it to a prebuilt engine,
-  the runtime plus a bytecode VM, with no Rust compiler.
-- A **runtime** that the generated crate links (and the engine contains) reproduces what
+  lowering it to a program of its own (LIR). By default (engine mode) the build attaches
+  that program to a prebuilt engine, the runtime plus a bytecode VM, with no Rust
+  compiler; `--native` prints it as one Rust source file for cargo.
+- A **runtime** that the engine contains (and a `--native` build links) reproduces what
   the app observes on Node:
   Express 5 routing, body parsing and `res.send`, Nest's exception filter, pipes, guards,
   interceptors and DI container, and JavaScript values, promises, microtasks, timers and
@@ -102,15 +110,18 @@ The [corpus](corpus/README.md) measures the same thing on nestjs/nest's own samp
 
 ## Getting started
 
-Requirements: Rust 1.88 or newer (`rust-version` in [Cargo.toml](Cargo.toml)), Node.js 22
-or newer (`engines` in [package.json](package.json)), and the app's own dependencies
-installed (the frontend type-checks against them).
+Requirements: Node.js 22 or newer (`engines` in [package.json](package.json)), the app's
+own dependencies installed (the frontend type-checks against them), and, until M8 ships
+prebuilt engines, Rust 1.88 or newer (`rust-version` in [Cargo.toml](Cargo.toml)) to build
+the CLI and the engine from the checkout once. Building an app needs no Rust; only
+`--native` builds do.
 
 ```sh
 git clone https://github.com/junjuny0227/nest-ultrafast
 cd nest-ultrafast
-npm ci                                  # TypeScript 6.0.3 for the frontend, NestJS for the difftest apps
-cargo build --locked -p nest-ultrafast-cli   # builds ./target/debug/nest-ultrafast
+npm ci                                                    # TypeScript 6.0.3 for the frontend, NestJS for the difftest apps
+cargo build --locked -p nest-ultrafast-cli                # ./target/debug/nest-ultrafast
+cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nest-ultrafast-engine, the prebuilt engine
 ```
 
 Build one of the difftest apps, an unchanged Nest app, and run it:
@@ -122,38 +133,43 @@ curl localhost:3000/        # Hello World!
 curl localhost:3000/info    # {"10":"integer keys come first in JavaScript","name":"nest-ultrafast","version":1,"ratio":0.5,"tags":["rust","nest"],"nested":{"ok":true,"nothing":null}}
 ```
 
-The first build compiles the runtime in release mode and takes a while; later builds are
-incremental. The CLI finds `frontend/index.mjs` and `crates/nest-ultrafast-runtime`
-relative to its own source checkout; set `NEST_ULTRAFAST_FRONTEND` or
-`NEST_ULTRAFAST_RUNTIME` to point elsewhere. Your own app works the same way: install its
-dependencies, then run the CLI with `--app` pointing at it (or from inside it, without
-`--app`).
+The build lowers the app's TypeScript to a program (LIR) and attaches it to a copy of the
+engine, the runtime plus a bytecode VM: no cargo runs, and the build takes about as long
+as the TypeScript frontend (0.45 s for hello-world here; 0.51 to 0.57 s for the four apps
+of the [benchmark](bench/README.md#build-time-and-size)). Building the engine compiles the
+runtime in release mode once and takes a while. The CLI finds `frontend/index.mjs`, the
+engine `target/release/nest-ultrafast-engine` and, for `--native`,
+`crates/nest-ultrafast-runtime` relative to its own source checkout; set
+`NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` or `NEST_ULTRAFAST_RUNTIME` to point
+elsewhere. A missing engine fails the build with a message that says how to build one
+(or to use `--native`); there is no silent fallback to cargo. Your own app works the same
+way: install its dependencies, then run the CLI with `--app` pointing at it (or from
+inside it, without `--app`).
 
 | `nest-ultrafast build` option | Meaning |
 |---|---|
 | `--app <APP>` | Application root, the directory with `tsconfig.json` (default `.`) |
 | `--out <OUT>` | Where to put the executable (default `<app>/dist/app`) |
-| `--emit` | Print the IR and the generated Rust (the LIR with `--engine`), build nothing |
-| `--debug` | Build the generated crate without `--release` (compiles faster) |
-| `--engine` | Engine mode (M6, opt-in): attach the app's lowered program to the prebuilt engine instead of compiling Rust |
+| `--emit` | Print the IR and the lowered program (LIR), build nothing; with `--native`, the IR and the generated Rust |
+| `--native` | Generate Rust and compile it with cargo instead of attaching the program to the prebuilt engine (needs a Rust toolchain) |
+| `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
+| `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
 
-The generated Cargo project goes in `<app>/.nest-ultrafast/`, with its own `target/`.
-
-**Engine mode** builds without a Rust compiler: the app's program (LIR) is attached to
-a copy of a prebuilt engine, the runtime plus a bytecode VM, and the build takes about as
-long as the TypeScript frontend (0.5 s for hello-world). Build the engine once, then:
+**`--native`** is the cargo build of M0 to M6: the same lowered program printed as Rust
+and compiled in `<app>/.nest-ultrafast/` (with its own `target/`) against the runtime
+crate. Both builds come from one lowering, so what the lowering cannot express fails
+either with `NU0011`, and one never falls back to the other; both match real Nest on the
+same cases. Use `--native` when a Rust toolchain is at hand and the last few percent
+matter: in the [benchmark](#benchmark) its binaries were smaller (1.35 to 1.60 MiB against
+2.65 to 2.70), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1) and
+were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second
+than the native build, the most on the route with the most application code per request.
+It costs a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change
+([architecture](docs/architecture.md#one-lowering-two-backends)).
 
 ```sh
-cargo build --release -p nest-ultrafast-engine                        # target/release/nest-ultrafast-engine
-./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+./target/debug/nest-ultrafast build --native --app difftest/apps/hello-world
 ```
-
-`NEST_ULTRAFAST_ENGINE` points the CLI at another engine. Both builds come from one
-lowering: the engine runs the lowered program and the native build prints it as Rust,
-so what the lowering cannot express fails either build with `NU0011`, and one never
-falls back to the other. All ten difftest apps, the wiring errors and the shutdown
-signals match real Nest in both modes; see
-[architecture](docs/architecture.md#one-lowering-two-backends).
 
 To check everything the way CI does:
 
@@ -161,14 +177,13 @@ To check everything the way CI does:
 cargo test --workspace                                 # unit and end-to-end tests (needs npm ci)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-node difftest/run.mjs                                  # = npm run difftest; all 10 apps against real Nest
+node difftest/run.mjs                                  # = npm run difftest; all 10 apps against real Nest, engine mode
+node difftest/run.mjs --native                         # the same with build --native
 node difftest/run.mjs hello-world                      # one app
-node difftest/run.mjs --engine                         # engine mode, the apps of difftest/engine.json
-node difftest/wiring.mjs --engine                      # the wiring check with build --engine
-node difftest/shutdown.mjs --engine                    # the shutdown check with build --engine
-node difftest/wiring.mjs                               # NU0009 against Nest's startup errors
-node difftest/shutdown.mjs                             # enableShutdownHooks() against Nest (Unix)
-npm run corpus                                         # = node corpus/run.mjs: all 39 samples (network on first run; rewrites corpus/results.json)
+node difftest/wiring.mjs                               # NU0009 against Nest's startup errors (add --native for the native build)
+node difftest/shutdown.mjs                             # enableShutdownHooks() against Nest, Unix (add --native too)
+npm run corpus                                         # = node corpus/run.mjs: all 39 samples in both modes (network on first run; rewrites corpus/results.json)
+node corpus/run.mjs --app 01-cats-app --mode engine    # one app, one mode (engine, native or both)
 ```
 
 ## Looks like Nest
@@ -232,10 +247,10 @@ export class RolesGuard implements CanActivate {
 }
 ```
 
-Built with `nest-ultrafast build --app <sample>` (a 1,528,016-byte executable on macOS
-arm64, Apple M5, 2026-12-14) and run, it answers as the real app does; the corpus
-compares it with real Nest on 20 cases and all 20 match (the `Date` header is left out
-below):
+Built with `nest-ultrafast build --app <sample>` (a 2,782,960-byte executable on macOS
+arm64, Apple M5, 2026-12-14; 1,528,016 bytes with `--native`) and run, it answers as the
+real app does; the corpus compares it with real Nest on 20 cases in each mode and all 20
+match (the `Date` header is left out below):
 
 ```text
 $ curl -i localhost:3000/cats
@@ -274,7 +289,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 }
 ```
 
-An excerpt of `./target/debug/nest-ultrafast build --emit --app difftest/apps/params`,
+An excerpt of `./target/debug/nest-ultrafast build --native --emit --app difftest/apps/params`,
 the Rust the native backend prints from the method's lowered stack code (LIR):
 
 ```rust
@@ -290,8 +305,8 @@ the Rust the native backend prints from the method's lowered stack code (LIR):
 
 Each JavaScript operation is one call into the runtime's `js` module, which follows
 JavaScript's rules: `===` on numbers, `${id}` through `String()`, the key order of
-`{ removed: id }`. LIR has slots, not names, so `id` is `s0`. In engine mode the same
-stack code (`build --engine --emit` prints it) runs in the engine's VM, one call of the
+`{ removed: id }`. LIR has slots, not names, so `id` is `s0`. In engine mode, the default,
+the same stack code (`build --emit` prints it) runs in the engine's VM, one call of the
 same runtime functions per instruction. `ParseIntPipe` answers `x` with Nest's
 `{"message":"Validation failed (numeric string is expected)","error":"Bad Request","statusCode":400}`,
 and the 204 drops the body the way Express does.
@@ -299,8 +314,8 @@ and the 204 drops the body the way Express does.
 ### What it cannot translate yet
 
 The CLI's test fixture [`crates/nest-ultrafast-cli/tests/fixtures/unsupported`](crates/nest-ultrafast-cli/tests/fixtures/unsupported/src/cats.controller.ts)
-collects constructs that are not supported. The build stops before any Rust is generated
-and prints every problem it found (an excerpt of the 10, from
+collects constructs that are not supported. The build stops before anything is lowered
+or built, in either mode, and prints every problem it found (an excerpt of the 10, from
 `./target/debug/nest-ultrafast build --app crates/nest-ultrafast-cli/tests/fixtures/unsupported`):
 
 ```text
@@ -352,17 +367,18 @@ Every code, with examples, is in [docs/diagnostics.md](docs/diagnostics.md).
         ▼
  LIR                  versioned (lirVersion 2), crates/nest-ultrafast-lir
         │
-        ├─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
-        │   (the default)       cargo build links nest-ultrafast-runtime (hyper; Express 5
-        │                       routing, body parsing and res.send; Nest pipes,
-        │                       ValidationPipe, guards, interceptors and exceptions; the DI
-        │                       container; packages; JavaScript values, promises, timers
-        │                       and console.log)
-        │                       ──► <app>/dist/app: native executable
+        ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
+        │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS;
+        │                       no cargo, no Rust toolchain
+        │                       ──► <app>/dist/app: the engine with the app's program
         │
-        └─► --engine            lir::encode, appended to a copy of the prebuilt engine
-                                (the whole runtime + a bytecode VM), signed again on macOS
-                                ──► <app>/dist/app: the engine with the app's program
+        └─► native backend      codegen.rs prints LIR as Rust (<app>/.nest-ultrafast/),
+            (--native)          cargo build links nest-ultrafast-runtime (hyper; Express 5
+                                routing, body parsing and res.send; Nest pipes,
+                                ValidationPipe, guards, interceptors and exceptions; the DI
+                                container; packages; JavaScript values, promises, timers
+                                and console.log)
+                                ──► <app>/dist/app: native executable
 ```
 
 Each layer owns one kind of knowledge, so a wrong behaviour has one place to be fixed: the
@@ -388,102 +404,96 @@ Two choices keep the binary faithful to Node:
 
 ## Why Rust?
 
-**There are no benchmarks yet.** What follows is where a native binary can differ from
-Node, where it does not, and one local measurement.
+Where a binary can differ from Nest on Node, and where it does not. The numbers are from
+[the benchmark](#benchmark).
 
 - **Startup.** Nest on Node loads and compiles its modules and `node_modules`, scans the
   module graph, reads decorator metadata and resolves providers before it listens. The
-  binary loads no modules and reads no decorators: the graph is generated code, which
-  the runtime container resolves again on every start (that step is not timed
-  separately), before it creates the instances, runs the lifecycle hooks and opens the
-  socket.
-- **Memory.** No V8 heap, no loaded `node_modules` and no JIT. Values that handler code
-  touches are still dynamic JavaScript values (`Value` in the runtime), so an app whose own
-  data dominates memory gains less.
-- **One artifact.** The output is a single executable of about 1.4-1.7 MB on macOS arm64
-  (the 10 difftest apps: 1,410,592 bytes for `hello-world` to 1,677,536 for `pipeline`;
-  about 2.8 MB with `--engine`: 2,776,288 to 2,826,448 bytes, the engine alone 2,788,672;
-  `stat -f%z` of `dist/app` on an Apple M5, 2026-12-14), with no Node.js or `node_modules`
-  needed at run time. An engine-mode binary is larger because the engine is built before
-  any app exists: it carries the whole runtime and every supported package, where a
-  native build links only what the app's code reaches.
+  binary loads no modules and reads no decorators: the graph is data (or, with
+  `--native`, generated code), which the runtime container resolves again on every start,
+  before it creates the instances, runs the lifecycle hooks and opens the socket. Measured
+  from spawn to the first good response: 6.0 to 6.9 ms native, 8.3 to 9.4 ms engine, 160
+  to 194 ms Node.
+- **Memory.** No V8 heap, no loaded `node_modules` and no JIT: idle RSS 3.0 to 3.3 MiB
+  native, 6.5 to 7.1 MiB engine, 99 to 107 MiB Node. Values that handler code touches are
+  still dynamic JavaScript values (`Value` in the runtime), so an app whose own data
+  dominates memory gains less.
+- **One artifact.** The output is a single executable, about 2.8 MB in engine mode and
+  1.4 to 1.7 MB with `--native` on macOS arm64 (the 10 difftest apps: 2,776,288 to
+  2,826,448 bytes, the engine alone 2,788,672; 1,410,592 bytes for `hello-world` to
+  1,677,536 for `pipeline` with `--native`; `stat -f%z` of `dist/app` on an Apple M5,
+  2026-12-14), with no Node.js or `node_modules` needed at run time. An engine-mode binary
+  is larger because the engine is built before any app exists: it carries the whole
+  runtime and every supported package, where a native build links only what the app's
+  code reaches.
 - **Where it does not help (yet).** Handler code runs under the realm lock, one request at
-  a time as on Node, so there is no multi-core parallelism for application code. Every
-  JavaScript operation goes through the runtime's dynamic `Value` type; a hot loop is not
-  expected to beat V8's JIT. Throughput and latency have not been measured.
+  a time as on Node, so there is no multi-core parallelism for application code: in the
+  benchmark the binaries used at most 2.6 cores of 10. Every JavaScript operation goes
+  through the runtime's dynamic `Value` type, and in engine mode through the VM; a hot
+  loop is not expected to beat V8's JIT. On the benchmark app with three guards and three
+  interceptors per request, the binaries serve no more requests per second than Node.
 
-One local measurement on the `hello-world` difftest app: spawn to the first HTTP 200 on
-`GET /`, and RSS 200 ms after that response, 5 runs each, medians. Apple M5 (10 cores,
-32 GiB), macOS 27.2.1, Node.js 26.13.0, NestJS 12.6.3; the native binary built by
-`nest-ultrafast build` (release), the Node side compiled by `tsc` and run as
-`node dist/main.js`, both by the difftest. A single machine and a trivial app; not a
-benchmark.
+## Benchmark
 
-| `difftest/apps/hello-world` | spawn to first HTTP 200 (median, range) | RSS after first response (median) |
-|---|---:|---:|
-| nest-ultrafast binary | 7.5 ms (5.8-19.2) | 3,056 KiB |
-| NestJS on Node.js | 225.2 ms (191.0-247.2) | 93,712 KiB |
+[`bench/run.mjs`](bench/run.mjs) builds the same apps three ways (real Nest on Node.js,
+`nest-ultrafast build --native`, and `nest-ultrafast build`, the engine) from the
+committed revision, checks that every route answers the same in all three, and measures
+build time, size, startup, idle memory and, under load with
+[oha](https://github.com/hatoo/oha) (50 connections, 5 s, 3 repeats on fresh servers),
+throughput, p50/p99 latency, peak memory and CPU. Four apps: the `hello-world`, `params`
+and `pipeline` difftest apps and the nestjs/nest `01-cats-app` sample. Medians of
+[one run](bench/results/2026-12-13-1f3fc26.md) at `1f3fc26`, the ratios to Node on the
+same route:
 
-<details>
-<summary>The script that produced these numbers (<code>node measure.mjs difftest/apps/hello-world 5</code>, after <code>node difftest/run.mjs hello-world</code>)</summary>
+| | Node.js | native (`--native`) | engine (default) |
+|---|---:|---:|---:|
+| Ready after spawn | 160 to 194 ms | 6.0 to 6.9 ms | 8.3 to 9.4 ms |
+| Idle RSS | 99 to 107 MiB | 3.0 to 3.3 MiB | 6.5 to 7.1 MiB |
+| Throughput, times Node's | 1 | 0.97 to 1.55 | 0.84 to 1.46 |
+| `hello-world` `GET /`, req/s | 60,986 | 94,703 | 88,783 |
+| `pipeline` `GET /items` (3 guards, 3 interceptors), req/s | 42,731 | 41,589 | 35,791 |
+| Build | `tsc` 0.34 to 0.39 s | 7.7 to 9.3 s cold, 0.9 to 1.6 s after a change | 0.51 to 0.57 s |
+| Output | 8.6 to 37.5 KiB of JavaScript, plus Node.js and `node_modules` | 1.35 to 1.60 MiB | 2.65 to 2.70 MiB |
 
-```js
-// Spawn to first HTTP 200 on GET /, then RSS (ps) after that first response.
-// usage: node measure.mjs <appDir> <runs>
-import { spawn, execFileSync } from 'node:child_process';
-import http from 'node:http';
-import path from 'node:path';
+- Both binaries serve more than Node where a request is mostly HTTP, routing, parameters
+  and JSON (1.17 to 1.55 times on `hello-world`, `params` and the cats `POST`; 1.05 to
+  1.12 on the cats `GET`). On `pipeline` they are no faster than Node: native 0.97 and
+  1.03 times, engine 0.84 and 0.97.
+- The engine is 0 to 14% slower than the native build depending on the route: equal on
+  `hello-world` `/info` and both `params` routes, 6 to 7% slower on `hello-world` `GET /`
+  and the cats routes, 14% on `pipeline` `GET /items`, where the most application code
+  runs per request in its VM.
+- p99 latency is lower in both binaries on every route but `pipeline`'s `POST` (all three
+  within 6% there); p50 is not lower.
+- The servers used at most 2.6 cores of 10: handlers run one at a time under the realm
+  lock, as on Node's event loop.
 
-const appDir = path.resolve(process.argv[2]);
-const runs = Number(process.argv[3] ?? 5);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const get = (port) => new Promise((resolve) => {
-  const req = http.get({ host: '127.0.0.1', port, path: '/', agent: false }, (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
-  req.on('error', () => resolve(0));
-});
-
-async function once(kind, port) {
-  const [cmd, args] = kind === 'native' ? [path.join(appDir, 'dist/app'), []] : [process.execPath, [path.join(appDir, 'dist/main.js')]];
-  const t0 = performance.now();
-  const child = spawn(cmd, args, { cwd: appDir, env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
-  let status = 0;
-  while (status !== 200) { status = await get(port); if (status !== 200) await sleep(2); }
-  const ms = performance.now() - t0;
-  await sleep(200);
-  const rss = Number(execFileSync('ps', ['-o', 'rss=', '-p', String(child.pid)]).toString().trim());
-  child.kill('SIGKILL');
-  await new Promise((r) => child.on('exit', r));
-  return { ms, rss };
-}
-
-const median = (xs) => { const s = [...xs].sort((a, b) => a - b); return s[Math.floor(s.length / 2)]; };
-for (const kind of ['native', 'node']) {
-  const results = [];
-  for (let i = 0; i < runs; i++) results.push(await once(kind, 39000 + i + (kind === 'node' ? 100 : 0)));
-  console.log(kind, 'startup ms', results.map((r) => r.ms.toFixed(1)).join(' '), 'median', median(results.map((r) => r.ms)).toFixed(1),
-    '| rss KiB', results.map((r) => r.rss).join(' '), 'median', median(results.map((r) => r.rss)));
-}
-```
-
-</details>
-
-The difftest also prints a "spawn to first TCP accept" time for both servers of every app;
-that is one sample from a correctness run, not a benchmark. A benchmark harness is planned.
+What this does not show: it is one machine (Apple M5, 10 cores, 32 GiB, macOS 27.2.1;
+Node.js v24.21.0, rustc 1.98.1), with client and server on the same machine over loopback
+and other agents loading it (1-minute load average 2.4 to 6.2), which moved Node's
+numbers the most (its first repeat on two apps was 13 to 51% faster than the other two).
+The apps are small and do no I/O, Node runs with default settings in one process, and
+runs of 5 s do not resolve differences of a few percent. The method, every table and the
+limits are in [bench/README.md](bench/README.md); [docs/benchmarks.md](docs/benchmarks.md)
+summarizes them. The one-app startup and memory sample this section showed before M7 is
+retired: the benchmark measures the same two things on four apps, with its method
+written down.
 
 ## Module map
 
 | Path | What it is |
 |---|---|
-| [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, writes `<app>/.nest-ultrafast/` and runs `cargo build`, or with `--engine` attaches the program to the engine and signs it (`engine.rs`) |
+| [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, attaches the program to the engine and signs it (`engine.rs`), or with `--native` writes `<app>/.nest-ultrafast/` and runs `cargo build` (`build.rs`) |
 | [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
-| [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of `build --engine`: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
-| [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What generated apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `server.rs` (hyper), `signal.rs`, `packages/` |
+| [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of the default build: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
+| [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `server.rs` (hyper), `signal.rs`, `packages/` |
 | [`frontend/`](frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
-| [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, `--engine` for engine mode), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `engine.json` (the apps checked in engine mode), `apps/<app>/` (10 unchanged Nest apps), `cases/<app>.json` |
-| [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs`, `cases/`, generated `results.json` |
+| [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `apps/<app>/` (10 unchanged Nest apps), `cases/<app>.json` |
+| [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine\|native\|both`), `cases/`, generated `results.json` |
+| [`bench/`](bench/README.md) | The benchmark of Node, native and engine builds: `run.mjs`, `config.json`, `results/` |
 | [`compat/`](compat/README.md) | Plan for porting nestjs/nest's own tests; nothing ported yet |
-| [`docs/`](docs/architecture.md) | Architecture, diagnostics, difftest |
+| [`docs/`](docs/architecture.md) | Architecture, diagnostics, difftest, benchmarks |
 | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI |
 
 ## Compatibility
@@ -692,7 +702,8 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 
 `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures, and
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals.
-All three give the same results in engine mode (`--engine`: 531/531, 14/14, 3/3).
+All three give the same results in engine mode, the default, and with `--native`
+(531/531, 14/14, 3/3 each).
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
 semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
 parsing, `console.log` formatting) with a real Node.js process on thousands of generated
@@ -702,11 +713,12 @@ inputs.
 
 All 39 apps under `sample/` in nestjs/nest at commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-built unchanged by `node corpus/run.mjs`. Recorded in
-[`corpus/results.json`](corpus/results.json): **8/39 build, 6 match** (5/39 and 3 before
-M5, 1/39 at M4 and M3b).
+built unchanged by `node corpus/run.mjs` in both modes (`--mode engine|native|both`,
+default both). Recorded in [`corpus/results.json`](corpus/results.json): **8/39 build,
+6 match** in engine mode and in native mode, app by app the same, with the same located
+diagnostics for the 31 that do not build (5/39 and 3 before M5, 1/39 at M4 and M3b).
 
-| App | Status | Cases |
+| App | Status (engine and native) | Cases |
 |---|---|---:|
 | `01-cats-app` | matches | 20/20 |
 | `20-cache` | matches | 15/15 |
@@ -724,8 +736,9 @@ context, server-sent events). Diagnostic codes by the number of apps that hit th
 `NU0005` 16, `NU0004` 13, `NU0006` 11, `NU0001` 10, `NU0007` 8, `NU0003` 4, `NU0000` 3,
 `NU0008` 3. App by app: [corpus/README.md](corpus/README.md#what-blocks-the-31-unsupported-apps).
 
-CI's corpus guard rebuilds every app committed as `matches` from a fresh `results.json`
-and fails unless each still matches on every case.
+CI's corpus guard rebuilds every app committed as `matches` from a fresh `results.json`,
+in engine mode and with `--native`, and fails unless each still matches on every case in
+each mode it was committed as matching in.
 
 ## Roadmap
 
@@ -746,19 +759,24 @@ and fails unless each still matches on every case.
    `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build,
    6 match). More packages follow the corpus's blockers.
 9. ~~**M6**: engine mode, `build --engine`: a prebuilt engine (runtime + bytecode VM) with
-   the app's lowered program attached, no Rust toolchain needed.~~ Done (opt-in): all
-   ten difftest apps match in engine mode (531/531), with the wiring (14/14) and
+   the app's lowered program attached, no Rust toolchain needed.~~ Done (opt-in then):
+   all ten difftest apps match in engine mode (531/531), with the wiring (14/14) and
    shutdown (3/3) checks, and the native backend prints its Rust from the same
-   lowering. M7 makes it the default, M8 ships the engines through npm.
+   lowering.
+10. ~~**M7**: engine mode is the default build; the cargo build stays as `--native`
+    (`--engine` is accepted as a deprecated alias).~~ Done: the difftest, wiring and
+    shutdown checks and the corpus run in both modes, in CI too (corpus 8/39 build,
+    6 match in each), and [the benchmark](#benchmark) compares Node, native and engine.
 
 Next:
 
+- **M8**: distribution through npm: prebuilt engines per platform, so that building an
+  app needs Node.js only; a check command; and `--target`, to build for another platform
+  by picking another engine.
 - Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
   options, server-sent events, standalone application contexts).
 - Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and match,
   and starting the [compat ledger](compat/README.md) of nestjs/nest's own tests.
-- A benchmark harness, so that startup, memory and throughput are measured rather than
-  sampled.
 
 ## For Nest developers
 
@@ -794,7 +812,9 @@ app.
 - [`docs/diagnostics.md`](docs/diagnostics.md): every `NUxxxx` code with examples, the
   requests the build cannot see, and the known differences
 - [`docs/difftest.md`](docs/difftest.md): how the differential test compares, what each
-  app covers, CI, and how to add cases and apps
+  app covers, the two build modes, CI, and how to add cases and apps
+- [`docs/benchmarks.md`](docs/benchmarks.md): the benchmark's results in short;
+  [`bench/README.md`](bench/README.md): its method, every table and its limits
 - [`corpus/README.md`](corpus/README.md): the nestjs/nest sample corpus, its statuses and
   what blocks each app
 - [`compat/README.md`](compat/README.md): the plan for porting nestjs/nest's own tests
@@ -804,7 +824,7 @@ app.
 **Can I run my existing `dist/main.js` with it?**
 No. nest-ultrafast is not a JavaScript engine. It reads the TypeScript sources and the
 type checker's view of them, and lowers what it understands to a program of its own,
-which it prints as Rust (the native build) or attaches to a prebuilt engine (`--engine`).
+which it attaches to a prebuilt engine (the default) or prints as Rust (`--native`).
 
 **What happens to code it does not understand?**
 The build fails with a located `NUxxxx` diagnostic. It never emits a binary that silently
@@ -815,11 +835,20 @@ differs; the few request shapes the runtime cannot parse yet get a logged 500 an
 Tested against NestJS 12.6.3 with `@nestjs/platform-express` on Express 5.3.0, TypeScript
 6.0.3, class-validator 0.15.1 and class-transformer 0.5.1; packages at the exact versions
 in [Supported packages](#supported-packages). CI runs on Node.js 22; the recorded corpus
-run used Node.js 24.21 and the difftest numbers above were taken on Node.js 26.13.
+run and the benchmark used Node.js 24.21 and the difftest numbers above were taken on
+Node.js 26.13.
+
+**Do I need Rust?**
+To build an app, no: the default build attaches it to a prebuilt engine. Until M8 ships
+prebuilt engines through npm, Rust builds the CLI and the engine from the checkout once.
+`--native` builds need cargo for every app.
 
 **Is it faster?**
-Not measured yet beyond the [one local sample](#why-rust): a much faster start and a much
-smaller resident set for a trivial app. Throughput and latency have not been measured.
+On [the benchmark](#benchmark) (four small apps, one shared machine): it is ready 17 to
+32 times sooner and uses about 15 to 35 times less memory than Nest on Node; its
+throughput ranges from 0.84 to 1.55 times Node's, and on the app with the most guards
+and interceptors per request it is not faster than Node. The method and its limits are
+in [bench/README.md](bench/README.md).
 
 **Is this affiliated with NestJS?**
 No. It is an independent project. See [Trademarks](#trademarks).
@@ -834,9 +863,9 @@ behaviour change comes with difftest cases that compare it with real Nest
 ([adding cases](docs/difftest.md#adding-cases), [adding an app](docs/difftest.md#adding-an-app));
 a new package follows [adding a package](docs/architecture.md#adding-a-package). Before a
 pull request, run the checks in [Getting started](#getting-started): tests, rustfmt,
-clippy, the difftest, and the wiring and shutdown checks, natively and with `--engine`.
-A corpus run rewrites `corpus/results.json`; commit it only together with the change that
-moved it.
+clippy, the difftest, and the wiring and shutdown checks, in engine mode and with
+`--native`. A corpus run rewrites `corpus/results.json`; commit it only together with the
+change that moved it.
 
 ## License
 
