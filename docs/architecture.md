@@ -4,21 +4,21 @@
 
 1. **frontend** (`frontend/`, Node.js). Reads the app with the TypeScript compiler API
    and prints either the IR or a list of diagnostics as JSON.
-2. **translate** (`crates/nest-ultrafast-translate`). Parses the IR, applies Nest semantics
-   once by lowering it to LIR (the lowered program), and prints LIR as one Rust source
-   file.
-3. **cargo**. Builds the generated crate in `<app>/.nest-ultrafast/` against
-   `crates/nest-ultrafast-runtime` and copies the binary to `<app>/dist/app`.
+2. **translate** (`crates/nest-ultrafast-translate`). Parses the IR, checks the wiring and
+   applies Nest semantics once by lowering it to LIR (the lowered program).
+3. **attach** (`crates/nest-ultrafast-cli/src/engine.rs`). Appends the encoded LIR to a
+   copy of the prebuilt engine and writes `<app>/dist/app`, with no Rust compiler
+   involved. See [Engine mode](#engine-mode).
 
 `crates/nest-ultrafast-cli` is only glue. It spawns `node frontend/index.mjs --app <dir>`,
-renders diagnostics, calls the translator, writes the generated project (it skips files
-whose contents are unchanged, so cargo stays incremental) and runs `cargo build`
-(`--release` unless `--debug` is given).
+renders diagnostics, calls the translator and attaches the program.
 
-`nest-ultrafast build --engine` (M6, opt-in) replaces the printing and stage 3: the CLI
-attaches the same LIR to a copy of the prebuilt engine, with no Rust compiler involved.
-See [Engine mode](#engine-mode) and [One lowering, two
-backends](#one-lowering-two-backends).
+`nest-ultrafast build --native` (the default until M7) replaces stage 3: the translator
+prints the LIR as one Rust source file, the CLI writes the generated project to
+`<app>/.nest-ultrafast/` (it skips files whose contents are unchanged, so cargo stays
+incremental) and runs `cargo build` against `crates/nest-ultrafast-runtime` (`--release`
+unless `--debug` is given), then copies the binary to `<app>/dist/app`. See [One
+lowering, two backends](#one-lowering-two-backends).
 
 ## Layer responsibilities
 
@@ -351,8 +351,9 @@ request and transient scopes create instances while the app runs, and
 container; none of them would fit a wiring that codegen had baked into `main`. M4 added
 the first of them without changing that split.
 
-The costs: every start runs the resolution again (it is not timed separately; nothing
-has been benchmarked yet). Instances are stored as
+The costs: every start runs the resolution again (it is not timed separately; the
+[benchmark](benchmarks.md) measures startup as a whole: 6 to 9 ms from spawn to the
+first response). Instances are stored as
 `Arc<dyn Any + Send + Sync>` and downcast once, when the instance that depends on them
 is built; after that a call such as `this.cats.findOne(id)` is a plain Rust method call
 on an `Arc<CatsService>`.
@@ -782,8 +783,8 @@ and event-emitter are the examples.
 
 ## Engine mode
 
-`nest-ultrafast build --engine --app <dir>` makes `<dir>/dist/app` without generating
-Rust or running cargo:
+`nest-ultrafast build --app <dir>`, the default build since M7, makes `<dir>/dist/app`
+without generating Rust or running cargo:
 
 1. **frontend**, as above: the IR, or diagnostics.
 2. **lower** (`crates/nest-ultrafast-translate/src/lower.rs`): the IR, with Nest's
@@ -798,9 +799,21 @@ once per platform with no application inside. At startup it reads its own file, 
 the program at the end, checks it, assembles the runtime's container and routes from it
 and serves. The owner decided on 2026-12-13 that this becomes the default build: users
 need no Rust toolchain, a build takes as long as the frontend, and building for another
-platform is picking another engine. In M6 it is opt-in, and every difftest app already
-matches in it; M7 flips the default, and M8 ships the engines through npm. Today's
-cargo path stays as the native backend (`--native` from M7 on).
+platform is picking another engine. M6 added it as an opt-in (`--engine`) and made every
+difftest app match in it; M7 made it the default. The cargo path stays as the native
+backend, `--native`, and `--engine` is still accepted, as a deprecated alias of the
+default (it cannot be combined with `--native` or `--debug`). Until M8 ships prebuilt
+engines through npm, the engine is built from the checkout
+([The engine binary](#the-engine-binary)).
+
+**When `--native` is the better choice.** The native build links only what the app's
+code reaches and runs handler code that rustc compiled instead of interpreting it. In
+the [benchmark](benchmarks.md) its binaries were 1.35 to 1.60 MiB against the engine's
+2.65 to 2.70, idled at 3.0 to 3.3 MiB against 6.5 to 7.1, were ready 1.6 to 3.0 ms
+sooner, and the engine served 0 to 14% fewer requests per second, the most on the route
+with the most application code per request. It needs a Rust toolchain and a cargo build
+per app (7.7 to 9.3 s cold, 0.9 to 1.6 s after a change, against 0.51 to 0.57 s for an
+engine build).
 
 ### One lowering, two backends
 
@@ -813,8 +826,8 @@ cargo path stays as the native backend (`--native` from M7 on).
    │             then lower it once, with Nest's semantics (lower.rs; NU0011)
    ▼
  LIR (lir::Program)
-   ├──▶ codegen.rs: main.rs ──▶ cargo ──▶ dist/app                 native backend
-   └──▶ lir::encode ──▶ appended to the prebuilt engine ──▶ dist/app  --engine
+   ├──▶ lir::encode ──▶ appended to the prebuilt engine ──▶ dist/app  engine (default)
+   └──▶ codegen.rs: main.rs ──▶ cargo ──▶ dist/app                 --native
 ```
 
 Everything that decides *what* the application does happens once, in `lower.rs`, and
@@ -879,7 +892,7 @@ can index without checks and a corrupt payload fails at startup, not in a reques
 `async` 41 KB, and decoding it is well under a millisecond next to a process start.
 JSON costs no new dependency (the workspace already uses serde), is exact enough
 (numbers are strings: JSON has no `NaN`/`Infinity`, and Rust's shortest round-trip text
-reads back the same `f64`), and is readable: `build --engine --emit` prints it, which
+reads back the same `f64`), and is readable: `build --emit` prints it, which
 is how one inspects what the engine will run. Rejected: **bincode/postcard** (a new
 dependency and a format that cannot be read without the exact Rust types; the version
 check already gives the compatibility guarantee a binary format would be chosen for);
@@ -1027,11 +1040,15 @@ Rejected:
 
 `nest-ultrafast-engine` is a workspace crate with a binary of the same name: the
 runtime (all of it, packages included), the VM and the payload reader. `cargo build
---release -p nest-ultrafast-engine` builds it (`node difftest/run.mjs --engine` does
-this first); the CLI uses `target/release/nest-ultrafast-engine` of the checkout, or
-`NEST_ULTRAFAST_ENGINE`. There is no silent fallback: a missing engine, an engine of
-another LIR version or a file that is not an engine fails the build with a message
-that says which. Run without a program attached, the engine says so and exits 1.
+--release -p nest-ultrafast-engine` builds it (`node difftest/run.mjs`, and
+`node corpus/run.mjs` unless `--mode native`, do this first); the CLI uses `target/release/nest-ultrafast-engine`
+of the checkout, or `NEST_ULTRAFAST_ENGINE`. There is no silent fallback: a missing
+engine, an engine of another LIR version or a file that is not an engine fails the build
+with a message that says which, after the application's own diagnostics (an unsupported
+app reports its `NUxxxx` codes with or without an engine). A missing engine at the
+default location reads
+``cannot find the nest-ultrafast engine at <path>: build it with `cargo build --release -p nest-ultrafast-engine`, or set NEST_ULTRAFAST_ENGINE to an engine binary (or build with `--native`, which compiles the application with cargo instead)``.
+Run without a program attached, the engine says so and exits 1.
 
 ### The payload format
 
@@ -1170,8 +1187,11 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all ten apps match real Nest in engine
-mode (`difftest/engine.json`: 531/531 cases), and so do the 14 wiring errors and the 3
-shutdown signals (`difftest/wiring.mjs --engine`, `difftest/shutdown.mjs --engine`).
+mode (531/531 cases), and so do the 14 wiring errors and the 3 shutdown signals
+(`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`, engine mode
+by default; `--native` runs the same checks on the native build). In the corpus, the
+same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
+others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
 `ExecutionContext` or a `CallHandler`, and a package whose middleware the lowering
@@ -1182,9 +1202,10 @@ layers, tested on hand-written IR.
 
 ### Numbers
 
-`difftest/apps/hello-world` on an Apple M5, CLI built in debug:
+`difftest/apps/hello-world` on an Apple M5, CLI built in debug, measured at M6 (when the
+native build was the default and engine mode was `--engine`):
 
-| | native (cargo) | engine |
+| | native (cargo, now `--native`) | engine (now the default) |
 | --- | --- | --- |
 | `build`, cold (new target directory) | 6.2 to 6.7 s (deps and runtime compiled per app) | 0.49 s |
 | `build`, warm, app recompiled | 0.79 s | 0.49 s |
@@ -1205,6 +1226,9 @@ for `pipeline`): it carries the whole runtime, every supported package and the J
 reader, where the native build links only what the app's code reaches. The engine build is the
 frontend plus about 20 ms to lower, copy, append and sign, the same for every app, and
 needs no Rust toolchain.
+
+The [benchmark](benchmarks.md) (M7, release CLI, four apps) measures both builds against
+Nest on Node: build time, size, startup, memory, throughput and latency.
 
 Moving the native backend onto LIR made its output slightly smaller and faster to
 compile (same machine; the app crate rebuilt alone against the same runtime build, two
@@ -1274,8 +1298,9 @@ defined in `crates/nest-ultrafast-translate/src/ir.rs` with
   without touching the TypeScript side.
 - **Each half can be tested alone.** `crates/nest-ultrafast-translate/tests/codegen.rs`
   feeds a hand-written IR document to the code generator. No Node is involved.
-- **`--emit` shows the boundary.** It prints the IR and the generated Rust, so the
-  output of each stage can be inspected.
+- **`--emit` shows the boundary.** It prints the IR and the lowered program (LIR), or
+  with `--native` the IR and the generated Rust, so the output of each stage can be
+  inspected.
 - A breaking IR change bumps `IR_VERSION` in both `frontend/index.mjs` and `ir.rs`.
   The translator refuses a mismatched version.
 
