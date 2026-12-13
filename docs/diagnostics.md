@@ -334,6 +334,9 @@ of `key: [ ... ]` entries: `imports`, `providers`, `controllers` and `exports`. 
   entries are tokens or `{ token, optional: true | false }`. A `useClass` class needs
   `@Injectable()` only when its constructor takes parameters, as in Nest.
 - `exports` entries are classes (providers or modules) and string or symbol tokens.
+- Since M5, a dynamic module of a **supported package** (`ServeStaticModule.forRoot()`)
+  is read by that package's module and reported as [`NU0010`](#nu0010-unsupported-package-api-or-version);
+  the message below stays for every package nest-ultrafast does not support yet.
 
 ```
 error[NU0005]: dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)
@@ -552,6 +555,70 @@ error[NU0008]: entry file src/main.ts is not part of the TypeScript program
 
 Other message: `no tsconfig.json in the application root`.
 
+## NU0010: unsupported package API or version
+
+Since M5, official packages are supported one by one, each by a module of its own
+([architecture.md](architecture.md#packages)). For a supported package, the build
+checks two things where the package is used:
+
+- **The installed version.** The support reproduces the package's behavior in the
+  versions it was written and difftested against, and the packages it runs, as Node
+  would load them from it. Any other version fails the build: a newer release may
+  answer differently, and the binary would not.
+- **The API and its options.** Only the listed exports and methods are translated, and
+  their options must be literals the build can read (see below). Each unsupported
+  option is a diagnostic of its own, naming it.
+
+| Package | Versions | What runs with it (pinned) | Translated |
+| --- | --- | --- | --- |
+| `@nestjs/serve-static` | 12.1.1 | `express` (any 5.x, as the core), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
+
+An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
+object literal of them, a `const` holding one, or, for a path, `join`/`resolve`/`dirname`
+of `node:path` over strings, `__dirname` (CommonJS), `dirname(fileURLToPath(import.meta.url))`
+and `process.cwd()`. The binary computes such a path when it starts, as Node does: a
+path from the compiled module's location is taken from the binary's (`<app>/dist/app`),
+one from `process.cwd()` from its working directory.
+
+The fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-packages` gives (three of its seven):
+
+```
+error[NU0010]: `rootPath`: `where` is not a literal
+  --> src/app.module.ts:10:17
+   = help: nest-ultrafast reads `ServeStaticModule.forRoot()` options that are literals: `rootPath` (a string, or a path built with `join`/`resolve`/`dirname` from `__dirname`, `import.meta.url` or `process.cwd()`), `serveRoot`, `useGlobalPrefix`, `exclude` (paths) and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds, `immutable`, `acceptRanges`)
+error[NU0010]: `renderPath` is not supported yet: the fallback serves every path (`{*any}`)
+  --> src/app.module.ts:11:7
+   = help: nest-ultrafast reads `ServeStaticModule.forRoot()` options that are literals: `rootPath` (a string, or a path built with `join`/`resolve`/`dirname` from `__dirname`, `import.meta.url` or `process.cwd()`), `serveRoot`, `useGlobalPrefix`, `exclude` (paths) and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds, `immutable`, `acceptRanges`)
+error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet
+  --> src/app.module.ts:15:5
+   = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
+```
+
+and, with another version installed:
+
+```
+error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1
+  --> src/app.module.ts:4:21
+   = help: nest-ultrafast supports @nestjs/serve-static 12.1.1
+```
+
+Other messages: ``` `serveRoot` must be a plain path such as `'/assets'` here (no
+trailing slash or path-to-regexp syntax) ```, ``` `serveStaticOptions.setHeaders` is not
+supported yet ```, ``` `transformIndexHtml` is not supported yet ```,
+``` `serveStaticOptions.preCompressed` is an option of the Fastify loader, which
+nest-ultrafast does not translate ``` (also `decorateReply`), ``` `serveStaticOptions.maxAge`
+must be a number of milliseconds here (strings such as '1d' are not supported yet) ```,
+``` `serveStaticOptions.index` must be `false`, a string or an array of strings ```
+(also `extensions`), ``` `serveStaticOptions.dotfiles` must be 'allow', 'deny' or
+'ignore' ```, ``` `x` is not an option of `ServeStaticModule.forRoot()` that
+nest-ultrafast supports ```, ``a regular expression is not supported here`` (an
+`exclude` RegExp), ``a function is not supported here``, ``` `__dirname` is not defined
+in an ES module ```, ``@nestjs/serve-static runs send 1.2.2, which nest-ultrafast does not
+reproduce: it supports send 1.2.1``. After the frontend, the translator checks what
+needs the whole program: ``` `exclude` entry "/api/{" of `ServeStaticModule.forRoot()` is
+not a path: ... ``` (path-to-regexp 8's own error) and ``` `useGlobalPrefix` with the
+global prefix ":v" is not supported yet: only plain prefixes such as 'api' are ```.
+
 ## Requests the build cannot see
 
 Diagnostics cover the source code. A few kinds of *request* need parsing that
@@ -568,6 +635,11 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
   `ValidationPipe` rejected (class-validator then validates each item), and a
   `ValidationPipe` on a parameter typed with a class from a package other than the
   JavaScript built-ins (`String`, `Number`, `Date`, ...).
+- (M5) a conditional request for a static file (`If-Modified-Since`,
+  `If-Unmodified-Since`, `If-Range`) with a date that is neither an HTTP date
+  (`Sun, 06 Nov 1994 08:49:37 GMT`, the weekday and seconds optional) nor ISO 8601 in
+  UTC, but has a digit in it. `send` reads it with V8's `Date.parse`, which accepts many
+  more forms, some in the local time zone; text without a digit is `NaN` in both.
 
 Real Nest answers these normally, so for them the binary is knowingly different. They
 are listed here so that the difference is never silent.
@@ -622,3 +694,13 @@ the source code does not show it:
   which `difftest/apps/bootstrap` checks), nested entities and arrays converted, plain objects copied
   without `__proto__` and `constructor`, and a cycle a `RangeError` (V8's stack overflow)
   answered as a 500.
+- **`@nestjs/serve-static` is reproduced, not run.** `packages/serve_static` reimplements
+  what `ExpressLoader` mounts (serve-static 2.2.1, send 1.2.1, `res.sendFile`, the
+  missing-file handler) and `send`'s helpers (`range-parser`, `fresh`, `etag` of a
+  file, mime-types' table, Node's `path` and `Date#toUTCString`), which
+  `tests/serve_static.rs` compares with Node. A file is read whole and sent with a
+  `Content-Length`, as `send` sends it, but not streamed: a file that changes while it
+  is sent, or a read error after the first bytes, ends differently. A path computed from
+  the compiled module's location is resolved from the binary's location; if the
+  application's directory is reached through a symbolic link, Node may see another
+  spelling of the same path (only visible in messages Nest does not expose).
