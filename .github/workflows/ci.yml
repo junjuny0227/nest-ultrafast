@@ -167,11 +167,13 @@ jobs:
           rm -f app.out
 
   # The corpus parity guard: every nestjs/nest sample whose committed status in
-  # corpus/results.json is "matches" must build again and answer every case in
-  # corpus/cases/<app>.json exactly as real Nest does. Re-recording an app as matching
-  # puts it under the guard without touching this file.
+  # corpus/results.json is "matches" in a mode must build again in that mode and answer
+  # every case in corpus/cases/<app>.json exactly as real Nest does. Both modes run:
+  # engine (the default; corpus/run.mjs builds the release engine first) and native
+  # (`build --native`, cargo). Re-recording an app as matching puts it under the guard
+  # without touching this file.
   corpus:
-    name: corpus parity (matching apps)
+    name: corpus parity (matching apps, engine and native mode)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -180,7 +182,8 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
-      # target/ (the CLI) and the generated project of each corpus app.
+      # target/ (the CLI and the release engine) and the generated project of each
+      # corpus app's native build.
       - uses: Swatinem/rust-cache@v2
         with:
           cache-directories: |
@@ -191,7 +194,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      # Read from the committed results.json, before the run below deletes it.
+      # Read from the committed results.json, before the run below deletes it: per mode,
+      # the apps recorded as matching, and their union for the run.
       - name: list the apps committed as matching
         id: apps
         shell: node {0}
@@ -199,14 +203,21 @@ jobs:
           const crypto = require('node:crypto');
           const fs = require('node:fs');
           const results = JSON.parse(fs.readFileSync('corpus/results.json', 'utf8'));
-          const apps = (results.apps ?? []).filter((app) => app.status === 'matches').map((app) => app.name);
-          if (apps.length === 0) {
-            console.error('::error::corpus/results.json has no app with status "matches"');
-            process.exit(1);
+          const output = [];
+          const all = new Set();
+          for (const mode of ['engine', 'native']) {
+            const apps = (results.apps ?? []).filter((app) => app[mode]?.status === 'matches').map((app) => app.name);
+            if (apps.length === 0) {
+              console.error(`::error::corpus/results.json has no app with status "matches" in ${mode} mode`);
+              process.exit(1);
+            }
+            console.log(`guarding ${apps.length} apps in ${mode} mode: ${apps.join(', ')}`);
+            output.push(`${mode}=${apps.join(' ')}`);
+            for (const app of apps) all.add(app);
           }
-          console.log(`guarding ${apps.length} apps: ${apps.join(', ')}`);
-          const hash = crypto.createHash('sha256').update(apps.join(' ')).digest('hex').slice(0, 16);
-          fs.appendFileSync(process.env.GITHUB_OUTPUT, `list=${apps.join(' ')}\nhash=${hash}\n`);
+          const list = [...all].join(' ');
+          const hash = crypto.createHash('sha256').update(list).digest('hex').slice(0, 16);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `${output.join('\n')}\nlist=${list}\nhash=${hash}\n`);
 
       # The sparse nestjs/nest checkout and each sample's installed node_modules. The pinned
       # commit lives in apps.toml and the guarded apps decide which samples get installed,
@@ -226,7 +237,8 @@ jobs:
 
       # corpus/run.mjs exits 0 whatever the apps' status, so the next step reads the result.
       # Removing the committed results.json first means a stale "matches" cannot pass.
-      - name: corpus run
+      # Without --mode, every app runs in both modes.
+      - name: corpus run (engine and native mode)
         env:
           APPS: ${{ steps.apps.outputs.list }}
         run: |
@@ -235,25 +247,28 @@ jobs:
           for app in $APPS; do args+=(--app "$app"); done
           node corpus/run.mjs "${args[@]}"
 
-      - name: require every guarded app to match on every case
+      - name: require every guarded app to match on every case, per mode
         shell: node {0}
         env:
-          APPS: ${{ steps.apps.outputs.list }}
+          ENGINE_APPS: ${{ steps.apps.outputs.engine }}
+          NATIVE_APPS: ${{ steps.apps.outputs.native }}
         run: |
           const fs = require('node:fs');
           const results = JSON.parse(fs.readFileSync('corpus/results.json', 'utf8'));
           let failed = 0;
-          for (const app of process.env.APPS.split(' ').filter(Boolean)) {
-            const result = (results.apps ?? []).find((entry) => entry.name === app);
-            const cases = result?.cases;
-            const ok = result?.status === 'matches'
-              && Number.isInteger(cases?.total) && cases.total > 0 && cases.matched === cases.total;
-            if (ok) {
-              console.log(`${app}: ${result.status}, ${cases.matched}/${cases.total} cases matched`);
-            } else {
-              failed++;
-              console.error(`::error::${app}: expected status "matches" with every case matched`);
-              console.error(JSON.stringify(result ?? null, null, 2));
+          for (const [mode, list] of [['engine', process.env.ENGINE_APPS], ['native', process.env.NATIVE_APPS]]) {
+            for (const app of list.split(' ').filter(Boolean)) {
+              const result = (results.apps ?? []).find((entry) => entry.name === app)?.[mode];
+              const cases = result?.cases;
+              const ok = result?.status === 'matches'
+                && Number.isInteger(cases?.total) && cases.total > 0 && cases.matched === cases.total;
+              if (ok) {
+                console.log(`${app} (${mode}): ${result.status}, ${cases.matched}/${cases.total} cases matched`);
+              } else {
+                failed++;
+                console.error(`::error::${app} (${mode} mode): expected status "matches" with every case matched`);
+                console.error(JSON.stringify(result ?? null, null, 2));
+              }
             }
           }
           if (failed > 0) process.exit(1);
