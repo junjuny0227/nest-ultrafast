@@ -43,7 +43,7 @@ It then writes `corpus/results.json` and prints the counts per status, the diagn
 codes by the number of apps that hit them, and a last line like:
 
 ```
-corpus: 5/39 build, 3 match
+corpus: 6/39 build, 4 match
 ```
 
 `build` counts `builds`, `matches` and `mismatch`. The runner exits with 0 when it ran
@@ -87,10 +87,11 @@ run alone with `--app` under another revision or Node.js version carries its own
 
 A status is only ever set by a run, never by hand.
 
-## Current state: 5/39 build, 3 match
+## Current state: 6/39 build, 4 match
 
-Recorded in `results.json` (nest-ultrafast after M4's bootstrap and serializer quick wins,
-Node.js 26.13, macOS arm64):
+Recorded in `results.json` (nest-ultrafast after M5's package layer and
+`@nestjs/serve-static`, Node.js 26.13, macOS arm64; a run of the same revision on Node.js
+24.21 gave the same statuses and case counts):
 
 - **`01-cats-app` is `matches`: 20/20 cases** in `cases/01-cats-app.json` answer byte for
   byte like real Nest 12 (after the difftest's normalization). The sample is built
@@ -113,6 +114,24 @@ Node.js 26.13, macOS arm64):
   404s of other methods and paths (a malformed JSON body on an unknown route is the body
   parser's 400 first). The sample has a single route, so most cases are about how that
   route is reached; `difftest/apps/bootstrap` covers the serializer itself in depth.
+- **`24-serve-static` is `matches`: 23/23 cases**, with no masks. The sample serves
+  `client/` with `ServeStaticModule.forRoot({ rootPath: join(__dirname, '..', 'client'),
+  exclude: ['/api/{*test}'], serveStaticOptions: { fallthrough: false } })`, where
+  `__dirname` is `dirname(fileURLToPath(import.meta.url))` (an ES module), next to
+  `app.setGlobalPrefix('api')` and one `GET /api` route. Without fallthrough,
+  `express.static` answers every request the route does not: the index, `index.html`,
+  `//`, the 14871-byte `logo.svg` as `image/svg+xml`, `HEAD`, a range (206), an
+  unsatisfiable range (`send`'s 416, answered by Nest's filter as JSON with the file's
+  `ETag`, `Last-Modified` and `Content-Range` kept), `If-Range` with another ETag,
+  `If-None-Match: *` and a later `If-Modified-Since` (304), a failed `If-Match` and an
+  earlier `If-Unmodified-Since` (412), `POST /api` and `DELETE` on a file (405 with
+  `Allow: GET, HEAD`), missing files under `/api` and at the root (the loader's
+  `ENOENT` handler: `Cannot GET /x`, with the query), `..` raw and encoded (403), a
+  malformed escape and a null byte (400), a path below a file (`ENOTDIR`: a 404 with
+  only the status text) and an ignored dotfile. The `ETag` and `Last-Modified` come from
+  the files' modification times; both sides serve the same files, so nothing is masked.
+  The index links `/link-1` to `/link-3`, which the sample does not have: they are 404s
+  in real Nest too. `difftest/apps/serve-static` covers the other options.
 - **`25-dynamic-modules` is `matches`: 15/15 cases.** Two imports of the app's own
   `IdGeneratorModule.register({ prefix })` (`usr`, `ord`) give `UsersService` and
   `OrdersService` their own `IdGenerator`, whose ids are `` `${prefix}_${randomUUID()}` ``.
@@ -133,18 +152,19 @@ Node.js 26.13, macOS arm64):
   (In a CommonJS entry, `module.hot` is `undefined` and the block is skipped.) There is
   no server left to send requests to, so no cases file can make them `matches`; they
   stay `builds` rather than be counted as matching.
-- **The other 34 apps are `unsupported`.** None installs or builds wrongly; every one stops
+- **The other 33 apps are `unsupported`.** None installs or builds wrongly; every one stops
   with located diagnostics.
 - **Install:** 30 apps need `npm install --legacy-peer-deps`, 7 install with plain
   `npm install`, and no sample has a lockfile. (For `01-cats-app`, the plain install
   fails because `@nestjs/schematics` wants TypeScript 6 and the sample pins 5.9.3.)
 - **Codes, by the number of apps that hit them:** `NU0005` (module metadata: dynamic
-  modules of packages, gateways and resolvers) 19, `NU0004` (method bodies) 14, `NU0001`
+  modules of packages, gateways and resolvers) 18, `NU0004` (method bodies) 14, `NU0001`
   (decorators: Swagger, schedule, microservice and ORM decorators, Nest's standard-schema
   interceptors) 12, `NU0006` (bootstrap: other `app.*` calls, `NestFactory.create()`
   options, Swagger setup) 11, `NU0007` (class members: injection decorators and services
   of packages) 8, `NU0003` (handler parameters) 4, `NU0000` (TypeScript errors) 3,
-  `NU0008` (project setup) 3. At M4: `NU0004` 19, `NU0006` 15.
+  `NU0008` (project setup) 3. At M4: `NU0004` 19, `NU0006` 15, `NU0005` 19. No app
+  reports `NU0010` (a package version or option the package support does not cover).
 - `31-graphql-federation-code-first` and `32-graphql-federation-schema-first` hold three
   apps each in subdirectories and have no `package.json` or `tsconfig.json` at the
   sample root, so the build reports `NU0008` there. The runner builds one app per sample.
@@ -152,6 +172,19 @@ Node.js 26.13, macOS arm64):
   is not generated by the install), and `23-graphql-code-first` and
   `33-graphql-mercurius` do not type-check against the `@nestjs/graphql` that a lockless
   install resolves today.
+
+### What M5 changed
+
+The package layer ([docs/architecture.md](../docs/architecture.md#packages)) and its first
+package, measured against the `results.json` of the quick wins:
+
+| App | Before | Now |
+| --- | --- | --- |
+| `24-serve-static` | NU0005 ``dynamic modules of packages are not supported yet (`ServeStaticModule.forRoot()`)`` | `matches`, 23/23 |
+
+No other app changed status or diagnostics. `20-cache` and `30-event-emitter` still stop
+at their packages' modules (`CacheModule.register()`, `EventEmitterModule.forRoot()`),
+which the next packages of the layer address.
 
 ### What the quick wins changed
 
@@ -172,21 +205,20 @@ the M4 `results.json`:
 | `30-event-emitter` | NU0004 `new OrderCreatedEvent()` among 3 | 2 left, both `@nestjs/event-emitter` |
 | `05-sql-typeorm` | 7 diagnostics | 12: `new User()` now translates, which reaches the TypeORM decorators on `User` (5 × NU0001) |
 
-### What blocks the 34 `unsupported` apps
+### What blocks the 33 `unsupported` apps
 
 Each app was classified by the diagnostics it still has: does any of them need the runtime
 of a package other than Nest's core, common and Express platform (which nest-ultrafast
 would have to reimplement), or are they all in the application and Nest's core?
 
-- **Package runtime, 31 apps, skipped:** websockets (`02-gateways`, `16-gateways-ws`),
+- **Package runtime, 30 apps** (31 before M5, when `24-serve-static` was one of them): websockets (`02-gateways`, `16-gateways-ws`),
   microservices and gRPC (`03-microservices`, `04-grpc`), TypeORM (`05-sql-typeorm`,
   `13-mongo-typeorm`), Mongoose (`06-mongoose`, `14-mongoose-base`), Sequelize
   (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`), Swagger (`11-swagger`),
   GraphQL (`12-graphql-schema-first`, `22-graphql-prisma`, `23-graphql-code-first`,
   `31-graphql-federation-code-first`, `32-graphql-federation-schema-first`,
   `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`), `@nestjs/jwt`
-  (`19-auth-jwt`), `@nestjs/cache-manager` (`20-cache`), `@nestjs/serve-static`
-  (`24-serve-static`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
+  (`19-auth-jwt`), `@nestjs/cache-manager` (`20-cache`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
   (`29-file-upload`), `@nestjs/event-emitter` (`30-event-emitter`), zod and valibot
   behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,
   `36-valibot-serializer`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
