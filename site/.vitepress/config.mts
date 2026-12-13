@@ -32,7 +32,8 @@ interface Strings {
   description: string
   groups: { intro: string; overview: string; internals: string; reference: string; project: string }
   pages: Record<Page, string>
-  nav: { how: string; diagnostics: string; start: string }
+  nav: { how: string; diagnostics: string; packages: string; start: string }
+  isNew: string
   outline: string
   prev: string
   next: string
@@ -79,7 +80,8 @@ const S: Record<Locale, Strings> = {
       roadmap: 'Roadmap',
       contrib: 'Contributing'
     },
-    nav: { how: 'How it works', diagnostics: 'Diagnostics', start: 'Get started' },
+    nav: { how: 'How it works', diagnostics: 'Diagnostics', packages: 'Packages', start: 'Get started' },
+    isNew: 'New',
     outline: 'On this page',
     prev: 'Previous',
     next: 'Next',
@@ -137,7 +139,8 @@ const S: Record<Locale, Strings> = {
       roadmap: '로드맵',
       contrib: '기여하기'
     },
-    nav: { how: '동작 원리', diagnostics: '진단 코드', start: '시작하기' },
+    nav: { how: '동작 원리', diagnostics: '진단 코드', packages: '패키지', start: '시작하기' },
+    isNew: 'New',
     outline: '이 페이지의 내용',
     prev: '이전',
     next: '다음',
@@ -175,15 +178,26 @@ function link(locale: Locale, page: Page) {
   return prefix(locale) + PAGES[page]
 }
 
+// The newest area of the docs carries a small red NEW badge, as on docs.nestjs.com.
+const NEW_PAGES: Page[] = ['packages']
+
+function badged(locale: Locale, text: string, page: Page) {
+  return NEW_PAGES.includes(page) ? `<span class="nu-new">${S[locale].isNew}</span>${text}` : text
+}
+
 function sidebar(locale: Locale): DefaultTheme.SidebarItem[] {
   const s = S[locale]
-  const item = (p: Page) => ({ text: s.pages[p], link: link(locale, p) })
+  const item = (p: Page) => ({ text: badged(locale, s.pages[p], p), link: link(locale, p) })
+  // Introduction is a single top-level link drawn like a group title (the empty items list
+  // keeps VitePress from folding it into an untitled group). Every group starts collapsed;
+  // VitePress opens the one that holds the current page.
   return [
-    { text: s.groups.intro, collapsed: false, items: [item('intro'), item('start')] },
+    { text: s.groups.intro, link: link(locale, 'intro'), items: [] },
     {
       text: s.groups.overview,
-      collapsed: false,
+      collapsed: true,
       items: [
+        item('start'),
         item('controllers'),
         item('providers'),
         item('modules'),
@@ -203,13 +217,15 @@ function themeConfig(locale: Locale): DefaultTheme.Config {
   const s = S[locale]
   return {
     nav: [
-      { text: s.nav.how, link: link(locale, 'how'), activeMatch: `${prefix(locale)}(how-it-works|packages|verification)` },
+      { text: s.nav.how, link: link(locale, 'how'), activeMatch: `${prefix(locale)}(how-it-works|verification)` },
       { text: s.nav.diagnostics, link: link(locale, 'diagnostics') },
+      { text: badged(locale, s.nav.packages, 'packages'), link: link(locale, 'packages') },
       // The last nav item is drawn as the red pill button (custom.css).
       { text: s.nav.start, link: link(locale, 'start') }
     ],
     sidebar: { [prefix(locale)]: sidebar(locale) },
-    outline: { level: [2, 3], label: s.outline },
+    // The page title is the first outline entry, as on docs.nestjs.com.
+    outline: { level: [1, 3], label: s.outline },
     docFooter: { prev: s.prev, next: s.next },
     editLink: {
       pattern: `${REPO}/edit/main/site/src/:path`,
