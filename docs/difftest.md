@@ -6,9 +6,9 @@ app twice: once as the real Node.js application (the **oracle**) and once with
 compares the responses.
 
 ```sh
-npm run difftest                    # every app that has a cases file
-node difftest/run.mjs hello-world   # one app
-node difftest/run.mjs --engine      # engine mode: the apps of difftest/engine.json
+npm run difftest                     # every app that has a cases file, engine mode (the default build)
+node difftest/run.mjs hello-world    # one app
+node difftest/run.mjs --native       # the same, with the native build (build --native)
 ```
 
 Prerequisite: `npm install` at the repository root. The apps under `difftest/apps/*` are
@@ -26,8 +26,12 @@ line):
    writes `dist/main.js`.
 2. **Candidate build.** Runs
    `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>` from the repo
-   root. This is a release build and writes `dist/app`. If either build fails, the
-   runner stops with exit code 2.
+   root (cargo builds the CLI there; the app itself is built without cargo). This is an
+   engine-mode build: the app's lowered program attached to the release engine, which
+   the runner builds once before the first app (`cargo build -q --release -p
+   nest-ultrafast-engine`). With `--native` the command is `build --native`, a release
+   cargo build of the generated Rust. Either writes `dist/app`. If either build fails,
+   the runner stops with exit code 2.
 3. **Start both.** Picks two free ports and starts `node dist/main.js` and
    `dist/app`, each with `PORT=<port>` and `NO_COLOR=1` in the environment. A server is
    ready when a TCP connection to `127.0.0.1:<port>` succeeds. The runner waits up to
@@ -47,29 +51,37 @@ line):
 The process exits with 0 if every case of every app matched, 1 if any case differed, and
 2 if a build or server start failed.
 
-## Engine mode
+## Engine mode and native mode
 
-`node difftest/run.mjs --engine [apps]` compares the same cases against the
-**engine-mode** build ([architecture.md](architecture.md#engine-mode)). It first builds
-the engine once (`cargo build -q --release -p nest-ultrafast-engine`), then step 2
-becomes `cargo run -q -p nest-ultrafast-cli -- build --engine --app difftest/apps/<app>`
-(cargo builds the CLI there; the app itself is built without cargo). Everything else,
-the cases and the comparison included, is the same. Without app names it runs the apps
-listed in `difftest/engine.json` (`{ "apps": [...] }`): the apps expected to match in
-engine mode. An app is added to the list once it matches; the default run stays native
-and still covers every app.
+The runner checks one build mode per run, and every app runs in both:
 
-At M6 the list is every app: `hello-world` (28/28), `params` (104/104), `di` (45/45),
-`providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
-`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (30/30).
+- **engine mode**, the default (`node difftest/run.mjs [apps]`): `nest-ultrafast build`,
+  the program attached to the prebuilt engine
+  ([architecture.md](architecture.md#engine-mode));
+- **native mode** (`node difftest/run.mjs --native [apps]`): `nest-ultrafast build
+  --native`, Rust printed from the same program and compiled by cargo.
 
-`node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine` run the
-wiring and shutdown checks (below) with `build --engine`: 14/14 and 3/3. The wiring is
-checked before anything is lowered, in both backends, so `--engine` shows that an
-engine build stops with the same `NU0009` instead of attaching a program; the engine's
-container itself reports a wiring error with Nest's words too (a unit test of
-`crates/nest-ultrafast-engine/src/app.rs`). `shutdown.mjs --engine` builds the engine
-first, like `run.mjs --engine`.
+The runner prints `engine mode: <apps>` or `native mode: <apps>` first. `--engine` is
+accepted and changes nothing (engine mode was opt-in in M6, under that flag);
+`--native --engine` is refused. Everything but the candidate build, the cases and the
+comparison included, is the same in both modes.
+
+Without app names, a run covers every app with a cases file, except those listed for
+that mode in the `excluded` table at the top of `difftest/run.mjs`
+(`{ engine: { app: reason }, native: { ... } }`); a full run prints
+`skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
+always runs. The table is empty: since M7 all ten apps match in both modes,
+`hello-world` (28/28), `params` (104/104), `di` (45/45), `providers` (43/43), `async`
+(46/46), `pipeline` (59/59), `bootstrap` (56/56), `serve-static` (60/60),
+`cache-manager` (60/60) and `event-emitter` (30/30). (M6 kept the list of engine-mode
+apps in `difftest/engine.json`; M7 removed it.)
+
+`node difftest/wiring.mjs` and `node difftest/shutdown.mjs` (below) take the same flags
+and match 14/14 and 3/3 in both modes. The wiring is checked before anything is lowered,
+in both backends, so engine mode shows that an engine build stops with the same
+`NU0009` instead of attaching a program; the engine's container itself reports a wiring
+error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
+`shutdown.mjs` builds the engine first in engine mode, like `run.mjs`.
 
 **Negative controls** (M6, each reverted after the run): with the VM's RxJS `map`
 running as `tap`, `pipeline` dropped to 37/59 (every case whose interceptor maps the
@@ -349,38 +361,45 @@ corpus.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request, on
 `ubuntu-latest` with stable Rust and Node.js 22 (the `engines` minimum in
-`package.json`):
+`package.json`), in four jobs.
+
+**`tests, rustfmt, clippy, native-mode difftest`** (`check`), native mode next to the
+tests, in the job that caches each difftest app's generated cargo project:
 
 1. `npm ci`
 2. `cargo fmt --all -- --check`
 3. `cargo clippy --workspace --all-targets --locked -- -D warnings`
 4. `cargo test --workspace --locked`
-5. `node difftest/run.mjs`: real NestJS against nest-ultrafast; any mismatch exits 1 and
-   fails the job.
-6. `node difftest/wiring.mjs`
-7. `node difftest/shutdown.mjs`
+5. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
+   exits 1 and fails the job.
+6. `node difftest/wiring.mjs --native`
+7. `node difftest/shutdown.mjs --native`
 
-An `engine` job checks engine mode, on Ubuntu with stable Rust and Node.js 22: it builds
-the release engine and the CLI, runs the engine without a program and requires exit 1
-with the "without an application" message, then runs `node difftest/run.mjs --engine`,
-`node difftest/wiring.mjs --engine` and `node difftest/shutdown.mjs --engine`. On failure
-it prints, per app, what `dist/app` is, its payload trailer and what it does when started
-alone.
+**`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
+the CLI, runs the engine without a program and requires exit 1 with the "without an
+application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs` and
+`node difftest/shutdown.mjs` with no flag. Every app with a cases file runs, so a new app
+is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
+is, its payload trailer and what it does when started alone.
 
-A `corpus` job is the corpus parity guard, on Ubuntu with stable Rust and Node.js 22:
+**`corpus parity (matching apps, engine and native mode)`** (`corpus`), the corpus
+parity guard:
 
-1. A `node` step lists the apps whose status in the committed `corpus/results.json` is
-   `matches` (since M5: `01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`,
-   `25-dynamic-modules`, `30-event-emitter`). Re-recording an app as matching puts it under the guard
-   without touching the workflow.
+1. A `node` step reads the committed `corpus/results.json` and lists, per mode, the apps
+   whose status in that mode is `matches` (since M5, in both modes: `01-cats-app`,
+   `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`,
+   `30-event-emitter`), and fails if a mode has none. Re-recording an app as matching
+   puts it under the guard without touching the workflow.
 2. `npm ci` (TypeScript for the frontend).
-3. `rm -f corpus/results.json`, then `node corpus/run.mjs --app <app>` for every listed
-   app. Deleting the committed file first means a stale `matches` cannot pass: the
-   status the next step reads was written by this run. The runner exits 0 whatever the
-   status is.
+3. `rm -f corpus/results.json`, then `node corpus/run.mjs --app <app> ...` for the union
+   of both lists, which builds and compares each app in engine mode (the runner builds
+   the release engine first) and then with `--native`. Deleting the committed file first
+   means a stale `matches` cannot pass: the status the next step reads was written by
+   this run. The runner exits 0 whatever the status is.
 4. A `node` step reads the fresh `corpus/results.json` and fails the job unless every
-   listed app has status `matches`, a positive integer `cases.total`, and
-   `cases.matched === cases.total`. On failure it prints the app's whole result entry.
+   listed app has, in each mode it was listed for, status `matches`, a positive integer
+   `cases.total`, and `cases.matched === cases.total`. On failure it prints the app's
+   result entry for that mode.
 
 Caches: `corpus/.cache/nest` (the sparse nestjs/nest checkout and each sample's
 installed `node_modules`) under a key of the OS, Node 22, the hash of `apps.toml` and
@@ -394,12 +413,14 @@ ranges again; a package version that the support does not list (for example a ne
 with `NU0010`, and the guard with it. `20-cache` waits 3 s on each miss of its delayed
 handler (five of its cases), about 15 s per run on each side.
 
-A third job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
-`rust-version` in `Cargo.toml`. Cargo's target directories, including the generated
-projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`), are cached.
+**`rust-version (1.88)`** (`msrv`) runs `cargo check --workspace --all-targets --locked`
+on Rust 1.88, the `rust-version` in `Cargo.toml`. Cargo's target directories, including
+the generated projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`),
+are cached.
 
 The full corpus is run by hand and its results are committed; CI runs the apps
-committed as matching, as a guard. Locally, the difftest and the wiring check also matched on
+committed as matching, as a guard. The [benchmark](benchmarks.md) is not part of CI (it
+needs oha and about 12 minutes). Locally, the difftest and the wiring check also matched on
 Node.js 22.22 at M3a (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on
 Rust 1.88.
 
