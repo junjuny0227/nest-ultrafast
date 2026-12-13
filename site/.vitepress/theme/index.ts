@@ -16,9 +16,13 @@ import '@fontsource/inconsolata/400.css'
 import '@fontsource/inconsolata/600.css'
 
 import CopyMarkdown from './CopyMarkdown.vue'
+import { installSmoothOutlineScroll } from './smoothOutlineScroll'
 import './custom.css'
 
 export default {
   extends: DefaultTheme,
-  Layout: () => h(DefaultTheme.Layout, null, { 'doc-before': () => h(CopyMarkdown) })
+  Layout: () => h(DefaultTheme.Layout, null, { 'doc-before': () => h(CopyMarkdown) }),
+  enhanceApp() {
+    installSmoothOutlineScroll()
+  }
 } satisfies Theme
