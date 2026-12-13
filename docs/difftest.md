@@ -8,6 +8,7 @@ compares the responses.
 ```sh
 npm run difftest                    # every app that has a cases file
 node difftest/run.mjs hello-world   # one app
+node difftest/run.mjs --engine      # engine mode: the apps of difftest/engine.json
 ```
 
 Prerequisite: `npm install` at the repository root. The apps under `difftest/apps/*` are
@@ -45,6 +46,23 @@ line):
 
 The process exits with 0 if every case of every app matched, 1 if any case differed, and
 2 if a build or server start failed.
+
+## Engine mode
+
+`node difftest/run.mjs --engine [apps]` compares the same cases against the
+**engine-mode** build ([architecture.md](architecture.md#engine-mode)). It first builds
+the engine once (`cargo build -q --release -p nest-ultrafast-engine`), then step 2
+becomes `cargo run -q -p nest-ultrafast-cli -- build --engine --app difftest/apps/<app>`
+(cargo builds the CLI there; the app itself is built without cargo). Everything else,
+the cases and the comparison included, is the same. Without app names it runs the apps
+listed in `difftest/engine.json` (`{ "apps": [...] }`): the apps expected to match in
+engine mode. An app is added to the list once it matches; the default run stays native
+and still covers every app.
+
+At M6 the list is `hello-world` (28/28), `params` (104/104), `di` (45/45), `providers`
+(43/43) and `async` (46/46). The other apps stop at their engine-mode diagnostics
+(`NU0011`): `bootstrap` and `pipeline` use entities, guards and interceptors, the
+package apps their packages.
 
 ## Normalization
 

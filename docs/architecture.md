@@ -14,6 +14,10 @@ renders diagnostics, calls the translator, writes the generated project (it skip
 whose contents are unchanged, so cargo stays incremental) and runs `cargo build`
 (`--release` unless `--debug` is given).
 
+`nest-ultrafast build --engine` (M6, opt-in) replaces stages 2 and 3: translate lowers
+the program to LIR, and the CLI attaches it to a copy of the prebuilt engine, with no
+Rust compiler involved. See [Engine mode](#engine-mode).
+
 ## Layer responsibilities
 
 Each layer owns one kind of knowledge. When a behavior is wrong, there is one place to fix it.
@@ -766,6 +770,250 @@ ranges, because only those were compared.
 A package with services, enhancers or decorators fills the other fields and trait
 methods ([What a package can contribute](#what-a-package-can-contribute)); cache-manager
 and event-emitter are the examples.
+
+## Engine mode
+
+`nest-ultrafast build --engine --app <dir>` makes `<dir>/dist/app` without generating
+Rust or running cargo:
+
+1. **frontend**, as above: the IR, or diagnostics.
+2. **lower** (`crates/nest-ultrafast-translate/src/lower.rs`): the IR, with Nest's
+   semantics applied, as a [`lir::Program`](../crates/nest-ultrafast-lir/src/lib.rs).
+   What the engine cannot run yet is a located `NU0011`
+   ([diagnostics.md](diagnostics.md#nu0011-not-supported-in-engine-mode-yet)).
+3. **attach** (`crates/nest-ultrafast-cli/src/engine.rs`): copy the prebuilt engine,
+   append the encoded program with a trailer, and on macOS sign the result again.
+
+The engine (`crates/nest-ultrafast-engine`) is the runtime plus a bytecode VM, built
+once per platform with no application inside. At startup it reads its own file, finds
+the program at the end, checks it, assembles the runtime's container and routes from it
+and serves. The owner decided on 2026-12-13 that this becomes the default build: users
+need no Rust toolchain, a build takes as long as the frontend, and building for another
+platform is picking another engine. In M6 it is opt-in; M7 flips the default once every
+difftest app matches, and M8 ships the engines through npm. Today's cargo path stays as
+the native backend (`--native` from M7 on).
+
+### One lowering, two backends
+
+Everything that decides *what* the application does happens once, in `lower.rs`, and
+is written down in the LIR: which routes exist and in which order Express sees them
+(`nest::mapped_routes`), paths with the global prefix, status codes, `@Header()` order,
+the dependency injection graph (the same `di::Graph` the build checks), how each
+class holds each dependency (`wiring::Shape`), which methods are lifecycle hooks and
+which can be called by name, how each handler parameter is read and piped, and for
+every body which runtime operation runs in which order (including what the native
+backend never evaluates: the status argument of `HttpException`, the arguments
+`String()` ignores). A backend only carries that out: the engine interprets it, and
+the native backend is to print Rust from the same program (the next M6 step moves
+`codegen.rs` onto the LIR). A difference between the two backends is then a bug in one
+backend's *execution*, never two readings of Nest.
+
+The engine reuses the runtime for every semantic rule. A VM instruction is one call of
+the same function the native backend's generated code calls: `Binary{add}` is
+`js::add`, `Get{key}` is `js::get`, `ThrowBuiltin` is `Thrown::builtin`, `Iterate{find}`
+is `js::find`, a class is created by the runtime's `Container` through a
+`di::Factory`, a route is a `pipeline::Handler` run by `pipeline::run`. The runtime
+gained no engine-specific code; it only had to accept closures where it took function
+pointers (factories, hooks, dispatch, parameter readers), because the engine builds
+them at startup from data.
+
+### LIR
+
+`crates/nest-ultrafast-lir` holds the types both sides depend on (translate writes
+them, the engine reads them), and nothing else: no runtime, no Nest semantics.
+
+- **`Program`**: `bootstrap` (port, global prefix, shutdown signals, the statements
+  after `listen()`), `graph` (modules, classes, providers, exports, symbols: the
+  container's input as data), `classes` (each class's fields in constructor order, its
+  hooks, its methods by name), `functions` (every method, handler, `useFactory`,
+  `useValue`, field initializer, metadata value and module argument), `globals`,
+  `values`, `factories` (indices into `functions`), `dtos`, and `routes` (method, path,
+  status, headers, controller instance, handler, metadata, parameters with their
+  readers and pipes).
+- **`Function`**: parameter and slot counts, `async`, the class of `this`, its code,
+  and the closures of its arrow functions.
+- **`Op`**: the instructions (below).
+
+**Versioning.** `LIR_VERSION` (now 1) changes with every change an older engine could
+not read or would read differently. It is checked three times: the build reads the
+version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
+kept by `#[used]`) and refuses an engine of another version before writing anything;
+the payload trailer carries the version, so the engine refuses another one before
+parsing; and `decode()` reads the JSON's `lirVersion` before the rest, so a newer
+program is reported as "built for LIR version 2" rather than as an unknown field.
+Then `verify()` checks every index (functions, slots, fields, dependencies, closures,
+classes, modules, tokens) and that `await` appears only in async functions, so the VM
+can index without checks and a corrupt payload fails at startup, not in a request.
+
+**Serialization: JSON** (serde, `deny_unknown_fields`). The program of `params` is 30 KB,
+`async` 41 KB, and decoding it is well under a millisecond next to a process start.
+JSON costs no new dependency (the workspace already uses serde), is exact enough
+(numbers are strings: JSON has no `NaN`/`Infinity`, and Rust's shortest round-trip text
+reads back the same `f64`), and is readable: `build --engine --emit` prints it, which
+is how one inspects what the engine will run. Rejected: **bincode/postcard** (a new
+dependency and a format that cannot be read without the exact Rust types; the version
+check already gives the compatibility guarantee a binary format would be chosen for);
+a **hand-written binary encoding** (a second codec to keep in step with the types, for
+a few KB). If payload size or decode time ever matters, the codec is one function on
+each side.
+
+### The bytecode and the VM
+
+The VM (`crates/nest-ultrafast-engine/src/vm.rs`) is a **stack machine**. An expression
+is lowered in post-order (operands, then the operation), so lowering is one recursive
+walk over the IR with no register allocation, and an instruction's operands are
+implicit. A register machine (Lua, V8's Ignition) dispatches fewer instructions, but
+here an instruction's cost is the runtime call and the `Value` clones it does, not the
+dispatch; the switch would be worth it only if a profile said so, and it would change
+only the lowering and the loop.
+
+**Control flow is structured**, as in WebAssembly: `If { then, otherwise }` and the
+short-circuit operators `And/Or/Nullish { right }` carry their blocks instead of jump
+offsets. The IR's subset has no loops, so this loses nothing. It keeps verification to
+index checks (no jump targets to validate), lets the native backend print every block
+back as an `if` (stack code with arbitrary jumps would have to be decompiled), and keeps
+the interpreter a loop over the current block with a stack of where to continue when a
+nested block ends.
+
+**Frames and slots.** A call has a vector of slots (parameters first, then every
+`const`, `let`, closure parameter and temporary the lowering allocated; `undefined` at
+the start) and `this` (an engine `Instance`: the injected dependencies by index and the
+fields as `di::Field`s). Calls pad missing arguments with `undefined` and drop extra
+ones, which are still evaluated, as the native backend does.
+
+**Closures** (arrow functions) run on the slots of the function that contains them: a
+JavaScript closure sees the enclosing *variables*, not copies, and in the supported
+subset an arrow never outlives the call that runs it (it is an array method's callback
+or a local `const` that is only called). So a closure needs no environment object;
+`Iterate` and `CallClosure` set its parameter slots and run its block on the same frame.
+
+**`async`.** An async function's body is a Rust `async` block that runs the interpreter;
+at `Await` it does `js::await_value(value).await`. `js::async_fn` runs it up to the
+first `await` and returns its promise, and the runtime's microtask queue resumes it, in
+exactly the order the native backend's `async` blocks get ([Promises and
+await](#promises-and-await)). A plain function and a closure run the same interpreter,
+polled once with a no-op waker: they contain no `Await` (verified), so they finish in
+that poll. Everything runs under the realm lock that `pipeline::run` and
+`Container::start` take, as native code does.
+
+The program is leaked at startup (it lives as long as the process), so its strings are
+the `&'static str` the runtime takes for names, keys, paths and the port's variable.
+
+### The engine binary
+
+`nest-ultrafast-engine` is a workspace crate with a binary of the same name: the
+runtime (all of it, packages included), the VM and the payload reader. `cargo build
+--release -p nest-ultrafast-engine` builds it (`node difftest/run.mjs --engine` does
+this first); the CLI uses `target/release/nest-ultrafast-engine` of the checkout, or
+`NEST_ULTRAFAST_ENGINE`. There is no silent fallback: a missing engine, an engine of
+another LIR version or a file that is not an engine fails the build with a message
+that says which. Run without a program attached, the engine says so and exits 1.
+
+### The payload format
+
+```text
+[ engine ][ zero padding ][ program (LIR JSON) ][ trailer, 32 bytes ][ code signature (macOS) ]
+
+trailer, little-endian:  0..8 program length | 8..16 FNV-1a 64 checksum | 16..20 LIR version
+                         20..24 payload format version | 24..32 magic "NUAPPLIR"
+```
+
+The engine reads its file (`std::env::current_exe()`) from the end: the trailer, then
+the program before it. Appending needs no knowledge of the engine's layout, works the
+same for Mach-O, ELF and PE, and building is a copy plus an append. The checksum
+catches truncation and corruption (a half-copied file), not tampering: the code
+signature protects the whole file. `payload::find` reports a missing trailer, a corrupt
+one, a checksum mismatch and another LIR version separately (unit tests for each).
+
+**macOS code signatures**, verified on this arm64 Mac (macOS 27, `codesign` of the
+system):
+
+- The linker signs the engine ad hoc (`flags=0x20002(adhoc,linker-signed)`). Appending
+  bytes leaves the binary runnable, because the kernel checks the pages it maps and the
+  payload is in none, but `codesign -v` then fails with "main executable failed strict
+  validation", and `codesign -s - -f` refuses to sign it again for the same reason: the
+  last segment, `__LINKEDIT`, no longer reaches the end of the file. An unverifiable
+  binary cannot be notarized or re-signed, so that is not good enough to ship.
+- `payload::attach` therefore removes the engine's signature (the `LC_CODE_SIGNATURE`
+  command and its data, as `codesign --remove-signature` does), appends padding,
+  program and trailer, and grows `__LINKEDIT` (file size, and memory size rounded up to
+  16 KB pages) to the new end. The CLI then runs `codesign --sign - --force`: the new
+  signature covers the program too, `codesign -v --strict` passes
+  (`flags=0x2(adhoc)`), and the binary runs.
+- `codesign` writes the signature after `__LINKEDIT`'s old end, so on a signed Mach-O the
+  program no longer ends at the end of the file: `find` takes the end from the
+  `LC_CODE_SIGNATURE` offset (and skips zero padding a signer adds; `attach` aligns the
+  trailer's end to 16 bytes, where `codesign` puts the signature).
+- The CLI writes a new file and renames it over `dist/app`: macOS caches the signature
+  of a file it has run, and rewriting that file in place gets the next run killed.
+- The first run of any freshly signed binary takes about 270 ms on this Mac (the
+  system's first-launch check; the native backend's binaries pay it too); later starts
+  take 3 to 5 ms to the first accepted connection.
+
+Rejected for now: **a Mach-O/ELF/PE section** for the program (what Node's single
+executable applications inject with `postject`). It survives signing without the
+`__LINKEDIT` step, but needs a writer per object format and a section reserved in the
+engine, where the trailer is one format for all three. If notarization (M8) needs it,
+only `attach`/`find` change.
+
+### What the engine runs today
+
+LIR 1 covers controllers and providers with constructor and property injection
+(static, by-name and value dependencies), fields, `useValue`/`useFactory`/`useClass`/
+`useExisting`, string and symbol tokens, dynamic and global modules with their
+arguments, lifecycle and shutdown hooks, the global prefix, the statements after
+`listen()`, `@Param`/`@Query`/`@Body`/`@Headers` with the parse pipes (also global),
+`@HttpCode`, `@Header`, `SetMetadata` values, and every statement and expression of
+the subset but the pipeline-only ones. Not yet (each a located `NU0011`): classes
+created with `new` (entities), supported packages, guards, interceptors, pipes other
+than the parse pipes, `APP_*` providers, and `ExecutionContext`, `Reflector`,
+`request.query`, `next.handle()` and RxJS `pipe()`. In difftest, `hello-world`,
+`params`, `di`, `providers` and `async` match real Nest in engine mode
+(`difftest/engine.json`); `bootstrap` and `pipeline` need interceptors and entities,
+the three package apps need packages.
+
+### Numbers
+
+`difftest/apps/hello-world` on an Apple M5, CLI built in debug:
+
+| | native (cargo) | engine |
+| --- | --- | --- |
+| `build`, cold (new target directory) | 6.2 to 6.7 s (deps and runtime compiled per app) | 0.49 s |
+| `build`, warm, app recompiled | 0.79 s | 0.49 s |
+| `build`, warm, nothing changed | 0.57 s | 0.49 s |
+| of which the frontend | 0.47 s | 0.47 s |
+| `dist/app` size | 1,427,120 B | 2,225,552 B |
+| engine (no app) | | 2,230,992 B |
+
+An engine app is about 0.8 MB larger: it carries the whole runtime and the JSON reader,
+where the native build links only what the app's code reaches. The engine build is the
+frontend plus about 20 ms to lower, copy, append and sign, the same for every app, and
+needs no Rust toolchain.
+
+### Rejected alternatives
+
+- **Installing a Rust toolchain on demand** (rustup in the CLI). The user still waits
+  for a toolchain download of hundreds of MB and for a cold compile per app and target
+  (6 s here for the smallest app), the build depends on a network and a C linker, and
+  cross builds need target toolchains. The engine needs none of that.
+- **Engine only** (dropping the native backend). The native build is smaller, runs
+  handler code without an interpreter, and is the reference the engine was checked
+  against while it was built. Once both backends print from one lowering, keeping it
+  costs one printer.
+- **A tree-walking interpreter** over the IR (or an AST of it). It would interpret the
+  frontend's format directly, so the runtime binary would depend on the IR and its
+  version instead of a format of its own, and every node would be a recursive call.
+  Suspending at `await` in the middle of a recursive evaluation needs either a Rust
+  `async` recursion per node or a continuation per node; with stack code, a frame is
+  just a loop's locals (a slot vector, an operand stack, a block stack) inside one
+  `async` block. Stack code is also what a later register machine or a JIT would start
+  from.
+- **Embedding a JavaScript engine** (QuickJS, Boa, V8) and running the compiled
+  JavaScript. Then Nest's and Express's own code would run in it, or be reimplemented as
+  host objects for it: either shipping Node again (V8 alone is tens of MB) or a second
+  implementation of the semantics the runtime already reproduces and difftests. The
+  translator's guarantee, a located diagnostic for everything it does not reproduce,
+  also needs a closed subset, which an embedded engine does not give.
 
 ## Why an IR boundary
 

@@ -129,10 +129,26 @@ dependencies, then run the CLI with `--app` pointing at it (or from inside it, w
 |---|---|
 | `--app <APP>` | Application root, the directory with `tsconfig.json` (default `.`) |
 | `--out <OUT>` | Where to put the executable (default `<app>/dist/app`) |
-| `--emit` | Print the IR and the generated Rust, build nothing |
+| `--emit` | Print the IR and the generated Rust (the LIR with `--engine`), build nothing |
 | `--debug` | Build the generated crate without `--release` (compiles faster) |
+| `--engine` | Engine mode (M6, opt-in): attach the app's lowered program to the prebuilt engine instead of compiling Rust |
 
 The generated Cargo project goes in `<app>/.nest-ultrafast/`, with its own `target/`.
+
+**Engine mode** builds without a Rust compiler: the app's program (LIR) is attached to
+a copy of a prebuilt engine, the runtime plus a bytecode VM, and the build takes about as
+long as the TypeScript frontend (0.5 s for hello-world). Build the engine once, then:
+
+```sh
+cargo build --release -p nest-ultrafast-engine                        # target/release/nest-ultrafast-engine
+./target/debug/nest-ultrafast build --engine --app difftest/apps/hello-world
+```
+
+`NEST_ULTRAFAST_ENGINE` points the CLI at another engine. What the engine cannot run yet
+(entities, packages, guards, interceptors, pipes other than the parse pipes) fails the
+build with `NU0011`; it never falls back to the native build. In M6 `hello-world`,
+`params`, `di`, `providers` and `async` match real Nest in engine mode; see
+[architecture](docs/architecture.md#engine-mode).
 
 To check everything the way CI does:
 
@@ -142,6 +158,7 @@ cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 node difftest/run.mjs                                  # = npm run difftest; all 10 apps against real Nest
 node difftest/run.mjs hello-world                      # one app
+node difftest/run.mjs --engine                         # engine mode, the apps of difftest/engine.json
 node difftest/wiring.mjs                               # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                             # enableShutdownHooks() against Nest (Unix)
 npm run corpus                                         # = node corpus/run.mjs: all 39 samples (network on first run; rewrites corpus/results.json)
@@ -438,7 +455,9 @@ that is one sample from a correctness run, not a benchmark. A benchmark harness 
 | Path | What it is |
 |---|---|
 | [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, writes `<app>/.nest-ultrafast/` and runs `cargo build` |
-| [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), method bodies (`handler.rs`), Rust generation (`codegen.rs`), `packages/` |
+| [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), method bodies (`handler.rs`), Rust generation (`codegen.rs`), lowering to LIR (`lower.rs`), `packages/` |
+| [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
+| [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of `build --engine`: the runtime plus the bytecode VM (`vm.rs`) and the assembly of the app from its LIR (`app.rs`) |
 | [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What generated apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `server.rs` (hyper), `signal.rs`, `packages/` |
 | [`frontend/`](frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
 | [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `apps/<app>/` (10 unchanged Nest apps), `cases/<app>.json` |
@@ -705,6 +724,11 @@ and fails unless each still matches on every case.
 8. **M5**: official packages, one module each. The layer, `@nestjs/serve-static`,
    `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build,
    6 match). More packages follow the corpus's blockers.
+9. **M6**: engine mode, `build --engine`: a prebuilt engine (runtime + bytecode VM) with
+   the app's lowered program attached, no Rust toolchain needed. In progress:
+   `hello-world`, `params`, `di`, `providers` and `async` match in engine mode; the
+   native backend is to print from the same lowering. M7 makes it the default, M8 ships
+   the engines through npm.
 
 Next:
 
