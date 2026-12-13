@@ -63,6 +63,11 @@ to a mask (below).
   `content-type`, `content-length` and `etag`. A header present on one side and absent
   on the other is a difference.
 - **Bodies** must be equal byte for byte (`Buffer.equals`).
+- **stdout**, for a case with `"stdout": true` only: what each server wrote to stdout
+  from the moment the case's request was sent until its output had been quiet for
+  100 ms (`console.log` in a handler or an event listener) must be equal as a string.
+  Nest's own logger lines are written at startup, before any case, and its error lines
+  go to stderr, which is never compared. Cases without the flag ignore stdout.
 
 ### Masks for random values
 
@@ -232,6 +237,36 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   fallback serving docs' own `index.html` with `send`'s defaults. See
   `difftest/cases/serve-static.json`.
 
+- `difftest/apps/cache-manager` (M5): **60/60 matched**. `@nestjs/cache-manager` under
+  `app.setGlobalPrefix('v1')`: a global `CacheModule.register({ isGlobal: true, ttl:
+  60_000 })` and a module with a `register()` of its own. Every handler counts its calls,
+  so whether a response was a hit shows in its body as well as in `X-Cache`. The cases
+  cover a miss then a hit; `HEAD` and `POST` not cached (no `X-Cache`); the query string,
+  another order of the same parameters, a trailing slash and a percent-encoded parameter
+  as other keys (`request.originalUrl` as sent); string responses; `null` and exceptions
+  never stored (the 404 keeps `X-Cache: MISS`); `@CacheTTL(-1)` on a handler and on a
+  class, `@CacheTTL(0)` winning over the class; `@CacheKey()` sharing one entry between
+  a `GET` and a `POST`; the `CACHE_MANAGER` cache read by the interceptor's keys (prefix
+  included), `set` (resolving to the value; negative, zero and module TTLs), `del`,
+  `clear`, and a value planted by `set` answering the interceptor's next `GET`; the
+  module's own cache, injected by the `Cache` class, holding its interceptor's entries
+  and not the global ones, and surviving the global `clear`; a 304 on a hit. See
+  `difftest/cases/cache-manager.json`.
+- `difftest/apps/event-emitter` (M5): **30/30 matched**, stdout compared on every case.
+  `@nestjs/event-emitter` with listeners in two providers of two modules and in a
+  controller: one `order.created` runs nine listeners, whose order is the real
+  package's (two prepended ones by priority, then priorities 10, 1, 0, 0, -1, -10, -10,
+  ties in discovery order across modules, the controller last); a listener that throws
+  an exception stops none and the emitter returns `true`; an async listener runs up to
+  its `await` during `emit()` and finishes after the response's journal was read; one
+  method listening to two events; `emit` with two arguments, without listeners
+  (`false`), with `order.*` (no wildcards), with a number as the event, and `'error'`
+  without a listener (a 500, also with a string payload); `emitAsync` resolving to the
+  listeners' results with `undefined` for each that threw, `[]` without listeners, and
+  rejecting for `'error'`; events emitted in `onModuleInit` and in an application
+  provider's `onApplicationBootstrap` reaching nobody; a `ParseIntPipe` 400 and a 404
+  emitting nothing; three concurrent orders. See `difftest/cases/event-emitter.json`.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -262,7 +297,10 @@ nested in reverse (54/59: both envelope orders, the async interceptor's wrapping
 trace reads failed), and class-validator's rule order per property was temporarily
 reversed (51/59: every multi-message 400 failed). For `serve-static`, `immutable` was
 temporarily left out of `Cache-Control` (55/60: the five cases of the mounted assets
-that `send` answered failed). All changes were reverted afterwards.
+that `send` answered failed). For `cache-manager`, the interceptor's key was temporarily
+`request.path` instead of `request.originalUrl` (19/60), and for `event-emitter` the
+listeners of equal priority were temporarily registered in reverse discovery order
+(20/30). All changes were reverted afterwards.
 
 ## Shared code and the corpus
 
@@ -294,8 +332,8 @@ corpus.
 A `corpus` job is the corpus parity guard, on Ubuntu with stable Rust and Node.js 22:
 
 1. A `node` step lists the apps whose status in the committed `corpus/results.json` is
-   `matches` (since M5: `01-cats-app`, `21-serializer`, `24-serve-static`,
-   `25-dynamic-modules`). Re-recording an app as matching puts it under the guard
+   `matches` (since M5: `01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`,
+   `25-dynamic-modules`, `30-event-emitter`). Re-recording an app as matching puts it under the guard
    without touching the workflow.
 2. `npm ci` (TypeScript for the frontend).
 3. `rm -f corpus/results.json`, then `node corpus/run.mjs --app <app>` for every listed
@@ -314,7 +352,9 @@ apps do; the samples' generated Rust projects
 with `target/` by `Swatinem/rust-cache`. The actions run on Node 24 (`checkout@v7`,
 `setup-node@v7`, `cache@v6`). A sample installed fresh resolves its dependencies'
 ranges again; a package version that the support does not list (for example a new
-`send`) then fails the app's build with `NU0010`, and the guard with it.
+`send`, or a `keyv` 5.6.1 under `cache-manager`'s `^5.6.0`) then fails the app's build
+with `NU0010`, and the guard with it. `20-cache` waits 3 s on each miss of its delayed
+handler (five of its cases), about 15 s per run on each side.
 
 A third job runs `cargo check --workspace --all-targets --locked` on Rust 1.88, the
 `rust-version` in `Cargo.toml`. Cargo's target directories, including the generated
@@ -342,6 +382,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `headers` | no       | Request headers (an array value sends the header twice) |
 | `body`    | no       | Request body string                                    |
 | `concurrent` | no    | Send n copies at once, each on its own connection, and compare them as a multiset |
+| `stdout`  | no       | `true`: also compare what each server printed to stdout while the case ran ([above](#normalization)) |
 | `mask`    | no       | `{ "body": [[regex, replacement], ...], "headers": { name: [...] } }`, replaced in both responses before comparing; only for values that differ on every run ([above](#masks-for-random-values)) |
 
 A case does not state the expected response. The oracle produces it on every run.
