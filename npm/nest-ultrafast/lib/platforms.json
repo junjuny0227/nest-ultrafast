@@ -1,0 +1,8 @@
+{
+  "darwin-arm64": { "os": "darwin", "cpu": "arm64", "rust": "aarch64-apple-darwin" },
+  "darwin-x64": { "os": "darwin", "cpu": "x64", "rust": "x86_64-apple-darwin" },
+  "linux-x64-gnu": { "os": "linux", "cpu": "x64", "libc": "glibc", "rust": "x86_64-unknown-linux-gnu" },
+  "linux-arm64-gnu": { "os": "linux", "cpu": "arm64", "libc": "glibc", "rust": "aarch64-unknown-linux-gnu" },
+  "linux-x64-musl": { "os": "linux", "cpu": "x64", "libc": "musl", "rust": "x86_64-unknown-linux-musl" },
+  "linux-arm64-musl": { "os": "linux", "cpu": "arm64", "libc": "musl", "rust": "aarch64-unknown-linux-musl" }
+}

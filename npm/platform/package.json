@@ -1,0 +1,12 @@
+{
+  "description": "The {platform} binaries of nest-ultrafast: its CLI and the prebuilt engine. Install nest-ultrafast, which uses this package on {platform}.",
+  "license": "Apache-2.0",
+  "homepage": "https://junjuny0227.github.io/nest-ultrafast/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/junjuny0227/nest-ultrafast.git"
+  },
+  "bugs": "https://github.com/junjuny0227/nest-ultrafast/issues",
+  "files": ["bin/"],
+  "preferUnplugged": true
+}

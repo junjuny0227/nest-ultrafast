@@ -1,0 +1,20 @@
+{
+  "name": "nest-ultrafast",
+  "description": "Build an unchanged NestJS application as a single native executable, with no Rust toolchain.",
+  "license": "Apache-2.0",
+  "homepage": "https://junjuny0227.github.io/nest-ultrafast/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/junjuny0227/nest-ultrafast.git"
+  },
+  "bugs": "https://github.com/junjuny0227/nest-ultrafast/issues",
+  "keywords": ["nestjs", "nest", "native", "binary", "compiler", "rust"],
+  "type": "module",
+  "bin": {
+    "nest-ultrafast": "bin/nest-ultrafast.mjs"
+  },
+  "files": ["bin/", "lib/", "frontend/"],
+  "engines": {
+    "node": ">=22"
+  }
+}
