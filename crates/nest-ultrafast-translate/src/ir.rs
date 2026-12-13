@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 9;
+pub const IR_VERSION: u32 = 10;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -192,6 +192,9 @@ pub enum Enhancer {
     ParsePipe { pipe: Pipe },
     /// Nest's `ClassSerializerInterceptor` with its default options.
     ClassSerializer,
+    /// An enhancer class of a supported package (`CacheInterceptor`), created by Nest
+    /// with its dependencies like a class of the application.
+    Package { specifier: String, name: String },
 }
 
 /// `new ValidationPipe({ ... })`: the options given, as boolean literals.
@@ -552,6 +555,9 @@ pub enum Token {
     String { value: String },
     /// A symbol token: `id` names the `Symbol()` call (or the `const` holding it).
     Symbol { id: String, description: String },
+    /// A class exported by a supported package (`EventEmitter2`), which its modules
+    /// provide.
+    Package { specifier: String, name: String },
 }
 
 /// A class field: `private cats: Cat[] = [];`
@@ -579,6 +585,24 @@ pub struct Method {
     #[serde(rename = "async")]
     pub is_async: bool,
     pub body: Vec<Stmt>,
+    pub source: Source,
+    /// Decorators of supported packages (`@OnEvent()`), in the order their metadata
+    /// lists them (bottom to top).
+    #[serde(default)]
+    pub decorators: Vec<PackageDecorator>,
+}
+
+/// A decorator of a supported package on a method, as the frontend's package module
+/// read it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PackageDecorator {
+    pub specifier: String,
+    /// The exported decorator, `OnEvent`.
+    pub name: String,
+    /// The decorator's arguments, checked and written as JSON; their shape is the
+    /// package's own.
+    pub options: serde_json::Value,
     pub source: Source,
 }
 

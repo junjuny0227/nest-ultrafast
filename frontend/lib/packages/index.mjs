@@ -19,16 +19,31 @@
 // diagnostics. Packages that the registry does not list keep the core's diagnostics
 // ("dynamic modules of packages are not supported yet").
 //
-// Decorators, injectable services and enhancer classes of packages are the next kinds
-// of export a package module will list (docs/architecture.md#packages).
+// Besides `modules`, a package module may list the other kinds of export it handles
+// (docs/architecture.md#packages):
+//
+//     injectables: { EventEmitter2: { methods: ['emit', 'emitAsync'] } },
+//                  // exports that are injection tokens (a constructor parameter's
+//                  // type, `@Inject(X)`), with the methods translated code may call
+//                  // on a dependency of that type
+//     enhancers: { CacheInterceptor: 'interceptor' },
+//                  // enhancer classes, named by class in `@UseInterceptors()` or an
+//                  // `APP_INTERCEPTOR` provider
+//     decorators: { OnEvent: { method: read }, CacheTTL: { metadata: read } },
+//                  // decorators on application classes: `method` ones are recorded on
+//                  // the method (`{ specifier, name, options }`), `metadata` ones are
+//                  // `SetMetadata` helpers whose reader returns `{ key, value }`
 
 import fs from 'node:fs';
 import path from 'node:path';
 
 import { Code } from '../diagnostics.mjs';
+import { resolveSymbol } from '../symbols.mjs';
+import cacheManager from './cache-manager.mjs';
+import eventEmitter from './event-emitter.mjs';
 import serveStatic from './serve-static.mjs';
 
-export const PACKAGES = [serveStatic];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -69,6 +84,111 @@ export function readPackageModule(project, bag, call, owner, method) {
   for (const { node, message } of problems) bag.at(node, Code.PACKAGE, message, { help: pkg.help });
   if (problems.length > 0 || options === null) return null;
   return { specifier: pkg.specifier, version: readVersion(dir), export: name, method, options };
+}
+
+/** The registered package that declares `symbol` (one of its declarations). */
+function packageOfSymbol(symbol) {
+  for (const declaration of symbol?.declarations ?? []) {
+    const found = packageOf(declaration);
+    if (found) return { ...found, name: symbol.name };
+  }
+  return null;
+}
+
+/** False after reporting that the installed versions are not supported. */
+function supported(bag, node, pkg, dir) {
+  const problem = checkVersions(pkg, dir);
+  if (problem) bag.at(node, Code.PACKAGE, problem, { help: HELP });
+  return !problem;
+}
+
+function listed(pkg, kind) {
+  const names = Object.keys(pkg[kind] ?? {});
+  return names.length === 0 ? `nothing of this kind from ${pkg.specifier}` : `${names.map((n) => `\`${n}\``).join(', ')} of ${pkg.specifier}`;
+}
+
+/**
+ * An injection token a registered package exports (`EventEmitter2` as a constructor
+ * parameter's type or in `@Inject()`): the IR token, null after a diagnostic, or
+ * undefined when no registered package declares `node`'s symbol.
+ */
+export function readPackageToken(checker, bag, node) {
+  const found = packageOfSymbol(resolveSymbol(checker, node));
+  if (!found) return undefined;
+  const { pkg, dir, name } = found;
+  if (!Object.hasOwn(pkg.injectables ?? {}, name)) {
+    bag.at(node, Code.PACKAGE, `injecting \`${name}\` of ${pkg.specifier} is not supported yet`, { help: `nest-ultrafast injects ${listed(pkg, 'injectables')}` });
+    return null;
+  }
+  if (!supported(bag, node, pkg, dir)) return null;
+  return { kind: 'package', specifier: pkg.specifier, name };
+}
+
+/**
+ * The methods translated code may call on a dependency whose declared type is a
+ * registered package's injectable (`{ specifier, name, methods }`), or undefined.
+ */
+export function packageTypeMethods(checker, typeName) {
+  const found = packageOfSymbol(resolveSymbol(checker, typeName));
+  if (!found || !Object.hasOwn(found.pkg.injectables ?? {}, found.name)) return undefined;
+  return { specifier: found.pkg.specifier, name: found.name, methods: found.pkg.injectables[found.name].methods };
+}
+
+/**
+ * An enhancer class of a registered package (`CacheInterceptor`): the IR enhancer,
+ * null after a diagnostic, undefined when no registered package declares it.
+ */
+export function readPackageEnhancer(checker, bag, node, reference, kind, { isNew, instanceOnly }) {
+  const found = packageOfSymbol(resolveSymbol(checker, reference));
+  if (!found) return undefined;
+  const { pkg, dir, name } = found;
+  if ((pkg.enhancers ?? {})[name] !== kind) {
+    bag.at(node, Code.PACKAGE, `\`${name}\` of ${pkg.specifier} is not supported as ${kind === 'interceptor' ? 'an' : 'a'} ${kind} yet`, { help: `nest-ultrafast supports ${listed(pkg, 'enhancers')}` });
+    return null;
+  }
+  if (isNew || instanceOnly) {
+    bag.at(node, Code.PACKAGE, `\`${name}\` of ${pkg.specifier} is supported by class only (\`@UseInterceptors(${name})\` or \`{ provide: APP_INTERCEPTOR, useClass: ${name} }\`): Nest creates it with its dependencies`);
+    return null;
+  }
+  if (!supported(bag, node, pkg, dir)) return null;
+  return { kind: 'package', specifier: pkg.specifier, name };
+}
+
+/** Whether a decorator is a registered package's method decorator (`@OnEvent()`). */
+export function isPackageMethodDecorator(checker, decorator) {
+  const found = packageOfSymbol(resolveSymbol(checker, decorator.callee));
+  return Boolean(found && Object.hasOwn(found.pkg.decorators ?? {}, found.name) && found.pkg.decorators[found.name].method);
+}
+
+/**
+ * A decorator of a registered package on an application class or member:
+ * `{ method: { specifier, name, options, source } }` for a decorator recorded on the
+ * method (`@OnEvent()`), `{ metadata: { key, value } }` for a `SetMetadata` helper
+ * (`@CacheTTL()`, `value` a JavaScript literal), null after a diagnostic, undefined
+ * when no registered package declares it.
+ */
+export function readPackageDecorator(project, bag, decorator, where) {
+  const found = packageOfSymbol(resolveSymbol(project.checker, decorator.callee));
+  if (!found) return undefined;
+  const { pkg, dir, name } = found;
+  const spec = Object.hasOwn(pkg.decorators ?? {}, name) ? pkg.decorators[name] : null;
+  const kind = spec?.method ? 'method' : spec?.metadata ? 'metadata' : null;
+  if (!kind || (kind === 'method' && where !== 'method')) {
+    const what = kind ? `on ${where === 'class' ? 'a class' : 'a route handler'}` : '';
+    bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` of ${pkg.specifier} is not supported ${what || 'yet'}`.trim(), { help: `nest-ultrafast supports ${listed(pkg, 'decorators')}` });
+    return null;
+  }
+  if (!supported(bag, decorator.node, pkg, dir)) return null;
+  if (decorator.args === null) {
+    bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` must be called`);
+    return null;
+  }
+  const problems = [];
+  const read = spec[kind]({ project, report: (node, message) => problems.push({ node, message }) }, decorator.args, decorator.node);
+  for (const { node, message } of problems) bag.at(node, Code.PACKAGE, message, { help: pkg.help });
+  if (problems.length > 0 || read === null) return null;
+  if (kind === 'metadata') return { metadata: read };
+  return { method: { specifier: pkg.specifier, name, options: read, source: bag.source(decorator.node) } };
 }
 
 function readVersion(dir) {

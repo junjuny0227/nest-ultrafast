@@ -7,8 +7,9 @@ use nest_ultrafast_runtime::di::{
     Token as DiToken, WiringError,
 };
 
-use crate::ir::{
-    self, DepKind, Enhancer, ModuleEntry, Program, ProviderEntry, Source, Token, Usage,
+use crate::{
+    ir::{self, DepKind, Enhancer, ModuleEntry, Program, ProviderEntry, Source, Token, Usage},
+    packages::{self, ModuleShape, PackageClass, PackageToken, Provided},
 };
 
 /// The diagnostic code of wiring that Nest rejects at startup (docs/diagnostics.md).
@@ -100,6 +101,9 @@ pub struct Wiring<'a> {
     pub values: Vec<(usize, usize)>,
     /// The `useFactory` providers, by [`di::Provide::Factory`] index: `(module, entry)`.
     pub factories: Vec<(usize, usize)>,
+    /// The classes of the packages the program uses, after the program's own:
+    /// `graph.classes[classes.len() + i]` is `package_classes[i]` of package `.0`.
+    pub package_classes: Vec<(&'static str, PackageClass)>,
 }
 
 impl<'a> Wiring<'a> {
@@ -114,6 +118,42 @@ impl<'a> Wiring<'a> {
         let module_index = |id: &str| program.modules.iter().position(|m| m.id == id);
         let unknown = |id: &str| format!("the IR refers to an unknown class `{id}`");
 
+        // The packages' classes: the whole package's, then each module call's own.
+        let mut package_classes: Vec<(&'static str, PackageClass)> = Vec::new();
+        for package in packages::used(program) {
+            for class in package.classes() {
+                package_classes.push((package.specifier(), class));
+            }
+        }
+        let mut shapes: Vec<Option<ModuleShape>> = Vec::new();
+        for module in &program.modules {
+            shapes.push(match &module.package {
+                None => None,
+                Some(call) => {
+                    let package = packages::support(call)?;
+                    let shape = package.module(call, &module.id)?;
+                    for class in &shape.classes {
+                        package_classes.push((package.specifier(), class.clone()));
+                    }
+                    Some(shape)
+                }
+            });
+        }
+        let package_index = |specifier: &str, key: &str| {
+            package_classes
+                .iter()
+                .position(|(s, class)| *s == specifier && class.key == key)
+                .map(|i| classes.len() + i)
+                .ok_or_else(|| format!("{specifier} has no class `{key}`"))
+        };
+        let package_token = |specifier: &str, token: &PackageToken| -> Result<DiToken, String> {
+            Ok(match token {
+                PackageToken::Class(key) => DiToken::Class(package_index(specifier, key)?),
+                PackageToken::Name(name) => DiToken::Name(name.clone()),
+                PackageToken::Builtin(name) => DiToken::Builtin(name.clone()),
+            })
+        };
+
         let mut graph = Graph {
             classes: classes
                 .iter()
@@ -122,37 +162,52 @@ impl<'a> Wiring<'a> {
             modules: Vec::new(),
             symbols: Vec::new(),
         };
+        for (specifier, class) in &package_classes {
+            let mut deps = Vec::new();
+            for dep in &class.deps {
+                let mut def = Dep::new(package_token(specifier, &dep.token)?);
+                def.optional = dep.optional;
+                deps.push(def);
+            }
+            graph.classes.push(ClassDef::new(&class.name, deps));
+        }
+        let first_extra = graph.classes.len();
         // A class that the program names but that no module lists (a dependency that
         // nobody provides, an export that nobody declares, a token class) gets a class
         // of its own. No module provides it, so the container reports it by name, as
         // Nest does.
         let mut extra: Vec<String> = Vec::new();
         let mut symbols: Vec<String> = Vec::new();
-        let mut token = |graph: &mut Graph, token: &Token| match token {
-            Token::Class { id, name } => DiToken::Class(class_index(id).unwrap_or_else(|| {
-                let at = extra.iter().position(|e| e == id).unwrap_or_else(|| {
-                    graph.classes.push(ClassDef::new(name, vec![]));
-                    extra.push(id.to_owned());
-                    extra.len() - 1
-                });
-                classes.len() + at
-            })),
-            Token::Undefined => DiToken::Undefined,
-            Token::Global { name } => DiToken::Global(name.clone()),
-            Token::Builtin { name } => DiToken::Builtin(name.clone()),
-            Token::String { value } => DiToken::Name(value.clone()),
-            Token::Symbol { id, description } => {
-                DiToken::Symbol(symbols.iter().position(|s| s == id).unwrap_or_else(|| {
-                    graph.symbols.push(description.clone());
-                    symbols.push(id.clone());
-                    symbols.len() - 1
-                }))
-            }
+        let mut token = |graph: &mut Graph, token: &Token| -> Result<DiToken, String> {
+            Ok(match token {
+                Token::Class { id, name } => DiToken::Class(class_index(id).unwrap_or_else(|| {
+                    let at = extra.iter().position(|e| e == id).unwrap_or_else(|| {
+                        graph.classes.push(ClassDef::new(name, vec![]));
+                        extra.push(id.to_owned());
+                        extra.len() - 1
+                    });
+                    first_extra + at
+                })),
+                Token::Undefined => DiToken::Undefined,
+                Token::Global { name } => DiToken::Global(name.clone()),
+                Token::Builtin { name } => DiToken::Builtin(name.clone()),
+                Token::String { value } => DiToken::Name(value.clone()),
+                Token::Symbol { id, description } => {
+                    DiToken::Symbol(symbols.iter().position(|s| s == id).unwrap_or_else(|| {
+                        graph.symbols.push(description.clone());
+                        symbols.push(id.clone());
+                        symbols.len() - 1
+                    }))
+                }
+                Token::Package { specifier, name } => {
+                    DiToken::Class(package_index(specifier, name)?)
+                }
+            })
         };
         for (index, class) in classes.iter().enumerate() {
             let mut deps = Vec::new();
             for dep in class.deps() {
-                let mut def = Dep::new(token(&mut graph, &dep.token));
+                let mut def = Dep::new(token(&mut graph, &dep.token)?);
                 def.optional = dep.optional;
                 if dep.kind == DepKind::Property {
                     def.key = Some(dep.name.clone());
@@ -184,13 +239,13 @@ impl<'a> Wiring<'a> {
                     ProviderEntry::UseClass {
                         token: t, class, ..
                     } => Entry::Defined(ProviderDef::new(
-                        token(&mut graph, t),
+                        token(&mut graph, t)?,
                         Provide::Class(class_index(class).ok_or_else(|| unknown(class))?),
                     )),
                     ProviderEntry::UseValue { token: t, .. } => {
                         values.push((m, e));
                         Entry::Defined(ProviderDef::new(
-                            token(&mut graph, t),
+                            token(&mut graph, t)?,
                             Provide::Value(values.len() - 1),
                         ))
                     }
@@ -198,27 +253,25 @@ impl<'a> Wiring<'a> {
                         token: t, inject, ..
                     } => {
                         factories.push((m, e));
-                        let inject = inject
-                            .iter()
-                            .map(|i| {
-                                let mut dep = Dep::new(token(&mut graph, &i.token));
-                                dep.optional = i.optional;
-                                dep
-                            })
-                            .collect();
+                        let mut deps = Vec::new();
+                        for i in inject {
+                            let mut dep = Dep::new(token(&mut graph, &i.token)?);
+                            dep.optional = i.optional;
+                            deps.push(dep);
+                        }
                         Entry::Defined(ProviderDef::new(
-                            token(&mut graph, t),
+                            token(&mut graph, t)?,
                             Provide::Factory {
                                 factory: factories.len() - 1,
-                                inject,
+                                inject: deps,
                             },
                         ))
                     }
                     ProviderEntry::UseExisting {
                         token: t, existing, ..
                     } => Entry::Defined(ProviderDef::new(
-                        token(&mut graph, t),
-                        Provide::Existing(token(&mut graph, existing)),
+                        token(&mut graph, t)?,
+                        Provide::Existing(token(&mut graph, existing)?),
                     )),
                 });
             }
@@ -238,26 +291,55 @@ impl<'a> Wiring<'a> {
                                 .expect("found above"),
                         ))
                     }
-                    t => Entry::Defined(Export::Token(token(&mut graph, t))),
+                    t => Entry::Defined(Export::Token(token(&mut graph, t)?)),
                 });
             }
-            let find = |id: &str| class_index(id).ok_or_else(|| unknown(id));
+            let mut global = module.global;
+            if let (Some(shape), Some(call)) = (&shapes[m], &module.package) {
+                // What a package's module provides and exports.
+                global |= shape.global;
+                for (provided_token, provided) in &shape.providers {
+                    let provide = match provided {
+                        Provided::Class(key) => {
+                            Provide::Class(package_index(&call.specifier, key)?)
+                        }
+                        Provided::Existing(existing) => {
+                            Provide::Existing(package_token(&call.specifier, existing)?)
+                        }
+                    };
+                    providers.push(Entry::Defined(ProviderDef::new(
+                        package_token(&call.specifier, provided_token)?,
+                        provide,
+                    )));
+                }
+                for exported in &shape.exports {
+                    exports.push(Entry::Defined(Export::Token(package_token(
+                        &call.specifier,
+                        exported,
+                    )?)));
+                }
+            }
+            let find = |enhancer: &Enhancer| match enhancer {
+                Enhancer::Class { class } => class_index(class).ok_or_else(|| unknown(class)),
+                Enhancer::Package { specifier, name } => package_index(specifier, name),
+                _ => Err("not an enhancer class".to_owned()),
+            };
             let mut enhancers = Vec::new();
             for enhancer in &module.enhancers {
-                if let Enhancer::Class { class } = &enhancer.enhancer {
-                    enhancers.push(find(class)?);
+                if is_class(&enhancer.enhancer) {
+                    enhancers.push(find(&enhancer.enhancer)?);
                 }
             }
             let mut injectables: Vec<usize> = Vec::new();
-            for id in injectable_classes(program, module) {
-                let class = find(id)?;
+            for enhancer in injectable_classes(program, module) {
+                let class = find(enhancer)?;
                 if !injectables.contains(&class) {
                     injectables.push(class);
                 }
             }
             let def = ModuleDef::new(&module.name)
                 .metatype(&module.metatype)
-                .global(module.global)
+                .global(global)
                 .imports(entries(&module.imports, &module_index)?)
                 .dynamic_imports(module.dynamic_imports)
                 .providers(providers)
@@ -273,7 +355,21 @@ impl<'a> Wiring<'a> {
             graph,
             values,
             factories,
+            package_classes,
         })
+    }
+
+    /// The graph index of package `specifier`'s class `key`.
+    pub fn package_class(&self, specifier: &str, key: &str) -> Option<usize> {
+        self.package_classes
+            .iter()
+            .position(|(s, class)| *s == specifier && class.key == key)
+            .map(|i| self.classes.len() + i)
+    }
+
+    /// The graph index of a class of the application, by IR id.
+    pub fn class_index(&self, id: &str) -> Option<usize> {
+        self.classes.iter().position(|c| c.id() == id)
     }
 
     /// Where an error points: the import, entry, export or dependency.
@@ -295,9 +391,13 @@ impl<'a> Wiring<'a> {
             WiringError::UnknownExport { module, index } => {
                 &modules[*module].exports[*index].source
             }
-            WiringError::UnknownDependency { site, .. }
-            | WiringError::UndefinedDependency { site, .. } => match site {
-                di::Site::Class { class, dep } => &self.classes[*class].deps()[*dep].source,
+            WiringError::UnknownDependency { site, module }
+            | WiringError::UndefinedDependency { site, module } => match site {
+                di::Site::Class { class, dep } if *class < self.classes.len() => {
+                    &self.classes[*class].deps()[*dep].source
+                }
+                // A package's class: where its module is imported or declared.
+                di::Site::Class { .. } => &modules[*module].source,
                 di::Site::Provider { module, entry, dep } => {
                     match &modules[*module].providers[*entry] {
                         ProviderEntry::UseFactory { inject, .. } => &inject[*dep].source,
@@ -459,16 +559,22 @@ pub const CUSTOM_PROVIDER_CODE: &str = "NU0005";
 
 const SHAPE_HELP: &str = "nest-ultrafast holds an injected instance of a class as that class, and anything else as a JavaScript value; the dependency's declared type says which one the code expects";
 
+/// A guard, interceptor or pipe that Nest creates with its dependencies: a class of
+/// the application or of a package.
+fn is_class(enhancer: &Enhancer) -> bool {
+    matches!(enhancer, Enhancer::Class { .. } | Enhancer::Package { .. })
+}
+
 /// The classes Nest instantiates as injectables of `module`: the guards, interceptors
 /// and pipes that its controllers name by class, as `DependenciesScanner`
 /// collects them (per controller: guards, interceptors, pipes, each of the class and
 /// then of its methods; then the parameters' pipes). Duplicates are left to the caller.
-pub fn injectable_classes<'a>(program: &'a Program, module: &'a ir::Module) -> Vec<&'a str> {
+pub fn injectable_classes<'a>(program: &'a Program, module: &'a ir::Module) -> Vec<&'a Enhancer> {
     let mut ids = Vec::new();
     let mut push = |list: &'a [Enhancer]| {
         for enhancer in list {
-            if let Enhancer::Class { class } = enhancer {
-                ids.push(class.as_str());
+            if is_class(enhancer) {
+                ids.push(enhancer);
             }
         }
     };

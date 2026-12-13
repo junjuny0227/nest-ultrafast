@@ -18,7 +18,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { readPackageModule } from './packages/index.mjs';
+import { isPackageMethodDecorator, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 const ROUTE_DECORATORS = new Map([
@@ -508,7 +508,11 @@ class AppReader {
       const declaration = symbol?.declarations?.[0];
       const target = symbol?.declarations?.find(ts.isClassDeclaration);
       if (target) {
-        if (isFromPackage(target)) return { kind: 'class', id: this.ids.idOf(target), name: target.name.text };
+        if (isFromPackage(target)) {
+          const exported = readPackageToken(checker, bag, node);
+          if (exported !== undefined) return exported;
+          return { kind: 'class', id: this.ids.idOf(target), name: target.name.text };
+        }
         const value = this.loads.valueAt(host, target);
         if (value === 'ReferenceError') {
           this.referenceError(node);
@@ -523,6 +527,9 @@ class AppReader {
         if (text !== null) return { kind: 'string', value: text };
         if (isSymbolCall(this.project, init)) return this.symbolToken(declaration, init);
       }
+      // `EventEmitter2` of @nestjs/event-emitter: a value that is no class declaration.
+      const exported = symbol && symbol.flags & ts.SymbolFlags.Value ? readPackageToken(checker, bag, node) : undefined;
+      if (exported !== undefined) return exported;
     }
     bag.at(original, Code.MODULE_METADATA, 'this token is not supported yet', { help: TOKEN_HELP });
     return null;
@@ -647,7 +654,7 @@ class AppReader {
     }
     const enhanced = { guards: [], interceptors: [], pipes: [], metadata: [] };
     for (const decorator of decorators) {
-      if (decorator !== controllerDecorator && !this.enhancerDecorator(decorator, enhanced)) {
+      if (decorator !== controllerDecorator && !this.enhancerDecorator(decorator, enhanced, 'class')) {
         bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
       }
     }
@@ -675,6 +682,8 @@ class AppReader {
       declaration,
       fields: new Set(),
       deps: new Map(),
+      /** Dependencies typed with a package's injectable: name -> `{ specifier, name, methods }`. */
+      packageTypes: new Map(),
       methods: new Map(),
       idOf: (target) => this.ids.idOf(target),
     };
@@ -732,15 +741,27 @@ class AppReader {
     const routes = [];
     for (const member of methodMembers) {
       const decorators = this.decorators(member);
-      if (withRoutes && decorators.length > 0) {
+      // A controller's method with a decorator is a route handler, unless its only
+      // decorators are a package's method decorators (`@OnEvent()`).
+      if (withRoutes && decorators.some((d) => !isPackageMethodDecorator(this.checker, d))) {
         const route = readRoute(this, member, controllerParams, owner, controllerPipes);
         if (route) routes.push(route);
         continue;
       }
+      const packageDecorators = [];
       for (const decorator of decorators) {
-        bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
+        const read = readPackageDecorator(project, bag, decorator, 'method');
+        if (read === undefined) {
+          bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
+        } else if (read?.metadata) {
+          bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
+        } else if (read) {
+          packageDecorators.push(read.method);
+        }
       }
       const method = this.method(member, owner);
+      // Decorators apply bottom up, and each appends its entry to the method's metadata.
+      if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
       if (method) methods.push(method);
     }
     return { id: owner.id, name: owner.name, source: bag.source(declaration.name), deps, fields, methods, routes };
@@ -795,7 +816,7 @@ class AppReader {
    * `@UseGuards()`, `@UseInterceptors()`, `@UsePipes()`, `@SetMetadata()` or a metadata
    * decorator of the application, added to `target`. False for any other decorator.
    */
-  enhancerDecorator(decorator, target) {
+  enhancerDecorator(decorator, target, where = 'route') {
     const kind = ENHANCER_DECORATORS[decorator.nest?.name];
     if (kind) {
       if (decorator.args === null) {
@@ -808,7 +829,7 @@ class AppReader {
       }
       return true;
     }
-    const metadata = this.metadataDecorator(decorator);
+    const metadata = this.metadataDecorator(decorator, where);
     if (metadata === false) return false;
     if (metadata) target.metadata.push(metadata);
     return true;
@@ -819,8 +840,12 @@ class AppReader {
    * or of `Roles = (...roles) => SetMetadata('roles', roles)`: `{ key, value }`, null
    * after a diagnostic, false for any other decorator.
    */
-  metadataDecorator(decorator) {
+  metadataDecorator(decorator, where) {
     const { bag, checker } = this;
+    // `@CacheTTL(5000)`: a `SetMetadata` helper of a package.
+    const exported = readPackageDecorator(this.project, bag, decorator, where);
+    if (exported === null) return null;
+    if (exported) return { key: { kind: 'string', value: exported.metadata.key }, value: literalExpression(exported.metadata.value) };
     const fail = (node, message) => {
       bag.at(node, Code.DECORATOR, message, {
         help: 'metadata decorators are `SetMetadata(key, value)`, decorators made with `Reflector.createDecorator()`, or functions that return `SetMetadata(key, parameter)`',
@@ -898,6 +923,8 @@ class AppReader {
       }
       return fail(node, `\`${nest.name}\` is not supported yet`);
     }
+    const exported = readPackageEnhancer(checker, bag, node, reference, kind, { isNew, instanceOnly });
+    if (exported !== undefined) return exported;
     const declaration = classDeclarationOf(checker, reference);
     const article = kind === 'interceptor' ? 'an' : 'a';
     if (!declaration || isFromPackage(declaration)) {
@@ -1137,9 +1164,12 @@ class AppReader {
     }
     const usage = token.kind === 'builtin' ? { kind: 'object', class: null } : this.usage(node);
     const kind = property ? 'property' : isParameterProperty(node) ? 'parameterProperty' : 'parameter';
+    // A package's injectable (`EventEmitter2`): which of its methods the code may call.
+    const packageType = usage.kind === 'object' && node.type && ts.isTypeReferenceNode(node.type) ? packageTypeMethods(this.checker, node.type.typeName) : undefined;
     return {
       target: usage.declaration ?? target,
       usage: usage.kind,
+      packageType,
       ir: {
         name: node.name.text,
         token,
@@ -1155,6 +1185,7 @@ class AppReader {
   ownDependency(owner, dep) {
     if (dep.usage === 'value') owner.fields.add(dep.ir.name);
     else owner.deps.set(dep.ir.name, dep.target);
+    if (dep.packageType) owner.packageTypes.set(dep.ir.name, dep.packageType);
   }
 
   /**
@@ -1201,6 +1232,9 @@ class AppReader {
       if (target && !typeOnly) {
         if (isFromPackage(target)) {
           if (this.project.program.isSourceFileDefaultLibrary(target.getSourceFile())) return { ir: { kind: 'global', name: symbol.name } };
+          const exported = readPackageToken(this.checker, this.bag, typeNode.typeName);
+          if (exported === null) return null;
+          if (exported) return { ir: exported };
           // Nest's global core module provides `Reflector` to every module.
           if (symbol.name === 'Reflector' && packageExport(this.checker, typeNode.typeName, ['@nestjs/core'])) {
             return { target, ir: { kind: 'builtin', name: 'Reflector' } };
@@ -1224,9 +1258,25 @@ class AppReader {
         // A global class such as `Date` or `Map`.
         return { ir: { kind: 'global', name: symbol.name } };
       }
+      if (symbol && !typeOnly && symbol.flags & ts.SymbolFlags.Value) {
+        // A package's value that is also a type (`EventEmitter2`): TypeScript writes
+        // the value into `design:paramtypes`.
+        const exported = readPackageToken(this.checker, this.bag, typeNode.typeName);
+        if (exported === null) return null;
+        if (exported) return { ir: exported };
+      }
     }
     return { ir: serializeType(this.checker, typeNode) };
   }
+}
+
+/** A JavaScript literal (a package decorator's value) as an IR expression. */
+function literalExpression(value) {
+  if (typeof value === 'number') return { kind: 'number', value: String(value) };
+  if (typeof value === 'string') return { kind: 'string', value };
+  if (typeof value === 'boolean') return { kind: 'bool', value };
+  if (value === null) return { kind: 'null' };
+  return { kind: 'undefined' };
 }
 
 /** TypeScript's serialization of a type that is not a class reference. */

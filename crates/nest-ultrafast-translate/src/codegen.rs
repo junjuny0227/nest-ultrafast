@@ -142,6 +142,14 @@ pub fn generate(program: &Program) -> Result<String, String> {
     for entity in &program.entities {
         entity_code(w, entity, &ctx)?;
     }
+    // What the packages' factories use.
+    for package in crate::packages::used(program) {
+        let items = package.items(program, &|id| wiring.class_index(id))?;
+        if !items.is_empty() {
+            line(w, "");
+            w.push_str(&items);
+        }
+    }
 
     line(w, "");
     line(
@@ -158,7 +166,7 @@ pub fn generate(program: &Program) -> Result<String, String> {
     line(w, "    let classes = vec![");
     for class in &wiring.classes {
         let mut factory = format!("Factory::new({}::__new)", type_name(class.id()));
-        if let Class::Provider(_) = class {
+        if dispatchable(class) {
             factory.push_str(&format!(".dispatch({}::__dispatch)", type_name(class.id())));
         }
         for (hook, setter) in HOOKS {
@@ -189,6 +197,14 @@ pub fn generate(program: &Program) -> Result<String, String> {
                 ));
             }
         }
+        line(w, &format!("        {factory},"));
+    }
+    for (specifier, class) in &wiring.package_classes {
+        let factory = class
+            .factory
+            .clone()
+            .unwrap_or_else(|| "Factory::new(di::token_only)".to_owned());
+        line(w, &format!("        // `{}` of {specifier}", class.name));
         line(w, &format!("        {factory},"));
     }
     line(w, "    ];");
@@ -592,6 +608,21 @@ impl Enhancers<'_> {
             Enhancer::ClassSerializer => {
                 return Ok("serializer::class_serializer_interceptor()".to_owned());
             }
+            Enhancer::Package { specifier, name } => {
+                let index = self
+                    .wiring
+                    .package_class(specifier, name)
+                    .ok_or_else(|| format!("unknown enhancer class `{name}` of {specifier}"))?;
+                let package = crate::packages::lookup(specifier)
+                    .ok_or_else(|| format!("{specifier} is not supported"))?;
+                let role = match role {
+                    Role::Injectable => "Role::Injectable",
+                    Role::Enhancer => "Role::Enhancer",
+                };
+                return package.enhancer(name, kind, &|ty| {
+                    format!("container.instance::<{ty}>({module}, {index}, di::{role})")
+                });
+            }
             Enhancer::ParsePipe { pipe } => {
                 let function = match pipe {
                     Pipe::ParseIntPipe => "parse_int",
@@ -992,7 +1023,7 @@ fn class_code(
             method_code(w, &method.ident, &params, route.is_async, &route.body, ctx)?;
         }
     }
-    if let Class::Provider(_) = class {
+    if dispatchable(class) {
         dispatch_code(w, class, methods);
     }
     for m in class.methods() {
@@ -1020,6 +1051,15 @@ fn class_code(
     }
     line(w, "}");
     Ok(())
+}
+
+/// Whether a class's methods can be called by name: a provider's (from translated
+/// code), and a controller's whose methods a package calls (`@OnEvent()`).
+fn dispatchable(class: &Class) -> bool {
+    match class {
+        Class::Provider(_) => true,
+        Class::Controller(_) => class.methods().iter().any(|m| !m.decorators.is_empty()),
+    }
 }
 
 /// `__dispatch`: the class's methods by name, for calls through a token whose provider

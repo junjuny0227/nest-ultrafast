@@ -117,10 +117,11 @@ const NEST_METADATA_KEYS = new Set([
 const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'error', 'warn']);
 
 class Unsupported extends Error {
-  constructor(node, message, help) {
+  constructor(node, message, help, code = Code.HANDLER_BODY) {
     super(message);
     this.node = node;
     this.help = help;
+    this.code = code;
   }
 }
 
@@ -326,7 +327,7 @@ class Compiler {
       return read();
     } catch (error) {
       if (!(error instanceof Unsupported)) throw error;
-      bag.at(error.node, Code.HANDLER_BODY, error.message, error.help ? { help: error.help } : undefined);
+      bag.at(error.node, error.code, error.message, error.help ? { help: error.help } : undefined);
       return null;
     }
   }
@@ -848,6 +849,16 @@ class Compiler {
           // A method the type declares without a body (an interface, an abstract
           // class): called by name on whatever the token's provider is.
           const declared = this.checker.getTypeAtLocation(receiver).getProperty(name);
+          // A package's injectable (`EventEmitter2`): only the methods its support has.
+          const packageType = this.owner.packageTypes?.get(dependency);
+          if (packageType && !packageType.methods.includes(name)) {
+            throw new Unsupported(
+              callee.name,
+              `\`${name}()\` of \`${packageType.name}\` (${packageType.specifier}) is not supported yet`,
+              `nest-ultrafast supports ${packageType.methods.map((m) => `\`${m}()\``).join(', ')} of \`${packageType.name}\``,
+              Code.PACKAGE,
+            );
+          }
           if (declared && this.checker.getTypeOfSymbolAtLocation(declared, receiver).getCallSignatures().length > 0) {
             return {
               kind: 'methodCall',
