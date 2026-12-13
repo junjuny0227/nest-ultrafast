@@ -158,34 +158,93 @@ pub fn find(binary: &[u8]) -> Result<&[u8], PayloadError> {
     if end < TRAILER_LEN {
         return Err(PayloadError::Missing);
     }
-    let trailer = &binary[end - TRAILER_LEN..end];
-    if trailer[24..32] != MAGIC {
+    let trailer = Trailer::read(binary, end);
+    if trailer.magic != MAGIC {
+        // A damaged magic is told apart from no trailer only by the rest of the trailer
+        // checking out (see `intact_without_magic`). Where trailing zeros were skipped,
+        // the magic itself may have ended in a zero, so the unskipped end is tried too.
+        if [end, signed_end]
+            .into_iter()
+            .any(|end| intact_without_magic(binary, end))
+        {
+            return Err(PayloadError::Corrupt(
+                "the trailer's magic is damaged, though the program it describes is intact"
+                    .to_owned(),
+            ));
+        }
         return Err(PayloadError::Missing);
     }
-    let field = |range: std::ops::Range<usize>| trailer[range].to_vec();
-    let u32_at = |at: usize| u32::from_le_bytes(field(at..at + 4).try_into().expect("4 bytes"));
-    let format = u32_at(20);
-    if format != FORMAT_VERSION {
+    if trailer.format != FORMAT_VERSION {
         return Err(PayloadError::Corrupt(format!(
-            "payload format {format}, but this engine reads format {FORMAT_VERSION}"
+            "payload format {}, but this engine reads format {FORMAT_VERSION}",
+            trailer.format
         )));
     }
-    let version = u32_at(16);
-    if version != LIR_VERSION {
-        return Err(PayloadError::Version { found: version });
+    if trailer.version != LIR_VERSION {
+        return Err(PayloadError::Version {
+            found: trailer.version,
+        });
     }
-    let length = u64::from_le_bytes(field(0..8).try_into().expect("8 bytes"));
-    let start = (end - TRAILER_LEN)
-        .checked_sub(usize::try_from(length).unwrap_or(usize::MAX))
-        .ok_or_else(|| {
-            PayloadError::Corrupt(format!("{length} bytes of program do not fit in the file"))
-        })?;
-    let program = &binary[start..end - TRAILER_LEN];
-    let expected = u64::from_le_bytes(field(8..16).try_into().expect("8 bytes"));
-    if checksum(program) != expected {
+    let program = trailer.program(binary, end).ok_or_else(|| {
+        PayloadError::Corrupt(format!(
+            "{} bytes of program do not fit in the file",
+            trailer.length
+        ))
+    })?;
+    if checksum(program) != trailer.checksum {
         return Err(PayloadError::Corrupt("checksum mismatch".to_owned()));
     }
     Ok(program)
+}
+
+/// The fields of the [`TRAILER_LEN`] bytes before `end`, whatever they hold.
+struct Trailer {
+    length: u64,
+    checksum: u64,
+    version: u32,
+    format: u32,
+    magic: [u8; 8],
+}
+
+impl Trailer {
+    /// `end` must be at least [`TRAILER_LEN`].
+    fn read(binary: &[u8], end: usize) -> Trailer {
+        let bytes: &[u8; TRAILER_LEN] = binary[end - TRAILER_LEN..end]
+            .try_into()
+            .expect("TRAILER_LEN bytes");
+        let u64_at = |at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().expect("8 bytes"));
+        let u32_at = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("4 bytes"));
+        Trailer {
+            length: u64_at(0),
+            checksum: u64_at(8),
+            version: u32_at(16),
+            format: u32_at(20),
+            magic: bytes[24..32].try_into().expect("8 bytes"),
+        }
+    }
+
+    /// The `length` bytes before the trailer that ends at `end`, if the file has them.
+    fn program<'a>(&self, binary: &'a [u8], end: usize) -> Option<&'a [u8]> {
+        let start = (end - TRAILER_LEN).checked_sub(usize::try_from(self.length).ok()?)?;
+        Some(&binary[start..end - TRAILER_LEN])
+    }
+}
+
+/// Whether the bytes before `end` are a trailer that is intact except for its magic:
+/// this format version, and a length and FNV-1a 64 checksum that describe the bytes
+/// before it. An engine without a program ends with whatever its linker put last (a
+/// string table, section headers), so a mere resemblance to the magic, or a length or
+/// version field out of range, says nothing; 96 bits that must agree with each other
+/// and with the program do.
+fn intact_without_magic(binary: &[u8], end: usize) -> bool {
+    if end < TRAILER_LEN {
+        return false;
+    }
+    let trailer = Trailer::read(binary, end);
+    trailer.format == FORMAT_VERSION
+        && trailer
+            .program(binary, end)
+            .is_some_and(|program| checksum(program) == trailer.checksum)
 }
 
 /// Just enough of the Mach-O format (64-bit, little-endian: arm64 and x86_64 macOS) to
@@ -343,11 +402,41 @@ mod tests {
     fn an_engine_alone_has_no_program() {
         assert_eq!(find(&engine()), Err(PayloadError::Missing));
         assert_eq!(find(b""), Err(PayloadError::Missing));
-        // A trailer is found only with its magic.
-        let mut binary = attach(&engine(), b"{}").unwrap();
+        // An engine whose last bytes happen to look like a trailer is still an engine
+        // alone: a near-magic, this format version, a length that fits, but no program
+        // with that checksum.
+        let mut lookalike = engine();
+        lookalike.extend_from_slice(&3u64.to_le_bytes());
+        lookalike.extend_from_slice(&0u64.to_le_bytes());
+        lookalike.extend_from_slice(&LIR_VERSION.to_le_bytes());
+        lookalike.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        lookalike.extend_from_slice(b"NUAPPLIX");
+        assert_eq!(find(&lookalike), Err(PayloadError::Missing));
+    }
+
+    #[test]
+    fn a_damaged_magic_is_told_from_no_trailer() {
+        let binary = attach(&engine(), b"{\"program\":1}").unwrap();
+        let damaged = Err(PayloadError::Corrupt(
+            "the trailer's magic is damaged, though the program it describes is intact".to_owned(),
+        ));
+        // One flipped bit, and the whole magic overwritten.
+        let mut flipped = binary.clone();
         let last = binary.len() - 1;
-        binary[last] ^= 1;
-        assert_eq!(find(&binary), Err(PayloadError::Missing));
+        flipped[last] ^= 1;
+        assert_eq!(find(&flipped), damaged);
+        let mut overwritten = binary.clone();
+        overwritten[last - 7..].copy_from_slice(b"garbage!");
+        assert_eq!(find(&overwritten), damaged);
+        // A magic that now ends in zeros, which `find` first skips as signer padding.
+        let mut zeroed = binary.clone();
+        zeroed[last - 1..].fill(0);
+        assert_eq!(find(&zeroed), damaged);
+        // The magic and the program both damaged: nothing left to recognize it by, so
+        // it reads as no trailer (the format cannot tell these apart).
+        let mut both = flipped.clone();
+        both[binary.len() - TRAILER_LEN - 3] ^= 0x40;
+        assert_eq!(find(&both), Err(PayloadError::Missing));
     }
 
     #[test]

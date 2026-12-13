@@ -1049,6 +1049,22 @@ catches truncation and corruption (a half-copied file), not tampering: the code
 signature protects the whole file. `payload::find` reports a missing trailer, a corrupt
 one, a checksum mismatch and another LIR version separately (unit tests for each).
 
+**No trailer or a damaged one.** Without the magic, the last 32 bytes are whatever the
+file ends with: on an engine alone, the end of what its linker wrote last (the string
+table before the signature on macOS, section headers on Linux). So a near-match of the
+magic, or a length or version field out of range, says nothing on its own: those bytes
+are arbitrary, and calling them a damaged trailer would turn a plain engine into a
+"corrupt" one by accident. What does identify a trailer whose magic alone is damaged is
+the rest of it agreeing with the file: this payload format version, a length that fits,
+and an FNV-1a 64 checksum that matches the bytes that length points to, 96 bits that
+arbitrary bytes match with negligible probability. `find` reports that case as
+corrupt ("the trailer's magic is damaged"), and everything else without the magic as no
+application. The format cannot do better than that: a trailer damaged in its magic
+*and* elsewhere (the checksum, the length, the program) is indistinguishable from no
+trailer and is reported as one. With the magic intact, a format version, length or
+checksum that does not check out is already reported as corrupt, and another LIR
+version as such.
+
 **macOS code signatures**, verified on this arm64 Mac (macOS 27, `codesign` of the
 system):
 
