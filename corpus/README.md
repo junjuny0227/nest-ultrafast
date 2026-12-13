@@ -43,7 +43,7 @@ It then writes `corpus/results.json` and prints the counts per status, the diagn
 codes by the number of apps that hit them, and a last line like:
 
 ```
-corpus: 6/39 build, 4 match
+corpus: 8/39 build, 6 match
 ```
 
 `build` counts `builds`, `matches` and `mismatch`. The runner exits with 0 when it ran
@@ -87,11 +87,12 @@ run alone with `--app` under another revision or Node.js version carries its own
 
 A status is only ever set by a run, never by hand.
 
-## Current state: 6/39 build, 4 match
+## Current state: 8/39 build, 6 match
 
-Recorded in `results.json` (nest-ultrafast after M5's package layer and
-`@nestjs/serve-static`, Node.js 26.13, macOS arm64; a run of the same revision on Node.js
-24.21 gave the same statuses and case counts):
+Recorded in `results.json` (nest-ultrafast after M5's package layer with
+`@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter`, Node.js
+24.21, macOS arm64; the run before it, on Node.js 26.13, gave the same statuses and case
+counts for every other app):
 
 - **`01-cats-app` is `matches`: 20/20 cases** in `cases/01-cats-app.json` answer byte for
   byte like real Nest 12 (after the difftest's normalization). The sample is built
@@ -106,6 +107,18 @@ Recorded in `results.json` (nest-ultrafast after M5's package layer and
   list after the refused creates. Because the guard refuses every create, "create then
   list" can only show an empty list on this sample; `difftest/apps/pipeline` covers
   creates that pass the guard and the validation.
+- **`20-cache` is `matches`: 15/15 cases**, with no masks. `CacheModule.register()` and
+  `@UseInterceptors(CacheInterceptor)` on a controller whose one `GET /` handler waits
+  `await new Promise(resolve => setTimeout(resolve, 3000))` before it answers. The cases
+  observe the cache through `X-Cache` and the time: the first `GET /` is a miss (3 s,
+  `X-Cache: MISS`), the next is a hit (at once, `X-Cache: HIT`, the same body and ETag),
+  also with another `Accept` (headers are not part of the key) and with `If-None-Match`
+  (a 304 that still says `HIT`); `HEAD` is not cached (it waits, no `X-Cache`); the query
+  string is part of the key (`/?page=1` misses, then hits, and does not disturb `/`),
+  taken as sent (`/?page=%31` is another key); three concurrent `GET`s of a new key all
+  miss, since nothing is stored before the handler returns, and three after it all hit;
+  `POST /` and unknown paths are 404s without `X-Cache`. The sample's
+  `HttpCacheInterceptor` subclass is only imported by its spec, not by the app.
 - **`21-serializer` is `matches`: 12/12 cases.** Its one route returns a `UserEntity`
   through `ClassSerializerInterceptor`: `@Exclude()` drops `password`, the `@Expose()`
   getter adds `fullName`, `@Transform(({ value }) => value.name)` turns the `RoleEntity`
@@ -142,6 +155,18 @@ Recorded in `results.json` (nest-ultrafast after M5's package layer and
   is compared as is: creates from JSON and urlencoded bodies, a missing and a non-string
   `name`, the two lists after the creates (the services do not share state), malformed
   JSON, `HEAD`, case and trailing slash, and 404s.
+- **`30-event-emitter` is `matches`: 17/17 cases**, with stdout compared on every case
+  (`"stdout": true`, see [docs/difftest.md](../docs/difftest.md#normalization)).
+  `EventEmitterModule.forRoot()`, an `OrdersService` that emits `order.created` with an
+  `OrderCreatedEvent` from `POST /orders`, and an `@OnEvent('order.created')` listener
+  that `console.log`s it. The cases compare the created orders (ids from 3, kept across
+  requests) and the listener's line for each: `util.inspect` of the event with strings,
+  a missing description (`undefined`), no body, extra fields (in the order, not in the
+  event), a number and a boolean, `null`, quotes, a nested object below depth 2
+  (`[Object]`), an array of objects, a long line broken at 80 columns, a newline and
+  non-ASCII characters; a `text/plain` body; malformed JSON (the body parser's 400) and
+  `GET /orders` (404) printing nothing; three concurrent orders and the next id after
+  them.
 - **`08-webpack` and `34-hmr-esm` are `builds`, with no cases.** Both end `bootstrap()`
   with webpack's `if (module.hot) { module.hot.accept(); ... }`. They are ES modules
   (`"type": "module"`), so under plain `node dist/main.js` `module` does not exist: real
@@ -152,15 +177,15 @@ Recorded in `results.json` (nest-ultrafast after M5's package layer and
   (In a CommonJS entry, `module.hot` is `undefined` and the block is skipped.) There is
   no server left to send requests to, so no cases file can make them `matches`; they
   stay `builds` rather than be counted as matching.
-- **The other 33 apps are `unsupported`.** None installs or builds wrongly; every one stops
+- **The other 31 apps are `unsupported`.** None installs or builds wrongly; every one stops
   with located diagnostics.
 - **Install:** 30 apps need `npm install --legacy-peer-deps`, 7 install with plain
   `npm install`, and no sample has a lockfile. (For `01-cats-app`, the plain install
   fails because `@nestjs/schematics` wants TypeScript 6 and the sample pins 5.9.3.)
 - **Codes, by the number of apps that hit them:** `NU0005` (module metadata: dynamic
-  modules of packages, gateways and resolvers) 18, `NU0004` (method bodies) 14, `NU0001`
+  modules of packages, gateways and resolvers) 16, `NU0004` (method bodies) 13, `NU0001`
   (decorators: Swagger, schedule, microservice and ORM decorators, Nest's standard-schema
-  interceptors) 12, `NU0006` (bootstrap: other `app.*` calls, `NestFactory.create()`
+  interceptors) 10, `NU0006` (bootstrap: other `app.*` calls, `NestFactory.create()`
   options, Swagger setup) 11, `NU0007` (class members: injection decorators and services
   of packages) 8, `NU0003` (handler parameters) 4, `NU0000` (TypeScript errors) 3,
   `NU0008` (project setup) 3. At M4: `NU0004` 19, `NU0006` 15, `NU0005` 19. No app
@@ -175,16 +200,16 @@ Recorded in `results.json` (nest-ultrafast after M5's package layer and
 
 ### What M5 changed
 
-The package layer ([docs/architecture.md](../docs/architecture.md#packages)) and its first
-package, measured against the `results.json` of the quick wins:
+The package layer ([docs/architecture.md](../docs/architecture.md#packages)) and its three
+packages, measured against the `results.json` of the quick wins:
 
 | App | Before | Now |
 | --- | --- | --- |
 | `24-serve-static` | NU0005 ``dynamic modules of packages are not supported yet (`ServeStaticModule.forRoot()`)`` | `matches`, 23/23 |
+| `20-cache` | NU0005 `CacheModule.register()`, NU0001 ``an interceptor must be a class of this application`` (`CacheInterceptor`), NU0004 `` `new Promise()` is not supported yet `` | `matches`, 15/15 |
+| `30-event-emitter` | NU0005 `EventEmitterModule.forRoot()`, NU0001 `` `@OnEvent` is not supported yet `` | `matches`, 17/17 |
 
-No other app changed status or diagnostics. `20-cache` and `30-event-emitter` still stop
-at their packages' modules (`CacheModule.register()`, `EventEmitterModule.forRoot()`),
-which the next packages of the layer address.
+No other app changed status or diagnostics.
 
 ### What the quick wins changed
 
@@ -205,21 +230,22 @@ the M4 `results.json`:
 | `30-event-emitter` | NU0004 `new OrderCreatedEvent()` among 3 | 2 left, both `@nestjs/event-emitter` |
 | `05-sql-typeorm` | 7 diagnostics | 12: `new User()` now translates, which reaches the TypeORM decorators on `User` (5 × NU0001) |
 
-### What blocks the 33 `unsupported` apps
+### What blocks the 31 `unsupported` apps
 
 Each app was classified by the diagnostics it still has: does any of them need the runtime
 of a package other than Nest's core, common and Express platform (which nest-ultrafast
 would have to reimplement), or are they all in the application and Nest's core?
 
-- **Package runtime, 30 apps** (31 before M5, when `24-serve-static` was one of them): websockets (`02-gateways`, `16-gateways-ws`),
+- **Package runtime, 28 apps** (31 before M5, when `20-cache`, `24-serve-static` and
+  `30-event-emitter` were among them): websockets (`02-gateways`, `16-gateways-ws`),
   microservices and gRPC (`03-microservices`, `04-grpc`), TypeORM (`05-sql-typeorm`,
   `13-mongo-typeorm`), Mongoose (`06-mongoose`, `14-mongoose-base`), Sequelize
   (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`), Swagger (`11-swagger`),
   GraphQL (`12-graphql-schema-first`, `22-graphql-prisma`, `23-graphql-code-first`,
   `31-graphql-federation-code-first`, `32-graphql-federation-schema-first`,
   `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`), `@nestjs/jwt`
-  (`19-auth-jwt`), `@nestjs/cache-manager` (`20-cache`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
-  (`29-file-upload`), `@nestjs/event-emitter` (`30-event-emitter`), zod and valibot
+  (`19-auth-jwt`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
+  (`29-file-upload`), zod and valibot
   behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,
   `36-valibot-serializer`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
   `@nestjs/webhooks` with drizzle (`38-webhooks`), and `@nestjs/config` with
