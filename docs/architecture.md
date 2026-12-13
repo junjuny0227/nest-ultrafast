@@ -802,9 +802,9 @@ need no Rust toolchain, a build takes as long as the frontend, and building for 
 platform is picking another engine. M6 added it as an opt-in (`--engine`) and made every
 difftest app match in it; M7 made it the default. The cargo path stays as the native
 backend, `--native`, and `--engine` is still accepted, as a deprecated alias of the
-default (it cannot be combined with `--native` or `--debug`). Until M8 ships prebuilt
-engines through npm, the engine is built from the checkout
-([The engine binary](#the-engine-binary)).
+default (it cannot be combined with `--native` or `--debug`). Since M8 the prebuilt
+engines come with the npm packages, next to the CLI ([Distribution](#distribution)); in
+a checkout the engine is built there ([The engine binary](#the-engine-binary)).
 
 **When `--native` is the better choice.** The native build links only what the app's
 code reaches and runs handler code that rustc compiled instead of interpreting it. In
@@ -1041,8 +1041,10 @@ Rejected:
 `nest-ultrafast-engine` is a workspace crate with a binary of the same name: the
 runtime (all of it, packages included), the VM and the payload reader. `cargo build
 --release -p nest-ultrafast-engine` builds it (`node difftest/run.mjs`, and
-`node corpus/run.mjs` unless `--mode native`, do this first); the CLI uses `target/release/nest-ultrafast-engine`
-of the checkout, or `NEST_ULTRAFAST_ENGINE`. There is no silent fallback: a missing
+`node corpus/run.mjs` unless `--mode native`, do this first); a CLI of the checkout uses
+`target/release/nest-ultrafast-engine` there, an installed one the engine in its own
+package ([How the CLI finds its parts](#how-the-cli-finds-its-parts)), and either one
+`NEST_ULTRAFAST_ENGINE` if it is set. There is no silent fallback: a missing
 engine, an engine of another LIR version or a file that is not an engine fails the build
 with a message that says which, after the application's own diagnostics (an unsupported
 app reports its `NUxxxx` codes with or without an engine). A missing engine at the
@@ -1274,6 +1276,175 @@ almost all of it compiling the runtime and its dependencies, which did not chang
   implementation of the semantics the runtime already reproduces and difftests. The
   translator's guarantee, a located diagnostic for everything it does not reproduce,
   also needs a closed subset, which an embedded engine does not give.
+
+## Distribution
+
+Since M8 nest-ultrafast is meant to be installed as a devDependency of the NestJS app,
+so that a Nest developer changes only the build command and needs no Rust toolchain:
+
+```sh
+npm i -D nest-ultrafast
+npx nest-ultrafast build     # dist/app
+```
+
+Nothing is published yet: the packages are built and tested against a local registry
+until the owner creates the npm account and the `nest-ultrafast` org.
+
+### The packages
+
+| Package | Contents | Selected by |
+|---|---|---|
+| `nest-ultrafast` | `bin/nest-ultrafast.mjs` (the launcher), `lib/platform.mjs` and `lib/platforms.json` (which package is this machine's), `frontend/` (`index.mjs` and `lib/`, nothing else), README, LICENSE; depends on `typescript` | the app's `package.json` |
+| `@nest-ultrafast/<platform>` | `bin/nest-ultrafast` (the CLI) and `bin/nest-ultrafast-engine` (the engine), README, LICENSE; `os`, `cpu` and on Linux `libc` fields | npm, as an optional dependency of `nest-ultrafast` |
+
+The platforms are `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu`,
+`linux-x64-musl` and `linux-arm64-musl` (Rust targets `aarch64-apple-darwin`,
+`x86_64-apple-darwin`, `{x86_64,aarch64}-unknown-linux-gnu` and
+`{x86_64,aarch64}-unknown-linux-musl`). The one table of them is
+`npm/nest-ultrafast/lib/platforms.json`: the launcher reads it at run time and the pack
+script builds the packages and the main package's `optionalDependencies` from it. The
+main package lists all six; npm downloads only the one whose `os`/`cpu`/`libc` match the
+machine (the same way as esbuild, Biome and SWC). Measured on the first packs: the main
+package is 82.0 kB packed (298.3 kB unpacked, 53.5 kB of it the README), plus
+`typescript` 6.0.3 (4.5 MB packed); `@nest-ultrafast/darwin-arm64` is 2.3 MB packed and
+5.6 MB unpacked, `@nest-ultrafast/linux-arm64-musl` 2.3 MB and 5.7 MB.
+
+macOS engines are built and signed (ad hoc, by the linker) on macOS, one per cpu:
+[the payload code](#the-payload-format) handles a thin 64-bit Mach-O only, so there is no
+universal binary. The musl builds are static (no loader), so they also run on Alpine,
+distroless and `FROM scratch` images; the glibc builds are for ordinary Linux hosts and
+CI runners, where npm picks them.
+
+**Windows (`win32-x64`) is not a platform in M8.** The runtime's shutdown-signal code is
+a stub there: `enableShutdownHooks()` would compile and the hooks would silently never
+run, a difference from Nest the project does not allow without a diagnostic. The output
+is also named `dist/app` without `.exe`. The launcher says so on Windows and points at
+WSL2 (where the Linux packages work) or Docker; a port is planned.
+
+### The launcher
+
+`npx nest-ultrafast <args>` runs `bin/nest-ultrafast.mjs` of the main package. It
+computes the platform name from `process.platform` and `process.arch`, and on Linux
+the C library the way npm does when it checks a package's `libc` field
+(npm-install-checks: `/usr/bin/ldd` mentions `musl` or `GNU C Library`; without that
+file, Node's diagnostic report has `glibcVersionRuntime` or a `ld-musl` shared object),
+so it looks for the package npm installed. It resolves
+`@nest-ultrafast/<platform>/package.json` from its own location and runs
+`bin/nest-ultrafast` of that package with the same arguments, stdio inherited, and
+exits with the CLI's status. It does not pass anything else: the CLI finds its parts
+itself. Each failure is a message and exit status 2 (the environment, where 1 is an
+application nest-ultrafast cannot build): Windows, a platform without a package (the
+message lists the six), a Linux whose C library cannot be told, the platform package
+not installed (`--omit=optional`, or a `node_modules` copied from another machine), or
+a package without its binary. `node --test npm/test/launcher.test.mjs` plays each
+machine.
+
+### How the CLI finds its parts
+
+The CLI needs the frontend, the engine and, for `--native`, the runtime crate. Until M8
+their paths were compiled in (`CARGO_MANIFEST_DIR`-relative), which in a binary built on
+a CI runner names the runner's checkout. Now `crates/nest-ultrafast-cli/src/paths.rs`
+decides at run time from where its own binary is (`current_exe`, symlinks resolved):
+
+1. `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`, when set,
+   win. One that names no file is an error, never replaced by a default.
+2. **Installed**: the binary is `bin/nest-ultrafast` and `../package.json` names an
+   `@nest-ultrafast/` package. The engine is `bin/nest-ultrafast-engine` next to it. The
+   frontend is `frontend/index.mjs` of the `nest-ultrafast` package Node would resolve
+   from the platform package: the nearest ancestor's `node_modules/nest-ultrafast`. That
+   covers npm's hoisted layout (`node_modules/@nest-ultrafast/<p>` next to
+   `node_modules/nest-ultrafast`), its nested one
+   (`node_modules/nest-ultrafast/node_modules/@nest-ultrafast/<p>`) and pnpm's
+   (`node_modules/.pnpm/...` inside the app's `node_modules`, whose
+   `node_modules/nest-ultrafast` the walk reaches); npm and pnpm were tried with a local
+   registry. The main package must have the CLI's version, or the build stops and says
+   both versions.
+3. **Checkout**: the repository the binary was compiled in, if its `frontend/index.mjs`
+   is still there: `frontend/`, `crates/nest-ultrafast-runtime`,
+   `target/release/nest-ultrafast-engine`, as before. `cargo run` and difftest use this.
+4. **Detached** (a binary copied anywhere else): each part needs its variable; the error
+   says so.
+
+Because the CLI finds them itself, `node_modules/@nest-ultrafast/<p>/bin/nest-ultrafast
+build` works without the launcher, and a launcher bug cannot hand it the wrong frontend.
+
+### TypeScript
+
+The main package depends on `typescript` at exactly the version the frontend is tested
+with (`frontend/package.json`, 6.0.3, copied by the pack script). The frontend imports it
+from its own location, so Node finds that version: hoisted to the app's `node_modules`
+when the app has the same one or none, nested under `node_modules/nest-ultrafast/`
+otherwise. The app's own `typescript` is never used to read the app; the app's
+`@nestjs/*` types and package versions still come from the app's `node_modules`.
+
+### `--native` from an npm install
+
+The npm packages do not ship the runtime crate's Rust sources, so `--native` from an
+installed CLI stops (after the app's own diagnostics) with: build without `--native`, or
+from a checkout (`cargo run --release -p nest-ultrafast-cli -- build --native --app
+<dir>`), or set `NEST_ULTRAFAST_RUNTIME` to a checkout's `crates/nest-ultrafast-runtime`.
+Shipping them would take a rewritten, self-contained manifest (the runtime's
+`Cargo.toml` inherits from the workspace), the `nest-ultrafast-lir` crate and a lockfile
+in the main package, and a second build path to test on every release, for users who
+by definition have Rust and can clone the repository. Publishing the runtime to
+crates.io is the better route if `--native` from npm is wanted later.
+
+### Versions
+
+The Cargo workspace version (`[workspace.package] version` in `Cargo.toml`) is the only
+version: the CLI and the engine print it, and `scripts/npm/pack.mjs` writes it into every
+`package.json`. All seven packages are released together at that version, the main
+package pins each platform package at exactly it, and the CLI refuses a main package of
+another version. The first release is **0.1.0** (0.0.1 was the unreleased checkout).
+
+### Packing and testing
+
+```sh
+cargo build --release -p nest-ultrafast-cli -p nest-ultrafast-engine
+mkdir -p dist-bin/darwin-arm64
+cp target/release/nest-ultrafast target/release/nest-ultrafast-engine dist-bin/darwin-arm64/
+node scripts/npm/pack.mjs [--bin-dir dist-bin] [--out target/npm] [--platforms all|<a>,<b>]
+```
+
+`pack.mjs` reads `<bin-dir>/<platform>/{nest-ultrafast,nest-ultrafast-engine}` (by default
+every platform directory present; `--platforms all` requires all six, an unknown
+directory name is an error), checks that each binary is an executable of its platform
+(Mach-O or ELF, cpu, and for Linux a glibc loader or none for musl; a universal Mach-O
+or a Windows binary is refused), runs the CLI's `--version` when it can run on this
+machine, assembles the packages in `<out>/packages/` and runs `npm pack` for each. It
+writes `<out>/manifest.json` with the tarballs in publish order: the platform packages,
+then `nest-ultrafast`. `scripts/npm/registry.mjs start|publish|stop --dir <scratch>`
+runs a throwaway verdaccio (pinned to a stable release) where `nest-ultrafast` and
+`@nest-ultrafast/*` exist only locally and every other package is proxied from npmjs;
+a fresh app then installs with `npm i -D nest-ultrafast --registry
+http://127.0.0.1:4875/`.
+
+### Rejected alternatives
+
+- **A postinstall script that downloads the binary** (the older esbuild and Prisma
+  way). It fails under `--ignore-scripts`, which security-minded installs and some CI
+  use, and needs network access to a second host at install time, which registry
+  mirrors and corporate proxies do not give. Optional dependencies are plain registry
+  packages.
+- **One package with every platform's binaries.** About 33 MB unpacked for six
+  platforms, all downloaded by every install, to use one.
+- **The launcher passing paths in environment variables.** Then the platform binary
+  could not run on its own, and the variables would be a second way to find each part,
+  hiding a broken lookup in the common path. They stay for overrides only.
+- **The compiled-in checkout paths** (what M7 had). They name the build machine's
+  directories; a binary built on CI would look for the runner's checkout.
+- **The frontend in each platform package.** Six copies of the same JavaScript, and
+  `typescript` would become a dependency of binary packages; it belongs with the other
+  JavaScript, in the main package.
+- **The app's own TypeScript.** The frontend's facts depend on the checker's behaviour
+  and API, and it is tested with one version. An app on TypeScript 5 would get a reader
+  nobody tested; npm already installs two versions side by side when they differ.
+- **Only musl builds for Linux** (they are static and run on glibc systems too). The
+  glibc builds are what the CI's difftest runs on, and musl's allocator is known to be
+  slower for multi-threaded servers (not measured here), so glibc hosts get glibc
+  binaries and Alpine, distroless and scratch get the static ones.
+- **A universal macOS binary.** The payload code handles thin Mach-O only, and one cpu's
+  download is half the size.
 
 ## Why an IR boundary
 
