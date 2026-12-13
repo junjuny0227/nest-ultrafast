@@ -313,6 +313,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nest-ultrafast-engine"
+version = "0.0.1"
+dependencies = [
+ "nest-ultrafast-lir",
+ "nest-ultrafast-runtime",
+]
+
+[[package]]
 name = "nest-ultrafast-lir"
 version = "0.0.1"
 dependencies = [

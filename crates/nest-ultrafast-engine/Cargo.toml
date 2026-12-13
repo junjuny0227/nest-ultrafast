@@ -1,0 +1,16 @@
+[package]
+name = "nest-ultrafast-engine"
+description = "The prebuilt nest-ultrafast engine: the runtime and a bytecode VM that run the lowered program (LIR) attached to the binary."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "nest-ultrafast-engine"
+path = "src/main.rs"
+
+[dependencies]
+nest-ultrafast-lir.workspace = true
+nest-ultrafast-runtime.workspace = true

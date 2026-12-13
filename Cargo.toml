@@ -25,3 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
+
+# The engine is shipped as it is built here, stripped like the native backend's apps.
+[profile.release]
+strip = true
