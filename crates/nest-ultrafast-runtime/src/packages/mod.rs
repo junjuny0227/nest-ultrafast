@@ -1,15 +1,27 @@
 //! Runtime support for official Nest packages, one module per package.
 //!
 //! A package module here reproduces what the package does at run time, against the
-//! core's extension points only: so far [`crate::middleware::Layer`], for the Express
-//! middleware a package mounts. The core (dispatch, container, server) never names a
-//! package; generated code wires a package in through the functions its module
-//! exports, and the translator decides which ones
+//! core's extension points only: [`crate::middleware::Layer`] for the Express middleware
+//! a package mounts, the container's classes and hooks, and interceptors. The core
+//! (dispatch, container, server) never names a package; generated code wires a package
+//! in through the functions its module exports, and the translator decides which ones
 //! (`crates/nest-ultrafast-translate/src/packages`). See
 //! `docs/architecture.md#packages` for the boundary and how to add a package.
 //!
 //! - [`serve_static`]: `@nestjs/serve-static` 12.1.1 on Express (`ServeStaticModule.forRoot()`).
+//! - [`cache_manager`]: `@nestjs/cache-manager` 12.0.5 (`CacheModule.register()`,
+//!   `CacheInterceptor`, the `CACHE_MANAGER` cache).
+//! - [`event_emitter`]: `@nestjs/event-emitter` 12.0.3 (`EventEmitterModule.forRoot()`,
+//!   `EventEmitter2`, `@OnEvent()` listeners).
+//!
+//! Besides middleware, a package's classes are classes of the container: generated code
+//! gives the container a `di::Factory` for each (with its methods by name, for calls
+//! from translated code), and makes enhancers from the container's instances.
+//! `di::discovered` (Nest's `DiscoveryService`) lets a lifecycle hook find the
+//! application's instances.
 
+pub mod cache_manager;
+pub mod event_emitter;
 pub mod serve_static;
 
 use crate::js::path;

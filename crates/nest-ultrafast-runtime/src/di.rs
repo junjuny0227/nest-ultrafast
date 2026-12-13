@@ -696,6 +696,11 @@ pub struct Plan {
     pub instances: Vec<Planned>,
     /// Class instances in the order Nest calls their lifecycle hooks.
     pub hook_order: Vec<usize>,
+    /// Class instances in the order of `DiscoveryService`: the providers of every
+    /// module (container order, `providers` order, aliases left out), then the
+    /// controllers of every module. Packages that look for decorated methods
+    /// (`@OnEvent()`) walk them in this order ([`discovered`]).
+    pub discovery: Vec<usize>,
     /// [`Plan::hook_order`] in groups: one module's instances of one hierarchy level.
     /// Nest calls the hooks of a group one after the other and awaits them together
     /// (`await Promise.all(...)`) before the next group.
@@ -833,6 +838,7 @@ impl Graph {
         }
         let by_module = self.hook_groups(&order, &resolver);
         let hook_groups = by_module.concat();
+        let discovery = self.discovery(&order, &resolver);
         let shutdown_groups = by_module
             .iter()
             .rev()
@@ -842,6 +848,7 @@ impl Graph {
             init_modules: self.init_order(&order),
             modules: order,
             instances: resolver.instances,
+            discovery,
             hook_order: hook_groups.concat(),
             hook_groups,
             shutdown_groups,
@@ -954,6 +961,43 @@ impl Graph {
         let mut modules = order.to_vec();
         modules.sort_by(|a, b| distance[*b].cmp(&distance[*a]));
         modules
+    }
+
+    /// `DiscoveryService.getProviders()`, then `getControllers()`: class instances only
+    /// (a value has no decorated methods), aliases left out.
+    fn discovery(&self, order: &[usize], resolver: &Resolver<'_>) -> Vec<usize> {
+        let mut found = Vec::new();
+        let mut push = |key: Key| {
+            if let Some(Some(i)) = resolver.done.get(&key)
+                && resolver.instances[*i].class().is_some()
+            {
+                found.push(*i);
+            }
+        };
+        for &m in order {
+            let module = &self.modules[m];
+            for token in module.tokens() {
+                if matches!(module.provider(&token), Some((_, def)) if matches!(def.provide, Provide::Existing(_)))
+                {
+                    continue;
+                }
+                push(Key {
+                    module: m,
+                    item: token,
+                    role: Role::Provider,
+                });
+            }
+        }
+        for &m in order {
+            for class in ModuleDef::unique(&self.modules[m].controllers) {
+                push(Key {
+                    module: m,
+                    item: Token::Class(class),
+                    role: Role::Controller,
+                });
+            }
+        }
+        found
     }
 
     /// `callModuleInitHook` for each module, deepest first (a stable sort of the
@@ -1415,6 +1459,13 @@ impl Container {
                 made.map_err(|thrown| format!("creating {what} threw {}", thrown.describe()))?;
             instances.push(made);
         }
+        // What `DiscoveryService` finds, for the hooks that look for it.
+        set_discovered(
+            plan.discovery
+                .iter()
+                .filter_map(|&i| Some((plan.instances[i].class()?, instances[i].clone())))
+                .collect(),
+        );
         type HookOf = fn(&Factory) -> Option<Hook>;
         let hooks: [(&str, HookOf); 2] = [
             ("onModuleInit", |factory| factory.on_module_init),
@@ -1543,6 +1594,30 @@ impl Container {
             .downcast::<T>()
             .expect("the generated code asks for the class's own type")
     }
+}
+
+/// The factory of a class that is only a token (a package's `EventEmitter2`): no
+/// provider creates it under its own name.
+pub fn token_only(_: &[Injected]) -> Result<Instance, Thrown> {
+    unreachable!("the container never creates a class that is only a token")
+}
+
+static DISCOVERED: std::sync::Mutex<Vec<(usize, Injected)>> = std::sync::Mutex::new(Vec::new());
+
+fn set_discovered(found: Vec<(usize, Injected)>) {
+    *DISCOVERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
+}
+
+/// `DiscoveryService`: every class instance of the application that is being created,
+/// as `(class, instance)` in [`Plan::discovery`] order. Lifecycle hooks may call it
+/// (the container sets it before `onModuleInit`).
+pub fn discovered() -> Vec<(usize, Injected)> {
+    DISCOVERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
 }
 
 /// Dependency `index`, as the class it was planned to be.
