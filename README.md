@@ -46,9 +46,10 @@ built unchanged at a pinned commit, **8 build** and **6 match** real Nest on eve
 case ([corpus/README.md](corpus/README.md#current-state-839-build-6-match)); the other 31 stop
 with located diagnostics, none crashes. The [differential test](docs/difftest.md) runs
 **10** apps written for it against NestJS 12.6.3 on Express 5.3.0 and matches on
-**531/531** cases, plus **14/14** startup wiring errors and **3/3** shutdown signals.
-`cargo test --workspace` runs **178** tests. CI checks all of it, and re-runs the 6
-matching corpus apps, on every push.
+**531/531** cases, plus **14/14** startup wiring errors and **3/3** shutdown signals, in
+both build modes: the native build and [engine mode](#getting-started) (`build
+--engine`, M6) match on the same cases. `cargo test --workspace` runs **221** tests. CI
+checks all of it in both modes, and re-runs the 6 matching corpus apps, on every push.
 
 No benchmarks have been run. [Why Rust?](#why-rust) has one local startup and memory
 measurement of one app, and says what it does and does not show.
@@ -392,7 +393,9 @@ Node, where it does not, and one local measurement.
   (the 10 difftest apps: 1,410,592 bytes for `hello-world` to 1,677,536 for `pipeline`;
   about 2.8 MB with `--engine`: 2,776,288 to 2,826,448 bytes, the engine alone 2,788,672;
   `stat -f%z` of `dist/app` on an Apple M5, 2026-12-14), with no Node.js or `node_modules`
-  needed at run time.
+  needed at run time. An engine-mode binary is larger because the engine is built before
+  any app exists: it carries the whole runtime and every supported package, where a
+  native build links only what the app's code reaches.
 - **Where it does not help (yet).** Handler code runs under the realm lock, one request at
   a time as on Node, so there is no multi-core parallelism for application code. Every
   JavaScript operation goes through the runtime's dynamic `Value` type; a hot loop is not
@@ -730,11 +733,11 @@ and fails unless each still matches on every case.
 8. **M5**: official packages, one module each. The layer, `@nestjs/serve-static`,
    `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build,
    6 match). More packages follow the corpus's blockers.
-9. **M6**: engine mode, `build --engine`: a prebuilt engine (runtime + bytecode VM) with
-   the app's lowered program attached, no Rust toolchain needed. In progress: all ten
-   difftest apps match in engine mode (531/531), with the wiring and shutdown checks,
-   and the native backend prints its Rust from the same lowering. M7 makes it the
-   default, M8 ships the engines through npm.
+9. ~~**M6**: engine mode, `build --engine`: a prebuilt engine (runtime + bytecode VM) with
+   the app's lowered program attached, no Rust toolchain needed.~~ Done (opt-in): all
+   ten difftest apps match in engine mode (531/531), with the wiring (14/14) and
+   shutdown (3/3) checks, and the native backend prints its Rust from the same
+   lowering. M7 makes it the default, M8 ships the engines through npm.
 
 Next:
 
