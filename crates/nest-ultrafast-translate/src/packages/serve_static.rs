@@ -146,20 +146,6 @@ impl Package for ServeStatic {
         problems
     }
 
-    fn on_module_init(
-        &self,
-        module: &PackageModule,
-        program: &Program,
-    ) -> Result<Option<String>, String> {
-        let options = parse(module)?;
-        let items: Vec<String> = options.iter().map(options_code).collect();
-        Ok(Some(format!(
-            "packages::serve_static::register(vec![{}], {})",
-            items.join(", "),
-            rust_str(global_prefix(program))
-        )))
-    }
-
     fn layers(
         &self,
         module: &PackageModule,
@@ -170,6 +156,29 @@ impl Package for ServeStatic {
             options: options.iter().map(engine_options).collect(),
             global_prefix: global_prefix(program).to_owned(),
         })))
+    }
+
+    fn rust_factory(
+        &self,
+        name: &str,
+        _factory: &serde_json::Value,
+        _data: &serde_json::Value,
+    ) -> Result<String, String> {
+        Err(format!(
+            "{} has no class `{name}` to create",
+            self.specifier()
+        ))
+    }
+
+    fn rust_layers(&self, config: &serde_json::Value) -> Result<String, String> {
+        let layers: engine::Layers =
+            lir::read(config, "the options of `ServeStaticModule.forRoot()`")?;
+        let items: Vec<String> = layers.options.iter().map(options_code).collect();
+        Ok(format!(
+            "packages::serve_static::register(vec![{}], {})",
+            items.join(", "),
+            rust_str(&layers.global_prefix)
+        ))
     }
 }
 
@@ -207,13 +216,13 @@ fn engine_options(options: &Options) -> engine::Options {
 }
 
 /// `serve_static::Options { ... }` with the fields the application set.
-fn options_code(options: &Options) -> String {
+fn options_code(options: &engine::Options) -> String {
     let mut fields = Vec::new();
     if let Some(root) = &options.root_path {
         let constructor = match root.base {
-            Base::App => "app",
-            Base::Cwd => "cwd",
-            Base::Absolute => "absolute",
+            engine::Base::App => "app",
+            engine::Base::Cwd => "cwd",
+            engine::Base::Absolute => "absolute",
         };
         fields.push(format!(
             "root_path: FsPath::{constructor}({})",
@@ -239,32 +248,31 @@ fn options_code(options: &Options) -> String {
     if !options.exclude.is_empty() {
         fields.push(format!("exclude: {}", list(&options.exclude)));
     }
-    let s = &options.serve_static_options;
     for (name, value) in [
-        ("fallthrough", s.fallthrough),
-        ("redirect", s.redirect),
-        ("accept_ranges", s.accept_ranges),
-        ("cache_control", s.cache_control),
-        ("etag", s.etag),
-        ("immutable", s.immutable),
-        ("last_modified", s.last_modified),
+        ("fallthrough", options.fallthrough),
+        ("redirect", options.redirect),
+        ("accept_ranges", options.accept_ranges),
+        ("cache_control", options.cache_control),
+        ("etag", options.etag),
+        ("immutable", options.immutable),
+        ("last_modified", options.last_modified),
     ] {
         if let Some(value) = value {
             fields.push(format!("{name}: {value}"));
         }
     }
-    if let Some(dotfiles) = &s.dotfiles {
+    if let Some(dotfiles) = &options.dotfiles {
         fields.push(format!(
             "dotfiles: packages::serve_static::Dotfiles::{dotfiles:?}"
         ));
     }
-    if let Some(extensions) = &s.extensions {
+    if let Some(extensions) = &options.extensions {
         fields.push(format!("extensions: {}", list(extensions)));
     }
-    if let Some(index) = &s.index {
+    if let Some(index) = &options.index {
         fields.push(format!("index: {}", list(index)));
     }
-    if let Some(max_age) = s.max_age {
+    if let Some(max_age) = options.max_age {
         fields.push(format!("max_age: {max_age:?}"));
     }
     fields.push("..Default::default()".to_owned());
@@ -297,7 +305,7 @@ mod tests {
         }])))
         .unwrap();
         assert_eq!(
-            options_code(&options[0]),
+            options_code(&engine_options(&options[0])),
             "packages::serve_static::Options { root_path: FsPath::app(\"client\"), exclude: vec![\"/api/{*test}\".to_owned()], fallthrough: false, dotfiles: packages::serve_static::Dotfiles::Deny, index: vec![], max_age: 60000.0, ..Default::default() }"
         );
     }

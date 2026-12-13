@@ -7,8 +7,8 @@ use serde::Deserialize;
 
 use nest_ultrafast_lir::packages::{self as lir, cache_manager as engine};
 
-use super::{ModuleShape, Package, PackageClass, PackageDep, PackageToken, Provided};
-use crate::ir::{EnhancerKind, PackageModule, Program};
+use super::{Kind, ModuleShape, Package, PackageClass, PackageDep, PackageToken, Provided};
+use crate::ir::{PackageModule, Program};
 
 pub struct CacheManager;
 
@@ -48,14 +48,6 @@ impl Package for CacheManager {
         parse(module).err().into_iter().collect()
     }
 
-    fn on_module_init(
-        &self,
-        _module: &PackageModule,
-        _program: &Program,
-    ) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-
     fn layers(
         &self,
         _module: &PackageModule,
@@ -71,10 +63,6 @@ impl Package for CacheManager {
     fn module(&self, module: &PackageModule, id: &str) -> Result<ModuleShape, String> {
         let options = parse(module)?;
         let key = format!("{id}:CACHE_MANAGER");
-        let ttl = match options.ttl {
-            Some(ttl) => format!("Some({ttl:?})"),
-            None => "None".to_owned(),
-        };
         let manager = PackageToken::Name("CACHE_MANAGER".to_owned());
         Ok(ModuleShape {
             global: options.is_global.unwrap_or(false),
@@ -82,10 +70,7 @@ impl Package for CacheManager {
                 key: key.clone(),
                 name: engine::CACHE_MANAGER.to_owned(),
                 deps: Vec::new(),
-                factory: Some(format!(
-                    "Factory::new(|_| {RUNTIME}::Cache::construct({ttl})).dispatch({RUNTIME}::Cache::dispatch)"
-                )),
-                engine: Some(lir::write(&engine::CacheManager { ttl: options.ttl })),
+                factory: Some(lir::write(&engine::CacheManager { ttl: options.ttl })),
             }],
             providers: vec![
                 (manager.clone(), Provided::Class(key)),
@@ -106,7 +91,6 @@ impl Package for CacheManager {
                 name: "Cache".to_owned(),
                 deps: Vec::new(),
                 factory: None,
-                engine: None,
             },
             // `constructor(@Inject(CACHE_MANAGER) cacheManager, reflector: Reflector)`
             PackageClass {
@@ -122,21 +106,46 @@ impl Package for CacheManager {
                         optional: false,
                     },
                 ],
-                factory: Some(format!(
-                    "Factory::new({RUNTIME}::CacheInterceptor::construct)"
-                )),
-                engine: Some(lir::no_data()),
+                factory: Some(lir::no_data()),
             },
         ]
     }
 
-    fn enhancer(
+    fn rust_factory(
         &self,
         name: &str,
-        kind: EnhancerKind,
+        factory: &serde_json::Value,
+        _data: &serde_json::Value,
+    ) -> Result<String, String> {
+        match name {
+            engine::CACHE_MANAGER => {
+                let options: engine::CacheManager =
+                    lir::read(factory, "the `CACHE_MANAGER` of `CacheModule.register()`")?;
+                let ttl = match options.ttl {
+                    Some(ttl) => format!("Some({ttl:?})"),
+                    None => "None".to_owned(),
+                };
+                Ok(format!(
+                    "Factory::new(|_| {RUNTIME}::Cache::construct({ttl})).dispatch({RUNTIME}::Cache::dispatch)"
+                ))
+            }
+            engine::CACHE_INTERCEPTOR => Ok(format!(
+                "Factory::new({RUNTIME}::CacheInterceptor::construct)"
+            )),
+            other => Err(format!(
+                "{} has no class `{other}` to create",
+                self.specifier()
+            )),
+        }
+    }
+
+    fn rust_enhancer(
+        &self,
+        name: &str,
+        kind: Kind,
         instance: &dyn Fn(&str) -> String,
     ) -> Result<String, String> {
-        if name != "CacheInterceptor" || kind != EnhancerKind::Interceptor {
+        if name != "CacheInterceptor" || kind != Kind::Interceptor {
             return Err(format!(
                 "`{name}` of {} is no such enhancer",
                 self.specifier()
@@ -174,7 +183,13 @@ mod tests {
         assert!(!shape.global);
         assert_eq!(shape.classes.len(), 1);
         assert_eq!(shape.classes[0].key, "m1:CACHE_MANAGER");
-        let factory = shape.classes[0].factory.as_deref().unwrap();
+        let factory = CacheManager
+            .rust_factory(
+                &shape.classes[0].name,
+                shape.classes[0].factory.as_ref().unwrap(),
+                &serde_json::Value::Null,
+            )
+            .unwrap();
         assert!(
             factory.contains("Cache::construct(Some(5000.0))"),
             "{factory}"
@@ -194,9 +209,12 @@ mod tests {
             .unwrap();
         assert!(global.global);
         assert!(
-            global.classes[0]
-                .factory
-                .as_deref()
+            CacheManager
+                .rust_factory(
+                    &global.classes[0].name,
+                    global.classes[0].factory.as_ref().unwrap(),
+                    &serde_json::Value::Null,
+                )
                 .unwrap()
                 .contains("Cache::construct(None)")
         );

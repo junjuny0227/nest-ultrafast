@@ -4,15 +4,15 @@
 //! which order, which class is a controller of which module, which methods are
 //! lifecycle hooks, how a parameter is read, what each statement of a body computes
 //! and in which order. Backends only carry the result out: the engine interprets the
-//! program, and the native backend is to print Rust from it.
+//! program, and the native backend ([`crate::codegen`]) prints Rust from it.
 //!
-//! LIR covers everything the native backend supports: guards, interceptors and pipes
+//! LIR covers everything the translator supports: guards, interceptors and pipes
 //! (with the `ExecutionContext`, `Reflector`, `next.handle()` and RxJS operators their
 //! methods use), entities created with `new`, and the supported packages (through their
 //! registry, [`crate::packages`]). What it cannot express is reported as a located
-//! `NU0011` diagnostic ([`ENGINE_CODE`]) instead of being left out: an engine build
-//! never behaves differently from what the source says, and never quietly falls back
-//! to the native backend.
+//! `NU0011` diagnostic ([`LOWERING_CODE`]) instead of being left out: neither backend
+//! ever behaves differently from what the source says, and one never quietly falls
+//! back to the other.
 
 use std::collections::HashMap;
 
@@ -20,21 +20,20 @@ use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::di::{self, Entry};
 
 use crate::{
-    codegen::{meta_key, shutdown_signals},
     ir::{
         ArrayMethod, AssignOp, BinaryOp, DepKind, Enhancer, EnhancerKind, Entity, Expr, Fallback,
         Global, HttpMethod, LogicalOp, MetadataEntry, Metatype, ParamDecorator, ParamKind, Pipe,
         PortExpr, Program, Property, Receiver, ReflectMethod, ReflectTarget, RxOperatorKind,
         Source, Stmt, Target, UnaryOp, UpdateOp,
     },
-    nest::{builtin_exception, mapped_routes, normalize_prefix},
+    nest::{builtin_exception, mapped_routes, meta_key, normalize_prefix, shutdown_signals},
     wiring::{Class, Diagnostic, Shape, Wiring},
 };
 
-/// The diagnostic code of what the engine cannot run yet (docs/diagnostics.md).
-pub const ENGINE_CODE: &str = "NU0011";
+/// The diagnostic code of what the lowering cannot express yet (docs/diagnostics.md).
+pub const LOWERING_CODE: &str = "NU0011";
 
-const ENGINE_HELP: &str = "the engine (`nest-ultrafast build --engine`) does not run this yet; build without `--engine` to use the native backend, which does";
+const LOWERING_HELP: &str = "nest-ultrafast lowers an application once for both backends (the native build and `--engine`), and this has no lowering yet";
 
 /// The lifecycle hooks, in the order Nest calls them, and whether they run only with
 /// `enableShutdownHooks()`.
@@ -59,7 +58,7 @@ const HOOKS: [(&str, lir::Hook, bool); 5] = [
 ];
 
 /// Lowers a program that [`crate::check`] accepted. `Ok(Err(diagnostics))` lists what
-/// the engine cannot run; `Err` is a translator bug.
+/// the lowering cannot express (for either backend); `Err` is a translator bug.
 pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>, String> {
     let wiring = Wiring::new(program)?;
     let plan = wiring
@@ -125,7 +124,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         package_classes.push(lir::PackageClass {
             package: package_index(specifier)?,
             name: class.name.clone(),
-            factory: class.engine.clone(),
+            factory: class.factory.clone(),
         });
     }
     for &m in &plan.init_modules {
@@ -196,9 +195,9 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
 
 fn diagnostic(source: &Source, message: String) -> Diagnostic {
     Diagnostic {
-        code: ENGINE_CODE,
+        code: LOWERING_CODE,
         message,
-        help: Some(ENGINE_HELP.to_owned()),
+        help: Some(LOWERING_HELP.to_owned()),
         file: source.file.clone(),
         line: source.line,
         column: source.column,
@@ -1109,10 +1108,7 @@ impl Builder<'_, '_> {
     }
 
     fn unsupported(&mut self, what: &str) {
-        let diagnostic = diagnostic(
-            self.source,
-            format!("{what} is not supported in engine mode yet"),
-        );
+        let diagnostic = diagnostic(self.source, format!("{what} is not supported yet"));
         self.lowering.diagnostics.push(diagnostic);
     }
 

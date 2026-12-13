@@ -9,24 +9,17 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use nest_ultrafast_lir::{self as lir, payload};
-use nest_ultrafast_translate::Program;
 
-use crate::{build::fail, diagnostics, paths};
+use crate::paths;
 
+/// Attaches `lowered`, the application's program, to a copy of the engine.
 pub fn build(
     app: &Path,
     out: Option<&Path>,
     emit: bool,
     ir_json: &str,
-    program: &Program,
+    lowered: &lir::Program,
 ) -> Result<ExitCode> {
-    let lowered = match nest_ultrafast_translate::lower(program).map_err(anyhow::Error::msg)? {
-        Ok(lowered) => lowered,
-        Err(found) => {
-            let found: Vec<diagnostics::Diagnostic> = found.into_iter().map(Into::into).collect();
-            return Ok(fail(app, &found));
-        }
-    };
     if emit {
         println!("{ir_json}");
         println!("{}", serde_json::to_string_pretty(&lowered)?);
@@ -49,7 +42,7 @@ pub fn build(
             engine_path.display()
         ),
     }
-    let program_bytes = lir::encode(&lowered);
+    let program_bytes = lir::encode(lowered);
     let binary = payload::attach(&engine, &program_bytes)?;
 
     let out = out

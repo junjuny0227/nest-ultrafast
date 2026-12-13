@@ -4,34 +4,34 @@
 //! The frontend's package modules (`frontend/lib/packages/`) recognize a package's
 //! exports by import specifier, check the installed version and the call's options,
 //! and record them in the IR ([`ir::PackageModule`]). Here, each package decides what
-//! its modules contribute to the generated program; the runtime's package modules
-//! (`nest_ultrafast_runtime::packages`) do it at run time. The rest of the translator
-//! only asks the registry: no other file names a package. See
-//! `docs/architecture.md#packages`.
+//! its modules contribute to the lowered program, as data in the shapes of
+//! `nest_ultrafast_lir::packages`, and prints that data as Rust for the native backend;
+//! the engine's package modules (`nest_ultrafast_engine::packages`) read the same data
+//! at startup, and the runtime's (`nest_ultrafast_runtime::packages`) do the work at
+//! run time. The rest of the translator only asks the registry: no other file names a
+//! package. See `docs/architecture.md#packages`.
 //!
-//! What a package can contribute:
+//! What a package contributes to the lowering (from the IR):
 //!
 //! - [`Package::check`]: build errors about a module call that need the whole program
 //!   (the global prefix, path syntax), located at the call;
-//! - [`Package::on_module_init`]: the middleware its module mounts in `onModuleInit`
-//!   (Rust code for [`nest_ultrafast_runtime::middleware::Layer`]s), which the
-//!   generated `App` gets in Nest's hook order;
 //! - [`Package::module`]: what its module provides and exports to the container
 //!   (`CACHE_MANAGER`, `EventEmitter2`), and whether it is global, with the classes
-//!   that make those providers ([`PackageClass`]: a Rust `di::Factory` each);
+//!   that make those providers ([`PackageClass`]: factory data each);
 //! - [`Package::classes`]: classes of the package that the application names: tokens
 //!   (`EventEmitter2` as a parameter type) and enhancer classes (`CacheInterceptor`);
-//! - [`Package::enhancer`]: the Rust code of a `pipeline::Interceptor` (or guard, pipe)
-//!   made from the container's instance of such an enhancer class;
-//! - [`Package::items`]: Rust items the package's factories use, built from the whole
-//!   program (the listeners of `@OnEvent()` methods).
+//! - [`Package::layers`]: the middleware its module mounts in `onModuleInit`, which
+//!   the program gets in Nest's hook order ([`nest_ultrafast_lir::PackageLayers`]);
+//! - [`Package::data`]: what it needs from the whole program (the listeners of
+//!   `@OnEvent()` methods).
 //!
-//! For engine mode the same package module describes the same things as data of the
-//! lowered program, in the shapes of `nest_ultrafast_lir::packages`: a class's
-//! [`PackageClass::engine`] factory data, [`Package::layers`] for what `onModuleInit`
-//! mounts and [`Package::data`] for what the whole program contributes. The engine's
-//! package module of the same specifier (`nest_ultrafast_engine::packages`) turns them
-//! into the runtime's factories, layers and enhancers.
+//! What the native backend prints from that data (from the LIR only):
+//!
+//! - [`Package::rust_factory`]: a class's `di::Factory`;
+//! - [`Package::rust_layers`]: the `Vec<Box<dyn Layer>>` of the layers;
+//! - [`Package::rust_enhancer`]: the `pipeline::Interceptor` (or guard, pipe) made
+//!   from the container's instance of an enhancer class;
+//! - [`Package::rust_items`]: Rust items (statics) its factories use.
 //!
 //! A package module is a module of the container like any other (it takes part in the
 //! scan, the module order and the hook order). Its classes are classes of the graph
@@ -43,7 +43,7 @@ mod event_emitter;
 mod serve_static;
 
 use crate::{
-    ir::{Enhancer, EnhancerKind, PackageModule, Program, Token},
+    ir::{Enhancer, PackageModule, Program, Token},
     wiring::Diagnostic,
 };
 
@@ -62,12 +62,18 @@ pub struct PackageClass {
     pub name: String,
     /// Its constructor parameters.
     pub deps: Vec<PackageDep>,
-    /// A Rust expression of type `di::Factory`; `None` for a class that is only a
-    /// token (no provider creates it under its own name).
-    pub factory: Option<String>,
-    /// The same factory as engine data ([`nest_ultrafast_lir::PackageClass::factory`]):
-    /// `None` exactly when `factory` is.
-    pub engine: Option<serde_json::Value>,
+    /// What the package makes the instance from
+    /// ([`nest_ultrafast_lir::PackageClass::factory`]); `None` for a class that is only
+    /// a token (no provider creates it under its own name).
+    pub factory: Option<serde_json::Value>,
+}
+
+/// Which list an enhancer is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Guard,
+    Interceptor,
+    Pipe,
 }
 
 #[derive(Clone, Debug)]
@@ -119,26 +125,18 @@ pub trait Package: Sync {
     /// Problems with one module call that the frontend could not see.
     fn check(&self, module: &PackageModule, program: &Program) -> Vec<String>;
 
-    /// A Rust expression of type `Vec<Box<dyn Layer>>`: the middleware the module's
-    /// `onModuleInit` mounts, or `None` when it mounts none.
-    fn on_module_init(
-        &self,
-        module: &PackageModule,
-        program: &Program,
-    ) -> Result<Option<String>, String>;
-
-    /// [`Package::on_module_init`] as engine data
-    /// ([`nest_ultrafast_lir::PackageLayers::config`]). `Err` is a located `NU0011`: what
-    /// the engine cannot mount.
+    /// The middleware the module's `onModuleInit` mounts
+    /// ([`nest_ultrafast_lir::PackageLayers::config`]), or `None` when it mounts none.
+    /// `Err` is a located `NU0011`: what the lowering cannot express.
     fn layers(
         &self,
         module: &PackageModule,
         program: &Program,
     ) -> Result<Option<serde_json::Value>, String>;
 
-    /// What the engine's package needs from the whole program
-    /// ([`nest_ultrafast_lir::Package::data`]), like [`Package::items`] for the native
-    /// backend. `class_index` gives the graph index of a class of the application.
+    /// What the package needs from the whole program
+    /// ([`nest_ultrafast_lir::Package::data`]). `class_index` gives the graph index of a
+    /// class of the application, by IR id.
     fn data(
         &self,
         _program: &Program,
@@ -159,25 +157,35 @@ pub trait Package: Sync {
         Vec::new()
     }
 
+    /// A Rust expression of type `di::Factory` for the package's class `name`, from its
+    /// factory data and the package's [`nest_ultrafast_lir::Package::data`].
+    fn rust_factory(
+        &self,
+        name: &str,
+        factory: &serde_json::Value,
+        data: &serde_json::Value,
+    ) -> Result<String, String>;
+
+    /// A Rust expression of type `Vec<Box<dyn Layer>>` for [`Package::layers`]' data.
+    fn rust_layers(&self, _config: &serde_json::Value) -> Result<String, String> {
+        Err(format!("{} mounts no middleware", self.specifier()))
+    }
+
     /// A Rust expression of type `pipeline::Interceptor` (or `Guard`, `Pipe`) for the
     /// enhancer class `name`; `instance(rust_type)` is the expression of the
     /// container's instance of it, as that Rust type.
-    fn enhancer(
+    fn rust_enhancer(
         &self,
         name: &str,
-        _kind: EnhancerKind,
+        _kind: Kind,
         _instance: &dyn Fn(&str) -> String,
     ) -> Result<String, String> {
         Err(format!("`{name}` of {} is no enhancer", self.specifier()))
     }
 
-    /// Rust items (statics, functions) the package's factories use. `class_index`
-    /// gives the graph index of a class of the application, by IR id.
-    fn items(
-        &self,
-        _program: &Program,
-        _class_index: &dyn Fn(&str) -> Option<usize>,
-    ) -> Result<String, String> {
+    /// Rust items (statics, functions) the package's factories use, from its
+    /// [`nest_ultrafast_lir::Package::data`].
+    fn rust_items(&self, _data: &serde_json::Value) -> Result<String, String> {
         Ok(String::new())
     }
 }
@@ -303,11 +311,6 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         }));
     }
     diagnostics
-}
-
-/// The Rust expression for what a package module mounts in `onModuleInit`, if any.
-pub fn on_module_init(module: &PackageModule, program: &Program) -> Result<Option<String>, String> {
-    support(module)?.on_module_init(module, program)
 }
 
 /// A Rust string literal.

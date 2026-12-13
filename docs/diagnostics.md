@@ -656,30 +656,32 @@ on a class instead of a method, and
 ``@nestjs/cache-manager runs keyv 5.6.1, which nest-ultrafast does not reproduce: it supports
 keyv 5.6.0``.
 
-## NU0011: not supported in engine mode yet
+## NU0011: no lowering yet
 
-`nest-ultrafast build --engine` (M6, see
-[architecture.md](architecture.md#engine-mode)) runs the application on the prebuilt
-engine. What the engine cannot run fails the build there, at the construct, even when
-the native build (without `--engine`) translates it: an engine build never leaves code
-out and never falls back to the native backend on its own. The construct still has to
-pass every other check first, so a program with other diagnostics reports those.
+Both backends build from one lowered program (LIR, see
+[architecture.md](architecture.md#one-lowering-two-backends)): the engine
+(`nest-ultrafast build --engine`) runs it, and the native build prints Rust from it.
+What the lowering cannot express fails the build, at the construct, whichever backend
+was asked for: a build never leaves code out, and never falls back to the other backend
+on its own. The construct still has to pass every other check first, so a program with
+other diagnostics reports those.
 
-Since LIR 2 the engine runs everything the native backend does: guards, interceptors and
-pipes (with `ExecutionContext`, `Reflector`, `request.query`, `next.handle()` and RxJS
+The lowering covers everything the translator supports: guards, interceptors and pipes
+(with `ExecutionContext`, `Reflector`, `request.query`, `next.handle()` and RxJS
 `pipe()`), `APP_*` providers, classes created with `new`, and the supported packages.
 What is left are constructs LIR has no instruction for, reported at the method: an arrow
-function used as a value (``an arrow function used as a value is not supported in engine
-mode yet``), a callback that is not an arrow function, a call of a method that takes an
-`ExecutionContext` or a `CallHandler`, and a package module whose middleware the engine
-cannot mount (at the module call). The frontend rejects the first three in applications
-already (`NU0004`) and every supported package has its engine side, so no difftest app
+function used as a value (``an arrow function used as a value is not supported yet``), a
+callback that is not an arrow function, a call of a method that takes an
+`ExecutionContext` or a `CallHandler`, and a package module whose middleware the
+lowering cannot describe (at the module call). The frontend rejects the first three in
+applications already (`NU0004`), and the native build could not compile them before it
+read LIR either; every supported package describes its middleware. So no difftest app
 reaches `NU0011` today; the translator's tests cover it on hand-written IR:
 
 ```
-error[NU0011]: an arrow function used as a value is not supported in engine mode yet
+error[NU0011]: an arrow function used as a value is not supported yet
   --> src/cats.controller.ts:15:3
-   = help: the engine (`nest-ultrafast build --engine`) does not run this yet; build without `--engine` to use the native backend, which does
+   = help: nest-ultrafast lowers an application once for both backends (the native build and `--engine`), and this has no lowering yet
 ```
 
 These codes come from the translator (`crates/nest-ultrafast-translate/src/lower.rs`),

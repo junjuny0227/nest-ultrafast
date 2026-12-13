@@ -80,7 +80,8 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "ParamSpec { index: 1, extract: Box::new(|req: &Request| req.param(\"postId\")), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: [global_pipes.clone(), vec![pipeline::parse_pipe(pipes::parse_int)]].concat() }",
+        "let e0: pipeline::Pipe = pipeline::parse_pipe(pipes::parse_int);",
+        "ParamSpec { index: 1, extract: Box::new(|req: &Request| req.param(\"postId\")), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: vec![e0.clone()] }",
         "Route::pipeline(Method::Delete, \"/users/:id\", 204,",
         ".header(\"X-Custom\", \"bottom\").header(\"X-Custom\", \"top\")",
         "return Err(Thrown::builtin(401, \"Unauthorized\", &[]));",
@@ -100,13 +101,13 @@ fn emit_builds_the_container_and_stateful_services() {
         nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
     assert!(success, "{stderr}");
     for expected in [
-        "d_logger: Arc<LoggerService>,",
+        "d0: Arc<LoggerService>,",
         "f_cats: Field,",
         "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]).injectables(vec![]).enhancers(vec![]),",
         ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
         "let container = match Container::start(&graph, code) {",
-        "this.d_logger.log(",
-        "js::filter(&o, \"this.cats.filter\", |mut v_cat: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
+        "this.d0.log(",
+        "js::filter(&t0, \"this.cats.filter\", |mut s1: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
     ] {
         assert!(
             stdout.contains(expected),
@@ -123,7 +124,7 @@ fn emit_translates_async_methods_to_the_microtask_queue() {
     assert!(success, "{stderr}");
     for expected in [
         "\"async\":true",
-        "fn step(self: &Arc<Self>, mut v_name: Value) -> Outcome {",
+        "fn step(self: &Arc<Self>, mut s0: Value) -> Outcome {",
         "Ok(js::async_fn(async move {",
         "js::await_value(Value::Null).await?;",
         "js::promise_all(&Value::array(vec![",
@@ -146,11 +147,11 @@ fn emit_translates_guards_interceptors_and_validation() {
         "\"irVersion\":10",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
-        "let global_pipes: Vec<pipeline::Pipe> = vec![validation::validation_pipe(",
+        ": pipeline::Pipe = validation::validation_pipe(",
         "Rule::Length(2.0, Some(5.0))",
         "Rule::Min(-1.5)",
         "reflect(Reflect::GetAllAndMerge",
-        "rx_pipe(&v_next.handle(),",
+        "rx_pipe(&s1.handle(),",
     ] {
         assert!(
             stdout.contains(expected),

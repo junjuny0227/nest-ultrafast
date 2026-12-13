@@ -3,10 +3,8 @@
 //! `EventSubscribersLoader`, which subscribes the application's `@OnEvent()` methods
 //! when the application bootstraps
 //! (`nest_ultrafast_runtime::packages::event_emitter`). The build lists those methods
-//! ([`EventEmitter::items`]); the loader finds their instances at run time, as Nest's
-//! `DiscoveryService` does.
-
-use std::fmt::Write;
+//! (the package's data, [`engine::Data`]); the loader finds their instances at run
+//! time, as Nest's `DiscoveryService` does.
 
 use serde::Deserialize;
 
@@ -39,12 +37,11 @@ struct OnEvent {
 }
 
 /// Every `@OnEvent()` of every class, each class's methods in declaration order, each
-/// method's decorators bottom to top (the order of `EVENT_LISTENER_METADATA`), with
-/// where it is written.
+/// method's decorators bottom to top (the order of `EVENT_LISTENER_METADATA`).
 fn listeners(
     program: &Program,
     class_index: &dyn Fn(&str) -> Option<usize>,
-) -> Result<Vec<(engine::Listener, String)>, String> {
+) -> Result<Vec<engine::Listener>, String> {
     let classes = program
         .providers
         .iter()
@@ -65,16 +62,13 @@ fn listeners(
                         "`@OnEvent()` with `suppressErrors: false` is not supported".to_owned()
                     );
                 }
-                out.push((
-                    engine::Listener {
-                        class: class as u32,
-                        method: method.name.clone(),
-                        event: on.event,
-                        priority: on.priority.unwrap_or(0.0),
-                        prepend: on.prepend_listener.unwrap_or(false),
-                    },
-                    format!("{}:{}", decorator.source.file, decorator.source.line),
-                ));
+                out.push(engine::Listener {
+                    class: class as u32,
+                    method: method.name.clone(),
+                    event: on.event,
+                    priority: on.priority.unwrap_or(0.0),
+                    prepend: on.prepend_listener.unwrap_or(false),
+                });
             }
         }
     }
@@ -106,14 +100,6 @@ impl Package for EventEmitter {
         parse(module).err().into_iter().collect()
     }
 
-    fn on_module_init(
-        &self,
-        _module: &PackageModule,
-        _program: &Program,
-    ) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-
     fn layers(
         &self,
         _module: &PackageModule,
@@ -128,10 +114,7 @@ impl Package for EventEmitter {
         class_index: &dyn Fn(&str) -> Option<usize>,
     ) -> Result<serde_json::Value, String> {
         Ok(lir::write(&engine::Data {
-            listeners: listeners(program, class_index)?
-                .into_iter()
-                .map(|(listener, _)| listener)
-                .collect(),
+            listeners: listeners(program, class_index)?,
         }))
     }
 
@@ -155,19 +138,13 @@ impl Package for EventEmitter {
                         token: PackageToken::Class("EventEmitter2".to_owned()),
                         optional: false,
                     }],
-                    factory: Some(format!(
-                        "Factory::new({RUNTIME}::Loader::construct).on_application_bootstrap(|i| {RUNTIME}::Loader::bootstrap(i, {LISTENERS})).on_application_shutdown(|i, _| {RUNTIME}::Loader::shutdown(i))"
-                    )),
-                    engine: Some(lir::no_data()),
+                    factory: Some(lir::no_data()),
                 },
                 PackageClass {
                     key: emitter.clone(),
                     name: engine::EVENT_EMITTER.to_owned(),
                     deps: Vec::new(),
-                    factory: Some(format!(
-                        "Factory::new({RUNTIME}::EventEmitter::construct).dispatch({RUNTIME}::EventEmitter::dispatch)"
-                    )),
-                    engine: Some(lir::no_data()),
+                    factory: Some(lir::no_data()),
                 },
             ],
             providers: vec![
@@ -188,23 +165,38 @@ impl Package for EventEmitter {
             name: engine::EVENT_EMITTER.to_owned(),
             deps: Vec::new(),
             factory: None,
-            engine: None,
         }]
     }
 
-    /// `static EVENT_EMITTER_LISTENERS: &[Listen]`: every `@OnEvent()` of every class,
-    /// each class's methods in declaration order, each method's decorators bottom to
-    /// top (the order of `EVENT_LISTENER_METADATA`).
-    fn items(
+    fn rust_factory(
         &self,
-        program: &Program,
-        class_index: &dyn Fn(&str) -> Option<usize>,
+        name: &str,
+        _factory: &serde_json::Value,
+        _data: &serde_json::Value,
     ) -> Result<String, String> {
+        match name {
+            engine::EVENT_EMITTER => Ok(format!(
+                "Factory::new({RUNTIME}::EventEmitter::construct).dispatch({RUNTIME}::EventEmitter::dispatch)"
+            )),
+            engine::LOADER => Ok(format!(
+                "Factory::new({RUNTIME}::Loader::construct).on_application_bootstrap(|i| {RUNTIME}::Loader::bootstrap(i, {LISTENERS})).on_application_shutdown(|i, _| {RUNTIME}::Loader::shutdown(i))"
+            )),
+            other => Err(format!("{SPECIFIER} has no class `{other}` to create")),
+        }
+    }
+
+    /// `static EVENT_EMITTER_LISTENERS: &[Listen]`: every `@OnEvent()` of every class,
+    /// in the order of the package's data.
+    fn rust_items(&self, data: &serde_json::Value) -> Result<String, String> {
+        let found: engine::Data = lir::read(data, "the `@OnEvent()` listeners")?;
         let mut out = String::new();
-        let mut entries = Vec::new();
-        for (listener, at) in listeners(program, class_index)? {
-            entries.push(format!(
-                "    // `@OnEvent({:?})` on `{}()` ({at})\n    {RUNTIME}::Listen {{ class: {}, method: {:?}, event: {:?}, priority: {:?}, prepend: {} }},",
+        out.push_str(
+            "/// Every `@OnEvent()` listener of the application, for the `EventSubscribersLoader`s.\n",
+        );
+        out.push_str(&format!("static {LISTENERS}: &[{RUNTIME}::Listen] = &[\n"));
+        for listener in found.listeners {
+            out.push_str(&format!(
+                "    // `@OnEvent({:?})` on `{}()`\n    {RUNTIME}::Listen {{ class: {}, method: {:?}, event: {:?}, priority: {:?}, prepend: {} }},\n",
                 listener.event,
                 listener.method,
                 listener.class,
@@ -214,17 +206,7 @@ impl Package for EventEmitter {
                 listener.prepend,
             ));
         }
-        writeln!(
-            out,
-            "/// Every `@OnEvent()` listener of the application, for the `EventSubscribersLoader`s."
-        )
-        .expect("writing to a String cannot fail");
-        writeln!(out, "static {LISTENERS}: &[{RUNTIME}::Listen] = &[")
-            .expect("writing to a String cannot fail");
-        for entry in entries {
-            writeln!(out, "{entry}").expect("writing to a String cannot fail");
-        }
-        writeln!(out, "];").expect("writing to a String cannot fail");
+        out.push_str("];\n");
         Ok(out)
     }
 }

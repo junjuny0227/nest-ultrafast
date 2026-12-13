@@ -1,19 +1,20 @@
-//! Translation from the nest-ultrafast IR to Rust.
+//! Translation from the nest-ultrafast IR to the lowered program (LIR), and from LIR to
+//! Rust.
 //!
 //! The TypeScript frontend (`frontend/`) reads the Nest application and emits the IR as
-//! JSON ([`ir`]). This crate applies Nest's semantics that do not depend on JavaScript
-//! (route path joining, status codes, `@Header` order, exception classes, registration
-//! order, [`nest`]) and prints a Rust program against `nest-ultrafast-runtime`
-//! ([`codegen`], with method bodies lowered by [`handler`]). Dependency injection is
-//! resolved by the runtime's own container, at build time too: [`wiring`] turns what
-//! Nest would reject at startup into located diagnostics. Official packages that the
-//! build supports each have a module in [`packages`].
+//! JSON ([`ir`]). This crate applies Nest's semantics once, in [`lower`]: route path
+//! joining, status codes, `@Header` order, exception classes, registration order
+//! ([`nest`]), and every method body as stack code. Both backends take the result, a
+//! `nest_ultrafast_lir::Program`: the engine runs it, and [`codegen`] prints it as a
+//! Rust program against `nest-ultrafast-runtime`. Dependency injection is resolved by
+//! the runtime's own container, at build time too: [`wiring`] turns what Nest would
+//! reject at startup into located diagnostics. Official packages that the build
+//! supports each have a module in [`packages`].
 //!
 //! The JSON IR is the boundary between the two halves: the frontend can move to another
 //! TypeScript implementation without touching this crate, and the other way round.
 
 pub mod codegen;
-pub mod handler;
 pub mod ir;
 pub mod lower;
 mod naming;

@@ -3,9 +3,50 @@
 use nest_ultrafast_runtime::{di::Entry, path_pattern::PathPattern};
 
 use crate::{
-    ir::{Controller, GlobalPrefix, HeaderDecorator, HttpMethod, Route},
+    ir::{Controller, GlobalPrefix, HeaderDecorator, HttpMethod, MetaKey, Route},
     wiring::{Class, Wiring},
 };
+
+/// `Object.values(ShutdownSignal)` of `@nestjs/common` 12: what
+/// `enableShutdownHooks()` listens to without arguments.
+const DEFAULT_SHUTDOWN_SIGNALS: [&str; 11] = [
+    "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP", "SIGABRT", "SIGBUS", "SIGFPE", "SIGSEGV",
+    "SIGUSR2", "SIGTERM",
+];
+
+/// The signals of the `enableShutdownHooks()` calls, as Nest registers them: each
+/// call's list (the default one if empty) upper-cased and trimmed, without duplicates
+/// and without the signals an earlier call registered.
+pub fn shutdown_signals(calls: &[Vec<String>]) -> Vec<String> {
+    let mut active: Vec<String> = Vec::new();
+    for call in calls {
+        let names: Vec<String> = if call.is_empty() {
+            DEFAULT_SHUTDOWN_SIGNALS
+                .iter()
+                .map(|&s| s.to_owned())
+                .collect()
+        } else {
+            call.iter()
+                .map(|s| s.to_uppercase().trim().to_owned())
+                .collect()
+        };
+        for name in names {
+            if !active.contains(&name) {
+                active.push(name);
+            }
+        }
+    }
+    active
+}
+
+/// The runtime's key of a metadata entry: the string of `SetMetadata`, or a name of
+/// its own for a decorator of `Reflector.createDecorator()` (whose key is random).
+pub fn meta_key(key: &MetaKey) -> String {
+    match key {
+        MetaKey::String { value } => value.clone(),
+        MetaKey::Decorator { id } => format!("\u{0}{id}"),
+    }
+}
 
 /// The success status Nest sets when the handler has no `@HttpCode()`:
 /// 201 for `POST`, 200 for everything else.

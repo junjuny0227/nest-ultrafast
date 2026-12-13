@@ -36,16 +36,24 @@ pub fn run(options: &Options) -> Result<ExitCode> {
         let found: Vec<diagnostics::Diagnostic> = wiring.into_iter().map(Into::into).collect();
         return Ok(fail(&app, &found));
     }
+    // One lowering for both backends: what it cannot express fails either build.
+    let lowered = match nest_ultrafast_translate::lower(&program).map_err(anyhow::Error::msg)? {
+        Ok(lowered) => lowered,
+        Err(found) => {
+            let found: Vec<diagnostics::Diagnostic> = found.into_iter().map(Into::into).collect();
+            return Ok(fail(&app, &found));
+        }
+    };
     if options.engine {
         return crate::engine::build(
             &app,
             options.out.as_deref(),
             options.emit,
             &ir_json,
-            &program,
+            &lowered,
         );
     }
-    let main_rs = nest_ultrafast_translate::generate(&program).map_err(anyhow::Error::msg)?;
+    let main_rs = nest_ultrafast_translate::generate(&lowered).map_err(anyhow::Error::msg)?;
 
     if options.emit {
         println!("{ir_json}");
