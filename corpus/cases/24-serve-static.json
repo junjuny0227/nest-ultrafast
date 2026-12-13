@@ -1,0 +1,28 @@
+{
+  "port": 3000,
+  "cases": [
+    {"name": "GET / serves client/index.html (send's index, Last-Modified and ETag from the file)", "method": "GET", "path": "/"},
+    {"name": "HEAD / has the same headers and no body", "method": "HEAD", "path": "/"},
+    {"name": "GET /index.html by name", "method": "GET", "path": "/index.html"},
+    {"name": "an empty segment (//) still serves the index", "method": "GET", "path": "//"},
+    {"name": "logo.svg is image/svg+xml without a charset, 14871 bytes", "method": "GET", "path": "/logo.svg"},
+    {"name": "a byte range is a 206 with Content-Range", "method": "GET", "path": "/logo.svg", "headers": {"range": "bytes=0-99"}},
+    {"name": "an unsatisfiable range is send's 416, answered by Nest's filter with send's headers kept", "method": "GET", "path": "/logo.svg", "headers": {"range": "bytes=99999-"}},
+    {"name": "If-Range with another ETag ignores the range", "method": "GET", "path": "/logo.svg", "headers": {"range": "bytes=0-99", "if-range": "\"other\""}},
+    {"name": "If-None-Match: * is a 304 without entity headers", "method": "GET", "path": "/", "headers": {"if-none-match": "*"}},
+    {"name": "If-Modified-Since after the file's mtime is a 304", "method": "GET", "path": "/logo.svg", "headers": {"if-modified-since": "Thu, 01 Jan 2099 00:00:00 GMT"}},
+    {"name": "If-Match that does not match is a 412", "method": "GET", "path": "/logo.svg", "headers": {"if-match": "\"nope\""}},
+    {"name": "If-Unmodified-Since before the file's mtime is a 412", "method": "GET", "path": "/index.html", "headers": {"if-unmodified-since": "Thu, 01 Jan 1970 00:00:00 GMT"}},
+    {"name": "GET /api is the controller's route, registered before the static files", "method": "GET", "path": "/api"},
+    {"name": "POST /api has no route: express.static answers 405 (fallthrough: false)", "method": "POST", "path": "/api"},
+    {"name": "DELETE on a file is a 405 too", "method": "DELETE", "path": "/logo.svg"},
+    {"name": "a missing file under /api is the ENOENT handler's NotFoundException", "method": "GET", "path": "/api/missing"},
+    {"name": "a missing page (the index links /link-1) keeps the query in the message", "method": "GET", "path": "/link-1?x=1"},
+    {"name": "path traversal is send's 403, mapped by Nest", "method": "GET", "path": "/../package.json"},
+    {"name": "encoded path traversal is a 403 too", "method": "GET", "path": "/%2e%2e/package.json"},
+    {"name": "a malformed escape is send's 400", "method": "GET", "path": "/%E0%A4%A"},
+    {"name": "a null byte is send's 400", "method": "GET", "path": "/x%00y"},
+    {"name": "a path below a file is ENOTDIR: a 404 with the status text", "method": "GET", "path": "/index.html/x"},
+    {"name": "a dotfile is ignored: a 404 without ENOENT", "method": "GET", "path": "/.hidden"}
+  ]
+}

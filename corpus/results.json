@@ -5,19 +5,19 @@
     "commit": "41d2d064e13c48999ef71f60cbefd6e549b88012",
     "directory": "sample"
   },
-  "nestUltrafast": "ec9cf65bd704a6cbe7a35955dda8e077cb3fdbc0",
+  "nestUltrafast": "a4919bb90b0590acc220d66e1e2cbd9f8bfd9b91",
   "node": "v26.13.0",
   "summary": {
     "total": 39,
-    "build": 5,
-    "match": 3,
+    "build": 6,
+    "match": 4,
     "statuses": {
       "builds": 2,
-      "matches": 3,
-      "unsupported": 34
+      "matches": 4,
+      "unsupported": 33
     },
     "codes": {
-      "NU0005": 19,
+      "NU0005": 18,
       "NU0004": 14,
       "NU0001": 12,
       "NU0006": 11,
@@ -1204,7 +1204,7 @@
     },
     {
       "name": "24-serve-static",
-      "status": "unsupported",
+      "status": "matches",
       "install": {
         "command": "npm install --legacy-peer-deps",
         "versions": {
@@ -1213,19 +1213,13 @@
         }
       },
       "diagnostics": {
-        "count": 1,
-        "codes": [
-          "NU0005"
-        ],
-        "items": [
-          {
-            "code": "NU0005",
-            "file": "src/app.module.ts",
-            "line": 11,
-            "column": 5,
-            "message": "dynamic modules of packages are not supported yet (`ServeStaticModule.forRoot()`)"
-          }
-        ]
+        "count": 0,
+        "codes": [],
+        "items": []
+      },
+      "cases": {
+        "total": 23,
+        "matched": 23
       }
     },
     {
