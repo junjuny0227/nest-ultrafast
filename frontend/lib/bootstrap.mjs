@@ -1209,7 +1209,7 @@ function readSignals(call, bag) {
 
 const LOG_LEVELS = ['verbose', 'debug', 'log', 'warn', 'error', 'fatal'];
 const LOGGER_HELP =
-  '`new Logger()` and `new Logger(context)` of @nestjs/common (the context a string known when the application is built: a literal or a `const`) are supported in the entry file and in the bootstrap, with its `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines (also the static `Logger.log(...)`) after `NestFactory.create()`, after `app.listen()` and in the `.catch()` handler; their arguments may be strings, numbers, booleans, `undefined` or `null` (not objects or errors)';
+  '`new Logger()` and `new Logger(context)` of @nestjs/common (the context a string known when the application is built: a literal or a `const`) are supported in the entry file and in the bootstrap, with its `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines (also the static `Logger.log(...)`) after `NestFactory.create()`, after `app.listen()` and in the `.catch()` handler; their arguments may be strings, numbers, booleans or `null` (not `undefined`, objects or errors)';
 const CODE_HELP =
   'between `NestFactory.create()` and `app.listen()` (and after it) the bootstrap may declare `const x = app.get(Token)` of `ConfigService` or of a class provider and call its methods (`config.get(\'PORT\')`, `config.getOrThrow(\'app.port\', { infer: true })`), `const`s of such values, a `Logger`\'s lines, `console.log(...)`, `app.useLogger(...)` and `app.flushLogs()`; ' +
   LOGGER_HELP;
