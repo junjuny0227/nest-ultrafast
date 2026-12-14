@@ -349,7 +349,8 @@ export async function bumpToNest12(repoDir, installRoot, cache) {
       for (const section of sections) for (const [name, spec] of Object.entries(json[section] ?? {})) specs.push([name, spec]);
       for (const [name, spec] of Object.entries(json.pnpm?.overrides ?? {})) specs.push([name, spec]);
       for (const [name, spec] of specs) {
-        if (!name.startsWith('@nestjs/') || typeof spec !== 'string' || !isBumpable(spec)) continue;
+        // A package name, not a nested override path (`@nestjs/swagger/js-yaml`, `a>b`).
+        if (!/^@nestjs\/[\w.-]+$/.test(name) || typeof spec !== 'string' || !isBumpable(spec)) continue;
         const target = await nest12Spec(name, cache);
         if (!target) { kept[name] = spec; continue; }
         if (target === spec) continue;
@@ -738,6 +739,7 @@ const CONFIG_ERRORS = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2
  * for, in the tsconfig the frontend reads (tsconfig.build.json, else tsconfig.json), then
  * checks again; repeated while TypeScript names another option (at most 5 rounds).
  *   strict unset           -> strict: false            (TS 5 default; TS 6 defaults to true)
+ *   esModuleInterop unset  -> esModuleInterop: false   (TS 5 default; TS 6 always interops)
  *   types unset            -> types: the @types packages TS 5 included automatically
  *   TS5011 rootDir         -> rootDir: the common source directory TS names
  *   TS5101/5107 deprecated -> ignoreDeprecations: "6.0"
@@ -750,6 +752,8 @@ export async function ts6ConfigPass(cli, appDir, repoDir) {
   if (!configFile) return { ...pass, status: 'not_run', reason: 'no tsconfig' };
   const options = effectiveOptions(configFile);
   if (options && options.strict === undefined) pass.changes.push({ option: 'strict', value: false, why: 'unset: TS 5 default false, TS 6 default true' });
+  // TS 6 always interops: `import * as x` of a CommonJS function is no longer callable.
+  if (options && options.esModuleInterop === undefined) pass.changes.push({ option: 'esModuleInterop', value: false, why: 'unset: TS 5 default false, TS 6 default true' });
   if (options && options.types === undefined) {
     const types = automaticTypes(appDir);
     pass.changes.push({ option: 'types', value: types, why: 'unset: TS 5 included every node_modules/@types package, TS 6 none' });

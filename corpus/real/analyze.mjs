@@ -89,7 +89,9 @@ function classify(d, app) {
     return { group: 'version', key: "TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes)" };
   }
   if (d.code === 'NU0010' && VERSION_MESSAGE.test(d.message)) {
-    return { group: 'version', key: `${VERSION_MESSAGE.exec(d.message)[1]}: installed version outside the tested range` };
+    const runs = / runs (\S+) /.exec(d.message);
+    const name = VERSION_MESSAGE.exec(d.message)[1];
+    return { group: 'version', key: runs ? `${runs[1]} (as ${name} loads it): installed version outside the tested range` : `${name}: installed version outside the tested range` };
   }
   const pkg = attribution.package;
   if (pkg && !SUPPORTED.has(pkg) && !attribution.workspace && !pkg.startsWith('node:')) return { group: 'package', key: pkg };

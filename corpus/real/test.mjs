@@ -60,7 +60,7 @@ test('the Nest 12 bump rewrites only @nestjs/* versions', async () => {
   const dir = path.join(scratch, 'bump');
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, 'packages/lib'), { recursive: true });
-  const app = '{\n  "name": "x",\n  "dependencies": {\n    "@nestjs/common": "^11.0.1",\n    "@nestjs/swagger": "^11.2.0",\n    "@nestjs/old": "^9.0.0",\n    "@x/lib": "workspace:*",\n    "rxjs": "^7.8.1"\n  },\n  "devDependencies": { "@nestjs/testing": "11.1.0" }\n}\n';
+  const app = '{\n  "name": "x",\n  "dependencies": {\n    "@nestjs/common": "^11.0.1",\n    "@nestjs/swagger": "^11.2.0",\n    "@nestjs/old": "^9.0.0",\n    "@x/lib": "workspace:*",\n    "rxjs": "^7.8.1"\n  },\n  "devDependencies": { "@nestjs/testing": "11.1.0" },\n  "resolutions": { "@nestjs/swagger/js-yaml": "4.1.0" }\n}\n';
   fs.writeFileSync(path.join(dir, 'package.json'), app);
   fs.writeFileSync(path.join(dir, 'packages/lib/package.json'), '{ "name": "@x/lib", "peerDependencies": { "@nestjs/core": "^11.0.0" } }\n');
   fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), "packages:\n  - packages/*\ncatalog:\n  '@nestjs/core': ^11.1.0\n  zod: ^3.0.0\n");
@@ -164,7 +164,7 @@ test('negative control: a TypeScript 5 tsconfig stops pass as-is at NU0000; pass
   assert.ok(asIs.diagnostics.some((d) => d.message.startsWith('TS5101:')), JSON.stringify(asIs.diagnostics));
   const migrated = await ts6ConfigPass(cli, dir, dir);
   assert.equal(migrated.status, 'supported', JSON.stringify(migrated));
-  assert.deepEqual(migrated.changes.map((c) => c.option).sort(), ['ignoreDeprecations', 'rootDir', 'strict', 'types']);
+  assert.deepEqual(migrated.changes.map((c) => c.option).sort(), ['esModuleInterop', 'ignoreDeprecations', 'rootDir', 'strict', 'types']);
   // The tsconfig is put back.
   assert.equal(fs.readFileSync(path.join(dir, 'tsconfig.json'), 'utf8'), before);
   assert.equal(fs.existsSync(path.join(dir, 'tsconfig.json.nu-original')), false);
