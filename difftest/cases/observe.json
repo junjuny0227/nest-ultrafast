@@ -1,0 +1,17 @@
+[
+  {"name": "the root route under the global prefix", "method": "GET", "path": "/api"},
+  {"name": "x-request-id changes no response", "method": "GET", "path": "/api", "headers": {"x-request-id": "r1"}},
+  {"name": "a TypeError is Nest's 500", "method": "GET", "path": "/api/boom"},
+  {"name": "a TypeError with an x-request-id", "method": "GET", "path": "/api/boom", "headers": {"x-request-id": "r2"}},
+  {"name": "ParseIntPipe rejects", "method": "GET", "path": "/api/items/abc", "headers": {"x-request-id": "r3"}},
+  {"name": "ParseIntPipe accepts", "method": "GET", "path": "/api/items/7"},
+  {"name": "a TypeError after a timer", "method": "GET", "path": "/api/later", "headers": {"x-request-id": "r4"}},
+  {"name": "a guard that denies is 403", "method": "GET", "path": "/api/guarded"},
+  {"name": "no route under the prefix is Nest's 404", "method": "GET", "path": "/api/missing"},
+  {"name": "outside the prefix is Express's 404", "method": "GET", "path": "/"},
+  {"name": "HEAD on the prefix root", "method": "HEAD", "path": "/api"},
+  {"name": "POST echoes its JSON body", "method": "POST", "path": "/api/echo", "headers": {"content-type": "application/json"}, "body": "{\"a\":1,\"b\":[true,null]}"},
+  {"name": "POST without a body", "method": "POST", "path": "/api/echo"},
+  {"name": "a 129-character x-request-id", "method": "GET", "path": "/api/boom", "headers": {"x-request-id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  {"name": "five concurrent requests", "method": "GET", "path": "/api", "concurrent": 5}
+]

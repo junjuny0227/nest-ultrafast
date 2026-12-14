@@ -1,0 +1,20 @@
+[
+  {"name": "the scaffold's route", "method": "GET", "path": "/"},
+  {"name": "HEAD is served by the GET route", "method": "HEAD", "path": "/"},
+  {"name": "query string is ignored for routing", "method": "GET", "path": "/?x=1&y=%20"},
+  {"name": "x-request-id (Observe's trace id) changes no response", "method": "GET", "path": "/", "headers": {"x-request-id": "abc-123"}},
+  {"name": "a repeated x-request-id changes no response", "method": "GET", "path": "/", "headers": {"x-request-id": ["a", "b"]}},
+  {"name": "traceparent with an Observe tracestate changes no response", "method": "GET", "path": "/", "headers": {"traceparent": "00-01a2728ecd7f7416b7a41af7afaf656f-00f067aa0ba902b7-01", "tracestate": "observe=1"}},
+  {"name": "matching If-None-Match is 304", "method": "GET", "path": "/", "headers": {"If-None-Match": "W/\"c-Lve95gjOVATpfV8EL5X4nxwjKHE\""}},
+  {"name": "stale If-None-Match is 200", "method": "GET", "path": "/", "headers": {"If-None-Match": "W/\"0-x\""}},
+  {"name": "unknown path is Nest's 404", "method": "GET", "path": "/missing"},
+  {"name": "trailing slash matches the root route", "method": "GET", "path": "//"},
+  {"name": "POST has no route", "method": "POST", "path": "/", "headers": {"content-type": "application/json"}, "body": "{\"a\":1}"},
+  {"name": "PUT has no route", "method": "PUT", "path": "/"},
+  {"name": "DELETE has no route", "method": "DELETE", "path": "/"},
+  {"name": "OPTIONS has no route (no CORS)", "method": "OPTIONS", "path": "/", "headers": {"origin": "http://example.com", "access-control-request-method": "GET"}},
+  {"name": "malformed JSON body on an unrouted POST is a 400", "method": "POST", "path": "/", "headers": {"content-type": "application/json"}, "body": "{"},
+  {"name": "a GET with a JSON body", "method": "GET", "path": "/", "headers": {"content-type": "application/json", "Content-Length": "7"}, "body": "{\"a\":1}"},
+  {"name": "encoded path that is no route", "method": "GET", "path": "/%7Euser"},
+  {"name": "ten concurrent requests", "method": "GET", "path": "/", "concurrent": 10}
+]
