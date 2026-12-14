@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their pinned 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Five are supported today, two of them since M9 (on `main`, not yet in a release):
+Since M5, official packages are supported one by one, each by a module of its own. Five are supported today, two of them since M9 (released in 0.2.0):
 
 | Package | Versions | What runs with it (pinned) |
 | --- | --- | --- |

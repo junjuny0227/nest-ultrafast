@@ -23,7 +23,7 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 ## In progress
 
 11. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
-12. **M9**, real applications. The first part is done on `main` (not yet in a release):
+12. **M9**, real applications. The first part is done and released in 0.2.0:
     - the default app of `nest new` builds unchanged and matches real Nest in both modes, with [`@nestjs/observe`](./packages#nestjs-observe) reproduced unconnected (it never sends telemetry; what would connect it fails at build or at startup) and `NestFactory.create()` options read one by one ([`NU0006`](./diagnostics#nu0006));
     - [`@nestjs/config`](./packages#nestjs-config) 12.1.1 with real `.env` files and `process.env` semantics, and `process.env.NAME` in translated code;
     - the difftest grew to 15 apps, 656/656 in both modes, `difftest/observe.mjs` compares Observe's log lines (6/6), and a CI workflow scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily.

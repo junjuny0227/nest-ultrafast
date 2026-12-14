@@ -35,10 +35,9 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.1.1** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
-packages for macOS and Linux ([Platforms](#platforms)). The default app of `nest new`
-(with `@nestjs/observe`) and `@nestjs/config` are supported on `main` (M9) and in the
-next release; 0.1.1 predates them. If the app uses something nest-ultrafast cannot
+Version **0.2.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
+`nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). If the app uses something nest-ultrafast cannot
 translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -161,7 +160,7 @@ PORT=3000 npm run start:prod
 On a fresh `nest new my-app` (`@nestjs/cli` 12.0.15, which installed NestJS 12.6.3,
 `@nestjs/observe` 0.3.30 and TypeScript 6.0.3), with no `cargo` or `rustc` on `PATH`
 (macOS arm64, Apple M5, 2026-12-14). nest-ultrafast was this repository's `main` at
-`4c64be3`, packed and installed from a local registry, because 0.1.1 on npm predates M9:
+`4c64be3`, packed and installed from a local registry, the code released as 0.2.0:
 
 ```text
 $ npx nest-ultrafast check
@@ -257,7 +256,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.1.1   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.2.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -1001,8 +1000,7 @@ each mode it was committed as matching in.
     packs, installs and tests every platform before publishing, and a
     [Docker example](examples/docker/README.md).~~ Done: 0.1.0 published on npm
     2026-12-14 ([docs/releasing.md](docs/releasing.md)).
-12. **M9**: real applications, in progress. Done (first part, on `main`, not yet
-    released): the default `nest new` app builds and matches real Nest in both modes
+12. **M9**: real applications, in progress. Done (first part, released in 0.2.0): the default `nest new` app builds and matches real Nest in both modes
     (`@nestjs/observe` unconnected, `NestFactory.create()` options), and
     `@nestjs/config` with `.env` files and `process.env` (difftest 15 apps, 656/656 in
     each mode; a CI workflow scaffolds a fresh app on every push and daily). The corpus

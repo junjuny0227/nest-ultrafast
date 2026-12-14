@@ -23,7 +23,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 ## 진행 중 {#in-progress}
 
 11. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
-12. **M9**, 실제 애플리케이션. 첫 부분은 `main`에서 완료했습니다(아직 릴리스 전).
+12. **M9**, 실제 애플리케이션. 첫 부분은 완료해 0.2.0으로 배포했습니다.
     - 기본 `nest new` 앱이 코드 변경 없이 빌드되고 두 모드에서 실제 Nest와 일치합니다. [`@nestjs/observe`](./packages#nestjs-observe)는 연결되지 않은 상태로 재현하고(텔레메트리는 보내지 않으며, 연결을 일으킬 것은 빌드나 시작 시점에 실패), `NestFactory.create()` 옵션은 하나씩 읽습니다([`NU0006`](./diagnostics#nu0006)).
     - 실제 `.env` 파일과 `process.env` 의미를 따르는 [`@nestjs/config`](./packages#nestjs-config) 12.1.1, 그리고 번역된 코드의 `process.env.NAME`.
     - 차등 테스트는 앱 15개, 두 모드 모두 656/656이 됐고, `difftest/observe.mjs`가 Observe의 로그 줄을 비교하며(6/6), CI 워크플로가 push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만들어 확인합니다.

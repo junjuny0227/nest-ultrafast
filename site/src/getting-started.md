@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.1.1; the first, 0.1.0, was published on npm on 2026-12-14. The default `nest new` app and `@nestjs/config` (M9) are on `main` and come with the next release; 0.1.1 predates them. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.2.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -55,7 +55,7 @@ async function bootstrap() {
 await bootstrap();
 ```
 
-On a fresh `nest new my-app` (`@nestjs/cli` 12.0.15, which installed NestJS 12.6.3, `@nestjs/observe` 0.3.30 and TypeScript 6.0.3), with no `cargo` or `rustc` on `PATH` (macOS arm64, Apple M5, 2026-12-14), `check` reports whether it can be built, and the build writes `dist/app`. No cargo runs: `npm run build` took 0.72 s. nest-ultrafast was this repository's `main` at `4c64be3`, packed and installed from a local registry, because 0.1.1 on npm predates M9.
+On a fresh `nest new my-app` (`@nestjs/cli` 12.0.15, which installed NestJS 12.6.3, `@nestjs/observe` 0.3.30 and TypeScript 6.0.3), with no `cargo` or `rustc` on `PATH` (macOS arm64, Apple M5, 2026-12-14), `check` reports whether it can be built, and the build writes `dist/app`. No cargo runs: `npm run build` took 0.72 s. nest-ultrafast was this repository's `main` at `4c64be3`, packed and installed from a local registry before it was released as 0.2.0.
 
 ```bash
 $ npx nest-ultrafast check
@@ -148,7 +148,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.1.1
+nest-ultrafast 0.2.0
 ```
 
 Building the engine compiles the runtime in release mode, once. Every application is then built by attaching its program to a copy of it:
