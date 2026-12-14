@@ -1,0 +1,287 @@
+# The npm release (docs/architecture.md, Distribution): the CLI and the engine built for
+# every platform on a runner of that platform's cpu, packed by scripts/npm/pack.mjs,
+# installed and run from the packed tarballs on each platform, then published.
+#
+# - workflow_dispatch: a dry run by default; every job runs and `npm publish --dry-run`
+#   checks every tarball, nothing is sent to npm.
+#   gh workflow run release.yml --ref main -f dry_run=true
+# - a `v*` tag (git tag v0.1.0 && git push origin v0.1.0): the same jobs, then the real
+#   publish and a GitHub Release. The tag must equal the Cargo workspace version.
+#
+# Publishing needs one of (the owner sets it up on npmjs.com; nothing else changes here):
+# - npm trusted publishing: each package (nest-ultrafast and every @nest-ultrafast/<platform>)
+#   names this repository and workflow file (release.yml) as its trusted publisher, and the
+#   repository variable NPM_TRUSTED_PUBLISHING is `true`; no token is stored anywhere;
+# - or the repository secret NPM_TOKEN: a granular npm token with read and write access to
+#   nest-ultrafast and the @nest-ultrafast scope.
+# Either way the packages get npm provenance (id-token: write below).
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Only pretend to publish (npm publish --dry-run). A real publish also needs a v* tag as the ref.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # The version every package gets, and whether this run really publishes: only for a
+  # `v*` tag, pushed or chosen as the ref of a dispatch with dry_run unticked.
+  version:
+    name: version and mode
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      publish: ${{ steps.decide.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          publish=false
+          if [ "$REF_TYPE" = tag ] && [[ $REF_NAME == v* ]]; then
+            version=$(node scripts/release/version.mjs --tag "$REF_NAME")
+            if [ "$EVENT" = push ] || [ "$DRY_RUN" = false ]; then publish=true; fi
+          else
+            version=$(node scripts/release/version.mjs)
+            if [ "$DRY_RUN" = false ]; then
+              echo "::error::dry_run=false publishes only from a v* tag; run the workflow on the tag v$version"
+              exit 1
+            fi
+          fi
+          echo "nest-ultrafast $version, publish: $publish"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
+  # Every platform of npm/nest-ultrafast/lib/platforms.json, each on a runner of its own
+  # cpu, so stage.sh runs what it built. No cache in this workflow: a release is built
+  # from the source alone. gnu builds use Ubuntu 22.04, so they need glibc 2.35 at most
+  # (Debian 12 has 2.36); musl builds are static and run anywhere on their cpu.
+  build:
+    name: build ${{ matrix.platform }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: darwin-arm64, runner: macos-26, target: aarch64-apple-darwin }
+          - { platform: darwin-x64, runner: macos-26-intel, target: x86_64-apple-darwin }
+          - { platform: linux-x64-gnu, runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu }
+          - { platform: linux-arm64-gnu, runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu }
+          - { platform: linux-x64-musl, runner: ubuntu-24.04, target: x86_64-unknown-linux-musl }
+          - { platform: linux-arm64-musl, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: build the CLI and the engine
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" -p nest-ultrafast-cli -p nest-ultrafast-engine
+
+      - name: stage and check
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+        run: bash scripts/release/stage.sh "$PLATFORM" "target/$TARGET/release"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bin-${{ matrix.platform }}
+          path: dist-bin/${{ matrix.platform }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  # All six platforms or nothing (--platforms all): pack.mjs checks every binary's
+  # format, cpu and libc, and stamps the version into every package.json.
+  pack:
+    name: pack
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: bin-*
+          path: artifacts
+
+      - name: pack every platform
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir dist-bin
+          for dir in artifacts/bin-*; do mv "$dir" "dist-bin/${dir#artifacts/bin-}"; done
+          ls -lR dist-bin
+          node scripts/npm/pack.mjs --bin-dir dist-bin --out target/npm --platforms all
+          cat target/npm/manifest.json
+          # The binaries alone, for the GitHub Release (artifacts lose the executable bit; tar keeps it).
+          mkdir target/assets
+          for dir in dist-bin/*; do
+            platform=$(basename "$dir")
+            chmod 0755 "$dir"/*
+            tar -czf "target/assets/nest-ultrafast-$VERSION-$platform.tar.gz" -C "$dir" nest-ultrafast nest-ultrafast-engine
+          done
+          (cd target/assets && sha256sum -- *.tar.gz > SHA256SUMS)
+          cat target/assets/SHA256SUMS
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-packages
+          path: |
+            target/npm/*.tgz
+            target/npm/manifest.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: target/assets/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The packed tarballs, installed and run on every platform before anything is
+  # published: glibc and macOS from a local registry into a fresh Nest app with no Rust
+  # (e2e.sh, compared with real NestJS), musl through examples/docker/Dockerfile.
+  test:
+    name: install and run ${{ matrix.platform }}
+    needs: pack
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: darwin-arm64, runner: macos-26, script: e2e.sh }
+          - { platform: darwin-x64, runner: macos-26-intel, script: e2e.sh }
+          - { platform: linux-x64-gnu, runner: ubuntu-24.04, script: e2e.sh }
+          - { platform: linux-arm64-gnu, runner: ubuntu-24.04-arm, script: e2e.sh }
+          - { platform: linux-x64-musl, runner: ubuntu-24.04, script: docker-e2e.sh }
+          - { platform: linux-arm64-musl, runner: ubuntu-24.04-arm, script: docker-e2e.sh }
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-packages
+          path: target/npm
+
+      - name: ${{ matrix.script }}
+        env:
+          SCRIPT: ${{ matrix.script }}
+        run: bash "scripts/release/$SCRIPT"
+
+  # Always a dry run of every package, in publish order (platforms first, then
+  # nest-ultrafast); the real publish only when the version job says so.
+  publish:
+    name: publish to npm${{ needs.version.outputs.publish != 'true' && ' (dry run)' || '' }}
+    needs: [version, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Node 24 brings npm 11, which trusted publishing needs (11.5.1 or newer).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: npm-packages
+          path: target/npm
+
+      - name: npm publish --dry-run
+        run: node scripts/release/publish.mjs --manifest target/npm/manifest.json
+
+      - name: npm publish
+        if: needs.version.outputs.publish == 'true'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            # A literal ${NPM_TOKEN}: npm reads the token from the environment, it is never written to disk.
+            echo "//registry.npmjs.org/:_authToken=\${NPM_TOKEN}" > "$RUNNER_TEMP/npmrc"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/npmrc"
+            echo "publishing with the NPM_TOKEN secret"
+          elif [ "$TRUSTED_PUBLISHING" = true ]; then
+            echo "publishing with npm trusted publishing (OIDC)"
+          else
+            echo "::error::no way to publish: add the NPM_TOKEN secret, or configure npm trusted publishing and set the repository variable NPM_TRUSTED_PUBLISHING=true"
+            exit 1
+          fi
+          node scripts/release/publish.mjs --manifest target/npm/manifest.json --tag "$TAG" --publish
+
+  github-release:
+    name: GitHub Release
+    needs: [version, publish]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: assets
+
+      - name: gh release create
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          prerelease=()
+          if [[ $VERSION == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "nest-ultrafast $VERSION" --generate-notes "${prerelease[@]}"
