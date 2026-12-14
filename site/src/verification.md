@@ -1,6 +1,6 @@
 ---
 title: Verification
-description: How nest-ultrafast checks that a translated app answers like real NestJS - the differential test, the wiring and shutdown checks, the corpus of nestjs/nest samples, the real-app corpus, CI and the daily drift workflow.
+description: How nest-ultrafast checks that a translated app answers like real NestJS - the differential test, the wiring, shutdown and startup checks, the corpus of nestjs/nest samples, the real-app corpus, CI and the daily drift workflow.
 ---
 
 # Verification
@@ -61,18 +61,27 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `config` (two env files, every dotenv case found, factories, paths) | M9 | 76/76 |
 | `config-override` (`override`, `skipProcessEnv`, `ConfigModule` by itself) | M9 | 10/10 |
 | `config-ignore` (`ignoreEnvFile`) | M9 | 6/6 |
-| **total** | | **656/656** |
+| `bootstrap-forms` (`const` arrow bootstrap, `const`s, `Number(PORT)`, computed prefix) | M9, `main` | 12/12 |
+| `bootstrap-imported` (the bootstrap imported from another file) | M9, `main` | 6/6 |
+| `cors-default` (`app.enableCors()`, host from the environment, `.catch()`) | M9, `main` | 16/16 |
+| `cors-options` (the `cors` option: origins, methods, headers, credentials, max age) | M9, `main` | 19/19 |
+| `cors-continue` (`origin: true`, `preflightContinue`) | M9, `main` | 16/16 |
+| `cors-fixed` (one fixed origin, `optionsSuccessStatus`) | M9, `main` | 16/16 |
+| `bootstrap-config` (port and host from `ConfigService`, `app.get()` of a provider, `Logger`) | M9, `main` | 7/7 |
+| `bootstrap-logger` (`logger` levels, `useLogger()`, the static `Logger`) | M9, `main` | 4/4 |
+| **total** | | **752/752** |
 
-Three more checks run against real Nest:
+The apps marked `main` are on `main`, not in 0.2.1 (the numbers at `0f99d65`, macOS arm64). Four more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 14/14 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
 - `node difftest/observe.mjs` (M9): the log lines `@nestjs/observe` adds, which `run.mjs` does not compare: its startup notice (`LOG`, and `WARN` with `NODE_ENV=production`) on the `nest-new` app, 35 lines of the `observe` app (the "produced no spans" errors, a 500's error, and the `   Trace ID:` each ends with, from `x-request-id` or a random UUIDv7, masked by first appearance), and three variables that must stop the binary at startup because they would connect Observe. Nest's `[Nest] <pid> - <date>` prefix and the binary's `nest-ultrafast: ` are stripped first. 6/6 match.
+- `node difftest/startup.mjs` (on `main`): what `main.ts` does before and right after it listens, in 47 scenarios over nine apps. Each starts real Nest and the binary on the same port and compares whether it listens and on which host (`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`, `::`), the exit status of a failed start (a hook throws, `PORT` not a number or out of range, the port taken, a host that does not resolve, a throw after `listen()`, with and without a `.catch()` handler), the stdout lines (`await app.getUrl()` included) and the application's `Logger` lines, reduced to `LEVEL [Context] message` on both sides (Nest's own startup lines left out). 47/47 match.
 
-**Both build modes.** Each run checks one mode: [engine mode](./how-it-works#engine-mode), the default, or the native build with `--native`. Every app runs in both and matches in both (656/656 each); `node difftest/wiring.mjs`, `node difftest/shutdown.mjs` and `node difftest/observe.mjs` take the same flag and match 14/14, 3/3 and 6/6 in both modes. `--engine` is still accepted and changes nothing. An app that worked in one mode only would be listed, with the reason, in the `excluded` table of `difftest/run.mjs`, and a full run would say that it skipped it; the table is empty. Everything but the candidate build, the cases and the comparison included, is the same in both modes.
+**Both build modes.** Each run checks one mode: [engine mode](./how-it-works#engine-mode), the default, or the native build with `--native`. Every app runs in both and matches in both (752/752 each); `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs` and `node difftest/startup.mjs` take the same flag and match 14/14, 3/3, 6/6 and 47/47 in both modes. `--engine` is still accepted and changes nothing. An app that worked in one mode only would be listed, with the reason, in the `excluded` table of `difftest/run.mjs`, and a full run would say that it skipped it; the table is empty. Everything but the candidate build, the cases and the comparison included, is the same in both modes.
 
 ::: tip Negative controls
-To check that the runner can actually fail, behavior in the runtime was temporarily broken and the difftest run again: route matching made case-sensitive, the `ParseIntPipe` message changed (params: 95/104), the lifecycle hook order reversed (di: 43/45), the interceptor chain nested in reverse (pipeline: 54/59), the cache key taken from `request.path` (cache-manager: 19/60), an env file winning over the process (config: 72/76), `get` not splitting property paths (config: 64/76), the runtime ignoring `x-request-id` (observe.mjs: 5/6), and more. Every change was reverted afterwards.
+To check that the runner can actually fail, behavior in the runtime was temporarily broken and the difftest run again: route matching made case-sensitive, the `ParseIntPipe` message changed (params: 95/104), the lifecycle hook order reversed (di: 43/45), the interceptor chain nested in reverse (pipeline: 54/59), the cache key taken from `request.path` (cache-manager: 19/60), an env file winning over the process (config: 72/76), `get` not splitting property paths (config: 64/76), the runtime ignoring `x-request-id` (observe.mjs: 5/6), the global prefix's conditional inverted (bootstrap-imported: 1/6), `Vary` dropped for a fixed CORS origin (cors-fixed: 1/16), and more. Every change was reverted afterwards.
 :::
 
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body parsing, `console.log` formatting) with a real Node.js process on thousands of generated inputs.
@@ -122,25 +131,29 @@ node corpus/real/analyze.mjs --write  # the blocker tables of corpus/real/README
 node --test corpus/real/test.mjs      # the harness's own tests, no network (also in CI)
 ```
 
-For each app the runner fetches the pinned commit, applies the Nest 11 bump, installs with the app's package manager without lifecycle scripts, and runs [`nest-ultrafast check --json`](./diagnostics#machine-readable-output) in two passes: **as-is**, the drop-in number, and, only where as-is stopped at a TypeScript error, **ts6-config**, where the tsconfig gets the TypeScript 5 defaults the app relies on (sources untouched, the tsconfig restored afterwards). Where a pass is supported it builds in engine and native mode. Everything is written to `corpus/real/results.json`, with every diagnostic of every pass except TypeScript's own errors past the first 200 per pass, which are counted per TS code (the full list stays in the gitignored cache). Measured on 2026-12-14 on macOS arm64 (Apple M5, 32 GB, Node.js 26.13.0).
+For each app the runner fetches the pinned commit, applies the Nest 11 bump, installs with the app's package manager without lifecycle scripts, and runs [`nest-ultrafast check --json`](./diagnostics#machine-readable-output) on the app as it is, the drop-in number. Where that stops at a TypeScript error, it also runs the app's own `tsc --noEmit` on the tsconfig `nest build` uses, to tell an app that does not type-check from one that type-checks with its own TypeScript but not with nest-ultrafast's. Where the check passes it builds in engine and native mode. (The earlier second pass, ts6-config, which edited compiler options, is retired: the frontend now reads a TypeScript 5 tsconfig with TypeScript 5's rules itself.) Everything is written to `corpus/real/results.json`, with every diagnostic except TypeScript's own errors past the first 200 per app, which are counted per TS code (the full list stays in the gitignored cache). Measured again at `0f99d65` on 2026-12-14 on macOS arm64 (Apple M5, 32 GB, Node.js 26.13.0), 246 s with cached installs.
 
-**Current state: 0 of 42 build, in either pass.** 41 were measured, and every one stops at `check` with located diagnostics from the frontend; none reached the wiring check or the lowering, so none was built or compared with real Nest. One app cannot be installed from its repository (`install_error`).
+**Current state: 0 of 42 build, as before.** 41 were measured, and every one stops at `check` with located diagnostics from the frontend; none reached the wiring check or the lowering, so none was built or compared with real Nest. One app cannot be installed from its repository (`install_error`). What changed since the first measurement (`results.json` at `5858dd0`):
 
-| Where the drop-in check (pass as-is) stops | Nest 12 apps | upgraded apps |
-| --- | --- | --- |
-| `NU0000`: TypeScript errors (2 of them: the tsconfig alone) | 4 | 20 |
-| the entry file `main.ts` (modules not read) | 9 | 1 |
-| `NU0008`: project layout | 2 | 1 |
-| modules read, other diagnostics | 4 | 0 |
-| install failed | 1 | 0 |
+| Where the drop-in check stops | before | before, pass ts6-config | now |
+| --- | ---: | ---: | ---: |
+| install failed | 1 | 1 | 1 |
+| `NU0000`, the app's own `tsc` fails too | 11 | 11 | 12 |
+| `NU0000`, the app's own `tsc` passes | 13 | 4 | 1 |
+| `NU0008`: project layout | 3 | 4 | 0 |
+| `main.ts` diagnostics only (`NU0006`, `NU0010`) | 14 | 22 | 21 |
+| module diagnostics (the modules were read) | 0 | 0 | 7 |
+| `NU0006` diagnostics, in all apps | 68 | 172 | 299 |
+| past the frontend, builds | 0 | 0 | 0 |
 
 What the data says:
 
-- **Not drop-in for apps on TypeScript 5.** nest-ultrafast type-checks with its own TypeScript 6.0.3. As they are, 24 apps stop at `NU0000`, 21 of them on TypeScript 5.9; on 13 of the 24 the app's own `tsc --noEmit` passes. Pass ts6-config, which only edits compiler options (`strict`, `esModuleInterop`, `types`, `rootDir`, `ignoreDeprecations`), gets 9 of the 24 past it. See the [known issues](./diagnostics#nu0000).
-- **Packages dominate.** Each app imports a median of 22 packages at run time that nest-ultrafast does not reproduce (5 `@nestjs/*`, 16 other npm packages), 454 different ones in all (21 `@nestjs/*`, 23 third-party Nest integrations, 410 other npm packages). By apps blocked: `@nestjs/swagger` 32 of 41, `@nestjs/schedule` 24, `@nestjs/jwt` 22, `@nestjs/throttler` 18, `@nestjs/passport` 17; passport-jwt 17, zod 17, helmet 16, nestjs-pino 15.
-- **One package at a time gets no app to build soon.** Fixing every known blocker in the order of apps blocked, no app reaches zero known blockers before the 76th fix. If application code could call any npm package, the same order gets 1 app to zero after 11 fixes, 3 after 14 and 6 after 20.
-- **The bootstrap is the first core blocker.** Statements next to `bootstrap()` in the entry file (13 apps), `bootstrap()` called in another form such as `.catch()` (11), the listen port from configuration (11), other code in `bootstrap()` (9), `app.use()` middleware (8), `app.get(ConfigService)` or `app.get(Logger)` (8).
-- **Nest 11 apps after the bump** all install, 13 of the 22 with a fallback (`--legacy-peer-deps` or the engines check off; 2 of the 20 Nest 12 apps needed one). 20 have a dependency whose peer range excludes the installed Nest or TypeScript, and 9 fail their own `tsc` after the bump, an upper bound, since the corpus does not measure them before it. Beyond that they hit the same blockers as the Nest 12 apps.
+- **TypeScript 5 is no longer the wall.** Of the 13 apps whose own `tsc` passed but which stopped at `NU0000`, 12 now get past it (the retired pass got 9). The one left, dyrectorio, has one error that TypeScript 6's checker reports and its own 5.9.3 does not; no compiler option turns it off. The other 12 at `NU0000` fail their own `tsc` too. See [`NU0000`](./diagnostics#nu0000).
+- **`NU0008` is gone.** A Nest monorepo project and two solution-style tsconfigs are read the way `nest build` reads them ([`NU0008`](./diagnostics#nu0008)).
+- **`main.ts` is where most apps stop now.** 28 apps have `NU0006` diagnostics (14 before), 299 in all (68), partly because the reader now lists every statement instead of stopping at the call form. New top blockers: other code in `bootstrap()` (21 apps: Swagger setup, helper calls, conditions), Express middleware and settings (9), entry-file statements (7), the `rawBody` and `logger` create options (6), `useStaticAssets` (4), signal handling (4), `enableVersioning` (3). The 7 apps whose modules are read now meet the language subset: 15 to 43 distinct core-feature blockers each.
+- **Packages dominate, unchanged.** Each app imports a median of 22 packages at run time that nest-ultrafast does not reproduce (5 `@nestjs/*`, 16 other npm packages), 454 different ones in all (21 `@nestjs/*`, 23 third-party Nest integrations, 410 other npm packages). By apps blocked: `@nestjs/swagger` 32 of 41, `@nestjs/schedule` 24, `@nestjs/jwt` 22, `@nestjs/throttler` 18, `@nestjs/passport` 17.
+- **Package by package against interop, re-estimated.** Fixing every known blocker in the order of apps blocked, no app reaches zero by the 75th fix, 1 does by the 100th and 3 by the 150th. If application code could call **any** npm package, 1 app reaches zero after 2 fixes, 2 after 12, 4 after 20, 6 after 30 and 10 after 50 (before: 1 after 11, 6 after 20). That is an **upper bound** for interop: it assumes every npm package runs, and the [JS-interop spike](./roadmap#this-round) found that an engine embedded in the binary runs only pure packages (120 of the 410 need Node's I/O, 5 are native addons; only 1 of 41 apps calls nothing but pure or shimmable ones).
+- **Nest 11 apps after the bump** all install, 13 of the 22 with a fallback (`--legacy-peer-deps` or the engines check off; 2 of the 20 Nest 12 apps needed one). 20 have a dependency whose peer range excludes the installed Nest or TypeScript, and 10 fail their own `tsc` after the bump, an upper bound, since the corpus does not measure them before it. Beyond that they hit the same blockers as the Nest 12 apps.
 
 Known blockers are a **lower bound**: a TypeScript error or a `main.ts` the frontend cannot read stops it before the rest, so the harness also counts the packages each app imports at run time from its source. The [roadmap](./roadmap#next) shows what was decided from these numbers. Every table, app by app, is in [corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md).
 
@@ -150,8 +163,8 @@ The corpus has no differential cases: only 3 of the 42 apps start without a data
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request, on `ubuntu-latest` with Node.js 22, in six jobs:
 
-1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `node --test corpus/real/test.mjs` (the [real-app corpus](#the-real-app-corpus) harness's tests, no network), then `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native` and `node difftest/observe.mjs --native`;
-2. **difftest (engine mode, the default)**: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs` and `node difftest/observe.mjs`;
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `node --test corpus/real/test.mjs` (the [real-app corpus](#the-real-app-corpus) harness's tests, no network), then `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`, `node difftest/observe.mjs --native` and `node difftest/startup.mjs --native`;
+2. **difftest (engine mode, the default)**: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs` and `node difftest/startup.mjs`;
 3. **corpus parity (matching apps, engine and native mode)**: every app committed as `matches` in `corpus/results.json`, per mode, is rebuilt in both modes from a fresh `results.json`, and the job fails unless each one is `matches` with every case matched in every mode it was committed as matching in;
 4. **rust-version (1.88)**: `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`;
 5. **npm install, build and serve without Rust**, on Linux (`linux-x64-gnu`) and on macOS (`darwin-arm64`): the launcher's tests, then the CLI and the engine are built, packed into the npm packages, published to a throwaway local registry and installed into a fresh copy of `hello-world` with `npm i -D nest-ultrafast`; the app is built with no `cargo` or `rustc` on `PATH`, and every one of its difftest cases is compared with real NestJS;

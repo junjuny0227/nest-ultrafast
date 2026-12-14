@@ -50,14 +50,23 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
 
-The type check uses nest-ultrafast's own TypeScript (6.0.3), not the application's. `NU0000` stops the frontend before anything else, so an app that hits it may have more diagnostics behind it.
+The type check uses nest-ultrafast's own TypeScript (6.0.3), not the application's (TypeScript 7 has no compiler API to load). What differs between the majors is mostly how a tsconfig is read, so on `main` (not in 0.2.1) the tsconfig is read with the rules of the TypeScript the application installs:
 
-::: warning Known issues
-Found by the [real-app corpus](./verification#the-real-app-corpus), not fixed yet, and first on the [roadmap](./roadmap#next):
+- **TypeScript 5.x installed.** Options the tsconfig (with its `extends`) leaves unset get TypeScript 5's defaults where TypeScript 6 changed them: `strict` (and `alwaysStrict`) false, `esModuleInterop` and `allowSyntheticDefaultImports` as TypeScript 5 derived them, every `node_modules/@types` package, `target`/`module`/`moduleResolution` as TypeScript 5 derived them, `noUncheckedSideEffectImports` false, and the `rootDir` TypeScript 5 inferred; `ignoreDeprecations` is `"6.0"`, because TypeScript 5 reports none of TypeScript 6's deprecations (`baseUrl`, `moduleResolution: node`).
+- **TypeScript 6 or 7 installed, or none**: read as TypeScript 6 reads it (with none, each error's help says so).
+- **TypeScript 4 installed**: read as TypeScript 6 reads it. No real-app corpus app installs TypeScript 4, there is no TypeScript 4 compiler at hand to prove a table against, and its default target ES3 cannot be set in TypeScript 6.
 
-- **A tsconfig written for TypeScript 5.** TypeScript 6 turns `strict` on when the tsconfig leaves it unset, includes no `@types` package unless `types` lists it, always interops CommonJS (`esModuleInterop`), wants `rootDir` where it cannot infer it, and reports `baseUrl` and `moduleResolution: node` as deprecated. An app that type-checks with its own TypeScript 5 can stop here: 24 of the 42 real apps did, and on 13 of them the app's own `tsc` passed (one of those is the next issue). Setting those options in the tsconfig got 9 of the 24 past `NU0000`.
-- **`TS5069` on `declarationMap`, a nest-ultrafast bug.** The frontend sets `composite: false` to emit in memory but leaves the tsconfig's `declarationMap` on, so an app whose own `tsc` passes can get `TS5069` (`declarationMap` without `declaration` or `composite`); 2 real apps did.
-:::
+`composite` is turned off to emit in memory, but what it implied stays (`declaration`, and `rootDir` at the tsconfig's directory), so a composite project with `declarationMap` no longer gets `TS5069` (a nest-ultrafast bug in 0.2.1).
+
+What no compiler option turns off, a change in TypeScript's checker between 5 and 6, stays an error, and its help says where it may come from:
+
+```txt
+error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
+  --> src/app/deploy/deploy.mapper.ts:627:38
+   = help: the application installs TypeScript 5.9.3: nest-ultrafast type-checks with TypeScript 6.0.3, reading the tsconfig with TypeScript 5's defaults and rules; if the application's own `tsc` does not report this error, it comes from a TypeScript 5 -> 6 difference no compiler option turns off
+```
+
+On the [real-app corpus](./verification#the-real-app-corpus), 12 of the 13 apps whose own `tsc` passes but which stopped here now get past `NU0000`; the 13th has the error above. `NU0000` stops the frontend before anything else, so an app that hits it may have more diagnostics behind it.
 
 ## NU0001: unsupported decorator {#nu0001}
 
@@ -131,27 +140,66 @@ After resolving the modules, the build also reports what only the resolution can
 
 ## NU0006: unsupported bootstrap {#nu0006}
 
-The entry file (`src/main.ts` unless `nest-cli.json` says otherwise) must declare a bootstrap function and call it. Inside: `const app = await NestFactory.create(RootModule);`, optionally `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, then `[await] app.listen(port)`. Statements after `await app.listen()` run once the server listens. The port is a number literal or `process.env.NAME ?? <number>` (or `||`).
+The entry file (found the way `nest start` finds it, see [`NU0008`](#nu0008)) must declare a bootstrap function and call it once. Inside: `const app = await NestFactory.create(RootModule);`, optionally `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, then `[await] app.listen(port)`. Statements after `await app.listen()` run once the server listens.
 
-```txt
-error[NU0006]: `app.enableCors();` is not supported yet
-  --> src/main.ts:6:3
+On `main` (not in 0.2.1), the forms real apps use are supported too, each compared with real Nest 12.6.3 in both build modes by the difftest and by `difftest/startup.mjs` ([Verification](./verification#current-result)):
+
+- **The function and the call**: `async function bootstrap()` or a `const` async arrow function, exported or imported from another file of the app; `bootstrap();`, `void bootstrap();`, `await bootstrap();` in an ES module, or `bootstrap().catch(handler)`. The handler may write `console.error`/`console.warn` lines (the error included) and `Logger` lines (without it), may set `process.exitCode`, and must end with `process.exit()` or `process.exit(n)`; a failed start (a hook throws, a bad or taken port, a host that does not resolve, a throw after `listen()`) then exits with that status, as on Node.
+- **`const`s** of literals, of `process.env` reads, of expressions over them and arrays of them, in the entry file, the bootstrap's file and the function.
+- **The port**: a number, `process.env.NAME` (alone, `??` or `||` a default), inside `Number(...)` or `parseInt(..., 10)`, a `const` holding one, or a value of `ConfigService` (below), with Node's `server.listen()` rules. **The host**, `app.listen(port, host)`: a string, a `const`, `process.env.NAME` (alone, `??` or `||`) or a `ConfigService` value; `await app.getUrl()` is Nest's (`0.0.0.0` becomes `127.0.0.1`, `::` becomes `[::1]`).
+- **`app.get()`** before `listen()`: `app.get(ConfigService)` (also with type arguments) with `get` and `getOrThrow` (nested keys, defaults, `{ infer: true }`), and `app.get(SomeService)` of a class the app provides, whose synchronous methods run on the instance the controllers get.
+- **Nest's `Logger`**: `new Logger()` and `new Logger(context)` in the entry file or the bootstrap, their `log`/`error`/`warn`/`debug`/`verbose`/`fatal` lines and the static `Logger.*` ones; the `logger` option (an array of levels, `true`, `false`), `bufferLogs`, `app.useLogger(false | levels | new Logger(ctx))`, `app.flushLogs()` and `NEST_LOG_LEVEL`. The lines go to stderr in the binary's own form ([known differences](./compatibility#behavior-that-is-not-reproduced)).
+- **CORS**: `app.enableCors()`, `app.enableCors(options)` and the `cors` option of `NestFactory.create()`, with the `cors` middleware's own semantics (2.8.6): `origin` as `'*'`, a string, `true` or an array of strings, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`, each known at build time.
+- **Create options**: `abortOnError` and `bufferLogs` with either value; a global prefix computed at build time from literals and `const`s.
+
+What is still not supported is a diagnostic with its reason. A probe app (a copy of `difftest/apps/bootstrap-config` with this `main.ts`, at `f2f7bd3`; help lines left out):
+
+```ts [src/main.ts]
+const ORIGINS = (process.env.ORIGINS ?? '').split(',');
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const config = app.get(ConfigService);
+  app.enableCors({ origin: ORIGINS });
+  app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
+  app.enableVersioning();
+  await app.listen(config.get('PORT') ?? 3000, () => console.log('up'));
+}
+
+bootstrap().then(() => console.log('started'));
 ```
 
-Since M9, `NestFactory.create(RootModule, options)` takes an options object, read option by option: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), and Nest's options given with Nest's default value, which change nothing: `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`. Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`:
+```txt
+error[NU0006]: unsupported statement in the entry file
+  --> src/main.ts:5:1
+error[NU0006]: `bootstrap().then(...)` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it
+  --> src/main.ts:16:13
+error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
+  --> src/main.ts:8:53
+error[NU0006]: `origin` of the CORS options: `ORIGINS` is not a literal
+  --> src/main.ts:10:28
+error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
+  --> src/main.ts:11:23
+error[NU0006]: `app.enableVersioning();` is not supported yet
+  --> src/main.ts:12:3
+error[NU0006]: a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`
+  --> src/main.ts:13:48
+```
+
+Also diagnosed: a `.catch()` handler that does not end with `process.exit()`, `process.on()`, `let`/`var`, `const`s computed by helper functions, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)` (real Nest throws there too) and a logger of another package or of the app (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, a RegExp or function `origin`, CORS options from `process.env`, `httpsOptions` (the binary serves HTTP only), Swagger setup and an HTTP adapter as the second argument (`new FastifyAdapter()`).
+
+`NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`:
 
 ```txt
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
 error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
   --> src/main.ts:8:5
-error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet: the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet
+error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
   --> src/main.ts:9:5
 error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
   --> src/main.ts:11:5
 ```
-
-`cors: true` (CORS is not reproduced yet), `httpsOptions` (the binary serves HTTP only), an HTTP adapter as the second argument (`new FastifyAdapter()`) and a host argument to `app.listen()` are reported here too.
 
 ## NU0007: unsupported class member {#nu0007}
 
@@ -166,13 +214,19 @@ Also: class inheritance (`implements` is fine), constructor bodies, injection de
 
 ## NU0008: project setup {#nu0008}
 
-The application root cannot be loaded as a Nest project.
+The application root cannot be loaded as a Nest project. On `main` (not in 0.2.1), the frontend reads the tsconfig and the entry file the way `nest build` and `nest start` do:
+
+- **nest-cli.json**: `nest-cli.json` or `.nest-cli.json` in the application directory; without one, a [Nest monorepo](https://docs.nestjs.com/cli/monorepo) workspace above it whose `projects` has the directory as `root` (`--app apps/admin` reads the `admin` project, as `nest build admin` does).
+- **tsconfig**: `compilerOptions.tsConfigPath`, else the tsc builder's `configPath`, else `tsconfig.build.json`, else `tsconfig.json`. A solution-style tsconfig (`files: []` and `references`, as Nx writes) is not a program: the program is the first referenced project that holds the entry file, and only it is type-checked.
+- **entry file**: `entryFile` and `sourceRoot` name a file of the build output (`nest start` runs `<outDir>/<sourceRoot>/<entryFile>.js`, else `<outDir>/<entryFile>.js`); the entry is the source file TypeScript compiles to it. Without such an output (no outDir, another builder), it is `<sourceRoot>/<entryFile>.ts`.
 
 ```txt
-error[NU0008]: entry file src/main.ts is not part of the TypeScript program
-  --> src/main.ts:1:1
-   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig
+error[NU0008]: entry file src/backend/src/server.ts is not part of the TypeScript program
+  --> src/backend/src/server.ts:1:1
+   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig; `nest start` runs dist/src/backend/src/server.js, else dist/backend/src/server.js, and no source file compiles to either
 ```
+
+Other messages: `no tsconfig.json in the application root`, an entry that is not part of the program of any project a solution tsconfig references, a `tsConfigPath` that does not exist, and `cannot parse nest-cli.json`. On the [real-app corpus](./verification#the-real-app-corpus), the 3 apps that stopped here get past it now.
 
 ## NU0009: dependency injection that Nest rejects at startup {#nu0009}
 
@@ -279,13 +333,13 @@ A `--native` build on a machine without cargo stops with ``cannot run `cargo`: R
 
 ## Machine-readable output: `check --json` {#machine-readable-output}
 
-On `main`, not yet released (0.2.1 does not have it): `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` (macOS arm64, 2026-12-15); the unsupported line holds all 10 diagnostics of the test fixture, two shown here, with the help text cut:
+On `main`, not yet released (0.2.1 does not have it): `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `f2f7bd3` (macOS arm64, 2026-12-15); the unsupported line holds all 10 diagnostics of the test fixture, two shown here, with the help text cut:
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```

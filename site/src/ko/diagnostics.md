@@ -50,14 +50,23 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
 
-타입 검사는 애플리케이션의 TypeScript가 아니라 nest-ultrafast 자체의 TypeScript(6.0.3)로 합니다. `NU0000`은 다른 무엇보다 먼저 프론트엔드를 멈추므로, 이 오류가 난 앱에는 그 뒤에 진단이 더 있을 수 있습니다.
+타입 검사는 애플리케이션의 TypeScript가 아니라 nest-ultrafast 자체의 TypeScript(6.0.3)로 합니다(TypeScript 7에는 불러올 컴파일러 API가 없습니다). 메이저 버전 사이에서 달라지는 것은 주로 tsconfig를 읽는 방식이므로, `main`(0.2.1에는 없음)에서는 애플리케이션이 설치한 TypeScript의 규칙으로 tsconfig를 읽습니다.
 
-::: warning 알려진 문제
-[실제 앱 코퍼스](./verification#the-real-app-corpus)가 찾았고, 아직 고치지 않았으며, [로드맵](./roadmap#next)에서 가장 먼저 다룹니다.
+- **TypeScript 5.x 설치.** tsconfig(`extends` 포함)가 정하지 않은 옵션 중 TypeScript 6이 바꾼 것은 TypeScript 5의 기본값을 씁니다. `strict`(와 `alwaysStrict`)는 false, `esModuleInterop`과 `allowSyntheticDefaultImports`는 TypeScript 5가 유도한 대로, `node_modules/@types` 패키지는 모두 포함, `target`/`module`/`moduleResolution`은 TypeScript 5가 유도한 대로, `noUncheckedSideEffectImports`는 false, `rootDir`은 TypeScript 5가 추론한 값입니다. `ignoreDeprecations`는 `"6.0"`입니다. TypeScript 5는 TypeScript 6의 폐기 예정 경고(`baseUrl`, `moduleResolution: node`)를 하나도 보고하지 않기 때문입니다.
+- **TypeScript 6이나 7 설치, 또는 설치 안 함**: TypeScript 6이 읽는 대로 읽습니다(설치 안 함이면 각 오류의 도움말이 그렇게 말합니다).
+- **TypeScript 4 설치**: TypeScript 6이 읽는 대로 읽습니다. 실제 앱 코퍼스에 TypeScript 4를 설치한 앱이 없고, 그런 표를 증명할 TypeScript 4 컴파일러도 없으며, 그 기본 target인 ES3는 TypeScript 6에서 설정할 수 없습니다.
 
-- **TypeScript 5용으로 쓴 tsconfig.** TypeScript 6은 tsconfig가 `strict`를 정하지 않으면 켜고, `types`에 없는 `@types` 패키지는 포함하지 않으며, CommonJS를 항상 interop하고(`esModuleInterop`), 추론할 수 없는 곳에서는 `rootDir`을 요구하며, `baseUrl`과 `moduleResolution: node`를 폐기 예정으로 보고합니다. 그래서 자체 TypeScript 5로는 타입 검사를 통과하는 앱도 여기서 멈출 수 있습니다. 실제 앱 42개 중 24개가 그랬고, 그중 13개는 앱 자체의 `tsc`가 통과했습니다(그중 하나는 다음 문제). tsconfig에 이 옵션들을 정해 주면 24개 중 9개가 `NU0000`을 넘었습니다.
-- **`declarationMap`에서 나는 `TS5069`, nest-ultrafast의 버그.** 프론트엔드는 메모리 안에서 출력하려고 `composite: false`를 설정하지만 tsconfig의 `declarationMap`은 켜 둡니다. 그래서 자체 `tsc`가 통과하는 앱도 `TS5069`(`declaration`이나 `composite` 없는 `declarationMap`)를 받을 수 있습니다. 실제 앱 2개가 그랬습니다.
-:::
+메모리 안에서 출력하려고 `composite`는 끄지만, 그것이 함께 켜던 것(`declaration`, tsconfig 디렉터리의 `rootDir`)은 남깁니다. 그래서 `declarationMap`을 쓰는 composite 프로젝트도 더 이상 `TS5069`를 받지 않습니다(0.2.1의 nest-ultrafast 버그).
+
+어떤 컴파일러 옵션으로도 끌 수 없는 것, 즉 5와 6 사이에 바뀐 TypeScript 체커의 차이는 오류로 남고, 도움말이 그 출처를 알려 줍니다.
+
+```txt
+error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
+  --> src/app/deploy/deploy.mapper.ts:627:38
+   = help: the application installs TypeScript 5.9.3: nest-ultrafast type-checks with TypeScript 6.0.3, reading the tsconfig with TypeScript 5's defaults and rules; if the application's own `tsc` does not report this error, it comes from a TypeScript 5 -> 6 difference no compiler option turns off
+```
+
+[실제 앱 코퍼스](./verification#the-real-app-corpus)에서 앱 자체의 `tsc`는 통과하지만 여기서 멈추던 13개 중 12개가 이제 `NU0000`을 지납니다. 13번째가 위의 오류입니다. `NU0000`은 다른 무엇보다 먼저 프론트엔드를 멈추므로, 이 오류가 난 앱에는 그 뒤에 진단이 더 있을 수 있습니다.
 
 ## NU0001: 지원하지 않는 데코레이터 {#nu0001}
 
@@ -131,27 +140,66 @@ error[NU0005]: `durable` in a custom provider is not supported yet
 
 ## NU0006: 지원하지 않는 부트스트랩 {#nu0006}
 
-엔트리 파일(`nest-cli.json`에 다른 설정이 없으면 `src/main.ts`)은 부트스트랩 함수를 선언하고 호출해야 합니다. 그 안에는 `const app = await NestFactory.create(RootModule);`, 선택적으로 `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, 그리고 `[await] app.listen(port)`가 옵니다. `await app.listen()` 뒤의 문장은 서버가 listen을 시작한 뒤 실행됩니다. 포트는 숫자 리터럴이거나 `process.env.NAME ?? <number>`(또는 `||`)입니다.
+엔트리 파일(`nest start`가 찾는 방식으로 찾음, [`NU0008`](#nu0008) 참고)은 부트스트랩 함수를 선언하고 한 번 호출해야 합니다. 그 안에는 `const app = await NestFactory.create(RootModule);`, 선택적으로 `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, 그리고 `[await] app.listen(port)`가 옵니다. `await app.listen()` 뒤의 문장은 서버가 listen을 시작한 뒤 실행됩니다.
 
-```txt
-error[NU0006]: `app.enableCors();` is not supported yet
-  --> src/main.ts:6:3
+`main`(0.2.1에는 없음)에서는 실제 앱이 쓰는 형태도 지원하며, 각각 차등 테스트와 `difftest/startup.mjs`가 두 빌드 모드에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)).
+
+- **함수와 호출**: `async function bootstrap()`이나 async 화살표 함수의 `const`, export하거나 앱의 다른 파일에서 import한 것. `bootstrap();`, `void bootstrap();`, ES 모듈의 `await bootstrap();`, 또는 `bootstrap().catch(handler)`. 핸들러는 `console.error`/`console.warn` 줄(오류 포함)과 `Logger` 줄(오류 제외)을 쓸 수 있고, `process.exitCode`를 정할 수 있으며, `process.exit()`이나 `process.exit(n)`으로 끝나야 합니다. 그러면 실패한 시작(훅이 throw, 잘못됐거나 사용 중인 포트, 해석되지 않는 호스트, `listen()` 뒤의 throw)은 Node처럼 그 상태 코드로 종료합니다.
+- **`const`**: 리터럴, `process.env` 읽기, 그것들로 만든 식, 그것들의 배열. 엔트리 파일, 부트스트랩이 있는 파일, 함수 안에서.
+- **포트**: 숫자, `process.env.NAME`(단독, 또는 `??`나 `||` 기본값), 그것을 감싼 `Number(...)`나 `parseInt(..., 10)`, 그런 값을 담은 `const`, 또는 `ConfigService`의 값(아래). Node의 `server.listen()` 규칙을 따릅니다. **호스트**, `app.listen(port, host)`: 문자열, `const`, `process.env.NAME`(단독, `??`, `||`), 또는 `ConfigService`의 값. `await app.getUrl()`은 Nest와 같습니다(`0.0.0.0`은 `127.0.0.1`, `::`는 `[::1]`).
+- **`app.get()`**(`listen()` 전): `get`과 `getOrThrow`(중첩 키, 기본값, `{ infer: true }`)를 쓰는 `app.get(ConfigService)`(타입 인자가 있어도 됨), 그리고 앱이 제공하는 클래스의 `app.get(SomeService)`. 그 동기 메서드는 컨트롤러가 받는 것과 같은 인스턴스에서 실행됩니다.
+- **Nest의 `Logger`**: 엔트리 파일이나 부트스트랩의 `new Logger()`, `new Logger(context)`, 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄과 정적 `Logger.*` 줄. `logger` 옵션(레벨 배열, `true`, `false`), `bufferLogs`, `app.useLogger(false | levels | new Logger(ctx))`, `app.flushLogs()`, `NEST_LOG_LEVEL`. 줄은 바이너리 고유의 형태로 stderr에 갑니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
+- **CORS**: `app.enableCors()`, `app.enableCors(options)`, `NestFactory.create()`의 `cors` 옵션. `cors` 미들웨어(2.8.6) 자체의 의미를 따릅니다. `origin`은 `'*'`, 문자열, `true`, 문자열 배열이고, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`이며, 각각 빌드 시점에 알 수 있어야 합니다.
+- **생성 옵션**: `abortOnError`와 `bufferLogs`는 어느 값이든 받습니다. 전역 접두사는 리터럴과 `const`로 빌드 시점에 계산할 수 있습니다.
+
+아직 지원하지 않는 것은 이유와 함께 진단이 됩니다. 프로브 앱(`difftest/apps/bootstrap-config`를 복사하고 `main.ts`를 아래처럼 바꾼 것, `f2f7bd3` 기준, 도움말 줄은 생략)의 결과입니다.
+
+```ts [src/main.ts]
+const ORIGINS = (process.env.ORIGINS ?? '').split(',');
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const config = app.get(ConfigService);
+  app.enableCors({ origin: ORIGINS });
+  app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
+  app.enableVersioning();
+  await app.listen(config.get('PORT') ?? 3000, () => console.log('up'));
+}
+
+bootstrap().then(() => console.log('started'));
 ```
 
-M9부터 `NestFactory.create(RootModule, options)`는 옵션 객체를 받아 옵션 하나하나를 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다: `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`. 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다.
+```txt
+error[NU0006]: unsupported statement in the entry file
+  --> src/main.ts:5:1
+error[NU0006]: `bootstrap().then(...)` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it
+  --> src/main.ts:16:13
+error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
+  --> src/main.ts:8:53
+error[NU0006]: `origin` of the CORS options: `ORIGINS` is not a literal
+  --> src/main.ts:10:28
+error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
+  --> src/main.ts:11:23
+error[NU0006]: `app.enableVersioning();` is not supported yet
+  --> src/main.ts:12:3
+error[NU0006]: a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`
+  --> src/main.ts:13:48
+```
+
+그 밖에도 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, `process.on()`, `let`/`var`, 헬퍼 함수로 계산한 `const`, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지나 앱의 로거(`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, RegExp나 함수 `origin`, `process.env`에서 읽은 CORS 옵션, `httpsOptions`(바이너리는 HTTP만 제공), Swagger 설정, 두 번째 인자로 준 HTTP 어댑터(`new FastifyAdapter()`).
+
+`NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다.
 
 ```txt
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
 error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
   --> src/main.ts:8:5
-error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet: the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet
+error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
   --> src/main.ts:9:5
 error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
   --> src/main.ts:11:5
 ```
-
-`cors: true`(CORS는 아직 재현하지 않음), `httpsOptions`(바이너리는 HTTP만 제공), 두 번째 인자로 준 HTTP 어댑터(`new FastifyAdapter()`), `app.listen()`의 host 인자도 여기서 보고합니다.
 
 ## NU0007: 지원하지 않는 클래스 멤버 {#nu0007}
 
@@ -166,13 +214,19 @@ error[NU0007]: `static` fields are not supported yet
 
 ## NU0008: 프로젝트 설정 {#nu0008}
 
-애플리케이션 루트를 Nest 프로젝트로 읽을 수 없습니다.
+애플리케이션 루트를 Nest 프로젝트로 읽을 수 없습니다. `main`(0.2.1에는 없음)에서 프론트엔드는 tsconfig와 엔트리 파일을 `nest build`, `nest start`와 같은 방식으로 읽습니다.
+
+- **nest-cli.json**: 애플리케이션 디렉터리의 `nest-cli.json`이나 `.nest-cli.json`. 없으면, 그 디렉터리를 `root`로 하는 `projects`가 있는 상위의 [Nest 모노레포](https://docs.nestjs.com/cli/monorepo) 워크스페이스(`--app apps/admin`은 `nest build admin`처럼 `admin` 프로젝트를 읽음).
+- **tsconfig**: `compilerOptions.tsConfigPath`, 없으면 tsc 빌더의 `configPath`, 없으면 `tsconfig.build.json`, 없으면 `tsconfig.json`. 솔루션 형태 tsconfig(Nx가 쓰는 `files: []`와 `references`)는 프로그램이 아닙니다. 엔트리 파일을 담은 첫 번째 참조 프로젝트가 프로그램이며, 그것만 타입 검사합니다.
+- **엔트리 파일**: `entryFile`과 `sourceRoot`는 빌드 출력의 파일을 가리킵니다(`nest start`는 `<outDir>/<sourceRoot>/<entryFile>.js`, 없으면 `<outDir>/<entryFile>.js`를 실행). 엔트리는 TypeScript가 그 파일로 컴파일하는 소스 파일입니다. 그런 출력이 없으면(outDir 없음, 다른 빌더) `<sourceRoot>/<entryFile>.ts`입니다.
 
 ```txt
-error[NU0008]: entry file src/main.ts is not part of the TypeScript program
-  --> src/main.ts:1:1
-   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig
+error[NU0008]: entry file src/backend/src/server.ts is not part of the TypeScript program
+  --> src/backend/src/server.ts:1:1
+   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig; `nest start` runs dist/src/backend/src/server.js, else dist/backend/src/server.js, and no source file compiles to either
 ```
+
+그 밖의 메시지: `no tsconfig.json in the application root`, 솔루션 tsconfig가 참조하는 어느 프로젝트의 프로그램에도 없는 엔트리, 존재하지 않는 `tsConfigPath`, `cannot parse nest-cli.json`. [실제 앱 코퍼스](./verification#the-real-app-corpus)에서 여기서 멈추던 앱 3개는 이제 지나갑니다.
 
 ## NU0009: Nest가 시작 시 거부하는 의존성 주입 {#nu0009}
 
@@ -279,13 +333,13 @@ cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Ru
 
 ## 기계가 읽는 출력: `check --json` {#machine-readable-output}
 
-`main`에 있으며 아직 배포하지 않았습니다(0.2.1에는 없음). `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 10개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
+`main`에 있으며 아직 배포하지 않았습니다(0.2.1에는 없음). `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `f2f7bd3`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 10개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```

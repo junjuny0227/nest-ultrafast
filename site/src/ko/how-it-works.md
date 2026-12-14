@@ -34,7 +34,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 3), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 5), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -51,7 +51,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 ## 프론트엔드: 프로그램에 대한 사실 {#frontend-facts-about-the-program}
 
-- `nest build`와 같은 방식으로 프로젝트를 읽고 **전체 타입 검사**를 합니다. `tsc`가 거부하는 프로그램은 `NU0000`으로 보고하고 번역하지 않습니다.
+- `nest build`, `nest start`와 같은 방식으로 프로젝트를 읽고(`nest-cli.json`이나 Nest 모노레포 워크스페이스, `tsConfigPath`, 솔루션 형태 tsconfig, `nest start`가 실행하는 엔트리. [`NU0008`](./diagnostics#nu0008)) 자체 TypeScript 6.0.3으로 **전체 타입 검사**를 합니다. `tsc`가 거부하는 프로그램은 `NU0000`으로 보고하고 번역하지 않습니다. `main`에서는 TypeScript 5를 설치한 앱의 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽습니다. 그런 앱에 TypeScript 6이 바꾼 것은 체커가 아니라 주로 그 기본값이기 때문입니다([`NU0000`](./diagnostics#nu0000)). CLI는 프론트엔드를 16 GB 힙 한도로 실행하며, `NEST_ULTRAFAST_NODE_OPTIONS`로 바꿀 수 있습니다.
 - 데코레이터와 `NestFactory`를 **심볼 해석**으로, 즉 로컬 이름이 아니라 심볼이 선언된 곳(`@nestjs/common`, `@nestjs/core`)으로 식별합니다. `import { Get as Read }`도 동작하고, `Get`이라는 이름의 로컬 함수를 Nest의 것으로 착각하지 않습니다.
 - 각 의존성의 **토큰**을 TypeScript가 `design:paramtypes`에 쓰는 방식 그대로, 또는 `@Inject(token)`이 가리키는 값으로 기록합니다.
 - **데코레이터가 실행되는 동안 클래스 참조가 무엇으로 평가되는지** 기록합니다. Node가 로드하는 순서대로 엔트리 파일부터 파일을 따라가며, 아직 로드 중인 파일의 클래스 참조를 `undefined`(CommonJS) 또는 `ReferenceError`(ES 모듈)로 표시합니다. 순환 import가 Nest 앱을 깨뜨리는 방식이 바로 이것이고, Nest의 오류도 이를 보고합니다.
@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
-- **지금 실행하는 것.** 차등 테스트 앱 열다섯 개 모두가 엔진 모드에서 실제 Nest와 일치하고(656/656 케이스, M9부터 기본 `nest new` 앱과 `@nestjs/config` 앱 세 개 포함), 연결 오류 14개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
+- **지금 실행하는 것.** 차등 테스트 앱 23개 모두가 엔진 모드에서 실제 Nest와 일치하고(752/752 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 그리고 `main`에서는 `main.ts` 앱 여덟 개 포함), 연결 오류 14개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 47개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
 - **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
@@ -139,7 +139,9 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 
 | 모듈 | 재현하는 것 |
 | --- | --- |
-| `server.rs` | tokio 위의 hyper HTTP/1.1 서버. Node처럼 듀얼 스택, 헤더 값은 Latin-1로 읽음 |
+| `server.rs` | tokio 위의 hyper HTTP/1.1 서버. Node처럼 듀얼 스택이거나 `app.listen()`이 지정한 호스트, 헤더 값은 Latin-1로 읽음, 실패한 시작의 종료 상태 |
+| `cors.rs` | `app.enableCors()`와 `cors` 옵션의 `cors` 미들웨어(2.8)(`main`) |
+| `log.rs` | Nest의 `Logger`: `ConsoleLogger`의 인자 해석, 로그 레벨, `bufferLogs`, `useLogger()`(`main`) |
 | `router.rs`, `path_pattern.rs` | Express 5 매칭, `setGlobalPrefix()` 제외 규칙용 path-to-regexp 8 문법 |
 | `querystring.rs`, `body.rs`, `request.rs` | `req.query`, Nest 기본 JSON·urlencoded 파서, `@Param`/`@Query`/`@Body`/`@Headers`가 읽는 값 |
 | `pipes.rs`, `pipeline.rs`, `validation.rs` | 파싱 파이프, router execution context(가드, 인터셉터, 파이프), `ValidationPipe` |

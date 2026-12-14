@@ -28,21 +28,35 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
     - 실제 `.env` 파일과 `process.env` 의미를 따르는 [`@nestjs/config`](./packages#nestjs-config)(12.1.1로 차등 테스트), 그리고 번역된 코드의 `process.env.NAME`.
     - 차등 테스트는 앱 15개, 두 모드 모두 656/656이 됐고, `difftest/observe.mjs`가 Observe의 로그 줄을 비교하며(6/6), CI 워크플로가 push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만들어 확인합니다.
 
-    코퍼스는 39개 중 8개 빌드, 6개 일치 그대로입니다. `@nestjs/config`를 쓰는 유일한 샘플(`39-file-storage`)은 여전히 `@nestjs/storage` 등이 필요하고, `nest new` 앱은 샘플이 아니기 때문입니다. M9의 다음 일: 코퍼스 데이터가 가장 많이 풀어 준다고 말하는 것, 그리고 실제 앱이 다음으로 쓰는 `@nestjs/config` 옵션(`expandVariables`, `KEY`로 네임스페이스 주입).
+    코퍼스는 39개 중 8개 빌드, 6개 일치 그대로입니다. `@nestjs/config`를 쓰는 유일한 샘플(`39-file-storage`)은 여전히 `@nestjs/storage` 등이 필요하고, `nest new` 앱은 샘플이 아니기 때문입니다.
 
     0.2.1로 배포: [테스트한 범위 버전 정책](./packages#version-policy). 지원하는 모든 패키지, 그 패키지가 실행하는 패키지, Nest 코어가 정확한 버전 하나 대신 테스트한 버전부터 다음 메이저 전까지(0.x는 다음 마이너 전까지) 받아들이며, Nest 코어는 `>=12.6.2 <13.0.0`입니다([알려진 차이](./compatibility#what-the-behavior-is-compared-against)). [매일 실행하는 drift 워크플로](./verification#the-drift-workflow)가 범위 안의 최신 버전을 두 모드로 차등 테스트합니다.
 
-    0.2.1 이후 `main`에 추가: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개와, 이를 위한 `nest-ultrafast check --json`. **42개 중 아직 빌드되는 앱은 없으며**, 순위를 매긴 차단 요인이 다음 일을 정했습니다.
+    0.2.1 이후 `main`에 추가했고 아직 배포하지 않은 것: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개, 이를 위한 `nest-ultrafast check --json`, 그리고 [이번 라운드](#this-round). **42개 중 아직 빌드되는 앱은 없습니다.**
+
+## 이번 라운드 {#this-round}
+
+2026-12-14, 실제 앱 코퍼스를 보고 소유자가 이번 라운드를 정했습니다. `main`에서 완료했고 아직 배포하지 않았습니다(현재 릴리스는 0.2.1).
+
+13. **값싼 수정을 먼저 하고, 실제 앱 코퍼스를 다시 측정합니다.**
+    - TypeScript 5를 설치한 앱은 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽고, `TS5069` 버그(`composite: false`인데 `declarationMap`을 남겨 둠)를 고쳤습니다([`NU0000`](./diagnostics#nu0000)).
+    - tsconfig와 엔트리 파일을 `nest build`, `nest start`와 같은 방식으로 고릅니다. `tsConfigPath`, 솔루션 형태 tsconfig, 빌드 출력에서 거꾸로 찾는 엔트리, Nest 모노레포 프로젝트입니다([`NU0008`](./diagnostics#nu0008)). 프론트엔드는 16 GB 힙 한도로 실행합니다.
+    - 실제 앱이 쓰는 `main.ts` 형태([목록](./diagnostics#nu0006)): CORS, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `app.get()`, Nest의 `Logger`와 `useLogger()`, `bootstrap().catch()`, `const` 화살표 함수이거나 import한 부트스트랩. 차등 테스트는 앱 23개, 두 모드 모두 752/752가 됐고, `difftest/startup.mjs`가 시작 과정 자체를 비교합니다(47/47).
+    - `0f99d65`에서 다시 측정한 코퍼스: 앱 자체의 `tsc`가 통과하는 13개 중 12개가 `NU0000`을 지나고, `NU0008`에서 멈추는 앱은 없으며, 7개가 `main.ts`를 지나 모듈까지 읽히고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#the-real-app-corpus)).
+14. **JavaScript 인터롭 스파이크**: 바이너리 안의 JavaScript 엔진이 실제 npm 패키지 코드를 실행할 수 있는지, 비용은 얼마인지. Apple M5에서 Node 26.13.0과 비교해 측정했고 [docs/design/js-interop-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md)에 정리했습니다.
+    - Rust 호스트에 넣은 QuickJS, Boa, V8 모두 zod, uuid, bcryptjs, jsonwebtoken, helmet으로 만든 차등 케이스 35개 중 34개에서 Node와 일치했습니다(jose는 어느 엔진에도 없는 WebCrypto가 필요). 다만 Node 내장 모듈 아홉 개의 shim이 있어야 했습니다.
+    - QuickJS는 1.9 MB를 더하고 패키지 코드를 Node보다 4~19배 느리게 실행합니다(패키지가 많은 라우트에서 코어당 Node 요청 수의 0.11~0.49). V8은 Node 속도(코어당 1.1~1.4배)지만 44 MB를 더합니다. Boa는 10.8 MB를 더하고 10~110배 느립니다.
+    - 어느 엔진도 Node의 API를 가져오지 않습니다. 코퍼스 앱이 호출하는 npm 패키지 410개 중 120개는 Node의 I/O가 필요하고 5개는 네이티브 애드온이며, 순수하거나 shim으로 대신할 수 있는 패키지만 호출하는 앱은 41개 중 1개뿐입니다.
+    - Node 자체를 파일 하나로 만든 것(Node single executable application)은 148 MB이고, 118 ms 만에 준비되며, 유휴 시 96 MiB이고, 무엇이든 실행합니다.
+
+    권고: **JS 인터롭을 다음 마일스톤으로 삼지 말 것**. 그래도 원한다면 효과가 있는 가장 작은 마일스톤은 순수 패키지만 다루는 QuickJS이며, 그 밖의 import는 모두 위치가 표시된 `NU0010`입니다.
+15. **이번 라운드가 아닌 것: 패키지별 지원**(Swagger부터). `@nestjs/swagger`가 가장 많은 앱(41개 중 32개)을 막지만, 그것만 지원해서는 빌드되는 앱이 하나도 생기지 않습니다.
 
 ## 다음 {#next}
 
-2026-12-14, 실제 앱 코퍼스를 보고 소유자가 다음 단계를 정했습니다.
+이번 라운드가 끝나면 소유자가 정합니다. 근거는 서로 다른 방향을 가리키는 두 가지이며, 함께 봐야 합니다. 다시 측정한 코퍼스는, 애플리케이션 코드가 어떤 npm 패키지든 호출할 수 있다면 2번째 수정 뒤에 1개, 30번째 뒤에 6개 앱이 알려진 차단 요인 0이 되지만, 패키지를 하나씩 지원하면 첫 앱까지 약 100번의 수정이 걸린다고 말합니다. 스파이크는 바이너리에 넣은 엔진이 순수 패키지만 실행한다고 말합니다. 그래서 그 추정은 인터롭이 닿지 못하는 상한이고(순수하거나 shim으로 대신할 수 있는 npm 패키지만 쓰는 앱은 41개 중 1개), 스파이크는 인터롭 마일스톤에 반대하는 권고를 냅니다.
 
-13. **값싼 수정을 먼저 하고, 실제 앱 코퍼스를 다시 측정합니다.** TypeScript 5용으로 쓴 tsconfig와의 호환(그대로 두면 24개 앱이 `NU0000`에서 멈추고, 그중 13개는 앱 자체의 `tsc`가 통과), 실제 앱이 쓰는 `main.ts`/부트스트랩 형태(가장 많은 앱을 막는 코어 요인: `bootstrap()` 옆의 문장 13개 앱, 다른 형태로 부르는 `bootstrap()` 11개, 설정에서 읽는 listen 포트 11개), 그리고 `TS5069` 버그(`composite: false`인데 `declarationMap`을 남겨 둠, 2개 앱)입니다. 이것이 먼저인 이유: 알려진 차단 요인은 하한입니다. TypeScript 오류나 프론트엔드가 읽지 못하는 `main.ts`가 그 뒤의 모든 것을 가리기 때문입니다. 이 수정들은 값싸고, 다음 측정이 그 뒤에 무엇이 있는지 보여 줍니다.
-14. **병행해서 JavaScript 인터롭 스파이크**: 실제 npm 패키지 코드를 실행하는 JavaScript 엔진을 바이너리에 넣는 실험입니다. 데이터가 그쪽을 가리킵니다. 막는 앱 수 순서대로 패키지를 하나씩 지원하면 76번째 수정 전에는 알려진 차단 요인이 0인 앱이 하나도 없지만, 임의의 npm 호출을 허용하면 11번째 수정 뒤에 1개, 20번째 뒤에 6개 앱이 0이 됩니다. 스파이크는 약속이 아니라 실험이며, 그 결과가 인터롭을 다음 마일스톤으로 삼을지 정합니다.
-15. **다음이 아닌 것: 패키지별 지원**(Swagger부터). `@nestjs/swagger`가 가장 많은 앱(41개 중 32개)을 막지만, 그것만 지원해서는 빌드되는 앱이 하나도 생기지 않습니다.
-
-그 뒤: **예외 필터**와 남은 코어 부트스트랩 호출(Nest 기본값이 아닌 `NestFactory.create()` 옵션, 예를 들어 `cors: true`와 `logger`, server-sent events, 독립 실행 애플리케이션 컨텍스트), 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
+그 뒤: **예외 필터**와 코퍼스가 이제 보여 주는 코어 부트스트랩 호출(`app.use()` 미들웨어, `enableVersioning`, `rawBody`, `useStaticAssets`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), server-sent events, 독립 실행 애플리케이션 컨텍스트, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 
 ## 호환성 원장 {#the-compatibility-ledger}
 

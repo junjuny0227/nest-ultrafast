@@ -124,7 +124,9 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 ```
 
-An unsupported app gives `"status":"unsupported"`, the stage and every diagnostic with its location; see [machine-readable output](./diagnostics#machine-readable-output). The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`). It is type-checked with nest-ultrafast's own TypeScript 6.0.3: a tsconfig written for TypeScript 5 can stop at [`NU0000`](./diagnostics#nu0000) although the app's own `tsc` passes, a known issue the [roadmap](./roadmap#next) takes on first.
+An unsupported app gives `"status":"unsupported"`, the stage and every diagnostic with its location; see [machine-readable output](./diagnostics#machine-readable-output). The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`); on `main`, also `tsConfigPath`, solution-style tsconfigs, the entry mapped back from the build output and Nest monorepo projects ([`NU0008`](./diagnostics#nu0008)). It is type-checked with nest-ultrafast's own TypeScript 6.0.3; on `main`, the tsconfig of an app that installs TypeScript 5 is read with TypeScript 5's defaults and rules, so an app whose own `tsc` passes gets past [`NU0000`](./diagnostics#nu0000) (in 0.2.1 it could stop there).
+
+`main.ts` may be written the way real apps write it (on `main`, not in 0.2.1): a bootstrap that is a `const` arrow function or imported, `bootstrap().catch()` ending in `process.exit()`, `const`s of literals and `process.env`, the port and host from `process.env` or `ConfigService`, `app.get()`, Nest's `Logger`, `useLogger()` and `app.enableCors()`. The full list, and what is still diagnosed, is under [`NU0006`](./diagnostics#nu0006).
 
 An installed CLI finds the frontend in the `nest-ultrafast` package and the engine next to itself in `@nest-ultrafast/<platform>`; both must be the same version. A CLI built in a checkout finds `frontend/index.mjs`, the engine `target/release/nest-ultrafast-engine` and, for `--native`, `crates/nest-ultrafast-runtime` in that checkout. `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` and `NEST_ULTRAFAST_RUNTIME` point elsewhere. A missing engine, an engine of another LIR version or a file that is not an engine fails the build with a message that says which and how to fix it; there is no silent fallback to cargo.
 
@@ -137,7 +139,7 @@ An installed CLI finds the frontend in the `nest-ultrafast` package and the engi
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-The result is the same `<app>/dist/app`, run the same way, and answers the same: all fifteen difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
+The result is the same `<app>/dist/app`, run the same way, and answers the same: all 23 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
 
 **When to use it.** On the [benchmark](./benchmarks), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build.
 
@@ -169,12 +171,12 @@ nest-ultrafast: listening on port 3000
 
 ## When the build fails
 
-An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported`:
+An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `f2f7bd3`):
 
 ```txt
-error[NU0006]: `app.enableCors();` is not supported yet
+error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 error[NU0007]: `static` fields are not supported yet
   --> src/cats.controller.ts:29:3
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)

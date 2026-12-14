@@ -21,15 +21,16 @@ crates/nest-ultrafast-engine/     the prebuilt engine of the default build: the 
 crates/nest-ultrafast-runtime/    in the engine and linked by --native apps: JS values, promises, console,
                                   DI container, routing, body parsing, pipes, ValidationPipe,
                                   guards, interceptors, exceptions, serializer,
-                                  Express res.send and middleware, packages/ (one
-                                  module per supported package), hyper server,
-                                  shutdown signals
+                                  Express res.send and middleware, CORS, Nest's Logger,
+                                  packages/ (one module per supported package), hyper
+                                  server, shutdown signals
 frontend/                         TypeScript frontend (Node, typescript 6.0.3) → JSON IR or diagnostics
 difftest/run.mjs                  differential test runner (engine mode; --native for the cargo build)
 difftest/lib.mjs                  oracle/candidate comparison, shared with the corpus runner
 difftest/wiring.mjs               NU0009 diagnostics against Nest's startup errors
 difftest/shutdown.mjs             enableShutdownHooks() hook order and exit against Nest
 difftest/observe.mjs              @nestjs/observe's log lines against Nest
+difftest/startup.mjs              what main.ts does at startup against Nest (stdout, Logger lines, exit status)
 difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
@@ -43,7 +44,8 @@ scripts/release/                  the release's steps: stage, version, publish, 
 scripts/ci/                       nest-new.mjs: a fresh nest new app, checked, built and compared;
                                   drift.mjs: the newest versions inside the supported ranges, difftested
 examples/docker/                  a Nest app as one binary on distroless
-docs/                             architecture, diagnostics, difftest, benchmarks, releasing
+docs/                             architecture, diagnostics, difftest, benchmarks, releasing; design/js-interop-spike.md
+spikes/js-interop/                the JS-interop spike's prototype (its own Cargo workspace, outside CI)
 site/                             this documentation site (VitePress)
 ```
 
@@ -60,10 +62,12 @@ node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
 node difftest/observe.mjs                                   # @nestjs/observe's log lines against Nest's
-node difftest/run.mjs --native                              # the same four with build --native
+node difftest/startup.mjs                                   # main.ts at startup: stdout, Logger lines, exit status, hosts
+node difftest/run.mjs --native                              # the same five with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
 node difftest/observe.mjs --native
+node difftest/startup.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
 node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions, both modes (the drift workflow)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
@@ -102,7 +106,7 @@ node corpus/real/run.mjs                                    # the 42 real GitHub
 ## 차등 테스트 앱 추가 {#adding-a-difftest-app}
 
 1. `difftest/apps/<app>/`를 평범한 Nest 앱(`package.json`, `tsconfig.json`, `tsconfig.build.json`, `nest-cli.json`, `src/main.ts`)으로 만들고, `hello-world`처럼 `@nestjs/*`와 `typescript` 버전을 고정합니다. nest-ultrafast를 위한 것은 아무것도 추가하지 않습니다. 앱을 바꾸지 않는 것이 핵심입니다.
-2. 러너가 `PORT`로 포트를 지정하므로 포트는 `app.listen(process.env.PORT ?? <n>)`으로 읽습니다.
+2. 러너가 `PORT`로 포트를 지정하므로 포트는 `PORT`에서 읽습니다(`app.listen(process.env.PORT ?? <n>)`, 또는 `ConfigService`의 `get('PORT')`).
 3. 루트에서 `npm install`을 실행합니다. `difftest/apps/*` glob으로 앱이 npm 워크스페이스가 됩니다.
 4. `difftest/cases/<app>.json`을 추가합니다.
 5. 앱에 프로세스 환경 변수(env 파일 외에 배포 환경이 설정하는 변수)가 필요하면 문자열 객체 하나로 된 `difftest/cases/<app>.env.json`을 추가합니다. 두 서버 모두에 주어집니다([검증](./verification#variables-of-the-process)).

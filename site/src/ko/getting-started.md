@@ -124,7 +124,9 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 ```
 
-지원하지 않는 앱은 `"status":"unsupported"`, 단계, 위치가 표시된 모든 진단을 줍니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용합니다. 타입 검사는 nest-ultrafast 자체의 TypeScript 6.0.3으로 합니다. 그래서 TypeScript 5용으로 쓴 tsconfig는 앱 자체의 `tsc`가 통과해도 [`NU0000`](./diagnostics#nu0000)에서 멈출 수 있습니다. [로드맵](./roadmap#next)이 가장 먼저 다루는 알려진 문제입니다.
+지원하지 않는 앱은 `"status":"unsupported"`, 단계, 위치가 표시된 모든 진단을 줍니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용하며, `main`에서는 `tsConfigPath`, 솔루션 형태 tsconfig, 빌드 출력에서 거꾸로 찾는 엔트리, Nest 모노레포 프로젝트도 읽습니다([`NU0008`](./diagnostics#nu0008)). 타입 검사는 nest-ultrafast 자체의 TypeScript 6.0.3으로 합니다. `main`에서는 TypeScript 5를 설치한 앱의 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽으므로, 앱 자체의 `tsc`가 통과하는 앱은 [`NU0000`](./diagnostics#nu0000)을 지납니다(0.2.1에서는 거기서 멈출 수 있었습니다).
+
+`main.ts`는 실제 앱이 쓰는 방식대로 써도 됩니다(`main`, 0.2.1에는 없음). `const` 화살표 함수이거나 import한 부트스트랩, `process.exit()`로 끝나는 `bootstrap().catch()`, 리터럴과 `process.env`의 `const`, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `app.get()`, Nest의 `Logger`, `useLogger()`, `app.enableCors()`입니다. 전체 목록과 아직 진단으로 남는 것은 [`NU0006`](./diagnostics#nu0006)에 있습니다.
 
 설치된 CLI는 프론트엔드를 `nest-ultrafast` 패키지에서, 엔진을 자기 옆, 즉 `@nest-ultrafast/<platform>`에서 찾으며, 두 패키지의 버전이 같아야 합니다. 체크아웃에서 빌드한 CLI는 그 체크아웃의 `frontend/index.mjs`, 엔진 `target/release/nest-ultrafast-engine`, 그리고 `--native`일 때 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`을 설정하세요. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제이고 어떻게 고치는지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다.
 
@@ -137,7 +139,7 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 열다섯 개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
+결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 23개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
 
 **언제 쓰나.** [벤치마크](./benchmarks)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다.
 
@@ -169,12 +171,12 @@ nest-ultrafast: listening on port 3000
 
 ## 빌드가 실패할 때 {#when-the-build-fails}
 
-nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는(그리고 `check`도 글자 그대로 똑같이) 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다.
+nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는(그리고 `check`도 글자 그대로 똑같이) 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다(`f2f7bd3` 기준).
 
 ```txt
-error[NU0006]: `app.enableCors();` is not supported yet
+error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 error[NU0007]: `static` fields are not supported yet
   --> src/cats.controller.ts:29:3
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)

@@ -28,21 +28,35 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
     - [`@nestjs/config`](./packages#nestjs-config) (difftested on 12.1.1) with real `.env` files and `process.env` semantics, and `process.env.NAME` in translated code;
     - the difftest grew to 15 apps, 656/656 in both modes, `difftest/observe.mjs` compares Observe's log lines (6/6), and a CI workflow scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily.
 
-    The corpus stayed at 8/39 build, 6 match: the one sample that uses `@nestjs/config` (`39-file-storage`) still needs `@nestjs/storage` and more, and the `nest new` app is not a sample. Next in M9: what the corpus data says unblocks the most, and the `@nestjs/config` options real apps use next (`expandVariables`, injecting a namespace by `KEY`).
+    The corpus stayed at 8/39 build, 6 match: the one sample that uses `@nestjs/config` (`39-file-storage`) still needs `@nestjs/storage` and more, and the `nest new` app is not a sample.
 
     Released in 0.2.1: a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
 
-    On `main` since 0.2.1: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, and `nest-ultrafast check --json` for it. **None of the 42 builds yet**; its ranked blockers decided what comes next.
+    On `main` since 0.2.1, not released yet: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, `nest-ultrafast check --json` for it, and [this round](#this-round). **None of the 42 builds yet.**
+
+## This round {#this-round}
+
+The owner decided this round on 2026-12-14, from the real-app corpus. It is done on `main` and not released (the current release is 0.2.1):
+
+13. **Cheap fixes first, then the real-app corpus measured again.**
+    - An app that installs TypeScript 5 has its tsconfig read with TypeScript 5's defaults and rules, and the `TS5069` bug (`declarationMap` kept under `composite: false`) is fixed ([`NU0000`](./diagnostics#nu0000)).
+    - The tsconfig and the entry file are chosen the way `nest build` and `nest start` choose them: `tsConfigPath`, solution-style tsconfigs, the entry mapped back from the build output, Nest monorepo projects ([`NU0008`](./diagnostics#nu0008)). The frontend runs with a 16 GB heap limit.
+    - The `main.ts` forms real apps use ([the list](./diagnostics#nu0006)): CORS, the port and host from `process.env` or `ConfigService`, `app.get()`, Nest's `Logger` and `useLogger()`, `bootstrap().catch()`, a bootstrap that is a `const` arrow function or imported. The difftest grew to 23 apps, 752/752 in both modes, and `difftest/startup.mjs` compares the startup itself (47/47).
+    - The corpus, measured again at `0f99d65`: 12 of the 13 apps whose own `tsc` passes get past `NU0000`, none stops at `NU0008`, 7 get past `main.ts` into their modules, and still 0 of 42 build ([the numbers](./verification#the-real-app-corpus)).
+14. **A JavaScript-interop spike**: can a JavaScript engine inside the binary run real npm packages' code, and at what cost? Measured on an Apple M5 against Node 26.13.0 and written up in [docs/design/js-interop-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md):
+    - QuickJS, Boa and V8 embedded in a Rust host each matched Node on 34 of 35 differential cases with zod, uuid, bcryptjs, jsonwebtoken and helmet (jose needs WebCrypto, which none has), but only with shims for nine Node built-ins;
+    - QuickJS adds 1.9 MB and runs package code 4 to 19 times slower than Node (0.11 to 0.49 of Node's requests per core on package-heavy routes); V8 runs at Node's speed (1.1 to 1.4 times per core) but adds 44 MB; Boa adds 10.8 MB and is 10 to 110 times slower;
+    - no engine brings Node's API: of the 410 npm packages the corpus apps call, 120 need Node's I/O and 5 are native addons, and only 1 of 41 apps calls nothing but pure or shimmable packages;
+    - Node itself as one file (a Node single executable application) is 148 MB, ready in 118 ms, idle at 96 MiB, and runs everything.
+
+    Its recommendation: **do not make JS interop the next milestone**. If it is wanted anyway, the smallest milestone that pays is QuickJS for pure packages only, with every other import a located `NU0010`.
+15. **Not this round: package-by-package support** (Swagger first). `@nestjs/swagger` blocks the most apps (32 of 41), but supporting it alone moves no app to a build.
 
 ## Next
 
-The owner decided the next steps on 2026-12-14, from the real-app corpus:
+The owner decides, after this round, from two inputs that pull in different directions and belong together. The re-measured corpus says that if application code could call any npm package, 1 app would reach zero known blockers after 2 fixes and 6 after 30, where package by package the first one takes about 100. The spike says an engine embedded in the binary runs only pure packages, so that estimate is an upper bound which interop does not reach (1 of 41 apps has nothing but pure or shimmable npm packages), and it recommends against an interop milestone.
 
-13. **Cheap fixes first, then measure the real-app corpus again.** Compatibility with tsconfigs written for TypeScript 5 (24 apps stop at `NU0000` as they are; on 13 of them the app's own `tsc` passes), the `main.ts`/bootstrap forms real apps use (the top core blockers: statements next to `bootstrap()` in 13 apps, `bootstrap()` called in another form in 11, the listen port from configuration in 11), and the `TS5069` bug (`declarationMap` kept under `composite: false`, 2 apps). They come first because the known blockers are a lower bound: a TypeScript error or a `main.ts` the frontend cannot read hides everything behind it, and these fixes are cheap, so the next measurement shows what they uncover.
-14. **In parallel, a JavaScript-interop spike**: a JavaScript engine in the binary that runs real npm packages' code. The data points there: adding support package by package, in the order of apps blocked, gets no app to zero known blockers before the 76th fix, while with arbitrary npm calls allowed 1 app reaches zero after 11 fixes and 6 after 20. The spike is an experiment, not a promise; its result decides whether interop becomes the following milestone.
-15. **Not next: package-by-package support** (Swagger first). `@nestjs/swagger` blocks the most apps (32 of 41), but supporting it alone moves no app to a build.
-
-Later: **exception filters** and the remaining core bootstrap calls (`NestFactory.create()` options other than Nest's defaults, such as `cors: true` and `logger`, server-sent events, standalone application contexts); growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
+Later: **exception filters** and the core bootstrap calls the corpus now shows (`app.use()` middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on `bootstrap()`, other HTTP adapters), server-sent events and standalone application contexts; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 
 ## The compatibility ledger
 
