@@ -7,7 +7,7 @@
   },
   "modes": {
     "engine": {
-      "nestUltrafast": "4ca6e5bca964cec1cb82194904d3709474ff8510",
+      "nestUltrafast": "a4f2f1aef2d9ec01047a2248a7eeda23acb0330b",
       "node": "v24.21.0",
       "summary": {
         "total": 39,
@@ -31,7 +31,7 @@
       }
     },
     "native": {
-      "nestUltrafast": "4ca6e5bca964cec1cb82194904d3709474ff8510",
+      "nestUltrafast": "a4f2f1aef2d9ec01047a2248a7eeda23acb0330b",
       "node": "v24.21.0",
       "summary": {
         "total": 39,
@@ -959,9 +959,9 @@
             {
               "code": "NU0006",
               "file": "src/main.ts",
-              "line": 10,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "line": 12,
+              "column": 5,
+              "message": "an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter"
             }
           ]
         }
@@ -977,9 +977,9 @@
             {
               "code": "NU0006",
               "file": "src/main.ts",
-              "line": 10,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "line": 12,
+              "column": 5,
+              "message": "an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter"
             }
           ]
         }
@@ -1610,9 +1610,9 @@
             {
               "code": "NU0006",
               "file": "src/main.ts",
-              "line": 14,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "line": 16,
+              "column": 5,
+              "message": "an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter"
             },
             {
               "code": "NU0006",
@@ -1649,9 +1649,9 @@
             {
               "code": "NU0006",
               "file": "src/main.ts",
-              "line": 14,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "line": 16,
+              "column": 5,
+              "message": "an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter"
             },
             {
               "code": "NU0006",
@@ -2565,9 +2565,9 @@
             {
               "code": "NU0006",
               "file": "src/main.ts",
-              "line": 5,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "line": 6,
+              "column": 5,
+              "message": "`forceCloseConnections: true` is not supported yet: busy connections always get to finish their response"
             }
           ]
         }
@@ -2583,9 +2583,9 @@
             {
               "code": "NU0006",
               "file": "src/main.ts",
-              "line": 5,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "line": 6,
+              "column": 5,
+              "message": "`forceCloseConnections: true` is not supported yet: busy connections always get to finish their response"
             }
           ]
         }
@@ -3195,9 +3195,9 @@
             {
               "code": "NU0004",
               "file": "src/outbox-admin/admin.guard.ts",
-              "line": 15,
-              "column": 19,
-              "message": "`process` is not a parameter or a local of this method"
+              "line": 17,
+              "column": 23,
+              "message": "this expression is not supported yet"
             },
             {
               "code": "NU0007",
@@ -3370,9 +3370,9 @@
             {
               "code": "NU0004",
               "file": "src/outbox-admin/admin.guard.ts",
-              "line": 15,
-              "column": 19,
-              "message": "`process` is not a parameter or a local of this method"
+              "line": 17,
+              "column": 23,
+              "message": "this expression is not supported yet"
             },
             {
               "code": "NU0007",
@@ -3462,8 +3462,8 @@
               "code": "NU0006",
               "file": "src/main.ts",
               "line": 7,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "column": 53,
+              "message": "`rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept"
             }
           ]
         }
@@ -3480,8 +3480,8 @@
               "code": "NU0006",
               "file": "src/main.ts",
               "line": 7,
-              "column": 21,
-              "message": "options to `NestFactory.create()` are not supported yet"
+              "column": 53,
+              "message": "`rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept"
             }
           ]
         }
@@ -3499,7 +3499,7 @@
       "engine": {
         "status": "unsupported",
         "diagnostics": {
-          "count": 23,
+          "count": 22,
           "codes": [
             "NU0001",
             "NU0003",
@@ -3508,13 +3508,6 @@
             "NU0007"
           ],
           "items": [
-            {
-              "code": "NU0005",
-              "file": "src/app.module.ts",
-              "line": 12,
-              "column": 5,
-              "message": "dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)"
-            },
             {
               "code": "NU0005",
               "file": "src/app.module.ts",
@@ -3675,7 +3668,7 @@
       "native": {
         "status": "unsupported",
         "diagnostics": {
-          "count": 23,
+          "count": 22,
           "codes": [
             "NU0001",
             "NU0003",
@@ -3684,13 +3677,6 @@
             "NU0007"
           ],
           "items": [
-            {
-              "code": "NU0005",
-              "file": "src/app.module.ts",
-              "line": 12,
-              "column": 5,
-              "message": "dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)"
-            },
             {
               "code": "NU0005",
               "file": "src/app.module.ts",

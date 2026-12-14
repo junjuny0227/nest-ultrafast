@@ -111,12 +111,13 @@ A status is only ever set by a run, never by hand.
 
 ## Current state: 8/39 build, 6 match, in both modes
 
-Recorded in `results.json` (nest-ultrafast at M7, where engine mode became the default
-build, Node.js 24.21, macOS arm64). Engine mode and native mode give the same result on
-all 39 apps: the same status, the same cases matched, and for the 31 `unsupported` apps
-the same diagnostics, code, location and message alike (the frontend, the wiring check
-and lowering are shared, and the diagnostics come from them). The statuses, case counts
-and diagnostics are also those of the M5 native run before it:
+Recorded in `results.json` (nest-ultrafast at M9, with `@nestjs/observe` and
+`@nestjs/config`, commit `a4f2f1a`; Node.js 24.21, macOS arm64). Engine mode and native
+mode give the same result on all 39 apps: the same status, the same cases matched, and for
+the 31 `unsupported` apps the same diagnostics, code, location and message alike (the
+frontend, the wiring check and lowering are shared, and the diagnostics come from them).
+The statuses and case counts are those of M7 and of the M5 native run before it; what M9
+changed in the diagnostics is [below](#what-m9-changed):
 
 | App | Engine mode | Native mode |
 | --- | --- | --- |
@@ -236,6 +237,28 @@ What each app's cases cover (they are the same files in both modes):
   `33-graphql-mercurius` do not type-check against the `@nestjs/graphql` that a lockless
   install resolves today.
 
+### What M9 changed
+
+M9 added `@nestjs/observe` (the default `nest new` app), `NestFactory.create()` options read
+one by one, `@nestjs/config` and `process.env` in translated code. Rerun in both modes
+against the M7 `results.json`: **no app changed status** (still 8/39 build, 6 match, the
+same case counts), so no cases file was added. Six apps report different diagnostics, the
+same in both modes:
+
+| App | M7 | M9 |
+| --- | --- | --- |
+| `39-file-storage` | 23 diagnostics, among them NU0005 ``dynamic modules of packages are not supported yet (`ConfigModule.forRoot()`)`` | 22: `ConfigModule.forRoot({ isGlobal: true, load: [configuration] })` translates; `@nestjs/storage`, multer, `@Req`/`@Res` and the rest are left |
+| `37-outbox` | NU0004 `` `process` is not a parameter or a local of this method `` (`admin.guard.ts:15`) among 23 | `process.env.ADMIN_TOKEN` translates; the same guard's `typeof given === 'string'` (`admin.guard.ts:17:23`) is now the first one there, NU0004 `this expression is not supported yet`; still 23 |
+| `28-sse` | NU0006 ``options to `NestFactory.create()` are not supported yet`` | NU0006 at the option: `` `forceCloseConnections: true` is not supported yet `` |
+| `38-webhooks` | the same NU0006 | NU0006 at the option: `` `rawBody: true` is not supported yet `` |
+| `10-fastify`, `17-mvc-fastify` | the same NU0006 | NU0006 at the second argument: ``an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported`` |
+
+The `nest new` app itself is not a nestjs/nest sample, so it is not in this corpus: it is
+`difftest/apps/nest-new` (the difftest, both modes), and the `nest new` workflow
+(`.github/workflows/nest-new.yml`, `scripts/ci/nest-new.mjs`) scaffolds a fresh one with the
+newest `@nestjs/cli` 12.x on every push and daily, checks it, builds it in both modes and
+compares it with real Nest.
+
 ### What M5 changed
 
 The package layer ([docs/architecture.md](../docs/architecture.md#packages)) and its three
@@ -286,8 +309,8 @@ would have to reimplement), or are they all in the application and Nest's core?
   (`29-file-upload`), zod and valibot
   behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,
   `36-valibot-serializer`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
-  `@nestjs/webhooks` with drizzle (`38-webhooks`), and `@nestjs/config` with
-  `@nestjs/storage` (`39-file-storage`).
+  `@nestjs/webhooks` with drizzle (`38-webhooks`), and `@nestjs/storage`
+  (`39-file-storage`; its `@nestjs/config` use translates since M9).
 - **Application and Nest core only, 3 apps, not small:** `09-babel-example` is built with
   Babel and has no `tsconfig.json` (the frontend reads TypeScript projects);
   `18-context` is a standalone application context (`createApplicationContext`,
