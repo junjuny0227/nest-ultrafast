@@ -35,8 +35,8 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.1.0** is on npm (published 2026-12-14), with prebuilt packages for macOS and
-Linux ([Platforms](#platforms)). If the app uses something nest-ultrafast cannot
+Version **0.1.1** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+packages for macOS and Linux ([Platforms](#platforms)). If the app uses something nest-ultrafast cannot
 translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -226,7 +226,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.1.0   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.1.1   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
