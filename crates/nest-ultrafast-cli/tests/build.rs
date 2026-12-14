@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":11"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":12"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":11",
+        "\"irVersion\":12",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
