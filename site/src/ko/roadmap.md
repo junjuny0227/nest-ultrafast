@@ -42,7 +42,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
     - TypeScript 5를 설치한 앱은 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽고, `TS5069` 버그(`composite: false`인데 `declarationMap`을 남겨 둠)를 고쳤습니다([`NU0000`](./diagnostics#nu0000)).
     - tsconfig와 엔트리 파일을 `nest build`, `nest start`와 같은 방식으로 고릅니다. `tsConfigPath`, 솔루션 형태 tsconfig, 빌드 출력에서 거꾸로 찾는 엔트리, Nest 모노레포 프로젝트입니다([`NU0008`](./diagnostics#nu0008)). 프론트엔드는 16 GB 힙 한도로 실행합니다.
     - 실제 앱이 쓰는 `main.ts` 형태([목록](./diagnostics#nu0006)): CORS, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `app.get()`, Nest의 `Logger`와 `useLogger()`, `bootstrap().catch()`, `const` 화살표 함수이거나 import한 부트스트랩. 차등 테스트는 앱 23개, 두 모드 모두 752/752가 됐고, `difftest/startup.mjs`가 시작 과정 자체를 비교합니다(49/49).
-    - `0f99d65`에서 다시 측정한 코퍼스: 앱 자체의 `tsc`가 통과하는 13개 중 12개가 `NU0000`을 지나고, `NU0008`에서 멈추는 앱은 없으며, 7개가 `main.ts`를 지나 모듈까지 읽히고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#the-real-app-corpus)).
+    - `6746fde`에서 다시 측정한 코퍼스: 앱 자체의 `tsc`가 통과하는 13개 중 12개가 `NU0000`을 지나고, `NU0008`에서 멈추는 앱은 없으며, 7개가 `main.ts`를 지나 모듈까지 읽히고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#the-real-app-corpus)).
 14. **JavaScript 인터롭 스파이크**: 바이너리 안의 JavaScript 엔진이 실제 npm 패키지 코드를 실행할 수 있는지, 비용은 얼마인지. Apple M5에서 Node 26.13.0과 비교해 측정했고 [docs/design/js-interop-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md)에 정리했습니다.
     - Rust 호스트에 넣은 QuickJS, Boa, V8 모두 zod, uuid, bcryptjs, jsonwebtoken, helmet으로 만든 차등 케이스 35개 중 34개에서 Node와 일치했습니다(jose는 어느 엔진에도 없는 WebCrypto가 필요). 다만 Node 내장 모듈 아홉 개의 shim이 있어야 했습니다.
     - QuickJS는 1.9 MB를 더하고 패키지 코드를 Node보다 4~19배 느리게 실행합니다(패키지가 많은 라우트에서 코어당 Node 요청 수의 0.11~0.49). V8은 코어당 Node 요청 수의 1.1~1.4배를 처리하지만(호출 하나로는 번들하지 않은 Node보다 최대 2.7배 느림: zod의 유효한 parse) 44 MB를 더합니다. Boa는 10.8 MB를 더하고 10~110배 느립니다.

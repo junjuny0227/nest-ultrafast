@@ -550,7 +550,7 @@ gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast 
 --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `0f99d65`; 41 stop with located diagnostics, one cannot be
+42, measured again at `6746fde`; 41 stop with located diagnostics, one cannot be
 installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.

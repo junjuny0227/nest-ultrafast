@@ -131,7 +131,7 @@ node corpus/real/analyze.mjs --write  # the blocker tables of corpus/real/README
 node --test corpus/real/test.mjs      # the harness's own tests, no network (also in CI)
 ```
 
-러너는 앱마다 고정 커밋을 받아 오고, Nest 11 버전 올림을 적용하고, 앱의 패키지 매니저로 라이프사이클 스크립트 없이 설치한 뒤, 앱을 그대로 둔 채 [`nest-ultrafast check --json`](./diagnostics#machine-readable-output)을 실행합니다. 그대로 끼워 넣었을 때의 수치입니다. 그 검사가 TypeScript 오류에서 멈추면, `nest build`가 쓰는 tsconfig로 앱 자체의 `tsc --noEmit`도 실행해, 타입 검사를 통과하지 않는 앱과 자기 TypeScript로는 통과하지만 nest-ultrafast의 것으로는 통과하지 않는 앱을 구별합니다. 검사가 통과하면 엔진·네이티브 모드로 빌드합니다. (컴파일러 옵션을 고치던 이전의 두 번째 패스 ts6-config는 없앴습니다. 이제 프론트엔드가 TypeScript 5용 tsconfig를 직접 TypeScript 5의 규칙으로 읽기 때문입니다.) 모든 결과는 `corpus/real/results.json`에 기록됩니다. 모든 진단을 담되, 앱마다 처음 200개를 넘는 TypeScript 자체 오류는 TS 코드별 개수로만 남깁니다(전체 목록은 gitignore된 캐시에 있음). `0f99d65`에서 2026-12-14에 macOS arm64(Apple M5, 32 GB, Node.js 26.13.0)로 다시 측정했고, 설치를 캐시한 상태로 246초 걸렸습니다.
+러너는 앱마다 고정 커밋을 받아 오고, Nest 11 버전 올림을 적용하고, 앱의 패키지 매니저로 라이프사이클 스크립트 없이 설치한 뒤, 앱을 그대로 둔 채 [`nest-ultrafast check --json`](./diagnostics#machine-readable-output)을 실행합니다. 그대로 끼워 넣었을 때의 수치입니다. 그 검사가 TypeScript 오류에서 멈추면, `nest build`가 쓰는 tsconfig로 앱 자체의 `tsc --noEmit`도 실행해, 타입 검사를 통과하지 않는 앱과 자기 TypeScript로는 통과하지만 nest-ultrafast의 것으로는 통과하지 않는 앱을 구별합니다. 검사가 통과하면 엔진·네이티브 모드로 빌드합니다. (컴파일러 옵션을 고치던 이전의 두 번째 패스 ts6-config는 없앴습니다. 이제 프론트엔드가 TypeScript 5용 tsconfig를 직접 TypeScript 5의 규칙으로 읽기 때문입니다.) 모든 결과는 `corpus/real/results.json`에 기록됩니다. 모든 진단을 담되, 앱마다 처음 200개를 넘는 TypeScript 자체 오류는 TS 코드별 개수로만 남깁니다(전체 목록은 gitignore된 캐시에 있음). `6746fde`에서 2026-12-14에 macOS arm64(Apple M5, 32 GB, Node.js 26.13.0)로 다시 측정했고, 설치를 캐시한 상태로 246초 걸렸습니다.
 
 **현재 상태: 전과 같이 42개 중 0개 빌드.** 측정한 41개는 모두 `check`에서 프론트엔드의 위치가 표시된 진단으로 멈춥니다. 연결 검사나 lowering까지 간 앱은 없으므로, 빌드하거나 실제 Nest와 비교한 앱도 없습니다. 1개는 저장소만으로는 설치할 수 없습니다(`install_error`). 첫 측정(`5858dd0`의 `results.json`) 이후 바뀐 것:
 
@@ -143,14 +143,14 @@ node --test corpus/real/test.mjs      # the harness's own tests, no network (als
 | `NU0008`: 프로젝트 구성 | 3 | 4 | 0 |
 | `main.ts` 진단만(`NU0006`, `NU0010`) | 14 | 22 | 21 |
 | 모듈 진단(모듈까지 읽음) | 0 | 0 | 7 |
-| 모든 앱의 `NU0006` 진단 수 | 68 | 172 | 299 |
+| 모든 앱의 `NU0006` 진단 수 | 68 | 172 | 301 |
 | 프론트엔드 통과, 빌드 | 0 | 0 | 0 |
 
 데이터가 말하는 것:
 
 - **TypeScript 5는 더 이상 벽이 아닙니다.** 앱 자체의 `tsc`는 통과했지만 `NU0000`에서 멈추던 13개 중 12개가 이제 통과합니다(없앤 패스는 9개). 남은 dyrectorio는 TypeScript 6의 체커는 보고하고 자기 5.9.3은 보고하지 않는 오류 하나가 있으며, 이를 끄는 컴파일러 옵션은 없습니다. `NU0000`에 남은 나머지 12개는 자체 `tsc`도 실패합니다. [`NU0000`](./diagnostics#nu0000)을 참고하세요.
 - **`NU0008`은 사라졌습니다.** Nest 모노레포 프로젝트 하나와 솔루션 형태 tsconfig 두 개를 `nest build`와 같은 방식으로 읽습니다([`NU0008`](./diagnostics#nu0008)).
-- **이제 대부분의 앱은 `main.ts`에서 멈춥니다.** `NU0006` 진단이 있는 앱은 28개(전에는 14개), 모두 299개(68개)입니다. 읽는 쪽이 호출 형태에서 멈추지 않고 모든 문장을 나열하게 된 것도 한 이유입니다. 새로 드러난 주요 차단 요인: `bootstrap()` 안의 다른 코드(21개 앱: Swagger 설정, 헬퍼 호출, 조건문), Express 미들웨어와 설정(9개), 진입 파일의 문장(7개), `rawBody`와 `logger` 생성 옵션(6개), `useStaticAssets`(4개), 시그널 처리(4개), `enableVersioning`(3개). 이제 모듈까지 읽히는 앱 7개는 언어 부분집합에 부딪히며, 앱마다 서로 다른 코어 기능 차단 요인이 15~43개입니다.
+- **이제 대부분의 앱은 `main.ts`에서 멈춥니다.** `NU0006` 진단이 있는 앱은 28개(전에는 14개), 모두 301개(68개)입니다. 읽는 쪽이 호출 형태에서 멈추지 않고 모든 문장을 나열하게 된 것도 한 이유입니다. 새로 드러난 주요 차단 요인: `bootstrap()` 안의 다른 코드(21개 앱: Swagger 설정, 헬퍼 호출, 조건문), Express 미들웨어와 설정(9개), 진입 파일의 문장(7개), `rawBody`와 `logger` 생성 옵션(6개), `useStaticAssets`(4개), 시그널 처리(4개), `enableVersioning`(3개). 이제 모듈까지 읽히는 앱 7개는 언어 부분집합에 부딪히며, 앱마다 서로 다른 코어 기능 차단 요인이 15~43개입니다.
 - **패키지가 압도적인 것은 그대로입니다.** 앱마다 실행 시점에 import하는 패키지 중 nest-ultrafast가 재현하지 않는 것이 중앙값 22개(`@nestjs/*` 5개, 그 밖의 npm 패키지 16개)이고, 모두 합쳐 454개(`@nestjs/*` 21개, 서드파티 Nest 통합 23개, 그 밖의 npm 패키지 410개)입니다. 막는 앱 수로는 `@nestjs/swagger` 41개 중 32개, `@nestjs/schedule` 24개, `@nestjs/jwt` 22개, `@nestjs/throttler` 18개, `@nestjs/passport` 17개입니다.
 - **패키지별 지원과 인터롭, 다시 추정.** 알려진 차단 요인을 막는 앱 수 순서대로 고치면 75번째 수정까지 0이 되는 앱이 없고, 100번째에 1개, 150번째에 3개입니다. 애플리케이션 코드가 **어떤** npm 패키지든 호출할 수 있다면 2번째 수정 뒤에 1개, 12번째 뒤에 2개, 20번째 뒤에 4개, 30번째 뒤에 6개, 50번째 뒤에 10개 앱이 0이 됩니다(전: 11번째 뒤에 1개, 20번째 뒤에 6개). 이는 인터롭의 **상한**입니다. 모든 npm 패키지가 실행된다고 가정하기 때문입니다. [JS 인터롭 스파이크](./roadmap#this-round)는 바이너리에 넣은 엔진이 순수 패키지만 실행한다는 것을 확인했습니다(410개 중 120개는 Node의 I/O가 필요하고 5개는 네이티브 애드온이며, 순수하거나 shim으로 대신할 수 있는 패키지만 호출하는 앱은 41개 중 1개).
 - **버전을 올린 Nest 11 앱**은 모두 설치되지만 22개 중 13개는 대체 방법이 필요했습니다(`--legacy-peer-deps`나 engines 검사 끄기. Nest 12 앱은 20개 중 2개). 20개는 설치된 Nest나 TypeScript를 peer 범위에서 제외하는 의존성이 있고, 10개는 버전을 올린 뒤 자체 `tsc`가 실패합니다. 코퍼스는 올리기 전 상태를 측정하지 않으므로 이는 상한입니다. 그 밖에는 Nest 12 앱과 같은 차단 요인에 부딪힙니다.

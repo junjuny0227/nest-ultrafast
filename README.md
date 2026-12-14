@@ -66,7 +66,7 @@ needs `@nestjs/storage` and more, and the `nest new` app is not a sample
 commit: 20 on Nest 12, measured as they are, and 22 on Nest 11, measured with only their
 dependency versions bumped to Nest 12 and marked `upgraded`. 41 were measured and all 41
 stop at `check` with located diagnostics; one cannot be installed from its repository.
-Re-measured on `main` at `0f99d65`, after the TypeScript 5, project-layout and `main.ts`
+Re-measured on `main` at `6746fde`, after the TypeScript 5, project-layout and `main.ts`
 fixes: TypeScript errors (`NU0000`) are no longer the wall (24 apps stopped there before,
 13 now, 12 of which fail their own `tsc` too; of the 13 apps whose own `tsc` passes, 12 now
 get past it), no app stops at the project layout (`NU0008`, 3 before), 21 apps now stop at
@@ -83,7 +83,7 @@ The
 its `Logger` lines, how a failed start exits), **14/14** startup wiring errors, **3/3**
 shutdown signals and **6/6** checks of `@nestjs/observe`'s log lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **301** tests (at `0f99d65`, macOS arm64).
+(`--native`). `cargo test --workspace` runs **304** tests (at `6746fde`, macOS arm64).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
 it with no Rust toolchain, on Linux and macOS, builds the
@@ -1129,7 +1129,7 @@ uses, to tell an app that does not type-check from one that type-checks with its
 TypeScript but not with nest-ultrafast's. It builds where the check passes. (The earlier
 second pass, `ts6-config`, which edited compiler options, is retired: the frontend now
 reads a TypeScript 5 tsconfig with TypeScript 5's rules itself.) Every result is in
-[`corpus/real/results.json`](corpus/real/results.json), measured at `0f99d65` on
+[`corpus/real/results.json`](corpus/real/results.json), measured at `6746fde` on
 2026-12-14 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (246 s with cached installs,
 about an hour cold).
 
@@ -1148,7 +1148,7 @@ changed since the first measurement (`results.json` at `5858dd0`), from
 | `NU0008`: project layout | 3 | 4 | 0 |
 | `main.ts` diagnostics only (`NU0006`, `NU0010`) | 14 | 22 | 21 |
 | module diagnostics (the modules were read) | 0 | 0 | 7 |
-| `NU0006` diagnostics, in all apps | 68 | 172 | 299 |
+| `NU0006` diagnostics, in all apps | 68 | 172 | 301 |
 | past the frontend, builds | 0 | 0 | 0 |
 
 What the data says, from [corpus/real/README.md](corpus/real/README.md#results):
@@ -1162,7 +1162,7 @@ What the data says, from [corpus/real/README.md](corpus/real/README.md#results):
 - **`NU0008` is gone.** swetrix (a Nest monorepo project), goat-it-api and ghostfolio
   (solution-style tsconfigs) are read the way `nest build` reads them.
 - **`main.ts` is where most apps stop now**, and what the fixes uncovered is in the
-  numbers: 28 apps have `NU0006` diagnostics (14 before), 299 of them (68), partly because
+  numbers: 28 apps have `NU0006` diagnostics (14 before), 301 of them (68), partly because
   the reader now lists every statement instead of stopping at the call form. New top
   blockers there: other code in `bootstrap()` (21 apps: Swagger setup, helper calls,
   conditions), Express middleware and settings (9), entry-file statements (7), the
@@ -1256,7 +1256,7 @@ released:**
      runs with a 16 GB heap limit (`NEST_ULTRAFAST_NODE_OPTIONS` replaces it);
    - the `main.ts` forms real apps use ([the list](#supported-nest-features)), difftested
      in both modes: 23 apps, 752/752 cases, and 49/49 startup scenarios;
-   - the corpus measured again at `0f99d65`: 12 of the 13 apps whose own `tsc` passes get
+   - the corpus measured again at `6746fde`: 12 of the 13 apps whose own `tsc` passes get
      past `NU0000`, none stops at `NU0008`, 7 get past `main.ts` into their modules, and
      still 0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).
 2. **A JavaScript-interop spike**: can a JavaScript engine inside the binary run real npm
