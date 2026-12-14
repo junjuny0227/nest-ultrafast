@@ -11,6 +11,7 @@ use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
     App, Host, Method, Port, Request, Route, Value, cors,
     di::{self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Graph, ModuleDef},
+    log,
     pipeline::{
         self, ArgumentMetadata, Handler, Metadata, Metatype, ParamSpec, ParamType, RouteInfo,
     },
@@ -30,7 +31,9 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
         Ok(app) => app.run(),
         Err(message) => {
             eprintln!("nest-ultrafast: {message}");
-            // `bootstrap()` rejects: status 1, or what its `.catch()` handler sets.
+            // `bootstrap()` rejects: status 1, or what its `.catch()` handler sets, after
+            // the handler's `Logger` lines.
+            nest_ultrafast_runtime::failed_start();
             program
                 .bootstrap
                 .start_failure
@@ -69,7 +72,24 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
             thrown.describe()
         )
     })?;
-    let container = Container::start(&graph(&program.graph), code(vm)?)?;
+    // `bootstrap()` runs from here: a failed start runs its `.catch()` handler's lines.
+    if let Some(function) = program.bootstrap.failure_handler {
+        nest_ultrafast_runtime::on_failed_start(move || {
+            if let Err(thrown) = vm.call(function, None, Vec::new()) {
+                eprintln!(
+                    "nest-ultrafast: the .catch() handler of bootstrap() threw {}",
+                    thrown.describe()
+                );
+            }
+        });
+    }
+    // `NestFactory.create()`: the logger options, then every instance. The lifecycle
+    // hooks wait for `app.listen()` (below), as in the native `main()`.
+    log::start(
+        program.bootstrap.logger.as_ref().map(setting),
+        program.bootstrap.buffer_logs,
+    );
+    let container = Container::create(&graph(&program.graph), code(vm)?)?;
     let dtos: Vec<Arc<Dto>> = program.dtos.iter().map(dto).collect();
     let enhancers = Enhancers {
         vm,
@@ -78,6 +98,29 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
     };
 
     let mut app = App::new(port(&program.bootstrap.port));
+    let bootstrap = &program.bootstrap;
+    // What `app.get()` returns, then the statements before `app.listen()`, then
+    // `init()`: the hooks, and the lines `bufferLogs` kept.
+    vm.init_providers(
+        bootstrap
+            .providers
+            .iter()
+            .map(|p| container.provided(p.module as usize, p.class as usize))
+            .collect(),
+    )
+    .map_err(|thrown| thrown.describe())?;
+    let listen_args = match bootstrap.before_listen {
+        Some(function) => {
+            let _realm = nest_ultrafast_runtime::realm::enter();
+            vm.call(function, None, Vec::new())
+                .map_err(|thrown| format!("bootstrap() threw {}", thrown.describe()))?
+        }
+        None => Value::Undefined,
+    };
+    container.init()?;
+    if let lir::Port::Value = bootstrap.port {
+        app = app.port(Port::value(nth(&listen_args, 0)?));
+    }
     for route in &program.routes {
         let controller =
             container.controller::<Instance>(route.module as usize, route.class as usize);
@@ -150,7 +193,6 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         }
         app = app.route(mapped);
     }
-    let bootstrap = &program.bootstrap;
     // What package modules mount in `onModuleInit`: after the routes, in hook order.
     for layers in &bootstrap.layers {
         app = app.layers(packages::of(program, layers.package)?.layers(&layers.config)?);
@@ -170,6 +212,7 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
                 default,
                 empty_falls_back,
             } => Host::env(name, default.as_deref(), *empty_falls_back),
+            lir::Host::Value => Host::value(nth(&listen_args, 1)?),
         });
     }
     if let Some(options) = &bootstrap.cors {
@@ -207,9 +250,28 @@ fn cors_of(options: &lir::Cors) -> cors::Cors {
         .options_success_status(options.options_success_status)
 }
 
+/// Value `index` of the array `before_listen` returned (`[port, host]`).
+fn nth(values: &Value, index: usize) -> Result<Value, String> {
+    Ok(nest_ultrafast_runtime::listen_arg(values, index))
+}
+
+/// The runtime's form of a [`lir::LoggerSetting`] given to `NestFactory.create()`.
+fn setting(setting: &lir::LoggerSetting) -> log::Setting {
+    match setting {
+        lir::LoggerSetting::Levels { levels } => {
+            log::Setting::Levels(levels.iter().map(|l| crate::vm::level(*l)).collect())
+        }
+        lir::LoggerSetting::Disabled => log::Setting::Disabled,
+        // The frontend gives `NestFactory.create()` no `Logger` instance.
+        lir::LoggerSetting::Logger => log::Setting::Logger(None),
+    }
+}
+
 fn port(port: &'static lir::Port) -> Port {
     match port {
         lir::Port::Fixed { value } => Port::fixed(*value),
+        // Replaced by the value `before_listen` computes.
+        lir::Port::Value => Port::fixed(0),
         lir::Port::Env {
             name,
             default,
@@ -716,6 +778,11 @@ mod tests {
                 host: None,
                 cors: None,
                 start_failure: None,
+                before_listen: None,
+                providers: vec![],
+                logger: None,
+                buffer_logs: false,
+                failure_handler: None,
             },
             graph: lir::Graph {
                 classes: vec![

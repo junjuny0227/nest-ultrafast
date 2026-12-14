@@ -1426,6 +1426,9 @@ pub struct Container {
     instances: Vec<Injected>,
     /// The shutdown hooks of each class (`graph.classes` order) and the class names.
     shutdown: Vec<(String, ShutdownHooks)>,
+    /// The `onModuleInit` and `onApplicationBootstrap` hooks of each class, and the
+    /// class names, until [`Container::init`] runs them.
+    init: Vec<(String, Option<Hook>, Option<Hook>)>,
 }
 
 impl Container {
@@ -1433,6 +1436,14 @@ impl Container {
     /// and runs `onModuleInit`, then `onApplicationBootstrap`. An error is what Nest
     /// would print before exiting.
     pub fn start(graph: &Graph, code: Code) -> Result<Container, String> {
+        let container = Container::create(graph, code)?;
+        container.init()?;
+        Ok(container)
+    }
+
+    /// `NestFactory.create()`: plans the graph and creates every instance. The lifecycle
+    /// hooks wait for [`Container::init`].
+    pub fn create(graph: &Graph, code: Code) -> Result<Container, String> {
         let plan = graph.plan().map_err(|errors| errors[0].message(graph))?;
         let _realm = realm::enter();
         let mut instances: Vec<Injected> = Vec::with_capacity(plan.instances.len());
@@ -1493,12 +1504,48 @@ impl Container {
                 .filter_map(|&i| Some((plan.instances[i].class()?, instances[i].clone())))
                 .collect(),
         );
-        type HookOf = fn(&Factory) -> Option<&Hook>;
+        let shutdown = graph
+            .classes
+            .iter()
+            .zip(&code.classes)
+            .map(|(class, factory)| (class.name.clone(), factory.shutdown.clone()))
+            .collect();
+        let init = graph
+            .classes
+            .iter()
+            .zip(&code.classes)
+            .map(|(class, factory)| {
+                (
+                    class.name.clone(),
+                    factory.on_module_init.clone(),
+                    factory.on_application_bootstrap.clone(),
+                )
+            })
+            .collect();
+        Ok(Container {
+            plan,
+            instances,
+            shutdown,
+            init,
+        })
+    }
+
+    /// `app.init()`: `onModuleInit`, then `onApplicationBootstrap`, group by group, and
+    /// then (whether they threw or not) the lines `bufferLogs` kept. An error is what
+    /// Nest would print before exiting.
+    pub fn init(&self) -> Result<(), String> {
+        let result = self.call_init_hooks();
+        crate::log::flush();
+        result
+    }
+
+    fn call_init_hooks(&self) -> Result<(), String> {
+        let _realm = realm::enter();
+        let plan = &self.plan;
+        type HookOf = fn(&(String, Option<Hook>, Option<Hook>)) -> Option<&Hook>;
         let hooks: [(&str, HookOf); 2] = [
-            ("onModuleInit", |factory| factory.on_module_init.as_ref()),
-            ("onApplicationBootstrap", |factory| {
-                factory.on_application_bootstrap.as_ref()
-            }),
+            ("onModuleInit", |class| class.1.as_ref()),
+            ("onApplicationBootstrap", |class| class.2.as_ref()),
         ];
         for (name, hook_of) in hooks {
             for group in &plan.hook_groups {
@@ -1507,11 +1554,11 @@ impl Container {
                 let mut called = Vec::new();
                 for &i in group {
                     let (Some(class), Injected::Object { instance, .. }) =
-                        (plan.instances[i].class(), &instances[i])
+                        (plan.instances[i].class(), &self.instances[i])
                     else {
                         continue;
                     };
-                    if let Some(hook) = hook_of(&code.classes[class]) {
+                    if let Some(hook) = hook_of(&self.init[class]) {
                         called.push((class, hook(instance)));
                     }
                 }
@@ -1526,24 +1573,27 @@ impl Container {
                     settled.map_err(|thrown| {
                         format!(
                             "{}.{name}() threw {}",
-                            graph.classes[class].name,
+                            self.init[class].0,
                             thrown.describe()
                         )
                     })?;
                 }
             }
         }
-        let shutdown = graph
-            .classes
+        Ok(())
+    }
+
+    /// What `app.get(token)` returns for the provider of `class` in `module`.
+    pub fn provided(&self, module: usize, class: usize) -> Injected {
+        let index = self
+            .plan
+            .instances
             .iter()
-            .zip(&code.classes)
-            .map(|(class, factory)| (class.name.clone(), factory.shutdown.clone()))
-            .collect();
-        Ok(Container {
-            plan,
-            instances,
-            shutdown,
-        })
+            .position(|p| {
+                p.module == module && p.make == Make::Class(class) && p.role == Role::Provider
+            })
+            .expect("the build resolves `app.get()` to a planned provider");
+        self.instances[index].clone()
     }
 
     /// One step of Nest's shutdown (`app.close()`, or a signal after

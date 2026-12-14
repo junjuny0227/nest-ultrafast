@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 4;
+pub const LIR_VERSION: u32 = 5;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -157,6 +157,62 @@ pub struct Bootstrap {
     /// status 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_failure: Option<StartFailure>,
+    /// The statements between `NestFactory.create()` and `app.listen()` that run code
+    /// (`app.get(ConfigService)`, a `Logger`'s lines, `app.useLogger()`): a function
+    /// without parameters, called once the instances are created and before the
+    /// lifecycle hooks, as Nest's `listen()` runs `init()` after them. With
+    /// [`Port::Value`] or [`Host::Value`] it returns `[port, host]`, what the
+    /// application gives `app.listen()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_listen: Option<FuncId>,
+    /// What `app.get(token)` returns in `bootstrap()`, by [`Op::CallProvider`]'s index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub providers: Vec<BootstrapProvider>,
+    /// The `logger` option of `NestFactory.create()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logger: Option<LoggerSetting>,
+    /// `bufferLogs: true`: the lines of Nest's `Logger` wait in a buffer from
+    /// `NestFactory.create()` until `app.useLogger()`, or the end of `init()`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buffer_logs: bool,
+    /// The `Logger` lines of the `.catch()` handler of `bootstrap()` ([`StartFailure`]):
+    /// a function without parameters, called when the start fails, before the exit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_handler: Option<FuncId>,
+}
+
+/// The instance `app.get(token)` returns: the provider of class `class` (an index of
+/// the graph's classes) in module `module`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BootstrapProvider {
+    pub module: u32,
+    pub class: u32,
+}
+
+/// What `Logger.overrideLogger()` gets: the `logger` option of `NestFactory.create()`
+/// or the argument of `app.useLogger()`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum LoggerSetting {
+    /// An array of log levels: `Logger.logLevels`.
+    Levels { levels: Vec<LogLevel> },
+    /// `false`: no logger at all.
+    Disabled,
+    /// `new Logger(context)` of `@nestjs/common` ([`Op::UseLogger`] pops the context).
+    Logger,
+}
+
+/// A level of Nest's `LogLevel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Verbose,
+    Debug,
+    Log,
+    Warn,
+    Error,
+    Fatal,
 }
 
 /// The host given to `app.listen(port, host)`.
@@ -173,6 +229,9 @@ pub enum Host {
         default: Option<String>,
         empty_falls_back: bool,
     },
+    /// The second value [`Bootstrap::before_listen`] returns: a string is the host
+    /// (an empty one every interface), anything else is ignored, as Node does.
+    Value,
 }
 
 /// The options of the `cors` middleware (2.8) as Nest mounts it, resolved the way the
@@ -233,6 +292,9 @@ pub enum Port {
         default: u16,
         empty_falls_back: bool,
     },
+    /// The first value [`Bootstrap::before_listen`] returns (`config.get('PORT')`), read
+    /// as Node's `server.listen()` reads it once the lifecycle hooks ran.
+    Value,
 }
 
 /// `app.setGlobalPrefix(prefix, { exclude })`: the normalized prefix, and where Nest
@@ -873,6 +935,22 @@ pub enum Op {
         callee: String,
         operators: Vec<RxOperator>,
     },
+    /// `provider.method(args)` on what `app.get()` returned in `bootstrap()`
+    /// ([`Bootstrap::providers`]`[provider]`), by name. `callee` is the source text,
+    /// for V8's message.
+    CallProvider {
+        provider: u32,
+        method: String,
+        callee: String,
+        argc: u32,
+    },
+    /// `app.useLogger(logger)`: `Logger.overrideLogger()`, then the buffered lines
+    /// (with `bufferLogs`). [`LoggerSetting::Logger`] pops the logger's context.
+    UseLogger {
+        setting: LoggerSetting,
+    },
+    /// `app.flushLogs()`: the buffered lines.
+    FlushLogs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -950,6 +1028,14 @@ pub enum GlobalFunction {
     ObjectAssign,
     /// `process.env[name]`: the variable as a string, or `undefined`.
     ProcessEnv,
+    /// A line of `@nestjs/common`'s `Logger`: `logger.log(...)` of a `new
+    /// Logger(context)` (`instance`: the first value is the context, then the call's
+    /// arguments) or the static `Logger.log(...)` (the arguments only).
+    #[serde(rename_all = "camelCase")]
+    Log {
+        level: LogLevel,
+        instance: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

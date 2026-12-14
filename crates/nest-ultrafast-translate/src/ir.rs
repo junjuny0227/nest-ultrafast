@@ -145,6 +145,36 @@ pub struct Bootstrap {
     /// `bootstrap().catch(handler)`: what the handler does (the LIR's shape).
     #[serde(default)]
     pub start_failure: Option<nest_ultrafast_lir::StartFailure>,
+    /// The statements between `NestFactory.create()` and `app.listen()` that run code:
+    /// `const config = app.get(ConfigService)`, a `Logger`'s lines, `app.useLogger()`.
+    #[serde(default)]
+    pub before_listen: Vec<Stmt>,
+    /// The tokens of `app.get(token)` in `bootstrap()`, by [`Receiver::Provider`]'s index.
+    #[serde(default)]
+    pub providers: Vec<AppGet>,
+    /// `app.listen(port, host)` with a host computed before it ([`Bootstrap::host`] is
+    /// then `Value`).
+    #[serde(default)]
+    pub host_value: Option<Expr>,
+    /// The `logger` option of `NestFactory.create()`.
+    #[serde(default)]
+    pub logger: Option<nest_ultrafast_lir::LoggerSetting>,
+    /// `bufferLogs: true` of `NestFactory.create()`.
+    #[serde(default)]
+    pub buffer_logs: bool,
+    /// The `Logger` lines of the `.catch()` handler of `bootstrap()`.
+    #[serde(default)]
+    pub failure_handler: Vec<Stmt>,
+}
+
+/// `app.get(token)` in `bootstrap()`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AppGet {
+    pub token: Token,
+    /// The token's name, for messages.
+    pub name: String,
+    pub source: Source,
 }
 
 /// The `instrument` option of `NestFactory.create()`: what a supported package's
@@ -319,6 +349,8 @@ pub enum PortExpr {
         default: u16,
         fallback: Fallback,
     },
+    /// `app.listen(config.get('PORT'))`: a value computed before `app.listen()`.
+    Value { value: Expr },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -902,6 +934,23 @@ pub enum Expr {
     Delay {
         ms: Box<Expr>,
     },
+    /// A line of `@nestjs/common`'s `Logger`: `logger.warn(args)` of `new
+    /// Logger(context)` (`logger`: the context, `undefined` for `new Logger()`), or the
+    /// static `Logger.warn(args)` (`logger` none).
+    Log {
+        level: nest_ultrafast_lir::LogLevel,
+        #[serde(default)]
+        logger: Option<Box<Expr>>,
+        args: Vec<Expr>,
+    },
+    /// `app.useLogger(setting)`; `context` is that of `new Logger(context)`.
+    UseLogger {
+        setting: nest_ultrafast_lir::LoggerSetting,
+        #[serde(default)]
+        context: Option<Box<Expr>>,
+    },
+    /// `app.flushLogs()`
+    FlushLogs,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -954,6 +1003,8 @@ pub enum Receiver {
     This,
     /// `this.name`, an injected provider.
     Dependency { name: String },
+    /// What `app.get()` returned in `bootstrap()`: [`Bootstrap::providers`]`[index]`.
+    Provider { index: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

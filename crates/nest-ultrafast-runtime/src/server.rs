@@ -72,6 +72,7 @@ async fn accept_loop(
             }
             // Without a `.catch()` handler nothing handles the rejection: Node prints
             // it and exits with status 1; the handler's `process.exit()` otherwise.
+            crate::app::run_failure_handler();
             std::process::exit(start_failure.map_or(1, |StartFailure { status }| status.into()));
         }
     }

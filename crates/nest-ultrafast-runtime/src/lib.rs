@@ -48,7 +48,9 @@ mod server;
 mod signal;
 pub mod validation;
 
-pub use app::{App, Host, Method, Outcome, Port, Route};
+pub use app::{
+    App, Host, Method, Outcome, Port, Route, failed_start, listen_arg, listen_port, on_failed_start,
+};
 pub use exception::Thrown;
 pub use js::Value;
 pub use request::Request;

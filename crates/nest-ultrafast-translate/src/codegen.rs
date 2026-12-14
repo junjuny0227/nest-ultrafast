@@ -286,10 +286,16 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, "fn main() -> ExitCode {");
     // A failed start: Node's status 1 for an unhandled rejection, or what the
     // `.catch()` handler of `bootstrap()` sets.
-    let failure = program.bootstrap.start_failure.map_or_else(
+    let status = program.bootstrap.start_failure.map_or_else(
         || "ExitCode::FAILURE".to_owned(),
         |f| format!("ExitCode::from({})", f.status),
     );
+    // From `NestFactory.create()` on, the handler's `Logger` lines come first.
+    let failure = if program.bootstrap.failure_handler.is_some() {
+        format!("{{ nest_ultrafast_runtime::failed_start(); {status} }}")
+    } else {
+        status
+    };
     // What the packages do while the application's modules load (env files), before
     // any of its code runs.
     for package in &program.packages {
@@ -385,9 +391,56 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         );
     }
     providers_code(w, program, &functions)?;
+    let bootstrap = &program.bootstrap;
+    // `NestFactory.create()`: the logger options, then every instance. The lifecycle
+    // hooks wait for `app.listen()`, after the statements before it.
+    let setting = match &bootstrap.logger {
+        None => "None".to_owned(),
+        Some(lir::LoggerSetting::Levels { levels }) => format!(
+            "Some(nest_ultrafast_runtime::log::Setting::Levels(vec![{}]))",
+            levels
+                .iter()
+                .map(|l| body::log_level(*l))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(lir::LoggerSetting::Disabled) => {
+            "Some(nest_ultrafast_runtime::log::Setting::Disabled)".to_owned()
+        }
+        Some(lir::LoggerSetting::Logger) => {
+            "Some(nest_ultrafast_runtime::log::Setting::Logger(None))".to_owned()
+        }
+    };
     line(
         w,
-        "    let container = match Container::start(&graph, code) {",
+        &format!(
+            "    nest_ultrafast_runtime::log::start({setting}, {});",
+            bootstrap.buffer_logs
+        ),
+    );
+    if let Some(handler) = bootstrap.failure_handler {
+        line(w, &format!("    // {}", functions.doc(handler)));
+        line(
+            w,
+            "    nest_ultrafast_runtime::on_failed_start(|| { if let Err(thrown) = (|| -> Result<Value, Thrown> {",
+        );
+        for body_line in functions.body(handler, 8)? {
+            line(w, &body_line);
+        }
+        line(
+            w,
+            "    })() { eprintln!(\"nest-ultrafast: the .catch() handler of bootstrap() threw {}\", thrown.describe()); } });",
+        );
+    }
+    // Without code before `app.listen()`, `Container::start()` creates the instances and
+    // runs `init()` at once.
+    let staged = bootstrap.before_listen.is_some() || !bootstrap.providers.is_empty();
+    line(
+        w,
+        &format!(
+            "    let container = match Container::{}(&graph, code) {{",
+            if staged { "create" } else { "start" }
+        ),
     );
     line(w, "        Ok(container) => container,");
     line(w, "        Err(message) => {");
@@ -395,6 +448,47 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, &format!("            return {failure};"));
     line(w, "        }");
     line(w, "    };");
+    // What `app.get()` returns, then the statements before `app.listen()`, then
+    // `init()`: the hooks, and the lines `bufferLogs` kept.
+    for (index, provider) in bootstrap.providers.iter().enumerate() {
+        line(
+            w,
+            &format!(
+                "    let p{index} = container.provided({}, {});",
+                provider.module, provider.class
+            ),
+        );
+    }
+    if let Some(before_listen) = bootstrap.before_listen {
+        line(w, &format!("    // {}", functions.doc(before_listen)));
+        line(
+            w,
+            "    let listen_args = match (|| -> Result<Value, Thrown> {",
+        );
+        line(
+            w,
+            "        let _realm = nest_ultrafast_runtime::realm::enter();",
+        );
+        for body_line in functions.body(before_listen, 8)? {
+            line(w, &body_line);
+        }
+        line(w, "    })() {");
+        line(w, "        Ok(value) => value,");
+        line(w, "        Err(thrown) => {");
+        line(
+            w,
+            "            eprintln!(\"nest-ultrafast: bootstrap() threw {}\", thrown.describe());",
+        );
+        line(w, &format!("            return {failure};"));
+        line(w, "        }");
+        line(w, "    };");
+    }
+    if staged {
+        line(w, "    if let Err(message) = container.init() {");
+        line(w, "        eprintln!(\"nest-ultrafast: {message}\");");
+        line(w, &format!("        return {failure};"));
+        line(w, "    }");
+    }
 
     // One controller instance per (module, class) that has routes.
     let mut controllers: Vec<(u32, u32)> = Vec::new();
@@ -454,7 +548,6 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     for route in &routes {
         line(w, &format!("        .route({route})"));
     }
-    let bootstrap = &program.bootstrap;
     // What package modules mount in `onModuleInit`: after the routes, in hook order.
     for layers in &bootstrap.layers {
         let package = &program.packages[layers.package as usize];
@@ -477,15 +570,21 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
             .checked_sub(1)
             .ok_or("`after_listen` without the URL parameter")?;
         line(w, &format!("        // {}", functions.doc(after_listen)));
+        // It owns copies of what `app.get()` returned.
+        let copies: String = (0..bootstrap.providers.len())
+            .map(|p| format!("let p{p} = p{p}.clone(); "))
+            .collect();
         line(
             w,
-            "        .after_listen(|url: &str| -> Result<Value, Thrown> {",
+            &format!(
+                "        .after_listen({{ {copies}move |url: &str| -> Result<Value, Thrown> {{"
+            ),
         );
         line(w, &format!("            let mut s{url} = Value::str(url);"));
         for body_line in functions.body(after_listen, 12)? {
             line(w, &body_line);
         }
-        line(w, "        })");
+        line(w, "        }})");
     }
     if let Some(prefix) = &bootstrap.global_prefix {
         let mounts: Vec<String> = prefix.excluded.iter().map(|m| format!("{m:?}")).collect();
@@ -506,6 +605,9 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
                 default,
                 empty_falls_back,
             } => format!("Host::env({name:?}, {default:?}, {empty_falls_back})"),
+            lir::Host::Value => {
+                "Host::value(nest_ultrafast_runtime::listen_arg(&listen_args, 1))".to_owned()
+            }
         };
         line(w, &format!("        .host(nest_ultrafast_runtime::{host})"));
     }
@@ -1193,6 +1295,9 @@ fn port_code(port: &lir::Port) -> String {
             default,
             empty_falls_back: true,
         } => format!("Port::env_or_if_empty({name:?}, {default})"),
+        lir::Port::Value => {
+            "Port::value(nest_ultrafast_runtime::listen_arg(&listen_args, 0))".to_owned()
+        }
     }
 }
 

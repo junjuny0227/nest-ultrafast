@@ -3,8 +3,8 @@
 //! an error at startup instead of a crash in the middle of a request.
 
 use crate::{
-    Class, Enhancer, Export, FieldInit, Function, Metatype, Op, ParamKind, Program, Provide,
-    Receiver, Token,
+    Class, Enhancer, Export, FieldInit, Function, Host, Metatype, Op, ParamKind, Port, Program,
+    Provide, Receiver, Token,
 };
 
 pub fn verify(program: &Program) -> Result<(), String> {
@@ -68,6 +68,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
     if let Some(id) = program.bootstrap.after_listen {
         function(id, "`after_listen`")?;
     }
+    bootstrap(program)?;
     for class in &program.classes {
         for field in &class.fields {
             if let FieldInit::Value { function: id } = field.init {
@@ -112,6 +113,41 @@ pub fn verify(program: &Program) -> Result<(), String> {
     }
     for f in &program.functions {
         function_body(program, f).map_err(|error| format!("`{}`: {error}", f.name))?;
+    }
+    Ok(())
+}
+
+/// What `bootstrap()` refers to: the function before `app.listen()` (no parameters, not
+/// async, since nothing awaits it), the providers `app.get()` returned, and a port or
+/// host that it computes.
+fn bootstrap(program: &Program) -> Result<(), String> {
+    let b = &program.bootstrap;
+    if let Some(id) = b.before_listen {
+        let f = program.functions.get(id as usize).ok_or_else(|| {
+            format!("`before_listen` refers to function {id}, which does not exist")
+        })?;
+        if f.params != 0 || f.is_async || f.class.is_some() || f.entity.is_some() {
+            return Err("`before_listen` must be a plain function without parameters".to_owned());
+        }
+    }
+    let computed = matches!(b.port, Port::Value) || matches!(b.host, Some(Host::Value));
+    if let Some(id) = b.failure_handler {
+        let f = program.functions.get(id as usize).ok_or_else(|| {
+            format!("`failure_handler` refers to function {id}, which does not exist")
+        })?;
+        if f.params != 0 || f.is_async || f.class.is_some() || f.entity.is_some() {
+            return Err("`failure_handler` must be a plain function without parameters".to_owned());
+        }
+    }
+    if computed && b.before_listen.is_none() {
+        return Err("a port or host from `before_listen` without it".to_owned());
+    }
+    for provider in &b.providers {
+        if provider.module as usize >= program.graph.modules.len()
+            || provider.class as usize >= program.graph.classes.len()
+        {
+            return Err("a provider of `app.get()` that does not exist".to_owned());
+        }
     }
     Ok(())
 }
@@ -373,6 +409,11 @@ fn block(scope: &Scope<'_>, code: &[Op]) -> Result<(), String> {
                 }
             }
             Op::CallByName { dep, .. } => scope.dep(*dep)?,
+            Op::CallProvider { provider, .. }
+                if *provider as usize >= scope.program.bootstrap.providers.len() =>
+            {
+                return Err(format!("provider {provider} of `app.get()` does not exist"));
+            }
             Op::Iterate { closure, .. } | Op::CallClosure { closure, .. }
                 if *closure as usize >= scope.function.closures.len() =>
             {

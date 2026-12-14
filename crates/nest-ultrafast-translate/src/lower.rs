@@ -30,6 +30,9 @@ use crate::{
     wiring::{Class, Diagnostic, Shape, Wiring},
 };
 
+/// The diagnostic code of a bootstrap form that is not supported (docs/diagnostics.md).
+const BOOTSTRAP_CODE: &str = "NU0006";
+
 /// The diagnostic code of what the lowering cannot express yet (docs/diagnostics.md).
 pub const LOWERING_CODE: &str = "NU0011";
 
@@ -101,7 +104,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
     let values = lowering.values()?;
     let factories = lowering.factories()?;
     let routes = lowering.routes(&plan.modules)?;
-    let mut bootstrap = lowering.bootstrap()?;
+    let mut bootstrap = lowering.bootstrap(&plan.modules)?;
     let mut diagnostics = std::mem::take(&mut lowering.diagnostics);
     // What the packages contribute, from their registry.
     let class_index = |id: &str| wiring.class_index(id);
@@ -870,8 +873,70 @@ impl<'a> Lowering<'a> {
         Ok(out)
     }
 
-    fn bootstrap(&mut self) -> Result<lir::Bootstrap, String> {
+    fn bootstrap(&mut self, modules: &[usize]) -> Result<lir::Bootstrap, String> {
         let b = &self.program.bootstrap;
+        let mut providers = Vec::new();
+        for get in &b.providers {
+            match self.app_get(get, modules) {
+                Ok(provider) => providers.push(provider),
+                Err(found) => {
+                    self.diagnostics.push(found);
+                    providers.push(lir::BootstrapProvider {
+                        module: 0,
+                        class: 0,
+                    });
+                }
+            }
+        }
+        let port_value = match &b.port {
+            PortExpr::Value { value } => Some(value),
+            _ => None,
+        };
+        let computed = port_value.is_some() || b.host_value.is_some();
+        let before_listen = if b.before_listen.is_empty() && !computed {
+            None
+        } else {
+            let function = self.function(
+                Spec {
+                    name: "bootstrap".to_owned(),
+                    source: &b.source,
+                    params: &[],
+                    is_async: false,
+                    this: None,
+                    module: None,
+                    url: false,
+                    kinds: &[],
+                    entity: None,
+                },
+                Body::BeforeListen {
+                    statements: &b.before_listen,
+                    listen: computed.then_some((port_value, b.host_value.as_ref())),
+                },
+            )?;
+            Some(self.add(function))
+        };
+        let failure_handler = if b.failure_handler.is_empty() {
+            None
+        } else {
+            let function = self.function(
+                Spec {
+                    name: "bootstrap().catch()".to_owned(),
+                    source: &b.source,
+                    params: &[],
+                    is_async: false,
+                    this: None,
+                    module: None,
+                    url: false,
+                    kinds: &[],
+                    entity: None,
+                },
+                Body::BeforeListen {
+                    statements: &b.failure_handler,
+                    listen: None,
+                },
+            )?;
+            Some(self.add(function))
+        };
         let after_listen = if b.after_listen.is_empty() {
             None
         } else {
@@ -903,6 +968,7 @@ impl<'a> Lowering<'a> {
                     default: *default,
                     empty_falls_back: *fallback == Fallback::Falsy,
                 },
+                PortExpr::Value { .. } => lir::Port::Value,
             },
             global_prefix: b.global_prefix.as_ref().and_then(|prefix| {
                 // `normalizePrefix`: a leading slash, no trailing one; `''` mounts nothing.
@@ -919,7 +985,106 @@ impl<'a> Lowering<'a> {
             host: b.host.clone(),
             cors: b.cors.clone(),
             start_failure: b.start_failure,
+            before_listen,
+            providers,
+            logger: b.logger.clone(),
+            buffer_logs: b.buffer_logs,
+            failure_handler,
         })
+    }
+
+    /// What `app.get(token)` returns: as Nest's `InstanceLinksHost`, the last module (in
+    /// the container's order) whose providers, injectables or controllers have the
+    /// token. Only a class provider is supported: its methods are called by name.
+    fn app_get(
+        &self,
+        get: &crate::ir::AppGet,
+        modules: &[usize],
+    ) -> Result<lir::BootstrapProvider, Diagnostic> {
+        let wiring = self.wiring;
+        let located = |code: &'static str, message: String, help: Option<&str>| Diagnostic {
+            code,
+            message,
+            help: help.map(str::to_owned),
+            file: get.source.file.clone(),
+            line: get.source.line,
+            column: get.source.column,
+        };
+        const HELP: &str = "`app.get()` in `bootstrap()` is supported for a class provider of the application or of a supported package (`ConfigService`), whose methods the bootstrap then calls";
+        let token = match &get.token {
+            crate::ir::Token::Class { id, .. } => wiring.class_index(id).map(di::Token::Class),
+            crate::ir::Token::Package { specifier, name } => {
+                wiring.package_class(specifier, name).map(di::Token::Class)
+            }
+            crate::ir::Token::String { value } => Some(di::Token::Name(value.clone())),
+            _ => {
+                return Err(located(
+                    BOOTSTRAP_CODE,
+                    format!(
+                        "`app.get({})` with this token is not supported yet",
+                        get.name
+                    ),
+                    Some(HELP),
+                ));
+            }
+        };
+        let not_found = || {
+            located(
+                crate::wiring::WIRING_CODE,
+                format!(
+                    "Nest could not find {} element (this provider does not exist in the current context)",
+                    get.name
+                ),
+                None,
+            )
+        };
+        let token = token.ok_or_else(not_found)?;
+        // The last link of the token: `(module, provided class)`, `None` for anything
+        // but a class provider.
+        let mut last: Option<(usize, Option<usize>)> = None;
+        for &m in modules {
+            let module = &wiring.graph.modules[m];
+            for entry in &module.providers {
+                if let Entry::Defined(def) = entry
+                    && def.token == token
+                {
+                    last = Some((
+                        m,
+                        match def.provide {
+                            di::Provide::Class(class) => Some(class),
+                            _ => None,
+                        },
+                    ));
+                }
+            }
+            let classes = module
+                .injectables
+                .iter()
+                .chain(module.controllers.iter().filter_map(|e| match e {
+                    Entry::Defined(c) => Some(c),
+                    Entry::Undefined => None,
+                }));
+            for &class in classes {
+                if token == di::Token::Class(class) {
+                    last = Some((m, None));
+                }
+            }
+        }
+        match last {
+            None => Err(not_found()),
+            Some((module, Some(class))) => Ok(lir::BootstrapProvider {
+                module: module as u32,
+                class: class as u32,
+            }),
+            Some(_) => Err(located(
+                BOOTSTRAP_CODE,
+                format!(
+                    "`app.get({})` returns a value, an alias, a controller or an enhancer here, which is not supported yet",
+                    get.name
+                ),
+                Some(HELP),
+            )),
+        }
     }
 
     /// Lowers one body.
@@ -991,6 +1156,19 @@ impl<'a> Lowering<'a> {
                 }
                 builder.statements(&transform.body, &mut code)?;
             }
+            Body::BeforeListen { statements, listen } => {
+                builder.statements(statements, &mut code)?;
+                if let Some((port, host)) = listen {
+                    for value in [port, host] {
+                        match value {
+                            Some(value) => builder.expr(value, &mut code)?,
+                            None => code.push(lir::Op::Undefined),
+                        }
+                    }
+                    code.push(lir::Op::Array { count: 2 });
+                    code.push(lir::Op::Return);
+                }
+            }
         }
         let (locals, closures) = (builder.locals, builder.closures);
         let param_kinds = if spec.kinds.iter().all(|k| *k == ParamKind::Value) {
@@ -1046,6 +1224,12 @@ enum Body<'b> {
     Constructor(&'b Entity),
     /// A `@Transform()` function: its bindings, then its body.
     Transform(&'b crate::ir::EntityTransform),
+    /// The statements before `app.listen()`, then (`listen`) `return [port, host]` of
+    /// the port and host computed there.
+    BeforeListen {
+        statements: &'b [Stmt],
+        listen: Option<(Option<&'b Expr>, Option<&'b Expr>)>,
+    },
 }
 
 /// The class whose method is being lowered.
@@ -1607,6 +1791,35 @@ impl Builder<'_, '_> {
                 }
                 code.push(Op::This);
             }
+            Expr::Log {
+                level,
+                logger,
+                args,
+            } => {
+                if let Some(context) = logger {
+                    self.expr(context, code)?;
+                }
+                self.exprs(args, code)?;
+                code.push(Op::CallGlobal {
+                    function: lir::GlobalFunction::Log {
+                        level: *level,
+                        instance: logger.is_some(),
+                    },
+                    argc: args.len() as u32 + u32::from(logger.is_some()),
+                });
+            }
+            Expr::UseLogger { setting, context } => {
+                if *setting == lir::LoggerSetting::Logger {
+                    match context {
+                        Some(context) => self.expr(context, code)?,
+                        None => code.push(Op::Undefined),
+                    }
+                }
+                code.push(Op::UseLogger {
+                    setting: setting.clone(),
+                });
+            }
+            Expr::FlushLogs => code.push(Op::FlushLogs),
         }
         Ok(())
     }
@@ -1789,6 +2002,24 @@ impl Builder<'_, '_> {
         code: &mut Vec<lir::Op>,
     ) -> Result<(), String> {
         use lir::Op;
+        if let Receiver::Provider { index } = receiver {
+            // `app.get(X).method(...)`: by name, whatever class the provider is.
+            let name = self
+                .lowering
+                .program
+                .bootstrap
+                .providers
+                .get(*index as usize)
+                .map_or("provider", |get| get.name.as_str());
+            self.exprs(args, code)?;
+            code.push(Op::CallProvider {
+                provider: *index,
+                method: method.to_owned(),
+                callee: format!("{name}.{method}"),
+                argc: args.len() as u32,
+            });
+            return Ok(());
+        }
         if let Receiver::Dependency { name } = receiver {
             let (dep, shape) = self.dep(name)?;
             if class.is_none() || shape == Shape::Dynamic {
@@ -1826,6 +2057,7 @@ impl Builder<'_, '_> {
             Receiver::Dependency { name } => lir::Receiver::Dep {
                 index: self.dep(name)?.0,
             },
+            Receiver::Provider { .. } => unreachable!("called by name above"),
         };
         self.exprs(args, code)?;
         code.push(Op::Call {

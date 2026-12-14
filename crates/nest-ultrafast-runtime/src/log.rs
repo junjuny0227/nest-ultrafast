@@ -1,10 +1,20 @@
 //! Nest's logger, as far as the binary writes its lines.
 //!
 //! The binary does not print Nest's startup log (`[Nest] <pid>  - <date>     LOG
-//! [NestFactory] ...`). The lines Nest's `Logger` writes about the running application
-//! (an unknown error in the `ExceptionsHandler`, an event listener that threw, a reply
-//! whose `Content-Type` is not JSON) are written to stderr as `nest-ultrafast: <LEVEL>
-//! [<context>] <message>`, by [`nest`].
+//! [NestFactory] ...`). Every other line of `@nestjs/common`'s `Logger` (an unknown
+//! error in the `ExceptionsHandler`, an event listener that threw, a reply whose
+//! `Content-Type` is not JSON, and the application's own `new Logger('Bootstrap').log()`
+//! and `Logger.warn()` calls) is written to stderr as `nest-ultrafast: <LEVEL>
+//! [<context>] <message>`, by [`write`].
+//!
+//! **What prints a line** follows `Logger` and `ConsoleLogger` of `@nestjs/common` 12:
+//! the arguments of a call are read as `ConsoleLogger` reads them (a last string
+//! argument is the context, a stack after an error's message, one line per remaining
+//! message, [`call`]); `Logger.overrideLogger()` (the `logger` option of
+//! `NestFactory.create()` and `app.useLogger()`, [`override_logger`]) sets the levels
+//! or turns every line off; without levels set, `NEST_LOG_LEVEL` gives them, else every
+//! level prints. With `bufferLogs` ([`start`]) the calls wait in a buffer, and run as
+//! the logger then is when it is flushed ([`flush`]).
 //!
 //! **Lines written while a request runs.** A package may change those, as
 //! `@nestjs/observe` patches `ConsoleLogger` so that every line written inside a
@@ -14,33 +24,533 @@
 //! makes that the request's log while it runs the request ([`scope`]): from the body
 //! parsers through the handler, its microtasks and the reply, and in every timer
 //! callback the request's code schedules (Node's `AsyncLocalStorage` follows a
-//! request into its timers the same way). [`nest`] appends the request's
+//! request into its timers the same way). [`write`] appends the request's
 //! [`RequestLog::suffix`]; outside a request (startup, shutdown) there is none. The
 //! core names no package.
 
 use std::{
     cell::RefCell,
+    io::Write,
     sync::{Arc, Mutex, PoisonError},
 };
 
-use crate::express::RequestHead;
+use crate::{
+    exception::Thrown,
+    express::RequestHead,
+    js::{self, Value},
+};
 
 /// A level of Nest's `LogLevel`, as its `ConsoleLogger` prints it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Level {
+    Verbose,
+    Debug,
     Log,
-    Error,
     Warn,
+    Error,
+    Fatal,
 }
+
+/// `LOG_LEVELS`, in their order.
+const LEVELS: [Level; 6] = [
+    Level::Verbose,
+    Level::Debug,
+    Level::Log,
+    Level::Warn,
+    Level::Error,
+    Level::Fatal,
+];
 
 impl Level {
     pub fn as_str(self) -> &'static str {
         match self {
+            Level::Verbose => "VERBOSE",
+            Level::Debug => "DEBUG",
             Level::Log => "LOG",
-            Level::Error => "ERROR",
             Level::Warn => "WARN",
+            Level::Error => "ERROR",
+            Level::Fatal => "FATAL",
         }
     }
+
+    /// The name in `LogLevel`: `log`, `warn`, ...
+    pub fn name(self) -> &'static str {
+        match self {
+            Level::Verbose => "verbose",
+            Level::Debug => "debug",
+            Level::Log => "log",
+            Level::Warn => "warn",
+            Level::Error => "error",
+            Level::Fatal => "fatal",
+        }
+    }
+
+    fn from_name(name: &str) -> Option<Level> {
+        LEVELS.into_iter().find(|level| level.name() == name)
+    }
+
+    /// `LOG_LEVEL_VALUES`
+    fn value(self) -> u8 {
+        LEVELS
+            .iter()
+            .position(|level| *level == self)
+            .unwrap_or_default() as u8
+    }
+
+    /// `error` and `fatal` read a stack after the message.
+    fn reads_stack(self) -> bool {
+        matches!(self, Level::Error | Level::Fatal)
+    }
+}
+
+/// `isLogLevelEnabled(level, levels)`: a level in the list, or one at least as high as
+/// the highest level of the list.
+fn enabled_in(level: Level, levels: &[Level]) -> bool {
+    if levels.is_empty() {
+        return false;
+    }
+    if levels.contains(&level) {
+        return true;
+    }
+    let highest = levels.iter().map(|l| l.value()).max().unwrap_or_default();
+    level.value() >= highest
+}
+
+/// What `Logger.overrideLogger()` gets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// An array of levels.
+    Levels(Vec<Level>),
+    /// `false`
+    Disabled,
+    /// `new Logger(context)` of `@nestjs/common`.
+    Logger(Option<String>),
+}
+
+/// `Logger.staticInstanceRef`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    /// Nest's default `ConsoleLogger`.
+    Default,
+    /// `undefined`: `logger: false` or `app.useLogger(false)`. No line prints.
+    Disabled,
+    /// A `Logger` of `@nestjs/common` with this context: the static methods call its
+    /// own.
+    Logger(Option<String>),
+}
+
+/// One call of a `Logger` method, as the buffer keeps it.
+#[derive(Clone, Debug)]
+enum Call {
+    /// `logger.<level>(...args)` of a `Logger` with this context (`None`: none).
+    Instance {
+        context: Option<String>,
+        level: Level,
+        args: Vec<Value>,
+    },
+    /// The static `Logger.<level>(...args)`.
+    Static { level: Level, args: Vec<Value> },
+    /// Nest's own first line, `Starting Nest application...`, which the binary does not
+    /// print: it is where Nest's logger first reads its levels.
+    Startup,
+}
+
+struct State {
+    target: Target,
+    /// `Logger.logLevels`
+    levels: Option<Vec<Level>>,
+    /// `getDefaultLogLevels()`, once read.
+    defaults: Option<Vec<Level>>,
+    /// The calls waiting for a flush (`Logger.isBufferAttached`).
+    buffer: Option<Vec<Call>>,
+}
+
+static STATE: Mutex<State> = Mutex::new(State {
+    target: Target::Default,
+    levels: None,
+    defaults: None,
+    buffer: None,
+});
+
+fn state() -> std::sync::MutexGuard<'static, State> {
+    STATE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// `NestFactory.create(M, { logger, bufferLogs })`: the logger is overridden, the buffer
+/// attached, and Nest logs its first line (which reads the levels, or waits in the
+/// buffer). Only `init()` (by `app.listen()`) and `app.flushLogs()` flush: an HTTP
+/// application's `useLogger()` does not (`flushLogsOnOverride()` is
+/// `createApplicationContext()`'s).
+pub fn start(logger: Option<Setting>, buffer_logs: bool) {
+    if let Some(setting) = logger {
+        apply(&mut state(), setting);
+    }
+    if buffer_logs {
+        state().buffer = Some(Vec::new());
+    }
+    if !buffered(&Call::Startup) {
+        run(Call::Startup);
+    }
+}
+
+/// `Logger.overrideLogger(setting)`.
+fn apply(state: &mut State, setting: Setting) {
+    match setting {
+        Setting::Levels(levels) => state.levels = Some(levels),
+        Setting::Disabled => state.target = Target::Disabled,
+        Setting::Logger(context) => state.target = Target::Logger(context),
+    }
+}
+
+/// `app.useLogger(setting)`: `Logger.overrideLogger(setting)`.
+pub fn override_logger(setting: Setting) {
+    apply(&mut state(), setting);
+}
+
+/// `Logger.flush()`: the buffered calls run, in order, as the logger is now.
+pub fn flush() {
+    let calls = state().buffer.take().unwrap_or_default();
+    for call in calls {
+        run(call);
+    }
+}
+
+/// A `Logger` call of the application: `logger.<level>(...args)` of `new
+/// Logger(context)` (`context` given), or the static `Logger.<level>(...args)`.
+/// The arguments are primitive values: the build refuses others.
+pub fn call(level: Level, context: Option<&Value>, args: Vec<Value>) -> Result<Value, Thrown> {
+    if let Some(arg) = args.iter().find(|arg| !is_primitive(arg)) {
+        return Err(Thrown::unsupported(format!(
+            "a `Logger` argument that is no string, number or boolean ({})",
+            js::inspect::inspect(arg).to_string_lossy()
+        )));
+    }
+    let call = match context {
+        Some(context) => Call::Instance {
+            context: context_of(context),
+            level,
+            args,
+        },
+        None => Call::Static { level, args },
+    };
+    if !buffered(&call) {
+        run(call);
+    }
+    Ok(Value::Undefined)
+}
+
+/// The context of `new Logger(context)`: `this.context ? ...` reads it as a boolean.
+pub fn context_of(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) if !text.units().is_empty() => Some(text.to_string_lossy()),
+        _ => None,
+    }
+}
+
+fn is_primitive(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::Undefined | Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)
+    )
+}
+
+/// `WrapBuffer`: with the buffer attached, the call waits in it.
+fn buffered(call: &Call) -> bool {
+    match &mut state().buffer {
+        Some(buffer) => {
+            buffer.push(call.clone());
+            true
+        }
+        None => false,
+    }
+}
+
+/// One line of Nest's logger (`Logger.error(message)` of a `new Logger(context)`).
+pub fn nest(level: Level, context: &str, message: &str) {
+    let call = Call::Instance {
+        context: Some(context.to_owned()),
+        level,
+        args: vec![Value::str(message)],
+    };
+    if !buffered(&call) {
+        run(call);
+    }
+}
+
+/// `Logger.error(message, stack)`: the line, then `stack` on the lines after it.
+pub fn nest_with_stack(level: Level, context: &str, message: &str, stack: &str) {
+    let call = Call::Instance {
+        context: Some(context.to_owned()),
+        level,
+        args: vec![Value::str(message), Value::str(stack)],
+    };
+    if !buffered(&call) {
+        run(call);
+    }
+}
+
+/// A `Logger` method, after the buffer: `Logger` passes the call on to a
+/// `ConsoleLogger` (its own, with its context, or the default one), or to nothing.
+fn run(call: Call) {
+    let target = state().target.clone();
+    match call {
+        Call::Startup => {
+            if target != Target::Disabled {
+                levels();
+            }
+        }
+        Call::Instance {
+            context,
+            level,
+            args,
+        } => instance(target, context, level, args),
+        Call::Static { level, args } => match target {
+            Target::Disabled => {}
+            Target::Default => console(None, level, args),
+            // `staticInstanceRef.log(...)`: that logger's own method.
+            Target::Logger(context) => {
+                instance(Target::Logger(context.clone()), context, level, args)
+            }
+        },
+    }
+}
+
+/// `Logger.prototype.<level>` of a `Logger` with `context`: the context is appended to
+/// the arguments (`error` without other arguments gets `undefined` first), and its
+/// own `ConsoleLogger` (`localInstance`) prints them, unless the logger is disabled.
+fn instance(target: Target, context: Option<String>, level: Level, mut args: Vec<Value>) {
+    if target == Target::Disabled {
+        return;
+    }
+    if let Some(context) = &context {
+        // `error` (not `fatal`): `(optionalParams.length ? optionalParams : [undefined])`.
+        if level == Level::Error && args.len() == 1 {
+            args.push(Value::Undefined);
+        }
+        args.push(Value::str(context));
+    }
+    console(context, level, args);
+}
+
+/// The levels that print: `Logger.logLevels`, else `getDefaultLogLevels()` (read once,
+/// with its warning about an invalid `NEST_LOG_LEVEL`).
+fn levels() -> Vec<Level> {
+    let (levels, warning) = {
+        let mut state = state();
+        if let Some(levels) = &state.levels {
+            return levels.clone();
+        }
+        if let Some(defaults) = &state.defaults {
+            return defaults.clone();
+        }
+        let (defaults, warning) = default_levels();
+        state.defaults = Some(defaults.clone());
+        (defaults, warning)
+    };
+    if let Some(warning) = warning {
+        write(Level::Warn, Some("ConsoleLogger"), &warning);
+    }
+    levels
+}
+
+/// `getDefaultLogLevels()`: `NEST_LOG_LEVEL` (`getEnvLogLevels`, `filterLogLevels`), or
+/// every level, with a warning when the variable is set to something else.
+fn default_levels() -> (Vec<Level>, Option<String>) {
+    let Some(raw) = crate::env::var("NEST_LOG_LEVEL") else {
+        return (LEVELS.to_vec(), None);
+    };
+    let value = raw.replace(' ', "");
+    if value.is_empty() {
+        return (LEVELS.to_vec(), None);
+    }
+    let lower = value.to_lowercase();
+    let valid = match lower.strip_prefix('>') {
+        Some(rest) => Level::from_name(rest.strip_prefix('=').unwrap_or(rest)).is_some(),
+        None => lower
+            .split(',')
+            .all(|name| Level::from_name(name).is_some()),
+    };
+    if !valid {
+        return (
+            LEVELS.to_vec(),
+            Some(format!(
+                "Invalid NEST_LOG_LEVEL value \"{raw}\". Expected a log level (\"warn\"), a comma-separated list (\"warn,error\") or a threshold (\">=warn\"). Every log level is enabled instead."
+            )),
+        );
+    }
+    let levels = match lower.strip_prefix('>') {
+        Some(rest) => {
+            let (or_equal, name) = match rest.strip_prefix('=') {
+                Some(name) => (true, name),
+                None => (false, rest),
+            };
+            let index = LEVELS
+                .iter()
+                .position(|level| Some(*level) == Level::from_name(name))
+                .unwrap_or_default();
+            LEVELS[if or_equal { index } else { index + 1 }..].to_vec()
+        }
+        None => lower.split(',').filter_map(Level::from_name).collect(),
+    };
+    (levels, None)
+}
+
+/// `ConsoleLogger.prototype.<level>(...args)` of a `ConsoleLogger` with
+/// `own_context`: nothing unless the level is enabled; else the messages, each on its
+/// line, then a stack on stderr.
+fn console(own_context: Option<String>, level: Level, args: Vec<Value>) {
+    if !enabled_in(level, &levels()) {
+        return;
+    }
+    let printed = if level.reads_stack() {
+        context_stack_and_messages(own_context, args)
+    } else {
+        let (messages, context) = context_and_messages(own_context, args);
+        (messages, context, None)
+    };
+    let (messages, context, stack) = printed;
+    for message in &messages {
+        write(level, context.as_deref(), &stringify(message));
+    }
+    // `printStackTrace(stack)`: only a non-empty one.
+    if let Some(Value::String(stack)) = stack
+        && !stack.units().is_empty()
+    {
+        let mut out = stack.to_utf8();
+        out.push(b'\n');
+        let _ = std::io::stderr().lock().write_all(&out);
+    }
+}
+
+/// `getContextAndMessagesToPrint(args)`: a last string argument is the context (with
+/// more than one argument).
+fn context_and_messages(
+    own_context: Option<String>,
+    mut args: Vec<Value>,
+) -> (Vec<Value>, Option<String>) {
+    if args.len() <= 1 {
+        return (args, own_context);
+    }
+    match args.last() {
+        Some(Value::String(context)) => {
+            let context = context.to_string_lossy();
+            args.pop();
+            (args, Some(context))
+        }
+        _ => (args, own_context),
+    }
+}
+
+/// `getContextAndStackAndMessagesToPrint(args)`: as [`context_and_messages`], with a
+/// stack: the second of two arguments when it looks like one (or is `undefined`), a
+/// last argument that looks like one, or else the last message when it is a string or
+/// `undefined`.
+fn context_stack_and_messages(
+    own_context: Option<String>,
+    mut args: Vec<Value>,
+) -> (Vec<Value>, Option<String>, Option<Value>) {
+    if args.len() == 1 {
+        let (messages, context) = context_and_messages(own_context, args);
+        return (messages, context, None);
+    }
+    if args.len() == 2 {
+        if is_stack_format(&args[1]) || matches!(args[1], Value::Undefined) {
+            let stack = args.pop();
+            return (args, own_context, stack);
+        }
+        let (messages, context) = context_and_messages(own_context, args);
+        return (messages, context, None);
+    }
+    if args.last().is_some_and(is_stack_format) {
+        let stack = args.pop();
+        let (messages, context) = context_and_messages(own_context, args);
+        return (messages, context, stack);
+    }
+    let (mut messages, context) = context_and_messages(own_context, args);
+    if messages.len() <= 1 {
+        return (messages, context, None);
+    }
+    match messages.last() {
+        Some(Value::String(_) | Value::Undefined) => {
+            let stack = messages.pop();
+            (messages, context, stack)
+        }
+        _ => (messages, context, None),
+    }
+}
+
+/// `isStackFormat(value)`: a string that matches `/\n[ \t]+at .+:\d+:\d+/`.
+fn is_stack_format(value: &Value) -> bool {
+    let Value::String(text) = value else {
+        return false;
+    };
+    let text: Vec<char> = text.to_string_lossy().chars().collect();
+    let terminator = |c: char| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}');
+    for (i, c) in text.iter().enumerate() {
+        if *c != '\n' {
+            continue;
+        }
+        let mut j = i + 1;
+        while j < text.len() && matches!(text[j], ' ' | '\t') {
+            j += 1;
+        }
+        if j == i + 1 || !text[j..].starts_with(&['a', 't', ' ']) {
+            continue;
+        }
+        // `.+:\d+:\d+` on the rest of the line.
+        let start = j + 3;
+        let end = text[start..]
+            .iter()
+            .position(|c| terminator(*c))
+            .map_or(text.len(), |p| start + p);
+        let line = &text[start..end];
+        for p in 1..line.len() {
+            if line[p] != ':' {
+                continue;
+            }
+            let digits = line[p + 1..]
+                .iter()
+                .take_while(|c| c.is_ascii_digit())
+                .count();
+            let after = p + 1 + digits;
+            if digits > 0
+                && line.get(after) == Some(&':')
+                && line.get(after + 1).is_some_and(char::is_ascii_digit)
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `stringifyMessage(message)` of a primitive value: a string as it is, anything else
+/// as `util.inspect` shows it.
+fn stringify(message: &Value) -> String {
+    match message {
+        Value::String(text) => text.to_string_lossy(),
+        other => js::inspect::inspect(other).to_string_lossy(),
+    }
+}
+
+/// Writes one line on stderr, ending with the current request's suffix.
+fn write(level: Level, context: Option<&str>, message: &str) {
+    let mut out = line(level, context, message).into_bytes();
+    out.push(b'\n');
+    let _ = std::io::stderr().lock().write_all(&out);
+}
+
+fn line(level: Level, context: Option<&str>, message: &str) -> String {
+    let suffix = current();
+    let context = match context {
+        Some(context) if !context.is_empty() => format!("[{context}] "),
+        _ => String::new(),
+    };
+    format!(
+        "nest-ultrafast: {} {context}{message}{}",
+        level.as_str(),
+        suffix.as_deref().map_or("", RequestLog::suffix)
+    )
 }
 
 /// What a package adds to the lines Nest's logger writes while one request runs.
@@ -72,7 +582,7 @@ pub fn set_request_hook(hook: Arc<dyn RequestHook>) {
 }
 
 /// The [`RequestLog`] of a request that just arrived, if a hook is installed.
-pub(crate) fn start(request: &RequestHead) -> Option<Arc<dyn RequestLog>> {
+pub(crate) fn start_request(request: &RequestHead) -> Option<Arc<dyn RequestLog>> {
     let hook = HOOK.lock().unwrap_or_else(PoisonError::into_inner).clone();
     hook.map(|hook| hook.start(request))
 }
@@ -101,26 +611,6 @@ impl Drop for Scope {
     }
 }
 
-/// One line of Nest's logger (`Logger.error(message)` in context `context`), as the
-/// binary writes it: on stderr, ending with the current request's suffix.
-pub fn nest(level: Level, context: &str, message: &str) {
-    eprintln!("{}", line(level, context, message));
-}
-
-/// `Logger.error(message, stack)`: the line, then `stack` on the lines after it.
-pub fn nest_with_stack(level: Level, context: &str, message: &str, stack: &str) {
-    eprintln!("{}\n{stack}", line(level, context, message));
-}
-
-fn line(level: Level, context: &str, message: &str) -> String {
-    let suffix = current();
-    format!(
-        "nest-ultrafast: {} [{context}] {message}{}",
-        level.as_str(),
-        suffix.as_deref().map_or("", RequestLog::suffix)
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,21 +626,78 @@ mod tests {
     #[test]
     fn lines_carry_the_suffix_of_the_current_request_only() {
         assert_eq!(
-            line(Level::Error, "ExceptionsHandler", "Error: x"),
+            line(Level::Error, Some("ExceptionsHandler"), "Error: x"),
             "nest-ultrafast: ERROR [ExceptionsHandler] Error: x"
         );
         {
             let _outer = scope(Some(Arc::new(Suffix("   Trace ID: a"))));
             assert_eq!(
-                line(Level::Warn, "C", "m"),
+                line(Level::Warn, Some("C"), "m"),
                 "nest-ultrafast: WARN [C] m   Trace ID: a"
             );
             {
                 let _inner = scope(None);
-                assert_eq!(line(Level::Log, "C", "m"), "nest-ultrafast: LOG [C] m");
+                assert_eq!(
+                    line(Level::Log, Some("C"), "m"),
+                    "nest-ultrafast: LOG [C] m"
+                );
             }
             assert!(current().is_some());
         }
         assert!(current().is_none());
+        assert_eq!(line(Level::Log, None, "m"), "nest-ultrafast: LOG m");
+    }
+
+    /// `isLogLevelEnabled`: listed levels, and those at least as high as the highest.
+    #[test]
+    fn levels_enable_what_they_list_and_what_is_higher() {
+        let listed = [Level::Log, Level::Error, Level::Warn];
+        assert!(enabled_in(Level::Log, &listed));
+        assert!(enabled_in(Level::Fatal, &listed));
+        assert!(!enabled_in(Level::Debug, &listed));
+        assert!(enabled_in(Level::Error, &[Level::Log]));
+        assert!(!enabled_in(Level::Verbose, &[Level::Log]));
+        assert!(!enabled_in(Level::Fatal, &[]));
+    }
+
+    /// `getContextAndMessagesToPrint` and its stack variant, as `ConsoleLogger` reads
+    /// what `Logger` passes it.
+    #[test]
+    fn arguments_are_read_as_console_logger_reads_them() {
+        let s = Value::str;
+        let own = || Some("Own".to_owned());
+        let (messages, context) = context_and_messages(own(), vec![s("m"), s("Ctx")]);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(context.as_deref(), Some("Ctx"));
+        let (messages, context) = context_and_messages(own(), vec![s("m"), Value::Number(1.0)]);
+        assert_eq!(messages.len(), 2);
+        assert_eq!(context.as_deref(), Some("Own"));
+        // `logger.error('m')` of `new Logger('Ctx')`: `['m', undefined, 'Ctx']`.
+        let (messages, context, stack) =
+            context_stack_and_messages(None, vec![s("m"), Value::Undefined, s("Ctx")]);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(context.as_deref(), Some("Ctx"));
+        assert!(matches!(stack, Some(Value::Undefined)));
+        // `Logger.error('m', 'Ctx')`: two arguments, the second no stack.
+        let (messages, context, stack) = context_stack_and_messages(None, vec![s("m"), s("Ctx")]);
+        assert_eq!(messages.len(), 1);
+        assert_eq!(context.as_deref(), Some("Ctx"));
+        assert!(stack.is_none());
+        // `logger.error('m', 'details')` of `new Logger('Ctx')`: `details` is the stack.
+        let (messages, _, stack) =
+            context_stack_and_messages(None, vec![s("m"), s("details"), s("Ctx")]);
+        assert_eq!(messages.len(), 1);
+        assert!(matches!(stack, Some(Value::String(_))));
+    }
+
+    #[test]
+    fn stacks_are_recognized_as_nest_does() {
+        let s = Value::str;
+        assert!(is_stack_format(&s("Error: x\n    at f (/a.js:1:2)")));
+        assert!(is_stack_format(&s("x\n\tat a:1:2")));
+        assert!(!is_stack_format(&s("Error: x\nat f (/a.js:1:2)")));
+        assert!(!is_stack_format(&s("x\n    at :1:2")));
+        assert!(!is_stack_format(&s("x\n    at f (/a.js:1)")));
+        assert!(!is_stack_format(&Value::Undefined));
     }
 }

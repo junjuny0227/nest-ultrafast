@@ -66,7 +66,7 @@ pub(crate) fn start(
     body: &[u8],
 ) -> Dispatched {
     // What the logger adds to the lines written while this request runs.
-    let request_log = log::start(request);
+    let request_log = log::start_request(request);
     let _scope = log::scope(request_log.clone());
     // `app.use(json())` and `app.use(urlencoded())` run before any route.
     let content_length = request.header("content-length");

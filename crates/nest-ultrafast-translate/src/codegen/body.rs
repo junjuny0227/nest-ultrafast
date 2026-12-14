@@ -821,6 +821,44 @@ impl<'p> Printer<'p> {
                     built.join(", ")
                 )));
             }
+            // `p<n>` is what `app.get()` returned, a variable of `main()`.
+            Op::CallProvider {
+                provider,
+                method,
+                callee,
+                argc,
+            } => {
+                let args = Self::pop_n(b, *argc as usize)?;
+                b.stack.push(Operand::expr(format!(
+                    "di::call(&p{provider}, {method:?}, {callee:?}, vec![{}])?",
+                    Self::values(&args)
+                )));
+            }
+            Op::UseLogger { setting } => {
+                let setting = match setting {
+                    lir::LoggerSetting::Levels { levels } => format!(
+                        "nest_ultrafast_runtime::log::Setting::Levels(vec![{}])",
+                        levels
+                            .iter()
+                            .map(|l| log_level(*l))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    lir::LoggerSetting::Disabled => {
+                        "nest_ultrafast_runtime::log::Setting::Disabled".to_owned()
+                    }
+                    lir::LoggerSetting::Logger => format!(
+                        "nest_ultrafast_runtime::log::Setting::Logger(nest_ultrafast_runtime::log::context_of({}))",
+                        Self::pop(b)?.by_ref()
+                    ),
+                };
+                b.stack.push(Operand::expr(format!(
+                    "{{ nest_ultrafast_runtime::log::override_logger({setting}); Value::Undefined }}"
+                )));
+            }
+            Op::FlushLogs => b.stack.push(Operand::expr(
+                "{ nest_ultrafast_runtime::log::flush(); Value::Undefined }".to_owned(),
+            )),
         }
         Ok(())
     }
@@ -933,7 +971,8 @@ impl<'p> Printer<'p> {
         let reads = match function {
             GlobalFunction::ConsoleLog
             | GlobalFunction::ConsoleError
-            | GlobalFunction::ObjectAssign => args.len(),
+            | GlobalFunction::ObjectAssign
+            | GlobalFunction::Log { .. } => args.len(),
             GlobalFunction::DateNow | GlobalFunction::RandomUuid => 0,
             _ => 1,
         };
@@ -967,12 +1006,39 @@ impl<'p> Printer<'p> {
             GlobalFunction::ProcessEnv => {
                 format!("nest_ultrafast_runtime::env::read({})?", first().by_ref())
             }
+            GlobalFunction::Log { level, instance } => {
+                let level = log_level(level);
+                if instance {
+                    format!(
+                        "nest_ultrafast_runtime::log::call({level}, Some({}), vec![{}])?",
+                        first().by_ref(),
+                        Self::values(args.get(1..).unwrap_or_default())
+                    )
+                } else {
+                    format!(
+                        "nest_ultrafast_runtime::log::call({level}, None, vec![{}])?",
+                        Self::values(&args)
+                    )
+                }
+            }
         };
         if prefix.is_empty() {
             code
         } else {
             format!("{{ {prefix}{code} }}")
         }
+    }
+}
+
+/// The runtime's `log::Level` of a [`lir::LogLevel`], as Rust.
+pub(super) fn log_level(level: lir::LogLevel) -> &'static str {
+    match level {
+        lir::LogLevel::Verbose => "nest_ultrafast_runtime::log::Level::Verbose",
+        lir::LogLevel::Debug => "nest_ultrafast_runtime::log::Level::Debug",
+        lir::LogLevel::Log => "nest_ultrafast_runtime::log::Level::Log",
+        lir::LogLevel::Warn => "nest_ultrafast_runtime::log::Level::Warn",
+        lir::LogLevel::Error => "nest_ultrafast_runtime::log::Level::Error",
+        lir::LogLevel::Fatal => "nest_ultrafast_runtime::log::Level::Fatal",
     }
 }
 
@@ -1055,6 +1121,11 @@ mod tests {
                 cors: None,
                 start_failure: None,
                 after_listen: None,
+                before_listen: None,
+                providers: vec![],
+                logger: None,
+                buffer_logs: false,
+                failure_handler: None,
             },
             graph: lir::Graph {
                 classes: vec![],

@@ -90,10 +90,12 @@ impl Route {
 }
 
 /// The port given to `app.listen(...)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Port {
     env: Option<EnvPort>,
     default: u16,
+    /// A value the bootstrap computed (`config.get('PORT')`).
+    value: Option<Value>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -109,6 +111,7 @@ impl Port {
         Port {
             env: None,
             default: port,
+            value: None,
         }
     }
 
@@ -120,6 +123,7 @@ impl Port {
                 empty_falls_back: false,
             }),
             default,
+            value: None,
         }
     }
 
@@ -131,10 +135,24 @@ impl Port {
                 empty_falls_back: true,
             }),
             default,
+            value: None,
+        }
+    }
+
+    /// `app.listen(port)` with a value the bootstrap computed: read as Node's
+    /// `server.listen(port)` reads it ([`listen_port`]).
+    pub fn value(value: Value) -> Self {
+        Port {
+            env: None,
+            default: 0,
+            value: Some(value),
         }
     }
 
     pub(crate) fn resolve(self) -> Result<u16, String> {
+        if let Some(value) = &self.value {
+            return listen_port(value);
+        }
         let Some(env) = self.env else {
             return Ok(self.default);
         };
@@ -148,11 +166,76 @@ impl Port {
     }
 }
 
+/// The port `server.listen(port)` of Node listens on for a JavaScript value (0: one the
+/// system picks): `undefined` and `null` take any port, a number must be an integer
+/// from 0 to 65535, a string that `Number()` reads as such a number is that number. A
+/// string that is no number at least 0 is a Unix socket's path for Node, which the
+/// binary does not listen on; anything else is Node's `TypeError`.
+pub fn listen_port(value: &Value) -> Result<u16, String> {
+    let bad = |received: String| {
+        Err(format!(
+            "RangeError [ERR_SOCKET_BAD_PORT]: options.port should be >= 0 and < 65536. Received {received}."
+        ))
+    };
+    let number = |value: &Value| match crate::js::to_number(value) {
+        Ok(Value::Number(n)) => n,
+        _ => f64::NAN,
+    };
+    // `validatePort`: `+port !== (+port >>> 0) || port > 0xFFFF`.
+    let valid = |n: f64| n.is_finite() && n >= 0.0 && n.fract() == 0.0 && n <= 65535.0;
+    match value {
+        Value::Undefined | Value::Null => Ok(0),
+        Value::Number(n) if valid(*n) => Ok(*n as u16),
+        Value::Number(n) => bad(format!(
+            "type number ({})",
+            crate::js::inspect::inspect(&Value::Number(*n)).to_string_lossy()
+        )),
+        Value::String(text) => {
+            let n = number(value);
+            let shown = text.to_string_lossy();
+            // `isPipeName()`: `Number(port) >= 0` is false.
+            if n.is_nan() || n < 0.0 {
+                return Err(format!(
+                    "the port {shown:?} is no number, so Node would listen on a Unix socket of that name, which the binary does not do"
+                ));
+            }
+            if is_js_blank(&shown) || !valid(n) {
+                return bad(format!("type string ('{shown}')"));
+            }
+            Ok(n as u16)
+        }
+        other => Err(format!(
+            "TypeError [ERR_INVALID_ARG_VALUE]: The argument 'options' is invalid. Received {{ port: {} }}",
+            crate::js::inspect::inspect(other).to_string_lossy()
+        )),
+    }
+}
+
+/// `string.trim().length === 0`, with JavaScript's white space and line terminators.
+fn is_js_blank(text: &str) -> bool {
+    text.chars().all(|c| {
+        matches!(
+            c,
+            '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+                ..='\u{200a}'
+                    | '\u{2028}'
+                    | '\u{2029}'
+                    | '\u{202f}'
+                    | '\u{205f}'
+                    | '\u{3000}'
+                    | '\u{feff}'
+        )
+    })
+}
+
 /// The host given to `app.listen(port, host)`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Host {
     env: Option<EnvPort>,
     default: Option<&'static str>,
+    /// A value the bootstrap computed: Node takes a string as the host and ignores
+    /// anything else.
+    value: Option<Value>,
 }
 
 impl Host {
@@ -161,6 +244,7 @@ impl Host {
         Host {
             env: None,
             default: Some(host),
+            value: None,
         }
     }
 
@@ -173,11 +257,27 @@ impl Host {
                 empty_falls_back,
             }),
             default,
+            value: None,
+        }
+    }
+
+    /// `app.listen(port, host)` with a value the bootstrap computed.
+    pub fn value(value: Value) -> Self {
+        Host {
+            env: None,
+            default: None,
+            value: Some(value),
         }
     }
 
     /// The host to listen on; `None` (unset or empty, as Node reads it): every interface.
     pub(crate) fn resolve(self) -> Option<String> {
+        if let Some(value) = self.value {
+            return match value {
+                Value::String(text) => Some(text.to_string_lossy()).filter(|h| !h.is_empty()),
+                _ => None,
+            };
+        }
         let host = match self.env {
             None => self.default.map(str::to_owned),
             Some(env) => match crate::env::var(env.name) {
@@ -196,6 +296,49 @@ impl Host {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct StartFailure {
     pub(crate) status: u8,
+}
+
+type FailureHandler = Box<dyn FnOnce() + Send>;
+
+/// The `Logger` lines of the `.catch()` handler of `bootstrap()`, once set.
+static FAILURE_HANDLER: std::sync::Mutex<Option<FailureHandler>> = std::sync::Mutex::new(None);
+
+/// `bootstrap().catch(handler)`: what the handler writes before its `process.exit()`,
+/// run once if the start fails from here on (`NestFactory.create()` on).
+pub fn on_failed_start(handler: impl FnOnce() + Send + 'static) {
+    *FAILURE_HANDLER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(handler));
+}
+
+/// A failed start: the `.catch()` handler's lines, if it has any, with the realm held.
+pub fn failed_start() {
+    let _realm = crate::realm::enter();
+    run_failure_handler();
+}
+
+/// [`failed_start`] where the realm is already held.
+pub(crate) fn run_failure_handler() {
+    let handler = FAILURE_HANDLER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(handler) = handler {
+        handler();
+    }
+}
+
+/// Value `index` of the `[port, host]` array the statements before `app.listen()`
+/// return (`undefined` for anything else).
+pub fn listen_arg(values: &Value, index: usize) -> Value {
+    match values {
+        Value::Array(items) => items
+            .borrow()
+            .get(index)
+            .cloned()
+            .unwrap_or(Value::Undefined),
+        _ => Value::Undefined,
+    }
 }
 
 /// A translated Nest application: its routes in Nest's registration order, and its port.
@@ -283,6 +426,12 @@ impl App {
         self
     }
 
+    /// The port of `app.listen(port)`, once the bootstrap computed it.
+    pub fn port(mut self, port: Port) -> Self {
+        self.port = port;
+        self
+    }
+
     /// `app.listen(port, host)`
     pub fn host(mut self, host: Host) -> Self {
         self.host = Some(host);
@@ -316,18 +465,20 @@ impl App {
     /// Listens until the process is stopped, like `await app.listen(...)`.
     pub fn run(self) -> ExitCode {
         let failure = App::failure_status(self.start_failure);
-        let port = match self.port.resolve() {
+        let port = match self.port.clone().resolve() {
             Ok(port) => port,
             Err(message) => {
                 eprintln!("nest-ultrafast: {message}");
+                failed_start();
                 return failure;
             }
         };
-        let host = self.host.and_then(Host::resolve);
+        let host = self.host.clone().and_then(Host::resolve);
         match crate::server::serve(self, port, host) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("nest-ultrafast: {error}");
+                failed_start();
                 failure
             }
         }

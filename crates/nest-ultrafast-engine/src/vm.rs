@@ -32,6 +32,7 @@ use nest_ultrafast_runtime::{
     Outcome, Thrown, Value,
     di::{self, Field, Injected},
     js::{self, Object},
+    log,
     pipeline::{self, CallHandler, ExecutionContext, Reflect, Target},
 };
 
@@ -49,6 +50,8 @@ pub struct Vm {
     globals: std::sync::OnceLock<Vec<Value>>,
     /// The runtime's class of each entity ([`lir::Program::entities`]).
     entities: std::sync::OnceLock<Vec<&'static js::Class>>,
+    /// What `app.get()` returned in `bootstrap()` ([`lir::Bootstrap::providers`]).
+    providers: std::sync::OnceLock<Vec<Injected>>,
 }
 
 /// How a block ended.
@@ -97,6 +100,7 @@ impl Vm {
             program,
             globals: std::sync::OnceLock::new(),
             entities: std::sync::OnceLock::new(),
+            providers: std::sync::OnceLock::new(),
         }
     }
 
@@ -173,6 +177,20 @@ impl Vm {
         self.globals
             .set(values)
             .map_err(|_| invalid("globals set twice"))
+    }
+
+    /// Sets what `app.get()` returns in `bootstrap()`, once the container made it.
+    pub fn init_providers(&'static self, providers: Vec<Injected>) -> Result<(), Thrown> {
+        self.providers
+            .set(providers)
+            .map_err(|_| invalid("providers set twice"))
+    }
+
+    fn provider(&self, index: u32) -> Result<&Injected, Thrown> {
+        self.providers
+            .get()
+            .and_then(|providers| providers.get(index as usize))
+            .ok_or_else(|| invalid("a provider of `app.get()` used before the container made it"))
     }
 
     /// Calls function `function` with `this` and `args` (missing ones are `undefined`,
@@ -588,6 +606,32 @@ impl Vm {
                     let source = pop(&mut stack)?;
                     stack.push(self.rx_pipe(frame, closures, &source, callee, operators)?);
                 }
+                Op::CallProvider {
+                    provider,
+                    method,
+                    callee,
+                    argc,
+                } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    stack.push(di::call(self.provider(*provider)?, method, callee, args)?);
+                }
+                Op::UseLogger { setting } => {
+                    let setting = match setting {
+                        lir::LoggerSetting::Levels { levels } => {
+                            log::Setting::Levels(levels.iter().map(|l| level(*l)).collect())
+                        }
+                        lir::LoggerSetting::Disabled => log::Setting::Disabled,
+                        lir::LoggerSetting::Logger => {
+                            log::Setting::Logger(log::context_of(&pop(&mut stack)?))
+                        }
+                    };
+                    log::override_logger(setting);
+                    stack.push(Value::Undefined);
+                }
+                Op::FlushLogs => {
+                    log::flush();
+                    stack.push(Value::Undefined);
+                }
             }
         }
     }
@@ -672,7 +716,32 @@ fn global(function: GlobalFunction, args: Vec<Value>) -> Result<Value, Thrown> {
             js::object_assign(&target, args.get(1..).unwrap_or_default())?
         }
         GlobalFunction::ProcessEnv => nest_ultrafast_runtime::env::read(&first())?,
+        GlobalFunction::Log { level: l, instance } => {
+            let mut args = args;
+            if instance {
+                let context = if args.is_empty() {
+                    Value::Undefined
+                } else {
+                    args.remove(0)
+                };
+                log::call(level(l), Some(&context), args)?
+            } else {
+                log::call(level(l), None, args)?
+            }
+        }
     })
+}
+
+/// The runtime's level of a [`lir::LogLevel`].
+pub fn level(level: lir::LogLevel) -> log::Level {
+    match level {
+        lir::LogLevel::Verbose => log::Level::Verbose,
+        lir::LogLevel::Debug => log::Level::Debug,
+        lir::LogLevel::Log => log::Level::Log,
+        lir::LogLevel::Warn => log::Level::Warn,
+        lir::LogLevel::Error => log::Level::Error,
+        lir::LogLevel::Fatal => log::Level::Fatal,
+    }
 }
 
 #[cfg(test)]
