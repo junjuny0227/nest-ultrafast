@@ -11,7 +11,7 @@ nest-ultrafast는 NestJS 애플리케이션의 devDependency입니다. CLI인 `n
 
 - **Node.js 22** 이상(`engines`의 최소 버전).
 - arm64 또는 x64의 **macOS나 Linux**. Linux는 glibc와 musl 모두 지원합니다([플랫폼](./deployment#platforms)). Windows는 아직 지원하지 않으니 WSL2나 Docker를 쓰세요.
-- 의존성이 설치된 NestJS 12 애플리케이션. 프론트엔드는 `nest build`처럼 프로그램 전체를 타입 검사합니다. 0.2.1부터(지금은 `main`에 있음) `@nestjs/*`는 12.6.2 이상의 12.x여야 합니다([버전](./compatibility#what-the-behavior-is-compared-against)). 2026-12-14에 새로 만든 `nest new` 앱은 12.6.3을 설치했습니다. `nest new`로 만들 때는 npm 11(Node.js 24에 포함)을 쓰세요. CI에서 Node.js 22의 npm 10은 지금의 스캐폴드를 설치하지 못했습니다.
+- 의존성이 설치된 NestJS 12 애플리케이션. 프론트엔드는 `nest build`처럼 프로그램 전체를 타입 검사합니다. 0.2.1부터 `@nestjs/*`는 12.6.2 이상의 12.x여야 합니다([버전](./compatibility#what-the-behavior-is-compared-against)). 2026-12-14에 새로 만든 `nest new` 앱은 12.6.3을 설치했습니다. `nest new`로 만들 때는 npm 11(Node.js 24에 포함)을 쓰세요. CI에서 Node.js 22의 npm 10은 지금의 스캐폴드를 설치하지 못했습니다.
 - Rust는 필요 없습니다. `--native` 빌드에만 Rust 툴체인과 체크아웃이 필요합니다.
 
 ## 설치 {#installation}
@@ -20,7 +20,7 @@ nest-ultrafast는 NestJS 애플리케이션의 devDependency입니다. CLI인 `n
 npm i -D nest-ultrafast
 ```
 
-현재 릴리스는 0.2.0입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 0.2.0부터 기본 `nest new` 앱과 `@nestjs/config`(M9)를 지원합니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
+현재 릴리스는 0.2.1입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 0.2.0부터 기본 `nest new` 앱과 `@nestjs/config`(M9)를 지원합니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
 
 ```json [package.json]
 {
@@ -148,7 +148,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.2.0
+nest-ultrafast 0.2.1
 ```
 
 엔진 빌드는 런타임을 릴리스 모드로 한 번 컴파일합니다. 그 뒤로 모든 애플리케이션은 엔진의 복사본에 자기 프로그램을 붙여 빌드됩니다.

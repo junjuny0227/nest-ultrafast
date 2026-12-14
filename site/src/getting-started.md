@@ -11,7 +11,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 
 - **Node.js 22** or newer (the `engines` minimum).
 - **macOS or Linux**, on arm64 or x64; on Linux, glibc or musl ([Platforms](./deployment#platforms)). Windows is not supported yet: use WSL2 or Docker.
-- A NestJS 12 application whose dependencies are installed: the frontend type-checks the program the way `nest build` does. From 0.2.1 (on `main` today), `@nestjs/*` must be 12.6.2 or a later 12.x ([versions](./compatibility#what-the-behavior-is-compared-against)); a fresh `nest new` installed 12.6.3 on 2026-12-14. To scaffold one with `nest new`, use npm 11 (Node.js 24 has it): on CI, the npm 10 of Node.js 22 failed to install today's scaffold.
+- A NestJS 12 application whose dependencies are installed: the frontend type-checks the program the way `nest build` does. Since 0.2.1, `@nestjs/*` must be 12.6.2 or a later 12.x ([versions](./compatibility#what-the-behavior-is-compared-against)); a fresh `nest new` installed 12.6.3 on 2026-12-14. To scaffold one with `nest new`, use npm 11 (Node.js 24 has it): on CI, the npm 10 of Node.js 22 failed to install today's scaffold.
 - No Rust. Only `--native` builds need a Rust toolchain, and a checkout.
 
 ## Installation
@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.2.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.2.1; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -148,7 +148,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.2.0
+nest-ultrafast 0.2.1
 ```
 
 Building the engine compiles the runtime in release mode, once. Every application is then built by attaching its program to a copy of it:

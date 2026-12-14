@@ -30,7 +30,7 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 
     The corpus stayed at 8/39 build, 6 match: the one sample that uses `@nestjs/config` (`39-file-storage`) still needs `@nestjs/storage` and more, and the `nest new` app is not a sample. Next in M9: what the corpus data says unblocks the most, and the `@nestjs/config` options real apps use next (`expandVariables`, injecting a namespace by `KEY`).
 
-    On `main`, for the next release (0.2.1): a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
+    Released in 0.2.1: a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
 
 ## Next
 

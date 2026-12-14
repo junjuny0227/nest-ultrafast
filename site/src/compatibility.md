@@ -11,7 +11,7 @@ nest-ultrafast fails the build for source code it cannot translate exactly. Some
 
 The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**, and the whole difftest also matched on NestJS 12.6.2 (656/656 cases in both build modes; macOS arm64, Apple M5, Node 26.13.0), the version every corpus sample pins. `ValidationPipe` is reproduced over class-validator 0.15.1 and class-transformer 0.5.1. The default app of `nest new` was checked as `@nestjs/cli` 12.0.15 scaffolds it, and a CI workflow checks a fresh one with the newest 12.x on every push and daily.
 
-Since 0.2.1 (on `main` today), the build checks Nest core where the app calls `NestFactory.create()`, the same way it checks a [supported package](./packages#version-policy): each accepts the tested version up to the next major (for a 0.x package, the next minor).
+Since 0.2.1, the build checks Nest core where the app calls `NestFactory.create()`, the same way it checks a [supported package](./packages#version-policy): each accepts the tested version up to the next major (for a 0.x package, the next minor).
 
 | Checked | Range |
 | --- | --- |

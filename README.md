@@ -35,10 +35,10 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.2.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+Version **0.2.1** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
 packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
-`nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). On `main`,
-for the next release (0.2.1): every supported package and Nest core accept their tested
+`nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). Since 0.2.1
+every supported package and Nest core accept their tested
 version up to the next major instead of one exact version, checked daily against the
 newest ones ([version policy](#supported-packages)). If the app uses something nest-ultrafast cannot
 translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
@@ -260,7 +260,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.2.0   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.2.1   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -882,7 +882,7 @@ listed fails the build with a located diagnostic.
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
 option of a supported one). How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
 
-**Version policy** (owner decision; on `main`, released with 0.2.1;
+**Version policy** (owner decision; since 0.2.1;
 [docs/architecture.md](docs/architecture.md#version-policy)). Each package, each package
 it runs and Nest core accept the version they were difftested against up to the next
 major; for a 0.x package, up to the next minor. Nest core is checked where the app calls
@@ -1034,7 +1034,7 @@ each mode it was committed as matching in.
     each mode; a CI workflow scaffolds a fresh app on every push and daily). The corpus
     stayed at 8/39 build, 6 match. Next in M9: what the corpus data says unblocks the
     most, and the `@nestjs/config` options real apps use next (`expandVariables`,
-    injecting a namespace by `KEY`). On `main`, for 0.2.1: the tested-range
+    injecting a namespace by `KEY`). Released in 0.2.1: the tested-range
     [version policy](#supported-packages) for every package and Nest core, and the
     daily drift workflow on the newest in-range versions.
 
@@ -1112,8 +1112,8 @@ differs; the few request shapes the runtime cannot parse yet get a logged 500 an
 
 **Which versions?**
 Tested against NestJS 12.6.3 (and 12.6.2) with `@nestjs/platform-express` on Express
-5.3.0, TypeScript 6.0.3, class-validator 0.15.1 and class-transformer 0.5.1. From 0.2.1
-(on `main` today), the build checks Nest core, Express, rxjs, class-validator,
+5.3.0, TypeScript 6.0.3, class-validator 0.15.1 and class-transformer 0.5.1. Since 0.2.1
+the build checks Nest core, Express, rxjs, class-validator,
 class-transformer and each supported package, and accepts the tested version up to the
 next major (0.x: the next minor): NestJS `>=12.6.2 <13.0.0`, the rest as in
 [Supported packages](#supported-packages); a daily workflow difftests the newest
