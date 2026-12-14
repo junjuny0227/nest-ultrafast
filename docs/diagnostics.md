@@ -7,7 +7,7 @@ status 1:
 ```
 error[NU0003]: `@Req` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
 error: could not translate /path/to/app (10 errors)
 ```
 
@@ -210,10 +210,28 @@ controller and handler paths), and
 ## NU0003: unsupported handler parameter
 
 Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or
-`@Headers()` from `@nestjs/common`, with or without a property name (`@Param('id')`).
-`@Param`, `@Query` and `@Body` may also take pipes: `ParseIntPipe`, `ParseFloatPipe` or
-`ParseBoolPipe` (as a class or as `new ParseIntPipe()` without options), `new
-ValidationPipe({...})`, or a pipe class of the application (see NU0001).
+`@Headers()` from `@nestjs/common`, with or without a property name (`@Param('id')`), or
+a decorator of the application made with `createParamDecorator()` (below).
+`@Param`, `@Query` and `@Body` may also take pipes: `ParseIntPipe`, `ParseFloatPipe`,
+`ParseBoolPipe` or `ParseUUIDPipe` (as a class, or `new ParseIntPipe({ ... })` with the
+literal options `errorHttpStatusCode` (a status of Nest's `HttpErrorByCode`, as a number
+or an `HttpStatus` member) and `optional`, and for `ParseUUIDPipe` also `version`: `'1'`
+to `'8'`, the number, or `'all'`), `new ValidationPipe({...})`, or a pipe class of the
+application (see NU0001). `exceptionFactory` is not supported.
+
+**Custom parameter decorators**: `const CurrentUser =
+createParamDecorator((data, ctx) => ...)` in a file of the application, used as
+`@CurrentUser()`, `@CurrentUser('email')` (`data` is an optional string literal) or with
+pipes (`@CurrentUser('id', ParseIntPipe)`, or a pipe as the first argument). The factory
+is an arrow function or a function expression, not async, read like a guard's method
+(NU0004 at the factory for anything outside the subset): `ctx.switchToHttp().getRequest()`
+and its properties, `ctx.getClass().name`/`ctx.getHandler().name`, and `data`, which the
+body sees as the constant each use passes (also as a key: `user[data]`). As in Nest, it runs
+once per request after the guards and the interceptors, with the other parameters (the
+last parameter first); what it throws is answered like a thrown error of the handler (an
+`HttpException` as its response, anything else as a 500). The global, controller, handler
+and own pipes run on its value with `metadata.type` `custom`; `ValidationPipe` validates it
+only with `validateCustomDecorators: true`.
 
 A parameter typed with a class of the application is a DTO (`@Body() dto:
 CreateCatDto`). When `ValidationPipe` applies to it (global, `APP_PIPE`, `@UsePipes` or a
@@ -225,12 +243,12 @@ inheritance or class decorators. The diagnostic points at the first part of the 
 that does not fit.
 
 ```
-error[NU0003]: `ParseUUIDPipe` is not supported yet
+error[NU0003]: `ParseArrayPipe` is not supported yet
   --> src/cats.controller.ts:14:24
    = help: guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest's `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes
 error[NU0003]: `@Req` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
 error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
   --> src/cats.dto.ts:7:3
    = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
@@ -247,7 +265,17 @@ Other messages: `handler parameters without a decorator are not supported`,
 `default parameter values are not supported yet`, `non-ASCII parameter names are not supported yet`,
 ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```,
 `header names must be ASCII here`, ``` `@Headers()` takes a header name as a string literal ```,
-``` `@Headers()` takes no pipes ```.
+``` `@Headers()` takes no pipes ```; for parse pipes, ``` `ParseIntPipe` options must be one object literal ```,
+``` `errorHttpStatusCode` must be a status of Nest's `HttpErrorByCode` here (a number or an `HttpStatus` member) ```,
+``` `optional` must be `true` or `false` here ```, ``` `version` must be `'1'` to `'8'` (or the number) or `'all'` here ```,
+``` `exceptionFactory` of `ParseUUIDPipe` is not supported yet (supported: ...) ```,
+``` this `ParseIntPipe` option is not supported yet (supported: ...) ```; for custom
+decorators, ``` the data of `@CurrentUser()` must be a string literal here ```,
+``` the enhancers of `createParamDecorator()` are not supported yet ```,
+``` `createParamDecorator()` needs a factory ```, and at the factory (NU0004)
+``` async factories of `createParamDecorator()` are not supported yet ```,
+``` the factory of `createParamDecorator()` must be an arrow function or a function expression here ```,
+``` assigning `data` inside the factory is not supported yet ```.
 
 ## NU0004: unsupported method body
 
