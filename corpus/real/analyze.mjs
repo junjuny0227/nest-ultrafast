@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Blocker analysis of the real-app corpus: reads corpus/real/results.json and prints the
 // tables of corpus/real/README.md (between the `analysis` markers); `--write` replaces them
-// in the README. Every number in those tables comes from this script.
+// in the README. Every number in those tables comes from this script. The before -> after
+// comparison reads the previous measurement, results.json as committed at BASELINE.
 //
 //   node corpus/real/analyze.mjs           # print the tables
 //   node corpus/real/analyze.mjs --write   # rewrite them in corpus/real/README.md
@@ -13,11 +14,11 @@
 //       Nest integrations (the name contains "nest") and other npm packages;
 //   (b) feature: a diagnostic about Nest or the language itself (not a package), named
 //       by FEATURES (code + message);
-//   (c) version: install failures, TypeScript errors (NU0000) left after pass ts6-config,
-//       installed versions outside the tested ranges (NU0010 version messages), crashes.
-// Packages and features come from pass ts6-config where it ran (else as-is). The drop-in
-// headline is pass as-is.
+//   (c) version: install failures, TypeScript errors (NU0000), installed versions outside
+//       the tested ranges (NU0010 version messages), crashes.
+// Everything is measured on the app as it is (the drop-in check).
 
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +26,16 @@ import { fileURLToPath } from 'node:url';
 const realDir = path.dirname(fileURLToPath(import.meta.url));
 const results = JSON.parse(fs.readFileSync(path.join(realDir, 'results.json'), 'utf8'));
 const apps = results.apps;
+
+/**
+ * The previous measurement the comparison starts from: results.json as committed at this
+ * revision (measured at nest-ultrafast 1ed7322, before the TypeScript 5, project layout and
+ * bootstrap work). It still has the retired `ts6-config` pass (`ts6Config`).
+ */
+const BASELINE = '5858dd0';
+const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
+if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
+const baseline = JSON.parse(shown.stdout);
 
 /** Diagnostics attributed to these are about Nest itself: core features, not packages. */
 const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-express', 'express', 'rxjs', 'reflect-metadata']);
@@ -35,7 +46,7 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', 'class-validator', 'class-transformer']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
-/** TypeScript errors that are tsconfig problems under TypeScript 6 (pass ts6-config's targets). */
+/** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
 
 /** [code, message pattern, feature]; the first match wins. */
@@ -79,7 +90,7 @@ function classify(d, app) {
   const attribution = d.attribution ?? {};
   if (d.code === 'NU0000') {
     const ts = Number(/^TS(\d+)/.exec(d.message)?.[1]);
-    if (TS_CONFIG.has(ts)) return { group: 'version', key: `TypeScript 6 rejects the tsconfig (TS${ts}) even after pass ts6-config` };
+    if (TS_CONFIG.has(ts)) return { group: 'version', key: `TypeScript 6 rejects the tsconfig (TS${ts})` };
     if (ts === 5069) return { group: 'version', key: 'TS5069: the frontend sets `composite: false` but keeps `declarationMap` (a nest-ultrafast bug)' };
     if (app.ownTypeScript && !app.ownTypeScript.ok) {
       return { group: 'version', key: app.upgraded
@@ -104,18 +115,13 @@ function classify(d, app) {
   return { group: 'feature', key: `${d.code} ${normalize(d.message)}` };
 }
 
-function passOf(app) {
-  return app.ts6Config && !app.ts6Config.sameAsAsIs && app.ts6Config.status ? app.ts6Config : app.asIs;
-}
-
-/** The blockers of one app (see the top of the file). */
-function blockersOf(app) {
+/** The blockers of one app (see the top of the file), from `pass` (default: as-is). */
+function blockersOf(app, pass = app.asIs) {
   const out = [];
   if (app.status === 'install_error') {
     out.push({ group: 'version', key: `install failed: ${/outside the checkout/.test(app.install?.error ?? '') ? 'dependencies linked to repositories next to the author\'s checkout' : app.packageManager}` });
     return out;
   }
-  const pass = passOf(app);
   if (!pass) return out;
   if (pass.status === 'error') out.push({ group: 'version', key: 'check failed (frontend crash: a nest-ultrafast bug)' });
   if (pass.status === 'timeout') out.push({ group: 'version', key: 'check timed out' });
@@ -163,22 +169,37 @@ const median = (list) => {
 };
 const cell = (text) => String(text).replace(/\|/g, '\\|');
 
+/**
+ * Diagnostics from reading the modules: anything but TypeScript, project, main.ts and
+ * version ones, outside the files the bootstrap is read from (those with an NU0006).
+ */
 function hasModules(pass) {
-  return (pass.diagnostics ?? []).some((d) => !['NU0006', 'NU0008', 'NU0010'].includes(d.code));
+  const diagnostics = pass.diagnostics ?? [];
+  const bootstrapFiles = new Set(diagnostics.filter((d) => d.code === 'NU0006').map((d) => d.file));
+  return diagnostics.some((d) => !['NU0000', 'NU0006', 'NU0008', 'NU0010'].includes(d.code) && !bootstrapFiles.has(d.file));
 }
 
-/** Where pass as-is stops, by the first kind of diagnostic. */
-function stopOf(app) {
-  if (app.status === 'install_error') return 'install failed';
-  const diagnostics = app.asIs?.diagnostics ?? [];
+/**
+ * Where a check stops, by the first kind of diagnostic (`pass`: default as-is), with a
+ * sort prefix. The frontend reads the modules whenever it finds the root module in
+ * main.ts, so "main.ts diagnostics only" includes apps whose modules were read without one.
+ */
+function stopOf(app, pass = app.asIs) {
+  if (app.status === 'install_error') return '0 install failed';
+  if (!pass) return '9 not run';
+  if (pass.status === 'error' || pass.status === 'timeout') return '1 check crashed or timed out (a nest-ultrafast bug)';
+  const diagnostics = pass.diagnostics ?? [];
   if (diagnostics.some((d) => d.code === 'NU0000')) {
-    const config = diagnostics.filter((d) => d.code === 'NU0000').every((d) => TS_CONFIG.has(Number(/^TS(\d+)/.exec(d.message)?.[1])));
-    return config ? 'NU0000: tsconfig only (TS 6 rejects a TS 5 tsconfig)' : 'NU0000: TypeScript errors in the program';
+    return app.ownTypeScript?.ok ? "2 NU0000, the app's own tsc passes" : "2 NU0000, the app's own tsc fails too";
   }
-  if (diagnostics.some((d) => d.code === 'NU0008')) return 'NU0008: project layout';
-  if (app.asIs?.stage === 'frontend' && !hasModules(app.asIs)) return 'main.ts only (modules not read)';
-  return 'modules read';
+  if (diagnostics.some((d) => d.code === 'NU0008')) return '3 NU0008: project layout';
+  if (pass.status === 'supported') return pass.build?.engine?.status === 'build_error' ? '7 check passes, build fails' : pass.build ? '8 builds' : '7 check passes';
+  if (pass.stage === 'wiring') return '5 wiring check (NU0009)';
+  if (pass.stage === 'lowering') return '6 lowering (NU0011)';
+  if (!hasModules(pass)) return '4 main.ts diagnostics only (NU0006, NU0010)';
+  return '4 module diagnostics';
 }
+const stopName = (stop) => stop.replace(/^\S+ /, '');
 
 function tables() {
   const lines = [];
@@ -192,37 +213,87 @@ function tables() {
   };
   push(`Measured ${results.run.date} on ${results.run.machine}, Node.js ${results.run.node}, nest-ultrafast \`${results.run.nestUltrafast.slice(0, 12)}\`; Nest 12 bump target \`${results.nestTarget}\`.`, '');
   push('#### Status', '');
-  push('| | apps | pass as-is (drop-in) | pass ts6-config |', '| --- | --- | --- | --- |');
-  push(`| Nest 12, as-is | ${n12.length} | ${count(n12, (a) => a.status)} | ${count(n12, (a) => a.statusTs6Config)} |`);
-  push(`| Nest 11, upgraded | ${n11.length} | ${count(n11, (a) => a.status)} | ${count(n11, (a) => a.statusTs6Config)} |`);
-  push(`| all | ${apps.length} | ${count(apps, (a) => a.status)} | ${count(apps, (a) => a.statusTs6Config)} |`, '');
+  push('| | apps | drop-in check |', '| --- | --- | --- |');
+  push(`| Nest 12, as-is | ${n12.length} | ${count(n12, (a) => a.status)} |`);
+  push(`| Nest 11, upgraded | ${n11.length} | ${count(n11, (a) => a.status)} |`);
+  push(`| all | ${apps.length} | ${count(apps, (a) => a.status)} |`, '');
 
-  push('#### Where the drop-in check (pass as-is) stops', '');
+  // Before -> after: the previous measurement (with its ts6-config pass) against this one.
+  const before = baseline.apps;
+  const beforeByName = new Map(before.map((a) => [a.name, a]));
+  const ts6Pass = (a) => (a.ts6Config && !a.ts6Config.sameAsAsIs && a.ts6Config.status ? a.ts6Config : a.asIs);
+  const columns = [[before, (a) => a.asIs], [before, ts6Pass], [apps, (a) => a.asIs]];
+  push(`#### Before → after`, '');
+  push(`Before: \`results.json\` at ${BASELINE} (measured ${baseline.run.date} at nest-ultrafast \`${baseline.run.nestUltrafast.slice(0, 7)}\`, with the retired pass ts6-config). `
+    + `After: this measurement (\`${results.run.nestUltrafast.slice(0, 7)}\`), the drop-in check only. Apps counted; NU0006 diagnostics counted.`, '');
+  push(`| | before, drop-in | before, pass ts6-config | after, drop-in |`, '| --- | --- | --- | --- |');
+  const stops = [...new Set(columns.flatMap(([list, pass]) => list.map((a) => stopOf(a, pass(a)))))].sort();
+  for (const stop of stops) push(`| where it stops: ${stopName(stop)} | ${columns.map(([list, pass]) => list.filter((a) => stopOf(a, pass(a)) === stop).length).join(' | ')} |`);
+  const has = (pass, code) => (pass?.diagnostics ?? []).some((d) => d.code === code);
+  const row = (label, measure) => push(`| ${label} | ${columns.map(([list, pass]) => measure(list, pass)).join(' | ')} |`);
+  row('apps with NU0000', (list, pass) => list.filter((a) => has(pass(a), 'NU0000')).length);
+  row("of them the app's own tsc passes", (list, pass) => list.filter((a) => has(pass(a), 'NU0000') && a.ownTypeScript?.ok).length);
+  row('apps with main.ts diagnostics (NU0006)', (list, pass) => list.filter((a) => has(pass(a), 'NU0006')).length);
+  row('NU0006 diagnostics', (list, pass) => list.reduce((n, a) => n + (pass(a)?.diagnostics ?? []).filter((d) => d.code === 'NU0006').length, 0));
+  row('apps with module diagnostics (the modules were read)', (list, pass) => list.filter((a) => hasModules(pass(a) ?? {})).length);
+  row('apps past the frontend (wiring, lowering, check passes)', (list, pass) => list.filter((a) => ['wiring', 'lowering'].includes(pass(a)?.stage) || pass(a)?.status === 'supported').length);
+  row('builds', (list, pass) => list.filter((a) => pass(a)?.build?.engine?.status === 'builds').length);
+  push('');
+
+  const observed = (app, pass) => new Set(blockersOf(app, pass).filter((b) => b.diagnostic).map((b) => b.key));
+  /** Blockers the drop-in check diagnosed on one side and not on the other, per app. */
+  const changed = (side) => {
+    const table = new Map();
+    for (const app of apps) {
+      const old = beforeByName.get(app.name);
+      const [was, now] = [observed(old, old.asIs), observed(app, app.asIs)];
+      const [these, those] = side === 'after' ? [now, was] : [was, now];
+      for (const key of these) if (!those.has(key)) table.set(key, (table.get(key) ?? new Set()).add(app.name));
+    }
+    return [...table].sort((x, y) => y[1].size - x[1].size || x[0].localeCompare(y[0]));
+  };
+  const revealed = changed('after');
+  push(`#### Blockers diagnosed now that the drop-in check did not report before: ${revealed.length}${revealed.length > 40 ? ', the 40 in the most apps' : ''}`, '');
+  push('What the fixes uncovered (behind NU0000, NU0008 and main.ts), and new or more precise messages for the same code.', '');
+  push('| Blocker | apps | which |', '| --- | --- | --- |');
+  for (const [key, names] of revealed.slice(0, 40)) push(`| ${cell(key)} | ${names.size} | ${[...names].join(', ')} |`);
+  push('');
+  const gone = changed('before');
+  push(`#### Blockers the drop-in check reported before and no longer reports: ${gone.length}`, '');
+  push('| Blocker | apps | which |', '| --- | --- | --- |');
+  for (const [key, names] of gone) push(`| ${cell(key)} | ${names.size} | ${[...names].join(', ')} |`);
+  push('');
+
+  push('#### Where the drop-in check stops', '');
   push('| first stop | Nest 12 apps | upgraded apps |', '| --- | --- | --- |');
-  for (const s of [...new Set(apps.map(stopOf))].sort()) push(`| ${s} | ${n12.filter((a) => stopOf(a) === s).length} | ${n11.filter((a) => stopOf(a) === s).length} |`);
+  for (const s of [...new Set(apps.map((a) => stopOf(a)))].sort()) push(`| ${stopName(s)} | ${n12.filter((a) => stopOf(a) === s).length} | ${n11.filter((a) => stopOf(a) === s).length} |`);
   push('');
   const nu0000 = apps.filter((a) => a.asIs?.diagnostics?.some((d) => d.code === 'NU0000'));
   const ownOk = nu0000.filter((a) => a.ownTypeScript?.ok);
-  push(`Pass as-is stops at NU0000 on ${nu0000.length} apps (${nu0000.filter((a) => !a.upgraded).length} Nest 12, ${nu0000.filter((a) => a.upgraded).length} upgraded). `
-    + `The app's own TypeScript (\`tsc --noEmit\`, same tsconfig, after the bump for upgraded apps) passes on ${ownOk.length} of them `
-    + `(${ownOk.filter((a) => !a.upgraded).length} Nest 12, ${ownOk.filter((a) => a.upgraded).length} upgraded) and fails on ${nu0000.length - ownOk.length}. `
-    + `Their own TypeScript versions: ${count(nu0000, (a) => a.ownTypeScript?.version ?? '?')}.`, '');
-  const ts6 = apps.filter((a) => a.ts6Config && !a.ts6Config.sameAsAsIs);
-  const moved = ts6.filter((a) => !(a.ts6Config.diagnostics ?? []).some((d) => d.code === 'NU0000'));
-  push(`Pass ts6-config ran on those ${ts6.length} apps and got ${moved.length} of them past NU0000 `
-    + `(${moved.filter((a) => !a.upgraded).length} Nest 12, ${moved.filter((a) => a.upgraded).length} upgraded): ${moved.map((a) => a.name).join(', ') || '-'}. `
-    + `Options it set (apps per option): ${count(ts6.flatMap((a) => a.ts6Config.changes), (c) => `\`${c.option}\``)}.`, '');
+  push(`The check stops at NU0000 on ${nu0000.length} apps (${nu0000.filter((a) => !a.upgraded).length} Nest 12, ${nu0000.filter((a) => a.upgraded).length} upgraded). `
+    + `The app's own TypeScript (\`tsc --noEmit\` on the tsconfig \`nest build\` uses, after the bump for upgraded apps) passes on ${ownOk.length} of them`
+    + `${ownOk.length > 0 ? ` (${ownOk.map((a) => a.name).join(', ')})` : ''} and fails on ${nu0000.length - ownOk.length}. `
+    + `Their own TypeScript versions: ${count(nu0000, (a) => a.ownTypeScript?.version ?? '?')}. `
+    + `TypeScript installed by all measured apps: ${count(measured, (a) => (a.versions?.typescript ?? 'none').replace(/^(\d+)\..*/, '$1.x'))}.`, '');
 
   push('#### Apps', '');
-  push('| App | Nest | upgraded | adapter | size | own TS | nest build | as-is | ts6-config | where as-is stops | known blockers: packages / features / version |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  push('| App | Nest | upgraded | adapter | size | own TS | nest build | status | where it stopped before (drop-in) | where it stops now | known blockers: packages / features / version |', '| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |');
   for (const app of apps) {
     const own = app.ownTypeScript ? `${app.ownTypeScript.version ?? '?'} ${app.ownTypeScript.ok ? 'ok' : 'fails'}` : (app.versions?.typescript ?? '-');
     const blockers = perApp.get(app.name);
     const by = (group) => new Set(blockers.filter((b) => b.group === group).map((b) => b.key)).size;
     const builder = app.nestCli ? `${app.nestCli.builder ?? 'tsc'}${app.nestCli.typeCheck === false ? ', no type check' : ''}` : '-';
-    push(`| [${app.name}](${app.repo}/tree/${app.commit}) | ${app.nestMajor} | ${app.upgraded ? 'yes' : ''} | ${app.adapter} | ${app.size} | ${own} | ${builder} | ${app.status} | ${app.statusTs6Config} | ${stopOf(app)} | ${by('package')} / ${by('feature')} / ${by('version')} |`);
+    const old = beforeByName.get(app.name);
+    push(`| [${app.name}](${app.repo}/tree/${app.commit}) | ${app.nestMajor} | ${app.upgraded ? 'yes' : ''} | ${app.adapter} | ${app.size} | ${own} | ${builder} | ${app.status} | ${old ? stopName(stopOf(old)) : '-'} | ${stopName(stopOf(app))} | ${by('package')} / ${by('feature')} / ${by('version')} |`);
   }
   push('');
+
+  const others = measured.flatMap((a) => (a.asIs?.diagnostics ?? []).filter((d) => d.code !== 'NU0000'));
+  const via = (name) => others.filter((d) => d.attribution?.package && d.attribution.via === name).length;
+  push(`Attribution: ${others.length} diagnostics other than NU0000; ${others.filter((d) => d.attribution?.package).length} name a package `
+    + `(${via('import')} by the import of the symbol at the location, ${via('message')} by the message, ${via('node_modules')} by the file), `
+    + `${others.filter((d) => !d.attribution?.package && d.attribution?.via === 'local').length} point at the application's own code and `
+    + `${others.filter((d) => !d.attribution?.package && d.attribution?.via !== 'local').length} at nothing resolvable.`, '');
 
   const unsupported = measured.map((a) => Object.keys(a.imports?.packages ?? {}).filter((n) => !SUPPORTED.has(n)));
   push(`Unsupported packages each measured app imports at run time: median ${median(unsupported.map((l) => l.length))}, `
