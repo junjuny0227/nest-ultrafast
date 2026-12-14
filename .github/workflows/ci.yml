@@ -273,6 +273,78 @@ jobs:
           }
           if (failed > 0) process.exit(1);
 
+  # The npm install path, as a NestJS developer meets it: this commit's release build,
+  # packed for the runner's platform by scripts/npm/pack.mjs, published to a local
+  # registry (verdaccio, never registry.npmjs.org), `npm i -D nest-ultrafast` into a fresh
+  # copy of difftest/apps/hello-world, `npx nest-ultrafast build` with no cargo or rustc
+  # on PATH, and dist/app compared with real NestJS on every hello-world case. On Linux
+  # and on macOS; the release workflow repeats it on every platform before publishing.
+  package:
+    name: npm install, build and serve without Rust (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux-x64-gnu, runner: ubuntu-latest }
+          - { platform: darwin-arm64, runner: macos-26 }
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: launcher tests
+        run: node --test npm/test/launcher.test.mjs
+
+      - name: build, stage and pack ${{ matrix.platform }}
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          cargo build --release --locked -p nest-ultrafast-cli -p nest-ultrafast-engine
+          bash scripts/release/stage.sh "$PLATFORM" target/release
+          node scripts/npm/pack.mjs --platforms "$PLATFORM"
+
+      - name: install from a local registry, build with no Rust, compare with NestJS
+        run: bash scripts/release/e2e.sh
+
+  # examples/docker/Dockerfile on Linux x64: the musl build of this commit, packed, then
+  # the example image built from a fresh hello-world (node:24-alpine build stage,
+  # distroless static run stage), run and curled.
+  docker:
+    name: examples/docker (linux-x64-musl)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: build, stage and pack linux-x64-musl
+        run: |
+          cargo build --release --locked --target x86_64-unknown-linux-musl -p nest-ultrafast-cli -p nest-ultrafast-engine
+          bash scripts/release/stage.sh linux-x64-musl target/x86_64-unknown-linux-musl/release
+          node scripts/npm/pack.mjs --platforms linux-x64-musl
+
+      - name: build and run the example image
+        run: bash scripts/release/docker-e2e.sh
+
   msrv:
     name: rust-version (1.88)
     runs-on: ubuntu-latest
