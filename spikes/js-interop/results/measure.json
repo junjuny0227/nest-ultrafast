@@ -1,0 +1,2269 @@
+{
+  "machine": {
+    "cpu": "Apple M5",
+    "cores": 10,
+    "memoryGiB": 32,
+    "os": "macOS 27.2.1 (arm64)",
+    "node": "v26.13.0",
+    "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+    "oha": "oha 1.17.0",
+    "loadAverageAtEnd": [
+      8.42,
+      10.11,
+      8.29
+    ],
+    "date": "2026-12-14T16:17:33.222Z",
+    "quick": false
+  },
+  "sizes": {
+    "bundleBytes": 733615,
+    "binaries": {
+      "none": 1101616,
+      "quickjs": 3001552,
+      "boa": 11904992,
+      "v8": 45373232
+    },
+    "seaBytes": 148192064,
+    "seaMainBytes": 2294223,
+    "nodeBinaryBytes": 147346864,
+    "nestDistBytes": 16384,
+    "nestNodeModulesBytes": 70729728,
+    "nestProdNodeModulesBytes": 32059392
+  },
+  "engineGlobals": {
+    "node vm context (bare V8 + nothing)": {
+      "setTimeout": "undefined",
+      "setInterval": "undefined",
+      "setImmediate": "undefined",
+      "queueMicrotask": "undefined",
+      "structuredClone": "undefined",
+      "TextEncoder": "undefined",
+      "TextDecoder": "undefined",
+      "URL": "undefined",
+      "URLSearchParams": "undefined",
+      "AbortController": "undefined",
+      "EventTarget": "undefined",
+      "fetch": "undefined",
+      "crypto": "undefined",
+      "performance": "undefined",
+      "console": "object",
+      "atob": "undefined",
+      "btoa": "undefined",
+      "Intl": "object",
+      "WebAssembly": "object",
+      "WeakRef": "function",
+      "process": "undefined",
+      "Buffer": "undefined",
+      "require": "undefined",
+      "global": "undefined"
+    },
+    "quickjs": {
+      "setTimeout": "undefined",
+      "setInterval": "undefined",
+      "setImmediate": "undefined",
+      "queueMicrotask": "function",
+      "structuredClone": "undefined",
+      "TextEncoder": "undefined",
+      "TextDecoder": "undefined",
+      "URL": "undefined",
+      "URLSearchParams": "undefined",
+      "AbortController": "undefined",
+      "EventTarget": "undefined",
+      "fetch": "undefined",
+      "crypto": "undefined",
+      "performance": "object",
+      "console": "undefined",
+      "atob": "function",
+      "btoa": "function",
+      "Intl": "undefined",
+      "WebAssembly": "undefined",
+      "WeakRef": "function",
+      "process": "undefined",
+      "Buffer": "undefined",
+      "require": "undefined",
+      "global": "undefined"
+    },
+    "boa": {
+      "setTimeout": "undefined",
+      "setInterval": "undefined",
+      "setImmediate": "undefined",
+      "queueMicrotask": "undefined",
+      "structuredClone": "undefined",
+      "TextEncoder": "undefined",
+      "TextDecoder": "undefined",
+      "URL": "undefined",
+      "URLSearchParams": "undefined",
+      "AbortController": "undefined",
+      "EventTarget": "undefined",
+      "fetch": "undefined",
+      "crypto": "undefined",
+      "performance": "undefined",
+      "console": "undefined",
+      "atob": "undefined",
+      "btoa": "undefined",
+      "Intl": "undefined",
+      "WebAssembly": "undefined",
+      "WeakRef": "function",
+      "process": "undefined",
+      "Buffer": "undefined",
+      "require": "undefined",
+      "global": "undefined"
+    },
+    "v8": {
+      "setTimeout": "undefined",
+      "setInterval": "undefined",
+      "setImmediate": "undefined",
+      "queueMicrotask": "undefined",
+      "structuredClone": "undefined",
+      "TextEncoder": "undefined",
+      "TextDecoder": "undefined",
+      "URL": "undefined",
+      "URLSearchParams": "undefined",
+      "AbortController": "undefined",
+      "EventTarget": "undefined",
+      "fetch": "undefined",
+      "crypto": "undefined",
+      "performance": "undefined",
+      "console": "object",
+      "atob": "undefined",
+      "btoa": "undefined",
+      "Intl": "object",
+      "WebAssembly": "object",
+      "WeakRef": "function",
+      "process": "undefined",
+      "Buffer": "undefined",
+      "require": "undefined",
+      "global": "undefined"
+    }
+  },
+  "differential": {
+    "node, bundle": {
+      "cases": 35,
+      "equal": 34,
+      "diffs": [
+        {
+          "fn": "joseSign",
+          "args": [
+            {
+              "sub": "42",
+              "scope": "read"
+            }
+          ],
+          "node": {
+            "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIsInNjb3BlIjoicmVhZCIsImlhdCI6MTc2NTAwMDAwMH0.qNsSB7pJIBhYrg7LP6D-4jRkMbKCAHNL6EYdN4fN0gk",
+            "payload": {
+              "sub": "42",
+              "scope": "read",
+              "iat": 1765000000
+            }
+          },
+          "engine": "ReferenceError: structuredClone is not defined"
+        }
+      ]
+    },
+    "quickjs": {
+      "cases": 35,
+      "equal": 34,
+      "diffs": [
+        {
+          "fn": "joseSign",
+          "args": [
+            {
+              "sub": "42",
+              "scope": "read"
+            }
+          ],
+          "node": {
+            "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIsInNjb3BlIjoicmVhZCIsImlhdCI6MTc2NTAwMDAwMH0.qNsSB7pJIBhYrg7LP6D-4jRkMbKCAHNL6EYdN4fN0gk",
+            "payload": {
+              "sub": "42",
+              "scope": "read",
+              "iat": 1765000000
+            }
+          },
+          "engine": "Error: structuredClone is not defined\n    at gf (eval_script:75:99598)\n    at qa (eval_script:75:1)\n    at joseSign (eval_script:75:114186)\n"
+        }
+      ]
+    },
+    "boa": {
+      "cases": 35,
+      "equal": 34,
+      "diffs": [
+        {
+          "fn": "joseSign",
+          "args": [
+            {
+              "sub": "42",
+              "scope": "read"
+            }
+          ],
+          "node": {
+            "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIsInNjb3BlIjoicmVhZCIsImlhdCI6MTc2NTAwMDAwMH0.qNsSB7pJIBhYrg7LP6D-4jRkMbKCAHNL6EYdN4fN0gk",
+            "payload": {
+              "sub": "42",
+              "scope": "read",
+              "iat": 1765000000
+            }
+          },
+          "engine": "ReferenceError: structuredClone is not defined"
+        }
+      ]
+    },
+    "v8": {
+      "cases": 35,
+      "equal": 34,
+      "diffs": [
+        {
+          "fn": "joseSign",
+          "args": [
+            {
+              "sub": "42",
+              "scope": "read"
+            }
+          ],
+          "node": {
+            "token": "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiIsInNjb3BlIjoicmVhZCIsImlhdCI6MTc2NTAwMDAwMH0.qNsSB7pJIBhYrg7LP6D-4jRkMbKCAHNL6EYdN4fN0gk",
+            "payload": {
+              "sub": "42",
+              "scope": "read",
+              "iat": 1765000000
+            }
+          },
+          "engine": "ReferenceError: structuredClone is not defined\n    at new gf (<anonymous>:75:99589)\n    at new qa (<anonymous>:75:101282)\n    at Object.joseSign (<anonymous>:75:114179)"
+        }
+      ]
+    }
+  },
+  "calls": {
+    "node": {
+      "echo string": {
+        "median": 98.0854,
+        "min": 93.11875,
+        "max": 129.48125
+      },
+      "echo object": {
+        "median": 769.99795,
+        "min": 765.86665,
+        "max": 775.60415
+      },
+      "zod parse, valid": {
+        "median": 599.2834,
+        "min": 568.8084,
+        "max": 680.025
+      },
+      "zod parse, 4 issues": {
+        "median": 4880.9585,
+        "min": 4814.5415,
+        "max": 9893.1875
+      },
+      "uuid v5": {
+        "median": 2358.5334,
+        "min": 1868.1418,
+        "max": 3688.8834
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 14864.417,
+        "min": 13659.75,
+        "max": 19793.542
+      },
+      "helmet middleware": {
+        "median": 2147.8125,
+        "min": 2053.9585,
+        "max": 2385.0415
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 1284997.9,
+        "min": 915868.75,
+        "max": 1333006.25
+      }
+    },
+    "node, bundle": {
+      "echo string": {
+        "median": 96.72915,
+        "min": 91.8875,
+        "max": 114.89375
+      },
+      "echo object": {
+        "median": 758.5229,
+        "min": 755.7958,
+        "max": 794.93125
+      },
+      "zod parse, valid": {
+        "median": 2653.175,
+        "min": 2474.1,
+        "max": 2712.0166
+      },
+      "zod parse, 4 issues": {
+        "median": 8494.0625,
+        "min": 8337.042,
+        "max": 9410.9375
+      },
+      "uuid v5": {
+        "median": 11012.075,
+        "min": 9996.525,
+        "max": 11650.4332
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 27513,
+        "min": 26268.959,
+        "max": 30886.875
+      },
+      "helmet middleware": {
+        "median": 6578.771,
+        "min": 6494.021,
+        "max": 6869.375
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 1180164.6,
+        "min": 1165135.4,
+        "max": 1275766.7
+      }
+    },
+    "quickjs": {
+      "echo string": {
+        "median": 179.65205,
+        "min": 174.4396,
+        "max": 188.0271
+      },
+      "echo object": {
+        "median": 2144.23125,
+        "min": 2092.65835,
+        "max": 2177.2792
+      },
+      "zod parse, valid": {
+        "median": 7114.075,
+        "min": 7049.1916,
+        "max": 7722.2582
+      },
+      "zod parse, 4 issues": {
+        "median": 30067.604,
+        "min": 29842.479,
+        "max": 32505.229
+      },
+      "uuid v5": {
+        "median": 36619.55,
+        "min": 34985.6832,
+        "max": 37873.5332
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 271396.792,
+        "min": 262513.583,
+        "max": 285547.5
+      },
+      "helmet middleware": {
+        "median": 7712.042,
+        "min": 7273.5625,
+        "max": 7845.729
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 24246868.75,
+        "min": 23380437.5,
+        "max": 24498531.25
+      }
+    },
+    "quickjs, JSON boundary": {
+      "echo string": {
+        "median": 490.91665,
+        "min": 481.7917,
+        "max": 497.6875
+      },
+      "echo object": {
+        "median": 4321.94375,
+        "min": 4158.87705,
+        "max": 4608.17915
+      },
+      "zod parse, valid": {
+        "median": 8541.0168,
+        "min": 8450.5416,
+        "max": 8636.5416
+      },
+      "zod parse, 4 issues": {
+        "median": 36321.292,
+        "min": 35060.6875,
+        "max": 38534.9375
+      },
+      "uuid v5": {
+        "median": 36570.8918,
+        "min": 35600.975,
+        "max": 39006.95
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 280671.541,
+        "min": 264599.417,
+        "max": 289184.083
+      },
+      "helmet middleware": {
+        "median": 7812.354,
+        "min": 7372.25,
+        "max": 7834.4795
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 24161302.1,
+        "min": 23542022.95,
+        "max": 24516100
+      }
+    },
+    "quickjs, host HMAC": {
+      "echo string": {
+        "median": 181.15835,
+        "min": 176.4604,
+        "max": 181.6167
+      },
+      "echo object": {
+        "median": 2190.54165,
+        "min": 2150.6167,
+        "max": 2440.29165
+      },
+      "zod parse, valid": {
+        "median": 6993.6084,
+        "min": 6884.4084,
+        "max": 7643.8916
+      },
+      "zod parse, 4 issues": {
+        "median": 31917,
+        "min": 29514.5205,
+        "max": 32743.2295
+      },
+      "uuid v5": {
+        "median": 35995.325,
+        "min": 35643.825,
+        "max": 38780.225
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 113289.916,
+        "min": 105253.375,
+        "max": 117378.125
+      },
+      "helmet middleware": {
+        "median": 8359.396,
+        "min": 7739.479,
+        "max": 9474.9375
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 24814193.75,
+        "min": 21818210.45,
+        "max": 28552514.55
+      }
+    },
+    "boa": {
+      "echo string": {
+        "median": 475.06665,
+        "min": 423.5146,
+        "max": 798.1125
+      },
+      "echo object": {
+        "median": 5253.48125,
+        "min": 4236.125,
+        "max": 5684.6896
+      },
+      "zod parse, valid": {
+        "median": 48397.1,
+        "min": 47277.7,
+        "max": 53134.9666
+      },
+      "zod parse, 4 issues": {
+        "median": 191236.9795,
+        "min": 165209.521,
+        "max": 200958.4375
+      },
+      "uuid v5": {
+        "median": 181761.8666,
+        "min": 152908.1084,
+        "max": 205004.4
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 1328014.292,
+        "min": 1257519.917,
+        "max": 1501864.875
+      },
+      "helmet middleware": {
+        "median": 21923.271,
+        "min": 20902.583,
+        "max": 23891.75
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 139704393.75,
+        "min": 132701027.1,
+        "max": 144911085.4
+      }
+    },
+    "boa, JSON boundary": {
+      "echo string": {
+        "median": 3610.6125,
+        "min": 3472.7229,
+        "max": 3839.5729
+      },
+      "echo object": {
+        "median": 24473.6667,
+        "min": 23023.2854,
+        "max": 25199.1771
+      },
+      "zod parse, valid": {
+        "median": 54641.8166,
+        "min": 50139.8918,
+        "max": 59078.75
+      },
+      "zod parse, 4 issues": {
+        "median": 161509.396,
+        "min": 155210.4375,
+        "max": 167459.458
+      },
+      "uuid v5": {
+        "median": 117230.175,
+        "min": 113959.1666,
+        "max": 118701.0584
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 935185.042,
+        "min": 917945.25,
+        "max": 950465.083
+      },
+      "helmet middleware": {
+        "median": 18217.4585,
+        "min": 18033.9165,
+        "max": 18582.9375
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 100135314.55,
+        "min": 96902443.75,
+        "max": 102853172.9
+      }
+    },
+    "boa, host HMAC": {
+      "echo string": {
+        "median": 329.03125,
+        "min": 327.8521,
+        "max": 329.89585
+      },
+      "echo object": {
+        "median": 2902.22915,
+        "min": 2896.2875,
+        "max": 2919.8521
+      },
+      "zod parse, valid": {
+        "median": 31664.1834,
+        "min": 31077.6666,
+        "max": 32608.5084
+      },
+      "zod parse, 4 issues": {
+        "median": 115364.604,
+        "min": 114832.1665,
+        "max": 116459.5415
+      },
+      "uuid v5": {
+        "median": 114109.0668,
+        "min": 109846.9666,
+        "max": 122874.35
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 390709.125,
+        "min": 389134.958,
+        "max": 440410.375
+      },
+      "helmet middleware": {
+        "median": 14384.2295,
+        "min": 13951.1875,
+        "max": 14882.1875
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 97786820.85,
+        "min": 97144081.25,
+        "max": 102289068.75
+      }
+    },
+    "v8": {
+      "echo string": {
+        "median": 192.18125,
+        "min": 187.47915,
+        "max": 196.41455
+      },
+      "echo object": {
+        "median": 2113.5021,
+        "min": 2105.86875,
+        "max": 2136.3625
+      },
+      "zod parse, valid": {
+        "median": 1554.8,
+        "min": 1537.8584,
+        "max": 1625.3666
+      },
+      "zod parse, 4 issues": {
+        "median": 7592.5205,
+        "min": 7173.125,
+        "max": 7740.729
+      },
+      "uuid v5": {
+        "median": 2455.9834,
+        "min": 2226.9332,
+        "max": 2692.6166
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 11788.667,
+        "min": 11632.916,
+        "max": 12190.875
+      },
+      "helmet middleware": {
+        "median": 3177.1875,
+        "min": 2497.771,
+        "max": 68012.0625
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 825270.85,
+        "min": 791062.5,
+        "max": 828256.25
+      }
+    },
+    "v8, JSON boundary": {
+      "echo string": {
+        "median": 329.60625,
+        "min": 326.025,
+        "max": 335.01875
+      },
+      "echo object": {
+        "median": 1715.78545,
+        "min": 1712.8417,
+        "max": 1741.975
+      },
+      "zod parse, valid": {
+        "median": 1320.0582,
+        "min": 1294.7,
+        "max": 1385.9834
+      },
+      "zod parse, 4 issues": {
+        "median": 6158.7085,
+        "min": 6027.9165,
+        "max": 6577.979
+      },
+      "uuid v5": {
+        "median": 2584.225,
+        "min": 2422.2166,
+        "max": 2894.25
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 12223.083,
+        "min": 11878.542,
+        "max": 12519.959
+      },
+      "helmet middleware": {
+        "median": 2198.5835,
+        "min": 2189.4375,
+        "max": 2232.771
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 798352.1,
+        "min": 793502.1,
+        "max": 831764.6
+      }
+    },
+    "v8, host HMAC": {
+      "echo string": {
+        "median": 185.35415,
+        "min": 183.1042,
+        "max": 191.9521
+      },
+      "echo object": {
+        "median": 2027.2979,
+        "min": 2017.59165,
+        "max": 2029.0958
+      },
+      "zod parse, valid": {
+        "median": 1536.2334,
+        "min": 1513.5416,
+        "max": 1596.1916
+      },
+      "zod parse, 4 issues": {
+        "median": 7566.083,
+        "min": 7096.75,
+        "max": 7658.4165
+      },
+      "uuid v5": {
+        "median": 2449.5084,
+        "min": 2234.3166,
+        "max": 2750.3916
+      },
+      "jsonwebtoken sign HS256": {
+        "median": 9179.167,
+        "min": 8909.042,
+        "max": 9411.875
+      },
+      "helmet middleware": {
+        "median": 2177.104,
+        "min": 2137.625,
+        "max": 2229.8545
+      },
+      "bcryptjs hash, cost 4": {
+        "median": 796187.5,
+        "min": 791993.75,
+        "max": 826268.75
+      }
+    }
+  },
+  "init": {
+    "quickjs": {
+      "initMs": {
+        "median": 25.84,
+        "min": 25.74,
+        "max": 26.08,
+        "n": 10
+      },
+      "firstCallMs": {
+        "median": 0.24,
+        "min": 0.23,
+        "max": 0.24,
+        "n": 10
+      }
+    },
+    "boa": {
+      "initMs": {
+        "median": 164.54,
+        "min": 160.87,
+        "max": 170.16,
+        "n": 10
+      },
+      "firstCallMs": {
+        "median": 0.89,
+        "min": 0.87,
+        "max": 0.95,
+        "n": 10
+      }
+    },
+    "v8": {
+      "initMs": {
+        "median": 18.32,
+        "min": 18.18,
+        "max": 18.44,
+        "n": 10
+      },
+      "firstCallMs": {
+        "median": 0.81,
+        "min": 0.79,
+        "max": 0.87,
+        "n": 10
+      }
+    }
+  },
+  "equivalence": {
+    "node": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "node SEA": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "none": {
+      "token": {
+        "differs": [
+          "body"
+        ],
+        "nest": {
+          "body": "{\"token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTQyIiwic2NvcGUiOiJyZWFkIiwiaWF0IjoxNzY1MDAwMDAwLCJleHAiOjE3NjUwMDM2MDB9.oewppAlzZuUxnpv_gDfZ0bptldJ09eeWVG8QLffvoHw\"}"
+        },
+        "this": {
+          "body": "{\"token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTQyIiwic2NvcGUiOiJyZWFkIiwiaWF0IjoxNzY1MDAwMDAwLCJleHAiOjE3NjUwMDM2MDB9.canned-signature-canned-signature-cann\"}"
+        }
+      },
+      "users": "same",
+      "invalid": {
+        "differs": [
+          "status",
+          "body"
+        ],
+        "nest": {
+          "status": 400,
+          "body": "{\"message\":[\"name: Too small: expected string to have >=2 characters\",\"email: Invalid email address\",\"tags: Too big: expected array to have <=3 items\"],\"error\":\"Bad Request\",\"statusCode\":400}"
+        },
+        "this": {
+          "status": 201,
+          "body": "{\"id\":\"1bcf314b-926c-5c9d-941d-e4f9ce1bf610\",\"name\":\"Ada Lovelace\",\"email\":\"ada@example.com\",\"age\":36,\"tags\":[]}"
+        }
+      }
+    },
+    "quickjs": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "quickjs 1w": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "boa": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "boa 1w": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "v8": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "v8 1w": {
+      "token": "same",
+      "users": "same",
+      "invalid": "same"
+    },
+    "none 1w": {
+      "token": {
+        "differs": [
+          "body"
+        ],
+        "nest": {
+          "body": "{\"token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTQyIiwic2NvcGUiOiJyZWFkIiwiaWF0IjoxNzY1MDAwMDAwLCJleHAiOjE3NjUwMDM2MDB9.oewppAlzZuUxnpv_gDfZ0bptldJ09eeWVG8QLffvoHw\"}"
+        },
+        "this": {
+          "body": "{\"token\":\"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTQyIiwic2NvcGUiOiJyZWFkIiwiaWF0IjoxNzY1MDAwMDAwLCJleHAiOjE3NjUwMDM2MDB9.canned-signature-canned-signature-cann\"}"
+        }
+      },
+      "users": "same",
+      "invalid": {
+        "differs": [
+          "status",
+          "body"
+        ],
+        "nest": {
+          "status": 400,
+          "body": "{\"message\":[\"name: Too small: expected string to have >=2 characters\",\"email: Invalid email address\",\"tags: Too big: expected array to have <=3 items\"],\"error\":\"Bad Request\",\"statusCode\":400}"
+        },
+        "this": {
+          "status": 201,
+          "body": "{\"id\":\"1bcf314b-926c-5c9d-941d-e4f9ce1bf610\",\"name\":\"Ada Lovelace\",\"email\":\"ada@example.com\",\"age\":36,\"tags\":[]}"
+        }
+      }
+    }
+  },
+  "startup": {
+    "node": {
+      "readyMs": {
+        "median": 176.43,
+        "min": 147.48,
+        "max": 182.65,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 112.11,
+        "min": 111.59,
+        "max": 112.34,
+        "n": 10
+      }
+    },
+    "node SEA": {
+      "readyMs": {
+        "median": 118.2,
+        "min": 85.86,
+        "max": 122,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 95.75,
+        "min": 95.67,
+        "max": 96.05,
+        "n": 10
+      }
+    },
+    "none": {
+      "readyMs": {
+        "median": 6.46,
+        "min": 5.16,
+        "max": 8.09,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 2.73,
+        "min": 2.73,
+        "max": 2.75,
+        "n": 10
+      }
+    },
+    "quickjs": {
+      "readyMs": {
+        "median": 65.7,
+        "min": 63.65,
+        "max": 82.94,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 118.02,
+        "min": 110.11,
+        "max": 120.3,
+        "n": 10
+      }
+    },
+    "quickjs 1w": {
+      "readyMs": {
+        "median": 57.46,
+        "min": 30.88,
+        "max": 62.52,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 16.8,
+        "min": 16.61,
+        "max": 16.83,
+        "n": 10
+      }
+    },
+    "boa": {
+      "readyMs": {
+        "median": 401.18,
+        "min": 372.47,
+        "max": 472.08,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 872.39,
+        "min": 813.69,
+        "max": 915.61,
+        "n": 10
+      }
+    },
+    "boa 1w": {
+      "readyMs": {
+        "median": 198.53,
+        "min": 169.42,
+        "max": 232.19,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 104.24,
+        "min": 100.47,
+        "max": 105.8,
+        "n": 10
+      }
+    },
+    "v8": {
+      "readyMs": {
+        "median": 57.1,
+        "min": 40.31,
+        "max": 67.94,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 161.49,
+        "min": 152.22,
+        "max": 164.33,
+        "n": 10
+      }
+    },
+    "v8 1w": {
+      "readyMs": {
+        "median": 23.3,
+        "min": 22.77,
+        "max": 50.6,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 32.61,
+        "min": 32.52,
+        "max": 32.77,
+        "n": 10
+      }
+    },
+    "none 1w": {
+      "readyMs": {
+        "median": 3.4,
+        "min": 2.18,
+        "max": 4.5,
+        "n": 10
+      },
+      "idleRssMiB": {
+        "median": 2.55,
+        "min": 2.53,
+        "max": 2.55,
+        "n": 10
+      }
+    }
+  },
+  "load": {
+    "node | token": {
+      "rps": {
+        "median": 23127.28,
+        "min": 16064.94,
+        "max": 27837.61,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 1.48,
+        "min": 1.46,
+        "max": 3.52,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 5.41,
+        "min": 4.14,
+        "max": 7.25,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 158.22,
+        "min": 156.98,
+        "max": 158.72,
+        "n": 3
+      },
+      "cores": {
+        "median": 1,
+        "min": 0.94,
+        "max": 1,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 8.72,
+        "min": 3.25,
+        "max": 12.65,
+        "n": 3
+      }
+    },
+    "node | users": {
+      "rps": {
+        "median": 29581.36,
+        "min": 20331.6,
+        "max": 33427.43,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 1.01,
+        "min": 0.93,
+        "max": 2.74,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 3.66,
+        "min": 3.55,
+        "max": 5.83,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 156.47,
+        "min": 156.39,
+        "max": 157.08,
+        "n": 3
+      },
+      "cores": {
+        "median": 1,
+        "min": 0.99,
+        "max": 1.01,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 8.35,
+        "min": 3.47,
+        "max": 11.33,
+        "n": 3
+      }
+    },
+    "node SEA | token": {
+      "rps": {
+        "median": 15171.89,
+        "min": 14062.03,
+        "max": 21266.33,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 3.72,
+        "min": 1.62,
+        "max": 3.94,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 8.77,
+        "min": 6.4,
+        "max": 9.16,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 159.97,
+        "min": 153.86,
+        "max": 182,
+        "n": 3
+      },
+      "cores": {
+        "median": 0.98,
+        "min": 0.94,
+        "max": 0.98,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 9.04,
+        "min": 4.51,
+        "max": 9.3,
+        "n": 3
+      }
+    },
+    "node SEA | users": {
+      "rps": {
+        "median": 17462.69,
+        "min": 10575.12,
+        "max": 25179.77,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 3.13,
+        "min": 1.25,
+        "max": 3.38,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 7.15,
+        "min": 6.59,
+        "max": 32.64,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 187,
+        "min": 160.61,
+        "max": 193.13,
+        "n": 3
+      },
+      "cores": {
+        "median": 0.95,
+        "min": 0.69,
+        "max": 0.98,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 8.72,
+        "min": 4.23,
+        "max": 9.11,
+        "n": 3
+      }
+    },
+    "none | token": {
+      "rps": {
+        "median": 113906.45,
+        "min": 107022.71,
+        "max": 122475.61,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 0.23,
+        "min": 0.18,
+        "max": 0.26,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 2.6,
+        "min": 2.45,
+        "max": 2.9,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 4.83,
+        "min": 4.56,
+        "max": 4.86,
+        "n": 3
+      },
+      "cores": {
+        "median": 2.51,
+        "min": 2.41,
+        "max": 2.73,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 10.14,
+        "min": 5.39,
+        "max": 10.58,
+        "n": 3
+      }
+    },
+    "none | users": {
+      "rps": {
+        "median": 109131.53,
+        "min": 107092.42,
+        "max": 123230.4,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 0.22,
+        "min": 0.21,
+        "max": 0.25,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 2.39,
+        "min": 2.19,
+        "max": 2.66,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 4.89,
+        "min": 4.81,
+        "max": 4.97,
+        "n": 3
+      },
+      "cores": {
+        "median": 2.66,
+        "min": 2.6,
+        "max": 3,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.05,
+        "min": 6.64,
+        "max": 12.41,
+        "n": 3
+      }
+    },
+    "quickjs | token": {
+      "rps": {
+        "median": 6237.59,
+        "min": 5784.13,
+        "max": 7733.25,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 6.27,
+        "min": 5.76,
+        "max": 7.58,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 38.62,
+        "min": 21.7,
+        "max": 41.49,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 145.22,
+        "min": 143.91,
+        "max": 148.47,
+        "n": 3
+      },
+      "cores": {
+        "median": 3.7,
+        "min": 3.68,
+        "max": 4.74,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.46,
+        "min": 8.72,
+        "max": 15.38,
+        "n": 3
+      }
+    },
+    "quickjs | users": {
+      "rps": {
+        "median": 32804.92,
+        "min": 18725.64,
+        "max": 35161.15,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 1.25,
+        "min": 1.24,
+        "max": 1.9,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 5.72,
+        "min": 4.71,
+        "max": 14.68,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 147.88,
+        "min": 140.27,
+        "max": 148.05,
+        "n": 3
+      },
+      "cores": {
+        "median": 3.65,
+        "min": 2.19,
+        "max": 4,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 13.66,
+        "min": 9.7,
+        "max": 15.43,
+        "n": 3
+      }
+    },
+    "quickjs 1w | token": {
+      "rps": {
+        "median": 2586.9,
+        "min": 1646.92,
+        "max": 2843.48,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 19.18,
+        "min": 17.85,
+        "max": 24.56,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 29.22,
+        "min": 23.11,
+        "max": 89.62,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 20.64,
+        "min": 20.52,
+        "max": 20.69,
+        "n": 3
+      },
+      "cores": {
+        "median": 0.99,
+        "min": 0.82,
+        "max": 1,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 14.33,
+        "min": 10.88,
+        "max": 17.37,
+        "n": 3
+      }
+    },
+    "quickjs 1w | users": {
+      "rps": {
+        "median": 14596.22,
+        "min": 13139.96,
+        "max": 15451.5,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 3.14,
+        "min": 2.02,
+        "max": 3.24,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 9.32,
+        "min": 8.96,
+        "max": 12.28,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 20.84,
+        "min": 20.77,
+        "max": 20.97,
+        "n": 3
+      },
+      "cores": {
+        "median": 1,
+        "min": 0.92,
+        "max": 1,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.59,
+        "min": 10.33,
+        "max": 16.3,
+        "n": 3
+      }
+    },
+    "boa | token": {
+      "rps": {
+        "median": 1733.72,
+        "min": 1678.23,
+        "max": 2278.67,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 27.31,
+        "min": 20.07,
+        "max": 28.28,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 66.62,
+        "min": 53.02,
+        "max": 70.84,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 938.41,
+        "min": 932.52,
+        "max": 971.56,
+        "n": 3
+      },
+      "cores": {
+        "median": 5.01,
+        "min": 4.85,
+        "max": 6.17,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 11.82,
+        "min": 10.48,
+        "max": 15.11,
+        "n": 3
+      }
+    },
+    "boa | users": {
+      "rps": {
+        "median": 10776.18,
+        "min": 10279.07,
+        "max": 10798.87,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 4.12,
+        "min": 4.01,
+        "max": 4.34,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 16.21,
+        "min": 15.23,
+        "max": 17.85,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 893,
+        "min": 866.17,
+        "max": 902.67,
+        "n": 3
+      },
+      "cores": {
+        "median": 4.99,
+        "min": 4.84,
+        "max": 5.16,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.24,
+        "min": 11.24,
+        "max": 21.31,
+        "n": 3
+      }
+    },
+    "boa 1w | token": {
+      "rps": {
+        "median": 704.32,
+        "min": 691.07,
+        "max": 735.42,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 73.31,
+        "min": 68.52,
+        "max": 74.16,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 83.4,
+        "min": 82.24,
+        "max": 83.53,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 108.44,
+        "min": 105.17,
+        "max": 109.81,
+        "n": 3
+      },
+      "cores": {
+        "median": 1,
+        "min": 1,
+        "max": 1,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.11,
+        "min": 11.47,
+        "max": 21.53,
+        "n": 3
+      }
+    },
+    "boa 1w | users": {
+      "rps": {
+        "median": 4300.34,
+        "min": 3834.89,
+        "max": 5048.36,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 8.07,
+        "min": 7.43,
+        "max": 10.42,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 31.63,
+        "min": 26.37,
+        "max": 34.97,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 102.86,
+        "min": 102.86,
+        "max": 103.36,
+        "n": 3
+      },
+      "cores": {
+        "median": 1,
+        "min": 0.99,
+        "max": 1,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 11.46,
+        "min": 10.71,
+        "max": 18.76,
+        "n": 3
+      }
+    },
+    "v8 | token": {
+      "rps": {
+        "median": 55268.57,
+        "min": 52962.08,
+        "max": 56901.47,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 0.78,
+        "min": 0.76,
+        "max": 0.82,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 2.64,
+        "min": 2.29,
+        "max": 2.83,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 262.86,
+        "min": 255.8,
+        "max": 263.58,
+        "n": 3
+      },
+      "cores": {
+        "median": 4.05,
+        "min": 3.85,
+        "max": 4.16,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 11.83,
+        "min": 11.11,
+        "max": 17.58,
+        "n": 3
+      }
+    },
+    "v8 | users": {
+      "rps": {
+        "median": 75833.06,
+        "min": 70283.26,
+        "max": 80479.07,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 0.51,
+        "min": 0.5,
+        "max": 0.55,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 1.98,
+        "min": 1.8,
+        "max": 2.85,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 250.66,
+        "min": 247.56,
+        "max": 256.45,
+        "n": 3
+      },
+      "cores": {
+        "median": 3.37,
+        "min": 3.12,
+        "max": 3.61,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.4,
+        "min": 11.58,
+        "max": 17.72,
+        "n": 3
+      }
+    },
+    "v8 1w | token": {
+      "rps": {
+        "median": 26309.54,
+        "min": 25397.81,
+        "max": 27547.2,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 1.23,
+        "min": 1.23,
+        "max": 1.25,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 3.26,
+        "min": 3.07,
+        "max": 3.64,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 51.11,
+        "min": 50.91,
+        "max": 51.48,
+        "n": 3
+      },
+      "cores": {
+        "median": 1.02,
+        "min": 1.01,
+        "max": 1.03,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 12.51,
+        "min": 11.51,
+        "max": 17.98,
+        "n": 3
+      }
+    },
+    "v8 1w | users": {
+      "rps": {
+        "median": 40801.19,
+        "min": 31651.28,
+        "max": 41439.48,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 1.33,
+        "min": 1.11,
+        "max": 1.39,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 3.36,
+        "min": 3.23,
+        "max": 3.58,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 49.86,
+        "min": 49.84,
+        "max": 50.14,
+        "n": 3
+      },
+      "cores": {
+        "median": 1.01,
+        "min": 1,
+        "max": 1.01,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 11.83,
+        "min": 10.75,
+        "max": 15.75,
+        "n": 3
+      }
+    },
+    "none 1w | token": {
+      "rps": {
+        "median": 64592.74,
+        "min": 60416.05,
+        "max": 72639.72,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 0.88,
+        "min": 0.88,
+        "max": 0.88,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 1.48,
+        "min": 1.08,
+        "max": 1.79,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 4,
+        "min": 3.98,
+        "max": 4.2,
+        "n": 3
+      },
+      "cores": {
+        "median": 0.98,
+        "min": 0.97,
+        "max": 0.99,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 10.62,
+        "min": 9.78,
+        "max": 14.73,
+        "n": 3
+      }
+    },
+    "none 1w | users": {
+      "rps": {
+        "median": 64107.3,
+        "min": 55192.98,
+        "max": 65051.72,
+        "n": 3
+      },
+      "p50Ms": {
+        "median": 0.72,
+        "min": 0.72,
+        "max": 0.73,
+        "n": 3
+      },
+      "p99Ms": {
+        "median": 1.79,
+        "min": 1.75,
+        "max": 2.16,
+        "n": 3
+      },
+      "peakRssMiB": {
+        "median": 4.02,
+        "min": 4,
+        "max": 4.13,
+        "n": 3
+      },
+      "cores": {
+        "median": 0.99,
+        "min": 0.97,
+        "max": 1,
+        "n": 3
+      },
+      "loadAvg1m": {
+        "median": 10.17,
+        "min": 9.4,
+        "max": 13.23,
+        "n": 3
+      }
+    }
+  },
+  "loadRaw": {
+    "node | token": [
+      {
+        "rps": 27837.6144797272,
+        "p50Ms": 1.456917,
+        "p99Ms": 5.406125,
+        "peakRssMiB": 158.71875,
+        "cores": 0.9389885605844623,
+        "loadAvg1m": 3.251953125
+      },
+      {
+        "rps": 23127.282784066363,
+        "p50Ms": 1.4822920000000002,
+        "p99Ms": 4.144875,
+        "peakRssMiB": 158.21875,
+        "cores": 1.001137820109322,
+        "loadAvg1m": 12.64892578125
+      },
+      {
+        "rps": 16064.940113325869,
+        "p50Ms": 3.520583,
+        "p99Ms": 7.249791999999999,
+        "peakRssMiB": 156.984375,
+        "cores": 1.0015349290431124,
+        "loadAvg1m": 8.72412109375
+      }
+    ],
+    "node | users": [
+      {
+        "rps": 33427.42708667082,
+        "p50Ms": 0.929375,
+        "p99Ms": 3.664375,
+        "peakRssMiB": 156.390625,
+        "cores": 1.0016052923943997,
+        "loadAvg1m": 3.4716796875
+      },
+      {
+        "rps": 29581.355205535,
+        "p50Ms": 1.007417,
+        "p99Ms": 3.5509169999999997,
+        "peakRssMiB": 157.078125,
+        "cores": 1.010973188299149,
+        "loadAvg1m": 11.3251953125
+      },
+      {
+        "rps": 20331.595815320306,
+        "p50Ms": 2.7433750000000003,
+        "p99Ms": 5.827458,
+        "peakRssMiB": 156.46875,
+        "cores": 0.9870870678481241,
+        "loadAvg1m": 8.345703125
+      }
+    ],
+    "node SEA | token": [
+      {
+        "rps": 21266.329786768016,
+        "p50Ms": 1.624458,
+        "p99Ms": 6.399541,
+        "peakRssMiB": 182,
+        "cores": 0.9789012405253429,
+        "loadAvg1m": 4.51025390625
+      },
+      {
+        "rps": 15171.885954151678,
+        "p50Ms": 3.715625,
+        "p99Ms": 9.158,
+        "peakRssMiB": 159.96875,
+        "cores": 0.9389161386824084,
+        "loadAvg1m": 9.2958984375
+      },
+      {
+        "rps": 14062.032573545102,
+        "p50Ms": 3.939375,
+        "p99Ms": 8.774833,
+        "peakRssMiB": 153.859375,
+        "cores": 0.9809419477752174,
+        "loadAvg1m": 9.044921875
+      }
+    ],
+    "node SEA | users": [
+      {
+        "rps": 25179.769427554595,
+        "p50Ms": 1.2524170000000001,
+        "p99Ms": 6.589875,
+        "peakRssMiB": 193.125,
+        "cores": 0.9516738059992684,
+        "loadAvg1m": 4.22900390625
+      },
+      {
+        "rps": 10575.117748596434,
+        "p50Ms": 3.384541,
+        "p99Ms": 32.638083,
+        "peakRssMiB": 160.609375,
+        "cores": 0.6891865244750028,
+        "loadAvg1m": 9.11181640625
+      },
+      {
+        "rps": 17462.685743589696,
+        "p50Ms": 3.129708,
+        "p99Ms": 7.150167,
+        "peakRssMiB": 187,
+        "cores": 0.9767518820263495,
+        "loadAvg1m": 8.720703125
+      }
+    ],
+    "none | token": [
+      {
+        "rps": 113906.44632796287,
+        "p50Ms": 0.264417,
+        "p99Ms": 2.4489170000000002,
+        "peakRssMiB": 4.828125,
+        "cores": 2.508899722026905,
+        "loadAvg1m": 5.38818359375
+      },
+      {
+        "rps": 107022.71082767815,
+        "p50Ms": 0.230375,
+        "p99Ms": 2.904458,
+        "peakRssMiB": 4.859375,
+        "cores": 2.4052114115122265,
+        "loadAvg1m": 10.1416015625
+      },
+      {
+        "rps": 122475.60798805366,
+        "p50Ms": 0.180542,
+        "p99Ms": 2.595875,
+        "peakRssMiB": 4.5625,
+        "cores": 2.7262060882387864,
+        "loadAvg1m": 10.578125
+      }
+    ],
+    "none | users": [
+      {
+        "rps": 109131.52630963453,
+        "p50Ms": 0.246792,
+        "p99Ms": 2.390834,
+        "peakRssMiB": 4.96875,
+        "cores": 2.6550252433417287,
+        "loadAvg1m": 6.63818359375
+      },
+      {
+        "rps": 107092.41882841756,
+        "p50Ms": 0.207916,
+        "p99Ms": 2.193333,
+        "peakRssMiB": 4.8125,
+        "cores": 2.6001552117185898,
+        "loadAvg1m": 12.0517578125
+      },
+      {
+        "rps": 123230.4001763543,
+        "p50Ms": 0.22474999999999998,
+        "p99Ms": 2.659166,
+        "peakRssMiB": 4.890625,
+        "cores": 3.0006996971979745,
+        "loadAvg1m": 12.4140625
+      }
+    ],
+    "quickjs | token": [
+      {
+        "rps": 6237.5894283448615,
+        "p50Ms": 6.266708,
+        "p99Ms": 41.491542,
+        "peakRssMiB": 145.21875,
+        "cores": 3.677381835752901,
+        "loadAvg1m": 8.720703125
+      },
+      {
+        "rps": 5784.129073417648,
+        "p50Ms": 7.575958,
+        "p99Ms": 38.623083,
+        "peakRssMiB": 143.90625,
+        "cores": 3.7034237992509107,
+        "loadAvg1m": 15.37744140625
+      },
+      {
+        "rps": 7733.245549610813,
+        "p50Ms": 5.760708,
+        "p99Ms": 21.698249999999998,
+        "peakRssMiB": 148.46875,
+        "cores": 4.743195680178452,
+        "loadAvg1m": 12.4609375
+      }
+    ],
+    "quickjs | users": [
+      {
+        "rps": 32804.92188278096,
+        "p50Ms": 1.23675,
+        "p99Ms": 5.7225,
+        "peakRssMiB": 147.875,
+        "cores": 3.650741743660014,
+        "loadAvg1m": 9.70361328125
+      },
+      {
+        "rps": 18725.635333198803,
+        "p50Ms": 1.898792,
+        "p99Ms": 14.680541999999999,
+        "peakRssMiB": 148.046875,
+        "cores": 2.193042226788076,
+        "loadAvg1m": 15.42724609375
+      },
+      {
+        "rps": 35161.14968976764,
+        "p50Ms": 1.251916,
+        "p99Ms": 4.708165999999999,
+        "peakRssMiB": 140.265625,
+        "cores": 4.001354104598335,
+        "loadAvg1m": 13.658203125
+      }
+    ],
+    "quickjs 1w | token": [
+      {
+        "rps": 1646.915982929831,
+        "p50Ms": 24.564167,
+        "p99Ms": 89.62112499999999,
+        "peakRssMiB": 20.640625,
+        "cores": 0.8244537085041717,
+        "loadAvg1m": 10.87939453125
+      },
+      {
+        "rps": 2586.8962177328162,
+        "p50Ms": 19.181791,
+        "p99Ms": 29.221291,
+        "peakRssMiB": 20.6875,
+        "cores": 0.9863762346154243,
+        "loadAvg1m": 17.3662109375
+      },
+      {
+        "rps": 2843.4785283768083,
+        "p50Ms": 17.846999999999998,
+        "p99Ms": 23.106875,
+        "peakRssMiB": 20.515625,
+        "cores": 1.0003687863516417,
+        "loadAvg1m": 14.326171875
+      }
+    ],
+    "quickjs 1w | users": [
+      {
+        "rps": 15451.499691606337,
+        "p50Ms": 2.0171249999999996,
+        "p99Ms": 9.319083000000001,
+        "peakRssMiB": 20.96875,
+        "cores": 0.9966390065162368,
+        "loadAvg1m": 10.328125
+      },
+      {
+        "rps": 13139.961823785448,
+        "p50Ms": 3.242458,
+        "p99Ms": 12.278541,
+        "peakRssMiB": 20.765625,
+        "cores": 0.922494926465099,
+        "loadAvg1m": 16.29541015625
+      },
+      {
+        "rps": 14596.217137541755,
+        "p50Ms": 3.1375830000000002,
+        "p99Ms": 8.9575,
+        "peakRssMiB": 20.84375,
+        "cores": 0.9989608892742484,
+        "loadAvg1m": 12.5908203125
+      }
+    ],
+    "boa | token": [
+      {
+        "rps": 2278.6673555164966,
+        "p50Ms": 20.066917,
+        "p99Ms": 53.023832999999996,
+        "peakRssMiB": 938.40625,
+        "cores": 6.17333752628804,
+        "loadAvg1m": 10.47607421875
+      },
+      {
+        "rps": 1678.2268866097847,
+        "p50Ms": 28.283834000000002,
+        "p99Ms": 66.618459,
+        "peakRssMiB": 932.515625,
+        "cores": 4.854473704644671,
+        "loadAvg1m": 15.1123046875
+      },
+      {
+        "rps": 1733.71784210792,
+        "p50Ms": 27.312917,
+        "p99Ms": 70.840208,
+        "peakRssMiB": 971.5625,
+        "cores": 5.00714886983473,
+        "loadAvg1m": 11.82275390625
+      }
+    ],
+    "boa | users": [
+      {
+        "rps": 10776.17607785049,
+        "p50Ms": 4.01425,
+        "p99Ms": 17.847708,
+        "peakRssMiB": 866.171875,
+        "cores": 4.844257261820241,
+        "loadAvg1m": 11.23828125
+      },
+      {
+        "rps": 10279.067720704894,
+        "p50Ms": 4.337666,
+        "p99Ms": 16.210084,
+        "peakRssMiB": 902.671875,
+        "cores": 4.987939617088007,
+        "loadAvg1m": 21.3115234375
+      },
+      {
+        "rps": 10798.865902275687,
+        "p50Ms": 4.116708,
+        "p99Ms": 15.232083000000001,
+        "peakRssMiB": 893,
+        "cores": 5.155352964837495,
+        "loadAvg1m": 12.240234375
+      }
+    ],
+    "boa 1w | token": [
+      {
+        "rps": 735.4228032821461,
+        "p50Ms": 68.521708,
+        "p99Ms": 83.40383299999999,
+        "peakRssMiB": 109.8125,
+        "cores": 1.0009647282256324,
+        "loadAvg1m": 12.107421875
+      },
+      {
+        "rps": 691.0726832693737,
+        "p50Ms": 74.15925,
+        "p99Ms": 82.243333,
+        "peakRssMiB": 108.4375,
+        "cores": 0.9996400867833735,
+        "loadAvg1m": 21.5263671875
+      },
+      {
+        "rps": 704.3177902450659,
+        "p50Ms": 73.306459,
+        "p99Ms": 83.528375,
+        "peakRssMiB": 105.171875,
+        "cores": 1.0002496348858498,
+        "loadAvg1m": 11.46923828125
+      }
+    ],
+    "boa 1w | users": [
+      {
+        "rps": 4300.335566026842,
+        "p50Ms": 8.071709,
+        "p99Ms": 34.974792,
+        "peakRssMiB": 102.859375,
+        "cores": 0.9916790907179566,
+        "loadAvg1m": 11.4580078125
+      },
+      {
+        "rps": 3834.8909597823445,
+        "p50Ms": 10.41775,
+        "p99Ms": 26.374791000000002,
+        "peakRssMiB": 103.359375,
+        "cores": 0.9991057570727793,
+        "loadAvg1m": 18.7578125
+      },
+      {
+        "rps": 5048.360791217195,
+        "p50Ms": 7.428792,
+        "p99Ms": 31.626709,
+        "peakRssMiB": 102.859375,
+        "cores": 0.9976840189340911,
+        "loadAvg1m": 10.7109375
+      }
+    ],
+    "v8 | token": [
+      {
+        "rps": 55268.56564699991,
+        "p50Ms": 0.759,
+        "p99Ms": 2.82725,
+        "peakRssMiB": 263.578125,
+        "cores": 4.045143049762703,
+        "loadAvg1m": 11.82568359375
+      },
+      {
+        "rps": 52962.07762075252,
+        "p50Ms": 0.823417,
+        "p99Ms": 2.6359999999999997,
+        "peakRssMiB": 262.859375,
+        "cores": 3.849665114203794,
+        "loadAvg1m": 17.57568359375
+      },
+      {
+        "rps": 56901.47298082569,
+        "p50Ms": 0.781042,
+        "p99Ms": 2.291083,
+        "peakRssMiB": 255.796875,
+        "cores": 4.157857040481336,
+        "loadAvg1m": 11.11376953125
+      }
+    ],
+    "v8 | users": [
+      {
+        "rps": 70283.2608205601,
+        "p50Ms": 0.49716699999999997,
+        "p99Ms": 2.8492080000000004,
+        "peakRssMiB": 247.5625,
+        "cores": 3.117970876312013,
+        "loadAvg1m": 12.39990234375
+      },
+      {
+        "rps": 75833.06333820739,
+        "p50Ms": 0.5453749999999999,
+        "p99Ms": 1.977417,
+        "peakRssMiB": 250.65625,
+        "cores": 3.372677461194574,
+        "loadAvg1m": 17.720703125
+      },
+      {
+        "rps": 80479.07112620848,
+        "p50Ms": 0.512167,
+        "p99Ms": 1.7960420000000001,
+        "peakRssMiB": 256.453125,
+        "cores": 3.60657810658148,
+        "loadAvg1m": 11.5849609375
+      }
+    ],
+    "v8 1w | token": [
+      {
+        "rps": 25397.809739837776,
+        "p50Ms": 1.2281250000000001,
+        "p99Ms": 3.635458,
+        "peakRssMiB": 50.90625,
+        "cores": 1.0149134590236057,
+        "loadAvg1m": 12.5078125
+      },
+      {
+        "rps": 27547.204094523357,
+        "p50Ms": 1.231125,
+        "p99Ms": 3.0681670000000003,
+        "peakRssMiB": 51.109375,
+        "cores": 1.0250103867069815,
+        "loadAvg1m": 17.98291015625
+      },
+      {
+        "rps": 26309.54189255058,
+        "p50Ms": 1.2472500000000002,
+        "p99Ms": 3.2581670000000003,
+        "peakRssMiB": 51.484375,
+        "cores": 1.0233520560495548,
+        "loadAvg1m": 11.5107421875
+      }
+    ],
+    "v8 1w | users": [
+      {
+        "rps": 41439.483638599195,
+        "p50Ms": 1.113042,
+        "p99Ms": 3.357208,
+        "peakRssMiB": 50.140625,
+        "cores": 1.0094709867294047,
+        "loadAvg1m": 11.826171875
+      },
+      {
+        "rps": 40801.187943788114,
+        "p50Ms": 1.333042,
+        "p99Ms": 3.233333,
+        "peakRssMiB": 49.859375,
+        "cores": 1.0134184921591674,
+        "loadAvg1m": 15.75244140625
+      },
+      {
+        "rps": 31651.277838635902,
+        "p50Ms": 1.394667,
+        "p99Ms": 3.584542,
+        "peakRssMiB": 49.84375,
+        "cores": 1.0014708978878735,
+        "loadAvg1m": 10.7490234375
+      }
+    ],
+    "none 1w | token": [
+      {
+        "rps": 72639.72016301412,
+        "p50Ms": 0.87725,
+        "p99Ms": 1.078541,
+        "peakRssMiB": 3.984375,
+        "cores": 0.987417119380126,
+        "loadAvg1m": 10.62255859375
+      },
+      {
+        "rps": 64592.743047902295,
+        "p50Ms": 0.8827499999999999,
+        "p99Ms": 1.478834,
+        "peakRssMiB": 4.203125,
+        "cores": 0.9833931972276507,
+        "loadAvg1m": 14.73095703125
+      },
+      {
+        "rps": 60416.04908167534,
+        "p50Ms": 0.881875,
+        "p99Ms": 1.792958,
+        "peakRssMiB": 4,
+        "cores": 0.9714573035376202,
+        "loadAvg1m": 9.78466796875
+      }
+    ],
+    "none 1w | users": [
+      {
+        "rps": 65051.72420925543,
+        "p50Ms": 0.724625,
+        "p99Ms": 1.789,
+        "peakRssMiB": 4.125,
+        "cores": 0.9895729084472119,
+        "loadAvg1m": 10.171875
+      },
+      {
+        "rps": 64107.29530693437,
+        "p50Ms": 0.723083,
+        "p99Ms": 1.7509590000000002,
+        "peakRssMiB": 4,
+        "cores": 0.9951477057474125,
+        "loadAvg1m": 13.22802734375
+      },
+      {
+        "rps": 55192.98421173998,
+        "p50Ms": 0.732708,
+        "p99Ms": 2.163042,
+        "peakRssMiB": 4.015625,
+        "cores": 0.9674738554038045,
+        "loadAvg1m": 9.4013671875
+      }
+    ]
+  }
+}

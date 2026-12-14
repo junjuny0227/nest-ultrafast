@@ -1,0 +1,5 @@
+{
+  "comment": "node scripts/ab-sea.mjs on the machine of measure.json, right after it (2026-12-15 01:2x KST). req/s of GET /token @ 1-minute load average.",
+  "node": ["33597@6.0", "23895@4.9", "23595@4.6", "16508@4.4"],
+  "sea": ["23426@5.9", "22230@5.3", "21975@4.6", "17353@4.6"]
+}

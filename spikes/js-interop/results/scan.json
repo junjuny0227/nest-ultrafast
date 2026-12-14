@@ -1,0 +1,3176 @@
+{
+  "summary": {
+    "packages": 40,
+    "found": 40,
+    "classesNode": {
+      "crypto": 5,
+      "pure": 8,
+      "host": 24,
+      "native": 2,
+      "does not bundle": 1
+    },
+    "classesBrowser": {
+      "crypto": 4,
+      "pure": 18,
+      "host": 13,
+      "native": 2,
+      "shims": 2,
+      "does not bundle": 1
+    },
+    "builtinsByPackages": {
+      "crypto": 25,
+      "util": 22,
+      "fs": 21,
+      "stream": 20,
+      "path": 17,
+      "events": 16,
+      "os": 16,
+      "buffer": 12,
+      "http": 11,
+      "net": 11,
+      "zlib": 11,
+      "tls": 10,
+      "child_process": 9,
+      "url": 8,
+      "dns": 7,
+      "https": 7,
+      "fs/promises": 7,
+      "assert": 7,
+      "tty": 6,
+      "process": 5,
+      "async_hooks": 4,
+      "http2": 4,
+      "string_decoder": 4,
+      "util/types": 4,
+      "diagnostics_channel": 3,
+      "worker_threads": 3,
+      "querystring": 3,
+      "module": 2,
+      "stream/web": 1,
+      "console": 1,
+      "perf_hooks": 1,
+      "timers": 1,
+      "stream/promises": 1
+    },
+    "allA3": {
+      "packages": 410,
+      "classes": {
+        "pure": 217,
+        "crypto": 22,
+        "shims": 25,
+        "host": 120,
+        "not installed": 5,
+        "does not bundle": 16,
+        "native": 5
+      }
+    },
+    "reach": {
+      "apps": 41,
+      "allPureOrShims": [
+        "e-invoice-eu"
+      ],
+      "allPureShimsOrCrypto": [
+        "e-invoice-eu"
+      ],
+      "medianHostOrNative": 6
+    }
+  },
+  "packages": [
+    {
+      "name": "passport-jwt",
+      "apps": 17,
+      "found": true,
+      "version": "4.0.1",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "buffer",
+          "crypto",
+          "stream",
+          "url",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 159036,
+        "modules": 84,
+        "packages": 14,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "crypto"
+      },
+      "browser": {
+        "builtins": [
+          "buffer",
+          "crypto",
+          "stream",
+          "url",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 159036,
+        "modules": 84,
+        "packages": 14,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "crypto"
+      }
+    },
+    {
+      "name": "zod",
+      "apps": 17,
+      "found": true,
+      "version": "4.6.7",
+      "from": "immich/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 808258,
+        "modules": 96,
+        "packages": 1,
+        "webApis": [
+          "URL"
+        ],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 808258,
+        "modules": 96,
+        "packages": 1,
+        "webApis": [
+          "URL"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "helmet",
+      "apps": 16,
+      "found": true,
+      "version": "8.3.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 24202,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 24202,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "nodemailer",
+      "apps": 15,
+      "found": true,
+      "version": "10.6.3",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "child_process",
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "http",
+          "https",
+          "net",
+          "os",
+          "path",
+          "stream",
+          "tls",
+          "url",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 477688,
+        "modules": 40,
+        "packages": 1,
+        "webApis": [
+          "URL",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "child_process",
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "http",
+          "https",
+          "net",
+          "os",
+          "path",
+          "stream",
+          "tls",
+          "url",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 477688,
+        "modules": 40,
+        "packages": 1,
+        "webApis": [
+          "URL",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "dotenv",
+      "apps": 14,
+      "found": true,
+      "version": "16.4.5",
+      "from": "twenty/packages/twenty-server",
+      "node": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "os",
+          "path"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 14460,
+        "modules": 3,
+        "packages": 1,
+        "webApis": [
+          "URL",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "os",
+          "path"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 14460,
+        "modules": 3,
+        "packages": 1,
+        "webApis": [
+          "URL",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "@aws-sdk/client-s3",
+      "apps": 14,
+      "found": true,
+      "version": "3.1169.0",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "async_hooks",
+          "child_process",
+          "crypto",
+          "fs",
+          "fs/promises",
+          "http",
+          "http2",
+          "https",
+          "os",
+          "path",
+          "process",
+          "stream",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 5864310,
+        "modules": 5109,
+        "packages": 19,
+        "webApis": [
+          "crypto.subtle",
+          "structuredClone",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 879776,
+        "modules": 1292,
+        "packages": 7,
+        "webApis": [
+          "crypto.subtle",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "ioredis",
+      "apps": 14,
+      "found": true,
+      "version": "6.1.1",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "crypto",
+          "diagnostics_channel",
+          "dns",
+          "events",
+          "net",
+          "os",
+          "stream",
+          "tls",
+          "tty",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 559276,
+        "modules": 72,
+        "packages": 9,
+        "webApis": [
+          "URL",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "crypto",
+          "diagnostics_channel",
+          "dns",
+          "events",
+          "net",
+          "stream",
+          "tls",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 549705,
+        "modules": 68,
+        "packages": 7,
+        "webApis": [
+          "URL",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "bcrypt",
+      "apps": 12,
+      "found": true,
+      "version": "6.0.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "os",
+          "path"
+        ],
+        "native": true,
+        "nativeWhy": [
+          "node-gyp-build"
+        ],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 16874,
+        "modules": 5,
+        "packages": 2,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "native"
+      },
+      "browser": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "os",
+          "path"
+        ],
+        "native": true,
+        "nativeWhy": [
+          "node-gyp-build"
+        ],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 16878,
+        "modules": 5,
+        "packages": 2,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "native"
+      }
+    },
+    {
+      "name": "typeorm",
+      "apps": 12,
+      "found": true,
+      "version": "0.3.31",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "fs/promises",
+          "module",
+          "net",
+          "os",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "tty",
+          "url",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 4383034,
+        "modules": 1124,
+        "packages": 75,
+        "webApis": [
+          "fetch",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "buffer"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 1572076,
+        "modules": 416,
+        "packages": 35,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "shims"
+      }
+    },
+    {
+      "name": "uuid",
+      "apps": 11,
+      "found": true,
+      "version": "14.0.3",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "crypto"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 15130,
+        "modules": 21,
+        "packages": 1,
+        "webApis": [],
+        "class": "crypto"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 21726,
+        "modules": 21,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "@prisma/client",
+      "apps": 10,
+      "found": true,
+      "version": "7.10.1",
+      "from": "invoicerr/backend",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [
+          "Could not resolve \".prisma/client/default\""
+        ],
+        "bytes": 0,
+        "modules": 0,
+        "packages": 0,
+        "webApis": []
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [
+          "Could not resolve \".prisma/client/index-browser\""
+        ],
+        "bytes": 0,
+        "modules": 0,
+        "packages": 0,
+        "webApis": []
+      }
+    },
+    {
+      "name": "axios",
+      "apps": 9,
+      "found": true,
+      "version": "1.21.0",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "assert",
+          "crypto",
+          "events",
+          "fs",
+          "http",
+          "http2",
+          "https",
+          "net",
+          "os",
+          "path",
+          "stream",
+          "tls",
+          "tty",
+          "url",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 602279,
+        "modules": 140,
+        "packages": 25,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 152263,
+        "modules": 59,
+        "packages": 1,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "handlebars",
+      "apps": 9,
+      "found": true,
+      "version": "4.7.10",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "fs"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 260057,
+        "modules": 45,
+        "packages": 2,
+        "webApis": [],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 253210,
+        "modules": 43,
+        "packages": 2,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "pg",
+      "apps": 9,
+      "found": true,
+      "version": "8.23.1",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "net",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "util",
+          "util/types"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 200219,
+        "modules": 41,
+        "packages": 14,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "net",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "util",
+          "util/types"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 200231,
+        "modules": 41,
+        "packages": 14,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "cookie-parser",
+      "apps": 8,
+      "found": true,
+      "version": "1.4.7",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "crypto"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 12299,
+        "modules": 4,
+        "packages": 3,
+        "webApis": [],
+        "class": "crypto"
+      },
+      "browser": {
+        "builtins": [
+          "crypto"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 12299,
+        "modules": 4,
+        "packages": 3,
+        "webApis": [],
+        "class": "crypto"
+      }
+    },
+    {
+      "name": "js-yaml",
+      "apps": 7,
+      "found": true,
+      "version": "5.5.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 134640,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 134640,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "@aws-sdk/s3-request-presigner",
+      "apps": 7,
+      "found": true,
+      "version": "3.1169.0",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "fs/promises",
+          "http",
+          "os",
+          "path",
+          "stream",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 780868,
+        "modules": 561,
+        "packages": 3,
+        "webApis": [
+          "structuredClone",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 79090,
+        "modules": 419,
+        "packages": 3,
+        "webApis": [
+          "URL",
+          "TextEncoder"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "bcryptjs",
+      "apps": 7,
+      "found": true,
+      "version": "2.4.3",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "crypto"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 50963,
+        "modules": 3,
+        "packages": 1,
+        "webApis": [],
+        "class": "crypto"
+      },
+      "browser": {
+        "builtins": [
+          "crypto"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 50713,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "crypto"
+      }
+    },
+    {
+      "name": "bullmq",
+      "apps": 7,
+      "found": true,
+      "version": "6.7.12",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "child_process",
+          "crypto",
+          "diagnostics_channel",
+          "dns",
+          "events",
+          "fs",
+          "fs/promises",
+          "module",
+          "net",
+          "os",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "tty",
+          "url",
+          "util",
+          "util/types",
+          "worker_threads"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 2776886,
+        "modules": 356,
+        "packages": 33,
+        "webApis": [
+          "fetch",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "child_process",
+          "crypto",
+          "diagnostics_channel",
+          "dns",
+          "events",
+          "fs",
+          "fs/promises",
+          "net",
+          "os",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "url",
+          "util",
+          "util/types",
+          "worker_threads"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 2538339,
+        "modules": 349,
+        "packages": 28,
+        "webApis": [
+          "fetch",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "jose",
+      "apps": 7,
+      "found": true,
+      "version": "6.2.19",
+      "from": "immich/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 121063,
+        "modules": 47,
+        "packages": 1,
+        "webApis": [
+          "crypto.subtle",
+          "structuredClone",
+          "URL",
+          "TextEncoder"
+        ],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 121063,
+        "modules": 47,
+        "packages": 1,
+        "webApis": [
+          "crypto.subtle",
+          "structuredClone",
+          "URL",
+          "TextEncoder"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "jsonwebtoken",
+      "apps": 7,
+      "found": true,
+      "version": "9.0.3",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "buffer",
+          "crypto",
+          "stream",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 162770,
+        "modules": 78,
+        "packages": 15,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "crypto"
+      },
+      "browser": {
+        "builtins": [
+          "buffer",
+          "crypto",
+          "stream",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 162770,
+        "modules": 78,
+        "packages": 15,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "crypto"
+      }
+    },
+    {
+      "name": "qrcode",
+      "apps": 7,
+      "found": true,
+      "version": "1.5.4",
+      "from": "invoicerr/backend",
+      "node": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "fs",
+          "stream",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 159966,
+        "modules": 59,
+        "packages": 2,
+        "webApis": [
+          "TextEncoder"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 70608,
+        "modules": 29,
+        "packages": 2,
+        "webApis": [
+          "TextEncoder"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "@opentelemetry/api",
+      "apps": 6,
+      "found": true,
+      "version": "1.10.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 50646,
+        "modules": 52,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 50654,
+        "modules": 52,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "@opentelemetry/resources",
+      "apps": 6,
+      "found": true,
+      "version": "3.1.2",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "child_process",
+          "crypto",
+          "fs",
+          "os",
+          "process",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 39027,
+        "modules": 112,
+        "packages": 4,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 23969,
+        "modules": 103,
+        "packages": 4,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "@prisma/adapter-pg",
+      "apps": 6,
+      "found": true,
+      "version": "7.10.1",
+      "from": "invoicerr/backend",
+      "node": {
+        "builtins": [
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "net",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "util",
+          "util/types"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 234684,
+        "modules": 45,
+        "packages": 17,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "crypto",
+          "dns",
+          "events",
+          "fs",
+          "net",
+          "path",
+          "stream",
+          "string_decoder",
+          "tls",
+          "util",
+          "util/types"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 234696,
+        "modules": 45,
+        "packages": 17,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "argon2",
+      "apps": 6,
+      "found": true,
+      "version": "0.45.2",
+      "from": "idenplane",
+      "node": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "os",
+          "path",
+          "util"
+        ],
+        "native": true,
+        "nativeWhy": [
+          "node-gyp-build"
+        ],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 19213,
+        "modules": 5,
+        "packages": 3,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "native"
+      },
+      "browser": {
+        "builtins": [
+          "crypto",
+          "fs",
+          "os",
+          "path",
+          "util"
+        ],
+        "native": true,
+        "nativeWhy": [
+          "node-gyp-build"
+        ],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 19213,
+        "modules": 5,
+        "packages": 3,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "native"
+      }
+    },
+    {
+      "name": "compression",
+      "apps": 6,
+      "found": true,
+      "version": "1.8.2",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "buffer",
+          "events",
+          "fs",
+          "http",
+          "net",
+          "stream",
+          "tty",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 310844,
+        "modules": 20,
+        "packages": 11,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "buffer",
+          "events",
+          "fs",
+          "http",
+          "stream",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 305774,
+        "modules": 18,
+        "packages": 11,
+        "webApis": [
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "cron",
+      "apps": 6,
+      "found": true,
+      "version": "4.4.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "child_process"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 306450,
+        "modules": 7,
+        "packages": 2,
+        "webApis": [
+          "setTimeout"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "child_process"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 306450,
+        "modules": 7,
+        "packages": 2,
+        "webApis": [
+          "setTimeout"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "google-auth-library",
+      "apps": 6,
+      "found": true,
+      "version": "11.3.1",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "child_process",
+          "crypto",
+          "events",
+          "fs",
+          "http",
+          "https",
+          "net",
+          "os",
+          "path",
+          "process",
+          "querystring",
+          "stream",
+          "stream/web",
+          "tls",
+          "tty",
+          "url",
+          "util",
+          "worker_threads",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 788551,
+        "modules": 107,
+        "packages": 23,
+        "webApis": [
+          "fetch",
+          "crypto.subtle",
+          "structuredClone",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "assert",
+          "buffer",
+          "child_process",
+          "crypto",
+          "events",
+          "fs",
+          "http",
+          "https",
+          "net",
+          "os",
+          "path",
+          "process",
+          "querystring",
+          "stream",
+          "stream/web",
+          "tls",
+          "url",
+          "util",
+          "worker_threads",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 778789,
+        "modules": 103,
+        "packages": 21,
+        "webApis": [
+          "fetch",
+          "crypto.subtle",
+          "structuredClone",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "lodash",
+      "apps": 6,
+      "found": true,
+      "version": "4.18.1",
+      "from": "twenty",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 237505,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [
+          "setTimeout"
+        ],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 237521,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [
+          "setTimeout"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "multer",
+      "apps": 6,
+      "found": true,
+      "version": "2.5.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "async_hooks",
+          "crypto",
+          "events",
+          "fs",
+          "os",
+          "path",
+          "stream",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 356866,
+        "modules": 23,
+        "packages": 8,
+        "webApis": [
+          "setImmediate"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "async_hooks",
+          "crypto",
+          "events",
+          "fs",
+          "os",
+          "path",
+          "stream",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 356866,
+        "modules": 23,
+        "packages": 8,
+        "webApis": [
+          "setImmediate"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "stripe",
+      "apps": 6,
+      "found": true,
+      "version": "20.4.1",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "child_process",
+          "crypto",
+          "events",
+          "http",
+          "https"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 194596,
+        "modules": 161,
+        "packages": 1,
+        "webApis": [
+          "fetch",
+          "crypto.subtle",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 188652,
+        "modules": 160,
+        "packages": 1,
+        "webApis": [
+          "fetch",
+          "crypto.subtle",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "undici",
+      "apps": 6,
+      "found": true,
+      "version": "7.30.5",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "assert",
+          "async_hooks",
+          "buffer",
+          "console",
+          "crypto",
+          "diagnostics_channel",
+          "dns",
+          "events",
+          "fs/promises",
+          "http",
+          "http2",
+          "net",
+          "path",
+          "perf_hooks",
+          "querystring",
+          "stream",
+          "timers",
+          "tls",
+          "url",
+          "util",
+          "util/types",
+          "worker_threads",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 1156761,
+        "modules": 113,
+        "packages": 1,
+        "webApis": [
+          "fetch",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "WebAssembly",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "assert",
+          "async_hooks",
+          "buffer",
+          "console",
+          "crypto",
+          "diagnostics_channel",
+          "dns",
+          "events",
+          "fs/promises",
+          "http",
+          "http2",
+          "net",
+          "path",
+          "perf_hooks",
+          "querystring",
+          "stream",
+          "timers",
+          "tls",
+          "url",
+          "util",
+          "util/types",
+          "worker_threads",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 1156761,
+        "modules": 113,
+        "packages": 1,
+        "webApis": [
+          "fetch",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "WebAssembly",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "ws",
+      "apps": 6,
+      "found": true,
+      "version": "8.23.1",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "buffer",
+          "crypto",
+          "events",
+          "http",
+          "https",
+          "net",
+          "querystring",
+          "stream",
+          "tls",
+          "url",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 140135,
+        "modules": 15,
+        "packages": 1,
+        "webApis": [
+          "URL",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 1916,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "@aws-sdk/lib-storage",
+      "apps": 5,
+      "found": true,
+      "version": "3.1169.0",
+      "from": "twenty",
+      "node": {
+        "builtins": [
+          "async_hooks",
+          "buffer",
+          "child_process",
+          "crypto",
+          "events",
+          "fs",
+          "fs/promises",
+          "http",
+          "http2",
+          "https",
+          "os",
+          "path",
+          "process",
+          "stream",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 6221973,
+        "modules": 5386,
+        "packages": 20,
+        "webApis": [
+          "crypto.subtle",
+          "structuredClone",
+          "URL",
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "buffer",
+          "events",
+          "stream"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 346311,
+        "modules": 1478,
+        "packages": 8,
+        "webApis": [
+          "URL",
+          "TextEncoder",
+          "AbortController"
+        ],
+        "class": "shims"
+      }
+    },
+    {
+      "name": "@fastify/multipart",
+      "apps": 5,
+      "found": true,
+      "version": "10.1.9",
+      "from": "bookorbit/server",
+      "node": {
+        "builtins": [
+          "events",
+          "fs",
+          "fs/promises",
+          "http",
+          "os",
+          "path",
+          "stream",
+          "stream/promises",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 111958,
+        "modules": 23,
+        "packages": 6,
+        "webApis": [],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "events",
+          "fs",
+          "fs/promises",
+          "http",
+          "os",
+          "path",
+          "stream",
+          "stream/promises",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 111958,
+        "modules": 23,
+        "packages": 6,
+        "webApis": [],
+        "class": "host"
+      }
+    },
+    {
+      "name": "@opentelemetry/sdk-metrics",
+      "apps": 5,
+      "found": true,
+      "version": "3.1.2",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "child_process",
+          "crypto",
+          "fs",
+          "os",
+          "process",
+          "util"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 153265,
+        "modules": 163,
+        "packages": 5,
+        "webApis": [
+          "setTimeout"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 147173,
+        "modules": 154,
+        "packages": 5,
+        "webApis": [
+          "setTimeout"
+        ],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "archiver",
+      "apps": 5,
+      "found": true,
+      "version": "8.0.0",
+      "from": "immich/server",
+      "node": {
+        "builtins": [
+          "buffer",
+          "events",
+          "fs",
+          "path",
+          "stream",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 597820,
+        "modules": 97,
+        "packages": 29,
+        "webApis": [
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      },
+      "browser": {
+        "builtins": [
+          "buffer",
+          "events",
+          "fs",
+          "path",
+          "stream",
+          "util",
+          "zlib"
+        ],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 560048,
+        "modules": 101,
+        "packages": 28,
+        "webApis": [
+          "TextEncoder",
+          "AbortController",
+          "setTimeout",
+          "setImmediate",
+          "process.env"
+        ],
+        "class": "host"
+      }
+    },
+    {
+      "name": "drizzle-orm",
+      "apps": 5,
+      "found": true,
+      "version": "0.45.4",
+      "from": "bookorbit/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 71087,
+        "modules": 70,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 71087,
+        "modules": 70,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    },
+    {
+      "name": "luxon",
+      "apps": 5,
+      "found": true,
+      "version": "3.7.2",
+      "from": "immich/server",
+      "node": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 248252,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      },
+      "browser": {
+        "builtins": [],
+        "native": false,
+        "nativeWhy": [],
+        "dynamicRequires": 0,
+        "errors": [],
+        "bytes": 248252,
+        "modules": 2,
+        "packages": 1,
+        "webApis": [],
+        "class": "pure"
+      }
+    }
+  ],
+  "classOf": {
+    "@ai-sdk/azure": "pure",
+    "@ai-sdk/anthropic": "pure",
+    "@ai-sdk/google": "pure",
+    "@ai-sdk/amazon-bedrock": "pure",
+    "@ai-sdk/groq": "pure",
+    "@ai-sdk/mistral": "pure",
+    "@ai-sdk/provider-utils": "pure",
+    "@ai-sdk/openai-compatible": "pure",
+    "@ai-sdk/typesafe-ai": "pure",
+    "@ai-sdk/openai": "pure",
+    "@ai-sdk/xai": "pure",
+    "@aws-sdk/client-s3": "pure",
+    "@anthropic-ai/sdk": "pure",
+    "@apple/app-store-server-library": "crypto",
+    "@aws-sdk/client-ses": "pure",
+    "@aws-sdk/client-lambda": "pure",
+    "@aws-sdk/lib-storage": "shims",
+    "@aws-sdk/s3-request-presigner": "pure",
+    "@aws-sdk/client-sesv2": "pure",
+    "@aws-sdk/client-sts": "pure",
+    "@azure/msal-node": "host",
+    "@axe-core/playwright": "shims",
+    "@better-auth/stripe": "pure",
+    "@bufbuild/protobuf": "pure",
+    "@casl/ability": "pure",
+    "@bull-board/api": "host",
+    "@casl/prisma": "pure",
+    "@clickhouse/client": "host",
+    "@bull-board/express": "host",
+    "@date-fns/utc": "pure",
+    "@connectrpc/connect": "pure",
+    "@connectrpc/connect-node": "host",
+    "@envelop/core": "pure",
+    "@e2b/code-interpreter": "host",
+    "@extism/extism": "pure",
+    "@ever-co/connect-sdk": "host",
+    "@fastify/compress": "shims",
+    "@e-invoice-eu/core": "host",
+    "@faker-js/faker": "pure",
+    "@fastify/multipart": "host",
+    "@fastify/cookie": "crypto",
+    "@fastify/helmet": "crypto",
+    "@fastify/view": "host",
+    "@file-type/pdf": "shims",
+    "@fastify/static": "host",
+    "@google-analytics/data": "not installed",
+    "@googleapis/searchconsole": "not installed",
+    "@aws-sdk/credential-providers": "host",
+    "@garmin/fitsdk": "pure",
+    "@graphql-tools/utils": "pure",
+    "@immich/walkrs": "host",
+    "@grpc/grpc-js": "host",
+    "@internxt/lib": "crypto",
+    "@immich/sql-tools": "host",
+    "@internxt/inxt-js": "host",
+    "@jrmdayn/googleapis-batcher": "shims",
+    "@lifeomic/axios-fetch": "pure",
+    "@lingui/message-utils": "does not bundle",
+    "@lingui/core": "pure",
+    "@mailchimp/mailchimp_marketing": "host",
+    "@keyv/redis": "host",
+    "@microsoft/microsoft-graph-client": "pure",
+    "@mikro-orm/core": "host",
+    "@mikro-orm/better-sqlite": "does not bundle",
+    "@futo-org/backups-orchestrator-api": "does not bundle",
+    "@mikro-orm/postgresql": "does not bundle",
+    "@modelcontextprotocol/client": "pure",
+    "@mikro-orm/migrations": "does not bundle",
+    "@modelcontextprotocol/core": "pure",
+    "@modelcontextprotocol/sdk": "does not bundle",
+    "@node-oauth/oauth2-server": "host",
+    "@modelcontextprotocol/server": "pure",
+    "@modelcontextprotocol/ext-apps": "pure",
+    "@node-saml/node-saml": "host",
+    "@opentelemetry/api": "pure",
+    "@opentelemetry/api-logs": "pure",
+    "@mastra/core": "host",
+    "@openrouter/ai-sdk-provider": "pure",
+    "@opensearch-project/opensearch": "host",
+    "@opentelemetry/context-async-hooks": "host",
+    "@opentelemetry/core": "pure",
+    "@opentelemetry/exporter-logs-otlp-http": "pure",
+    "@opentelemetry/auto-instrumentations-node": "host",
+    "@opentelemetry/exporter-metrics-otlp-http": "pure",
+    "@opentelemetry/exporter-metrics-otlp-proto": "pure",
+    "@opentelemetry/exporter-prometheus": "host",
+    "@opentelemetry/exporter-trace-otlp-http": "pure",
+    "@opentelemetry/instrumentation-express": "pure",
+    "@opentelemetry/exporter-trace-otlp-proto": "pure",
+    "@opentelemetry/instrumentation-ioredis": "pure",
+    "@opentelemetry/instrumentation-http": "shims",
+    "@opentelemetry/instrumentation-runtime-node": "host",
+    "@opentelemetry/resources": "pure",
+    "@opentelemetry/instrumentation-pino": "shims",
+    "@opentelemetry/sdk-metrics": "pure",
+    "@opentelemetry/instrumentation-pg": "pure",
+    "@opentelemetry/instrumentation-undici": "host",
+    "@opentelemetry/sdk-trace": "pure",
+    "@opentelemetry/sdk-logs": "pure",
+    "@opentelemetry/sdk-trace-node": "host",
+    "@opentelemetry/semantic-conventions": "pure",
+    "@otplib/preset-default": "crypto",
+    "@prisma/adapter-pg": "host",
+    "@prisma/client": "does not bundle",
+    "@ory/kratos-client": "pure",
+    "@peculiar/x509": "pure",
+    "@sendgrid/mail": "host",
+    "@react-pdf/renderer": "crypto",
+    "@sentry/profiling-node": "native",
+    "@opentelemetry/sdk-node": "host",
+    "@signpdf/signpdf": "pure",
+    "@signpdf/signer-p12": "crypto",
+    "@signpdf/placeholder-pdf-lib": "pure",
+    "@sentry/node": "host",
+    "@sniptt/guards": "pure",
+    "@slack/web-api": "host",
+    "@socket.io/redis-adapter": "crypto",
+    "@slack/socket-mode": "host",
+    "@ua-parser-js/pro-business": "not installed",
+    "@simplewebauthn/server": "pure",
+    "@we-gold/gpxjs": "pure",
+    "@xmldom/xmldom": "pure",
+    "@stellar/stellar-sdk": "shims",
+    "aaguids": "pure",
+    "@zip.js/zip.js": "pure",
+    "acorn-walk": "pure",
+    "acorn": "pure",
+    "addressparser": "pure",
+    "adm-zip": "host",
+    "agentkeepalive": "pure",
+    "age-encryption": "pure",
+    "ajv": "pure",
+    "adamant-api": "host",
+    "ajv-formats": "pure",
+    "alphavantage": "pure",
+    "archiver": "host",
+    "argon2": "native",
+    "ai": "pure",
+    "apple-signin-auth": "host",
+    "axios": "pure",
+    "@testcontainers/postgresql": "native",
+    "asn1js": "pure",
+    "bcrypt": "native",
+    "bcryptjs": "crypto",
+    "axios-retry": "pure",
+    "async-lock": "pure",
+    "basic-auth": "shims",
+    "better-sqlite3": "host",
+    "big.js": "pure",
+    "bip39": "pure",
+    "bullmq": "host",
+    "bytes": "pure",
+    "bowser": "pure",
+    "chalk": "pure",
+    "chokidar": "host",
+    "body-parser": "host",
+    "better-auth": "pure",
+    "compression": "host",
+    "cheerio": "pure",
+    "comment-json": "shims",
+    "cookie-parser": "crypto",
+    "connect-redis": "host",
+    "cookie": "pure",
+    "cron": "host",
+    "countries-and-timezones": "pure",
+    "countries-list": "pure",
+    "crypto-js": "crypto",
+    "csv-parse": "shims",
+    "cron-parser": "host",
+    "csv-stringify": "shims",
+    "dataloader": "pure",
+    "dayjs": "pure",
+    "cloudflare": "pure",
+    "deepl": "shims",
+    "date-fns": "pure",
+    "dotenv": "host",
+    "date-fns-tz": "pure",
+    "dotenv-expand": "pure",
+    "drizzle-orm": "pure",
+    "dompurify": "pure",
+    "drizzle-kit": "pure",
+    "ejs": "pure",
+    "digest-fetch": "pure",
+    "email-reply-parser": "host",
+    "emailjs": "host",
+    "envalid": "pure",
+    "entities": "pure",
+    "express-basic-auth": "crypto",
+    "esbuild": "host",
+    "express-rate-limit": "host",
+    "express-http-proxy": "host",
+    "express-session": "host",
+    "exiftool-vendored": "host",
+    "fast-csv": "host",
+    "fast-redact": "pure",
+    "fast-check": "pure",
+    "fast-xml-builder": "pure",
+    "fast-glob": "host",
+    "fastest-levenshtein": "pure",
+    "fflate": "pure",
+    "fast-xml-parser": "pure",
+    "firebase": "does not bundle",
+    "file-type": "pure",
+    "fluent-ffmpeg": "host",
+    "exceljs": "pure",
+    "firebase-admin": "host",
+    "fuse.js": "pure",
+    "futoin-hkdf": "crypto",
+    "generate-password": "crypto",
+    "fp-ts": "pure",
+    "generic-pool": "shims",
+    "fontoxpath": "pure",
+    "geoip-lite": "host",
+    "gaxios": "host",
+    "google-auth-library": "host",
+    "gettext-parser": "shims",
+    "global-agent": "host",
+    "google-spreadsheet": "host",
+    "geo-tz": "host",
+    "got": "host",
+    "graphql": "pure",
+    "graphql-redis-subscriptions": "host",
+    "graphql-query-complexity": "pure",
+    "graphql-subscriptions": "shims",
+    "graphql-scalars": "pure",
+    "graphql-upload": "does not bundle",
+    "handlebars": "pure",
+    "graphql-type-json": "pure",
+    "gray-matter": "host",
+    "hash-wasm": "pure",
+    "helmet": "pure",
+    "he": "pure",
+    "hbs": "host",
+    "html-to-text": "pure",
+    "i18n-iso-countries": "not installed",
+    "http-status-codes": "pure",
+    "humps": "pure",
+    "ical-generator": "pure",
+    "i18next": "pure",
+    "iconv-lite": "shims",
+    "ini": "pure",
+    "ioredis": "host",
+    "ip": "shims",
+    "ipaddr.js": "pure",
+    "isbot": "not installed",
+    "io-ts": "pure",
+    "jose": "pure",
+    "js-base64": "pure",
+    "js-yaml": "pure",
+    "googleapis": "host",
+    "imapflow": "host",
+    "joi": "pure",
+    "json5": "pure",
+    "jsonwebtoken": "crypto",
+    "keyv": "shims",
+    "jsonata": "pure",
+    "jsonpath": "pure",
+    "langs": "pure",
+    "kysely": "pure",
+    "kysely-postgres-js": "pure",
+    "ldapts": "host",
+    "lib0": "pure",
+    "lodash": "pure",
+    "liquidjs": "pure",
+    "lodash.camelcase": "pure",
+    "lodash.chunk": "pure",
+    "libphonenumber-js": "pure",
+    "lodash.compact": "pure",
+    "lodash.groupby": "pure",
+    "lodash.isempty": "pure",
+    "lodash.isequal": "pure",
+    "lodash.isobject": "pure",
+    "lodash.omit": "pure",
+    "lodash.merge": "pure",
+    "lodash.snakecase": "pure",
+    "lodash.uniq": "pure",
+    "lodash.uniqby": "pure",
+    "luxon": "pure",
+    "lru-cache": "pure",
+    "jsdom": "host",
+    "magic-bytes.js": "pure",
+    "lodash-es": "pure",
+    "marked": "pure",
+    "microdiff": "pure",
+    "maxmind": "host",
+    "md5": "pure",
+    "moment": "pure",
+    "mnemonist": "pure",
+    "mongoose-autopopulate": "pure",
+    "mongodb-connection-string-url": "shims",
+    "mrmime": "pure",
+    "multer": "host",
+    "ms": "pure",
+    "morgan": "host",
+    "nanoid": "pure",
+    "mysql2": "host",
+    "mongoose": "host",
+    "multer-s3": "host",
+    "node-forge": "crypto",
+    "node-device-detector": "pure",
+    "newrelic": "does not bundle",
+    "node-native2ascii": "pure",
+    "nodemailer": "host",
+    "node-unrar-js": "pure",
+    "node-ical": "host",
+    "nodemailer-mailgun-transport": "does not bundle",
+    "notifications-node-client": "crypto",
+    "openid-client": "pure",
+    "openai": "pure",
+    "otpauth": "pure",
+    "otplib": "crypto",
+    "parseurl": "shims",
+    "passport": "host",
+    "passport-jwt": "crypto",
+    "open-nfse": "host",
+    "path-to-regexp": "pure",
+    "openpgp": "pure",
+    "pg": "host",
+    "pdf-lib": "pure",
+    "pg-connection-string": "host",
+    "pdfkit": "pure",
+    "pg-boss": "host",
+    "php-array-parser": "pure",
+    "pino": "pure",
+    "pino-http": "pure",
+    "pkijs": "pure",
+    "pluralize": "pure",
+    "postal-mime": "pure",
+    "postgres": "host",
+    "posthog-node": "host",
+    "prettysize": "pure",
+    "node-sql-parser": "pure",
+    "preview-email": "host",
+    "prom-client": "host",
+    "properties": "host",
+    "protobufjs": "host",
+    "proxy-addr": "pure",
+    "playwright": "does not bundle",
+    "psl": "pure",
+    "qrcode": "pure",
+    "qs": "pure",
+    "radashi": "pure",
+    "rate-limiter-flexible": "host",
+    "qiniu": "does not bundle",
+    "react": "pure",
+    "playwright-core": "host",
+    "request-ip": "pure",
+    "redis": "host",
+    "resend": "pure",
+    "rollbar": "pure",
+    "rss": "host",
+    "react-email": "pure",
+    "sanitize-filename": "pure",
+    "rss-parser": "host",
+    "prisma": "host",
+    "semver": "pure",
+    "sanitize-html": "host",
+    "sirv": "host",
+    "slugify": "pure",
+    "sequelize-typescript": "pure",
+    "sequelize": "does not bundle",
+    "sharp": "host",
+    "speakeasy": "crypto",
+    "sns-payload-validator": "host",
+    "stream-json": "shims",
+    "stripe": "pure",
+    "strings-file": "host",
+    "structured-headers": "pure",
+    "sql-formatter": "pure",
+    "socket.io": "host",
+    "svg-captcha": "host",
+    "tar": "host",
+    "systeminformation": "host",
+    "temporal-polyfill": "pure",
+    "supertest": "host",
+    "timezones-ical-library": "pure",
+    "tldts": "pure",
+    "transformation-matrix": "pure",
+    "tsdav": "pure",
+    "typeorm": "shims",
+    "twitter-api-v2": "host",
+    "twilio": "host",
+    "typeorm-naming-strategies": "host",
+    "testcontainers": "native",
+    "undici": "host",
+    "typeorm-transactional": "host",
+    "uuid": "pure",
+    "ua-parser-js": "pure",
+    "valibot": "pure",
+    "validator": "pure",
+    "web-push": "host",
+    "vitest": "host",
+    "ws": "pure",
+    "www-authenticate": "crypto",
+    "winston": "host",
+    "xml-crypto": "crypto",
+    "xml-js": "shims",
+    "xadesjs": "pure",
+    "xmlbuilder2": "shims",
+    "xmldom-qsa": "pure",
+    "unzipper": "host",
+    "xmllint-wasm": "pure",
+    "y-protocols": "does not bundle",
+    "y-websocket": "does not bundle",
+    "xmldsigjs": "pure",
+    "yaml": "pure",
+    "zod": "pure",
+    "yahoo-finance2": "host",
+    "yup": "pure",
+    "typescript": "host"
+  },
+  "perApp": [
+    {
+      "app": "immich",
+      "a3": 58,
+      "pure": 32,
+      "does not bundle": 1,
+      "host": 19,
+      "shims": 2,
+      "crypto": 3,
+      "native": 1,
+      "needsHostOrNative": [
+        "@immich/sql-tools",
+        "@immich/walkrs",
+        "@opentelemetry/context-async-hooks",
+        "@opentelemetry/exporter-prometheus",
+        "@opentelemetry/sdk-node",
+        "archiver",
+        "bcrypt",
+        "body-parser",
+        "bullmq",
+        "chokidar",
+        "compression",
+        "cron",
+        "exiftool-vendored",
+        "fluent-ffmpeg",
+        "geo-tz",
+        "ioredis",
+        "multer",
+        "nodemailer",
+        "sirv",
+        "socket.io"
+      ]
+    },
+    {
+      "app": "twenty",
+      "a3": 127,
+      "pure": 81,
+      "host": 32,
+      "shims": 6,
+      "does not bundle": 2,
+      "crypto": 4,
+      "native": 2,
+      "needsHostOrNative": [
+        "@aws-sdk/credential-providers",
+        "@azure/msal-node",
+        "@clickhouse/client",
+        "@e2b/code-interpreter",
+        "@keyv/redis",
+        "@node-saml/node-saml",
+        "@opentelemetry/exporter-prometheus",
+        "@sentry/node",
+        "@sentry/profiling-node",
+        "archiver",
+        "bcrypt",
+        "bullmq",
+        "connect-redis",
+        "cron-parser",
+        "dotenv",
+        "email-reply-parser",
+        "esbuild",
+        "express-session",
+        "gaxios",
+        "google-auth-library",
+        "googleapis",
+        "graphql-redis-subscriptions",
+        "imapflow",
+        "ioredis",
+        "jsdom",
+        "node-ical",
+        "nodemailer",
+        "pg",
+        "redis",
+        "sanitize-html",
+        "sns-payload-validator",
+        "tar",
+        "typescript",
+        "web-push"
+      ]
+    },
+    {
+      "app": "bookorbit",
+      "a3": 31,
+      "shims": 2,
+      "crypto": 4,
+      "host": 13,
+      "pure": 12,
+      "needsHostOrNative": [
+        "@fastify/multipart",
+        "@fastify/static",
+        "archiver",
+        "chokidar",
+        "cron",
+        "jsdom",
+        "mysql2",
+        "nodemailer",
+        "pg",
+        "pg-connection-string",
+        "sharp",
+        "undici",
+        "unzipper"
+      ]
+    },
+    {
+      "app": "swetrix",
+      "a3": 25,
+      "host": 7,
+      "not installed": 5,
+      "native": 1,
+      "crypto": 4,
+      "pure": 7,
+      "shims": 1,
+      "needsHostOrNative": [
+        "@clickhouse/client",
+        "bcrypt",
+        "dotenv",
+        "google-auth-library",
+        "ioredis",
+        "maxmind",
+        "multer",
+        "nodemailer"
+      ]
+    },
+    {
+      "app": "invoicerr",
+      "a3": 33,
+      "pure": 16,
+      "shims": 2,
+      "host": 11,
+      "does not bundle": 1,
+      "crypto": 3,
+      "needsHostOrNative": [
+        "@e-invoice-eu/core",
+        "@prisma/adapter-pg",
+        "body-parser",
+        "dotenv",
+        "imapflow",
+        "ioredis",
+        "multer",
+        "nodemailer",
+        "playwright-core",
+        "prom-client",
+        "undici"
+      ]
+    },
+    {
+      "app": "idenplane",
+      "a3": 25,
+      "pure": 12,
+      "host": 8,
+      "does not bundle": 1,
+      "native": 1,
+      "crypto": 3,
+      "needsHostOrNative": [
+        "@prisma/adapter-pg",
+        "argon2",
+        "ioredis",
+        "ldapts",
+        "nodemailer",
+        "pg",
+        "prom-client",
+        "sanitize-html",
+        "twilio"
+      ]
+    },
+    {
+      "app": "shipkeep",
+      "a3": 24,
+      "pure": 11,
+      "shims": 2,
+      "host": 6,
+      "does not bundle": 2,
+      "native": 3,
+      "needsHostOrNative": [
+        "@connectrpc/connect-node",
+        "@prisma/adapter-pg",
+        "@testcontainers/postgresql",
+        "argon2",
+        "emailjs",
+        "pg",
+        "pg-boss",
+        "supertest",
+        "testcontainers"
+      ]
+    },
+    {
+      "app": "goat-it-api",
+      "a3": 3,
+      "host": 1,
+      "pure": 2,
+      "needsHostOrNative": [
+        "mongoose"
+      ]
+    },
+    {
+      "app": "mdm-api",
+      "a3": 7,
+      "pure": 2,
+      "host": 2,
+      "crypto": 2,
+      "shims": 1,
+      "needsHostOrNative": [
+        "compression",
+        "dotenv"
+      ]
+    },
+    {
+      "app": "bloom-backend",
+      "a3": 16,
+      "host": 6,
+      "pure": 7,
+      "does not bundle": 1,
+      "crypto": 1,
+      "shims": 1,
+      "needsHostOrNative": [
+        "@mailchimp/mailchimp_marketing",
+        "dotenv",
+        "firebase-admin",
+        "google-auth-library",
+        "multer",
+        "pg-connection-string"
+      ]
+    },
+    {
+      "app": "kan",
+      "a3": 3,
+      "pure": 2,
+      "host": 1,
+      "needsHostOrNative": [
+        "rate-limiter-flexible"
+      ]
+    },
+    {
+      "app": "nest-admin",
+      "a3": 14,
+      "pure": 6,
+      "crypto": 1,
+      "host": 4,
+      "shims": 2,
+      "does not bundle": 1,
+      "needsHostOrNative": [
+        "cron-parser",
+        "ioredis",
+        "svg-captcha",
+        "systeminformation"
+      ]
+    },
+    {
+      "app": "report-daily",
+      "a3": 11,
+      "pure": 6,
+      "host": 5,
+      "needsHostOrNative": [
+        "@slack/socket-mode",
+        "@slack/web-api",
+        "bullmq",
+        "ioredis",
+        "pg"
+      ]
+    },
+    {
+      "app": "canvhq",
+      "a3": 8,
+      "pure": 5,
+      "host": 2,
+      "does not bundle": 1,
+      "needsHostOrNative": [
+        "@prisma/adapter-pg",
+        "compression"
+      ]
+    },
+    {
+      "app": "currencyinfo",
+      "a3": 6,
+      "host": 1,
+      "pure": 5,
+      "needsHostOrNative": [
+        "adamant-api"
+      ]
+    },
+    {
+      "app": "veganify-api",
+      "a3": 5,
+      "shims": 2,
+      "pure": 2,
+      "host": 1,
+      "needsHostOrNative": [
+        "redis"
+      ]
+    },
+    {
+      "app": "pwa-rss-reader",
+      "a3": 4,
+      "host": 3,
+      "shims": 1,
+      "needsHostOrNative": [
+        "compression",
+        "rss-parser",
+        "sanitize-html"
+      ]
+    },
+    {
+      "app": "e-invoice-eu",
+      "a3": 3,
+      "pure": 3,
+      "needsHostOrNative": []
+    },
+    {
+      "app": "lemuria",
+      "a3": 3,
+      "host": 1,
+      "pure": 2,
+      "needsHostOrNative": [
+        "better-sqlite3"
+      ]
+    },
+    {
+      "app": "ghostfolio",
+      "a3": 33,
+      "host": 9,
+      "pure": 21,
+      "does not bundle": 1,
+      "crypto": 2,
+      "needsHostOrNative": [
+        "@bull-board/api",
+        "@keyv/redis",
+        "@prisma/adapter-pg",
+        "dotenv",
+        "google-spreadsheet",
+        "passport",
+        "twitter-api-v2",
+        "undici",
+        "yahoo-finance2"
+      ]
+    },
+    {
+      "app": "hoppscotch",
+      "a3": 15,
+      "host": 4,
+      "does not bundle": 1,
+      "native": 2,
+      "pure": 5,
+      "crypto": 2,
+      "shims": 1,
+      "needsHostOrNative": [
+        "@prisma/adapter-pg",
+        "argon2",
+        "bcrypt",
+        "morgan",
+        "pg",
+        "posthog-node"
+      ]
+    },
+    {
+      "app": "tooljet",
+      "a3": 65,
+      "host": 21,
+      "pure": 32,
+      "shims": 5,
+      "native": 1,
+      "crypto": 4,
+      "does not bundle": 2,
+      "needsHostOrNative": [
+        "@bull-board/api",
+        "@bull-board/express",
+        "@node-oauth/oauth2-server",
+        "@opentelemetry/instrumentation-runtime-node",
+        "@opentelemetry/sdk-node",
+        "@opentelemetry/sdk-trace-node",
+        "bcrypt",
+        "compression",
+        "cron-parser",
+        "express-http-proxy",
+        "fast-csv",
+        "global-agent",
+        "google-auth-library",
+        "got",
+        "ioredis",
+        "nodemailer",
+        "pg",
+        "prom-client",
+        "protobufjs",
+        "sanitize-html",
+        "typescript",
+        "winston"
+      ]
+    },
+    {
+      "app": "abc-user-feedback",
+      "a3": 20,
+      "pure": 10,
+      "host": 7,
+      "native": 1,
+      "crypto": 1,
+      "shims": 1,
+      "needsHostOrNative": [
+        "@fastify/multipart",
+        "@opensearch-project/opensearch",
+        "bcrypt",
+        "cron",
+        "dotenv",
+        "fast-csv",
+        "typeorm-naming-strategies",
+        "typeorm-transactional"
+      ]
+    },
+    {
+      "app": "ever-traduora",
+      "a3": 28,
+      "host": 8,
+      "pure": 12,
+      "native": 1,
+      "shims": 5,
+      "crypto": 2,
+      "needsHostOrNative": [
+        "@ever-co/connect-sdk",
+        "bcrypt",
+        "dotenv",
+        "ioredis",
+        "morgan",
+        "nodemailer",
+        "preview-email",
+        "properties",
+        "strings-file"
+      ]
+    },
+    {
+      "app": "dyrectorio",
+      "a3": 17,
+      "host": 6,
+      "pure": 8,
+      "does not bundle": 1,
+      "crypto": 2,
+      "needsHostOrNative": [
+        "@grpc/grpc-js",
+        "google-auth-library",
+        "nodemailer",
+        "prisma",
+        "prom-client",
+        "protobufjs"
+      ]
+    },
+    {
+      "app": "siftgate",
+      "a3": 8,
+      "pure": 4,
+      "crypto": 2,
+      "shims": 1,
+      "host": 1,
+      "needsHostOrNative": [
+        "undici"
+      ]
+    },
+    {
+      "app": "corvo-nfse",
+      "a3": 40,
+      "pure": 25,
+      "host": 10,
+      "native": 1,
+      "shims": 2,
+      "crypto": 2,
+      "needsHostOrNative": [
+        "@opentelemetry/auto-instrumentations-node",
+        "@opentelemetry/sdk-node",
+        "archiver",
+        "argon2",
+        "bullmq",
+        "dotenv",
+        "ioredis",
+        "nodemailer",
+        "open-nfse",
+        "pg",
+        "undici"
+      ]
+    },
+    {
+      "app": "wikidocs",
+      "a3": 4,
+      "pure": 1,
+      "host": 2,
+      "shims": 1,
+      "needsHostOrNative": [
+        "gray-matter",
+        "unzipper"
+      ]
+    },
+    {
+      "app": "libre-closet",
+      "a3": 18,
+      "shims": 2,
+      "crypto": 2,
+      "host": 7,
+      "does not bundle": 4,
+      "pure": 3,
+      "needsHostOrNative": [
+        "@fastify/multipart",
+        "@fastify/view",
+        "@mikro-orm/core",
+        "hbs",
+        "nodemailer",
+        "sharp",
+        "web-push"
+      ]
+    },
+    {
+      "app": "uhq-panel-os",
+      "a3": 13,
+      "pure": 4,
+      "shims": 1,
+      "crypto": 2,
+      "does not bundle": 1,
+      "host": 5,
+      "needsHostOrNative": [
+        "cron",
+        "dotenv",
+        "nodemailer",
+        "tar",
+        "undici"
+      ]
+    },
+    {
+      "app": "orderrestro",
+      "a3": 16,
+      "pure": 7,
+      "does not bundle": 2,
+      "host": 3,
+      "native": 1,
+      "crypto": 3,
+      "needsHostOrNative": [
+        "archiver",
+        "bcrypt",
+        "multer",
+        "nodemailer"
+      ]
+    },
+    {
+      "app": "openathlete",
+      "a3": 31,
+      "crypto": 4,
+      "pure": 18,
+      "host": 7,
+      "does not bundle": 1,
+      "native": 1,
+      "needsHostOrNative": [
+        "@mastra/core",
+        "adm-zip",
+        "argon2",
+        "bullmq",
+        "firebase-admin",
+        "ioredis",
+        "nodemailer",
+        "posthog-node"
+      ]
+    },
+    {
+      "app": "daily-hot-api",
+      "a3": 16,
+      "pure": 8,
+      "host": 6,
+      "shims": 2,
+      "needsHostOrNative": [
+        "cron",
+        "dotenv",
+        "ioredis",
+        "mongoose",
+        "rss",
+        "rss-parser"
+      ]
+    },
+    {
+      "app": "vela-server",
+      "a3": 8,
+      "does not bundle": 1,
+      "pure": 3,
+      "shims": 1,
+      "host": 1,
+      "crypto": 2,
+      "needsHostOrNative": [
+        "compression"
+      ]
+    },
+    {
+      "app": "drive-server-wip",
+      "a3": 35,
+      "pure": 19,
+      "host": 8,
+      "crypto": 6,
+      "does not bundle": 2,
+      "needsHostOrNative": [
+        "@internxt/inxt-js",
+        "@keyv/redis",
+        "@sendgrid/mail",
+        "bullmq",
+        "dotenv",
+        "geoip-lite",
+        "multer-s3",
+        "redis"
+      ]
+    },
+    {
+      "app": "ratingo",
+      "a3": 25,
+      "pure": 14,
+      "crypto": 2,
+      "host": 7,
+      "shims": 1,
+      "native": 1,
+      "needsHostOrNative": [
+        "@fastify/multipart",
+        "@opentelemetry/instrumentation-undici",
+        "@opentelemetry/sdk-node",
+        "bcrypt",
+        "cron",
+        "dotenv",
+        "ioredis",
+        "postgres"
+      ]
+    },
+    {
+      "app": "multiwa",
+      "a3": 9,
+      "pure": 1,
+      "crypto": 3,
+      "host": 4,
+      "native": 1,
+      "needsHostOrNative": [
+        "@fastify/multipart",
+        "bcrypt",
+        "bullmq",
+        "ioredis",
+        "prom-client"
+      ]
+    },
+    {
+      "app": "openclockwork",
+      "a3": 5,
+      "does not bundle": 1,
+      "native": 2,
+      "crypto": 1,
+      "pure": 1,
+      "needsHostOrNative": [
+        "argon2",
+        "bcrypt"
+      ]
+    },
+    {
+      "app": "scrape-dojo",
+      "a3": 15,
+      "native": 1,
+      "shims": 2,
+      "host": 4,
+      "pure": 6,
+      "crypto": 2,
+      "needsHostOrNative": [
+        "bcrypt",
+        "cron-parser",
+        "express-rate-limit",
+        "fast-glob",
+        "vitest"
+      ]
+    },
+    {
+      "app": "nestjs-boilerplate",
+      "a3": 16,
+      "pure": 6,
+      "host": 7,
+      "crypto": 2,
+      "shims": 1,
+      "needsHostOrNative": [
+        "apple-signin-auth",
+        "dotenv",
+        "google-auth-library",
+        "mongoose",
+        "multer",
+        "multer-s3",
+        "nodemailer"
+      ]
+    },
+    {
+      "app": "dx-desk",
+      "a3": 3,
+      "pure": 2,
+      "host": 1,
+      "needsHostOrNative": [
+        "pg"
+      ]
+    }
+  ]
+}
