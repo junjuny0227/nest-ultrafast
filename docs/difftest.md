@@ -361,7 +361,7 @@ corpus.
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request, on
 `ubuntu-latest` with stable Rust and Node.js 22 (the `engines` minimum in
-`package.json`), in four jobs.
+`package.json`), in six jobs (the npm package job also on `macos-26`).
 
 **`tests, rustfmt, clippy, native-mode difftest`** (`check`), native mode next to the
 tests, in the job that caches each difftest app's generated cargo project:
@@ -417,6 +417,26 @@ handler (five of its cases), about 15 s per run on each side.
 on Rust 1.88, the `rust-version` in `Cargo.toml`. Cargo's target directories, including
 the generated projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`),
 are cached.
+
+**`npm install, build and serve without Rust (<platform>)`** (`package`), on
+`ubuntu-latest` (`linux-x64-gnu`) and `macos-26` (`darwin-arm64`): `node --test
+npm/test/launcher.test.mjs`, a release build of the CLI and the engine,
+`scripts/release/stage.sh`, `scripts/npm/pack.mjs --platforms <platform>`, then
+`scripts/release/e2e.sh`. That script publishes the packed tarballs to a throwaway local
+registry, installs them into a fresh copy of `hello-world` with `npm i -D
+nest-ultrafast`, requires that npm installed only this platform's package, builds with
+every directory holding `cargo` or `rustc` removed from `PATH` (on macOS also
+`codesign -v`), and replays all of `difftest/cases/hello-world.json` against the binary
+and against real NestJS (`scripts/release/compare.mjs`, over `node:http`, because `fetch`
+adds `Cache-Control: no-cache` to conditional requests).
+
+**`examples/docker (linux-x64-musl)`** (`docker`) builds the `x86_64-unknown-linux-musl`
+CLI and engine, packs `linux-x64-musl`, and runs `scripts/release/docker-e2e.sh`:
+[`examples/docker/Dockerfile`](../examples/docker/Dockerfile) with the packed tarballs,
+then the image is started and must give real NestJS's answers to `GET /` and `GET /nope`.
+The release workflow
+runs `e2e.sh` on the macOS and glibc platforms and `docker-e2e.sh` on the two musl ones
+before it publishes ([releasing.md](releasing.md)).
 
 The full corpus is run by hand and its results are committed; CI runs the apps
 committed as matching, as a guard. The [benchmark](benchmarks.md) is not part of CI (it

@@ -17,6 +17,9 @@ error: could not translate /path/to/app (10 errors)
 - The frontend keeps going after the first problem, so one run reports as many problems
   as it can find. TypeScript errors (`NU0000`) and project errors (`NU0008`) stop
   everything else, because nothing is translated from a program that does not type-check.
+- `nest-ultrafast check` prints the same diagnostics, word for word, without building
+  anything, and exits 1 as well (0 when there are none; see
+  [exit statuses](#installation-check-and---target-errors)).
 
 The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by
 `crates/nest-ultrafast-cli/src/diagnostics.rs`. The translator reports some of them too:
@@ -700,6 +703,81 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 
 A `--native` build without cargo stops with
 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
+
+## Installation, `check` and `--target` errors
+
+These are about the installation or the command line, not the application, so they have
+no code either. Each is one `error:` line (the launcher's start with `nest-ultrafast:`),
+and nothing is written.
+
+**Exit statuses.** `build` exits 1 on any error, diagnostics included. `check` exits 0
+when the application is supported, 1 when it has diagnostics (printed exactly as `build`
+prints them) and 2 when it cannot look at the application (no directory at `--app`, no
+Node.js, no frontend). A usage error (an unknown flag, a `--target` value that is not a
+platform, `--target` with `--native`) exits 2 with clap's message, which lists the six
+platforms for `--target`. The npm launcher exits 2 when it cannot start the CLI.
+
+**The npm launcher** (`npx nest-ultrafast`, `npm/nest-ultrafast/lib/platform.mjs`):
+
+- On Windows: `Windows is not supported yet: the runtime does not handle shutdown signals
+  there, so enableShutdownHooks() would silently never run the application's hooks. Use
+  WSL2 (the linux packages) or Docker; native Windows is planned.`
+- A platform without a package: `nest-ultrafast has no binaries for <os>-<cpu>; it ships
+  for darwin-arm64, darwin-x64, linux-x64-gnu, linux-arm64-gnu, linux-x64-musl,
+  linux-arm64-musl. Build it from a checkout of https://github.com/junjuny0227/nest-ultrafast instead.`
+- A Linux whose C library it cannot tell: `cannot tell whether this Linux uses glibc or
+  musl (neither /usr/bin/ldd nor Node's report says), so nest-ultrafast cannot pick its binaries.`
+- The platform package missing (`npm install --omit=optional`, or a `node_modules` from
+  another machine): `the binaries for this machine are in @nest-ultrafast/<platform>,
+  which is not installed. npm installs it with nest-ultrafast, as the optional dependency
+  that matches this os, cpu and libc: install again without --omit=optional (or
+  --no-optional), and do not reuse a node_modules copied from another platform.`
+
+**An installed CLI** (`crates/nest-ultrafast-cli/src/paths.rs`):
+
+- The main package not found from the platform package: ``cannot find the
+  `nest-ultrafast` package from <dir>: @nest-ultrafast/<platform> holds only the
+  binaries, the TypeScript frontend is in `nest-ultrafast`; install it with `npm i -D
+  nest-ultrafast@<version>`, or set NEST_ULTRAFAST_FRONTEND``.
+- The two packages at different versions: ``the `nest-ultrafast` package at <dir> is
+  version <a>, but @nest-ultrafast/<platform> is <b>; they are released together: install
+  `nest-ultrafast` again``.
+- `--native`: `` `--native` compiles the application against the Rust sources of the
+  runtime crate, which the npm package does not ship: build without `--native` (no Rust
+  needed), or from a checkout of https://github.com/junjuny0227/nest-ultrafast (`cargo
+  run --release -p nest-ultrafast-cli -- build --native --app <dir>`), or set
+  NEST_ULTRAFAST_RUNTIME to that checkout's crates/nest-ultrafast-runtime``. It comes after
+  the application's own diagnostics.
+- A CLI binary copied out of both its package and its checkout: ``cannot find <part>:
+  this nest-ultrafast (<path>) is neither in an installed @nest-ultrafast/<platform>
+  package nor in the checkout it was built from; install it with `npm i -D
+  nest-ultrafast`, or set NEST_ULTRAFAST_<PART>``.
+- A `NEST_ULTRAFAST_FRONTEND` or `NEST_ULTRAFAST_RUNTIME` that names no file: `cannot find
+  <part> at <path>: <variable> names no file; point it at one or unset it`. An override is
+  never replaced by a default.
+
+**`build --target <platform>`** (`paths.rs`, `engine.rs`):
+
+- The target's package not installed: `` `--target <platform>` needs the <platform>
+  engine, which is in the @nest-ultrafast/<platform> package, and that is not installed
+  (npm installs only this machine's): install it with `npm i --no-save --force
+  @nest-ultrafast/<platform>@<version>` (npm refuses a package for another platform
+  without `--force`; `--no-save` keeps it out of package.json, where every later `npm
+  install` would need `--force` too), or set NEST_ULTRAFAST_ENGINE to a <platform>
+  engine``. The version is the CLI's own; the package must have it, or the build says so.
+- From a checkout, no engine built for the target: `` `--target <platform>` needs the
+  <platform> engine, and there is none at <checkout>/target/<triple>/release/nest-ultrafast-engine:
+  build it with `cargo build --release -p nest-ultrafast-engine --target <triple>` (with a
+  linker for that target), or set NEST_ULTRAFAST_ENGINE to a <platform> engine (the one
+  in the @nest-ultrafast/<platform> npm package)``.
+- An engine of another platform, wherever it came from: ``the engine <path>
+  [(NEST_ULTRAFAST_ENGINE)] is a linux arm64 musl executable, not a linux-x64-musl one
+  (x86_64-unknown-linux-musl); `--target linux-x64-musl` needs the linux-x64-musl
+  engine``. The check reads the executable's header: Mach-O and its cpu, or ELF, its
+  machine and its loader (glibc's `ld-linux`; none or `ld-musl` for musl), so a musl
+  engine is refused for a `-gnu` target too.
+- A `darwin-*` target on Linux: ``the engine <path> is a macOS binary, which only macOS
+  can sign (`codesign`): build darwin targets on macOS``.
 
 ## Requests the build cannot see
 

@@ -1288,7 +1288,8 @@ npx nest-ultrafast build     # dist/app
 ```
 
 Nothing is published yet: the packages are built and tested against a local registry
-until the owner creates the npm account and the `nest-ultrafast` org.
+until the owner creates the npm account and the `nest-ultrafast` org; the release
+workflow and the owner's steps are in [releasing.md](releasing.md).
 
 ### The packages
 
@@ -1388,6 +1389,37 @@ Shipping them would take a rewritten, self-contained manifest (the runtime's
 in the main package, and a second build path to test on every release, for users who
 by definition have Rust and can clone the repository. Publishing the runtime to
 crates.io is the better route if `--native` from npm is wanted later.
+
+### Cross builds (`--target`) and `check`
+
+An engine build only appends the program to a copy of an engine, and the program (LIR)
+is the same for every platform. So `build --target <platform>` needs nothing but the
+target's engine: `crates/nest-ultrafast-cli/src/target.rs` reads the same
+`platforms.json` (compiled in) for the six names, and `paths.rs` takes the engine from
+`NEST_ULTRAFAST_ENGINE`, else this platform's own engine when the target is this
+platform, else `bin/nest-ultrafast-engine` of the installed `@nest-ultrafast/<target>`
+package (the same ancestor walk as for the main package, at the CLI's version), else in
+a checkout `target/<rust triple>/release/nest-ultrafast-engine`. Whichever file it is,
+its header must say it is an executable of the target (Mach-O cpu; ELF machine and
+loader, `ld-linux` for glibc and none or `ld-musl` for musl), or the build stops before
+writing: a wrong file never becomes an application for another platform, and a musl
+engine is not used for a `-gnu` target. A Mach-O output must be signed, and only macOS
+has `codesign`, so `darwin-*` targets are built on macOS. `--target` and `--native` do
+not combine: the cargo build compiles for its host.
+
+npm installs only the platform package of the machine, and refuses another one as a
+direct dependency (`EBADPLATFORM`; `--os`/`--cpu`/`--libc` apply to optional
+dependencies only). `npm i --no-save --force @nest-ultrafast/<target>@<version>` is the
+one form that installs it without changing `package.json` or the lockfile, and the
+CLI's error names it with the exact version. The packages stay one per platform for the
+reason in [Rejected alternatives](#rejected-alternatives-1): a package with every
+platform's binaries would make every install download all six.
+
+`nest-ultrafast check` is `build` up to the point where it would look for an engine:
+`build::analyze` (frontend, wiring check, lowering) and the Rust `--native` would print,
+then a one-line summary. It shares that function with `build`, so the diagnostics are
+the same bytes, and it needs no engine, so it works wherever the frontend runs. Exit
+status 0, 1 (diagnostics) or 2 (no application, no Node.js, no frontend).
 
 ### Versions
 
