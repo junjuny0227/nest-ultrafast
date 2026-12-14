@@ -48,23 +48,45 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
 ```
 
 The type check uses nest-ultrafast's own TypeScript (6.0.3, the frontend's dependency),
-not the application's. Known issues, found by the
-[real-app corpus](../corpus/real/README.md#the-drop-in-headline-and-typescript-6) and not
-fixed yet:
+not the application's (TypeScript 7 has no compiler API to load). What differs between
+the majors is mostly how a tsconfig is read, so the tsconfig is read with the rules of
+the TypeScript the application installs (`node_modules/typescript` in the application's
+directory or above it):
 
-- **A tsconfig written for TypeScript 5.** TypeScript 6 turns `strict` on when the
-  tsconfig leaves it unset, includes no `node_modules/@types` package unless `types`
-  lists it, always interops CommonJS modules (`esModuleInterop`), wants `rootDir` where
-  it cannot infer it, and reports `baseUrl` and `moduleResolution: node` as deprecated
-  (TS5101/TS5107). An application that type-checks with its own TypeScript 5 can
-  therefore stop here: as they were, 24 of the 42 real apps stopped at `NU0000`, and on
-  13 of them the app's own `tsc --noEmit` passed (one of those is the next issue). Setting those options in the tsconfig
-  (`strict: false`, `esModuleInterop: false`, `types`, `rootDir`, `ignoreDeprecations:
-  "6.0"`) got 9 of the 24 past `NU0000`.
-- **TS5069 on `declarationMap`, a nest-ultrafast bug.** The frontend sets
-  `composite: false` to emit in memory but leaves the tsconfig's `declarationMap` on, so
-  an application whose own `tsc` passes can get `TS5069` (`declarationMap` without
-  `declaration` or `composite`); 2 real apps did.
+- **TypeScript 5.x installed.** Options the tsconfig (with its `extends`) leaves unset get
+  TypeScript 5's defaults where TypeScript 6 changed them: `strict` (and with it
+  `alwaysStrict`) false, `esModuleInterop` and `allowSyntheticDefaultImports` as
+  TypeScript 5 derived them, every `node_modules/@types` package (`types: ["*"]`),
+  `target`/`module`/`moduleResolution` as TypeScript 5 derived them (`node10` for
+  CommonJS), `noUncheckedSideEffectImports` false, `libReplacement` true, and the
+  `rootDir` TypeScript 5 inferred (the common directory of the source files).
+  `ignoreDeprecations` is `"6.0"`, because TypeScript 5 reports none of TypeScript 6's
+  deprecations (`baseUrl`, `moduleResolution: node`, TS5101/TS5107). The full list, with
+  each reason, is `TYPESCRIPT_5` in `frontend/lib/project.mjs`.
+- **TypeScript 6 (or 7) installed**: the tsconfig is read as TypeScript 6 reads it.
+- **No TypeScript installed**: read as TypeScript 6 reads it, and each error's help says so.
+
+What no compiler option turns off (a change in TypeScript's checker or its library types
+between 5 and 6) stays an error. For an application on TypeScript 5 its help says where
+it may come from:
+
+```
+error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
+  --> src/app/deploy/deploy.mapper.ts:627:38
+   = help: the application installs TypeScript 5.9.3: nest-ultrafast type-checks with TypeScript 6.0.3, reading the tsconfig with TypeScript 5's defaults and rules; if the application's own `tsc` does not report this error, it comes from a TypeScript 5 -> 6 difference no compiler option turns off
+```
+
+On the [real-app corpus](../corpus/real/README.md#the-drop-in-headline-and-typescript-6)'s
+cached checkouts (`nest-ultrafast check --json` on each app that stopped at `NU0000`, Apple
+M5 Mac, December 2026), 12 of the 13 apps whose own `tsc --noEmit` passes now get past
+`NU0000` (none did before); the 13th has the error above. Of the 11 apps whose own `tsc`
+fails, 10 now get exactly as many errors as their `tsc` reports; on the 11th (twenty,
+about 70,000 errors) the frontend runs out of Node's default heap, which the frontend
+before this change does as well.
+
+`composite` is turned off to emit in memory; what it implied stays (`declaration`, and a
+`rootDir` at the tsconfig's directory), so a composite project with `declarationMap` no
+longer gets `TS5069`, nor `TS5011`, which its own `tsc` does not report.
 
 `NU0000` stops the frontend before anything else is looked at, so an application that
 hits it may have other diagnostics behind it.

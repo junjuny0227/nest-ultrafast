@@ -1,0 +1,7 @@
+{
+  "name": "ts5-composite",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A composite project with declarationMap and no rootDir, like an Nx app's tsconfig: its own tsc accepts it, so nest-ultrafast must too after turning composite off.",
+  "license": "UNLICENSED"
+}

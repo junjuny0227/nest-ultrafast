@@ -1,0 +1,7 @@
+{
+  "name": "ts5-nest11",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The tsconfig `nest new` wrote for Nest 11 and TypeScript 5, and code that relies on TypeScript 5's defaults. The tests install a fake typescript package.json beside it.",
+  "license": "UNLICENSED"
+}
