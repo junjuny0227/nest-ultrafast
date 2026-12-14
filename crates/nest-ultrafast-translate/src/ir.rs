@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 10;
+pub const IR_VERSION: u32 = 11;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -133,6 +133,19 @@ pub struct Bootstrap {
     /// One entry per `app.enableShutdownHooks(signals)` call: the signal names given
     /// (empty for Nest's default list).
     pub shutdown_hooks: Vec<Vec<String>>,
+    /// `NestFactory.create(M, { instrument })`: the package whose instrument it is.
+    pub instrument: Option<Instrument>,
+}
+
+/// The `instrument` option of `NestFactory.create()`: what a supported package's
+/// factory returned (`ObserveInstrument` of `createObserveModule()`).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Instrument {
+    /// The package, `@nestjs/observe`.
+    pub specifier: String,
+    /// The property of the factory's result, `ObserveInstrument`.
+    pub export: String,
 }
 
 /// `app.setGlobalPrefix(prefix, { exclude })`.

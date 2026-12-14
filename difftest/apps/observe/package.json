@@ -1,0 +1,25 @@
+{
+  "name": "observe-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: @nestjs/observe unconnected without the `instrument` option (each routed request logs that it produced no spans), under a global prefix, with `x-request-id` trace ids on Nest's error lines, a guard, a pipe, a timer, and NestFactory.create() options given with Nest's default values.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/observe": "0.3.30",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

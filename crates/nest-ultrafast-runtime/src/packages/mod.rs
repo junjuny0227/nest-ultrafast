@@ -13,6 +13,8 @@
 //!   `CacheInterceptor`, the `CACHE_MANAGER` cache).
 //! - [`event_emitter`]: `@nestjs/event-emitter` 12.0.3 (`EventEmitterModule.forRoot()`,
 //!   `EventEmitter2`, `@OnEvent()` listeners).
+//! - [`observe`]: `@nestjs/observe` 0.3.x unconnected (`ObserveModule.forRoot()` with
+//!   the placeholders of `nest new`: its notice and the trace id of Nest's log lines).
 //!
 //! Besides middleware, a package's classes are classes of the container: generated code
 //! gives the container a `di::Factory` for each (with its methods by name, for calls
@@ -22,6 +24,7 @@
 
 pub mod cache_manager;
 pub mod event_emitter;
+pub mod observe;
 pub mod serve_static;
 
 use crate::js::path;

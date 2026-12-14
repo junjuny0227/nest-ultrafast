@@ -18,7 +18,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isPackageMethodDecorator, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageModule, readPackageToken } from './packages/index.mjs';
+import { isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 const ROUTE_DECORATORS = new Map([
@@ -336,6 +336,14 @@ class AppReader {
     if (packageExport(checker, callee, ['@nestjs/common'])?.name === 'forwardRef') return fail(node, '`forwardRef()` are not supported yet');
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return fail(node, 'dynamic modules are not supported yet');
     const owner = classDeclarationOf(checker, unwrapExpression(callee.expression));
+    if (!owner) {
+      // `ObserveModule.forRoot(...)`, `ObserveModule` from `createObserveModule()`.
+      const binding = packageFactoryBinding(checker, callee.expression);
+      if (binding) {
+        const record = readPackageFactoryModule(this.project, bag, call, binding, callee.name.text);
+        return record ? { call, declaration: binding.declaration, package: record } : null;
+      }
+    }
     if (owner && isFromPackage(owner)) {
       // A supported package's module: its package module reads the call.
       const record = readPackageModule(this.project, bag, call, owner, callee.name.text);

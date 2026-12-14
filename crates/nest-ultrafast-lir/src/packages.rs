@@ -149,3 +149,49 @@ pub mod event_emitter {
         pub prepend: bool,
     }
 }
+
+/// `@nestjs/observe`
+pub mod observe {
+    use serde::{Deserialize, Serialize};
+
+    pub const SPECIFIER: &str = "@nestjs/observe";
+
+    /// The `ObserveAgentWorker` of one `ObserveModule.forRoot()`: its factory data is
+    /// [`Agent`].
+    pub const AGENT: &str = "ObserveAgentWorker";
+
+    /// The factory of an [`AGENT`] class: `forRoot()`'s options, as far as they decide
+    /// what the agent does unconnected.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Agent {
+        pub app_key: Credential,
+        pub app_secret: Credential,
+        /// `enabled` (`true` without it).
+        pub enabled: bool,
+    }
+
+    /// `appKey` or `appSecret`: the literal, or `process.env.NAME ?? literal`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Credential {
+        pub env: Option<EnvRead>,
+        pub value: String,
+    }
+
+    /// `process.env.NAME` with `??` or (`empty_falls_back`) `||`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct EnvRead {
+        pub name: String,
+        pub empty_falls_back: bool,
+    }
+
+    /// [`crate::Package::data`]
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Data {
+        /// Whether `NestFactory.create()` got the `instrument` of `createObserveModule()`.
+        pub instrument: bool,
+    }
+}

@@ -13,6 +13,7 @@
 
 mod cache_manager;
 mod event_emitter;
+mod observe;
 mod serve_static;
 
 use nest_ultrafast_lir as lir;
@@ -80,6 +81,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &serve_static::ServeStatic,
     &cache_manager::CacheManager,
     &event_emitter::EventEmitter,
+    &observe::Observe,
 ];
 
 /// The engine's support for package `index` of the program.

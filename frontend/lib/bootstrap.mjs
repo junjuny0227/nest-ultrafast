@@ -7,6 +7,8 @@ import ts from 'typescript';
 import { Code } from './diagnostics.mjs';
 import { compileBootstrapTail } from './handler.mjs';
 import { isEsmFile } from './loadorder.mjs';
+import { readPackageInstrument } from './packages/index.mjs';
+import { Problem, literal, objectEntries } from './packages/values.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
 
 const UNSUPPORTED_HELP =
@@ -14,6 +16,35 @@ const UNSUPPORTED_HELP =
 const PREFIX_HELP =
   '`app.setGlobalPrefix()` takes a string and optionally `{ exclude: [...] }` with paths (strings) or `{ path, method: RequestMethod.X }` objects';
 const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInterceptors: 'interceptor' };
+
+/**
+ * Options of `NestFactory.create()` that are accepted with the value that is Nest 12's
+ * default (`appOptions.bodyParser !== false`, `!!appOptions.rawBody`, ...), which
+ * changes nothing; any other value is reported with why it is not reproduced.
+ */
+const DEFAULT_OPTIONS = {
+  abortOnError: [true, 'an error while the application starts always ends the process here'],
+  autoFlushLogs: [true, "Nest's startup log is not reproduced, so there is nothing to buffer"],
+  bodyParser: [true, 'the JSON and urlencoded body parsers always run'],
+  bufferLogs: [false, "Nest's startup log is not reproduced, so there is nothing to buffer"],
+  cors: [false, 'CORS is not reproduced yet'],
+  forceCloseConnections: [false, 'busy connections always get to finish their response'],
+  preview: [false, 'preview mode (no providers created) is not reproduced'],
+  rawBody: [false, 'the raw request body (`req.rawBody`) is not kept'],
+  return503OnClosing: [false, 'requests while closing are answered as usual'],
+  snapshot: [false, 'the graph snapshot is not recorded'],
+};
+const OTHER_OPTIONS = {
+  logger: "the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet",
+  httpsOptions: 'the binary serves HTTP only',
+  cookies: 'cookie parsing is not reproduced yet',
+  forceConsole: "the binary writes Nest's logger lines in its own form",
+  moduleIdGeneratorAlgorithm: 'module ids are not observable in the binary, and only the default is reproduced',
+  routeConflictPolicy: "only Nest's default route conflict handling is reproduced",
+  routeResolutionStrategy: "only Nest's default route resolution is reproduced",
+};
+const OPTIONS_HELP =
+  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe) and Nest's default values of `abortOnError` (true), `autoFlushLogs` (true), `bodyParser` (true), `bufferLogs` (false), `cors` (false), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
 /** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
 export function readBootstrap(project, bag) {
@@ -66,18 +97,25 @@ function readBootstrapBody(project, bootstrap, bag) {
   let globalPrefix = null;
   // One list of signal names per `app.enableShutdownHooks()` call (empty: Nest's default).
   const shutdownHooks = [];
+  // `NestFactory.create(M, { instrument })`: the package's instrument.
+  let instrument = null;
 
   for (const [index, statement] of statements.entries()) {
     const create = !appSymbol && nestFactoryCreate(checker, statement);
     if (create) {
       appSymbol = resolveSymbol(checker, create.name);
-      if (create.call.arguments.length !== 1) {
-        bag.at(create.call, Code.BOOTSTRAP, 'options to `NestFactory.create()` are not supported yet', {
-          help: UNSUPPORTED_HELP,
+      const [moduleArg, optionsArg, ...extra] = create.call.arguments;
+      if (!moduleArg || extra.length > 0) {
+        bag.at(create.call, Code.BOOTSTRAP, '`NestFactory.create()` takes the root module and, optionally, options here', {
+          help: OPTIONS_HELP,
         });
         continue;
       }
-      const moduleArg = create.call.arguments[0];
+      if (optionsArg) {
+        const options = readCreateOptions(project, optionsArg, bag);
+        if (!options) continue;
+        instrument = options.instrument;
+      }
       rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) {
         bag.at(moduleArg, Code.BOOTSTRAP, 'the root module must be a class declared in this application');
@@ -121,7 +159,52 @@ function readBootstrapBody(project, bootstrap, bag) {
     }
     return null;
   }
-  return { rootModule, port, source: bag.source(bootstrap), globals, afterListen, globalPrefix, shutdownHooks };
+  return { rootModule, port, source: bag.source(bootstrap), globals, afterListen, globalPrefix, shutdownHooks, instrument };
+}
+
+/**
+ * The options of `NestFactory.create(M, options)`: `{ instrument }` (null without
+ * one), or null after diagnostics. Every option is read: the `instrument` of a
+ * supported package, or one of Nest's with its default value; anything else is
+ * reported by name.
+ */
+function readCreateOptions(project, node, bag) {
+  const fail = (at, message) => {
+    bag.at(at, Code.BOOTSTRAP, message, { help: OPTIONS_HELP });
+    return null;
+  };
+  if (ts.isNewExpression(unwrap(node))) {
+    return fail(node, 'an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter');
+  }
+  const entries = objectEntries(project, node);
+  if (entries instanceof Problem) return fail(entries.node, `the options of \`NestFactory.create()\` ${entries.message}`);
+  let instrument = null;
+  let ok = true;
+  for (const { key, keyNode, node: valueNode } of entries) {
+    if (key === 'instrument') {
+      const read = readPackageInstrument(project.checker, bag, valueNode);
+      if (read === undefined) {
+        ok = fail(valueNode, '`instrument` must be the `ObserveInstrument` that `createObserveModule()` of @nestjs/observe returns here') ?? false;
+      } else if (read === null) {
+        ok = false;
+      } else {
+        instrument = read;
+      }
+    } else if (Object.hasOwn(DEFAULT_OPTIONS, key)) {
+      const [standard, why] = DEFAULT_OPTIONS[key];
+      const value = literal(project, valueNode);
+      if (value instanceof Problem || typeof value !== 'boolean') {
+        ok = fail(valueNode, `\`${key}\` of \`NestFactory.create()\` must be \`true\` or \`false\` here`) ?? false;
+      } else if (value !== standard) {
+        ok = fail(keyNode, `\`${key}: ${value}\` is not supported yet: ${why}`) ?? false;
+      }
+    } else if (Object.hasOwn(OTHER_OPTIONS, key)) {
+      ok = fail(keyNode, `the \`${key}\` option of \`NestFactory.create()\` is not supported yet: ${OTHER_OPTIONS[key]}`) ?? false;
+    } else {
+      ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
+    }
+  }
+  return ok ? { instrument } : null;
 }
 
 /** `app.<name>(...)` as a statement, on the bootstrap's `app`. */

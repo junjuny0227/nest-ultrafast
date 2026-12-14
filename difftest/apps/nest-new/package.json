@@ -1,0 +1,26 @@
+{
+  "name": "nest-new-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: the default app of `nest new` (@nestjs/cli 12.0.15, ESM, @nestjs/observe wired with createObserveModule(), ObserveModule.forRoot() and the `instrument` option). src/, tsconfig*.json and nest-cli.json are the scaffold's files; vitest is here because tsconfig.json names its types.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/observe": "0.3.30",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

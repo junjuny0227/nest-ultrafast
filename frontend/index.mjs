@@ -18,9 +18,10 @@ import { readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
 import { compileEntities } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
+import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 10;
+export const IR_VERSION = 11;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -30,6 +31,7 @@ function main() {
   const project = loadProject(appDir, bag);
   if (project && !bag.hasErrors()) {
     const bootstrap = readBootstrap(project, bag);
+    checkTopLevelPackageCalls(project, bag);
     if (bootstrap) {
       const { globals, modules, controllers, providers, dtos } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
       const entities = compileEntities(project, bag);
@@ -46,6 +48,7 @@ function main() {
               afterListen: bootstrap.afterListen,
               globalPrefix: bootstrap.globalPrefix,
               shutdownHooks: bootstrap.shutdownHooks,
+              instrument: bootstrap.instrument,
             },
             modules,
             controllers,

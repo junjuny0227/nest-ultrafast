@@ -40,6 +40,7 @@
 
 mod cache_manager;
 mod event_emitter;
+mod observe;
 mod serve_static;
 
 use crate::{
@@ -118,8 +119,9 @@ pub trait Package: Sync {
     /// The import specifier: `@nestjs/serve-static`.
     fn specifier(&self) -> &'static str;
 
-    /// The installed versions whose behavior this support reproduces. Any other
-    /// version fails the build (the frontend reports it where the package is used).
+    /// The installed versions whose behavior this support reproduces: exact versions,
+    /// or a range `>=a.b.c <x.y.z` ([`version_matches`]). Any other version fails the
+    /// build (the frontend reports it where the package is used).
     fn versions(&self) -> &'static [&'static str];
 
     /// Problems with one module call that the frontend could not see.
@@ -195,6 +197,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &serve_static::ServeStatic,
     &cache_manager::CacheManager,
     &event_emitter::EventEmitter,
+    &observe::Observe,
 ];
 
 /// The packages the program uses (a module call, a token, an enhancer or a
@@ -279,7 +282,11 @@ pub fn support(module: &PackageModule) -> Result<&'static dyn Package, String> {
             module.specifier
         )
     })?;
-    if !package.versions().contains(&module.version.as_str()) {
+    if !package
+        .versions()
+        .iter()
+        .any(|spec| version_matches(spec, &module.version))
+    {
         return Err(format!(
             "`{}` {} is installed; nest-ultrafast supports {}",
             module.specifier,
@@ -288,6 +295,27 @@ pub fn support(module: &PackageModule) -> Result<&'static dyn Package, String> {
         ));
     }
     Ok(package)
+}
+
+/// Whether `version` is `spec`: the same exact version, or (for a range `>=a.b.c
+/// <x.y.z`) a release (no prerelease tag) from `a.b.c` up to, not including, `x.y.z`.
+/// `frontend/lib/packages/index.mjs` reads the same specs.
+pub fn version_matches(spec: &str, version: &str) -> bool {
+    let Some(range) = spec.strip_prefix(">=") else {
+        return spec == version;
+    };
+    let parse = |text: &str| -> Option<(u64, u64, u64)> {
+        let mut parts = text.split('.').map(|part| part.parse::<u64>().ok());
+        let parsed = (parts.next()??, parts.next()??, parts.next()??);
+        parts.next().is_none().then_some(parsed)
+    };
+    let Some((low, high)) = range.split_once(" <") else {
+        return false;
+    };
+    match (parse(low), parse(high), parse(version)) {
+        (Some(low), Some(high), Some(version)) => low <= version && version < high,
+        _ => false,
+    }
 }
 
 /// Every package module call's problems, as located diagnostics.
@@ -316,4 +344,22 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
 /// A Rust string literal.
 fn rust_str(text: &str) -> String {
     format!("{text:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_matches;
+
+    #[test]
+    fn versions_are_exact_or_a_release_range() {
+        assert!(version_matches("12.0.3", "12.0.3"));
+        assert!(!version_matches("12.0.3", "12.0.4"));
+        let range = ">=0.3.30 <0.4.0";
+        assert!(version_matches(range, "0.3.30"));
+        assert!(version_matches(range, "0.3.131"));
+        assert!(!version_matches(range, "0.3.29"));
+        assert!(!version_matches(range, "0.4.0"));
+        assert!(!version_matches(range, "0.3.31-beta.1"));
+        assert!(!version_matches(range, "0.3"));
+    }
 }

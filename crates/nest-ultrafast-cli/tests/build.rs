@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":10"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":11"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":10",
+        "\"irVersion\":11",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -630,5 +630,206 @@ fn an_unsupported_package_version_fails_the_build() {
             "error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1\n  --> src/app.module.ts:4:21"
         ),
         "{stderr}"
+    );
+}
+
+/// Writes a throwaway application under the test target directory: `(path, text)`
+/// pairs relative to it. Packages resolve from the repository's `node_modules`.
+fn scratch_app(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let _ = std::fs::remove_dir_all(&app);
+    for (path, text) in files {
+        let path = app.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    app
+}
+
+fn assert_diagnostics(stderr: &str, code: &str, expected: &[(&str, &str)]) {
+    for (message, location) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}"))
+                && stderr.contains(&format!("--> {location}")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+}
+
+/// @nestjs/observe is supported as `nest new` wires it, unconnected; everything else
+/// of the package is a located NU0010 (docs/diagnostics.md#nu0010-unsupported-package-api-or-version).
+#[test]
+fn unsupported_observe_use_fails_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-observe");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[
+            (
+                "`attachTraceIdToLogs` of `createObserveModule()` is not supported yet",
+                "src/app.module.ts:4:75",
+            ),
+            (
+                "`createObserveModule()` of @nestjs/observe is supported only as `export const { ObserveModule, ObserveInstrument } = createObserveModule();` at the top level of a file",
+                "src/app.module.ts:5:24",
+            ),
+            (
+                "`defaultTraceIdGenerator()` of @nestjs/observe at the top level of a file is not supported yet",
+                "src/app.module.ts:6:19",
+            ),
+            (
+                "`appKey` is not the placeholder 'YOUR_APP_KEY' of `nest new`",
+                "src/app.module.ts:25:15",
+            ),
+            (
+                "`appSecret` from the environment alone connects Observe",
+                "src/app.module.ts:26:18",
+            ),
+            (
+                "`endpoint` configures what Observe sends",
+                "src/app.module.ts:28:7",
+            ),
+            (
+                "`debug` is not an option of `ObserveModule.forRoot()` that nest-ultrafast supports",
+                "src/app.module.ts:29:7",
+            ),
+            (
+                "`ObserveModule.forRootAsync()` of @nestjs/observe is not supported yet",
+                "src/app.module.ts:31:5",
+            ),
+            (
+                "`@Objective` of @nestjs/observe is not supported yet",
+                "src/app.module.ts:16:3",
+            ),
+            (
+                "injecting `TracerService` of @nestjs/observe is not supported yet",
+                "src/app.module.ts:10:40",
+            ),
+        ],
+    );
+    assert!(stderr.contains("(11 errors)"), "{stderr}");
+}
+
+/// Every option of `NestFactory.create()` is read by name: the `instrument` of
+/// @nestjs/observe, Nest's defaults, and the rest reported where it is written.
+#[test]
+fn nest_factory_create_options_are_read_by_name() {
+    let fixture =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-create-options");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", fixture.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0006",
+        &[
+            (
+                "`ObserveModule` of @nestjs/observe is not an instrument",
+                "src/main.ts:6:17",
+            ),
+            (
+                "`rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept",
+                "src/main.ts:8:5",
+            ),
+            (
+                "the `logger` option of `NestFactory.create()` is not supported yet",
+                "src/main.ts:9:5",
+            ),
+            (
+                "`snapshot` of `NestFactory.create()` must be `true` or `false` here",
+                "src/main.ts:10:15",
+            ),
+            (
+                "`unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports",
+                "src/main.ts:11:5",
+            ),
+        ],
+    );
+    assert!(stderr.contains("(5 errors)"), "{stderr}");
+
+    let tsconfig = include_str!("fixtures/unsupported-create-options/tsconfig.json");
+    let module = include_str!("fixtures/unsupported-create-options/src/app.module.ts");
+    let adapter = scratch_app(
+        "create-with-adapter",
+        &[
+            ("tsconfig.json", tsconfig),
+            ("src/app.module.ts", module),
+            (
+                "src/main.ts",
+                "import { NestFactory } from '@nestjs/core';\nimport { ExpressAdapter } from '@nestjs/platform-express';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule, new ExpressAdapter());\n  await app.listen(3000);\n}\nbootstrap();\n",
+            ),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["check", "--app", adapter.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0006",
+        &[(
+            "an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported",
+            "src/main.ts:6:51",
+        )],
+    );
+}
+
+/// The `nest new` wiring with an Observe outside the tested range, and with two
+/// `ObserveModule.forRoot()` calls.
+#[test]
+fn observe_needs_a_tested_version_and_one_module() {
+    let tsconfig = include_str!("fixtures/unsupported-create-options/tsconfig.json");
+    let main = include_str!("fixtures/unsupported-observe/src/main.ts");
+    let wiring = |imports: &str| {
+        format!(
+            "import {{ Module }} from '@nestjs/common';\nimport {{ createObserveModule }} from '@nestjs/observe';\n\nexport const {{ ObserveModule, ObserveInstrument }} = createObserveModule();\nconst options = {{ appKey: process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY', appSecret: 'YOUR_APP_SECRET', serviceId: 'x' }};\n\n@Module({{ imports: [{imports}] }})\nexport class AppModule {{}}\n"
+        )
+    };
+    let one = wiring("ObserveModule.forRoot(options)");
+    let old = scratch_app(
+        "observe-0.3.29",
+        &[
+            ("tsconfig.json", tsconfig),
+            ("src/main.ts", main),
+            ("src/app.module.ts", &one),
+            (
+                "node_modules/@nestjs/observe/package.json",
+                r#"{ "name": "@nestjs/observe", "version": "0.3.29", "types": "index.d.ts" }"#,
+            ),
+            (
+                "node_modules/@nestjs/observe/index.d.ts",
+                "export declare function createObserveModule(): { ObserveModule: { forRoot(options: object): any }; ObserveInstrument: { instanceDecorator(instance: unknown): unknown } };\n",
+            ),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["check", "--app", old.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let installed = "@nestjs/observe 0.3.29 is installed; nest-ultrafast supports >=0.3.30 <0.4.0";
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[
+            (installed, "src/app.module.ts:4:53"),
+            (installed, "src/main.ts:5:65"),
+        ],
+    );
+
+    let two = wiring("ObserveModule.forRoot(options), ObserveModule.forRoot(options)");
+    let twice = scratch_app(
+        "observe-twice",
+        &[
+            ("tsconfig.json", tsconfig),
+            ("src/main.ts", main),
+            ("src/app.module.ts", &two),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["check", "--app", twice.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "only one `ObserveModule.forRoot()` per application is supported",
+            "src/app.module.ts:7:53",
+        )],
     );
 }
