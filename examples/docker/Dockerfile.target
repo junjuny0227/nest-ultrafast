@@ -1,0 +1,11 @@
+# syntax=docker/dockerfile:1
+#
+# The other way (examples/docker/README.md): dist/app is already a Linux binary, built on
+# the host with `npx nest-ultrafast build --target linux-<x64|arm64>-musl`, so the image
+# only receives it. Build from the app's directory:
+#
+#   docker build -f Dockerfile.target -t my-app .
+FROM gcr.io/distroless/static-debian13:nonroot
+COPY dist/app /app
+EXPOSE 3000
+ENTRYPOINT ["/app"]

@@ -1,0 +1,11 @@
+# Used by docker build for examples/docker/Dockerfile (a Dockerfile's own ignore file:
+# <Dockerfile>.dockerignore next to it wins over the context's .dockerignore).
+# Everything the build makes again, and nothing secret, stays out of the context.
+node_modules
+dist
+.nest-ultrafast
+*.tsbuildinfo
+.git
+.env
+.env.*
+npm-debug.log*

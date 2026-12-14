@@ -1,0 +1,4 @@
+# Used by docker build for examples/docker/Dockerfile.target: the context is the app's
+# directory, and the image needs nothing from it but the cross-built binary.
+*
+!dist/app
