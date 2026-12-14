@@ -936,13 +936,18 @@ the next major is where breaking changes are announced: both fail the build with
 may answer differently. A prerelease (`13.0.0-beta.1`, `12.7.0-rc.1`) is never inside a
 range; build metadata (`+sha.1`) is ignored, as semver orders versions.
 
-What makes a range safe rather than hopeful is the daily drift workflow (CI): it
-installs the newest in-range version of everything below and runs the difftest in both
-modes, plus `cargo test -p nest-ultrafast-runtime --test serve_static --test config`,
-the tests that compare the runtime's ports of npm code (send's helpers, mime-types'
-table, dotenv's parser, es-toolkit's `toPath`) with the installed packages. A release
-that changes an answer turns that workflow red the day it is published; the fix is
-support for the new behavior or a ceiling below that release. The earlier policy pinned
+What makes a range safe rather than hopeful is the daily drift workflow
+([`.github/workflows/drift.yml`](../.github/workflows/drift.yml), which runs
+[`scripts/ci/drift.mjs`](../scripts/ci/drift.mjs); [difftest.md](difftest.md#ci)): it
+reads the ranges from the registries below, installs the newest in-range version of
+everything with no lockfile, and runs `nest-ultrafast check` on every difftest app and
+the difftest in both modes, plus `cargo test -p nest-ultrafast-runtime --test
+serve_static --test config`, the tests that compare the runtime's ports of npm code
+(send's helpers, mime-types' table, dotenv's parser, es-toolkit's `toPath`) with the
+installed packages. A release that changes an answer turns that workflow red the day it
+is published; the fix is support for the new behavior or a ceiling below that release.
+`node scripts/ci/drift.mjs --pin name@version` measures one version the same way in a
+scratch copy, which is how a floor is raised. The earlier policy pinned
 exact versions; it failed every fresh install within days of an upstream patch (Observe
 had 35 releases in 90 days, and `nest new` writes `^0.3.0`) while protecting against
 nothing the drift workflow does not see.

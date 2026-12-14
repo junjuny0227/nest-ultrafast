@@ -257,7 +257,16 @@ disallow tokens).
    ```
 
 2. Run the checks in [README, From source](../README.md#from-source), commit the version
-   bump on `main`, push it, and wait for CI to be green on that commit.
+   bump on `main`, push it, and wait for CI to be green on that commit. The last run of
+   the [drift workflow](difftest.md#ci) must be green too: it checks the newest versions
+   inside the supported ranges, which CI's lockfile never installs. Check it, or run it
+   on that commit:
+
+   ```sh
+   gh run list --repo junjuny0227/nest-ultrafast --workflow drift.yml --limit 1
+   gh workflow run drift.yml --repo junjuny0227/nest-ultrafast --ref main
+   ```
+
 3. Optionally, a [dry run](#dry-run) of the release on `main`.
 4. Tag that commit and push the tag. **This publishes** once `NPM_TOKEN` or trusted
    publishing is set up; there is no confirmation step after it.

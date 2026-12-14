@@ -502,9 +502,9 @@ apps do; the samples' generated Rust projects
 (`corpus/.cache/nest/sample/*/.nest-ultrafast/target`) are excluded there and cached
 with `target/` by `Swatinem/rust-cache`. The actions run on Node 24 (`checkout@v7`,
 `setup-node@v7`, `cache@v6`). A sample installed fresh resolves its dependencies'
-ranges again; a package version that the support does not list (for example a new
-`send`, or a `keyv` 5.6.1 under `cache-manager`'s `^5.6.0`) then fails the app's build
-with `NU0010`, and the guard with it. `20-cache` waits 3 s on each miss of its delayed
+ranges again; a version outside the supported range (for example a new `mime-db`, one
+of the two exact pins, or a next major) then fails the app's build with `NU0010`, and
+the guard with it ([version policy](architecture.md#version-policy)). `20-cache` waits 3 s on each miss of its delayed
 handler (five of its cases), about 15 s per run on each side.
 
 **`rust-version (1.88)`** (`msrv`) runs `cargo check --workspace --all-targets --locked`
@@ -546,6 +546,48 @@ mode, builds the binary and replays `difftest/cases/nest-new.json` against both 
 `@nestjs/cli`, its schematics or `@nestjs/observe` that changes the default app fails it
 even without a push here; that is what the daily run is for. Locally (macOS arm64, cli
 12.0.15, `@nestjs/observe` 0.3.30) it gave 18/18 cases and the notice in both modes.
+
+**The drift workflow** ([`.github/workflows/drift.yml`](../.github/workflows/drift.yml),
+one job on `ubuntu-latest`, Node.js 24, stable Rust, 90 minutes at most) runs daily at
+04:47 UTC, by hand, and on a push to `main` that changes `frontend/lib/versions.mjs`,
+`frontend/lib/packages/**`, the script or the workflow. It is what makes the tested
+ranges of the [version policy](architecture.md#version-policy) safe: the committed
+lockfile installs the tested versions, so without it no CI job would ever see a newer
+one. After `npm ci` (only so the script can import the frontend's registries), it runs
+`node scripts/ci/drift.mjs --in-place --mode both`
+([`scripts/ci/drift.mjs`](../scripts/ci/drift.mjs)):
+
+1. It reads every range from the registries at run time (`NEST_CORE`,
+   `VALIDATION_PIPE` and `CLASS_SERIALIZER` of `frontend/lib/versions.mjs`, and each
+   entry of `PACKAGES` with its `runtime`), so a new package or range is covered without
+   touching the script. Each range becomes a root npm `override` (and the same spec on
+   the difftest apps' direct dependencies, as npm requires); the overrides also win over
+   exact pins inside packages (`@nestjs/config` pins dotenv and es-toolkit,
+   `@nestjs/platform-express` pins express). The exact pins (`mime-types`, `mime-db`) get
+   no override, so a new `mime-db` reaches the install and fails the check. Then `npm
+   install --no-package-lock`.
+2. It prints a table, also in the job summary: per range the tested floor, the
+   lockfile's version, the version installed where Node loads it, and `tested`, `newer
+   than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
+3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
+   per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs` and `observe.mjs`, then
+   `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config`.
+   A failed step does not stop the others, so the summary is complete; any failure
+   exits 1, and on red the summary says what to do (reproduce with `--pin`, then raise
+   the floor after re-measuring, fix the reproduction, or lower the ceiling).
+
+Locally, `node scripts/ci/drift.mjs [--mode engine|native|both] [--pin name@version]`
+works in a scratch copy of the checkout (`--in-place` is refused unless `CI=true`). On
+macOS arm64 (Apple M5, Node.js 24.21.0, 2026-12-14), `node scripts/ci/drift.mjs` exited
+0 after about 4.5 minutes. It installed `@nestjs/*` 12.6.3 (floor 12.6.2), `dotenv`
+18.0.10 (floor 18.0.3) and `es-toolkit` 1.54.0 (floor 1.53.1); everything else was
+newest at its floor. `check` refused nothing and reported no `NU0010`; the difftest
+matched 656/656 in engine mode and 656/656 in native mode, wiring 14/14, shutdown 3/3
+and observe 6/6 in both, and the runtime's port tests passed. Negative controls, each
+exit 1: `--mode engine --pin keyv@6.2.0` (above its ceiling) showed `OUT OF RANGE`, one
+app refused and 11 `NU0010`; a scratch copy whose dotenv port no longer turned `\r`
+escapes into the character failed the config app (75/76) and `dotenv_parse_is_dotenvs`;
+`--pin keyv@99.0.0` (npm cannot install it) stopped with a red summary.
 
 The full corpus is run by hand and its results are committed; CI runs the apps
 committed as matching, as a guard. The [benchmark](benchmarks.md) is not part of CI (it

@@ -37,7 +37,10 @@ engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
 Version **0.2.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
 packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
-`nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). If the app uses something nest-ultrafast cannot
+`nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). On `main`,
+for the next release (0.2.1): every supported package and Nest core accept their tested
+version up to the next major instead of one exact version, checked daily against the
+newest ones ([version policy](#supported-packages)). If the app uses something nest-ultrafast cannot
 translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -58,13 +61,14 @@ needs `@nestjs/storage` and more, and the `nest new` app is not a sample
 **656/656** cases, plus **14/14** startup wiring errors, **3/3** shutdown signals and
 **6/6** checks of `@nestjs/observe`'s log lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **268** tests. CI checks all of it in both
+(`--native`). `cargo test --workspace` runs **274** tests. CI checks all of it in both
 modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
 it with no Rust toolchain, on Linux and macOS, builds the
 [Docker example](examples/docker/README.md), and, on every push and daily, scaffolds a
 fresh app with the newest `@nestjs/cli` 12.x, builds it in both modes and compares it
-with real Nest.
+with real Nest. A daily drift workflow installs the newest version inside every
+supported range and runs the difftest in both modes ([docs/difftest.md](docs/difftest.md#ci)).
 
 [The benchmark](#benchmark) compares real Nest on Node.js with both builds on four apps
 on one machine: the binaries start in 6 to 9 ms instead of 160 to 194 ms and idle at 3
@@ -360,6 +364,7 @@ node difftest/wiring.mjs                               # NU0009 against Nest's s
 node difftest/shutdown.mjs                             # enableShutdownHooks() against Nest, Unix (add --native too)
 node difftest/observe.mjs                              # @nestjs/observe's log lines against Nest's (add --native too)
 node scripts/ci/nest-new.mjs --cli 12 --mode both      # a fresh nest new app: check, build both ways, compare with Nest (network)
+node scripts/ci/drift.mjs                              # the newest in-range versions in a scratch copy, both modes (network; ~4.5 min on an M5)
 node --test npm/test/launcher.test.mjs                 # = npm run npm:test; the npm launcher's platform choice and errors
 npm run corpus                                         # = node corpus/run.mjs: all 39 samples in both modes (network on first run; rewrites corpus/results.json)
 node corpus/run.mjs --app 01-cats-app --mode engine    # one app, one mode (engine, native or both)
@@ -676,9 +681,9 @@ written down.
 | [`npm/`](npm/nest-ultrafast/package.json) | The npm packages: `nest-ultrafast` (the launcher `bin/nest-ultrafast.mjs`, `lib/platform.mjs`, and `lib/platforms.json`, the one table of platforms) and the `@nest-ultrafast/<platform>` template; `test/launcher.test.mjs` |
 | [`scripts/npm/`](scripts/npm/pack.mjs) | `pack.mjs` assembles and packs the seven packages from `dist-bin/<platform>/`, checking every binary; `registry.mjs` runs a throwaway local registry (verdaccio) |
 | [`scripts/release/`](scripts/release/publish.mjs) | The release's steps: `stage.sh`, `version.mjs`, `publish.mjs` (a dry run unless in the release workflow), `e2e.sh` and `compare.mjs` (install, build without Rust, compare with real Nest), `docker-e2e.sh` |
-| [`scripts/ci/`](scripts/ci/nest-new.mjs) | `nest-new.mjs`: scaffolds a fresh `nest new` app, checks it, builds it in both modes and compares it with real Nest |
+| [`scripts/ci/`](scripts/ci/nest-new.mjs) | `nest-new.mjs`: scaffolds a fresh `nest new` app, checks it, builds it in both modes and compares it with real Nest; `drift.mjs`: installs the newest version inside every supported range and runs check and the difftest in both modes |
 | [`examples/docker/`](examples/docker/README.md) | A Nest app as one binary on distroless: `Dockerfile` (build in the image) and `Dockerfile.target` (copy a `--target` build) |
-| [`.github/workflows/`](.github/workflows/ci.yml) | `ci.yml` (every push), `nest-new.yml` (a fresh `nest new` app on every push and pull request and daily), `release.yml` (build, pack, test and publish; [docs/releasing.md](docs/releasing.md)), `pages.yml` (the documentation site) |
+| [`.github/workflows/`](.github/workflows/ci.yml) | `ci.yml` (every push), `nest-new.yml` (a fresh `nest new` app on every push and pull request and daily), `drift.yml` (the newest in-range versions, daily), `release.yml` (build, pack, test and publish; [docs/releasing.md](docs/releasing.md)), `pages.yml` (the documentation site) |
 
 ## Compatibility
 
@@ -868,15 +873,36 @@ listed fails the build with a located diagnostic.
 
 | Package (version) | Supported | Not yet | Checked by |
 |---|---|---|---|
-| `@nestjs/serve-static` 12.1.1 | `ServeStaticModule.forRoot(...options)` with `rootPath` (also from `__dirname` or `import.meta.url`), `serveRoot`, `useGlobalPrefix`, `exclude` and the `serveStaticOptions` of `express.static`; serve-static 2.2.1 and `send` 1.2.1 reproduced byte for byte (content types, `ETag`, `Last-Modified`, `Cache-Control`, conditional requests, ranges, `HEAD`, index files, extensions, dotfiles, directory redirects, path traversal, the `index.html` fallback, errors through Nest's filter or Express's 404) | `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude` | `difftest/apps/serve-static` (60 cases), corpus `24-serve-static` (23) |
-| `@nestjs/cache-manager` 12.0.5 (cache-manager 7.2.9, keyv 5.6.0) | `CacheModule.register()` with `ttl` (ms) and `isGlobal`; the in-memory cache as `CACHE_MANAGER` or `Cache` (`get`, `set`, `del`, `clear`); `CacheInterceptor` on controllers, handlers or as `APP_INTERCEPTOR`; `@CacheTTL()`, `@CacheKey()`; keys from `request.originalUrl` of `GET`s, Keyv's TTLs and expiry, `X-Cache: HIT`/`MISS` | `registerAsync()`, cache stores | `difftest/apps/cache-manager` (60), corpus `20-cache` (15) |
-| `@nestjs/event-emitter` 12.0.3 (eventemitter2 6.4.9) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (30, stdout compared), corpus `30-event-emitter` (17) |
-| `@nestjs/config` 12.1.1 (dotenv 18.0.3, es-toolkit 1.53.1) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()`, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath` | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
-| `@nestjs/observe` `>=0.3.30 <0.4.0` (a tested range, the one exception to exact versions: `nest new` writes `^0.3.0`, and Observe releases often) | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
+| `@nestjs/serve-static` `>=12.1.1 <13.0.0` (express `>=5.3.0 <6.0.0`, serve-static `>=2.2.1 <3.0.0`, send `>=1.2.1 <2.0.0`, mime-types 3.0.2 and mime-db 1.54.0 exactly) | `ServeStaticModule.forRoot(...options)` with `rootPath` (also from `__dirname` or `import.meta.url`), `serveRoot`, `useGlobalPrefix`, `exclude` and the `serveStaticOptions` of `express.static`; serve-static and `send` reproduced byte for byte (written against 2.2.1 and 1.2.1) (content types, `ETag`, `Last-Modified`, `Cache-Control`, conditional requests, ranges, `HEAD`, index files, extensions, dotfiles, directory redirects, path traversal, the `index.html` fallback, errors through Nest's filter or Express's 404) | `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude` | `difftest/apps/serve-static` (60 cases), corpus `24-serve-static` (23) |
+| `@nestjs/cache-manager` `>=12.0.5 <13.0.0` (cache-manager `>=7.2.9 <8.0.0`, keyv `>=5.6.0 <6.0.0`) | `CacheModule.register()` with `ttl` (ms) and `isGlobal`; the in-memory cache as `CACHE_MANAGER` or `Cache` (`get`, `set`, `del`, `clear`); `CacheInterceptor` on controllers, handlers or as `APP_INTERCEPTOR`; `@CacheTTL()`, `@CacheKey()`; keys from `request.originalUrl` of `GET`s, Keyv's TTLs and expiry, `X-Cache: HIT`/`MISS` | `registerAsync()`, cache stores | `difftest/apps/cache-manager` (60), corpus `20-cache` (15) |
+| `@nestjs/event-emitter` `>=12.0.3 <13.0.0` (eventemitter2 `>=6.4.9 <7.0.0`) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (30, stdout compared), corpus `30-event-emitter` (17) |
+| `@nestjs/config` `>=12.1.1 <13.0.0` (dotenv `>=18.0.3 <19.0.0`, es-toolkit `>=1.53.1 <2.0.0`) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()`, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath` | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
+| `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
 
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
-option of a supported one). Versions are exact, except `@nestjs/observe`'s range
-(owner decision; [version policy](docs/architecture.md#version-policy)). How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
+option of a supported one). How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
+
+**Version policy** (owner decision; on `main`, released with 0.2.1;
+[docs/architecture.md](docs/architecture.md#version-policy)). Each package, each package
+it runs and Nest core accept the version they were difftested against up to the next
+major; for a 0.x package, up to the next minor. Nest core is checked where the app calls
+`NestFactory.create()`: `@nestjs/common`, `@nestjs/core` and `@nestjs/platform-express`
+`>=12.6.2 <13.0.0`, express `>=5.3.0 <6.0.0`, rxjs `>=7.8.2 <8.0.0`, and, at
+`ValidationPipe`, class-validator `>=0.15.1 <0.16.0` and class-transformer
+`>=0.5.1 <0.6.0`. Anything older, a next major or a prerelease fails the build with
+`NU0010` at the call ([docs/diagnostics.md](docs/diagnostics.md#nu0010-unsupported-package-api-or-version)).
+mime-types 3.0.2 and mime-db 1.54.0 stay exact: the runtime's Content-Type table is
+generated from them. A daily drift workflow
+([`.github/workflows/drift.yml`](.github/workflows/drift.yml),
+[`scripts/ci/drift.mjs`](scripts/ci/drift.mjs)) installs the newest version inside every
+range and runs the difftest in both modes, so a release that answers differently turns
+it red the day it is published.
+
+**What changes from 0.2.0.** A newer patch or minor of a supported package, or of what
+it runs, no longer fails the build; 0.2.0 accepted one exact version of each (Observe
+excepted). An app on NestJS 12.0 to 12.6.1, which 0.2.0 built without checking Nest's
+version, now fails with `NU0010` at `NestFactory.create()`, because those versions were
+never tested: update `@nestjs/*` to 12.6.2 or a later 12.x.
 
 ### Known differences
 
@@ -898,7 +924,9 @@ wait for.
 
 ### Differential test
 
-Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0; status, headers and
+Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 (and once against
+12.6.2, the floor of the Nest core range: 656/656 in both modes,
+[how](docs/architecture.md#version-policy)); status, headers and
 body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.md#normalization):
 
 | `difftest/apps/` | Milestone | Cases matched |
@@ -1006,7 +1034,9 @@ each mode it was committed as matching in.
     each mode; a CI workflow scaffolds a fresh app on every push and daily). The corpus
     stayed at 8/39 build, 6 match. Next in M9: what the corpus data says unblocks the
     most, and the `@nestjs/config` options real apps use next (`expandVariables`,
-    injecting a namespace by `KEY`).
+    injecting a namespace by `KEY`). On `main`, for 0.2.1: the tested-range
+    [version policy](#supported-packages) for every package and Nest core, and the
+    daily drift workflow on the newest in-range versions.
 
 Next:
 
@@ -1081,10 +1111,13 @@ differs; the few request shapes the runtime cannot parse yet get a logged 500 an
 [documented](docs/diagnostics.md#requests-the-build-cannot-see).
 
 **Which versions?**
-Tested against NestJS 12.6.3 with `@nestjs/platform-express` on Express 5.3.0, TypeScript
-6.0.3, class-validator 0.15.1 and class-transformer 0.5.1; packages at the exact versions
-in [Supported packages](#supported-packages), and `@nestjs/observe` from 0.3.30 up to,
-not including, 0.4.0. The default app of `nest new` was checked with `@nestjs/cli`
+Tested against NestJS 12.6.3 (and 12.6.2) with `@nestjs/platform-express` on Express
+5.3.0, TypeScript 6.0.3, class-validator 0.15.1 and class-transformer 0.5.1. From 0.2.1
+(on `main` today), the build checks Nest core, Express, rxjs, class-validator,
+class-transformer and each supported package, and accepts the tested version up to the
+next major (0.x: the next minor): NestJS `>=12.6.2 <13.0.0`, the rest as in
+[Supported packages](#supported-packages); a daily workflow difftests the newest
+versions inside the ranges. TypeScript is the frontend's own (6.0.3). The default app of `nest new` was checked with `@nestjs/cli`
 12.0.15. CI runs on Node.js 22; the recorded corpus
 run and the benchmark used Node.js 24.21 and the difftest numbers above were taken on
 Node.js 26.13.

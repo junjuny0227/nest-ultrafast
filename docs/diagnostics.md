@@ -663,11 +663,12 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 **Nest itself.** Nest core is checked the same way, where the application calls
 `NestFactory.create()`: `@nestjs/core` (where `NestFactory` is declared),
 `@nestjs/common` and `@nestjs/platform-express` (as Nest loads them from it) must be
-`>=12.6.2 <13.0.0`, and Express (from the adapter) `>=5.3.0 <6.0.0`. Where the
+`>=12.6.2 <13.0.0`, Express (from the adapter) `>=5.3.0 <6.0.0`, and rxjs (from
+`@nestjs/core`) `>=7.8.2 <8.0.0`. Where the
 application uses `ValidationPipe`, the class-validator and class-transformer that
 `@nestjs/common` loads must be `>=0.15.1 <0.16.0` and `>=0.5.1 <0.6.0`, reported at the
 `new ValidationPipe()`; `ClassSerializerInterceptor` checks class-transformer alike.
-Express's own dependencies are left to the drift workflow
+Express's own dependencies are left to the [drift workflow](difftest.md#ci)
 ([why](architecture.md#version-policy)). From the tests in
 `crates/nest-ultrafast-cli/tests/build.rs` (scratch apps with one `package.json` changed):
 
