@@ -68,6 +68,11 @@ jobs:
       - name: native-mode shutdown difftest
         run: node difftest/shutdown.mjs --native
 
+      # The log lines @nestjs/observe adds (startup notice, Trace ID suffix, the error
+      # without `instrument`) and the startup refusals, against Nest (difftest/observe.mjs).
+      - name: native-mode observe log check
+        run: node difftest/observe.mjs --native
+
   # Engine mode, the default (`nest-ultrafast build`): the prebuilt engine plus each
   # app's lowered program, no cargo per app. Every app with a cases file runs, so a new
   # app is guarded without touching this file. A job of its own so the release build
@@ -121,6 +126,9 @@ jobs:
       - name: engine-mode shutdown difftest
         run: node difftest/shutdown.mjs
 
+      - name: engine-mode observe log check
+        run: node difftest/observe.mjs
+
       # On failure: what each engine-mode dist/app is and what it does when started alone.
       # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),
       # last in the file on Linux, before the ad hoc signature on macOS; the marker carries
@@ -136,6 +144,8 @@ jobs:
           grep -a -o 'nest-ultrafast-engine:lir=....;' "$engine" | od -A n -c
           echo "::endgroup::"
           for cases in difftest/cases/*.json; do
+            # cases/<app>.env.json holds an app's variables, not an app.
+            case $cases in *.env.json) continue ;; esac
             app=$(basename "$cases" .json)
             bin="difftest/apps/$app/dist/app"
             echo "::group::$app"

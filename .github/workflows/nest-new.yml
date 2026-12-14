@@ -1,0 +1,52 @@
+# The app `nest new` gives a NestJS developer today, through this commit's nest-ultrafast:
+# scripts/ci/nest-new.mjs scaffolds it with the newest @nestjs/cli 12.x (the default wiring,
+# @nestjs/observe with the `instrument` option) and npm's current resolution of its
+# dependencies, requires `nest-ultrafast check` to pass, builds it in engine and native
+# mode and compares each binary with the app on real NestJS (difftest/cases/nest-new.json
+# and Observe's startup notice). Nothing is pinned, so it also runs daily: a release of
+# @nestjs/cli, its schematics or @nestjs/observe can break it with no push here.
+name: nest new
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nest-new-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  scaffold:
+    name: fresh nest new app (check, engine and native mode)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      # target/: the CLI and the release engine. The native build of the scaffold
+      # compiles its generated project in the scaffold's own directory, uncached.
+      - uses: Swatinem/rust-cache@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      # TypeScript for the frontend that `nest-ultrafast check` and `build` run.
+      - run: npm ci
+
+      - name: nest new, check, build in both modes, compare with NestJS
+        run: node scripts/ci/nest-new.mjs --cli 12 --mode both
