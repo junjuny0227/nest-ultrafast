@@ -22,7 +22,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
+
+use crate::target::{self, Platform};
 
 /// The checkout this binary was compiled from; used only if it is still there.
 const CHECKOUT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
@@ -96,6 +98,17 @@ pub fn engine_binary() -> Result<PathBuf> {
     engine_in(
         std::env::var_os("NEST_ULTRAFAST_ENGINE"),
         &Layout::current(),
+    )
+}
+
+/// The prebuilt engine of `target` for `build --target`, checked to be an executable of
+/// that platform (see [`target_engine_in`]).
+pub fn target_engine(target: &Platform) -> Result<PathBuf> {
+    target_engine_in(
+        std::env::var_os("NEST_ULTRAFAST_ENGINE"),
+        &Layout::current(),
+        target,
+        target::host(),
     )
 }
 
@@ -207,13 +220,111 @@ fn engine_in(variable: Option<OsString>, layout: &Layout) -> Result<PathBuf> {
     }
 }
 
+/// The engine of `target`: `NEST_ULTRAFAST_ENGINE` if set; this platform's own engine if
+/// `target` is `host`; else `bin/nest-ultrafast-engine` of the `@nest-ultrafast/<target>`
+/// package Node would resolve from the installed CLI's package (the same ancestor walk
+/// as for the main package), of this CLI's version; from a checkout,
+/// `target/<rust triple>/release/nest-ultrafast-engine`. Whichever it is must be an
+/// executable of `target`, so a wrong file never turns into an application for another
+/// platform.
+fn target_engine_in(
+    variable: Option<OsString>,
+    layout: &Layout,
+    target: &Platform,
+    host: Option<&Platform>,
+) -> Result<PathBuf> {
+    let platform = &target.name;
+    let from_variable = variable.is_some();
+    let engine = if from_variable || host == Some(target) {
+        engine_in(variable, layout)?
+    } else {
+        match layout {
+            Layout::Installed { package, .. } => {
+                let wanted = format!("{PLATFORM_SCOPE}{platform}");
+                let install = format!(
+                    "`npm i --no-save --force {wanted}@{VERSION}` (npm refuses a package for \
+                     another platform without `--force`; `--no-save` keeps it out of \
+                     package.json, where every later `npm install` would need `--force` too)"
+                );
+                let (found, version) = find_package(package, &wanted).ok_or_else(|| {
+                    anyhow!(
+                        "`--target {platform}` needs the {platform} engine, which is in the \
+                         {wanted} package, and that is not installed (npm installs only this \
+                         machine's): install it with {install}, or set NEST_ULTRAFAST_ENGINE \
+                         to a {platform} engine"
+                    )
+                })?;
+                if version != VERSION {
+                    bail!(
+                        "the {wanted} package at {} is version {version}, but this \
+                         nest-ultrafast is {VERSION}; they are released together: install it \
+                         with {install}",
+                        found.display()
+                    );
+                }
+                let engine = found.join("bin/nest-ultrafast-engine");
+                existing(&engine).ok_or_else(|| {
+                    anyhow!(
+                        "cannot find the nest-ultrafast engine at {}: the {wanted} package is \
+                         incomplete; install it again with {install}",
+                        engine.display()
+                    )
+                })?
+            }
+            Layout::Checkout { root } => {
+                let engine = root
+                    .join("target")
+                    .join(&target.rust)
+                    .join("release/nest-ultrafast-engine");
+                existing(&engine).ok_or_else(|| {
+                    anyhow!(
+                        "`--target {platform}` needs the {platform} engine, and there is none \
+                         at {}: build it with `cargo build --release -p nest-ultrafast-engine \
+                         --target {}` (with a linker for that target), or set \
+                         NEST_ULTRAFAST_ENGINE to a {platform} engine (the one in the \
+                         {PLATFORM_SCOPE}{platform} npm package)",
+                        engine.display(),
+                        target.rust
+                    )
+                })?
+            }
+            Layout::Detached { exe } => {
+                return Err(detached(exe, &format!("the {platform} engine"), "ENGINE"));
+            }
+        }
+    };
+    let bytes = fs::read(&engine)
+        .with_context(|| format!("cannot read the engine {}", engine.display()))?;
+    let kind = target::kind(&bytes);
+    if !kind.is(target) {
+        let source = if from_variable {
+            " (NEST_ULTRAFAST_ENGINE)"
+        } else {
+            ""
+        };
+        bail!(
+            "the engine {}{source} is {kind}, not a {platform} one ({}); `--target {platform}` \
+             needs the {platform} engine",
+            engine.display(),
+            target.rust
+        );
+    }
+    Ok(engine)
+}
+
 /// The `nest-ultrafast` package Node would resolve from `from` (the nearest ancestor's
 /// `node_modules/nest-ultrafast`), with its version.
 fn find_main_package(from: &Path) -> Option<(PathBuf, String)> {
+    find_package(from, MAIN_PACKAGE)
+}
+
+/// The package `name` Node would resolve from `from` (the nearest ancestor's
+/// `node_modules/<name>`), with its version.
+fn find_package(from: &Path, name: &str) -> Option<(PathBuf, String)> {
     from.ancestors().find_map(|dir| {
-        let candidate = dir.join("node_modules").join(MAIN_PACKAGE);
-        let (name, version) = read_package(&candidate)?;
-        (name == MAIN_PACKAGE).then_some((candidate, version))
+        let candidate = dir.join("node_modules").join(name);
+        let (found, version) = read_package(&candidate)?;
+        (found == name).then_some((candidate, version))
     })
 }
 
@@ -421,6 +532,141 @@ mod tests {
                  instead)",
                 root.join("target/release/nest-ultrafast-engine").display()
             )
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    fn platform(name: &str) -> &'static Platform {
+        target::find(name).unwrap()
+    }
+
+    fn engine_file(path: &Path, bytes: Vec<u8>) -> PathBuf {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+        path.to_path_buf()
+    }
+
+    #[test]
+    fn a_target_package_is_found_where_node_would_resolve_it() {
+        let x64_musl = platform("linux-x64-musl");
+        let host = Some(platform("darwin-arm64"));
+        let root = scratch("target-layouts");
+        let target = root.join("node_modules/@nest-ultrafast/linux-x64-musl");
+        package(&target, "@nest-ultrafast/linux-x64-musl", VERSION);
+        let engine = engine_file(
+            &target.join("bin/nest-ultrafast-engine"),
+            target::tests::elf(62, None),
+        );
+        // npm hoisted, npm nested under the main package, and pnpm's store.
+        for installed in [
+            "node_modules/@nest-ultrafast/test-os-cpu",
+            "node_modules/nest-ultrafast/node_modules/@nest-ultrafast/test-os-cpu",
+            "node_modules/.pnpm/@nest-ultrafast+test-os-cpu@0.1.0/node_modules/@nest-ultrafast/test-os-cpu",
+        ] {
+            let layout = platform_package(&root.join(installed));
+            assert_eq!(
+                target_engine_in(None, &layout, x64_musl, host).unwrap(),
+                engine,
+                "{installed}"
+            );
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn the_target_of_this_machine_is_its_own_engine() {
+        // As if this CLI were the linux-x64-musl one.
+        let x64_musl = platform("linux-x64-musl");
+        let root = scratch("target-host");
+        let installed = root.join("node_modules/@nest-ultrafast/test-os-cpu");
+        let layout = platform_package(&installed);
+        let own = engine_file(
+            &installed.join("bin/nest-ultrafast-engine"),
+            target::tests::elf(62, None),
+        );
+        assert_eq!(
+            target_engine_in(None, &layout, x64_musl, Some(x64_musl)).unwrap(),
+            own
+        );
+        // And still checked: a linux-arm64-musl CLI never builds with an x64 engine.
+        let error = target_engine_in(
+            None,
+            &layout,
+            platform("linux-arm64-musl"),
+            Some(platform("linux-arm64-musl")),
+        )
+        .unwrap_err()
+        .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "the engine {} is a linux x64 musl executable, not a linux-arm64-musl one \
+                 (aarch64-unknown-linux-musl); `--target linux-arm64-musl` needs the \
+                 linux-arm64-musl engine",
+                own.display()
+            )
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_checkout_takes_the_engine_cargo_builds_for_the_target() {
+        let arm64_gnu = platform("linux-arm64-gnu");
+        let host = Some(platform("darwin-arm64"));
+        let root = scratch("target-checkout");
+        let layout = Layout::Checkout { root: root.clone() };
+        let engine = root.join("target/aarch64-unknown-linux-gnu/release/nest-ultrafast-engine");
+        let error = target_engine_in(None, &layout, arm64_gnu, host)
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            error,
+            format!(
+                "`--target linux-arm64-gnu` needs the linux-arm64-gnu engine, and there is none \
+                 at {}: build it with `cargo build --release -p nest-ultrafast-engine --target \
+                 aarch64-unknown-linux-gnu` (with a linker for that target), or set \
+                 NEST_ULTRAFAST_ENGINE to a linux-arm64-gnu engine (the one in the \
+                 @nest-ultrafast/linux-arm64-gnu npm package)",
+                engine.display()
+            )
+        );
+        engine_file(
+            &engine,
+            target::tests::elf(183, Some("/lib/ld-linux-aarch64.so.1")),
+        );
+        assert_eq!(
+            target_engine_in(None, &layout, arm64_gnu, host).unwrap(),
+            engine
+        );
+
+        let exe = root.join("elsewhere/nest-ultrafast");
+        let error = target_engine_in(
+            None,
+            &Layout::Detached { exe: exe.clone() },
+            arm64_gnu,
+            host,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.starts_with(&format!(
+                "cannot find the linux-arm64-gnu engine: this nest-ultrafast ({})",
+                exe.display()
+            )),
+            "{error}"
+        );
+        // The variable wins over every layout, and is checked too.
+        let error = target_engine_in(
+            Some(root.join("no-engine").into()),
+            &Layout::Detached { exe },
+            arm64_gnu,
+            host,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("NEST_ULTRAFAST_ENGINE names no file"),
+            "{error}"
         );
         let _ = fs::remove_dir_all(root);
     }

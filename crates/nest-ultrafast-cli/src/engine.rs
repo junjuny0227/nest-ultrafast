@@ -10,13 +10,15 @@ use std::{
 use anyhow::{Context, Result, bail};
 use nest_ultrafast_lir::{self as lir, payload};
 
-use crate::paths;
+use crate::{paths, target::Platform};
 
-/// Attaches `lowered`, the application's program, to a copy of the engine.
+/// Attaches `lowered`, the application's program, to a copy of the engine: this
+/// platform's, or with `target` (`--target`) that platform's.
 pub fn build(
     app: &Path,
     out: Option<&Path>,
     emit: bool,
+    target: Option<&Platform>,
     ir_json: &str,
     lowered: &lir::Program,
 ) -> Result<ExitCode> {
@@ -26,7 +28,10 @@ pub fn build(
         return Ok(ExitCode::SUCCESS);
     }
 
-    let engine_path = paths::engine_binary()?;
+    let engine_path = match target {
+        Some(target) => paths::target_engine(target)?,
+        None => paths::engine_binary()?,
+    };
     let engine = fs::read(&engine_path)
         .with_context(|| format!("cannot read the engine {}", engine_path.display()))?;
     // The engine refuses a program of another version at startup; say so now.
@@ -41,6 +46,15 @@ pub fn build(
             "{} is not a nest-ultrafast engine (it has no engine marker)",
             engine_path.display()
         ),
+    }
+    // The output must be signed again (arm64 macOS runs no unsigned code), and only
+    // macOS has `codesign`.
+    if payload::is_macho(&engine) && !cfg!(target_os = "macos") {
+        bail!(
+            "the engine {} is a macOS binary, which only macOS can sign (`codesign`): build \
+             darwin targets on macOS",
+            engine_path.display()
+        );
     }
     let program_bytes = lir::encode(lowered);
     let binary = payload::attach(&engine, &program_bytes)?;
@@ -91,9 +105,6 @@ fn finish(path: &Path, out: &Path, macho: bool) -> Result<()> {
     }
     if !macho {
         return Ok(());
-    }
-    if !cfg!(target_os = "macos") {
-        bail!("the engine is a macOS binary, which only macOS can sign (`codesign`)");
     }
     let identifier = out
         .file_name()

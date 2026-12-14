@@ -9,7 +9,10 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 
-use crate::{diagnostics, frontend, paths};
+use nest_ultrafast_lir as lir;
+use nest_ultrafast_translate::ir;
+
+use crate::{diagnostics, frontend, paths, target::Platform};
 
 pub struct Options {
     pub app: PathBuf,
@@ -19,38 +22,70 @@ pub struct Options {
     /// The native backend: Rust printed from the program and compiled by cargo. Without
     /// it, the prebuilt engine with the program attached ([`crate::engine`]).
     pub native: bool,
+    /// `--target`: the platform whose prebuilt engine gets the program (engine mode only).
+    pub target: Option<&'static Platform>,
 }
 
-pub fn run(options: &Options) -> Result<ExitCode> {
-    let app = options
-        .app
-        .canonicalize()
-        .with_context(|| format!("no application at {}", options.app.display()))?;
+/// What the application is, as far as nest-ultrafast can tell without building it.
+pub enum Analysis {
+    Supported(Box<Supported>),
+    /// The located diagnostics that fail the build.
+    Unsupported(Vec<diagnostics::Diagnostic>),
+}
 
-    let ir_json = match frontend::run(&app)? {
+/// A supported application: the IR as the frontend wrote it, parsed, and lowered.
+pub struct Supported {
+    pub ir_json: String,
+    pub program: ir::Program,
+    pub lowered: lir::Program,
+}
+
+/// The application's canonical root.
+pub fn app_root(app: &Path) -> Result<PathBuf> {
+    app.canonicalize()
+        .with_context(|| format!("no application at {}", app.display()))
+}
+
+/// Frontend, wiring check and lowering: everything either backend needs before it
+/// writes anything.
+pub fn analyze(app: &Path) -> Result<Analysis> {
+    let ir_json = match frontend::run(app)? {
         frontend::Outcome::Ir(json) => json,
-        frontend::Outcome::Unsupported(found) => return Ok(fail(&app, &found)),
+        frontend::Outcome::Unsupported(found) => return Ok(Analysis::Unsupported(found)),
     };
     let program = nest_ultrafast_translate::parse_ir(&ir_json).map_err(anyhow::Error::msg)?;
     // Wiring Nest would reject while it starts the application.
     let wiring = nest_ultrafast_translate::check(&program).map_err(anyhow::Error::msg)?;
     if !wiring.is_empty() {
-        let found: Vec<diagnostics::Diagnostic> = wiring.into_iter().map(Into::into).collect();
-        return Ok(fail(&app, &found));
+        return Ok(Analysis::Unsupported(
+            wiring.into_iter().map(Into::into).collect(),
+        ));
     }
     // One lowering for both backends: what it cannot express fails either build.
-    let lowered = match nest_ultrafast_translate::lower(&program).map_err(anyhow::Error::msg)? {
-        Ok(lowered) => lowered,
-        Err(found) => {
-            let found: Vec<diagnostics::Diagnostic> = found.into_iter().map(Into::into).collect();
-            return Ok(fail(&app, &found));
-        }
+    match nest_ultrafast_translate::lower(&program).map_err(anyhow::Error::msg)? {
+        Ok(lowered) => Ok(Analysis::Supported(Box::new(Supported {
+            ir_json,
+            program,
+            lowered,
+        }))),
+        Err(found) => Ok(Analysis::Unsupported(
+            found.into_iter().map(Into::into).collect(),
+        )),
+    }
+}
+
+pub fn run(options: &Options) -> Result<ExitCode> {
+    let app = app_root(&options.app)?;
+    let (ir_json, lowered) = match analyze(&app)? {
+        Analysis::Supported(supported) => (supported.ir_json, supported.lowered),
+        Analysis::Unsupported(found) => return Ok(fail(&app, &found)),
     };
     if !options.native {
         return crate::engine::build(
             &app,
             options.out.as_deref(),
             options.emit,
+            options.target,
             &ir_json,
             &lowered,
         );
