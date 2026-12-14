@@ -17,7 +17,7 @@ import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from 
 import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
-  'bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
+  'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
 const PREFIX_HELP =
   '`app.setGlobalPrefix()` takes a string and optionally `{ exclude: [...] }` with paths (strings) or `{ path, method: RequestMethod.X }` objects';
 const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInterceptors: 'interceptor' };
@@ -267,14 +267,15 @@ function chainedInvocation(expression) {
 }
 
 const CATCH_HELP =
-  'the `.catch()` handler of `bootstrap()` may take the error, run `console.error(...)` or `console.warn(...)` (their arguments read no more than the error, literals and `const`s), the lines of a `Logger` of @nestjs/common (their arguments read literals and `const`s, not the error) and `process.exitCode = n`, and must end with `process.exit()` or `process.exit(n)`; the binary writes its own line about the failed start on stderr';
+  'the `.catch()` handler of `bootstrap()` may take the error without reading it, write `console.log/info/debug/error/warn(...)` lines and the lines of a `Logger` of @nestjs/common (their arguments read literals, `const`s and `process.env`, not the error: its message and stack are Node\'s or Nest\'s text, which the binary does not reproduce), set `process.exitCode = n`, and must end with `process.exit()` or `process.exit(n)`; the binary also writes its own line about the failed start on stderr';
 
 /**
  * `bootstrap().catch(handler)` whose handler ends with `process.exit()`: `{ status,
- * handler }`, the status the process ends with and the IR of its `Logger` lines. Its `console.error()`/`console.warn()` lines go to
- * stderr, where the binary writes its own line instead. A handler that does not exit
- * is not supported: whether Node then ends, and when, depends on what the failed start
- * left open (a port in use, a pipe `listen()` opened for a port that is not a number).
+ * handler }`, the status the process ends with and the IR of its `console` and `Logger`
+ * lines, written as Node writes them. Their arguments may not read the error: its
+ * message and stack are Node's or Nest's text. A handler that does not exit is not
+ * supported: whether Node then ends, and when, depends on what the failed start left
+ * open (a port in use, a pipe `listen()` opened for a port that is not a number).
  * Null after a diagnostic.
  */
 function readCatchHandler(context, handler, bag) {
@@ -327,19 +328,11 @@ function readCatchHandler(context, handler, bag) {
         const handled = logs.finish(lines);
         return handled ? { status: code, handler: handled } : null;
       }
-      if (logs.loggerOf(unwrap(receiver))) {
+      // A `Logger` line, or `console.error(...)` (stderr), `console.log(...)` (stdout), ...
+      if (logs.loggerOf(unwrap(receiver)) || isNodeConsole(checker, program, unwrap(receiver))) {
         const out = logs.run(statement);
         if (out) lines.push(...out);
         else ok = false;
-        continue;
-      }
-      // `console.error(...)` and `console.warn(...)` write to stderr.
-      if (['error', 'warn'].includes(name.text) && isNodeConsole(checker, program, receiver)) {
-        const unsafe = expression.arguments.find((arg) => !readsOnly(context, arg, errorSymbol));
-        if (unsafe) {
-          bag.at(unsafe, Code.BOOTSTRAP, `this argument of \`console.${name.text}()\` is not supported in the \`.catch()\` handler: it may run code`, { help: CATCH_HELP });
-          ok = false;
-        }
         continue;
       }
     }
@@ -367,39 +360,6 @@ function exitStatus(node) {
   if (!ts.isNumericLiteral(node)) return null;
   const value = Number(node.text);
   return Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
-}
-
-/**
- * An expression that reads only the handler's error, literals and `const`s, through
- * property reads, templates and operators: evaluating it runs no code of the
- * application (a getter of the error aside).
- */
-function readsOnly(context, node, errorSymbol) {
-  const { checker } = context.project;
-  let ok = true;
-  const visit = (n) => {
-    if (!ok) return;
-    if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n) || ts.isAwaitExpression(n) || ts.isFunctionLike(n)) {
-      ok = false;
-      return;
-    }
-    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-      ok = false;
-      return;
-    }
-    if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator)) {
-      ok = false;
-      return;
-    }
-    if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
-      const symbol = resolveSymbol(checker, n);
-      if (symbol !== errorSymbol && !context.pure.has(symbol) && n.text !== 'undefined') ok = false;
-      return;
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(node);
-  return ok;
 }
 
 /** What a statement of the entry file does that nest-ultrafast does not run, if known. */
@@ -1319,7 +1279,7 @@ const REPORTED = Symbol('reported');
  * The bootstrap's own code, read into IR statements of one function: `before` (the
  * statements between `NestFactory.create()` and `app.listen()`, then the port and host
  * computed there), `after` (the statements after `app.listen()`) or `failure` (the
- * `Logger` lines of the `.catch()` handler). What it reads: `app.get(Token)` (a provider,
+ * `console` and `Logger` lines of the `.catch()` handler). What it reads: `app.get(Token)` (a provider,
  * called by method), the `Logger`s of @nestjs/common (a `Logger` is its context: the
  * IR passes that), `const`s of values computed from them, `console.*` lines,
  * `app.useLogger()` and `app.flushLogs()`. The pure `const`s it reads (entry file and
@@ -1573,7 +1533,7 @@ class BootCode {
   identifier(node) {
     const symbol = this.symbolOf(node);
     if (this.mode === 'failure' && symbol && symbol === this.errorSymbol) {
-      throw new BootError(node, "a `Logger` line of the `.catch()` handler cannot read the error here: its text is Node's or Nest's, which the binary does not reproduce (it writes its own line about the failed start)", CATCH_HELP);
+      throw new BootError(node, "the `.catch()` handler cannot read the error here: its message and stack are Node's or Nest's text, which the binary does not reproduce (it writes its own line about the failed start)", CATCH_HELP);
     }
     if (this.locals.has(symbol)) return { kind: 'local', name: this.locals.get(symbol) };
     const value = this.context.values.get(symbol);

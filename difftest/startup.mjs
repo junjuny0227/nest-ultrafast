@@ -4,9 +4,10 @@
 // nest-ultrafast binary of a difftest app, one after the other on the same port, and
 // compares whether it listens, its exit status when it does not (a failed start), what
 // it wrote to stdout (the lifecycle hooks' and the bootstrap's `console.log` lines,
-// including `await app.getUrl()`), and the lines of Nest's `Logger` the application
-// writes (`new Logger('Bootstrap').log(...)`, `Logger.warn(...)`), in the bootstrap and
-// in its `.catch()` handler.
+// including `await app.getUrl()`), what it wrote to stderr (`console.error`/`console.warn`
+// lines, also those of the `.catch()` handler of a failed start), and the lines of
+// Nest's `Logger` the application writes (`new Logger('Bootstrap').log(...)`,
+// `Logger.warn(...)`), in the bootstrap and in its `.catch()` handler.
 //
 // Real Nest writes a logger line as `[Nest] <pid>  - <date>     LOG [Context] message`,
 // VERBOSE, DEBUG, LOG and WARN on stdout, ERROR and FATAL on stderr; the binary writes
@@ -15,7 +16,13 @@
 // levels', each in the order written. The lines of Nest's own startup (`NestFactory`,
 // `InstanceLoader`, `RoutesResolver`, `RouterExplorer`, `NestApplication`,
 // `ExceptionHandler`), which the binary does not print (docs/diagnostics.md#known-differences),
-// are left out, and so is the rest of stderr (a failed start prints Node's stack there).
+// are left out.
+//
+// The rest of stderr is compared line by line, with two things left out, both known
+// differences: the binary's own `nest-ultrafast: ...` lines (where it listens, why a
+// start failed), and the report Node prints when nothing handles the rejection of
+// `bootstrap()` (the throw site, the stack, `Node.js v<version>`), which the binary
+// replaces with its own line.
 //
 //   node difftest/startup.mjs            # engine mode
 //   node difftest/startup.mjs --native   # the apps built with `build --native`
@@ -52,7 +59,7 @@ const SCENARIOS = [
   { name: 'imported bootstrap: APP_NAME set', app: 'bootstrap-imported', env: { APP_NAME: 'custom' } },
   { name: 'imported bootstrap: PORT with a leading zero', app: 'bootstrap-imported', leadingZero: true },
   { name: 'imported bootstrap: the port is taken', app: 'bootstrap-imported', taken: true },
-  // `bootstrap().catch((error) => { console.error(...); process.exit(1); })`, and the host
+  // `bootstrap().catch((error) => { console.error(...); console.log(...); process.exit(1); })`, and the host
   // from `process.env.BIND_HOST ?? '0.0.0.0'`.
   { name: 'catch with exit(1): listens on 0.0.0.0, getUrl() is 127.0.0.1', app: 'cors-default' },
   { name: 'catch with exit(1): the host 127.0.0.1 from the environment', app: 'cors-default', env: { BIND_HOST: '127.0.0.1' } },
@@ -62,12 +69,14 @@ const SCENARIOS = [
   { name: 'catch with exit(1): a hook throws', app: 'cors-default', env: { FAIL_INIT: '1' } },
   { name: 'catch with exit(1): the port is taken', app: 'cors-default', taken: true },
   { name: 'catch with exit(1): a throw after listen ends the process', app: 'cors-default', env: { FAIL_AFTER: '1' }, fails: true },
-  // `.catch((err) => { ...; process.exitCode = 2; process.exit(); })`, host `'::'`.
+  { name: 'catch with exit(1): the handler line on stdout reads BIND_HOST', app: 'cors-default', env: { FAIL_INIT: '1', BIND_HOST: '127.0.0.1' } },
+  // `.catch(() => { console.error(`...${STAGE}`); process.exitCode = 2; process.exit(); })`, host `'::'`.
   { name: 'catch with exitCode = 2: listens on ::, getUrl() is [::1]', app: 'cors-options' },
   { name: 'catch with exitCode = 2: a hook throws', app: 'cors-options', env: { FAIL_INIT: '1' } },
   { name: 'catch with exitCode = 2: Number(PORT) is NaN', app: 'cors-options', port: 'abc' },
   { name: 'catch with exitCode = 2: the port is taken', app: 'cors-options', taken: true },
-  // `.catch(function (error) { console.warn(...); process.exit(3); })`
+  { name: 'catch with exitCode = 2: the handler line reads STAGE', app: 'cors-options', port: 'abc', env: { STAGE: 'prod' } },
+  // `.catch(function (error) { console.warn('... %s', HOST); process.exit(3); })`
   { name: 'catch with exit(3): listens on the host const', app: 'cors-continue' },
   { name: 'catch with exit(3): an empty LISTEN_HOST falls back (||)', app: 'cors-continue', env: { LISTEN_HOST: '' } },
   { name: 'catch with exit(3): a hook throws', app: 'cors-continue', env: { FAIL_INIT: '1' } },
@@ -139,7 +148,7 @@ function occupy(port, host = '::') {
 }
 
 /** Starts `command` in the app's directory and reports what it did. */
-async function observe(appDir, command, args, env, port, { watchPort }) {
+async function observe(appDir, command, args, env, port, { watchPort, binary }) {
   const child = spawn(command, args, { cwd: appDir, env: { ...process.env, ...env, NO_COLOR: '1' } });
   const out = { stdout: '', stderr: '', last: Date.now() };
   child.stdout.on('data', (chunk) => {
@@ -173,14 +182,31 @@ async function observe(appDir, command, args, env, port, { watchPort }) {
     }
     child.kill('SIGKILL');
     await ended;
-    return { listening: true, stdout: lines(out.stdout), log: logLines(out) };
+    return { listening: true, stdout: lines(out.stdout), stderr: stderrLines(out.stderr, binary), log: logLines(out) };
   }
   const exit = await ended;
-  return { listening: false, exit: exit.code ?? exit.signal, stdout: lines(out.stdout), log: logLines(out) };
+  return { listening: false, exit: exit.code ?? exit.signal, stdout: lines(out.stdout), stderr: stderrLines(out.stderr, binary), log: logLines(out) };
 }
 
 function lines(text) {
   return text.split('\n').filter((line) => line !== '' && !line.startsWith('[Nest] '));
+}
+
+/**
+ * The stderr lines that are not logger lines: for the binary, without its own
+ * `nest-ultrafast: ...` lines; for Node, without the report of an unhandled rejection
+ * (from the throw site, `<file>:<line>` or `node:net:<line>`, to `Node.js v<version>`).
+ */
+function stderrLines(text, binary) {
+  let all = text.split('\n').filter((line) => line !== '' && !NEST_LINE.test(line) && !BINARY_LINE.test(line));
+  if (binary) return all.filter((line) => !line.startsWith('nest-ultrafast: '));
+  const end = all.findLastIndex((line) => /^Node\.js v\d/.test(line));
+  if (end >= 0) {
+    const start = all.slice(0, end).findLastIndex((line) => /^\S+:\d+$/.test(line));
+    if (start < 0) throw new Error(`Node's report of an unhandled rejection has no throw site:\n${text}`);
+    all = [...all.slice(0, start), ...all.slice(end + 1)];
+  }
+  return all;
 }
 
 const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
@@ -228,8 +254,8 @@ async function main() {
     let nest;
     let ours;
     try {
-      nest = await observe(appDir, process.execPath, ['dist/main.js'], env, port, { watchPort });
-      ours = await observe(appDir, path.join(appDir, 'dist', 'app'), [], env, port, { watchPort });
+      nest = await observe(appDir, process.execPath, ['dist/main.js'], env, port, { watchPort, binary: false });
+      ours = await observe(appDir, path.join(appDir, 'dist', 'app'), [], env, port, { watchPort, binary: true });
     } finally {
       if (blocker) await new Promise((resolve) => blocker.close(resolve));
     }
@@ -237,7 +263,7 @@ async function main() {
     const masked = (result) => JSON.stringify(result).replaceAll(String(port), '<port>');
     const same = masked(nest) === masked(ours);
     const how = nest.listening ? `listens, ${nest.stdout.length} lines` : `exits ${nest.exit}, ${nest.stdout.length} lines`;
-    console.log(`${same ? 'ok  ' : 'FAIL'} ${scenario.name}: ${how}, ${nest.log.length} logger lines`);
+    console.log(`${same ? 'ok  ' : 'FAIL'} ${scenario.name}: ${how}, ${nest.stderr.length} on stderr, ${nest.log.length} logger lines`);
     if (args.includes('--show')) console.log(`     ${masked(nest)}`);
     if (!same) {
       failed += 1;

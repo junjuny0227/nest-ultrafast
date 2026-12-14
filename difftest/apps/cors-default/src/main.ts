@@ -1,8 +1,10 @@
 // `app.enableCors()` with the `cors` middleware's defaults (any origin, preflights
 // answered with 204 and the requested headers reflected), the host from the
-// environment with a default, and `bootstrap().catch()` that exits with status 1,
-// also when the statements after `app.listen()` throw (difftest/cases/cors-default.json,
-// difftest/startup.mjs).
+// environment with a default, and `bootstrap().catch()` that writes a line on stderr
+// and one on stdout and exits with status 1, also when the statements after
+// `app.listen()` throw (difftest/cases/cors-default.json, difftest/startup.mjs). The
+// handler does not read the error: its text is Node's, which the binary does not
+// reproduce (docs/diagnostics.md#nu0006-unsupported-bootstrap).
 import { InternalServerErrorException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
@@ -19,6 +21,7 @@ async function bootstrap() {
 }
 
 bootstrap().catch((error) => {
-  console.error('Fatal bootstrap error', error);
+  console.error('Fatal bootstrap error');
+  console.log('exiting with', 1, 'from', process.env.BIND_HOST ?? 'the default host');
   process.exit(1);
 });

@@ -1,6 +1,7 @@
 // `app.enableCors()` that reflects any origin and lets preflights go on to the routes
 // (`preflightContinue`), the host from a `const` of `process.env.X || '127.0.0.1'`, and
-// a `.catch()` handler written as a function expression that warns and exits with 3
+// a `.catch()` handler written as a function expression that warns (format string,
+// `const`) and exits with 3
 // (difftest/cases/cors-continue.json, difftest/startup.mjs).
 import { InternalServerErrorException } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
@@ -20,6 +21,6 @@ async function bootstrap() {
 }
 
 bootstrap().catch(function (error) {
-  console.warn('bootstrap failed', error);
+  console.warn('bootstrap failed on %s', HOST);
   process.exit(3);
 });
