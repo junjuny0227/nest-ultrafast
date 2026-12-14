@@ -51,7 +51,9 @@ async function start() {
   writeFileSync(
     join(dir, 'config.yaml'),
     'storage: ./storage\n' +
-      'uplinks:\n  npmjs:\n    url: https://registry.npmjs.org/\n' +
+      // verdaccio's defaults (30 s timeout, offline after 2 failures for 5 min) turn one
+      // slow tarball on a busy CI runner into "uplink is offline" for the whole install.
+      'uplinks:\n  npmjs:\n    url: https://registry.npmjs.org/\n    timeout: 120s\n    max_fails: 20\n    fail_timeout: 10s\n' +
       `packages:\n  'nest-ultrafast':\n${ours}  '@nest-ultrafast/*':\n${ours}` +
       "  '**':\n    access: $all\n    publish: $none\n    proxy: npmjs\n" +
       'max_body_size: 200mb\n' +
