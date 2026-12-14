@@ -226,6 +226,17 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 
 A `--native` build on a machine without cargo stops with ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
 
+## Installation and command-line errors {#installation-and-command-line-errors}
+
+Errors about the installation or the command line have no code either; they are one `error:` line, and nothing is written. `check` exits 0 when the application is supported, 1 with the same diagnostics a build prints, and 2 when it cannot look at the application. The most common ones:
+
+```txt
+error: `--native` compiles the application against the Rust sources of the runtime crate, which the npm package does not ship: build without `--native` (no Rust needed), or from a checkout of https://github.com/junjuny0227/nest-ultrafast (`cargo run --release -p nest-ultrafast-cli -- build --native --app <dir>`), or set NEST_ULTRAFAST_RUNTIME to that checkout's crates/nest-ultrafast-runtime
+error: `--target linux-x64-musl` needs the linux-x64-musl engine, which is in the @nest-ultrafast/linux-x64-musl package, and that is not installed (npm installs only this machine's): install it with `npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.1.0` (npm refuses a package for another platform without `--force`; `--no-save` keeps it out of package.json, where every later `npm install` would need `--force` too), or set NEST_ULTRAFAST_ENGINE to a linux-x64-musl engine
+```
+
+The npm launcher's own errors (Windows, a platform without a package, the platform package not installed) start with `nest-ultrafast:` and exit 2; see [Platforms](./deployment#platforms). Every message is listed in [docs/diagnostics.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#installation-check-and---target-errors).
+
 ## Requests the build cannot see {#requests-the-build-cannot-see}
 
 Diagnostics cover the source code. A few kinds of *request* need parsing that nest-ultrafast does not implement yet. The binary answers them with `500 {"statusCode":500,"message":"Internal server error"}` and writes the reason to stderr instead of guessing. They are listed under [Known differences](./compatibility#requests-the-binary-answers-with-a-500).

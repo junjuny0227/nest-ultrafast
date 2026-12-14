@@ -102,11 +102,15 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 ## CI {#ci}
 
-`.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행되며, job은 네 개입니다.
+`.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행되며, job은 여섯 개입니다.
 
 1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`
 2. **difftest (engine mode, the default)**: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`를 실행합니다.
 3. **corpus parity (matching apps, engine and native mode)**: `corpus/results.json`에 모드별로 `matches`로 커밋된 모든 앱을 새 `results.json`에서 두 모드로 다시 빌드하고, 각 앱이 `matches`로 커밋된 모든 모드에서 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
 4. **rust-version (1.88)**: 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
+5. **npm install, build and serve without Rust**, Linux(`linux-x64-gnu`)와 macOS(`darwin-arm64`)에서: 런처 테스트를 실행한 뒤, CLI와 엔진을 빌드해 npm 패키지로 패킹하고, 일회용 로컬 레지스트리에 올려 `hello-world`의 새 복사본에 `npm i -D nest-ultrafast`로 설치합니다. `PATH`에 `cargo`도 `rustc`도 없는 상태로 앱을 빌드하고, 차등 테스트 케이스 하나하나를 실제 NestJS와 비교합니다.
+6. **examples/docker (linux-x64-musl)**: 패킹한 `linux-x64-musl` 패키지로 [Docker 예제](./deployment#docker)를 빌드하고, 이미지가 `GET /`와 `GET /nope`에 실제 NestJS와 같은 응답을 해야 합니다.
+
+릴리스 워크플로(`.github/workflows/release.yml`)는 무엇이든 배포하기 전에 같은 설치·실행 검사를 여섯 플랫폼 모두에서 실행합니다.
 
 전체 코퍼스는 직접 실행하고 결과를 커밋하며, CI는 일치하는 앱을 가드로 실행합니다. 성능은 [벤치마크](./benchmarks)가 CI와 따로, 직접 실행해 측정합니다. 차등 테스트가 두 서버의 "spawn부터 첫 TCP accept까지" 시간을 출력하지만, 이는 정확성 검사 중 얻은 표본 하나일 뿐 측정값이 아닙니다.

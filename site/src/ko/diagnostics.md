@@ -226,6 +226,17 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 
 cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``로 멈춥니다.
 
+## 설치와 명령줄 오류 {#installation-and-command-line-errors}
+
+설치나 명령줄에 관한 오류에도 코드가 없습니다. `error:` 한 줄이며, 아무것도 쓰지 않습니다. `check`는 애플리케이션을 지원하면 0, 빌드와 같은 진단을 출력하면 1, 애플리케이션을 살펴볼 수 없으면 2로 종료합니다. 가장 흔한 것들은 다음과 같습니다.
+
+```txt
+error: `--native` compiles the application against the Rust sources of the runtime crate, which the npm package does not ship: build without `--native` (no Rust needed), or from a checkout of https://github.com/junjuny0227/nest-ultrafast (`cargo run --release -p nest-ultrafast-cli -- build --native --app <dir>`), or set NEST_ULTRAFAST_RUNTIME to that checkout's crates/nest-ultrafast-runtime
+error: `--target linux-x64-musl` needs the linux-x64-musl engine, which is in the @nest-ultrafast/linux-x64-musl package, and that is not installed (npm installs only this machine's): install it with `npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.1.0` (npm refuses a package for another platform without `--force`; `--no-save` keeps it out of package.json, where every later `npm install` would need `--force` too), or set NEST_ULTRAFAST_ENGINE to a linux-x64-musl engine
+```
+
+npm 런처 자체의 오류(Windows, 패키지가 없는 플랫폼, 설치되지 않은 플랫폼 패키지)는 `nest-ultrafast:`로 시작하고 상태 코드 2로 종료합니다. [플랫폼](./deployment#platforms)을 참고하세요. 모든 메시지는 [docs/diagnostics.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#installation-check-and---target-errors)에 있습니다.
+
 ## 빌드가 볼 수 없는 요청 {#requests-the-build-cannot-see}
 
 진단은 소스 코드를 다룹니다. 몇 가지 *요청*은 nest-ultrafast가 아직 구현하지 않은 파싱이 필요합니다. 바이너리는 추측하지 않고 `500 {"statusCode":500,"message":"Internal server error"}`로 응답하며 이유를 stderr에 씁니다. 목록은 [알려진 차이](./compatibility#requests-the-binary-answers-with-a-500)에 있습니다.

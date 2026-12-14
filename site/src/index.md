@@ -38,7 +38,8 @@ nest-ultrafast is **pre-alpha**. The milestones so far:
 | M5 | [Official packages](./packages), one module each: `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` so far | <span class="nu-later">in progress</span> |
 | M6 | [Engine mode](./how-it-works#engine-mode), then opt-in as `build --engine`: a prebuilt engine runs the app's lowered program, no Rust toolchain; the native build prints Rust from the same lowering | <span class="nu-yes">done</span> |
 | M7 | Engine mode is the default build, the cargo build stays as `--native`; difftest and corpus checked in both modes; a [benchmark](./benchmarks) of Node, native and engine | <span class="nu-yes">done</span> |
-| M8 | Distribution through npm: prebuilt engines per platform, a check command, `--target` | <span class="nu-later">next</span> |
+| M8 | [Distribution through npm](./deployment): a devDependency with prebuilt CLI and engine packages for six platforms, `nest-ultrafast check`, `build --target`, a release workflow, a Docker example | <span class="nu-later">built, not published yet</span> |
+| M9 | Real applications: a corpus of real-world Nest apps, and the packages they need first, such as `@nestjs/config`, TypeORM, Swagger and Passport | <span class="nu-later">next</span> |
 
 Of the 39 [sample applications](https://github.com/nestjs/nest/tree/master/sample) in the nestjs/nest repository, **8 build unchanged** and **6 answer like real Nest** on every case of their corpus tests (`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`), in engine mode and with `--native` alike. CI checks every one of those six in both modes on every push. The other 31 stop with the same located diagnostics in both modes; none crashes. See [Verification](./verification#the-corpus).
 
@@ -47,7 +48,7 @@ Binaries are about 2.8 MB in engine mode and 1.4 to 1.7 MB with `--native` on ma
 ## Where to go next
 
 <div class="nu-cards">
-  <a class="nu-card" href="./getting-started.html"><strong>Getting started</strong><span>Build the CLI from a checkout, translate a Nest app, run the binary.</span></a>
+  <a class="nu-card" href="./getting-started.html"><strong>Getting started</strong><span>Install nest-ultrafast as a devDependency, check and build a Nest app, run the binary.</span></a>
   <a class="nu-card" href="./overview/controllers.html"><strong>Overview</strong><span>Controllers, providers, modules, pipes, guards, interceptors: what translates and what fails the build.</span></a>
   <a class="nu-card" href="./how-it-works.html"><strong>How it works</strong><span>Frontend, JSON IR, translator and runtime, and why the layers are split that way.</span></a>
   <a class="nu-card" href="./diagnostics.html"><strong>Diagnostics</strong><span>Every <code>NUxxxx</code> code, with real compiler output.</span></a>

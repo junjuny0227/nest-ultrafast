@@ -12,6 +12,7 @@ type Locale = 'root' | 'ko'
 const PAGES = {
   intro: '',
   start: 'getting-started',
+  deploy: 'deployment',
   controllers: 'overview/controllers',
   providers: 'overview/providers',
   modules: 'overview/modules',
@@ -70,6 +71,7 @@ const S: Record<Locale, Strings> = {
     pages: {
       intro: 'Introduction',
       start: 'Getting started',
+      deploy: 'Check, targets and Docker',
       controllers: 'Controllers',
       providers: 'Providers',
       modules: 'Modules',
@@ -130,6 +132,7 @@ const S: Record<Locale, Strings> = {
     pages: {
       intro: '소개',
       start: '시작하기',
+      deploy: '검사, 타깃, Docker',
       controllers: '컨트롤러',
       providers: '프로바이더',
       modules: '모듈',
@@ -186,7 +189,7 @@ function link(locale: Locale, page: Page) {
 }
 
 // The newest area of the docs carries a small red NEW badge, as on docs.nestjs.com.
-const NEW_PAGES: Page[] = ['packages', 'bench']
+const NEW_PAGES: Page[] = ['packages', 'deploy']
 
 function badged(locale: Locale, text: string, page: Page) {
   return NEW_PAGES.includes(page) ? `<span class="nu-new">${S[locale].isNew}</span>${text}` : text
@@ -205,6 +208,7 @@ function sidebar(locale: Locale): DefaultTheme.SidebarItem[] {
       collapsed: true,
       items: [
         item('start'),
+        item('deploy'),
         item('controllers'),
         item('providers'),
         item('modules'),

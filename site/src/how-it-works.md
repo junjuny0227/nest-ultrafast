@@ -130,7 +130,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 - **What it costs.** An engine build takes about as long as the TypeScript frontend (0.51 to 0.57 s for the four apps of the [benchmark](./benchmarks)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches. It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the benchmark, the most on the route with the most application code per request.
 
 ::: info Opt-in in M6, the default since M7
-M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; the cargo path stays as `--native`, and `--engine` is still accepted as a deprecated alias. Until M8 ships prebuilt engines through npm, the engine is built from the checkout. See the [Roadmap](./roadmap).
+M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; the cargo path stays as `--native`, and `--engine` is still accepted as a deprecated alias. Since M8 the prebuilt engines come in the npm packages, one per platform, so building for another platform is [picking another engine](./deployment#build-for-another-platform); in a checkout the engine is built there. See the [Roadmap](./roadmap).
 :::
 
 ## Runtime: Express, Nest and JavaScript

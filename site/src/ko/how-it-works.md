@@ -130,7 +130,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 - **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
-M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 기본 빌드가 되었고, cargo 경로는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 계속 받아들입니다. M8에서 미리 빌드한 엔진을 npm으로 배포하기 전까지 엔진은 체크아웃에서 빌드합니다. [로드맵](./roadmap)을 참고하세요.
+M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 기본 빌드가 되었고, cargo 경로는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 계속 받아들입니다. M8부터 미리 빌드한 엔진은 플랫폼마다 하나씩 npm 패키지에 들어 있으므로, 다른 플랫폼용 빌드는 [다른 엔진을 고르는 일](./deployment#build-for-another-platform)입니다. 체크아웃에서는 엔진을 거기서 빌드합니다. [로드맵](./roadmap)을 참고하세요.
 :::
 
 ## 런타임: Express, Nest, JavaScript {#runtime-express-nest-and-javascript}

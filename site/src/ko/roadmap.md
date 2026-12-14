@@ -23,11 +23,13 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 10. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
 
+11. **M8**, devDependency로 쓰는 [npm 배포](./deployment): 런처와 프론트엔드를 담은 `nest-ultrafast` 패키지, 여섯 플랫폼(macOS와 Linux, glibc와 musl)용 미리 빌드한 CLI·엔진 패키지, [`nest-ultrafast check`](./deployment#check-without-building), [`build --target`](./deployment#build-for-another-platform), 배포 전에 모든 플랫폼을 빌드·패킹·설치·테스트하는 릴리스 워크플로, 그리고 [Docker 예제](./deployment#docker). 빌드와 dry run 검증은 끝났고, 첫 배포는 프로젝트의 npm 계정을 기다리고 있습니다. Windows는 M8에 포함되지 않습니다.
+
 ## 다음 {#next}
 
-11. **M8**, npm 배포: 플랫폼별로 미리 빌드한 엔진을 배포해 앱 빌드에 Node.js만 있으면 되게 합니다(지금은 체크아웃에서 Rust로 엔진을 빌드합니다). check 명령, 그리고 다른 엔진을 골라 다른 플랫폼용으로 빌드하는 `--target`.
-12. **예외 필터**와 남은 코어 부트스트랩 호출: `NestFactory.create()` 옵션, server-sent events, 독립 실행 애플리케이션 컨텍스트.
-13. 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, 그리고 nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
+12. **M9**, 실제 애플리케이션: nestjs/nest 샘플 옆에 실제 Nest 앱 코퍼스를 두고, 그 앱들이 먼저 필요로 하는 `@nestjs/config`, TypeORM, Swagger, Passport 같은 패키지를 지원합니다.
+13. **예외 필터**와 남은 코어 부트스트랩 호출: `NestFactory.create()` 옵션, server-sent events, 독립 실행 애플리케이션 컨텍스트.
+14. 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, 그리고 nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 
 ## 호환성 원장 {#the-compatibility-ledger}
 

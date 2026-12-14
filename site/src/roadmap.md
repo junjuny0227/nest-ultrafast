@@ -23,11 +23,13 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 
 10. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
 
+11. **M8**, [distribution through npm](./deployment) as a devDependency: the `nest-ultrafast` package with a launcher and the frontend, prebuilt CLI and engine packages for six platforms (macOS and Linux, glibc and musl), [`nest-ultrafast check`](./deployment#check-without-building), [`build --target`](./deployment#build-for-another-platform), a release workflow that builds, packs, installs and tests every platform before it publishes, and a [Docker example](./deployment#docker). Built and dry-run verified; the first publish waits for the project's npm account. Windows is not in M8.
+
 ## Next
 
-11. **M8**, distribution through npm: prebuilt engines per platform, so that building an app needs Node.js only (today the engine is built from the checkout with Rust); a check command; and `--target`, to build for another platform by picking another engine.
-12. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options, server-sent events, standalone application contexts.
-13. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
+12. **M9**, real applications: a corpus of real-world Nest apps next to the nestjs/nest samples, and the packages they need first, such as `@nestjs/config`, TypeORM, Swagger and Passport.
+13. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options, server-sent events, standalone application contexts.
+14. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 
 ## The compatibility ledger
 

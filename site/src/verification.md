@@ -102,11 +102,15 @@ The other **31 apps stop with located diagnostics** (`unsupported`); none instal
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request, on `ubuntu-latest` with Node.js 22, in four jobs:
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request, on `ubuntu-latest` with Node.js 22, in six jobs:
 
 1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, then `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native` and `node difftest/shutdown.mjs --native`;
 2. **difftest (engine mode, the default)**: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs` and `node difftest/shutdown.mjs`;
 3. **corpus parity (matching apps, engine and native mode)**: every app committed as `matches` in `corpus/results.json`, per mode, is rebuilt in both modes from a fresh `results.json`, and the job fails unless each one is `matches` with every case matched in every mode it was committed as matching in;
-4. **rust-version (1.88)**: `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`.
+4. **rust-version (1.88)**: `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`;
+5. **npm install, build and serve without Rust**, on Linux (`linux-x64-gnu`) and on macOS (`darwin-arm64`): the launcher's tests, then the CLI and the engine are built, packed into the npm packages, published to a throwaway local registry and installed into a fresh copy of `hello-world` with `npm i -D nest-ultrafast`; the app is built with no `cargo` or `rustc` on `PATH`, and every one of its difftest cases is compared with real NestJS;
+6. **examples/docker (linux-x64-musl)**: the [Docker example](./deployment#docker) built from the packed `linux-x64-musl` package, and the image must give real NestJS's answers to `GET /` and `GET /nope`.
+
+The release workflow (`.github/workflows/release.yml`) runs the same install-and-run checks on all six platforms before anything is published.
 
 The full corpus is run by hand and its results are committed; CI runs the matching apps as a guard. Performance is measured separately, by hand, by the [benchmark](./benchmarks); the "spawn to first TCP accept" time the difftest prints for both servers is a single sample from a correctness run, not a measurement.

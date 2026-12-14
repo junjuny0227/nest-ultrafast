@@ -34,7 +34,12 @@ difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
 bench/                            benchmark of Node, native and engine builds (run.mjs, results/)
 compat/                           plan for porting nestjs/nest's own tests
-docs/                             architecture, diagnostics, difftest, benchmarks
+npm/                              the npm packages: nest-ultrafast (launcher, platforms.json) and the
+                                  @nest-ultrafast/<platform> template; launcher tests
+scripts/npm/                      pack.mjs (assembles and packs the packages), registry.mjs (local registry)
+scripts/release/                  the release's steps: stage, version, publish, e2e, docker-e2e
+examples/docker/                  a Nest app as one binary on distroless
+docs/                             architecture, diagnostics, difftest, benchmarks, releasing
 site/                             this documentation site (VitePress)
 ```
 
@@ -53,6 +58,7 @@ node difftest/shutdown.mjs                                  # enableShutdownHook
 node difftest/run.mjs --native                              # the same three with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
+node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
 npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
 ```
 
@@ -107,3 +113,7 @@ npm run check-links  # every internal link and #anchor of the build
 ```
 
 영어 페이지는 `site/src/`에, 한국어 번역은 `site/src/ko/`에 있습니다. 페이지를 바꾸는 pull request는 번역도 함께 바꾸는 것이 좋습니다. 사이트는 `.github/workflows/pages.yml`이 GitHub Pages에 배포합니다.
+
+## 릴리스 {#releases}
+
+릴리스는 메인테이너가 만듭니다. `v<version>` 태그를 push하면 `.github/workflows/release.yml`이 여섯 플랫폼 모두의 CLI와 엔진을 빌드하고, npm 패키지 일곱 개를 패킹하고, 모든 플랫폼에서 설치해 실행해 본 뒤에야 배포하고 GitHub Release를 만듭니다. 워크플로를 `dry_run`으로 직접 실행하면 배포만 `npm publish --dry-run`으로 바꿔 나머지를 모두 실행합니다. 처음 한 번 하는 npm 설정과 모든 단계는 [docs/releasing.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/releasing.md)에 있습니다.

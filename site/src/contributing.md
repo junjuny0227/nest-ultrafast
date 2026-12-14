@@ -34,7 +34,12 @@ difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
 bench/                            benchmark of Node, native and engine builds (run.mjs, results/)
 compat/                           plan for porting nestjs/nest's own tests
-docs/                             architecture, diagnostics, difftest, benchmarks
+npm/                              the npm packages: nest-ultrafast (launcher, platforms.json) and the
+                                  @nest-ultrafast/<platform> template; launcher tests
+scripts/npm/                      pack.mjs (assembles and packs the packages), registry.mjs (local registry)
+scripts/release/                  the release's steps: stage, version, publish, e2e, docker-e2e
+examples/docker/                  a Nest app as one binary on distroless
+docs/                             architecture, diagnostics, difftest, benchmarks, releasing
 site/                             this documentation site (VitePress)
 ```
 
@@ -53,6 +58,7 @@ node difftest/shutdown.mjs                                  # enableShutdownHook
 node difftest/run.mjs --native                              # the same three with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
+node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
 npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
 ```
 
@@ -107,3 +113,7 @@ npm run check-links  # every internal link and #anchor of the build
 ```
 
 English pages are in `site/src/`, Korean translations in `site/src/ko/`. A pull request that changes a page should change its translation too. The site is deployed to GitHub Pages by `.github/workflows/pages.yml`.
+
+## Releases
+
+The maintainer cuts releases: pushing a `v<version>` tag runs `.github/workflows/release.yml`, which builds the CLI and the engine for all six platforms, packs the seven npm packages, installs and runs them on every platform, and only then publishes them and creates a GitHub Release. Run by hand with `dry_run`, the workflow does all of it except the publish, which it replaces with `npm publish --dry-run`. The one-time npm setup and every step are in [docs/releasing.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/releasing.md).
