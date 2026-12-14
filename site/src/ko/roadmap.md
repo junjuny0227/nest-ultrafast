@@ -25,10 +25,12 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 11. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
 12. **M9**, 실제 애플리케이션. 첫 부분은 완료해 0.2.0으로 배포했습니다.
     - 기본 `nest new` 앱이 코드 변경 없이 빌드되고 두 모드에서 실제 Nest와 일치합니다. [`@nestjs/observe`](./packages#nestjs-observe)는 연결되지 않은 상태로 재현하고(텔레메트리는 보내지 않으며, 연결을 일으킬 것은 빌드나 시작 시점에 실패), `NestFactory.create()` 옵션은 하나씩 읽습니다([`NU0006`](./diagnostics#nu0006)).
-    - 실제 `.env` 파일과 `process.env` 의미를 따르는 [`@nestjs/config`](./packages#nestjs-config) 12.1.1, 그리고 번역된 코드의 `process.env.NAME`.
+    - 실제 `.env` 파일과 `process.env` 의미를 따르는 [`@nestjs/config`](./packages#nestjs-config)(12.1.1로 차등 테스트), 그리고 번역된 코드의 `process.env.NAME`.
     - 차등 테스트는 앱 15개, 두 모드 모두 656/656이 됐고, `difftest/observe.mjs`가 Observe의 로그 줄을 비교하며(6/6), CI 워크플로가 push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만들어 확인합니다.
 
     코퍼스는 39개 중 8개 빌드, 6개 일치 그대로입니다. `@nestjs/config`를 쓰는 유일한 샘플(`39-file-storage`)은 여전히 `@nestjs/storage` 등이 필요하고, `nest new` 앱은 샘플이 아니기 때문입니다. M9의 다음 일: 코퍼스 데이터가 가장 많이 풀어 준다고 말하는 것, 그리고 실제 앱이 다음으로 쓰는 `@nestjs/config` 옵션(`expandVariables`, `KEY`로 네임스페이스 주입).
+
+    `main`에 있고 다음 릴리스(0.2.1)에 들어갈 것: [테스트한 범위 버전 정책](./packages#version-policy). 지원하는 모든 패키지, 그 패키지가 실행하는 패키지, Nest 코어가 정확한 버전 하나 대신 테스트한 버전부터 다음 메이저 전까지(0.x는 다음 마이너 전까지) 받아들이며, Nest 코어는 `>=12.6.2 <13.0.0`입니다([알려진 차이](./compatibility#what-the-behavior-is-compared-against)). [매일 실행하는 drift 워크플로](./verification#the-drift-workflow)가 범위 안의 최신 버전을 두 모드로 차등 테스트합니다.
 
 ## 다음 {#next}
 

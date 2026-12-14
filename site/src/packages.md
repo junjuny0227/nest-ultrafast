@@ -1,37 +1,41 @@
 ---
 title: Packages
-description: The official NestJS packages nest-ultrafast supports, their pinned versions, what is translated, and how a package is added.
+description: The official NestJS packages nest-ultrafast supports, their tested version ranges, what is translated, and how a package is added.
 ---
 
 # Packages
 
 Since M5, official packages are supported one by one, each by a module of its own. Five are supported today, two of them since M9 (released in 0.2.0):
 
-| Package | Versions | What runs with it (pinned) |
+| Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
-| `@nestjs/serve-static` | 12.1.1 | `express` (any 5.x, as the core), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 |
-| `@nestjs/cache-manager` | 12.0.5 | `cache-manager` 7.2.9, `keyv` 5.6.0 |
-| `@nestjs/event-emitter` | 12.0.3 | `eventemitter2` 6.4.9 |
-| `@nestjs/config` | 12.1.1 | `dotenv` 18.0.3, `es-toolkit` 1.53.1 |
+| `@nestjs/serve-static` | `>=12.1.1 <13.0.0` | `express` `>=5.3.0 <6.0.0` (as the core), `serve-static` `>=2.2.1 <3.0.0`, `send` `>=1.2.1 <2.0.0`, `mime-types` 3.0.2 and `mime-db` 1.54.0 exactly |
+| `@nestjs/cache-manager` | `>=12.0.5 <13.0.0` | `cache-manager` `>=7.2.9 <8.0.0`, `keyv` `>=5.6.0 <6.0.0` |
+| `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` |
+| `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used.
 
 ## Version policy
 
-A package's support is written against, and difftested with, **exact versions**, with one exception below. The frontend reads the installed `package.json` next to the declaration it resolved, and also the packages the support reproduces, resolved the way Node loads them. Any other version fails the build with [`NU0010`](./diagnostics#nu0010) at the call, rather than produce a binary that may answer differently:
+**A tested range, up to the next major** (owner decision; on `main`, and in a release from 0.2.1). A package's support is written against, and difftested with, one version. That version is the floor of its range, and the range runs up to, not including, the next major; for a 0.x package, up to the next minor, since semver lets a 0.x minor break. The packages a support runs and reproduces are checked the same way, each resolved where Node loads it, and so is [Nest core](./compatibility#what-the-behavior-is-compared-against) (`>=12.6.2 <13.0.0`). A version below the floor was never compared, and a next major is where breaking changes are announced: both, and any prerelease (`13.0.0-beta.1`), fail the build with [`NU0010`](./diagnostics#nu0010) where the package is used, rather than produce a binary that may answer differently:
 
 ```txt
-error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1
+error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static 12.1.1
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0
 ```
 
-::: warning Lockless installs
-A sample installed without a lockfile resolves its dependencies' ranges again. A version the support does not list (for example a `keyv` 5.6.1 under `cache-manager`'s `^5.6.0`) then fails that app's build with `NU0010`. Supporting a new version means rerunning the difftest against it and adding it to the list.
+**Newer versions inside a range are difftested every day.** The [drift workflow](./verification#the-drift-workflow) installs the newest version inside every range, with no lockfile, and runs the difftest in both build modes; a release that answers differently turns it red the day it is published. The fix is then support for the new behavior, or a ceiling below that release.
+
+**Two exact pins: `mime-types` 3.0.2 and `mime-db` 1.54.0.** The runtime's Content-Type table is generated from them, and a newer `mime-db` changes the types of extensions no difftest requests, so any other version fails the build (and the drift workflow, the day it is published) instead of answering an old type. Updating means regenerating the table and moving the pin.
+
+::: warning Changed since 0.2.0
+In 0.2.0 every package except `@nestjs/observe` was pinned to one exact version, and Nest itself was not checked. With the ranges, a newer patch or minor of a supported package or of a package it runs (for example a `keyv` 5.6.1 under `cache-manager`'s `^5.6.0`, which a lockless install would take) no longer fails the build. In turn, an app on NestJS 12.0 to 12.6.1, which 0.2.0 built, now fails with `NU0010` at `NestFactory.create()`: those versions were never tested. Updating `@nestjs/*` to 12.6.2 or later within 12.x is the fix.
 :::
 
-**The exception: `@nestjs/observe`, a tested range** (owner decision). `nest new` writes `^0.3.0`, and Observe had 35 releases in 90 days, so an exact pin would fail every freshly scaffolded app within days of a release. The range starts at 0.3.30, the version measured and difftested, and stops before 0.4.0, the next minor of a 0.x package. What is reproduced is small and is compared where it could drift: `difftest/observe.mjs` on every run, and a CI workflow that scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily. Another version fails with `NU0010`: `@nestjs/observe 0.3.29 is installed; nest-ultrafast supports >=0.3.30 <0.4.0`.
+`@nestjs/observe` had its range first (0.2.0): `nest new` writes `^0.3.0`, and Observe had 35 releases in 90 days, so an exact pin failed every freshly scaffolded app within days of a release. Besides the drift workflow, what is reproduced is compared by `difftest/observe.mjs` on every run, and by a CI workflow that scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily.
 
 ## @nestjs/serve-static
 
@@ -123,7 +127,7 @@ Options must be literals the build can read: a string, number, boolean, `null` o
 
 ## Adding a package
 
-1. `frontend/lib/packages/<name>.mjs`: export `{ specifier, versions, runtime, help, modules }`, read each option and report every one you do not support, naming it. Add it to `PACKAGES`.
+1. `frontend/lib/packages/<name>.mjs`: export `{ specifier, versions, runtime, help, modules }`, with `versions` the difftested version up to the next major and a spec for each package in `runtime` ([version policy](#version-policy)); read each option and report every one you do not support, naming it. Add it to `PACKAGES`.
 2. `crates/nest-ultrafast-translate/src/packages/<name>.rs`: implement `Package`, parse the options into a typed struct with `deny_unknown_fields`, and add it to `PACKAGES`.
 3. `crates/nest-ultrafast-runtime/src/packages/<name>/`: the behavior, against the core's extension points; compare its helpers with Node in a `tests/` file where they are ports of npm code.
 4. A difftest app that uses every supported option, the corpus app's cases, and the package's row in the diagnostics reference.

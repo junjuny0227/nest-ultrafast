@@ -1,37 +1,41 @@
 ---
 title: 패키지
-description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 고정된 버전, 번역되는 범위, 그리고 패키지를 추가하는 방법.
+description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트한 버전 범위, 번역되는 범위, 그리고 패키지를 추가하는 방법.
 ---
 
 # 패키지
 
 M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 다섯 개를 지원하며, 그중 두 개는 M9에서 추가했습니다(0.2.0부터).
 
-| 패키지 | 버전 | 함께 실행되는 것(고정) |
+| 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
-| `@nestjs/serve-static` | 12.1.1 | `express`(코어처럼 5.x 아무 버전), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 |
-| `@nestjs/cache-manager` | 12.0.5 | `cache-manager` 7.2.9, `keyv` 5.6.0 |
-| `@nestjs/event-emitter` | 12.0.3 | `eventemitter2` 6.4.9 |
-| `@nestjs/config` | 12.1.1 | `dotenv` 18.0.3, `es-toolkit` 1.53.1 |
+| `@nestjs/serve-static` | `>=12.1.1 <13.0.0` | `express` `>=5.3.0 <6.0.0`(코어와 같음), `serve-static` `>=2.2.1 <3.0.0`, `send` `>=1.2.1 <2.0.0`, `mime-types` 3.0.2와 `mime-db` 1.54.0은 정확히 그 버전 |
+| `@nestjs/cache-manager` | `>=12.0.5 <13.0.0` | `cache-manager` `>=7.2.9 <8.0.0`, `keyv` `>=5.6.0 <6.0.0` |
+| `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` |
+| `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | 보내는 것 없음: 연결되지 않은 상태로 재현 |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다.
 
 ## 버전 정책 {#version-policy}
 
-패키지 지원은 **정확한 버전**을 기준으로 작성하고 차등 테스트합니다. 예외는 아래 하나입니다. 프론트엔드는 해석한 선언 옆에 설치된 `package.json`을 읽고, 지원이 재현하는 패키지들도 Node가 로드하는 방식대로 찾아 확인합니다. 다른 버전이면 다르게 응답할 수도 있는 바이너리를 만드는 대신, 호출 위치에서 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다.
+**테스트한 버전부터 다음 메이저 전까지**(오너 결정. `main`에 있으며 0.2.1부터 릴리스에 들어갑니다). 패키지 지원은 한 버전을 기준으로 작성하고 차등 테스트합니다. 그 버전이 범위의 하한이고, 범위는 다음 메이저 전까지(포함하지 않음)입니다. 0.x 패키지는 semver상 0.x의 마이너가 호환성을 깰 수 있으므로 다음 마이너 전까지입니다. 지원이 실행하고 재현하는 패키지도 Node가 로드하는 곳에서 찾아 같은 방식으로 확인하며, [Nest 코어](./compatibility#what-the-behavior-is-compared-against)(`>=12.6.2 <13.0.0`)도 마찬가지입니다. 하한보다 낮은 버전은 비교한 적이 없고, 다음 메이저는 호환성을 깨는 변경을 알리는 곳입니다. 둘 다, 그리고 모든 프리릴리스(`13.0.0-beta.1`)는 다르게 응답할 수도 있는 바이너리를 만드는 대신 패키지를 사용하는 곳에서 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다.
 
 ```txt
-error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1
+error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static 12.1.1
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0
 ```
 
-::: warning lockfile 없는 설치
-lockfile 없이 설치한 샘플은 의존성의 버전 범위를 다시 해석합니다. 지원 목록에 없는 버전(예: `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)이 잡히면 그 앱의 빌드는 `NU0010`으로 실패합니다. 새 버전을 지원하려면 그 버전으로 차등 테스트를 다시 돌리고 목록에 추가합니다.
+**범위 안의 새 버전은 매일 차등 테스트합니다.** [drift 워크플로](./verification#the-drift-workflow)가 lockfile 없이 모든 범위의 최신 버전을 설치하고 두 빌드 모드로 차등 테스트를 실행합니다. 다르게 응답하는 릴리스가 나오면 그날 워크플로가 실패합니다. 그러면 새 동작을 지원하거나, 그 릴리스 아래로 상한을 낮춥니다.
+
+**정확히 고정한 두 개: `mime-types` 3.0.2와 `mime-db` 1.54.0.** 런타임의 Content-Type 표가 이 둘에서 생성되고, 새 `mime-db`는 차등 테스트가 요청하지 않는 확장자의 타입을 바꿉니다. 그래서 다른 버전은 옛 타입으로 응답하는 대신 빌드를 실패시킵니다(drift 워크플로도 릴리스 당일 실패합니다). 갱신은 표를 다시 생성하고 고정 버전을 옮기는 것입니다.
+
+::: warning 0.2.0에서 바뀐 점
+0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다.
 :::
 
-**예외: `@nestjs/observe`는 테스트한 범위**(오너 결정)입니다. `nest new`는 `^0.3.0`을 쓰고 Observe는 90일 동안 35번 릴리스됐으므로, 정확한 버전에 고정하면 새로 만든 앱이 릴리스 며칠 뒤마다 모두 실패합니다. 범위는 측정하고 차등 테스트한 0.3.30에서 시작해, 0.x 패키지의 다음 마이너인 0.4.0 전에서 끝납니다. 재현하는 것은 작고, 달라질 수 있는 곳에서 비교합니다. 매번 실행하는 `difftest/observe.mjs`, 그리고 push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만드는 CI 워크플로입니다. 다른 버전은 `NU0010`으로 실패합니다: `@nestjs/observe 0.3.29 is installed; nest-ultrafast supports >=0.3.30 <0.4.0`.
+범위는 `@nestjs/observe`가 먼저 가졌습니다(0.2.0). `nest new`는 `^0.3.0`을 쓰고 Observe는 90일 동안 35번 릴리스됐으므로, 정확한 버전에 고정하면 새로 만든 앱이 릴리스 며칠 뒤마다 모두 실패했습니다. drift 워크플로 말고도, 재현하는 것은 매번 실행하는 `difftest/observe.mjs`와, push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만드는 CI 워크플로가 비교합니다.
 
 ## @nestjs/serve-static {#nestjs-serve-static}
 
@@ -123,7 +127,7 @@ export class AppModule {}
 
 ## 패키지 추가하기 {#adding-a-package}
 
-1. `frontend/lib/packages/<name>.mjs`: `{ specifier, versions, runtime, help, modules }`를 export하고, 각 옵션을 읽으며 지원하지 않는 옵션은 이름을 밝혀 모두 보고합니다. `PACKAGES`에 추가합니다.
+1. `frontend/lib/packages/<name>.mjs`: `{ specifier, versions, runtime, help, modules }`를 export합니다. `versions`는 차등 테스트한 버전부터 다음 메이저 전까지이고, `runtime`의 패키지마다 범위를 적습니다([버전 정책](#version-policy)). 각 옵션을 읽으며 지원하지 않는 옵션은 이름을 밝혀 모두 보고합니다. `PACKAGES`에 추가합니다.
 2. `crates/nest-ultrafast-translate/src/packages/<name>.rs`: `Package`를 구현하고, 옵션을 `deny_unknown_fields`가 붙은 타입 구조체로 파싱하고, `PACKAGES`에 추가합니다.
 3. `crates/nest-ultrafast-runtime/src/packages/<name>/`: 코어의 확장 지점 위에 동작을 구현합니다. npm 코드를 옮긴 헬퍼는 `tests/` 파일에서 Node와 비교합니다.
 4. 지원하는 모든 옵션을 쓰는 차등 테스트 앱, 코퍼스 앱의 케이스, 그리고 진단 레퍼런스의 패키지 행.

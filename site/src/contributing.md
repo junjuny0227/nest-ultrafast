@@ -39,7 +39,8 @@ npm/                              the npm packages: nest-ultrafast (launcher, pl
                                   @nest-ultrafast/<platform> template; launcher tests
 scripts/npm/                      pack.mjs (assembles and packs the packages), registry.mjs (local registry)
 scripts/release/                  the release's steps: stage, version, publish, e2e, docker-e2e
-scripts/ci/                       nest-new.mjs: a fresh nest new app, checked, built and compared
+scripts/ci/                       nest-new.mjs: a fresh nest new app, checked, built and compared;
+                                  drift.mjs: the newest versions inside the supported ranges, difftested
 examples/docker/                  a Nest app as one binary on distroless
 docs/                             architecture, diagnostics, difftest, benchmarks, releasing
 site/                             this documentation site (VitePress)
@@ -63,6 +64,7 @@ node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
 node difftest/observe.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
+node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions, both modes (the drift workflow)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
 npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
 ```

@@ -9,7 +9,19 @@ nest-ultrafast fails the build for source code it cannot translate exactly. Some
 
 ## What the behavior is compared against
 
-The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**. `ValidationPipe` is reproduced over class-transformer 0.5 and class-validator 0.15, and each [supported package](./packages) is pinned to exact versions (`@nestjs/observe` to the tested range `>=0.3.30 <0.4.0`); any other installed version fails the build with `NU0010`. The default app of `nest new` was checked as `@nestjs/cli` 12.0.15 scaffolds it, and a CI workflow checks a fresh one with the newest 12.x on every push and daily.
+The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**, and the whole difftest also matched on NestJS 12.6.2 (656/656 cases in both build modes; macOS arm64, Apple M5, Node 26.13.0), the version every corpus sample pins. `ValidationPipe` is reproduced over class-validator 0.15.1 and class-transformer 0.5.1. The default app of `nest new` was checked as `@nestjs/cli` 12.0.15 scaffolds it, and a CI workflow checks a fresh one with the newest 12.x on every push and daily.
+
+Since 0.2.1 (on `main` today), the build checks Nest core where the app calls `NestFactory.create()`, the same way it checks a [supported package](./packages#version-policy): each accepts the tested version up to the next major (for a 0.x package, the next minor).
+
+| Checked | Range |
+| --- | --- |
+| `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` | `>=12.6.2 <13.0.0` |
+| `express` (loaded by `@nestjs/platform-express`) | `>=5.3.0 <6.0.0` |
+| `rxjs` (observables in handlers and interceptors) | `>=7.8.2 <8.0.0` |
+| `class-validator`, `class-transformer` (where `new ValidationPipe()` is) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
+| `class-transformer` (where `ClassSerializerInterceptor` is) | `>=0.5.1 <0.6.0` |
+
+Any other installed version, and any prerelease, fails the build with [`NU0010`](./diagnostics#nu0010). An app on NestJS 12.0 to 12.6.1, which 0.2.0 built, now fails: those versions were never tested. Express's own dependencies (qs, body-parser, router, path-to-regexp, ...) are not checked one by one; the [drift workflow](./verification#the-drift-workflow) installs the newest version inside every range, and whatever Express then resolves, every day, and runs the difftest in both modes.
 
 Both build modes are compared: [engine mode](./how-it-works#engine-mode), the default, and the native build (`--native`) run the same lowered program on the same runtime and match real Nest on the same cases, in the difftest and in the corpus, and the differences below apply to both. What the lowering cannot express fails both with `NU0011`.
 

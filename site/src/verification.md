@@ -1,6 +1,6 @@
 ---
 title: Verification
-description: How nest-ultrafast checks that a translated app answers like real NestJS - the differential test, the wiring and shutdown checks, the corpus of nestjs/nest samples, and CI.
+description: How nest-ultrafast checks that a translated app answers like real NestJS - the differential test, the wiring and shutdown checks, the corpus of nestjs/nest samples, CI and the daily drift workflow.
 ---
 
 # Verification
@@ -127,3 +127,13 @@ The other **31 apps stop with located diagnostics** (`unsupported`); none instal
 The release workflow (`.github/workflows/release.yml`) runs the same install-and-run checks on all six platforms before anything is published.
 
 The full corpus is run by hand and its results are committed; CI runs the matching apps as a guard. Performance is measured separately, by hand, by the [benchmark](./benchmarks); the "spawn to first TCP accept" time the difftest prints for both servers is a single sample from a correctness run, not a measurement.
+
+### The drift workflow
+
+[`.github/workflows/drift.yml`](https://github.com/junjuny0227/nest-ultrafast/blob/main/.github/workflows/drift.yml) (since the [tested-range version policy](./packages#version-policy)) runs daily at 04:47 UTC, by hand, and on every push to `main` that changes a range or the workflow. It watches the versions the build accepts but the committed lockfile does not install: [`scripts/ci/drift.mjs`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/ci/drift.mjs) reads every range from the frontend's registries (Nest core, `ValidationPipe`'s packages and each supported package with what it runs, so a new package or range is picked up without touching the script), makes each one an npm `override`, and installs the newest version inside it with no lockfile. It prints, per range, the tested floor, the lockfile's version and the installed one (`tested`, `newer than tested` or `OUT OF RANGE`), also in the job summary, and then runs on that install:
+
+1. `nest-ultrafast check` on every difftest app: any `NU0010` fails it;
+2. per build mode, engine and native: `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs` and `observe.mjs`;
+3. `cargo test -p nest-ultrafast-runtime --test serve_static --test config`, which compare the runtime's ports of npm code (send's helpers, the mime-types table, dotenv's parser, es-toolkit's `toPath`) with the installed packages.
+
+Any difference with real Nest, or any step that fails, turns it red, the day the release is published and with no push here. The exact pins (`mime-types`, `mime-db`) get no override: a new `mime-db` fails the check step instead. Locally, `node scripts/ci/drift.mjs` does the same in a scratch copy of the checkout (`--mode engine` for one mode, `--pin name@version` to measure one version, such as a new floor). On macOS arm64 (Apple M5, Node.js 24.21.0, 2026-12-14) it took about 4.5 minutes and installed `@nestjs/*` 12.6.3 (floor 12.6.2), `dotenv` 18.0.10 (floor 18.0.3) and `es-toolkit` 1.54.0 (floor 1.53.1), everything else at its floor; `check` reported no diagnostic, and the difftest matched 656/656 in each mode, with wiring 14/14, shutdown 3/3 and observe 6/6 in both. Pinned to `keyv` 6.2.0, above its range, it failed: one app refused and 11 `NU0010`.

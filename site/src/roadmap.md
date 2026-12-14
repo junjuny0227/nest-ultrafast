@@ -25,10 +25,12 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 11. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
 12. **M9**, real applications. The first part is done and released in 0.2.0:
     - the default app of `nest new` builds unchanged and matches real Nest in both modes, with [`@nestjs/observe`](./packages#nestjs-observe) reproduced unconnected (it never sends telemetry; what would connect it fails at build or at startup) and `NestFactory.create()` options read one by one ([`NU0006`](./diagnostics#nu0006));
-    - [`@nestjs/config`](./packages#nestjs-config) 12.1.1 with real `.env` files and `process.env` semantics, and `process.env.NAME` in translated code;
+    - [`@nestjs/config`](./packages#nestjs-config) (difftested on 12.1.1) with real `.env` files and `process.env` semantics, and `process.env.NAME` in translated code;
     - the difftest grew to 15 apps, 656/656 in both modes, `difftest/observe.mjs` compares Observe's log lines (6/6), and a CI workflow scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily.
 
     The corpus stayed at 8/39 build, 6 match: the one sample that uses `@nestjs/config` (`39-file-storage`) still needs `@nestjs/storage` and more, and the `nest new` app is not a sample. Next in M9: what the corpus data says unblocks the most, and the `@nestjs/config` options real apps use next (`expandVariables`, injecting a namespace by `KEY`).
+
+    On `main`, for the next release (0.2.1): a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
 
 ## Next
 

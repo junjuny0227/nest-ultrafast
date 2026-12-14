@@ -1,6 +1,6 @@
 ---
 title: 검증
-description: 번역된 앱이 실제 NestJS처럼 응답하는지 nest-ultrafast가 확인하는 방법. 차등 테스트, 연결·종료 검사, nestjs/nest 샘플 코퍼스, CI.
+description: 번역된 앱이 실제 NestJS처럼 응답하는지 nest-ultrafast가 확인하는 방법. 차등 테스트, 연결·종료 검사, nestjs/nest 샘플 코퍼스, CI, 매일 실행하는 drift 워크플로.
 ---
 
 # 검증
@@ -127,3 +127,13 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 릴리스 워크플로(`.github/workflows/release.yml`)는 무엇이든 배포하기 전에 같은 설치·실행 검사를 여섯 플랫폼 모두에서 실행합니다.
 
 전체 코퍼스는 직접 실행하고 결과를 커밋하며, CI는 일치하는 앱을 가드로 실행합니다. 성능은 [벤치마크](./benchmarks)가 CI와 따로, 직접 실행해 측정합니다. 차등 테스트가 두 서버의 "spawn부터 첫 TCP accept까지" 시간을 출력하지만, 이는 정확성 검사 중 얻은 표본 하나일 뿐 측정값이 아닙니다.
+
+### drift 워크플로 {#the-drift-workflow}
+
+[`.github/workflows/drift.yml`](https://github.com/junjuny0227/nest-ultrafast/blob/main/.github/workflows/drift.yml)([테스트한 범위 버전 정책](./packages#version-policy)과 함께 추가)은 매일 04:47 UTC, 수동 실행, 그리고 범위나 워크플로를 바꾸는 `main` push마다 실행됩니다. 빌드는 받아들이지만 커밋된 lockfile은 설치하지 않는 버전을 지켜봅니다. [`scripts/ci/drift.mjs`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/ci/drift.mjs)가 프론트엔드 레지스트리에서 모든 범위(Nest 코어, `ValidationPipe`의 패키지, 지원하는 각 패키지와 그것이 실행하는 패키지)를 읽어(새 패키지나 범위는 스크립트를 고치지 않아도 포함됨) 각각 npm `override`로 만들고, lockfile 없이 범위 안의 최신 버전을 설치합니다. 범위마다 테스트한 하한, lockfile의 버전, 설치된 버전(`tested`, `newer than tested`, `OUT OF RANGE`)을 출력하고(job 요약에도), 그 설치 위에서 다음을 실행합니다.
+
+1. 모든 차등 테스트 앱에 `nest-ultrafast check`. `NU0010`이 하나라도 있으면 실패합니다.
+2. 빌드 모드(엔진, 네이티브)마다 `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs`.
+3. `cargo test -p nest-ultrafast-runtime --test serve_static --test config`. 런타임이 옮긴 npm 코드(send의 헬퍼, mime-types 표, dotenv의 파서, es-toolkit의 `toPath`)를 설치된 패키지와 비교합니다.
+
+실제 Nest와 다른 응답이 하나라도 있거나 어느 단계든 실패하면, 이 저장소에 push가 없어도 릴리스 당일 실패합니다. 정확히 고정한 것(`mime-types`, `mime-db`)에는 override를 두지 않으므로, 새 `mime-db`는 check 단계를 실패시킵니다. 로컬에서는 `node scripts/ci/drift.mjs`가 체크아웃의 임시 복사본에서 같은 일을 합니다(`--mode engine`은 한 모드만, `--pin name@version`은 새 하한 같은 한 버전을 측정). macOS arm64(Apple M5, Node.js 24.21.0, 2026-12-14)에서 약 4.5분 걸렸고, `@nestjs/*` 12.6.3(하한 12.6.2), `dotenv` 18.0.10(하한 18.0.3), `es-toolkit` 1.54.0(하한 1.53.1)을 설치했으며 나머지는 모두 하한 그대로였습니다. `check`는 진단을 보고하지 않았고, 차등 테스트는 모드마다 656/656, 연결 14/14, 종료 3/3, observe 6/6이 두 모드에서 일치했습니다. 범위 위인 `keyv` 6.2.0으로 고정하면 실패했습니다. 앱 하나가 거부됐고 `NU0010`이 11개였습니다.
