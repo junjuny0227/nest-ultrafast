@@ -1287,9 +1287,9 @@ npm i -D nest-ultrafast
 npx nest-ultrafast build     # dist/app
 ```
 
-Nothing is published yet: the packages are built and tested against a local registry
-until the owner creates the npm account and the `nest-ultrafast` org; the release
-workflow and the owner's steps are in [releasing.md](releasing.md).
+Version 0.1.0 of all seven packages was published on npm on 2026-12-14, by hand, as
+[releasing.md](releasing.md#first-release-as-it-went) describes; the release workflow
+and the owner's steps for later releases are there too.
 
 ### The packages
 
@@ -1427,7 +1427,8 @@ The Cargo workspace version (`[workspace.package] version` in `Cargo.toml`) is t
 version: the CLI and the engine print it, and `scripts/npm/pack.mjs` writes it into every
 `package.json`. All seven packages are released together at that version, the main
 package pins each platform package at exactly it, and the CLI refuses a main package of
-another version. The first release is **0.1.0** (0.0.1 was the unreleased checkout).
+another version. The first release is **0.1.0** (0.0.1 was the unreleased checkout),
+published 2026-12-14.
 
 ### Packing and testing
 
