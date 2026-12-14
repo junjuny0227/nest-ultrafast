@@ -26,14 +26,32 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
 
 ### frontend: facts about the TypeScript program
 
-- Loads the project the way `nest build` does: `tsconfig.build.json` (else
-  `tsconfig.json`), plus `sourceRoot`/`entryFile` from `nest-cli.json` (defaults `src`
-  and `main`).
+- Loads the project the way `nest build` and `nest start` do (`project.mjs`, whose top
+  comment cites the `@nestjs/cli` 12 code it follows): `nest-cli.json` or, without one,
+  the Nest monorepo workspace whose project has the directory as `root`; the tsconfig its
+  `tsConfigPath` names, else a tsc builder's `configPath`, else `tsconfig.build.json`,
+  else `tsconfig.json`; for a solution-style tsconfig (`files: []` and `references`), the
+  first referenced project whose program holds the entry; and as the entry the source
+  file TypeScript emits to the file `nest start` runs (`<outDir>/<sourceRoot>/<entryFile>.js`,
+  found with `ts.getOutputFileNames`), else `<sourceRoot>/<entryFile>.ts`
+  ([NU0008](diagnostics.md#nu0008-project-setup)). Rejected: guessing the layout from the
+  file system, which read another program than the one the app builds on 6 apps of the
+  real-app corpus.
 - Runs a full type check. A program that `tsc` rejects is reported as `NU0000` and is
   not translated. The check uses the frontend's own TypeScript (6.0.3), not the
-  application's; the [real-app corpus](../corpus/real/README.md#the-drop-in-headline-and-typescript-6)
-  showed that this makes many apps on TypeScript 5 stop here although their own `tsc`
-  passes ([known issues](diagnostics.md#nu0000-typescript-error)).
+  application's ([why](#why-typescript-6)), but reads the tsconfig with the rules of the
+  TypeScript major the application installs: for TypeScript 5, the `TYPESCRIPT_5` table
+  in `project.mjs` gives the options the tsconfig leaves unset TypeScript 5's defaults
+  (derived by diffing TypeScript 6.0.3's `computedOptions` and deprecations against
+  5.9.3's) and keeps what `composite` implied when it turns `composite` off to emit in
+  memory. On the [real-app corpus](../corpus/real/README.md#typescript-5-apps), 12 of the
+  13 apps whose own `tsc` passes but stopped here now get past it
+  ([NU0000](diagnostics.md#nu0000-typescript-error)).
+- Runs in a Node process the CLI starts with `--max-old-space-size=16384`: the largest
+  corpus app (twenty, about 70,700 type errors) needs about 6 GB, more than Node's
+  default heap. It is a limit, not a reservation; `NEST_ULTRAFAST_NODE_OPTIONS` replaces
+  it. Rejected: sizing it from the machine's memory, which needs a crate or a second
+  Node start for a number that only caps growth.
 - Identifies decorators and `NestFactory` by **symbol resolution**: where the symbol is
   declared (`@nestjs/common`, `@nestjs/core`), not its local name. So
   `import { Get as Read }` works, and a local function named `Get` is not mistaken for
@@ -225,11 +243,19 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   constructor.
 - `js/crypto.rs`: `randomUUID()` of `node:crypto`, a version-4 UUID from the operating
   system's random source (`/dev/urandom`), formatted as Node does.
-- `server.rs`: a hyper HTTP/1.1 server on a multi-threaded tokio runtime. It binds
-  dual-stack IPv6 if possible, like Node, and falls back to IPv4. Header values are read
-  as Latin-1, as Node does. After `listen`, it runs the bootstrap's remaining statements;
+- `server.rs`: a hyper HTTP/1.1 server on a multi-threaded tokio runtime. Without a
+  host it binds dual-stack IPv6 if possible, like Node, and falls back to IPv4; with one
+  (`app.listen(port, host)`) it resolves and binds that. Header values are read as
+  Latin-1, as Node does. After `listen`, it runs the bootstrap's remaining statements;
   if they throw (an ES module's `module.hot`), it prints the error and exits with 1, as
-  Node does for the rejected `bootstrap()`.
+  Node does for the rejected `bootstrap()`, or with the status of the bootstrap's
+  `.catch()` handler ([The bootstrap](#the-bootstrap-maints)).
+- `cors.rs`: the `cors` middleware (2.8) that Nest's Express adapter mounts for
+  `app.enableCors()` and the `cors` option, before the body parsers.
+- `log.rs`: Nest's `Logger` as far as the binary writes its lines: `ConsoleLogger`'s
+  reading of the arguments, the levels (`Logger.overrideLogger()`, `NEST_LOG_LEVEL`),
+  the `bufferLogs` buffer and its flush, and the request hook `@nestjs/observe` uses to
+  end a line with the trace id.
 - `signal.rs`: `app.enableShutdownHooks()`. The signal handler (installed with
   `signal(2)`) only writes the signal's number to a socket pair; the accept loop reads
   it, stops accepting and runs Nest's `close(signal)`: `onModuleDestroy`,
@@ -244,6 +270,55 @@ A few request shapes are not implemented (urlencoded bracket keys, compressed bo
 UTF-16/UTF-32 JSON). The runtime answers them with a 500 and a message on stderr instead
 of answering something different from Nest; see
 [diagnostics.md](diagnostics.md#requests-the-build-cannot-see).
+
+## The bootstrap (`main.ts`)
+
+`frontend/lib/bootstrap.mjs` reads the entry file and the bootstrap function; nothing of
+them runs at build time. What it reads splits into what is known when the application is
+built and what only the started binary knows:
+
+- **At build time**: the root module, the enhancers of `useGlobal*()`, the global prefix
+  and its exclusions, the CORS options, the `NestFactory.create()` options, the shutdown
+  signals, the `.catch()` handler's exit status. They must be literals or `const`s of
+  literals (`isPure`), so the build can fold them; the prefix in particular is part of
+  every route's path, which the translator joins once. A prefix from `process.env` or
+  `ConfigService` is a diagnostic that says so. Rejected: building the route table when
+  the binary starts, which would move Nest's path joining and exclusions from the
+  translator into the runtime for one call.
+- **When the binary starts**: `process.env` reads, `ConfigService` values,
+  `app.get(Provider)` calls and `Logger` lines. `BootCode` compiles the statements
+  between `NestFactory.create()` and `app.listen()` into one function of the program
+  (`Bootstrap::before_listen` in LIR), with `compileExpression` for the pure leaves, so
+  the port and host can be computed from configuration and the provider methods run on
+  the container's instances. It runs once the instances exist and before the lifecycle
+  hooks, where Nest's `listen()` runs `init()`. The port follows Node's
+  `server.listen()` (`runtime/tests/listen_port.rs` compares it with Node on generated
+  values).
+
+Three choices, and what they replaced:
+
+- **`bootstrap().catch()` must end with `process.exit()`.** Then the exit status of a
+  failed start is the handler's, whatever is still open. A handler that only sets
+  `process.exitCode` leaves the decision to Node's event loop: Node exits when nothing
+  is left open, which depends on what the failed start left behind (a listening socket,
+  timers). Rejected: modelling Node's open handles to guess that; such handlers are a
+  diagnostic instead.
+- **The `cors` middleware is reproduced, not configured.** `runtime/src/cors.rs`
+  follows `cors` 2.8.6 option by option, and the headers it sets keep their place right
+  after `X-Powered-By`, also when the handler later sets the same header, as Express's
+  `setHeader()` does. An answered preflight is a 204 with `Content-Length: 0`, and hyper
+  never writes `Content-Length` on a 204 or 304. `server.rs` therefore sends a marker
+  header of the same length (`x-nu-zero-len0`) in its place, and the connection's writer
+  renames it on the wire; it scans the bytes only while such a response is on its way.
+  Rejected: a documented known difference, since every app with CORS would differ on
+  every answered preflight.
+- **Nest's `Logger` is reproduced in `log.rs`, Nest's own startup lines are not.** The
+  application's lines (levels, contexts, the static methods, `bufferLogs`,
+  `useLogger()`) are what an operator reads, so `difftest/startup.mjs` compares them with
+  real Nest; Nest's `[InstanceLoader]`/`[RoutesResolver]` lines describe Nest's own work,
+  which the binary does not do ([known differences](diagnostics.md#known-differences)).
+  A logger object (pino, an application class) would run code the build does not
+  translate, so it is a diagnostic.
 
 ## Guards, interceptors and pipes
 
@@ -852,19 +927,24 @@ dropped:
   the registry's `factories`); an instrument without `ObserveModule` imported is
   accepted, because real Nest then shows nothing either (measured);
 - an option given with Nest 12's default value changes nothing and is accepted:
-  `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`,
-  `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`,
-  `return503OnClosing: false` and `snapshot: false` (checked in `@nestjs/core`: e.g.
-  `appOptions.bodyParser !== false`, `!!appOptions.rawBody`, `autoFlushLogs ?? true`);
-- any other value of those, `logger`, `httpsOptions`, `cookies`, `forceConsole`,
+  `autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`,
+  `preview: false`, `rawBody: false`, `return503OnClosing: false` and `snapshot: false`
+  (checked in `@nestjs/core`: e.g. `appOptions.bodyParser !== false`,
+  `!!appOptions.rawBody`, `autoFlushLogs ?? true`);
+- on `main`, `abortOnError` with either value (a failed start ends with status 1 either
+  way: Nest logs and exits, or the rejection of `bootstrap()` is unhandled), `bufferLogs`
+  with either value, `logger` as an array of levels, `true` or `false`, and `cors` as
+  `true`, `false` or the options of `app.enableCors()`
+  ([The bootstrap](#the-bootstrap-maints));
+- any other value of those, a logger object, `httpsOptions`, `cookies`, `forceConsole`,
   `moduleIdGeneratorAlgorithm`, `routeConflictPolicy`, `routeResolutionStrategy`,
   an option Nest does not have, and an HTTP adapter as the second argument (`new
   FastifyAdapter()`) are `NU0006` at the option, each saying why.
 
-`logger` is the one a real app is most likely to pass. It is rejected rather than
-honored because the binary writes Nest's logger lines in a form of its own, so log
-levels would filter lines that are already different; supporting it means reproducing
-`ConsoleLogger` first.
+`logger` is the one a real app is most likely to pass. Until `log.rs` reproduced
+`ConsoleLogger`'s levels, it was rejected, because log levels would have filtered lines
+that were already different; a logger object still is, because it runs code the build
+does not translate.
 
 ### Why it looks like this
 
@@ -886,7 +966,11 @@ levels would filter lines that are already different; supporting it means reprod
   The package's behavior is reimplemented instead, and difftested against the real one.
 - **Rejected: embedding a JavaScript engine for packages.** It would keep Node's
   behavior by running Node's code, and lose the point of the project (no JavaScript at
-  run time).
+  run time). The [JS-interop spike](design/js-interop-spike.md) measured it: QuickJS
+  adds 1.9 MB but runs package code 4 to 19 times slower than Node, V8 runs at Node's
+  speed but adds 44 MB, and no engine brings Node's API, which 120 of the 410 npm
+  packages the real-app corpus calls need; its recommendation is not to make interop the
+  next milestone.
 - **Rejected: serving static files from a route.** A route answers by method and path;
   `express.static` is `app.use()` middleware that runs after every route, answers
   `405` for other methods, falls through or passes errors on, and is followed by
@@ -1117,8 +1201,10 @@ them at startup from data.
 `crates/nest-ultrafast-lir` holds the types both sides depend on (translate writes
 them, the engine reads them), and nothing else: no runtime, no Nest semantics.
 
-- **`Program`**: `bootstrap` (port, global prefix, shutdown signals, the statements
-  after `listen()`, the middleware package modules mount), `graph` (modules, classes,
+- **`Program`**: `bootstrap` (port, host, global prefix, shutdown signals, CORS, the
+  `logger` option and `bufferLogs`, the statements before and after `listen()`, the
+  `app.get()` providers, the `.catch()` handler's status and lines, the middleware
+  package modules mount), `graph` (modules, classes,
   providers, exports, symbols: the container's input as data), `classes` (each class's
   fields in constructor order, its hooks, its methods by name), `functions` (every
   method, handler, `useFactory`, `useValue`, field initializer, metadata value, module
@@ -1132,14 +1218,15 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 3: LIR 1 had no enhancers, entities or packages,
-LIR 2 no `process.env` global)
+**Versioning.** `LIR_VERSION` (now 5: LIR 1 had no enhancers, entities or packages,
+LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
+LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
 the payload trailer carries the version, so the engine refuses another one before
 parsing; and `decode()` reads the JSON's `lirVersion` before the rest, so a newer
-program is reported as "built for LIR version 3" rather than as an unknown field.
+program is reported as "built for LIR version 5" rather than as an unknown field.
 Then `verify()` checks every index (functions, slots, fields, dependencies, closures,
 classes, modules, tokens) and that `await` appears only in async functions, so the VM
 can index without checks and a corrupt payload fails at startup, not in a request.
@@ -1444,17 +1531,18 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all fifteen apps match real Nest in
-engine mode (656/656 cases, the default `nest new` app and the three `@nestjs/config`
-apps included since M9), and so do the
-14 wiring errors, the 3 shutdown signals and the 6 checks of Observe's log lines
-(`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
-`difftest/observe.mjs`, engine mode by default; `--native` runs the same checks on the
-native build). In the corpus, the
+Everything the native backend runs: in difftest, all 23 apps match real Nest in engine
+mode (752/752 cases at `0f99d65`, the default `nest new` app, the three
+`@nestjs/config` apps and, on `main`, the eight `main.ts` apps included), and so do the
+14 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines and the 47
+startup scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`,
+`difftest/shutdown.mjs`, `difftest/observe.mjs`, `difftest/startup.mjs`, engine mode by
+default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend ([corpus/real/README.md](../corpus/real/README.md#results)).
+in the frontend, also measured again at `0f99d65`
+([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
 `ExecutionContext` or a `CallHandler`, and a package whose middleware the lowering
@@ -1732,7 +1820,9 @@ http://127.0.0.1:4875/`.
   JavaScript, in the main package.
 - **The app's own TypeScript.** The frontend's facts depend on the checker's behaviour
   and API, and it is tested with one version. An app on TypeScript 5 would get a reader
-  nobody tested; npm already installs two versions side by side when they differ.
+  nobody tested; npm already installs two versions side by side when they differ. What
+  differs for such an app is mostly how its tsconfig is read, and that the frontend
+  reproduces from the installed major ([frontend](#frontend-facts-about-the-typescript-program)).
 - **Only musl builds for Linux** (they are static and run on glibc systems too). The
   glibc builds are what the CI's difftest runs on, and musl's allocator is known to be
   slower for multi-threaded servers (not measured here), so glibc hosts get glibc
@@ -1779,6 +1869,16 @@ the type checker for symbol resolution, and `ts.getDecorators`. TypeScript 7 (th
 native port) drops that JavaScript API. 6.x is the last line that has it, so the version
 stays pinned until there is a replacement. The IR boundary keeps that switch local to
 `frontend/`.
+
+Apps still on TypeScript 5 (24 of the 41 measured real-app corpus apps) are read with
+this TypeScript but with TypeScript 5's tsconfig rules (the `TYPESCRIPT_5` table in
+`frontend/lib/project.mjs`), chosen from the TypeScript the app installs: the defaults
+TypeScript 6 changed (`strict`, `types`, `esModuleInterop`, module resolution, the
+inferred `rootDir`) are what stopped those apps, not the checker. Rejected: loading the
+app's own TypeScript 5 (see [Distribution](#rejected-alternatives-1)), and asking users
+to edit their tsconfig (not drop-in). What remains is a checker difference no option
+turns off (one corpus app), which the diagnostic's help names; TypeScript 4 apps get
+TypeScript 6's rules (none in the corpus, no compiler to prove a table against).
 
 ## Why JavaScript semantics live in the runtime
 

@@ -93,16 +93,21 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all fifteen apps match in both modes (656/656 each),
-the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45), `providers`
-(43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56), `serve-static`
-(60/60), `cache-manager` (60/60) and `event-emitter` (30/30), and the five of M9,
-`nest-new` (18/18), `observe` (15/15), `config` (76/76), `config-override` (10/10) and
-`config-ignore` (6/6). (M6 kept the list of engine-mode apps in `difftest/engine.json`;
-M7 removed it.)
+always runs. The table is empty: all 23 apps match in both modes (752/752 each, at
+`0f99d65`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+`providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
+`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (30/30), the five of
+M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
+`config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps on
+`main`, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
+`cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
+`bootstrap-config` (7/7) and `bootstrap-logger` (4/4). (`difftest/apps/bootstrap-quiet`
+has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
+`difftest/engine.json`; M7 removed it.)
 
-`node difftest/wiring.mjs`, `node difftest/shutdown.mjs` and `node difftest/observe.mjs`
-(below) take the same flags and match 14/14, 3/3 and 6/6 in both modes. The wiring is checked before anything is lowered,
+`node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`
+and `node difftest/startup.mjs` (below) take the same flags and match 14/14, 3/3, 6/6
+and 47/47 in both modes. The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -373,6 +378,44 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   process's variables are seen, through `get`, `getOrThrow`, `process.env` and a
   `useFactory` provider. See `difftest/cases/config-ignore.json`.
 
+The `main.ts` apps (M9, on `main`, not in 0.2.1): each one's bootstrap is written the way
+the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
+`difftest/startup.mjs` ([below](#startup-maints)) compares its startup too.
+
+- `difftest/apps/bootstrap-forms`: **12/12 matched**. An exported `const` async arrow
+  bootstrap, `const`s of literals and `process.env` reads in the entry file and the
+  function, the port as `Number(process.env.PORT ?? DEFAULT_PORT)`, the global prefix
+  from a `const`, `bufferLogs: true` and `abortOnError: false`.
+- `difftest/apps/bootstrap-imported`: **6/6 matched**. The bootstrap imported from
+  `server.ts`, whose `const`s it reads, and a prefix computed from `const`s at build time.
+- `difftest/apps/cors-default`: **16/16 matched**. `app.enableCors()` with the
+  middleware's defaults (any origin, preflights answered with 204 and the requested
+  headers reflected), the host from `process.env.BIND_HOST ?? '0.0.0.0'`, and
+  `bootstrap().catch()` exiting with 1.
+- `difftest/apps/cors-options`: **19/19 matched**. The `cors` option of
+  `NestFactory.create()` with a list of origins, `methods` and `allowedHeaders` as
+  arrays, `exposedHeaders`, `credentials` and `maxAge`, under a global prefix; the host
+  `'::'`.
+- `difftest/apps/cors-continue`: **16/16 matched**. `origin: true` (the request's origin
+  reflected) with `preflightContinue`, so preflights reach the routes; `exposedHeaders`
+  naming `Vary`.
+- `difftest/apps/cors-fixed`: **16/16 matched**. One fixed origin, `methods` as a
+  string, an empty `allowedHeaders`, a zero `maxAge` and `optionsSuccessStatus: 200`.
+  The four CORS apps share 16 cases: requests without an `Origin`, with an allowed one
+  and with another, a route's own `Vary` and exposed header, `HEAD`, a JSON `POST`,
+  malformed JSON, an `HttpException` and Nest's 404 with an `Origin`, and preflights
+  (with requested method and headers, from another origin, without an `Origin`, with two
+  request-headers lines, on a path with no route, with a body that does not parse);
+  `cors-options` adds three for its list of origins.
+- `difftest/apps/bootstrap-config`: **7/7 matched**. The port and host from
+  `ConfigService` (`getOrThrow('app.port', { infer: true })`,
+  `get('BIND_HOST', '127.0.0.1')`), a provider got with `app.get()` whose state the
+  controller then shows (the same instance), `Logger` lines with `bufferLogs: true`.
+- `difftest/apps/bootstrap-logger`: **4/4 matched**. The `logger` option with levels,
+  `new Logger(context)`, the static `Logger`, `app.useLogger()` with levels, a `Logger`
+  and `false`, the port from `app.get(ConfigService).get('PORT')`; its lines are
+  compared by `startup.mjs`.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -411,6 +454,47 @@ listeners of equal priority were temporarily registered in reverse discovery ord
 frontend dropping `registerAs()` names (66/76); for Observe, the runtime ignoring
 `x-request-id` made `observe.mjs` 5/6, and the frontend dropping `instrument` 4/6. All
 changes were reverted afterwards.
+
+## Startup: `main.ts`
+
+`run.mjs` starts each server and then only sends requests; what the bootstrap does
+before and right after it listens is checked by `node difftest/startup.mjs` (on `main`,
+not in 0.2.1; `--native` for the native build, app names to run some, `--show` to print
+what each scenario wrote). Each of its **47 scenarios** starts real Nest
+(`node dist/main.js`) and the binary of a difftest app one after the other on the same
+port, with the scenario's variables, and compares:
+
+- whether it listens, and on which host (`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`,
+  `::`), or, when the start fails, the exit status;
+- what it wrote to stdout: the lifecycle hooks' and the bootstrap's `console.log` lines,
+  `await app.getUrl()` included;
+- the application's `Logger` lines, in the bootstrap and in its `.catch()` handler. Real
+  Nest writes `[Nest] <pid>  - <date>     LOG [Context] message`, `VERBOSE`, `DEBUG`,
+  `LOG` and `WARN` on stdout and `ERROR` and `FATAL` on stderr; the binary writes
+  `nest-ultrafast: LOG [Context] message`, all on stderr. Both are reduced to `LOG
+  [Context] message` and grouped the way Nest's streams split them, each group in the
+  order written. Nest's own startup contexts (`NestFactory`, `InstanceLoader`,
+  `RoutesResolver`, `RouterExplorer`, `NestApplication`, `ExceptionHandler`), which the
+  binary does not print ([known differences](diagnostics.md#known-differences)), are left
+  out, and so is the rest of stderr (a failed start prints Node's stack there).
+
+The scenarios, per app: `bootstrap-config` 10 (variables, `BIND_HOST ::1`,
+`NEST_LOG_LEVEL` set to `warn`, `>=debug` or an invalid value, a hook that throws (the
+buffer flushed, then the `.catch()` lines, exit 4), `getOrThrow` throwing before
+`listen()`, `PORT` not a number, the port taken), `cors-default` 8 (the hosts, a host that
+does not resolve, a hook that throws, the port taken, a throw after `listen()`),
+`bootstrap-forms` 7 (`const`s from the environment, a hook that throws, `PORT` not a
+number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue` 5,
+`cors-options` 4 (`process.exitCode = 2` then `process.exit()`), `bootstrap-logger` 4,
+`bootstrap-quiet` 2 (`logger: false` with `bufferLogs`, `useLogger()` and `flushLogs()`)
+and `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1). **47/47 matched**
+in engine mode and with `--native` (at `0f99d65`, macOS arm64).
+
+**Negative controls** (each reverted): with the global prefix's conditional inverted,
+`bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
+with the exit status after `listen()` forced to 1, `startup.mjs` 30/31 (at the time);
+before the 204 `Content-Length` fix, 6 preflight cases per CORS app failed; before the
+`useLogger()` flush was fixed, `bootstrap-quiet` failed 2/2.
 
 ## Observe's log lines
 
@@ -456,7 +540,8 @@ gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast 
 --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42 on 2026-12-14; 41 stop with located diagnostics, one cannot be installed). An app
+42, measured again at `0f99d65`; 41 stop with located diagnostics, one cannot be
+installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
 
@@ -482,11 +567,14 @@ tests, in the job that caches each difftest app's generated cargo project:
 7. `node difftest/wiring.mjs --native`
 8. `node difftest/shutdown.mjs --native`
 9. `node difftest/observe.mjs --native`
+10. `node difftest/startup.mjs --native`: the `main.ts` startup scenarios
+    ([above](#startup-maints)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
 application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
-`node difftest/shutdown.mjs` and `node difftest/observe.mjs` with no flag. Every app with
+`node difftest/shutdown.mjs`, `node difftest/observe.mjs` and `node difftest/startup.mjs`
+with no flag. Every app with
 a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 
@@ -640,8 +728,8 @@ rejects before Nest sees it. Give such a case an explicit `Content-Length` heade
    `tsconfig.json`, `tsconfig.build.json`, `nest-cli.json` and `src/main.ts`. Pin the
    `@nestjs/*` and `typescript` versions as `hello-world` does. Do not add anything for
    nest-ultrafast: the point is that the app is unchanged.
-2. The app must read its port as `app.listen(process.env.PORT ?? <n>)` (or `||`), because
-   the runner assigns ports through `PORT`.
+2. The app must read its port from `PORT` (`app.listen(process.env.PORT ?? <n>)`, `||`,
+   or `ConfigService`'s `get('PORT')`), because the runner assigns ports through it.
 3. Run `npm install` at the root. The app becomes an npm workspace through the
    `difftest/apps/*` glob.
 4. Add `difftest/cases/<app>.json`. The runner picks up every cases file. A cases file

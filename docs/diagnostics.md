@@ -65,6 +65,12 @@ directory or above it):
   each reason, is `TYPESCRIPT_5` in `frontend/lib/project.mjs`.
 - **TypeScript 6 (or 7) installed**: the tsconfig is read as TypeScript 6 reads it.
 - **No TypeScript installed**: read as TypeScript 6 reads it, and each error's help says so.
+- **TypeScript 4 installed**: read as TypeScript 6 reads it, not with a TypeScript 4
+  table. None of the 41 measured real-app corpus apps installs TypeScript 4 (24 install
+  5.x, 16 6.x, 1 7.x), there is no TypeScript 4 compiler at hand to prove such a table against,
+  and TypeScript 4's default target ES3 and the options TypeScript 5.5 removed cannot be
+  reproduced with TypeScript 6's options anyway (`TYPESCRIPT_5` in `project.mjs` says
+  so).
 
 What no compiler option turns off (a change in TypeScript's checker or its library types
 between 5 and 6) stays an error. For an application on TypeScript 5 its help says where
@@ -76,13 +82,18 @@ error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
    = help: the application installs TypeScript 5.9.3: nest-ultrafast type-checks with TypeScript 6.0.3, reading the tsconfig with TypeScript 5's defaults and rules; if the application's own `tsc` does not report this error, it comes from a TypeScript 5 -> 6 difference no compiler option turns off
 ```
 
-On the [real-app corpus](../corpus/real/README.md#the-drop-in-headline-and-typescript-6)'s
+On `main` (not in 0.2.1). On the [real-app corpus](../corpus/real/README.md#typescript-5-apps)'s
 cached checkouts (`nest-ultrafast check --json` on each app that stopped at `NU0000`, Apple
 M5 Mac, December 2026), 12 of the 13 apps whose own `tsc --noEmit` passes now get past
 `NU0000` (none did before); the 13th has the error above. Of the 11 apps whose own `tsc`
-fails, 10 now get exactly as many errors as their `tsc` reports; on the 11th (twenty,
-about 70,000 errors) the frontend runs out of Node's default heap, which the frontend
-before this change does as well.
+fails, 10 now get exactly as many errors as their `tsc` reports; the 11th, twenty (about
+70,700 errors, from `paths` without a `baseUrl`), ran out of Node's default heap. The
+CLI now starts the frontend with a 16 GB heap limit (`--max-old-space-size=16384`, a
+limit, not a reservation), and twenty's check completes (18 s, 5.9 GB at most on a 32 GB
+M5). `NEST_ULTRAFAST_NODE_OPTIONS` (whitespace-separated Node options) replaces the
+flag, empty means Node's default, and a `NODE_OPTIONS` that sets
+`--max-old-space-size` is left alone. The full corpus, measured again, is in
+[corpus/real/README.md](../corpus/real/README.md#before--after).
 
 `composite` is turned off to emit in memory; what it implied stays (`declaration`, and a
 `rootDir` at the tsconfig's directory), so a composite project with `declarationMap` no
@@ -441,17 +452,134 @@ and ``` `config` is used as a value here (its type is not a class of the applica
 
 ## NU0006: unsupported bootstrap
 
-The entry file (`src/main.ts` unless `nest-cli.json` says otherwise) must declare a
-bootstrap function and call it (`bootstrap();` or `void bootstrap();`). The function
-must contain `const app = await NestFactory.create(RootModule);` (or with options, see
-below), then optionally
-`app.useGlobalPipes(...)`, `app.useGlobalGuards(...)` and `app.useGlobalInterceptors(...)`
-with instances (`new ValidationPipe({ ... })`, `new RolesGuard()`; the enhancer rules of
-NU0001 apply), then `[await] app.listen(port)`. Statements after `await app.listen()`
-are compiled like a method body (NU0004) and run once the server listens; there
-`await app.getUrl()` is the URL Nest prints (`http://[::1]:3000`). An ES module may also
-call it as `await bootstrap();`. The port is a number literal, or `process.env.NAME ??
-<number>` (or `||`).
+The entry file (found the way `nest start` finds it, [NU0008](#nu0008-project-setup))
+must declare a bootstrap function and call it once. The function must contain
+`const app = await NestFactory.create(RootModule);` (or with options, see below), then
+optionally `app.useGlobalPipes(...)`, `app.useGlobalGuards(...)` and
+`app.useGlobalInterceptors(...)` with instances (`new ValidationPipe({ ... })`,
+`new RolesGuard()`; the enhancer rules of NU0001 apply), then `[await] app.listen(port)`.
+Statements after `await app.listen()` are compiled like a method body (NU0004) and run once
+the server listens; there `await app.getUrl()` is the URL Nest prints
+(`http://[::1]:3000`).
+
+On `main` (not in 0.2.1), the forms the [real-app corpus](../corpus/real/README.md) found
+most often are supported too, each compared with real Nest 12.6.3 in both build modes by
+the difftest's cases and by `difftest/startup.mjs`
+([difftest.md](difftest.md#startup-maints)):
+
+- **The function and the call.** `async function bootstrap()` or a `const` of an async
+  arrow function, exported, or imported from another file of the application (that file's
+  top level follows the entry file's rules). It is called as `bootstrap();`,
+  `void bootstrap();`, `await bootstrap();` (an ES module) or `bootstrap().catch(handler)`
+  (also with `void`). The handler is a function written there, of at most one parameter;
+  it may write `console.error`/`console.warn` lines of the error, literals and `const`s,
+  and `Logger` lines that do not read the error, may set `process.exitCode = n`, and must
+  end with `process.exit()` or `process.exit(n)`. A failed start then exits with that
+  status as on Node: before `listen()` (a lifecycle hook throws, a port that is not a
+  number or out of range, a port in use, a host that does not resolve) and after it (the
+  statements after `listen()` throw). Without a handler, a failed start exits with
+  status 1, as Node does for the unhandled rejection.
+- **`const`s.** In the entry file, the bootstrap's file and the function: `const`s of
+  literals, of `process.env` reads, of expressions over them (operators, templates,
+  `?:`) and arrays of them. The listen port and host, the global prefix, CORS options and
+  the statements after `listen()` may read them.
+- **The port** is a number, `process.env.NAME` (alone, `?? number` or `|| number`; the
+  number may be a string such as `'3000'`), one of those inside `Number(...)` or
+  `parseInt(..., 10)`, a `const` holding one, or a value the bootstrap computes from
+  `ConfigService` (below). A port computed from configuration follows Node's
+  `server.listen()`: numeric strings, hex and `1e4` work; one that is not a valid port
+  fails the start with Node's `RangeError` or `TypeError`
+  (`crates/nest-ultrafast-runtime/tests/listen_port.rs` compares this with Node).
+- **The host**, `app.listen(port, host)`: a string, a `const`, `process.env.NAME` (alone,
+  `?? 'host'` or `|| 'host'`; unset or empty listens on every interface, as Node does) or
+  a `ConfigService` value. `await app.getUrl()` follows Nest's `formatAddress`
+  (`0.0.0.0` is printed as `127.0.0.1`, `::` as `[::1]`, an IPv6 address in brackets).
+- **`app.get()`** before `app.listen()`: `app.get(ConfigService)`, also
+  `app.get<ConfigService<Env, true>>(ConfigService)` and `app.get(ConfigService<Env>)`,
+  with `get` and `getOrThrow` (property paths such as `'app.port'`, a default,
+  `{ infer: true }`), and `const`s of their values with the operators, templates and
+  `Number()`/`String()`/`parseInt(x, 10)`; values read after `listen()` are computed
+  again, for `ConfigService` only. And `app.get(SomeService)` of a class a module of the
+  application provides: its synchronous methods are called on the instance Nest's
+  `app.get()` returns, the one the controllers get.
+- **Nest's `Logger`** (`@nestjs/common`): `new Logger()` and `new Logger(context)` (a
+  literal or a `const`) in the entry file or the bootstrap, their `log`, `error`, `warn`,
+  `debug`, `verbose` and `fatal` lines and the static `Logger.*` ones, after
+  `NestFactory.create()`, after `listen()` and in the `.catch()` handler. The arguments
+  are read as `ConsoleLogger` reads them (a last string is the context, one line per
+  message, numbers and booleans inspected). The levels follow the `logger` option (an
+  array of levels, `true` or `false`), `app.useLogger(...)` with `false`, an array of
+  levels or `new Logger(context)` (or a `const` of one), and `NEST_LOG_LEVEL`, with Nest's
+  warning for an invalid value. With `bufferLogs: true` the lines wait until `init()`
+  (which flushes them whether it succeeds or fails), `app.flushLogs()` or
+  `Logger.flush()`; as in Nest, an HTTP application's `useLogger()` does not flush them.
+  The lines go to stderr in the binary's own form ([known differences](#known-differences)).
+- **CORS.** `app.enableCors()`, `app.enableCors(options)` and the `cors` option of
+  `NestFactory.create()` (`true`, `false` or options), with the semantics of the `cors`
+  middleware 2.8.6 that Nest mounts, before the body parsers: `origin` as `'*'`, a fixed
+  string, `true` (the request's origin) or an array of strings; `methods`,
+  `allowedHeaders`/`headers` (unset: the requested headers, with `Vary`),
+  `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue` and
+  `optionsSuccessStatus`. Each option must be known when the application is built
+  (literals and `const`s of them).
+- **Options of `NestFactory.create()`**: `abortOnError` and `bufferLogs` with either
+  value, `logger` and `cors` as above (the rest below).
+- **The global prefix** may be computed when the application is built from literals and
+  `const`s (`VERSION > 1 ? 'v2' : 'v1'`).
+
+What is still not supported gets a located diagnostic with the reason. A probe app (a copy
+of `difftest/apps/bootstrap-config` with this `main.ts`, checked at `f2f7bd3`; help lines
+left out):
+
+```ts
+const ORIGINS = (process.env.ORIGINS ?? '').split(',');
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const config = app.get(ConfigService);
+  app.enableCors({ origin: ORIGINS });
+  app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
+  app.enableVersioning();
+  await app.listen(config.get('PORT') ?? 3000, () => console.log('up'));
+}
+
+bootstrap().then(() => console.log('started'));
+```
+
+```
+error[NU0006]: unsupported statement in the entry file
+  --> src/main.ts:5:1
+error[NU0006]: `bootstrap().then(...)` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it
+  --> src/main.ts:16:13
+error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
+  --> src/main.ts:8:53
+error[NU0006]: `origin` of the CORS options: `ORIGINS` is not a literal
+  --> src/main.ts:10:28
+error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
+  --> src/main.ts:11:23
+error[NU0006]: `app.enableVersioning();` is not supported yet
+  --> src/main.ts:12:3
+error[NU0006]: a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`
+  --> src/main.ts:13:48
+error: could not translate /path/to/app (7 errors)
+```
+
+The first one's help says why: ``only `const`s of literals and `process.env` reads (and
+of functions) are supported yet: this value is computed by code nest-ultrafast does not
+run here``. Also diagnosed, each with its reason: a `.catch()` handler that does not end
+with `process.exit()` (whether Node then exits depends on what the failed start left
+open), a chained `.catch()`, handler arguments that call application code,
+`process.on()`/`process.once()`, `let` and `var`, `const`s computed by helper functions,
+Express middleware and settings (`app.use()`, `app.set()`), `app.useStaticAssets()`,
+`app.useGlobalFilters()`, `app.get()` with options, of a controller, a value or an alias
+token, or after `app.listen()`, a provider method that is async or returns an Observable,
+`app.resolve()`, `app.select()`, `app.get(Logger)` (real Nest throws `Nest could not find
+Logger element` there, since no module provides `Logger`), a logger of the application or
+of another package (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`),
+`new Logger(context, options)`, objects or errors as `Logger` arguments, a `Logger` line
+before `NestFactory.create()`, a RegExp or function `origin`, an options function, CORS
+options from `process.env`, unknown CORS keys, CORS enabled twice, a host that is not a
+string, Swagger setup and other HTTP adapters.
 
 Since the M4 quick wins, the bootstrap may also call:
 
@@ -487,10 +615,11 @@ Since M9, `NestFactory.create(RootModule, options)` takes an options object, rea
 option by option ([architecture.md](architecture.md#options-of-nestfactorycreate)):
 `instrument: ObserveInstrument` of `@nestjs/observe`'s `createObserveModule()` (as
 `nest new` writes it), and Nest's options given with Nest's default value, which
-change nothing: `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`,
-`bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`,
-`rawBody: false`, `return503OnClosing: false`, `snapshot: false`. Every other option
-or value is a diagnostic at the option. The fixture
+change nothing: `autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections:
+false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot:
+false` (in 0.2.1 also `abortOnError: true`, `bufferLogs: false` and `cors: false`, which
+take either value on `main`, as do `logger` and `cors`, above). Every other option or
+value is a diagnostic at the option. The fixture
 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` gives:
 
 ```
@@ -498,7 +627,7 @@ error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
 error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
   --> src/main.ts:8:5
-error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet: the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet
+error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
   --> src/main.ts:9:5
 error[NU0006]: `snapshot` of `NestFactory.create()` must be `true` or `false` here
   --> src/main.ts:10:15
@@ -506,12 +635,14 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
   --> src/main.ts:11:5
 ```
 
-Each carries the help ``` `NestFactory.create(AppModule, options)` supports
-`instrument: ObserveInstrument` (@nestjs/observe) and Nest's default values of ... ```.
-The other values of the defaulted options say why (`cors: true`: ``CORS is not
-reproduced yet``; `bodyParser: false`: ``the JSON and urlencoded body parsers always
-run``; `forceCloseConnections: true`: ``busy connections always get to finish their
-response``; `abortOnError: false`, `bufferLogs: true`, `autoFlushLogs: false`,
+(At `f2f7bd3`; on `main` the fixture's `logger` is `console as never`, since
+`logger: false` is supported now.) Each carries the help ``` `NestFactory.create(AppModule,
+options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and
+`bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`),
+`cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values
+of ... ```. The other values of the defaulted options say why (`bodyParser: false`:
+``the JSON and urlencoded body parsers always run``; `forceCloseConnections: true`:
+``busy connections always get to finish their response``; `autoFlushLogs: false`,
 `preview: true`, `return503OnClosing: true`, `snapshot: true` likewise), and so do
 `httpsOptions` (``the binary serves HTTP only``), `cookies`, `forceConsole`,
 `moduleIdGeneratorAlgorithm`, `routeConflictPolicy` and `routeResolutionStrategy`.
@@ -522,14 +653,17 @@ FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
 ``` `NestFactory.create()` takes the root module and, optionally, options here ```,
 ``the options of `NestFactory.create()` must be an object literal here``.
 
+A call on `app` that is not supported names itself; the test fixture
+`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `f2f7bd3`):
+
 ```
-error[NU0006]: `app.enableCors();` is not supported yet
+error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 ```
 
 Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and optional options ```,
-`the global prefix must be a string literal here`,
+``the global prefix must be known when the application is built here: ...`` (above),
 ``the global prefix may only have literal segments and whole-segment `:name` parameters here``,
 ``the options of `app.setGlobalPrefix()` must be an object literal here``,
 ``only the `exclude` option of `app.setGlobalPrefix()` is supported yet`` (`version`, ...),
@@ -543,10 +677,15 @@ Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and opt
 own error), ``options of `app.enableShutdownHooks()` are not supported yet``,
 `the signals must be an array literal of strings here`, `a signal must be a string literal here`.
 
-Other messages: ``` `app.listen()` takes exactly a port here; a host argument is not supported yet ```,
+Other messages: ``` `app.listen()` takes exactly a port here ```,
+``the port must be a number or `process.env.NAME` (with a number as default) here``,
+``the host must be a string or `process.env.NAME` (with a string as default) here``,
 `cannot find the invoked bootstrap function`, `unsupported statement in the entry file`,
-``the port must be a number or `process.env.NAME ?? number` ``,
-`the root module must be a class declared in this application`, `<n> is not a TCP port`.
+`the root module must be a class declared in this application`, `<n> is not a TCP port`,
+``` `app.get()` takes a class here: `ConfigService`, or a class provider of the application ```,
+``` `app.get()` after `app.listen()` is not supported yet: call it before ```,
+``` `app.useLogger()` takes `false`, an array of log levels or a `Logger` of @nestjs/common (`new Logger(context)`, or a `const` of one) here; ... ```,
+``a `.catch()` handler of `bootstrap()` that does not end with `process.exit()` is not supported yet: ...``.
 
 ## NU0007: unsupported class member
 
@@ -678,7 +817,9 @@ Other messages:
 Measured on `main` (not in 0.2.1) over the real-app corpus cache (`corpus/.cache/real`:
 the frontend run on each of the 42 apps' `appDir` before and after this loading, Apple M5,
 32 GB, 2026-12-15): the 6 apps that stopped at NU0008 all get past it, and the other 36
-report exactly what they did before.
+report exactly what they did before. The column is what that recount found; where the
+full corpus run at `0f99d65` found more, the
+[corpus](../corpus/real/README.md#apps) has the current stop.
 
 | App | Layout | Now stops at |
 | --- | --- | --- |
@@ -686,8 +827,8 @@ report exactly what they did before.
 | swetrix | Nest monorepo project directory | NU0006, NU0010 |
 | goat-it-api | solution tsconfig | NU0006, NU0010 |
 | ghostfolio | solution tsconfig | NU0000: 2 errors, the 2 its own `tsc -p apps/api/tsconfig.app.json` reports |
-| shipkeep | solution tsconfig | NU0000: 379 errors, the 379 its own `tsc -p` reports (211 TS2307: workspace packages not built) |
-| openclockwork | solution tsconfig | a crash of the frontend's `main.ts` reader on its `app.enableCors()` options (open, not project loading) |
+| shipkeep | solution tsconfig | NU0000: 379 errors, the 379 its own `tsc -p` reports (211 TS2307: workspace packages not built); with them built (the corpus's `prepare`), `main.ts` (2 NU0006) |
+| openclockwork | solution tsconfig | a crash of the frontend's `main.ts` reader on its `app.enableCors()` options, fixed in `0f99d65`; now its modules are read (module diagnostics) |
 
 ## NU0010: unsupported package API or version
 
@@ -985,8 +1126,8 @@ shapes:
 - `"status": "error"` (exit 2) with `error`, the message the text output prints after
   `error:`.
 
-Real output of this checkout's CLI (`./target/debug/nest-ultrafast`, macOS arm64,
-2026-12-15); the unsupported one is a single line with all 10 diagnostics of the test
+Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `f2f7bd3`, macOS
+arm64, 2026-12-15); the unsupported one is a single line with all 10 diagnostics of the test
 fixture, shortened here to two and with its help text cut:
 
 ```
@@ -995,7 +1136,7 @@ $ nest-ultrafast check --json --app difftest/apps/bootstrap
 $ nest-ultrafast check --json --app difftest/apps/nest-new
 {"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```
@@ -1174,7 +1315,24 @@ the source code does not show it:
   <message>`, without Nest's `[Nest] <pid>  - <date>` prefix and without the stack
   under an exception; Nest writes `LOG` and `WARN` to stdout. So `@nestjs/observe`'s
   startup notice is on stderr. The texts, and Observe's `   Trace ID: <id>` at their
-  end, are compared with Nest's by `difftest/observe.mjs`.
+  end, are compared with Nest's by `difftest/observe.mjs`. On `main`, the application's
+  own `Logger` lines in the bootstrap ([NU0006](#nu0006-unsupported-bootstrap)) are
+  written the same way; which lines print (levels, `useLogger()`, the `bufferLogs`
+  buffer) and their text are Nest's, compared by `difftest/startup.mjs` after both are
+  reduced to `LEVEL [Context] message`.
+- **A start that fails while `NestFactory.create()` creates the instances, with a
+  `.catch()` handler** (on `main`, not difftested). Under Nest's default `abortOnError:
+  true`, a constructor or factory that throws there makes Nest log the error and exit
+  with status 1 without running the handler; the binary runs the handler and exits with
+  its status and its lines. Starts that fail later (a lifecycle hook, the port, the host,
+  the statements after `listen()`) are the same in both and difftested.
+- **A port from configuration that is no number.** `app.listen()` with a string from
+  `ConfigService` that is not a number (`'abc'`) makes Node listen on a Unix socket or
+  named pipe of that name; the binary refuses to start, with a message saying so. A port in the source is checked at build time (`<n> is not a TCP port`).
+- **`Logger` arguments typed `any`.** An object or an error passed to a `Logger` line in
+  the bootstrap is a build diagnostic when its type says so; one typed `any` that turns
+  out to be an object at run time fails the start with the runtime's error that it is
+  not supported, where Nest would print it.
 - **`@nestjs/observe` is reproduced unconnected only.** Its instance proxies (the spans
   it records in process, the stand-ins it gives guards as `context.getHandler()`) are
   not reproduced, since nothing reads them unconnected. `difftest/apps/nest-new` runs
