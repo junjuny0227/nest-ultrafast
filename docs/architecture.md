@@ -925,37 +925,90 @@ directory (`FsPath::Cwd`).
 
 ### Version policy
 
-A package's support is written against, and difftested with, specific installed
-versions, which the package module lists: `@nestjs/serve-static` 12.1.1,
-`@nestjs/cache-manager` 12.0.5, `@nestjs/event-emitter` 12.0.3, `@nestjs/config`
-12.1.1 (exact, like the others: two releases in 60 days), and one range,
-`@nestjs/observe` `>=0.3.30 <0.4.0`. The frontend reads the
-installed `package.json` next to the declaration it resolved, and also checks the
-packages the support reproduces, resolved the way Node loads them from it (for
-serve-static: `express`, then its `serve-static` 2.2.1, `send` 1.2.1, `mime-types`
-3.0.2, `mime-db` 1.54.0; for cache-manager: `cache-manager` 7.2.9, then its `keyv`
-5.6.0; for event-emitter: `eventemitter2` 6.4.9; for config: `dotenv` 18.0.3, then
-`es-toolkit` 1.53.1). Any other version fails the build with `NU0010` at the call,
-rather than produce a binary that may answer differently. Supporting a new version
-means rerunning the difftest against it and adding it to the list; exact versions, not
-ranges, because only those were compared.
+**A tested range, up to the next major (owner decision, 2026-12-14).** Nest core, every
+supported package and the npm packages they run whose behavior the runtime reproduces by
+hand are checked against what is installed, read from its `package.json` where Node
+would load it. Each accepts the version that was measured and difftested, and every
+later release before the next major; for a 0.x package, before the next minor, since
+semver lets a 0.x minor break. A version below the tested one was never compared, and
+the next major is where breaking changes are announced: both fail the build with
+`NU0010` where the application uses what they provide, rather than produce a binary that
+may answer differently. A prerelease (`13.0.0-beta.1`, `12.7.0-rc.1`) is never inside a
+range; build metadata (`+sha.1`) is ignored, as semver orders versions.
 
-**The exception: `@nestjs/observe`, a tested range (owner decision, 2026-12-14).**
-Observe had 35 releases in 90 days, and `nest new` writes `^0.3.0`, so a freshly
-scaffolded app installs whatever 0.3.x is newest that day. An exact pin would fail
-every new app (and the CI job that scaffolds one) within days of each release. The
-range starts at 0.3.30, the version measured and difftested, and stops before 0.4.0,
-the next minor of a 0.x package, where a change of behavior is expected. What is
-reproduced is small and fails loudly where it could drift: the notice texts and the
-trace-id rules are compared by `difftest/observe.mjs` on every run, and a CI job
-scaffolds with the newest `@nestjs/cli` 12.x, so a release that changes them shows up
-there rather than in a user's binary. Both registries read the same spec syntax
-(`>=a.b.c <x.y.z`, releases only, no prerelease tags).
+What makes a range safe rather than hopeful is the daily drift workflow (CI): it
+installs the newest in-range version of everything below and runs the difftest in both
+modes, plus `cargo test -p nest-ultrafast-runtime --test serve_static --test config`,
+the tests that compare the runtime's ports of npm code (send's helpers, mime-types'
+table, dotenv's parser, es-toolkit's `toPath`) with the installed packages. A release
+that changes an answer turns that workflow red the day it is published; the fix is
+support for the new behavior or a ceiling below that release. The earlier policy pinned
+exact versions; it failed every fresh install within days of an upstream patch (Observe
+had 35 releases in 90 days, and `nest new` writes `^0.3.0`) while protecting against
+nothing the drift workflow does not see.
+
+One spec syntax serves both registries: `>=a.b.c <x.y.z` (releases, floor included,
+ceiling excluded) or an exact version. `frontend/lib/versions.mjs` (`versionMatches`)
+and the translator's `packages::version_matches` read it alike;
+`crates/nest-ultrafast-translate/tests/versions.rs` asserts one table of edge cases
+(the floor, the ceiling, prereleases, build metadata, malformed specs) on both, and that
+every registry entry is the policy's range or one of the exact pins documented below.
+
+**Nest core.** `frontend/lib/bootstrap.mjs` checks it where the application calls
+`NestFactory.create()` (the located `NU0010`), with `NEST_CORE` of
+`frontend/lib/versions.mjs`, the same mechanism as a package's `versions` and
+`runtime`: Nest is core, so the check lives in core, not in the package registry.
+
+| Checked | Resolved from | Range |
+| --- | --- | --- |
+| `@nestjs/core` | the file that declares `NestFactory` | `>=12.6.2 <13.0.0` |
+| `@nestjs/common`, `@nestjs/platform-express` | `@nestjs/core` (Nest loads the adapter from there) | `>=12.6.2 <13.0.0` |
+| `express` | `@nestjs/platform-express` | `>=5.3.0 <6.0.0` |
+| `class-validator`, `class-transformer` (at `new ValidationPipe()`) | `@nestjs/common` (its `loadPackage`) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
+| `class-transformer` (at `ClassSerializerInterceptor`) | `@nestjs/common` | `>=0.5.1 <0.6.0` |
+
+The floor is 12.6.2, one patch below the 12.6.3 the difftest apps install: every corpus
+sample at its pinned nestjs/nest commit pins Nest 12.6.2 exactly, the corpus apps that
+match compare real Nest 12.6.2 with the binary on every CI run, and the whole difftest
+was rerun once against 12.6.2: 656 of 656 cases matched in engine and native mode
+(2026-12-14, macOS arm64 Apple M5, Node 26.13.0; a scratch copy installed without the
+lockfile, with npm `overrides` setting the three packages to 12.6.2; the only other
+installed version that moved was strtok3, 10.8.0 to 10.9.0, which nothing reproduces).
+
+Express's own dependencies (qs, body-parser, router, path-to-regexp, fresh, etag,
+statuses, cookie, finalhandler, type-is, ...) are not checked one by one, although the
+core reproduces parts of them (`querystring.rs`, `body.rs`, `router.rs`,
+`path_pattern.rs`): Express declares them with caret ranges, so a fresh install takes
+whatever is newest in them, and listing Express's whole tree would turn the check into
+a lockfile that fails at every patch. That boundary is exactly what the drift workflow
+watches: the params, pipeline and bootstrap difftest apps exercise those ports against
+the newest versions npm installs under Express 5.
+
+**Packages.** A package module's `versions` holds its range; `runtime` lists what it
+runs, each resolved as Node loads it from the entry before, or from the package a third
+element names (`['es-toolkit', '>=1.53.1 <2.0.0', '@nestjs/config']`: @nestjs/config
+loads it itself, not through dotenv). Per dependency, the choice and why:
+
+| Package (range) | Runs | Spec | Why |
+| --- | --- | --- | --- |
+| `@nestjs/serve-static` `>=12.1.1 <13.0.0` | `express` | `>=5.3.0 <6.0.0` | as the core |
+| | `serve-static`, `send` | `>=2.2.1 <3.0.0`, `>=1.2.1 <2.0.0` | range: a byte-for-byte hand port (headers, ranges, redirects, ETag); acceptable because the drift workflow runs the serve-static difftest app (60 cases) and `tests/serve_static.rs` against the newest |
+| | `mime-types`, `mime-db` | `3.0.2`, `1.54.0`, exact | the runtime's Content-Type table is generated from them (`mime_table.rs`), and a newer mime-db changes types of extensions the difftest never requests: exact, so a new mime-db fails the build (and the drift workflow, the day it is published) instead of answering an old type. Reading the installed table into the binary at build time would make any version exact by construction, but it carries the table through the IR, the LIR (a version bump), both backends and the runtime for a database released about once a year; the update today is `node crates/nest-ultrafast-runtime/src/packages/serve_static/mime_table.mjs` and a new pin |
+| `@nestjs/cache-manager` `>=12.0.5 <13.0.0` | `cache-manager`, `keyv` | `>=7.2.9 <8.0.0`, `>=5.6.0 <6.0.0` | range: expiry and by-reference values are hand-written; the cache-manager difftest app (60 cases) checks them against the newest |
+| `@nestjs/event-emitter` `>=12.0.3 <13.0.0` | `eventemitter2` | `>=6.4.9 <7.0.0` | range: unchanged since 2022, and the package itself pins 6.4.9 |
+| `@nestjs/config` `>=12.1.1 <13.0.0` | `dotenv`, `es-toolkit` | `>=18.0.3 <19.0.0`, `>=1.53.1 <2.0.0` | range: dotenv's parser is ported as a matcher of its regular expression and es-toolkit's `toPath` by hand, both compared with the installed packages by `tests/config.rs`. 12.1.1 pins them exactly; a later @nestjs/config may bring dotenv 18.0.10 and es-toolkit 1.54.0 (newest in range on 2026-12-14): dotenv 18.0.3 and 18.0.10 parsed 200,000 generated inputs alike, and es-toolkit's `compat/util/toPath.js` is byte-identical in 1.53.1 and 1.54.0. That is evidence, not proof; the drift workflow is the guard |
+| `@nestjs/observe` `>=0.3.30 <0.4.0` | nothing it sends | | reproduced unconnected; `difftest/observe.mjs` compares the notice texts and trace-id rules, and `nest-new.yml` scaffolds with the newest `@nestjs/cli` 12.x daily |
+
+The translator checks a package module call's `package.version` from the IR against the
+same specs (`Package::versions`); Nest core's version is not in the IR, so its check is
+the frontend's alone.
 
 ### Adding a package
 
 1. `frontend/lib/packages/<name>.mjs`: export `{ specifier, versions, runtime, help,
-   modules: { Export: { method(context, call) } } }`. Read each option with
+   modules: { Export: { method(context, call) } } }`, with `versions` the difftested
+   version up to the next major and a spec for each package in `runtime`
+   ([Version policy](#version-policy)). Read each option with
    `values.mjs` (`literal`, `objectEntries`, `fsPath`) and `context.report(node,
    message)` every option you do not support, naming it. Add it to `PACKAGES`.
 2. `crates/nest-ultrafast-translate/src/packages/<name>.rs`: implement `Package`

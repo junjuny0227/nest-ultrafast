@@ -612,21 +612,24 @@ Since M5, official packages are supported one by one, each by a module of its ow
 ([architecture.md](architecture.md#packages)). For a supported package, the build
 checks two things where the package is used:
 
-- **The installed version.** The support reproduces the package's behavior in the
-  versions it was written and difftested against, and the packages it runs, as Node
-  would load them from it. Any other version fails the build: a newer release may
-  answer differently, and the binary would not.
+- **The installed version.** The support reproduces the package's behavior as it was
+  written and difftested against one version, and accepts that version up to the next
+  major (for a 0.x package, the next minor), which a daily drift workflow difftests as
+  they are released; the packages it runs are checked the same way, as Node would load
+  them from it ([version policy](architecture.md#version-policy)). Anything older than
+  the tested version, a next major, or a prerelease fails the build: it was never
+  compared, and the binary may answer differently.
 - **The API and its options.** Only the listed exports and methods are translated, and
   their options must be literals the build can read (see below). Each unsupported
   option is a diagnostic of its own, naming it.
 
-| Package | Versions | What runs with it (pinned) | Translated |
+| Package | Versions | What runs with it (checked) | Translated |
 | --- | --- | --- | --- |
-| `@nestjs/serve-static` | 12.1.1 | `express` (any 5.x, as the core), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
-| `@nestjs/cache-manager` | 12.0.5 | `cache-manager` 7.2.9, `keyv` 5.6.0 | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
-| `@nestjs/event-emitter` | 12.0.3 | `eventemitter2` 6.4.9 | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
-| `@nestjs/config` | 12.1.1 | `dotenv` 18.0.3, `es-toolkit` 1.53.1 | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
-| `@nestjs/observe` | `>=0.3.30 <0.4.0` (a range, [why](architecture.md#version-policy)) | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
+| `@nestjs/serve-static` | `>=12.1.1 <13.0.0` | `express` `>=5.3.0 <6.0.0` (as the core), `serve-static` `>=2.2.1 <3.0.0`, `send` `>=1.2.1 <2.0.0`, `mime-types` 3.0.2 and `mime-db` 1.54.0 exactly ([why](architecture.md#version-policy)) | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
+| `@nestjs/cache-manager` | `>=12.0.5 <13.0.0` | `cache-manager` `>=7.2.9 <8.0.0`, `keyv` `>=5.6.0 <6.0.0` | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
+| `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
+| `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
+| `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
 object literal of them, a `const` holding one, or, for a path, `join`/`resolve`/`dirname`
@@ -652,10 +655,34 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
 and, with another version installed:
 
 ```
-error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1
+error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static 12.1.1
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0
 ```
+
+**Nest itself.** Nest core is checked the same way, where the application calls
+`NestFactory.create()`: `@nestjs/core` (where `NestFactory` is declared),
+`@nestjs/common` and `@nestjs/platform-express` (as Nest loads them from it) must be
+`>=12.6.2 <13.0.0`, and Express (from the adapter) `>=5.3.0 <6.0.0`. Where the
+application uses `ValidationPipe`, the class-validator and class-transformer that
+`@nestjs/common` loads must be `>=0.15.1 <0.16.0` and `>=0.5.1 <0.6.0`, reported at the
+`new ValidationPipe()`; `ClassSerializerInterceptor` checks class-transformer alike.
+Express's own dependencies are left to the drift workflow
+([why](architecture.md#version-policy)). From the tests in
+`crates/nest-ultrafast-cli/tests/build.rs` (scratch apps with one `package.json` changed):
+
+```
+error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.6.2 <13.0.0
+  --> src/main.ts:5:21
+   = help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)
+error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0
+  --> src/main.ts:5:21
+error[NU0010]: @nestjs/common runs class-validator 0.14.1, which nest-ultrafast does not reproduce: it supports class-validator >=0.15.1 <0.16.0
+  --> src/main.ts:7:22
+```
+
+(each the only error of its app; the `help` line is the same on all three). A prerelease
+such as `13.0.0-beta.1` or `12.7.0-rc.1` is reported like `13.0.0`.
 
 Other messages: ``` `serveRoot` must be a plain path such as `'/assets'` here (no
 trailing slash or path-to-regexp syntax) ```, ``` `serveStaticOptions.setHeaders` is not
@@ -668,8 +695,9 @@ must be a number of milliseconds here (strings such as '1d' are not supported ye
 'ignore' ```, ``` `x` is not an option of `ServeStaticModule.forRoot()` that
 nest-ultrafast supports ```, ``a regular expression is not supported here`` (an
 `exclude` RegExp), ``a function is not supported here``, ``` `__dirname` is not defined
-in an ES module ```, ``@nestjs/serve-static runs send 1.2.2, which nest-ultrafast does not
-reproduce: it supports send 1.2.1``. After the frontend, the translator checks what
+in an ES module ```, ``@nestjs/serve-static runs send 2.0.0, which nest-ultrafast does not
+reproduce: it supports send >=1.2.1 <2.0.0``, ``@nestjs/serve-static runs mime-db 1.55.0,
+which nest-ultrafast does not reproduce: it supports mime-db 1.54.0``. After the frontend, the translator checks what
 needs the whole program: ``` `exclude` entry "/api/{" of `ServeStaticModule.forRoot()` is
 not a path: ... ``` (path-to-regexp 8's own error) and ``` `useGlobalPrefix` with the
 global prefix ":v" is not supported yet: only plain prefixes such as 'api' are ```.
@@ -706,8 +734,8 @@ rejection that ends the Node process), ``` `nextTick` / `promisify` / `objectify
 supported yet ```, ``` `priority` must be a finite number here ```, ``` injecting
 `EventEmitterReadinessWatcher` of @nestjs/event-emitter is not supported yet ```, ``@OnEvent()``
 on a class instead of a method, and
-``@nestjs/cache-manager runs keyv 5.6.1, which nest-ultrafast does not reproduce: it supports
-keyv 5.6.0``.
+``@nestjs/cache-manager runs keyv 6.0.0, which nest-ultrafast does not reproduce: it supports
+keyv >=5.6.0 <6.0.0``.
 
 For `@nestjs/observe`, the fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-observe`
 gives eleven, among them:
@@ -783,7 +811,7 @@ error[NU0010]: `{ a: 1 } as never` (load[2]) is not supported: a configuration f
   --> src/app.module.ts:15:45
 error[NU0010]: `envFilePath`: ``.env.${process.env.NODE_ENV}`` is not a literal
   --> src/app.module.ts:14:21
-error[NU0010]: @nestjs/config 12.1.0 is installed; nest-ultrafast supports 12.1.1
+error[NU0010]: @nestjs/config 12.1.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:11:5
 ```
 
@@ -799,7 +827,8 @@ is available in the CatsModule module.``). Other messages: ``` `x` is not an opt
 paths here ```, ``` `load` must be an array literal of configuration factories here ```,
 ``` `ConfigModule.forFeature()` needs a configuration factory ```, ``` importing `X` of
 @nestjs/config by itself is not supported yet ``` and ``@nestjs/config runs dotenv
-18.0.4, which nest-ultrafast does not reproduce: it supports dotenv 18.0.3``.
+19.0.0, which nest-ultrafast does not reproduce: it supports dotenv >=18.0.3 <19.0.0``
+(es-toolkit likewise, resolved from @nestjs/config itself).
 
 **At startup.** The env files are read when the binary starts, from its working
 directory, as `forRoot()` reads them from Node's. What Nest's loading throws ends the
@@ -976,8 +1005,9 @@ the source code does not show it:
   (Nest 12) over class-transformer 0.5 and class-validator 0.15 for the rules NU0003
   lists, with the same messages in the same order (property order of the class,
   decorators bottom up, `forbidNonWhitelisted` first). `difftest/apps/pipeline` compares
-  it with the real packages; other versions of class-validator may word messages
-  differently.
+  it with the real packages. Versions outside class-validator `>=0.15.1 <0.16.0` and
+  class-transformer `>=0.5.1 <0.6.0` fail the build (NU0010 at the `ValidationPipe`);
+  newer ones inside are difftested daily by the drift workflow.
 - **Provider creation order.** Nest starts loading all providers of a module at once
   (`Promise.all`) and each one waits for its dependencies, so the order in which
   constructors and factories run depends on its microtask hops; nest-ultrafast creates
