@@ -29,6 +29,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Translate the application and build `dist/app`.
+    #[command(after_help = frontend::ENVIRONMENT_HELP)]
     Build {
         /// Application root (the directory with tsconfig.json).
         #[arg(long, default_value = ".")]
@@ -67,6 +68,7 @@ enum Command {
     /// Report what `build` would report, without building: the located diagnostics, or
     /// a summary when the application is supported. Exit status 0 supported, 1 not,
     /// 2 usage or environment error.
+    #[command(after_help = frontend::ENVIRONMENT_HELP)]
     Check {
         /// Application root (the directory with tsconfig.json).
         #[arg(long, default_value = ".")]
