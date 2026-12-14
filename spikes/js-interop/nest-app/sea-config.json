@@ -1,0 +1,6 @@
+{
+  "main": "sea/main.cjs",
+  "output": "sea/app",
+  "disableExperimentalSEAWarning": true,
+  "useCodeCache": true
+}

@@ -1,0 +1,28 @@
+{
+  "name": "js-interop-spike-nest-app",
+  "private": true,
+  "description": "The Node baseline of the JS-interop spike: the same routes and packages as the engine host, as an ordinary NestJS app.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "bundle": "esbuild dist/main.js --bundle --platform=node --format=cjs --target=node26 --minify --keep-names --outfile=sea/main.cjs --log-level=warning --external:@nestjs/microservices --external:@nestjs/websockets --external:class-transformer --external:class-validator",
+    "sea": "node --build-sea sea-config.json && codesign --force --sign - sea/app"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "helmet": "9.0.0",
+    "jsonwebtoken": "9.0.3",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "uuid": "14.0.3",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/node": "24.10.4",
+    "esbuild": "0.28.2",
+    "typescript": "6.0.3"
+  }
+}

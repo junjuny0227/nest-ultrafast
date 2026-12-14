@@ -8,3 +8,7 @@ site/node_modules
 site/.vitepress/dist
 site/.vitepress/cache
 /dist-bin
+# Build output of the JS-interop spike (spikes/js-interop/README.md)
+/spikes/js-interop/target
+/spikes/js-interop/nest-app/sea/
+/spikes/js-interop/results/*-quick.*

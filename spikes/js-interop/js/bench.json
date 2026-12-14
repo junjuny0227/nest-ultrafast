@@ -1,0 +1,10 @@
+[
+  { "name": "echo string", "fn": "echo", "args": ["hello"], "iterations": 20000 },
+  { "name": "echo object", "fn": "echo", "args": [{ "s": "héllo ✓", "n": 1.5, "a": [1, null, true, "x", { "k": [] }], "o": { "z": 1, "a": 2 } }], "iterations": 20000 },
+  { "name": "zod parse, valid", "fn": "zodParse", "args": [{ "name": "Ada Lovelace", "email": "ada@example.com", "age": 36 }], "iterations": 5000 },
+  { "name": "zod parse, 4 issues", "fn": "zodParse", "args": [{ "name": "A", "email": "not-an-email", "age": -1, "tags": ["a", "b", "c", "d"] }], "iterations": 2000 },
+  { "name": "uuid v5", "fn": "uuidV5", "args": ["https://nestjs.com/"], "iterations": 5000 },
+  { "name": "jsonwebtoken sign HS256", "fn": "jwtSign", "args": [{ "sub": "42", "role": "admin" }, {}], "iterations": 1000 },
+  { "name": "helmet middleware", "fn": "helmet", "args": [{}], "iterations": 2000 },
+  { "name": "bcryptjs hash, cost 4", "fn": "bcryptHash", "args": ["correct horse battery staple", "$2b$04$abcdefghijklmnopqrstuu"], "iterations": 20 }
+]
