@@ -109,7 +109,7 @@ export class AppModule {}
 
 **텔레메트리는 절대 보내지 않습니다.** Observe의 라이선스(0.3.21부터 source-available)는 텔레메트리가 가는 곳을 바꾸는 2차 저작물을 금지하므로, 전송 코드는 옮기지도 흉내 내지도 않고, 전송을 일으킬 것은 모두 실패시킵니다. 자리표시자가 아닌 키, 자리표시자 대체값 없는 `appKey: process.env.X`(`npx @nestjs/observe link`가 쓰는 형태), 내보내기 옵션(`endpoint`, `otlp`, `openTelemetry`, `forwardLogs`, `runtimeMetrics`, `serviceVersion` 등), 그 밖의 옵션, `forRootAsync()`, 옵션을 준 `createObserveModule()`, `TracerService`, `@Objective()`는 빌드에서 [`NU0010`](./diagnostics#nu0010)입니다. 시작할 때는 `enabled: false`가 아니면 바이너리가 에이전트처럼 키를 해석하고, `OBSERVE_APP_KEY`나 `OBSERVE_APP_SECRET`에 키가 있거나 `OBSERVE_ENDPOINT`가 설정되어 있으면 변수 이름만 밝히고(값은 출력하지 않음) 종료 상태 1로 멈춥니다.
 
-## 세 절반마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
+## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 
 | 위치 | 파일 | 아는 것 |
 | --- | --- | --- |
