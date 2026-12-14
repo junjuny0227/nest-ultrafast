@@ -7,10 +7,6 @@ description: Install nest-ultrafast as a devDependency of a NestJS application, 
 
 nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ultrafast`, runs the TypeScript frontend with Node.js and lowers the result once to a program of its own. By default it attaches that program to a prebuilt **engine**, installed by npm for your machine, with no Rust compiler involved; `--native` prints it as Rust and builds it with cargo instead, from a checkout of the repository.
 
-::: warning Not on npm yet
-The npm packages are built, installed from a local registry into fresh applications and tested in CI, and `npm publish --dry-run` accepts them, but the first release waits for the project's npm account. Until then `npm i -D nest-ultrafast` finds nothing: build the CLI [from a checkout](#from-source), or install the packed tarballs as the [Docker example](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md#before-nest-ultrafast-is-on-npm) does.
-:::
-
 ## Prerequisites
 
 - **Node.js 22** or newer (the `engines` minimum).
@@ -24,7 +20,7 @@ The npm packages are built, installed from a local registry into fresh applicati
 npm i -D nest-ultrafast
 ```
 
-npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.1.0, published on npm on 2026-12-14. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -63,7 +59,7 @@ export class AppController {
 }
 ```
 
-In a copy of it, with nest-ultrafast installed from a local registry and no `cargo` or `rustc` on `PATH` (macOS arm64, 2026-12-14), `check` reports whether it can be built, and the build writes `dist/app`. No cargo runs: the build takes about as long as the TypeScript frontend.
+In a copy of it, with no `cargo` or `rustc` on `PATH` (macOS arm64, 2026-12-14), `check` reports whether it can be built, and the build writes `dist/app`. No cargo runs: the build takes about as long as the TypeScript frontend. The output below is from an install from a local registry; the same steps with 0.1.0 from registry.npmjs.org installed only `@nest-ultrafast/darwin-arm64`, `check` and `build` exited 0, and the binary answered `Hello World!`.
 
 ```bash
 $ npx nest-ultrafast check
@@ -144,7 +140,7 @@ The result is the same `<app>/dist/app`, run the same way, and answers the same:
 
 ## From source
 
-For contributors, for `--native`, and until the first release. Clone the repository, install the Node side (TypeScript 6.0.3 for the frontend, and NestJS for the test applications), and build the CLI and the engine; this needs **Rust 1.88** or newer (the `rust-version` of the workspace; CI checks it), once:
+For contributors and for `--native`. Clone the repository, install the Node side (TypeScript 6.0.3 for the frontend, and NestJS for the test applications), and build the CLI and the engine; this needs **Rust 1.88** or newer (the `rust-version` of the workspace; CI checks it), once:
 
 ```bash
 git clone https://github.com/junjuny0227/nest-ultrafast.git

@@ -38,7 +38,7 @@ nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은
 | M5 | [공식 패키지](./packages)를 하나씩 지원: 현재 `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter` | <span class="nu-later">진행 중</span> |
 | M6 | [엔진 모드](./how-it-works#engine-mode), 당시에는 `build --engine`(옵트인): 미리 빌드한 엔진이 앱의 lowering된 프로그램을 실행, Rust 툴체인 불필요. 네이티브 빌드도 같은 lowering에서 Rust를 출력 | <span class="nu-yes">완료</span> |
 | M7 | 엔진 모드가 기본 빌드, cargo 빌드는 `--native`로 유지. 차등 테스트와 코퍼스를 두 모드에서 확인. Node, 네이티브, 엔진을 비교하는 [벤치마크](./benchmarks) | <span class="nu-yes">완료</span> |
-| M8 | [npm 배포](./deployment): 여섯 플랫폼용 미리 빌드한 CLI·엔진 패키지를 담은 devDependency, `nest-ultrafast check`, `build --target`, 릴리스 워크플로, Docker 예제 | <span class="nu-later">빌드 완료, 아직 미배포</span> |
+| M8 | [npm 배포](./deployment): 여섯 플랫폼용 미리 빌드한 CLI·엔진 패키지를 담은 devDependency, `nest-ultrafast check`, `build --target`, 릴리스 워크플로, Docker 예제. 2026-12-14에 0.1.0 배포 | <span class="nu-yes">완료</span> |
 | M9 | 실제 애플리케이션: 실제 Nest 앱 코퍼스와, 그 앱들이 먼저 필요로 하는 `@nestjs/config`, TypeORM, Swagger, Passport 같은 패키지 | <span class="nu-later">다음</span> |
 
 nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). 엔진 모드와 `--native` 모두 그렇습니다. CI는 push마다 이 여섯 개를 두 모드에서 모두 확인합니다. 나머지 31개는 두 모드에서 똑같이 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. [검증](./verification#the-corpus)을 참고하세요.

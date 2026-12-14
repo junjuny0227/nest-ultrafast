@@ -7,10 +7,6 @@ description: The platforms nest-ultrafast ships for, nest-ultrafast check, cross
 
 Once nest-ultrafast is a devDependency ([Getting started](./getting-started#installation)), three more things come with it: a check that reports without building, builds for another platform, and images that hold nothing but the binary.
 
-::: warning Not on npm yet
-Every command on this page is tested against packed packages, but nothing is published until the first release. Until then, build from a [checkout](./getting-started#from-source).
-:::
-
 ## Platforms
 
 | Platform | npm package | Release build |
@@ -88,7 +84,7 @@ docker run --rm --init -p 3000:3000 my-app
 The `hello-world` image was 10.7 MB, with no Node.js, no `node_modules`, no shell and no package manager. There is no Rust toolchain anywhere and no `nest build` step: the CLI reads the TypeScript sources itself.
 
 - **`docker stop`.** As PID 1, the binary handles `SIGTERM` only if the application calls `enableShutdownHooks()`, and then runs its hooks as Nest does. Otherwise the signal is ignored, as it is for `node` as PID 1, and Docker kills the container when the stop timeout runs out (exit 137). Run it with `docker run --init`: in the test, `hello-world` then stopped in 0.13 s with exit 143.
-- **The lockfile.** A `package-lock.json` written by npm 11 against the npm registry lists all six platform packages, whichever machine wrote it, so a lockfile committed on a Mac works in this Linux build.
+- **The lockfile.** A `package-lock.json` written by npm 11 against the npm registry lists all six platform packages, whichever machine wrote it, so a lockfile committed on a Mac works in this Linux build. With 0.1.0 from the registry, a lockfile written on macOS by npm 11.20.0 gave `npm ci` in `node:24-alpine` (linux-arm64-musl) and `node:24-bookworm-slim` (linux-arm64-gnu) exactly the matching package, and both built and served `hello-world` with no cargo.
 - **The other cpu.** `docker build --platform linux/amd64` (or `linux/arm64`) runs the build stage under emulation, and npm installs the musl package for that cpu.
 - **Building on the host.** `Dockerfile.target` only copies a binary in: build it with `--target linux-x64-musl` (or `linux-arm64-musl`) on the host, then `docker build -f Dockerfile.target -t my-app .`.
-- **Before the first release** the Dockerfile installs packed tarballs from a `nest-ultrafast-packages/` directory when it exists; without the directory that step does nothing, so the same Dockerfile works once the package is on npm. See the example's [README](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md).
+- **Unreleased builds.** To try a build that is not on npm, the Dockerfile also installs packed tarballs from a `nest-ultrafast-packages/` directory when it exists; without the directory that step does nothing and `npm ci` is all it takes. See the example's [README](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md#testing-unreleased-packages).

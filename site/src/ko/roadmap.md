@@ -18,16 +18,15 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 7. **부트스트랩 quick win**: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`, `ClassSerializerInterceptor`, `randomUUID()`(코퍼스 39개 중 5개 빌드, 3개 일치).
 8. **M6**, [엔진 모드](./how-it-works#engine-mode), 당시에는 `build --engine`(옵트인): 미리 빌드한 엔진(런타임과 바이트코드 VM)에 앱의 lowering된 프로그램(LIR)을 붙이며, Rust 툴체인이 필요 없습니다. 차등 테스트 앱 열 개 모두가 엔진 모드에서 일치하고(531/531), 연결 오류 14개와 종료 시그널 3개도 일치하며, 네이티브 백엔드도 같은 lowering에서 Rust를 출력합니다(새 진단 [`NU0011`](./diagnostics#nu0011)).
 9. **M7**, 엔진 모드가 기본 빌드: `nest-ultrafast build`에 Rust 툴체인이 필요 없고, cargo 빌드는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 받아들입니다. 차등 테스트(531/531), 연결(14/14)·종료(3/3) 검사, 코퍼스(39개 중 8개 빌드, 6개 일치)를 CI에서도 두 모드로 실행하고, [벤치마크](./benchmarks)가 같은 앱으로 Node, 네이티브, 엔진을 비교합니다.
+10. **M8**, devDependency로 쓰는 [npm 배포](./deployment): 런처와 프론트엔드를 담은 `nest-ultrafast` 패키지, 여섯 플랫폼(macOS와 Linux, glibc와 musl)용 미리 빌드한 CLI·엔진 패키지, [`nest-ultrafast check`](./deployment#check-without-building), [`build --target`](./deployment#build-for-another-platform), 배포 전에 모든 플랫폼을 빌드·패킹·설치·테스트하는 릴리스 워크플로, 그리고 [Docker 예제](./deployment#docker). 2026-12-14에 0.1.0을 npm에 배포했습니다. Windows는 M8에 포함되지 않으니 WSL2나 Docker를 쓰세요.
 
 ## 진행 중 {#in-progress}
 
-10. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
-
-11. **M8**, devDependency로 쓰는 [npm 배포](./deployment): 런처와 프론트엔드를 담은 `nest-ultrafast` 패키지, 여섯 플랫폼(macOS와 Linux, glibc와 musl)용 미리 빌드한 CLI·엔진 패키지, [`nest-ultrafast check`](./deployment#check-without-building), [`build --target`](./deployment#build-for-another-platform), 배포 전에 모든 플랫폼을 빌드·패킹·설치·테스트하는 릴리스 워크플로, 그리고 [Docker 예제](./deployment#docker). 빌드와 dry run 검증은 끝났고, 첫 배포는 프로젝트의 npm 계정을 기다리고 있습니다. Windows는 M8에 포함되지 않습니다.
+11. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
 
 ## 다음 {#next}
 
-12. **M9**, 실제 애플리케이션: nestjs/nest 샘플 옆에 실제 Nest 앱 코퍼스를 두고, 그 앱들이 먼저 필요로 하는 `@nestjs/config`, TypeORM, Swagger, Passport 같은 패키지를 지원합니다.
+12. **M9**, 실제 애플리케이션: nestjs/nest 샘플 옆에 실제 Nest 앱 코퍼스를 두고, 그 앱들이 먼저 필요로 하는 `@nestjs/config`, TypeORM, Swagger, Passport 같은 패키지를 지원합니다. 첫 목표: 기본 `nest new` 앱이 이제 `@nestjs/observe`를 추가하는데, 이 앱은 `src/main.ts`에서 `NU0006`으로 `check`에 실패합니다.
 13. **예외 필터**와 남은 코어 부트스트랩 호출: `NestFactory.create()` 옵션, server-sent events, 독립 실행 애플리케이션 컨텍스트.
 14. 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, 그리고 nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 

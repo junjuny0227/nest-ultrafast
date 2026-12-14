@@ -7,10 +7,6 @@ description: nest-ultrafast가 배포하는 플랫폼, nest-ultrafast check, --t
 
 nest-ultrafast를 devDependency로 설치하면([시작하기](./getting-started#installation)) 세 가지가 더 따라옵니다. 빌드하지 않고 보고하는 검사, 다른 플랫폼용 빌드, 그리고 바이너리 말고는 아무것도 없는 이미지입니다.
 
-::: warning 아직 npm에 없습니다
-이 페이지의 모든 명령은 패킹한 패키지로 테스트했지만, 첫 릴리스 전까지는 아무것도 배포되지 않았습니다. 그때까지는 [체크아웃](./getting-started#from-source)에서 빌드하세요.
-:::
-
 ## 플랫폼 {#platforms}
 
 | 플랫폼 | npm 패키지 | 릴리스 빌드 |
@@ -88,7 +84,7 @@ docker run --rm --init -p 3000:3000 my-app
 `hello-world` 이미지는 10.7 MB였고, Node.js도 `node_modules`도 셸도 패키지 매니저도 없습니다. 어디에도 Rust 툴체인이 없고 `nest build` 단계도 없습니다. CLI가 TypeScript 소스를 직접 읽습니다.
 
 - **`docker stop`.** PID 1인 바이너리는 애플리케이션이 `enableShutdownHooks()`를 호출할 때만 `SIGTERM`을 처리하고, 그때는 Nest처럼 훅을 실행합니다. 그렇지 않으면 PID 1인 `node`와 마찬가지로 시그널을 무시하고, Docker는 stop 타임아웃이 지나면 컨테이너를 강제 종료합니다(exit 137). `docker run --init`으로 실행하세요. 테스트에서 `hello-world`는 그때 0.13초 만에 exit 143으로 멈췄습니다.
-- **lockfile.** npm 11이 npm 레지스트리를 상대로 쓴 `package-lock.json`은 어느 머신에서 썼든 여섯 플랫폼 패키지를 모두 나열하므로, Mac에서 커밋한 lockfile이 이 Linux 빌드에서도 동작합니다.
+- **lockfile.** npm 11이 npm 레지스트리를 상대로 쓴 `package-lock.json`은 어느 머신에서 썼든 여섯 플랫폼 패키지를 모두 나열하므로, Mac에서 커밋한 lockfile이 이 Linux 빌드에서도 동작합니다. 레지스트리의 0.1.0으로 확인했을 때, macOS에서 npm 11.20.0이 쓴 lockfile로 `node:24-alpine`(linux-arm64-musl)과 `node:24-bookworm-slim`(linux-arm64-gnu)에서 `npm ci`를 하면 각각 맞는 패키지만 설치됐고, 둘 다 cargo 없이 `hello-world`를 빌드해 서비스했습니다.
 - **다른 cpu.** `docker build --platform linux/amd64`(또는 `linux/arm64`)는 build 단계를 에뮬레이션으로 실행하고, npm은 그 cpu의 musl 패키지를 설치합니다.
 - **호스트에서 빌드.** `Dockerfile.target`은 바이너리를 복사해 넣기만 합니다. 호스트에서 `--target linux-x64-musl`(또는 `linux-arm64-musl`)로 빌드한 뒤 `docker build -f Dockerfile.target -t my-app .`을 실행하세요.
-- **첫 릴리스 전에는** `nest-ultrafast-packages/` 디렉터리가 있으면 Dockerfile이 거기서 패킹한 tarball을 설치합니다. 디렉터리가 없으면 그 단계는 아무것도 하지 않으므로, 패키지가 npm에 올라간 뒤에도 같은 Dockerfile이 동작합니다. 예제의 [README](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md)를 참고하세요.
+- **배포 전 빌드.** npm에 없는 빌드를 시험하려면, `nest-ultrafast-packages/` 디렉터리가 있을 때 Dockerfile이 거기서 패킹한 tarball도 설치합니다. 디렉터리가 없으면 그 단계는 아무것도 하지 않고 `npm ci`만으로 충분합니다. 예제의 [README](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md#testing-unreleased-packages)를 참고하세요.

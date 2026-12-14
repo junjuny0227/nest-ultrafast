@@ -7,10 +7,6 @@ description: nest-ultrafast를 NestJS 애플리케이션의 devDependency로 설
 
 nest-ultrafast는 NestJS 애플리케이션의 devDependency입니다. CLI인 `nest-ultrafast`는 Node.js로 TypeScript 프론트엔드를 실행하고 그 결과를 한 번 낮춰(lowering) 자체 프로그램으로 만듭니다. 기본 빌드는 이 프로그램을 npm이 내 머신에 맞게 설치한, 미리 빌드한 **엔진**에 붙이며, Rust 컴파일러가 필요 없습니다. `--native`를 주면 저장소 체크아웃에서 대신 Rust로 출력해 cargo로 빌드합니다.
 
-::: warning 아직 npm에 없습니다
-npm 패키지는 빌드되어 있고, 로컬 레지스트리에서 새 애플리케이션에 설치해 CI에서 테스트하며, `npm publish --dry-run`도 통과합니다. 하지만 첫 릴리스는 프로젝트의 npm 계정이 생길 때까지 기다리고 있습니다. 그때까지 `npm i -D nest-ultrafast`로는 아무것도 설치되지 않습니다. CLI를 [체크아웃에서 빌드](#from-source)하거나, [Docker 예제](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md#before-nest-ultrafast-is-on-npm)처럼 패킹한 tarball을 설치하세요.
-:::
-
 ## 준비물 {#prerequisites}
 
 - **Node.js 22** 이상(`engines`의 최소 버전).
@@ -24,7 +20,7 @@ npm 패키지는 빌드되어 있고, 로컬 레지스트리에서 새 애플리
 npm i -D nest-ultrafast
 ```
 
-npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
+현재 릴리스는 2026-12-14에 npm에 배포한 0.1.0입니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
 
 ```json [package.json]
 {
@@ -63,7 +59,7 @@ export class AppController {
 }
 ```
 
-이 앱의 복사본에 nest-ultrafast를 로컬 레지스트리에서 설치하고 `PATH`에 `cargo`도 `rustc`도 없는 상태로(macOS arm64, 2026-12-14) 실행하면, `check`가 빌드할 수 있는지 알려 주고 빌드는 `dist/app`을 씁니다. cargo는 실행되지 않으며, 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸립니다.
+이 앱의 복사본에서 `PATH`에 `cargo`도 `rustc`도 없는 상태로(macOS arm64, 2026-12-14) 실행하면, `check`가 빌드할 수 있는지 알려 주고 빌드는 `dist/app`을 씁니다. cargo는 실행되지 않으며, 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸립니다. 아래 출력은 로컬 레지스트리에서 설치했을 때의 것입니다. registry.npmjs.org의 0.1.0으로 같은 단계를 밟았을 때도 `@nest-ultrafast/darwin-arm64`만 설치됐고, `check`와 `build`가 0으로 종료했으며, 바이너리는 `Hello World!`로 응답했습니다.
 
 ```bash
 $ npx nest-ultrafast check
@@ -144,7 +140,7 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 
 ## 소스에서 빌드 {#from-source}
 
-기여자, `--native`, 그리고 첫 릴리스 전까지를 위한 방법입니다. 저장소를 클론하고, Node 쪽 의존성(프론트엔드용 TypeScript 6.0.3과 테스트 애플리케이션용 NestJS)을 설치한 뒤 CLI와 엔진을 빌드합니다. 이때 한 번 **Rust 1.88** 이상(워크스페이스의 `rust-version`이며 CI에서 확인합니다)이 필요합니다.
+기여자와 `--native`를 위한 방법입니다. 저장소를 클론하고, Node 쪽 의존성(프론트엔드용 TypeScript 6.0.3과 테스트 애플리케이션용 NestJS)을 설치한 뒤 CLI와 엔진을 빌드합니다. 이때 한 번 **Rust 1.88** 이상(워크스페이스의 `rust-version`이며 CI에서 확인합니다)이 필요합니다.
 
 ```bash
 git clone https://github.com/junjuny0227/nest-ultrafast.git
