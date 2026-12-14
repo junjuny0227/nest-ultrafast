@@ -107,7 +107,7 @@ has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode a
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`
 and `node difftest/startup.mjs` (below) take the same flags and match 14/14, 3/3, 6/6
-and 47/47 in both modes. The wiring is checked before anything is lowered,
+and 49/49 in both modes. The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -460,14 +460,19 @@ changes were reverted afterwards.
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
 before and right after it listens is checked by `node difftest/startup.mjs` (on `main`,
 not in 0.2.1; `--native` for the native build, app names to run some, `--show` to print
-what each scenario wrote). Each of its **47 scenarios** starts real Nest
+what each scenario wrote). Each of its **49 scenarios** starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:
 
 - whether it listens, and on which host (`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`,
   `::`), or, when the start fails, the exit status;
 - what it wrote to stdout: the lifecycle hooks' and the bootstrap's `console.log` lines,
-  `await app.getUrl()` included;
+  `await app.getUrl()` included, and the `.catch()` handler's;
+- what it wrote to stderr besides the logger lines: `console.error`/`console.warn` lines,
+  the `.catch()` handler's included, without the binary's own `nest-ultrafast: ...` lines
+  (where it listens, why a start failed) and Node's report of an unhandled rejection (the
+  throw site, the stack, `Node.js v<version>`), both
+  [known differences](diagnostics.md#known-differences);
 - the application's `Logger` lines, in the bootstrap and in its `.catch()` handler. Real
   Nest writes `[Nest] <pid>  - <date>     LOG [Context] message`, `VERBOSE`, `DEBUG`,
   `LOG` and `WARN` on stdout and `ERROR` and `FATAL` on stderr; the binary writes
@@ -476,25 +481,30 @@ port, with the scenario's variables, and compares:
   order written. Nest's own startup contexts (`NestFactory`, `InstanceLoader`,
   `RoutesResolver`, `RouterExplorer`, `NestApplication`, `ExceptionHandler`), which the
   binary does not print ([known differences](diagnostics.md#known-differences)), are left
-  out, and so is the rest of stderr (a failed start prints Node's stack there).
+  out.
 
 The scenarios, per app: `bootstrap-config` 10 (variables, `BIND_HOST ::1`,
 `NEST_LOG_LEVEL` set to `warn`, `>=debug` or an invalid value, a hook that throws (the
 buffer flushed, then the `.catch()` lines, exit 4), `getOrThrow` throwing before
-`listen()`, `PORT` not a number, the port taken), `cors-default` 8 (the hosts, a host that
-does not resolve, a hook that throws, the port taken, a throw after `listen()`),
+`listen()`, `PORT` not a number, the port taken), `cors-default` 9 (the hosts, a host that
+does not resolve, a hook that throws, the port taken, a throw after `listen()`, the
+handler's `console.error` and `console.log` lines),
 `bootstrap-forms` 7 (`const`s from the environment, a hook that throws, `PORT` not a
 number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue` 5,
-`cors-options` 4 (`process.exitCode = 2` then `process.exit()`), `bootstrap-logger` 4,
+`cors-options` 5 (`process.exitCode = 2` then `process.exit()`, a handler line of a
+`const` of the environment), `bootstrap-logger` 4,
 `bootstrap-quiet` 2 (`logger: false` with `bufferLogs`, `useLogger()` and `flushLogs()`)
-and `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1). **47/47 matched**
-in engine mode and with `--native` (at `0f99d65`, macOS arm64).
+and `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1). **49/49 matched**
+in engine mode and with `--native` (at `64af690`, macOS arm64).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
 with the exit status after `listen()` forced to 1, `startup.mjs` 30/31 (at the time);
 before the 204 `Content-Length` fix, 6 preflight cases per CORS app failed; before the
-`useLogger()` flush was fixed, `bootstrap-quiet` failed 2/2.
+`useLogger()` flush was fixed, `bootstrap-quiet` failed 2/2; with the frontend of
+`e64f073`, which read the `.catch()` handler's `console.error`/`console.warn` lines and
+dropped them, `cors-options` and `cors-continue` gave 3/9 (each failed start missed the
+handler's stderr line).
 
 ## Observe's log lines
 

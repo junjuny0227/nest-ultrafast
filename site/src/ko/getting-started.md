@@ -171,12 +171,12 @@ nest-ultrafast: listening on port 3000
 
 ## 빌드가 실패할 때 {#when-the-build-fails}
 
-nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는(그리고 `check`도 글자 그대로 똑같이) 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다(`f2f7bd3` 기준).
+nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는(그리고 `check`도 글자 그대로 똑같이) 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다(`64af690` 기준).
 
 ```txt
 error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 error[NU0007]: `static` fields are not supported yet
   --> src/cats.controller.ts:29:3
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)

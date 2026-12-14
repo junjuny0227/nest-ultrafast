@@ -171,12 +171,12 @@ nest-ultrafast: listening on port 3000
 
 ## When the build fails
 
-An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `f2f7bd3`):
+An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `64af690`):
 
 ```txt
 error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 error[NU0007]: `static` fields are not supported yet
   --> src/cats.controller.ts:29:3
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)

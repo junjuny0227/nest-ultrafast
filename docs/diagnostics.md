@@ -472,9 +472,11 @@ the difftest's cases and by `difftest/startup.mjs`
   top level follows the entry file's rules). It is called as `bootstrap();`,
   `void bootstrap();`, `await bootstrap();` (an ES module) or `bootstrap().catch(handler)`
   (also with `void`). The handler is a function written there, of at most one parameter;
-  it may write `console.error`/`console.warn` lines of the error, literals and `const`s,
-  and `Logger` lines that do not read the error, may set `process.exitCode = n`, and must
-  end with `process.exit()` or `process.exit(n)`. A failed start then exits with that
+  it may write `console` lines (`console.error`, `console.warn`, `console.log`, ...), as
+  Node writes them, and `Logger` lines, of literals, `const`s and `process.env` but not of
+  the error: its message and stack are Node's or Nest's text, so an argument that reads
+  it (`console.error(err)`, `err.message`) is NU0006. It may set
+  `process.exitCode = n`, and must end with `process.exit()` or `process.exit(n)`. A failed start then exits with that
   status as on Node: before `listen()` (a lifecycle hook throws, a port that is not a
   number or out of range, a port in use, a host that does not resolve) and after it (the
   statements after `listen()` throw). Without a handler, a failed start exits with
@@ -568,7 +570,7 @@ The first one's help says why: ``only `const`s of literals and `process.env` rea
 of functions) are supported yet: this value is computed by code nest-ultrafast does not
 run here``. Also diagnosed, each with its reason: a `.catch()` handler that does not end
 with `process.exit()` (whether Node then exits depends on what the failed start left
-open), a chained `.catch()`, handler arguments that call application code,
+open), a chained `.catch()`, handler arguments that read the error or call application code,
 `process.on()`/`process.once()`, `let` and `var`, `const`s computed by helper functions,
 Express middleware and settings (`app.use()`, `app.set()`), `app.useStaticAssets()`,
 `app.useGlobalFilters()`, `app.get()` with options, of a controller, a value or an alias
@@ -654,12 +656,12 @@ FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
 ``the options of `NestFactory.create()` must be an object literal here``.
 
 A call on `app` that is not supported names itself; the test fixture
-`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `f2f7bd3`):
+`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `64af690`):
 
 ```
 error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 ```
 
 Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and optional options ```,
@@ -1326,6 +1328,15 @@ the source code does not show it:
   with status 1 without running the handler; the binary runs the handler and exits with
   its status and its lines. Starts that fail later (a lifecycle hook, the port, the host,
   the statements after `listen()`) are the same in both and difftested.
+- **What a failed start writes besides the application's lines** (on `main`). The binary
+  writes its own lines on stderr: `nest-ultrafast: listening on port <n>` when it listens,
+  and a line saying why a start failed (`nest-ultrafast: Address already in use (os error
+  48)`). Node writes nothing of its own when a `.catch()`
+  handler handles the rejection, and without a handler it prints the error with its
+  stack. The `.catch()` handler's `console` and `Logger` lines are the same in both:
+  `difftest/startup.mjs` compares stdout, stderr and the logger lines of every failed
+  start, without the binary's own `nest-ultrafast:` lines and Node's report of the
+  unhandled rejection.
 - **A port from configuration that is no number.** `app.listen()` with a string from
   `ConfigService` that is not a number (`'abc'`) makes Node listen on a Unix socket or
   named pipe of that name; the binary refuses to start, with a message saying so. A port in the source is checked at build time (`<n> is not a TCP port`).

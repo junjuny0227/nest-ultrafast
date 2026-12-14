@@ -38,8 +38,10 @@ startup, memory, speed and correctness, and how does that compare with just ship
   packages that an engine without Node's I/O cannot run: the database, Redis, S3, mail
   and HTTP clients.
 - **Engine cost.** QuickJS adds 1.9 MB but runs package code 4 to 19 times slower than
-  Node. On a route that signs a JWT it serves 0.11 of Node's requests per core. V8 matches
-  Node per core (1.1 to 1.4 times) but adds 44 MB and still brings none of Node's API.
+  Node. On a route that signs a JWT it serves 0.11 of Node's requests per core. V8 serves
+  1.1 to 1.4 times Node's requests per core on the two routes, although per call it is up
+  to 2.7 times slower than plain Node (a valid zod parse), and it adds 44 MB and still
+  brings none of Node's API.
   Boa is 10 to 110 times slower than Node and needs about 100 MiB per instance.
 - **The baseline is close.** A Node single executable application (SEA) of the same app
   is one 148 MB file that runs everything, starts in 118 ms and idles at 96 MiB. To get
@@ -214,8 +216,11 @@ JSON parse and stringify, which is what a host boundary costs there):
   text instead (`SPIKE_BOUNDARY=json`) helped V8 slightly (1.7 µs for the object) and
   made QuickJS and Boa slower (4.3 and 24.5 µs).
 - The engine is the cost. QuickJS runs package code 4 to 19 times slower than Node.
-  Boa runs it 10 to 110 times slower. V8 runs it at Node's speed; jsonwebtoken and
-  bcryptjs even ran faster than on Node (not investigated).
+  Boa runs it 10 to 110 times slower. V8 runs the bundled code faster than Node runs
+  the same bundle (0.23 to 0.89 of its time). Against plain Node it is mixed, 0.65 to 2.7
+  times Node's time: a valid zod parse takes 2.7 times as long (1.6 against 0.6 µs), zod
+  with issues and helmet about 1.5 times, uuid the same, and jsonwebtoken and bcryptjs
+  ran faster than on Node (not investigated).
 - Shims cost on top. jsonwebtoken's HMAC in JavaScript (sha.js) takes 271 µs on QuickJS.
   Computed in Rust (`SPIKE_HOST_CRYPTO=1`) it takes 113 µs (Boa 1.33 ms to 391 µs, V8
   11.8 to 9.2 µs). A product would have to supply each Node built-in natively to get
@@ -295,9 +300,10 @@ node build): pure 217, shims 25, crypto 22, **host 120**, **native 5**, does not
 not installed 5. Per app:
 
 - apps whose every (a3) package is pure, shims or crypto: **1 of 41** (e-invoice-eu);
-- host or native (a3) packages per app: median **6**. The closest apps miss by one
-  (goat-it-api: mongoose; kan: rate-limiter-flexible; lemuria: better-sqlite3;
-  veganify-api: redis; currencyinfo: adamant-api).
+- host or native (a3) packages per app: median **6**. Seven apps miss by one package
+  (currencyinfo: adamant-api; dx-desk: pg; goat-it-api: mongoose; kan:
+  rate-limiter-flexible; lemuria: better-sqlite3; siftgate: undici; veganify-api: redis).
+  vela-server has one host package too (compression) and one that does not bundle.
 
 The scan is static, so it errs both ways. A `require('fs')` on a path the app never takes
 counts as needed. A browser build counted as pure may still call `fetch`, which the
@@ -354,8 +360,9 @@ still running nothing that does I/O.
    reimplementing Node's I/O API (B), a project the size of Deno or Bun. Its result would
    be a slower or larger Node, plus a new class of run-time differences from real Nest.
 2. **The engine that is cheap is slow, and the engine that is fast is big.** QuickJS (+1.9
-   MB) serves 0.11 to 0.49 of Node's requests per core on package-heavy routes. V8 is at
-   Node's speed but adds 44 MB and none of Node. Boa is out on both counts.
+   MB) serves 0.11 to 0.49 of Node's requests per core on package-heavy routes. V8 serves
+   1.1 to 1.4 times Node's requests per core (per call up to 2.7 times slower than plain
+   Node) but adds 44 MB and none of Node. Boa is out on both counts.
 3. **It weakens what makes the product different.** nest-ultrafast's promise is a closed
    subset that is byte-exact with real Nest, with a located diagnostic for everything
    else. A foreign call's result is the package's own, but the shims under it are a new

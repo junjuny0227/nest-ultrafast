@@ -79,7 +79,7 @@ a median of **22** packages per app that nest-ultrafast does not reproduce
 The
 [differential test](docs/difftest.md) runs **23** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
-**752/752** cases, plus **47/47** `main.ts` startup scenarios (what the bootstrap prints,
+**752/752** cases, plus **49/49** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **14/14** startup wiring errors, **3/3**
 shutdown signals and **6/6** checks of `@nestjs/observe`'s log lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
@@ -553,12 +553,12 @@ The CLI's test fixture [`crates/nest-ultrafast-cli/tests/fixtures/unsupported`](
 collects constructs that are not supported. The build stops before anything is lowered
 or built, in either mode, and prints every problem it found (an excerpt of the 10, from
 `./target/debug/nest-ultrafast check --app crates/nest-ultrafast-cli/tests/fixtures/unsupported`
-at `f2f7bd3`; `build` prints the same, word for word):
+at `64af690`; `build` prints the same, word for word):
 
 ```text
 error[NU0006]: `app.enableVersioning();` is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 ...
 error[NU0002]: wildcards, optional parts and parameters inside a segment are not supported yet
   --> src/cats.controller.ts:13:8
@@ -932,9 +932,10 @@ what is still diagnosed):
 - **How `bootstrap()` is written and called**: `async function` or a `const` of an async
   arrow function, exported or imported from another file of the application;
   `bootstrap();`, `void bootstrap();`, `await bootstrap();` in an ES module, and
-  `bootstrap().catch(handler)` whose handler may write `console.error`/`console.warn` lines
-  (the error included) and `Logger` lines (without it), may set `process.exitCode`, and
-  ends with `process.exit()` or `process.exit(n)`. A failed start (a hook throws, a bad or taken port, a host that does
+  `bootstrap().catch(handler)` whose handler may write `console` lines (`console.error`,
+  `console.log`, ...) and `Logger` lines that do not read the error (its message and stack
+  are Node's text; reading it is NU0006), may set `process.exitCode`, and ends with
+  `process.exit()` or `process.exit(n)`. A failed start (a hook throws, a bad or taken port, a host that does
   not resolve, a throw after `listen()`) then exits with that status, as on Node.
 - **Statements**: `const`s of literals, of `process.env` reads, of expressions over them
   and arrays of them, in the entry file, the bootstrap's file and the function.
@@ -1024,7 +1025,9 @@ form, and Nest's startup log is not written; `@nestjs/config`
 reads its env files before any of the application's code runs, where Node reads them
 when the module that calls `forRoot()` loads; and a `ConfigService` created while the
 application starts may not yet see another module's configuration, which Nest makes it
-wait for.
+wait for. A failed start also writes the binary's own `nest-ultrafast:` line about it on
+stderr, where Node writes nothing of its own when a `.catch()` handler handles it (and the
+error's stack when none does); the handler's `console` and `Logger` lines are the same.
 
 ### Differential test
 
@@ -1064,11 +1067,11 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
 `node difftest/observe.mjs` the log lines `@nestjs/observe` adds on **6/6** checks (its
 notice, the trace ids and the "no spans" errors against real Nest, and three startup
-refusals), and `node difftest/startup.mjs` (on `main`) what `main.ts` does on **47/47**
+refusals), and `node difftest/startup.mjs` (on `main`) what `main.ts` does on **49/49**
 scenarios over nine apps (`bootstrap-quiet` has scenarios only): whether the app listens,
-on which host, the exit status of a failed start, its stdout and its `Logger` lines
-against real Nest's. All five give the same results in engine mode, the default, and with
-`--native` (752/752, 14/14, 3/3, 6/6, 47/47 each, at `0f99d65`). The config apps run both servers in the
+on which host, the exit status of a failed start, its stdout, its stderr and its `Logger`
+lines against real Nest's. All five give the same results in engine mode, the default, and with
+`--native` (752/752, 14/14, 3/3, 6/6, 49/49 each, at `64af690`). The config apps run both servers in the
 app's directory, with variables of the process from `difftest/cases/<app>.env.json`
 ([docs/difftest.md](docs/difftest.md#variables-of-the-process)).
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
@@ -1252,7 +1255,7 @@ released:**
      choose them ([NU0008](docs/diagnostics.md#nu0008-project-setup)), and the frontend
      runs with a 16 GB heap limit (`NEST_ULTRAFAST_NODE_OPTIONS` replaces it);
    - the `main.ts` forms real apps use ([the list](#supported-nest-features)), difftested
-     in both modes: 23 apps, 752/752 cases, and 47/47 startup scenarios;
+     in both modes: 23 apps, 752/752 cases, and 49/49 startup scenarios;
    - the corpus measured again at `0f99d65`: 12 of the 13 apps whose own `tsc` passes get
      past `NU0000`, none stops at `NU0008`, 7 get past `main.ts` into their modules, and
      still 0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).
@@ -1264,8 +1267,9 @@ released:**
    matched Node on 34 of 35 differential cases with zod, uuid, bcryptjs, jsonwebtoken and
    helmet (jose needs WebCrypto, which none has), but only with shims for nine Node
    built-ins. QuickJS adds 1.9 MB and runs package code 4 to 19 times slower than Node
-   (0.11 to 0.49 of Node's requests per core on package-heavy routes); V8 runs at Node's
-   speed (1.1 to 1.4 times per core) but adds 44 MB; Boa adds 10.8 MB and is 10 to 110
+   (0.11 to 0.49 of Node's requests per core on package-heavy routes); V8 serves 1.1 to
+   1.4 times Node's requests per core (per call up to 2.7 times slower than plain Node, a
+   valid zod parse) but adds 44 MB; Boa adds 10.8 MB and is 10 to 110
    times slower. None brings Node's API: of the 410 npm packages the corpus apps call,
    120 need Node's I/O and 5 are native addons, and only 1 of 41 apps calls nothing but
    pure or shimmable packages. Shipping Node itself as a single executable (Node SEA) is

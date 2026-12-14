@@ -967,8 +967,9 @@ does not translate.
 - **Rejected: embedding a JavaScript engine for packages.** It would keep Node's
   behavior by running Node's code, and lose the point of the project (no JavaScript at
   run time). The [JS-interop spike](design/js-interop-spike.md) measured it: QuickJS
-  adds 1.9 MB but runs package code 4 to 19 times slower than Node, V8 runs at Node's
-  speed but adds 44 MB, and no engine brings Node's API, which 120 of the 410 npm
+  adds 1.9 MB but runs package code 4 to 19 times slower than Node, V8 serves 1.1 to 1.4
+  times Node's requests per core (per call up to 2.7 times slower than plain Node) but
+  adds 44 MB, and no engine brings Node's API, which 120 of the 410 npm
   packages the real-app corpus calls need; its recommendation is not to make interop the
   next milestone.
 - **Rejected: serving static files from a route.** A route answers by method and path;
