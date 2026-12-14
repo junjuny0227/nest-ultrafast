@@ -91,7 +91,7 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 Route handlers, provider and controller methods, lifecycle hooks and field initializers may use a defined subset of JavaScript, compiled to Rust over the runtime's JavaScript value type:
 
 - **statements:** `const` (with an initializer) and `let` without destructuring, `if`/`else`, blocks, `return`, expression statements, and `throw new X(...)` where `X` is `HttpException` or one of its built-in subclasses;
-- **expressions:** literals, `undefined`, `NaN`, `Infinity`, template literals, parameters and locals, property reads with a constant key, assignment (`=`, `+=`, `-=`), `++`/`--`, arithmetic, comparisons, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, array and object literals (with spread), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `randomUUID()` of `node:crypto`;
+- **expressions:** literals, `undefined`, `NaN`, `Infinity`, template literals, parameters and locals, `process.env.NAME` (since M9: the environment the binary started with plus what [`@nestjs/config`](./packages#nestjs-config) assigned; writes and computed names are reported), property reads with a constant key, assignment (`=`, `+=`, `-=`), `++`/`--`, arithmetic, comparisons, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, array and object literals (with spread), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `randomUUID()` of `node:crypto`;
 - **classes:** `this.field`, `this.method()`, `this.provider.method()`, and `new X(...)` of the application's own non-provider classes (entities, DTOs);
 - **arrays:** `push`, and `find`, `findIndex`, `filter` and `map` with an arrow function;
 - **async:** `async` methods and `await`. A promise may only be awaited, returned, or passed to `Promise.resolve()`/`Promise.all()`; anywhere else it could be dropped while rejected, which crashes Node and which nest-ultrafast does not reproduce;
@@ -129,7 +129,20 @@ error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
 ```
 
-`NestFactory.create()` options and a host argument to `app.listen()` are reported here too.
+Since M9, `NestFactory.create(RootModule, options)` takes an options object, read option by option: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), and Nest's options given with Nest's default value, which change nothing: `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`. Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`:
+
+```txt
+error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
+  --> src/main.ts:6:17
+error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
+  --> src/main.ts:8:5
+error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet: the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet
+  --> src/main.ts:9:5
+error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
+  --> src/main.ts:11:5
+```
+
+`cors: true` (CORS is not reproduced yet), `httpsOptions` (the binary serves HTTP only), an HTTP adapter as the second argument (`new FastifyAdapter()`) and a host argument to `app.listen()` are reported here too.
 
 ## NU0007: unsupported class member {#nu0007}
 
@@ -140,7 +153,7 @@ error[NU0007]: `static` fields are not supported yet
   --> src/cats.controller.ts:29:3
 ```
 
-Also: class inheritance (`implements` is fine), constructor bodies, injection decorators of packages (`@InjectRepository`), and services of packages without support (`ConfigService`).
+Also: class inheritance (`implements` is fine), constructor bodies, injection decorators of packages (`@InjectRepository`), and services of packages without support (`JwtService`).
 
 ## NU0008: project setup {#nu0008}
 
@@ -199,6 +212,22 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
 error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
   --> src/app.module.ts:35:48
 ```
+
+For `@nestjs/config` and `@nestjs/observe` (M9), among others:
+
+```txt
+error[NU0010]: `expandVariables` is not supported yet: nest-ultrafast reads env files without dotenv-expand
+  --> src/app.module.ts:14:7
+error[NU0010]: injecting `KEY` of @nestjs/config is not supported yet
+  --> src/cats/cats.controller.ts:7:63
+   = help: nest-ultrafast injects `ConfigService` of @nestjs/config
+error[NU0010]: `appKey` is not the placeholder 'YOUR_APP_KEY' of `nest new`: with a real key Observe sends telemetry, which nest-ultrafast does not reproduce
+  --> src/app.module.ts:25:15
+error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does not send telemetry: it reproduces Observe unconnected only
+  --> src/app.module.ts:28:7
+```
+
+What would connect `@nestjs/observe` can also come from the environment, which the build cannot see: unless `enabled: false`, the binary stops before it listens, with exit status 1, when `OBSERVE_APP_KEY` or `OBSERVE_APP_SECRET` holds a key or `OBSERVE_ENDPOINT` is set (`nest-ultrafast: the environment configures @nestjs/observe to connect and send telemetry (appKey is taken from OBSERVE_APP_KEY, which is a key), ...`). The values are never printed.
 
 ## NU0011: no lowering yet {#nu0011}
 

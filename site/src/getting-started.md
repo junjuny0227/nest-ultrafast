@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.1.1; the first, 0.1.0, was published on npm on 2026-12-14. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.1.1; the first, 0.1.0, was published on npm on 2026-12-14. The default `nest new` app and `@nestjs/config` (M9) are on `main` and come with the next release; 0.1.1 predates them. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -33,49 +33,46 @@ The current release is 0.1.1; the first, 0.1.0, was published on npm on 2026-12-
 
 ## Build an application
 
-The repository contains small, unchanged Nest applications under `difftest/apps/`. The simplest one is `hello-world`:
+The app `nest new` scaffolds builds as it is, `@nestjs/observe` and all. Install nest-ultrafast in it and swap the scripts as [above](#installation):
 
-```ts [difftest/apps/hello-world/src/app.controller.ts]
-import { Controller, Get } from '@nestjs/common';
-
-@Controller()
-export class AppController {
-  @Get()
-  getHello(): string {
-    return 'Hello World!';
-  }
-
-  @Get('info')
-  getInfo() {
-    return {
-      name: 'nest-ultrafast',
-      version: 1,
-      ratio: 0.5,
-      tags: ['rust', 'nest'],
-      nested: { ok: true, nothing: null },
-      10: 'integer keys come first in JavaScript',
-    };
-  }
-}
+```bash
+npx @nestjs/cli@12 new my-app
+cd my-app
+npm i -D nest-ultrafast
+npm pkg set scripts.build="nest-ultrafast build" scripts.start:prod="./dist/app"
 ```
 
-In a copy of it, with no `cargo` or `rustc` on `PATH` (macOS arm64, 2026-12-14), `check` reports whether it can be built, and the build writes `dist/app`. No cargo runs: the build takes about as long as the TypeScript frontend. The output below is from an install from a local registry; the same steps with 0.1.0 from registry.npmjs.org installed only `@nest-ultrafast/darwin-arm64`, `check` and `build` exited 0, and the binary answered `Hello World!`.
+```ts [src/main.ts (as nest new writes it)]
+import { NestFactory } from '@nestjs/core';
+import { AppModule, ObserveInstrument } from './app.module.js';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, {
+    instrument: ObserveInstrument,
+  });
+  await app.listen(process.env.PORT ?? 3000);
+}
+await bootstrap();
+```
+
+On a fresh `nest new my-app` (`@nestjs/cli` 12.0.15, which installed NestJS 12.6.3, `@nestjs/observe` 0.3.30 and TypeScript 6.0.3), with no `cargo` or `rustc` on `PATH` (macOS arm64, Apple M5, 2026-12-14), `check` reports whether it can be built, and the build writes `dist/app`. No cargo runs: `npm run build` took 0.72 s. nest-ultrafast was this repository's `main` at `4c64be3`, packed and installed from a local registry, because 0.1.1 on npm predates M9.
 
 ```bash
 $ npx nest-ultrafast check
-nest-ultrafast: /path/to/app is supported (1 module, 3 controllers, 0 providers, 13 routes); `nest-ultrafast build` builds it
+nest-ultrafast: /path/to/my-app is supported (2 modules, 1 controller, 1 provider, 1 route; packages: @nestjs/observe); `nest-ultrafast build` builds it
 $ npm run build
-nest-ultrafast: built /path/to/app/dist/app (engine /path/to/app/node_modules/@nest-ultrafast/darwin-arm64/bin/nest-ultrafast-engine, 8250 bytes of program)
+nest-ultrafast: built /path/to/my-app/dist/app (engine /path/to/my-app/node_modules/@nest-ultrafast/darwin-arm64/bin/nest-ultrafast-engine, 2390 bytes of program)
 ```
 
 `check` builds nothing and needs no engine; see [Check, targets and Docker](./deployment#check-without-building).
 
 ## Run the binary
 
-The executable is self-contained: it needs neither Node.js nor `node_modules`. It reads its port the way the app does (`process.env.PORT ?? 3000`):
+The executable is self-contained, 2,860,192 bytes here: it needs neither Node.js nor `node_modules`. It reads its port the way the app does (`process.env.PORT ?? 3000`):
 
 ```bash
 $ PORT=3000 npm run start:prod
+nest-ultrafast: LOG [ObserveAgentWorker] Observe is installed but not connected yet: appKey and appSecret are still the placeholders from nest new, so no telemetry is sent. Run npx @nestjs/observe link in this project to connect it, or see what this app will look like first: https://www.observe-demo.nestjs.com/dashboard
 nest-ultrafast: listening on port 3000
 ```
 
@@ -88,12 +85,11 @@ Content-Length: 12
 Etag: W/"c-Lve95gjOVATpfV8EL5X4nxwjKHE"
 
 Hello World!
-
-$ curl http://localhost:3000/info
-{"10":"integer keys come first in JavaScript","name":"nest-ultrafast","version":1,"ratio":0.5,"tags":["rust","nest"],"nested":{"ok":true,"nothing":null}}
 ```
 
-The headers are Express's (`X-Powered-By`, the weak `ETag`, the content type `res.send` picks), and the JSON keeps JavaScript's property order: the integer-like key `10` comes first, as `JSON.stringify` puts it.
+The headers are Express's (`X-Powered-By`, the weak `ETag`, the content type `res.send` picks; `Date` is left out above). The `ObserveAgentWorker` line is the notice real Nest prints for the same app, written to stderr. [`@nestjs/observe`](./packages#nestjs-observe) runs unconnected only: nest-ultrafast never sends telemetry, so the keys `npx @nestjs/observe link` would write to `.env` (`OBSERVE_APP_KEY`, `OBSERVE_APP_SECRET`) stop the binary at startup with exit status 1, and keys in the source fail the build.
+
+With [`@nestjs/config`](./packages#nestjs-config) added to the same app (`ConfigModule.forRoot({ isGlobal: true })` and a `.env` holding `PORT=3458`), `check` reported `3 modules, 1 controller, 1 provider, 1 route; packages: @nestjs/observe, @nestjs/config`, and the binary and real Nest both listened on port 3458: the binary reads `.env` from its working directory when it starts, as Nest does.
 
 ::: tip
 `--emit` prints the IR and the lowered program (LIR) instead of building, so you can see what each stage produced; with `--native`, the IR and the generated Rust.
@@ -134,7 +130,7 @@ An installed CLI finds the frontend in the `nest-ultrafast` package and the engi
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-The result is the same `<app>/dist/app`, run the same way, and answers the same: all ten difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
+The result is the same `<app>/dist/app`, run the same way, and answers the same: all fifteen difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
 
 **When to use it.** On the [benchmark](./benchmarks), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build.
 

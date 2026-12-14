@@ -9,7 +9,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 ## 비교 기준 {#what-the-behavior-is-compared-against}
 
-[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교합니다. `ValidationPipe`는 class-transformer 0.5와 class-validator 0.15 기준으로 재현하고, [지원하는 패키지](./packages)는 정확한 버전에 고정되어 있어 다른 버전이 설치되어 있으면 `NU0010`으로 빌드가 실패합니다.
+[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교합니다. `ValidationPipe`는 class-transformer 0.5와 class-validator 0.15 기준으로 재현하고, [지원하는 패키지](./packages)는 정확한 버전(`@nestjs/observe`는 테스트한 범위 `>=0.3.30 <0.4.0`)에 고정되어 있어 다른 버전이 설치되어 있으면 `NU0010`으로 빌드가 실패합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
 
 두 빌드 방식을 모두 비교합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode)와 네이티브 빌드(`--native`)는 같은 런타임에서 같은 lowering된 프로그램을 실행하고, 차등 테스트와 코퍼스의 같은 케이스에서 실제 Nest와 일치하며, 아래의 차이는 두 방식 모두에 해당합니다. lowering이 표현할 수 없는 것은 두 방식 모두에서 `NU0011`로 실패합니다.
 
@@ -34,11 +34,15 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 - **종료: 시그널은 Unix에서만.** `app.enableShutdownHooks()`는 Unix에서 `signal(2)`로 시그널을 받으며, 다른 시스템에서는 시그널을 받지 않습니다. 예외를 던지는 종료 훅은 Nest의 스택 포함 `Logger.error` 대신 `nest-ultrafast: X.onModuleDestroy() threw ...`로 로그를 남깁니다.
 - **`ClassSerializerInterceptor`는 실행하는 것이 아니라 재현한 것입니다.** 빌드가 받아들이는 데코레이터에 대해서입니다.
 - **`@nestjs/serve-static`은 실행하는 것이 아니라 재현한 것입니다.** 파일은 `send`처럼 통째로 읽어 `Content-Length`와 함께 보내지만 스트리밍하지는 않습니다. 보내는 도중 바뀌는 파일이나 첫 바이트 이후의 읽기 오류는 다르게 끝납니다.
+- **Nest 로거 줄은 바이너리 고유의 형태입니다.** 바이너리는 Nest의 시작 로그(`[NestFactory]`, `[InstanceLoader]`, `[RoutesResolver]` 등, Observe가 더하는 모듈의 줄 포함)를 출력하지 않습니다. 바이너리가 Nest 로거로 쓰는 줄(예외의 오류, Observe의 안내문)은 Nest의 `[Nest] <pid> - <date>` 접두사와 스택 없이 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 갑니다. Nest는 `LOG`와 `WARN`을 stdout에 씁니다. 문구는 `difftest/observe.mjs`가 Nest와 비교합니다.
+- **`@nestjs/observe`는 연결되지 않은 상태로만 재현합니다.** 프로세스 안에서 기록하는 span은 재현하지 않습니다. 연결되지 않은 상태에서는 아무도 읽지 않기 때문입니다. Observe 브라우저 SDK의 `traceparent`를 가진 요청은 무작위 UUIDv7을 trace id로 받는데, Observe라면 SDK의 id를 다시 씁니다(로그 줄에서만 보임). 환경에 키 하나만 설정하면 바이너리는 시작할 때 멈추지만, Observe라면 경고하고 아무것도 보내지 않습니다.
+- **`@nestjs/config`는 애플리케이션 코드가 실행되기 전에 env 파일을 읽습니다.** Node는 `ConfigModule.forRoot()`를 호출하는 파일이 로드될 때, 그 파일이 import하는 파일들 다음에 읽습니다. 그래서 더 먼저 로드되는 파일에서 실행되는 코드는 Node에서는 파일의 변수를 못 보지만 바이너리에서는 봅니다. 팩토리, `app.listen(process.env.PORT)`, 핸들러는 양쪽에서 같은 `process.env`를 봅니다. 바이너리의 `process.env`는 자체 뷰이며 운영체제 환경에는 쓰지 않습니다.
+- **`@nestjs/config`의 설정은 각 `ConfigService`가 만들어질 때 합칩니다.** Nest는 `forFeature()`의 `ConfigService`와 단독으로 import한 `ConfigModule`의 `ConfigService`가 `forRoot()`의 `load` 팩토리를 기다리게 하지만, 바이너리는 각 모듈의 `ConfigService`가 만들어질 때 그 모듈의 팩토리를 합칩니다. 시작 중에 다른 모듈의 설정을 읽는 생성자나 팩토리는 그 설정을 못 볼 수 있습니다. 핸들러와 라이프사이클 훅은 항상 전부 봅니다.
 
 ::: info 참고
-Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트가 비교하지 않습니다. stdout은 이를 요청한 케이스(`"stdout": true`)에서만 비교하고, stderr는 비교하지 않습니다.
+Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 비교하지 않습니다. stdout은 이를 요청한 케이스(`"stdout": true`)에서만 비교하고, stderr는 비교하지 않습니다. `@nestjs/observe`가 더하는 줄은 `difftest/observe.mjs`가 비교합니다.
 :::
 
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 예외 필터, 애플리케이션의 미들웨어, 요청 스코프, `forwardRef()`, 그리고 세 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 예외 필터, 애플리케이션의 미들웨어, 요청 스코프, `forwardRef()`, `instrument`와 Nest 기본값 이외의 `NestFactory.create()` 옵션(`cors: true`, `logger` 등), 그리고 다섯 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.

@@ -20,7 +20,7 @@ nest-ultrafast는 NestJS 애플리케이션의 devDependency입니다. CLI인 `n
 npm i -D nest-ultrafast
 ```
 
-현재 릴리스는 0.1.1입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
+현재 릴리스는 0.1.1입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 기본 `nest new` 앱과 `@nestjs/config`(M9)는 `main`에 있고 다음 릴리스에 들어갑니다. 0.1.1은 그 이전 버전입니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
 
 ```json [package.json]
 {
@@ -33,49 +33,46 @@ npm i -D nest-ultrafast
 
 ## 애플리케이션 빌드 {#build-an-application}
 
-저장소의 `difftest/apps/`에는 코드를 바꾸지 않은 작은 Nest 애플리케이션들이 있습니다. 가장 간단한 것은 `hello-world`입니다.
+`nest new`가 만드는 앱은 `@nestjs/observe`까지 포함해 그대로 빌드됩니다. 그 앱에 nest-ultrafast를 설치하고 [위](#installation)처럼 스크립트를 바꿉니다.
 
-```ts [difftest/apps/hello-world/src/app.controller.ts]
-import { Controller, Get } from '@nestjs/common';
-
-@Controller()
-export class AppController {
-  @Get()
-  getHello(): string {
-    return 'Hello World!';
-  }
-
-  @Get('info')
-  getInfo() {
-    return {
-      name: 'nest-ultrafast',
-      version: 1,
-      ratio: 0.5,
-      tags: ['rust', 'nest'],
-      nested: { ok: true, nothing: null },
-      10: 'integer keys come first in JavaScript',
-    };
-  }
-}
+```bash
+npx @nestjs/cli@12 new my-app
+cd my-app
+npm i -D nest-ultrafast
+npm pkg set scripts.build="nest-ultrafast build" scripts.start:prod="./dist/app"
 ```
 
-이 앱의 복사본에서 `PATH`에 `cargo`도 `rustc`도 없는 상태로(macOS arm64, 2026-12-14) 실행하면, `check`가 빌드할 수 있는지 알려 주고 빌드는 `dist/app`을 씁니다. cargo는 실행되지 않으며, 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸립니다. 아래 출력은 로컬 레지스트리에서 설치했을 때의 것입니다. registry.npmjs.org의 0.1.0으로 같은 단계를 밟았을 때도 `@nest-ultrafast/darwin-arm64`만 설치됐고, `check`와 `build`가 0으로 종료했으며, 바이너리는 `Hello World!`로 응답했습니다.
+```ts [src/main.ts (nest new가 쓴 그대로)]
+import { NestFactory } from '@nestjs/core';
+import { AppModule, ObserveInstrument } from './app.module.js';
+
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule, {
+    instrument: ObserveInstrument,
+  });
+  await app.listen(process.env.PORT ?? 3000);
+}
+await bootstrap();
+```
+
+새로 만든 `nest new my-app`(`@nestjs/cli` 12.0.15. NestJS 12.6.3, `@nestjs/observe` 0.3.30, TypeScript 6.0.3이 설치됨)에서 `PATH`에 `cargo`도 `rustc`도 없는 상태로(macOS arm64, Apple M5, 2026-12-14) 실행하면, `check`가 빌드할 수 있는지 알려 주고 빌드는 `dist/app`을 씁니다. cargo는 실행되지 않으며, `npm run build`는 0.72초 걸렸습니다. npm의 0.1.1은 M9 이전 버전이라, 이 저장소의 `main`(`4c64be3`)을 패키징해 로컬 레지스트리에서 설치해 실행했습니다.
 
 ```bash
 $ npx nest-ultrafast check
-nest-ultrafast: /path/to/app is supported (1 module, 3 controllers, 0 providers, 13 routes); `nest-ultrafast build` builds it
+nest-ultrafast: /path/to/my-app is supported (2 modules, 1 controller, 1 provider, 1 route; packages: @nestjs/observe); `nest-ultrafast build` builds it
 $ npm run build
-nest-ultrafast: built /path/to/app/dist/app (engine /path/to/app/node_modules/@nest-ultrafast/darwin-arm64/bin/nest-ultrafast-engine, 8250 bytes of program)
+nest-ultrafast: built /path/to/my-app/dist/app (engine /path/to/my-app/node_modules/@nest-ultrafast/darwin-arm64/bin/nest-ultrafast-engine, 2390 bytes of program)
 ```
 
 `check`는 아무것도 빌드하지 않고 엔진도 필요 없습니다. [검사, 타깃, Docker](./deployment#check-without-building)를 참고하세요.
 
 ## 바이너리 실행 {#run-the-binary}
 
-실행 파일은 그 자체로 완결되며 Node.js도 `node_modules`도 필요 없습니다. 포트는 앱 코드가 읽는 방식(`process.env.PORT ?? 3000`) 그대로 읽습니다.
+실행 파일은 그 자체로 완결되며(여기서는 2,860,192바이트) Node.js도 `node_modules`도 필요 없습니다. 포트는 앱 코드가 읽는 방식(`process.env.PORT ?? 3000`) 그대로 읽습니다.
 
 ```bash
 $ PORT=3000 npm run start:prod
+nest-ultrafast: LOG [ObserveAgentWorker] Observe is installed but not connected yet: appKey and appSecret are still the placeholders from nest new, so no telemetry is sent. Run npx @nestjs/observe link in this project to connect it, or see what this app will look like first: https://www.observe-demo.nestjs.com/dashboard
 nest-ultrafast: listening on port 3000
 ```
 
@@ -88,12 +85,11 @@ Content-Length: 12
 Etag: W/"c-Lve95gjOVATpfV8EL5X4nxwjKHE"
 
 Hello World!
-
-$ curl http://localhost:3000/info
-{"10":"integer keys come first in JavaScript","name":"nest-ultrafast","version":1,"ratio":0.5,"tags":["rust","nest"],"nested":{"ok":true,"nothing":null}}
 ```
 
-헤더는 Express의 것(`X-Powered-By`, weak `ETag`, `res.send`가 고르는 content type)이고, JSON은 JavaScript의 프로퍼티 순서를 지킵니다. `JSON.stringify`가 그렇듯 정수처럼 보이는 키 `10`이 맨 앞에 옵니다.
+헤더는 Express의 것(`X-Powered-By`, weak `ETag`, `res.send`가 고르는 content type)입니다(위에서는 `Date`를 뺐습니다). `ObserveAgentWorker` 줄은 같은 앱에서 실제 Nest가 출력하는 안내문이며, 바이너리는 이를 stderr에 씁니다. [`@nestjs/observe`](./packages#nestjs-observe)는 연결되지 않은 상태로만 실행됩니다. nest-ultrafast는 텔레메트리를 보내지 않으므로, `npx @nestjs/observe link`가 `.env`에 써 넣을 키(`OBSERVE_APP_KEY`, `OBSERVE_APP_SECRET`)가 있으면 바이너리는 시작할 때 종료 상태 1로 멈추고, 소스에 쓴 키는 빌드를 실패시킵니다.
+
+같은 앱에 [`@nestjs/config`](./packages#nestjs-config)를 더하자(`ConfigModule.forRoot({ isGlobal: true })`와 `PORT=3458`이 든 `.env`), `check`는 `3 modules, 1 controller, 1 provider, 1 route; packages: @nestjs/observe, @nestjs/config`를 보고했고, 바이너리와 실제 Nest 모두 3458번 포트에서 대기했습니다. 바이너리는 Nest처럼 시작할 때 작업 디렉터리의 `.env`를 읽습니다.
 
 ::: tip 힌트
 `--emit`은 빌드하지 않고 IR과 lowering된 프로그램(LIR)을 출력하므로 각 단계의 결과를 볼 수 있습니다. `--native`와 함께 쓰면 IR과 생성된 Rust 코드를 출력합니다.
@@ -134,7 +130,7 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 열 개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
+결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 열다섯 개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
 
 **언제 쓰나.** [벤치마크](./benchmarks)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다.
 

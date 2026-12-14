@@ -19,11 +19,15 @@ node difftest/run.mjs --native       # the same, with the native build
 
 1. 앱 자신의 `tsc -p tsconfig.build.json`으로 **oracle을 빌드**해 `dist/main.js`를 만듭니다.
 2. `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>`으로 **candidate를 빌드**해 `dist/app`을 만듭니다. 러너가 릴리스 엔진을 한 번 빌드한 뒤의 엔진 모드 빌드입니다. `--native`를 주면 `build --native`(릴리스 cargo 빌드)입니다.
-3. 빈 포트에서 `PORT=<port>`와 `NO_COLOR=1`로 **둘 다 시작**합니다.
+3. 빈 포트에서, 앱의 디렉터리(`@nestjs/config`가 `.env`를 찾는 곳)에서, `PORT=<port>`, `NO_COLOR=1`, 그리고 앱의 [프로세스 변수](#variables-of-the-process)로 **둘 다 시작**합니다.
 4. `node:http`로 각 케이스를 둘 모두에 **보냅니다**. 요청마다 새 연결을 씁니다. `"concurrent": n`인 케이스는 동시에 n번 보내고, n개의 응답을 multiset으로 비교합니다.
 5. 상태 코드, 헤더, 본문을 **비교**하고 `ok` 또는 모든 차이를 담은 `FAIL`을 출력합니다.
 
 케이스에는 기대 응답을 적지 않습니다. 매 실행마다 oracle이 기대 응답을 만듭니다.
+
+### 프로세스 변수 {#variables-of-the-process}
+
+M9부터 앱에 `difftest/cases/<app>.env.json`을 둘 수 있습니다. 문자열로 된 객체 하나이며, 러너가 oracle과 candidate 두 서버의 환경에 똑같이 더합니다. 배포 환경이 앱의 env 파일 외에 설정하는 변수를 나타냅니다(`config.env.json`은 그중에서도 `.env` 파일에도 있는 변수를 설정해 프로세스 쪽이 이기는지, 그리고 빈 변수를 확인합니다). 앱의 `.env` 파일은 실제 프로젝트처럼 앱 디렉터리에 둡니다. `.env.json`으로 끝나는 파일은 케이스 파일로 취급하지 않습니다.
 
 ### 정규화 {#normalization}
 
@@ -52,16 +56,23 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `serve-static` | M5 | 60/60 |
 | `cache-manager` | M5 | 60/60 |
 | `event-emitter` | M5 | 30/30(stdout 비교) |
+| `nest-new`(`nest new`가 만든 앱 그대로) | M9 | 18/18 |
+| `observe`(`instrument` 없는 `@nestjs/observe`) | M9 | 15/15 |
+| `config`(env 파일 두 개, 찾은 모든 dotenv 경우, 팩토리, 경로) | M9 | 76/76 |
+| `config-override`(`override`, `skipProcessEnv`, 단독 `ConfigModule`) | M9 | 10/10 |
+| `config-ignore`(`ignoreEnvFile`) | M9 | 6/6 |
+| **합계** | | **656/656** |
 
-실제 Nest와 비교하는 검사가 두 가지 더 있습니다.
+실제 Nest와 비교하는 검사가 세 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 14/14 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
+- `node difftest/observe.mjs`(M9): `run.mjs`가 비교하지 않는, `@nestjs/observe`가 더하는 로그 줄. `nest-new` 앱의 시작 안내문(`LOG`, 그리고 `NODE_ENV=production`일 때 `WARN`), `observe` 앱의 35줄("produced no spans" 오류, 500의 오류, 그리고 각 줄 끝의 `   Trace ID:`. `x-request-id`나 무작위 UUIDv7이며 처음 나온 순서로 마스킹), 그리고 Observe를 연결시키므로 바이너리를 시작할 때 멈춰야 하는 변수 세 가지입니다. 비교 전에 Nest의 `[Nest] <pid> - <date>` 접두사와 바이너리의 `nest-ultrafast: `를 떼어 냅니다. 6/6 일치.
 
-**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 531/531). `node difftest/wiring.mjs`와 `node difftest/shutdown.mjs`도 같은 플래그를 받으며 두 모드에서 14/14, 3/3 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
+**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 656/656). `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`도 같은 플래그를 받으며 두 모드에서 14/14, 3/3, 6/6 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
 
 ::: tip 음성 대조
-러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60) 등입니다. 모든 변경은 이후 되돌렸습니다.
+러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60), env 파일이 프로세스를 이기게 하기(config: 72/76), `get`이 프로퍼티 경로를 나누지 않게 하기(config: 64/76), 런타임이 `x-request-id`를 무시하게 하기(observe.mjs: 5/6) 등입니다. 모든 변경은 이후 되돌렸습니다.
 :::
 
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs`는 런타임의 JavaScript 의미(숫자 포맷, `JSON.parse` 오류, 프로퍼티 순서, `+`, 쿼리·본문 파싱, `console.log` 포맷)를 생성한 수천 개의 입력으로 실제 Node.js 프로세스와 비교합니다.
@@ -78,7 +89,7 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 러너는 앱마다 의존성을 설치하고, 엔진 모드(`nest-ultrafast build`)로 빌드한 다음 네이티브 모드(`nest-ultrafast build --native`)로 빌드합니다. 빌드가 성공했고 `corpus/cases/<app>.json`이 있으면, 다음 빌드가 덮어쓰기 전에 차등 테스트의 코드로 그 빌드를 실제 Nest와 비교합니다. 결과는 앱과 모드마다 결과 하나를 담은 `corpus/results.json`이며, diff에 실제 변화만 나타나도록 결정적으로 만들어집니다. 러너는 마지막에 두 모드의 결과가 어디서든 다른지 알려 줍니다.
 
-**현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다.
+**현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다. M9 재실행에서 상태가 바뀐 앱은 없습니다. `39-file-storage`에서 `@nestjs/config`는 이제 번역되지만 여전히 `@nestjs/storage`, multer 등이 필요하고, 여섯 개 앱은 이전과 다른 진단을 보고합니다(예: `NestFactory.create()` 옵션을 이제 그 옵션 위치에서 보고). `nest new` 앱은 nestjs/nest 샘플이 아니므로 차등 테스트와 `nest new` 워크플로가 다룹니다.
 
 | 앱 | 상태(엔진, 네이티브 공통) | 케이스 |
 | --- | --- | --- |
@@ -104,12 +115,14 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 `.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행되며, job은 여섯 개입니다.
 
-1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`
-2. **difftest (engine mode, the default)**: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`를 실행합니다.
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`, `node difftest/observe.mjs --native`
+2. **difftest (engine mode, the default)**: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`를 실행합니다.
 3. **corpus parity (matching apps, engine and native mode)**: `corpus/results.json`에 모드별로 `matches`로 커밋된 모든 앱을 새 `results.json`에서 두 모드로 다시 빌드하고, 각 앱이 `matches`로 커밋된 모든 모드에서 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
 4. **rust-version (1.88)**: 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
 5. **npm install, build and serve without Rust**, Linux(`linux-x64-gnu`)와 macOS(`darwin-arm64`)에서: 런처 테스트를 실행한 뒤, CLI와 엔진을 빌드해 npm 패키지로 패킹하고, 일회용 로컬 레지스트리에 올려 `hello-world`의 새 복사본에 `npm i -D nest-ultrafast`로 설치합니다. `PATH`에 `cargo`도 `rustc`도 없는 상태로 앱을 빌드하고, 차등 테스트 케이스 하나하나를 실제 NestJS와 비교합니다.
 6. **examples/docker (linux-x64-musl)**: 패킹한 `linux-x64-musl` 패키지로 [Docker 예제](./deployment#docker)를 빌드하고, 이미지가 `GET /`와 `GET /nope`에 실제 NestJS와 같은 응답을 해야 합니다.
+
+`.github/workflows/nest-new.yml`(M9)은 NestJS 개발자가 오늘 받는 앱을 `main`에 대한 모든 push, 모든 pull request, 그리고 매일 확인합니다. `scripts/ci/nest-new.mjs`가 `npx @nestjs/cli@12 new`로 새 앱을 만들고(최신 12.x, 아무것도 고정하지 않음), 스캐폴드가 더 이상 `@nestjs/observe`를 연결하지 않으면 실패하며, `nest-ultrafast check`가 통과해야 하고, 앱을 엔진·네이티브 모드로 빌드해 각 바이너리를 실제 NestJS 위의 앱과 비교합니다. `difftest/cases/nest-new.json`의 모든 케이스와 Observe의 시작 안내문입니다. 기본 앱을 바꾸는 `@nestjs/cli`나 `@nestjs/observe` 릴리스는 이 저장소에 push가 없어도 이 워크플로를 실패시킵니다.
 
 릴리스 워크플로(`.github/workflows/release.yml`)는 무엇이든 배포하기 전에 같은 설치·실행 검사를 여섯 플랫폼 모두에서 실행합니다.
 

@@ -71,7 +71,7 @@ Services keep state in their fields. Arrays and objects are shared by reference 
 | `forwardRef()` | [NU0005](../diagnostics#nu0005) |
 | A value injected where the code calls methods (`useValue: mockService` for a class type), factories that take class instances | [NU0005](../diagnostics#nu0005) |
 | Constructor bodies, class inheritance (`implements` is fine), `static` fields, default values of constructor parameters | [NU0007](../diagnostics#nu0007) |
-| Injecting a service of a package that is not supported (`@InjectRepository`, `ConfigService`, ...) | [NU0007](../diagnostics#nu0007) |
+| Injecting a service of a package that is not supported (`@InjectRepository`, `JwtService`, ...) | [NU0007](../diagnostics#nu0007) |
 
 ::: tip
 `Reflector` from `@nestjs/core` is injected like any provider, for guards and interceptors that read metadata. Services of the supported packages (`CACHE_MANAGER`, `EventEmitter2`) are injectable too: see [Packages](../packages).

@@ -526,8 +526,8 @@ declared, or in `onModuleInit()`), ``` `@InjectRepository` on constructor parame
 `static injected properties are not supported`,
 `constructor parameters must be plain ASCII names here` (`injected properties`),
 `default values of constructor parameters are not supported yet`,
-``` injecting `ConfigService` from a package is not supported yet ``` (`Reflector` from
-`@nestjs/core` is injected since M3b),
+``` injecting `JwtService` from a package is not supported yet ``` (`Reflector` from
+`@nestjs/core` is injected since M3b, and the services of the supported packages),
 `injecting a module class is not supported yet`, ``` `abstract` methods are not supported yet ```,
 `fields need a plain ASCII identifier name here`, `route handlers need a plain identifier name`.
 

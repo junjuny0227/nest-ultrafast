@@ -29,7 +29,8 @@ difftest/run.mjs                  differential test runner (engine mode; --nativ
 difftest/lib.mjs                  oracle/candidate comparison, shared with the corpus runner
 difftest/wiring.mjs               NU0009 diagnostics against Nest's startup errors
 difftest/shutdown.mjs             enableShutdownHooks() hook order and exit against Nest
-difftest/cases/<app>.json         requests per app
+difftest/observe.mjs              @nestjs/observe's log lines against Nest
+difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
 bench/                            benchmark of Node, native and engine builds (run.mjs, results/)
@@ -38,6 +39,7 @@ npm/                              the npm packages: nest-ultrafast (launcher, pl
                                   @nest-ultrafast/<platform> template; launcher tests
 scripts/npm/                      pack.mjs (assembles and packs the packages), registry.mjs (local registry)
 scripts/release/                  the release's steps: stage, version, publish, e2e, docker-e2e
+scripts/ci/                       nest-new.mjs: a fresh nest new app, checked, built and compared
 examples/docker/                  a Nest app as one binary on distroless
 docs/                             architecture, diagnostics, difftest, benchmarks, releasing
 site/                             this documentation site (VitePress)
@@ -55,9 +57,12 @@ npm run difftest                                            # = node difftest/ru
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
-node difftest/run.mjs --native                              # the same three with build --native
+node difftest/observe.mjs                                   # @nestjs/observe's log lines against Nest's
+node difftest/run.mjs --native                              # the same four with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
+node difftest/observe.mjs --native
+node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
 npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
 ```
@@ -95,6 +100,7 @@ Append objects to `difftest/cases/<app>.json`. A case does not state the expecte
 2. Read the port as `app.listen(process.env.PORT ?? <n>)`, because the runner assigns ports through `PORT`.
 3. Run `npm install` at the root; the app becomes an npm workspace through the `difftest/apps/*` glob.
 4. Add `difftest/cases/<app>.json`.
+5. If the app needs variables in the process's environment (a deployment's, besides its env files), add `difftest/cases/<app>.env.json`, one object of strings, given to both servers ([Verification](./verification#variables-of-the-process)).
 
 ## Adding a package
 

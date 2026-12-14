@@ -9,7 +9,7 @@ nest-ultrafast fails the build for source code it cannot translate exactly. Some
 
 ## What the behavior is compared against
 
-The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**. `ValidationPipe` is reproduced over class-transformer 0.5 and class-validator 0.15, and each [supported package](./packages) is pinned to exact versions; any other installed version fails the build with `NU0010`.
+The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**. `ValidationPipe` is reproduced over class-transformer 0.5 and class-validator 0.15, and each [supported package](./packages) is pinned to exact versions (`@nestjs/observe` to the tested range `>=0.3.30 <0.4.0`); any other installed version fails the build with `NU0010`. The default app of `nest new` was checked as `@nestjs/cli` 12.0.15 scaffolds it, and a CI workflow checks a fresh one with the newest 12.x on every push and daily.
 
 Both build modes are compared: [engine mode](./how-it-works#engine-mode), the default, and the native build (`--native`) run the same lowered program on the same runtime and match real Nest on the same cases, in the difftest and in the corpus, and the differences below apply to both. What the lowering cannot express fails both with `NU0011`.
 
@@ -34,11 +34,15 @@ A few kinds of request need parsing that nest-ultrafast does not implement yet. 
 - **Shutdown: signals on Unix only.** `app.enableShutdownHooks()` listens for signals with `signal(2)` on Unix; elsewhere the binary does not listen for them. A shutdown hook that throws is logged as `nest-ultrafast: X.onModuleDestroy() threw ...` instead of Nest's `Logger.error` with a stack.
 - **`ClassSerializerInterceptor` is reproduced, not run**, for the decorators the build accepts.
 - **`@nestjs/serve-static` is reproduced, not run.** A file is read whole and sent with a `Content-Length`, as `send` sends it, but not streamed: a file that changes while it is sent, or a read error after the first bytes, ends differently.
+- **Nest's logger lines are the binary's own.** The binary prints none of Nest's startup log (`[NestFactory]`, `[InstanceLoader]`, `[RoutesResolver]`, ..., including the lines for the modules Observe adds). The lines it does write for Nest's logger (an exception's error, Observe's notice) go to stderr as `nest-ultrafast: LEVEL [Context] message`, without Nest's `[Nest] <pid> - <date>` prefix and without the stack; Nest writes `LOG` and `WARN` to stdout. `difftest/observe.mjs` compares their texts with Nest's.
+- **`@nestjs/observe` is reproduced unconnected only.** Its in-process spans are not reproduced, since nothing reads them unconnected. A `traceparent` from Observe's browser SDK gets a random UUIDv7 as the trace id, where Observe would reuse the SDK's (only in log lines). One key set in the environment and not the other stops the binary at startup, where Observe would warn and send nothing.
+- **`@nestjs/config` reads its env files before the application's code runs.** Node reads them while the file that calls `ConfigModule.forRoot()` loads, after the files it imports: code that runs when an earlier file loads would not see the files' variables in Node and sees them in the binary. Factories, `app.listen(process.env.PORT)` and handlers see the same `process.env` in both. The binary's `process.env` is its own view and is never written to the operating system's environment.
+- **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.** Nest makes the `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself wait for `forRoot()`'s `load` factories; the binary merges each module's factories when that module's `ConfigService` is created. A constructor or factory that reads another module's configuration during startup can see it missing; handlers and lifecycle hooks always see all of it.
 
 ::: info
-Nest's own logger lines (`[Nest] ... LOG`) are not compared by the difftest; stdout is compared only for cases that ask for it (`"stdout": true`), and stderr never.
+Nest's own logger lines (`[Nest] ... LOG`) are not compared by the difftest's `run.mjs`; stdout is compared only for cases that ask for it (`"stdout": true`), and stderr never. `difftest/observe.mjs` compares the lines `@nestjs/observe` adds.
 :::
 
 ## Not supported yet
 
-Everything else that the build does not translate fails with a located diagnostic: see the [Overview](./overview/controllers) pages for each building block and [Diagnostics](./diagnostics) for every code. The biggest gaps today are exception filters, middleware of the application, request scopes, `forwardRef()`, and every package other than the three [supported packages](./packages).
+Everything else that the build does not translate fails with a located diagnostic: see the [Overview](./overview/controllers) pages for each building block and [Diagnostics](./diagnostics) for every code. The biggest gaps today are exception filters, middleware of the application, request scopes, `forwardRef()`, `NestFactory.create()` options other than `instrument` and Nest's defaults (`cors: true`, `logger`, ...), and every package other than the five [supported packages](./packages).

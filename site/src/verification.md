@@ -19,11 +19,15 @@ For each app in `difftest/apps/` with a `difftest/cases/<app>.json`:
 
 1. **Oracle build** with the app's own `tsc -p tsconfig.build.json`, writing `dist/main.js`.
 2. **Candidate build** with `cargo run -q -p nest-ultrafast-cli -- build --app difftest/apps/<app>`, writing `dist/app`: an engine-mode build, after the runner has built the release engine once. With `--native`, `build --native` (a release cargo build).
-3. **Start both** on free ports with `PORT=<port>` and `NO_COLOR=1`.
+3. **Start both** on free ports, in the app's directory (where `@nestjs/config` finds `.env`), with `PORT=<port>`, `NO_COLOR=1` and the app's [variables of the process](#variables-of-the-process).
 4. **Send** each case to both with `node:http`, each request on a new connection. A case with `"concurrent": n` is sent n times at once and the n responses are compared as a multiset.
 5. **Compare** status, headers and body, and print `ok` or `FAIL` with every difference.
 
 A case does not state the expected response: the oracle produces it on every run.
+
+### Variables of the process
+
+Since M9, an app may come with `difftest/cases/<app>.env.json`: one object of strings that the runner adds to both servers' environment, oracle and candidate alike, for what a deployment sets besides the app's env files (`config.env.json` sets, among others, a variable the `.env` file also has, to show that the process wins, and an empty one). The app's `.env` files stay in its directory, as in a real project. A file ending in `.env.json` is never taken for a cases file.
 
 ### Normalization
 
@@ -52,16 +56,23 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `serve-static` | M5 | 60/60 |
 | `cache-manager` | M5 | 60/60 |
 | `event-emitter` | M5 | 30/30 (stdout compared) |
+| `nest-new` (the `nest new` scaffold, unchanged) | M9 | 18/18 |
+| `observe` (`@nestjs/observe` without `instrument`) | M9 | 15/15 |
+| `config` (two env files, every dotenv case found, factories, paths) | M9 | 76/76 |
+| `config-override` (`override`, `skipProcessEnv`, `ConfigModule` by itself) | M9 | 10/10 |
+| `config-ignore` (`ignoreEnvFile`) | M9 | 6/6 |
+| **total** | | **656/656** |
 
-Two more checks run against real Nest:
+Three more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 14/14 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
+- `node difftest/observe.mjs` (M9): the log lines `@nestjs/observe` adds, which `run.mjs` does not compare: its startup notice (`LOG`, and `WARN` with `NODE_ENV=production`) on the `nest-new` app, 35 lines of the `observe` app (the "produced no spans" errors, a 500's error, and the `   Trace ID:` each ends with, from `x-request-id` or a random UUIDv7, masked by first appearance), and three variables that must stop the binary at startup because they would connect Observe. Nest's `[Nest] <pid> - <date>` prefix and the binary's `nest-ultrafast: ` are stripped first. 6/6 match.
 
-**Both build modes.** Each run checks one mode: [engine mode](./how-it-works#engine-mode), the default, or the native build with `--native`. Every app runs in both and matches in both (531/531 each); `node difftest/wiring.mjs` and `node difftest/shutdown.mjs` take the same flag and match 14/14 and 3/3 in both modes. `--engine` is still accepted and changes nothing. An app that worked in one mode only would be listed, with the reason, in the `excluded` table of `difftest/run.mjs`, and a full run would say that it skipped it; the table is empty. Everything but the candidate build, the cases and the comparison included, is the same in both modes.
+**Both build modes.** Each run checks one mode: [engine mode](./how-it-works#engine-mode), the default, or the native build with `--native`. Every app runs in both and matches in both (656/656 each); `node difftest/wiring.mjs`, `node difftest/shutdown.mjs` and `node difftest/observe.mjs` take the same flag and match 14/14, 3/3 and 6/6 in both modes. `--engine` is still accepted and changes nothing. An app that worked in one mode only would be listed, with the reason, in the `excluded` table of `difftest/run.mjs`, and a full run would say that it skipped it; the table is empty. Everything but the candidate build, the cases and the comparison included, is the same in both modes.
 
 ::: tip Negative controls
-To check that the runner can actually fail, behavior in the runtime was temporarily broken and the difftest run again: route matching made case-sensitive, the `ParseIntPipe` message changed (params: 95/104), the lifecycle hook order reversed (di: 43/45), the interceptor chain nested in reverse (pipeline: 54/59), the cache key taken from `request.path` (cache-manager: 19/60), and more. Every change was reverted afterwards.
+To check that the runner can actually fail, behavior in the runtime was temporarily broken and the difftest run again: route matching made case-sensitive, the `ParseIntPipe` message changed (params: 95/104), the lifecycle hook order reversed (di: 43/45), the interceptor chain nested in reverse (pipeline: 54/59), the cache key taken from `request.path` (cache-manager: 19/60), an env file winning over the process (config: 72/76), `get` not splitting property paths (config: 64/76), the runtime ignoring `x-request-id` (observe.mjs: 5/6), and more. Every change was reverted afterwards.
 :::
 
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body parsing, `console.log` formatting) with a real Node.js process on thousands of generated inputs.
@@ -78,7 +89,7 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 For each app the runner installs the dependencies, builds it in engine mode (`nest-ultrafast build`) and then in native mode (`nest-ultrafast build --native`), and, if a build succeeded and `corpus/cases/<app>.json` exists, compares that build with real Nest using the difftest's code before the next one replaces it. The result is `corpus/results.json`, with one result per app and mode, deterministic so that a diff shows only real changes. The runner ends by saying whether the two modes' results differ anywhere.
 
-**Current state: 8/39 build, 6 match, in both modes.** The two modes agree on every app, down to every located diagnostic of the 31 that do not build.
+**Current state: 8/39 build, 6 match, in both modes.** The two modes agree on every app, down to every located diagnostic of the 31 that do not build. The M9 rerun changed no status: `@nestjs/config` now translates in `39-file-storage`, which still needs `@nestjs/storage`, multer and more, and six apps report other diagnostics than before (for example `NestFactory.create()` options are now reported at the option). The `nest new` app is not a nestjs/nest sample; the difftest and the `nest new` workflow cover it.
 
 | App | Status (engine and native) | Cases |
 | --- | --- | --- |
@@ -104,12 +115,14 @@ The other **31 apps stop with located diagnostics** (`unsupported`); none instal
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request, on `ubuntu-latest` with Node.js 22, in six jobs:
 
-1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, then `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native` and `node difftest/shutdown.mjs --native`;
-2. **difftest (engine mode, the default)**: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs` and `node difftest/shutdown.mjs`;
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, then `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native` and `node difftest/observe.mjs --native`;
+2. **difftest (engine mode, the default)**: it builds the release engine, checks that the engine run without a program exits 1 with its "without an application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs` and `node difftest/observe.mjs`;
 3. **corpus parity (matching apps, engine and native mode)**: every app committed as `matches` in `corpus/results.json`, per mode, is rebuilt in both modes from a fresh `results.json`, and the job fails unless each one is `matches` with every case matched in every mode it was committed as matching in;
 4. **rust-version (1.88)**: `cargo check --workspace --all-targets --locked` on Rust 1.88, the workspace's `rust-version`;
 5. **npm install, build and serve without Rust**, on Linux (`linux-x64-gnu`) and on macOS (`darwin-arm64`): the launcher's tests, then the CLI and the engine are built, packed into the npm packages, published to a throwaway local registry and installed into a fresh copy of `hello-world` with `npm i -D nest-ultrafast`; the app is built with no `cargo` or `rustc` on `PATH`, and every one of its difftest cases is compared with real NestJS;
 6. **examples/docker (linux-x64-musl)**: the [Docker example](./deployment#docker) built from the packed `linux-x64-musl` package, and the image must give real NestJS's answers to `GET /` and `GET /nope`.
+
+`.github/workflows/nest-new.yml` (M9) checks the app a NestJS developer gets today, on every push to `main`, every pull request and daily: `scripts/ci/nest-new.mjs` scaffolds a fresh app with `npx @nestjs/cli@12 new` (the newest 12.x, nothing pinned), fails if the scaffold no longer wires `@nestjs/observe`, requires `nest-ultrafast check` to pass, builds the app in engine and native mode, and compares each binary with the app on real NestJS: every case of `difftest/cases/nest-new.json`, and Observe's startup notice. A release of `@nestjs/cli` or `@nestjs/observe` that changes the default app fails it even without a push here.
 
 The release workflow (`.github/workflows/release.yml`) runs the same install-and-run checks on all six platforms before anything is published.
 

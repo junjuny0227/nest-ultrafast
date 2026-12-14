@@ -71,7 +71,7 @@ export class AppModule {}
 | `forwardRef()` | [NU0005](../diagnostics#nu0005) |
 | 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`), 클래스 인스턴스를 받는 팩토리 | [NU0005](../diagnostics#nu0005) |
 | 생성자 본문, 클래스 상속(`implements`는 가능), `static` 필드, 생성자 파라미터 기본값 | [NU0007](../diagnostics#nu0007) |
-| 지원하지 않는 패키지의 서비스 주입(`@InjectRepository`, `ConfigService` 등) | [NU0007](../diagnostics#nu0007) |
+| 지원하지 않는 패키지의 서비스 주입(`@InjectRepository`, `JwtService` 등) | [NU0007](../diagnostics#nu0007) |
 
 ::: tip 힌트
 `@nestjs/core`의 `Reflector`는 메타데이터를 읽는 가드와 인터셉터를 위해 다른 프로바이더처럼 주입됩니다. 지원하는 패키지의 서비스(`CACHE_MANAGER`, `EventEmitter2`)도 주입할 수 있습니다. [패키지](../packages)를 참고하세요.

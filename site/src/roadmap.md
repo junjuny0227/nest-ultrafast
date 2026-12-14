@@ -23,12 +23,18 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 ## In progress
 
 11. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
+12. **M9**, real applications. The first part is done on `main` (not yet in a release):
+    - the default app of `nest new` builds unchanged and matches real Nest in both modes, with [`@nestjs/observe`](./packages#nestjs-observe) reproduced unconnected (it never sends telemetry; what would connect it fails at build or at startup) and `NestFactory.create()` options read one by one ([`NU0006`](./diagnostics#nu0006));
+    - [`@nestjs/config`](./packages#nestjs-config) 12.1.1 with real `.env` files and `process.env` semantics, and `process.env.NAME` in translated code;
+    - the difftest grew to 15 apps, 656/656 in both modes, `difftest/observe.mjs` compares Observe's log lines (6/6), and a CI workflow scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily.
+
+    The corpus stayed at 8/39 build, 6 match: the one sample that uses `@nestjs/config` (`39-file-storage`) still needs `@nestjs/storage` and more, and the `nest new` app is not a sample. Next in M9: what the corpus data says unblocks the most, and the `@nestjs/config` options real apps use next (`expandVariables`, injecting a namespace by `KEY`).
 
 ## Next
 
-12. **M9**, real applications: a corpus of real-world Nest apps next to the nestjs/nest samples, and the packages they need first, such as `@nestjs/config`, TypeORM, Swagger and Passport. First target: a default `nest new` app now adds `@nestjs/observe` and fails `check` with `NU0006` at `src/main.ts`.
-13. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options, server-sent events, standalone application contexts.
-14. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
+13. More of **M9**: a corpus of real-world Nest apps next to the nestjs/nest samples, and the packages they need, such as TypeORM, Swagger and Passport.
+14. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options other than Nest's defaults (`cors: true`, `logger`, ...), server-sent events, standalone application contexts.
+15. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 
 ## The compatibility ledger
 

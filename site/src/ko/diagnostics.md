@@ -91,7 +91,7 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 라우트 핸들러, 프로바이더와 컨트롤러의 메서드, 라이프사이클 훅, 필드 초기화식은 정해진 JavaScript 부분집합을 쓸 수 있으며, 런타임의 JavaScript 값 타입 위의 Rust 코드로 컴파일됩니다.
 
 - **문장:** 초기화식이 있는 `const`와 구조 분해 없는 `let`, `if`/`else`, 블록, `return`, 표현식 문장, `X`가 `HttpException`이나 그 내장 하위 클래스인 `throw new X(...)`
-- **표현식:** 리터럴, `undefined`, `NaN`, `Infinity`, 템플릿 리터럴, 파라미터와 지역 변수, 상수 키로 읽는 프로퍼티, 대입(`=`, `+=`, `-=`), `++`/`--`, 산술, 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 배열·객체 리터럴(스프레드 포함), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `node:crypto`의 `randomUUID()`
+- **표현식:** 리터럴, `undefined`, `NaN`, `Infinity`, 템플릿 리터럴, 파라미터와 지역 변수, `process.env.NAME`(M9부터: 바이너리가 시작할 때의 환경과 [`@nestjs/config`](./packages#nestjs-config)가 할당한 값. 쓰기와 계산된 이름은 보고됨), 상수 키로 읽는 프로퍼티, 대입(`=`, `+=`, `-=`), `++`/`--`, 산술, 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 배열·객체 리터럴(스프레드 포함), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `node:crypto`의 `randomUUID()`
 - **클래스:** `this.field`, `this.method()`, `this.provider.method()`, 그리고 애플리케이션 자신의 프로바이더가 아닌 클래스(엔티티, DTO)의 `new X(...)`
 - **배열:** `push`, 그리고 화살표 함수를 받는 `find`, `findIndex`, `filter`, `map`
 - **비동기:** `async` 메서드와 `await`. promise는 await하거나, 반환하거나, `Promise.resolve()`/`Promise.all()`에 넘기는 것만 가능합니다. 다른 곳에서는 reject된 채 버려질 수 있는데, 이는 Node를 크래시시키고 nest-ultrafast는 이를 재현하지 않습니다.
@@ -129,7 +129,20 @@ error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
 ```
 
-`NestFactory.create()` 옵션과 `app.listen()`의 host 인자도 여기서 보고합니다.
+M9부터 `NestFactory.create(RootModule, options)`는 옵션 객체를 받아 옵션 하나하나를 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다: `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`. 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다.
+
+```txt
+error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
+  --> src/main.ts:6:17
+error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
+  --> src/main.ts:8:5
+error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet: the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet
+  --> src/main.ts:9:5
+error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
+  --> src/main.ts:11:5
+```
+
+`cors: true`(CORS는 아직 재현하지 않음), `httpsOptions`(바이너리는 HTTP만 제공), 두 번째 인자로 준 HTTP 어댑터(`new FastifyAdapter()`), `app.listen()`의 host 인자도 여기서 보고합니다.
 
 ## NU0007: 지원하지 않는 클래스 멤버 {#nu0007}
 
@@ -140,7 +153,7 @@ error[NU0007]: `static` fields are not supported yet
   --> src/cats.controller.ts:29:3
 ```
 
-그 밖에 클래스 상속(`implements`는 가능), 생성자 본문, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스(`ConfigService`)도 해당합니다.
+그 밖에 클래스 상속(`implements`는 가능), 생성자 본문, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스(`JwtService`)도 해당합니다.
 
 ## NU0008: 프로젝트 설정 {#nu0008}
 
@@ -199,6 +212,22 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
 error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-memory store of `register()` without stores
   --> src/app.module.ts:35:48
 ```
+
+`@nestjs/config`와 `@nestjs/observe`(M9)의 예입니다.
+
+```txt
+error[NU0010]: `expandVariables` is not supported yet: nest-ultrafast reads env files without dotenv-expand
+  --> src/app.module.ts:14:7
+error[NU0010]: injecting `KEY` of @nestjs/config is not supported yet
+  --> src/cats/cats.controller.ts:7:63
+   = help: nest-ultrafast injects `ConfigService` of @nestjs/config
+error[NU0010]: `appKey` is not the placeholder 'YOUR_APP_KEY' of `nest new`: with a real key Observe sends telemetry, which nest-ultrafast does not reproduce
+  --> src/app.module.ts:25:15
+error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does not send telemetry: it reproduces Observe unconnected only
+  --> src/app.module.ts:28:7
+```
+
+`@nestjs/observe`를 연결시킬 값은 빌드가 볼 수 없는 환경에서도 올 수 있습니다. `enabled: false`가 아니면, `OBSERVE_APP_KEY`나 `OBSERVE_APP_SECRET`에 키가 있거나 `OBSERVE_ENDPOINT`가 설정되어 있을 때 바이너리는 listen 전에 종료 상태 1로 멈춥니다(`nest-ultrafast: the environment configures @nestjs/observe to connect and send telemetry (appKey is taken from OBSERVE_APP_KEY, which is a key), ...`). 값은 출력하지 않습니다.
 
 ## NU0011: 아직 lowering이 없음 {#nu0011}
 
