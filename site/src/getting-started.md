@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.2.1; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.3.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -117,16 +117,16 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 | `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
 | `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
 
-`nest-ultrafast check` takes `--app` and, on `main` (not in 0.2.1), `--json`, which prints the outcome as one JSON document on stdout with the same exit status, for scripts and CI:
+`nest-ultrafast check` takes `--app` and, since 0.3.0, `--json`, which prints the outcome as one JSON document on stdout with the same exit status, for scripts and CI:
 
 ```bash
 $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 ```
 
-An unsupported app gives `"status":"unsupported"`, the stage and every diagnostic with its location; see [machine-readable output](./diagnostics#machine-readable-output). The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`); on `main`, also `tsConfigPath`, solution-style tsconfigs, the entry mapped back from the build output and Nest monorepo projects ([`NU0008`](./diagnostics#nu0008)). It is type-checked with nest-ultrafast's own TypeScript 6.0.3; on `main`, the tsconfig of an app that installs TypeScript 5 is read with TypeScript 5's defaults and rules, so an app whose own `tsc` passes gets past [`NU0000`](./diagnostics#nu0000) (in 0.2.1 it could stop there).
+An unsupported app gives `"status":"unsupported"`, the stage and every diagnostic with its location; see [machine-readable output](./diagnostics#machine-readable-output). The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`); since 0.3.0, also `tsConfigPath`, solution-style tsconfigs, the entry mapped back from the build output and Nest monorepo projects ([`NU0008`](./diagnostics#nu0008)). It is type-checked with nest-ultrafast's own TypeScript 6.0.3; since 0.3.0, the tsconfig of an app that installs TypeScript 5 is read with TypeScript 5's defaults and rules, so an app whose own `tsc` passes gets past [`NU0000`](./diagnostics#nu0000) (in 0.2.1 it could stop there).
 
-`main.ts` may be written the way real apps write it (on `main`, not in 0.2.1): a bootstrap that is a `const` arrow function or imported, `bootstrap().catch()` ending in `process.exit()`, `const`s of literals and `process.env`, the port and host from `process.env` or `ConfigService`, `app.get()`, Nest's `Logger`, `useLogger()` and `app.enableCors()`. The full list, and what is still diagnosed, is under [`NU0006`](./diagnostics#nu0006).
+`main.ts` may be written the way real apps write it (since 0.3.0): a bootstrap that is a `const` arrow function or imported, `bootstrap().catch()` ending in `process.exit()`, `const`s of literals and `process.env`, the port and host from `process.env` or `ConfigService`, `app.get()`, Nest's `Logger`, `useLogger()` and `app.enableCors()`. The full list, and what is still diagnosed, is under [`NU0006`](./diagnostics#nu0006).
 
 An installed CLI finds the frontend in the `nest-ultrafast` package and the engine next to itself in `@nest-ultrafast/<platform>`; both must be the same version. A CLI built in a checkout finds `frontend/index.mjs`, the engine `target/release/nest-ultrafast-engine` and, for `--native`, `crates/nest-ultrafast-runtime` in that checkout. `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` and `NEST_ULTRAFAST_RUNTIME` point elsewhere. A missing engine, an engine of another LIR version or a file that is not an engine fails the build with a message that says which and how to fix it; there is no silent fallback to cargo.
 
@@ -157,7 +157,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.2.1
+nest-ultrafast 0.3.0
 ```
 
 Building the engine compiles the runtime in release mode, once. Every application is then built by attaching its program to a copy of it:

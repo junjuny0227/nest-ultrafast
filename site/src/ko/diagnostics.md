@@ -50,7 +50,7 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
 
-타입 검사는 애플리케이션의 TypeScript가 아니라 nest-ultrafast 자체의 TypeScript(6.0.3)로 합니다(TypeScript 7에는 불러올 컴파일러 API가 없습니다). 메이저 버전 사이에서 달라지는 것은 주로 tsconfig를 읽는 방식이므로, `main`(0.2.1에는 없음)에서는 애플리케이션이 설치한 TypeScript의 규칙으로 tsconfig를 읽습니다.
+타입 검사는 애플리케이션의 TypeScript가 아니라 nest-ultrafast 자체의 TypeScript(6.0.3)로 합니다(TypeScript 7에는 불러올 컴파일러 API가 없습니다). 메이저 버전 사이에서 달라지는 것은 주로 tsconfig를 읽는 방식이므로, 0.3.0부터는 애플리케이션이 설치한 TypeScript의 규칙으로 tsconfig를 읽습니다.
 
 - **TypeScript 5.x 설치.** tsconfig(`extends` 포함)가 정하지 않은 옵션 중 TypeScript 6이 바꾼 것은 TypeScript 5의 기본값을 씁니다. `strict`(와 `alwaysStrict`)는 false, `esModuleInterop`과 `allowSyntheticDefaultImports`는 TypeScript 5가 유도한 대로, `node_modules/@types` 패키지는 모두 포함, `target`/`module`/`moduleResolution`은 TypeScript 5가 유도한 대로, `noUncheckedSideEffectImports`는 false, `rootDir`은 TypeScript 5가 추론한 값입니다. `ignoreDeprecations`는 `"6.0"`입니다. TypeScript 5는 TypeScript 6의 폐기 예정 경고(`baseUrl`, `moduleResolution: node`)를 하나도 보고하지 않기 때문입니다.
 - **TypeScript 6이나 7 설치, 또는 설치 안 함**: TypeScript 6이 읽는 대로 읽습니다(설치 안 함이면 각 오류의 도움말이 그렇게 말합니다).
@@ -142,7 +142,7 @@ error[NU0005]: `durable` in a custom provider is not supported yet
 
 엔트리 파일(`nest start`가 찾는 방식으로 찾음, [`NU0008`](#nu0008) 참고)은 부트스트랩 함수를 선언하고 한 번 호출해야 합니다. 그 안에는 `const app = await NestFactory.create(RootModule);`, 선택적으로 `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, 그리고 `[await] app.listen(port)`가 옵니다. `await app.listen()` 뒤의 문장은 서버가 listen을 시작한 뒤 실행됩니다.
 
-`main`(0.2.1에는 없음)에서는 실제 앱이 쓰는 형태도 지원하며, 각각 차등 테스트와 `difftest/startup.mjs`가 두 빌드 모드에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)).
+0.3.0부터는 실제 앱이 쓰는 형태도 지원하며, 각각 차등 테스트와 `difftest/startup.mjs`가 두 빌드 모드에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)).
 
 - **함수와 호출**: `async function bootstrap()`이나 async 화살표 함수의 `const`, export하거나 앱의 다른 파일에서 import한 것. `bootstrap();`, `void bootstrap();`, ES 모듈의 `await bootstrap();`, 또는 `bootstrap().catch(handler)`. 핸들러는 `console` 줄(`console.error`, `console.log` 등, Node가 쓰는 그대로)과 `Logger` 줄을 쓸 수 있지만, 오류는 읽을 수 없습니다. 오류의 메시지와 스택은 Node의 텍스트이므로 `console.error(err)`나 `err.message`는 `NU0006`입니다. 핸들러는 `process.exitCode`를 정할 수 있으며, `process.exit()`이나 `process.exit(n)`으로 끝나야 합니다. 그러면 실패한 시작(훅이 throw, 잘못됐거나 사용 중인 포트, 해석되지 않는 호스트, `listen()` 뒤의 throw)은 Node처럼 그 상태 코드로 종료합니다.
 - **`const`**: 리터럴, `process.env` 읽기, 그것들로 만든 식, 그것들의 배열. 엔트리 파일, 부트스트랩이 있는 파일, 함수 안에서.
@@ -214,7 +214,7 @@ error[NU0007]: `static` fields are not supported yet
 
 ## NU0008: 프로젝트 설정 {#nu0008}
 
-애플리케이션 루트를 Nest 프로젝트로 읽을 수 없습니다. `main`(0.2.1에는 없음)에서 프론트엔드는 tsconfig와 엔트리 파일을 `nest build`, `nest start`와 같은 방식으로 읽습니다.
+애플리케이션 루트를 Nest 프로젝트로 읽을 수 없습니다. 0.3.0부터 프론트엔드는 tsconfig와 엔트리 파일을 `nest build`, `nest start`와 같은 방식으로 읽습니다.
 
 - **nest-cli.json**: 애플리케이션 디렉터리의 `nest-cli.json`이나 `.nest-cli.json`. 없으면, 그 디렉터리를 `root`로 하는 `projects`가 있는 상위의 [Nest 모노레포](https://docs.nestjs.com/cli/monorepo) 워크스페이스(`--app apps/admin`은 `nest build admin`처럼 `admin` 프로젝트를 읽음).
 - **tsconfig**: `compilerOptions.tsConfigPath`, 없으면 tsc 빌더의 `configPath`, 없으면 `tsconfig.build.json`, 없으면 `tsconfig.json`. 솔루션 형태 tsconfig(Nx가 쓰는 `files: []`와 `references`)는 프로그램이 아닙니다. 엔트리 파일을 담은 첫 번째 참조 프로젝트가 프로그램이며, 그것만 타입 검사합니다.
@@ -333,7 +333,7 @@ cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Ru
 
 ## 기계가 읽는 출력: `check --json` {#machine-readable-output}
 
-`main`에 있으며 아직 배포하지 않았습니다(0.2.1에는 없음). `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `f2f7bd3`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 10개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
+0.3.0부터 `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `f2f7bd3`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 10개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0

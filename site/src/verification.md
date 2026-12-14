@@ -61,22 +61,22 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `config` (two env files, every dotenv case found, factories, paths) | M9 | 76/76 |
 | `config-override` (`override`, `skipProcessEnv`, `ConfigModule` by itself) | M9 | 10/10 |
 | `config-ignore` (`ignoreEnvFile`) | M9 | 6/6 |
-| `bootstrap-forms` (`const` arrow bootstrap, `const`s, `Number(PORT)`, computed prefix) | M9, `main` | 12/12 |
-| `bootstrap-imported` (the bootstrap imported from another file) | M9, `main` | 6/6 |
-| `cors-default` (`app.enableCors()`, host from the environment, `.catch()`) | M9, `main` | 16/16 |
-| `cors-options` (the `cors` option: origins, methods, headers, credentials, max age) | M9, `main` | 19/19 |
-| `cors-continue` (`origin: true`, `preflightContinue`) | M9, `main` | 16/16 |
-| `cors-fixed` (one fixed origin, `optionsSuccessStatus`) | M9, `main` | 16/16 |
-| `bootstrap-config` (port and host from `ConfigService`, `app.get()` of a provider, `Logger`) | M9, `main` | 7/7 |
-| `bootstrap-logger` (`logger` levels, `useLogger()`, the static `Logger`) | M9, `main` | 4/4 |
+| `bootstrap-forms` (`const` arrow bootstrap, `const`s, `Number(PORT)`, computed prefix) | M9, 0.3.0 | 12/12 |
+| `bootstrap-imported` (the bootstrap imported from another file) | M9, 0.3.0 | 6/6 |
+| `cors-default` (`app.enableCors()`, host from the environment, `.catch()`) | M9, 0.3.0 | 16/16 |
+| `cors-options` (the `cors` option: origins, methods, headers, credentials, max age) | M9, 0.3.0 | 19/19 |
+| `cors-continue` (`origin: true`, `preflightContinue`) | M9, 0.3.0 | 16/16 |
+| `cors-fixed` (one fixed origin, `optionsSuccessStatus`) | M9, 0.3.0 | 16/16 |
+| `bootstrap-config` (port and host from `ConfigService`, `app.get()` of a provider, `Logger`) | M9, 0.3.0 | 7/7 |
+| `bootstrap-logger` (`logger` levels, `useLogger()`, the static `Logger`) | M9, 0.3.0 | 4/4 |
 | **total** | | **752/752** |
 
-The apps marked `main` are on `main`, not in 0.2.1 (the numbers at `0f99d65`, macOS arm64). Four more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0 (the numbers at `0f99d65`, macOS arm64). Four more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 14/14 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
 - `node difftest/observe.mjs` (M9): the log lines `@nestjs/observe` adds, which `run.mjs` does not compare: its startup notice (`LOG`, and `WARN` with `NODE_ENV=production`) on the `nest-new` app, 35 lines of the `observe` app (the "produced no spans" errors, a 500's error, and the `   Trace ID:` each ends with, from `x-request-id` or a random UUIDv7, masked by first appearance), and three variables that must stop the binary at startup because they would connect Observe. Nest's `[Nest] <pid> - <date>` prefix and the binary's `nest-ultrafast: ` are stripped first. 6/6 match.
-- `node difftest/startup.mjs` (on `main`): what `main.ts` does before and right after it listens, in 49 scenarios over nine apps. Each starts real Nest and the binary on the same port and compares whether it listens and on which host (`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`, `::`), the exit status of a failed start (a hook throws, `PORT` not a number or out of range, the port taken, a host that does not resolve, a throw after `listen()`, with and without a `.catch()` handler), the stdout lines (`await app.getUrl()` included), the stderr lines (the `.catch()` handler's `console.error` lines included; the binary's own `nest-ultrafast:` lines and Node's report of an unhandled rejection left out) and the application's `Logger` lines, reduced to `LEVEL [Context] message` on both sides (Nest's own startup lines left out). 49/49 match.
+- `node difftest/startup.mjs` (since 0.3.0): what `main.ts` does before and right after it listens, in 49 scenarios over nine apps. Each starts real Nest and the binary on the same port and compares whether it listens and on which host (`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`, `::`), the exit status of a failed start (a hook throws, `PORT` not a number or out of range, the port taken, a host that does not resolve, a throw after `listen()`, with and without a `.catch()` handler), the stdout lines (`await app.getUrl()` included), the stderr lines (the `.catch()` handler's `console.error` lines included; the binary's own `nest-ultrafast:` lines and Node's report of an unhandled rejection left out) and the application's `Logger` lines, reduced to `LEVEL [Context] message` on both sides (Nest's own startup lines left out). 49/49 match.
 
 **Both build modes.** Each run checks one mode: [engine mode](./how-it-works#engine-mode), the default, or the native build with `--native`. Every app runs in both and matches in both (752/752 each); `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs` and `node difftest/startup.mjs` take the same flag and match 14/14, 3/3, 6/6 and 47/47 in both modes. `--engine` is still accepted and changes nothing. An app that worked in one mode only would be listed, with the reason, in the `excluded` table of `difftest/run.mjs`, and a full run would say that it skipped it; the table is empty. Everything but the candidate build, the cases and the comparison included, is the same in both modes.
 
@@ -122,7 +122,7 @@ The other **31 apps stop with located diagnostics** (`unsupported`); none instal
 
 ## The real-app corpus
 
-The samples are small apps that each show one feature. The real-app corpus ([`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md), on `main`, not in 0.2.1) measures nest-ultrafast against **42 real NestJS applications** from GitHub, products and services people run, to find which packages and core features block the most real apps. Each is pinned by commit in `corpus/real/apps.toml` with its license (MIT 18, AGPL-3.0 14, Apache-2.0 7, GPL-3.0 1, NOASSERTION 2), its Nest major and the packages it uses, and fetched into the gitignored `corpus/.cache/real`; no source of theirs is committed here. The **20 Nest 12 apps** are measured as they are. The **22 Nest 11 apps** get only their `@nestjs/*` versions bumped to Nest 12 (no source or tsconfig change) and are marked `upgraded`.
+The samples are small apps that each show one feature. The real-app corpus ([`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md), since 0.3.0) measures nest-ultrafast against **42 real NestJS applications** from GitHub, products and services people run, to find which packages and core features block the most real apps. Each is pinned by commit in `corpus/real/apps.toml` with its license (MIT 18, AGPL-3.0 14, Apache-2.0 7, GPL-3.0 1, NOASSERTION 2), its Nest major and the packages it uses, and fetched into the gitignored `corpus/.cache/real`; no source of theirs is committed here. The **20 Nest 12 apps** are measured as they are. The **22 Nest 11 apps** get only their `@nestjs/*` versions bumped to Nest 12 (no source or tsconfig change) and are marked `upgraded`.
 
 ```bash
 node corpus/real/run.mjs              # every app (about an hour cold, 7.5 min with cached installs; ~47 GB of disk)

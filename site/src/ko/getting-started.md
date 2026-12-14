@@ -20,7 +20,7 @@ nest-ultrafast는 NestJS 애플리케이션의 devDependency입니다. CLI인 `n
 npm i -D nest-ultrafast
 ```
 
-현재 릴리스는 0.2.1입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 0.2.0부터 기본 `nest new` 앱과 `@nestjs/config`(M9)를 지원합니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
+현재 릴리스는 0.3.0입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 0.2.0부터 기본 `nest new` 앱과 `@nestjs/config`(M9)를 지원하고, 0.3.0은 `check --json`, TypeScript 5용 tsconfig, `nest build`와 같은 방식으로 읽는 프로젝트 구성, 실제 앱이 쓰는 `main.ts` 형태를 더합니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
 
 ```json [package.json]
 {
@@ -117,16 +117,16 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 | `--debug` | `--native`와 함께: 생성된 크레이트를 `--release` 없이 빌드(더 빨리 컴파일됨) |
 | `--engine` | 폐기 예정: 엔진 모드가 기본입니다. 기존 스크립트가 계속 동작하도록 받아들이며, `--native`나 `--debug`와 함께 쓸 수 없음 |
 
-`nest-ultrafast check`는 `--app`과, `main`에서(0.2.1에는 없음) `--json`을 받습니다. `--json`은 결과를 같은 종료 상태로 stdout에 JSON 문서 하나로 출력하므로 스크립트와 CI에서 읽기 좋습니다.
+`nest-ultrafast check`는 `--app`과, 0.3.0부터 `--json`을 받습니다. `--json`은 결과를 같은 종료 상태로 stdout에 JSON 문서 하나로 출력하므로 스크립트와 CI에서 읽기 좋습니다.
 
 ```bash
 $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 ```
 
-지원하지 않는 앱은 `"status":"unsupported"`, 단계, 위치가 표시된 모든 진단을 줍니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용하며, `main`에서는 `tsConfigPath`, 솔루션 형태 tsconfig, 빌드 출력에서 거꾸로 찾는 엔트리, Nest 모노레포 프로젝트도 읽습니다([`NU0008`](./diagnostics#nu0008)). 타입 검사는 nest-ultrafast 자체의 TypeScript 6.0.3으로 합니다. `main`에서는 TypeScript 5를 설치한 앱의 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽으므로, 앱 자체의 `tsc`가 통과하는 앱은 [`NU0000`](./diagnostics#nu0000)을 지납니다(0.2.1에서는 거기서 멈출 수 있었습니다).
+지원하지 않는 앱은 `"status":"unsupported"`, 단계, 위치가 표시된 모든 진단을 줍니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용하며, 0.3.0부터는 `tsConfigPath`, 솔루션 형태 tsconfig, 빌드 출력에서 거꾸로 찾는 엔트리, Nest 모노레포 프로젝트도 읽습니다([`NU0008`](./diagnostics#nu0008)). 타입 검사는 nest-ultrafast 자체의 TypeScript 6.0.3으로 합니다. 0.3.0부터는 TypeScript 5를 설치한 앱의 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽으므로, 앱 자체의 `tsc`가 통과하는 앱은 [`NU0000`](./diagnostics#nu0000)을 지납니다(0.2.1에서는 거기서 멈출 수 있었습니다).
 
-`main.ts`는 실제 앱이 쓰는 방식대로 써도 됩니다(`main`, 0.2.1에는 없음). `const` 화살표 함수이거나 import한 부트스트랩, `process.exit()`로 끝나는 `bootstrap().catch()`, 리터럴과 `process.env`의 `const`, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `app.get()`, Nest의 `Logger`, `useLogger()`, `app.enableCors()`입니다. 전체 목록과 아직 진단으로 남는 것은 [`NU0006`](./diagnostics#nu0006)에 있습니다.
+`main.ts`는 실제 앱이 쓰는 방식대로 써도 됩니다(0.3.0부터). `const` 화살표 함수이거나 import한 부트스트랩, `process.exit()`로 끝나는 `bootstrap().catch()`, 리터럴과 `process.env`의 `const`, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `app.get()`, Nest의 `Logger`, `useLogger()`, `app.enableCors()`입니다. 전체 목록과 아직 진단으로 남는 것은 [`NU0006`](./diagnostics#nu0006)에 있습니다.
 
 설치된 CLI는 프론트엔드를 `nest-ultrafast` 패키지에서, 엔진을 자기 옆, 즉 `@nest-ultrafast/<platform>`에서 찾으며, 두 패키지의 버전이 같아야 합니다. 체크아웃에서 빌드한 CLI는 그 체크아웃의 `frontend/index.mjs`, 엔진 `target/release/nest-ultrafast-engine`, 그리고 `--native`일 때 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`을 설정하세요. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제이고 어떻게 고치는지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다.
 
@@ -157,7 +157,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.2.1
+nest-ultrafast 0.3.0
 ```
 
 엔진 빌드는 런타임을 릴리스 모드로 한 번 컴파일합니다. 그 뒤로 모든 애플리케이션은 엔진의 복사본에 자기 프로그램을 붙여 빌드됩니다.

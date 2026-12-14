@@ -19,8 +19,8 @@ error: could not translate /path/to/app (10 errors)
   everything else, because nothing is translated from a program that does not type-check.
 - `nest-ultrafast check` prints the same diagnostics, word for word, without building
   anything, and exits 1 as well (0 when there are none; see
-  [exit statuses](#installation-check-and---target-errors)). `check --json` (on `main`,
-  not in 0.2.1) prints them as JSON instead ([machine-readable output](#machine-readable-output-check---json)).
+  [exit statuses](#installation-check-and---target-errors)). `check --json` (since
+  0.3.0) prints them as JSON instead ([machine-readable output](#machine-readable-output-check---json)).
 
 The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by
 `crates/nest-ultrafast-cli/src/diagnostics.rs`. The translator reports some of them too:
@@ -82,7 +82,7 @@ error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
    = help: the application installs TypeScript 5.9.3: nest-ultrafast type-checks with TypeScript 6.0.3, reading the tsconfig with TypeScript 5's defaults and rules; if the application's own `tsc` does not report this error, it comes from a TypeScript 5 -> 6 difference no compiler option turns off
 ```
 
-On `main` (not in 0.2.1). On the [real-app corpus](../corpus/real/README.md#typescript-5-apps)'s
+Since 0.3.0. On the [real-app corpus](../corpus/real/README.md#typescript-5-apps)'s
 cached checkouts (`nest-ultrafast check --json` on each app that stopped at `NU0000`, Apple
 M5 Mac, December 2026), 12 of the 13 apps whose own `tsc --noEmit` passes now get past
 `NU0000` (none did before); the 13th has the error above. Of the 11 apps whose own `tsc`
@@ -462,7 +462,7 @@ Statements after `await app.listen()` are compiled like a method body (NU0004) a
 the server listens; there `await app.getUrl()` is the URL Nest prints
 (`http://[::1]:3000`).
 
-On `main` (not in 0.2.1), the forms the [real-app corpus](../corpus/real/README.md) found
+Since 0.3.0, the forms the [real-app corpus](../corpus/real/README.md) found
 most often are supported too, each compared with real Nest 12.6.3 in both build modes by
 the difftest's cases and by `difftest/startup.mjs`
 ([difftest.md](difftest.md#startup-maints)):
@@ -620,7 +620,7 @@ option by option ([architecture.md](architecture.md#options-of-nestfactorycreate
 change nothing: `autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections:
 false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot:
 false` (in 0.2.1 also `abortOnError: true`, `bufferLogs: false` and `cors: false`, which
-take either value on `main`, as do `logger` and `cors`, above). Every other option or
+take either value since 0.3.0, as do `logger` and `cors`, above). Every other option or
 value is a diagnostic at the option. The fixture
 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` gives:
 
@@ -637,7 +637,7 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
   --> src/main.ts:11:5
 ```
 
-(At `f2f7bd3`; on `main` the fixture's `logger` is `console as never`, since
+(At `f2f7bd3`; since 0.3.0 the fixture's `logger` is `console as never`, since
 `logger: false` is supported now.) Each carries the help ``` `NestFactory.create(AppModule,
 options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and
 `bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`),
@@ -816,7 +816,7 @@ Other messages:
 - `apps/gateway/tsconfig.missing.json, the tsconfig nest-cli.json names, does not exist`
 - `cannot parse nest-cli.json: <the JSON error>`
 
-Measured on `main` (not in 0.2.1) over the real-app corpus cache (`corpus/.cache/real`:
+Measured for 0.3.0 over the real-app corpus cache (`corpus/.cache/real`:
 the frontend run on each of the 42 apps' `appDir` before and after this loading, Apple M5,
 32 GB, 2026-12-15): the 6 apps that stopped at NU0008 all get past it, and the other 36
 report exactly what they did before. The column is what that recount found; where the
@@ -1114,7 +1114,7 @@ A `--native` build without cargo stops with
 
 ## Machine-readable output: `check --json`
 
-On `main`, not yet released (0.2.1 does not have it): `nest-ultrafast check --json` prints
+Since 0.3.0, `nest-ultrafast check --json` prints
 the outcome as one JSON document on stdout instead of text on stderr. The exit status is
 the same as without `--json`, and nothing is written to stderr. Keys are sorted. Three
 shapes:
@@ -1317,18 +1317,18 @@ the source code does not show it:
   <message>`, without Nest's `[Nest] <pid>  - <date>` prefix and without the stack
   under an exception; Nest writes `LOG` and `WARN` to stdout. So `@nestjs/observe`'s
   startup notice is on stderr. The texts, and Observe's `   Trace ID: <id>` at their
-  end, are compared with Nest's by `difftest/observe.mjs`. On `main`, the application's
+  end, are compared with Nest's by `difftest/observe.mjs`. Since 0.3.0, the application's
   own `Logger` lines in the bootstrap ([NU0006](#nu0006-unsupported-bootstrap)) are
   written the same way; which lines print (levels, `useLogger()`, the `bufferLogs`
   buffer) and their text are Nest's, compared by `difftest/startup.mjs` after both are
   reduced to `LEVEL [Context] message`.
 - **A start that fails while `NestFactory.create()` creates the instances, with a
-  `.catch()` handler** (on `main`, not difftested). Under Nest's default `abortOnError:
+  `.catch()` handler** (since 0.3.0, not difftested). Under Nest's default `abortOnError:
   true`, a constructor or factory that throws there makes Nest log the error and exit
   with status 1 without running the handler; the binary runs the handler and exits with
   its status and its lines. Starts that fail later (a lifecycle hook, the port, the host,
   the statements after `listen()`) are the same in both and difftested.
-- **What a failed start writes besides the application's lines** (on `main`). The binary
+- **What a failed start writes besides the application's lines** (since 0.3.0). The binary
   writes its own lines on stderr: `nest-ultrafast: listening on port <n>` when it listens,
   and a line saying why a start failed (`nest-ultrafast: Address already in use (os error
   48)`). Node writes nothing of its own when a `.catch()`

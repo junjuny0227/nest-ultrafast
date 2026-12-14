@@ -32,11 +32,11 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 
     Released in 0.2.1: a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
 
-    On `main` since 0.2.1, not released yet: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, `nest-ultrafast check --json` for it, and [this round](#this-round). **None of the 42 builds yet.**
+    Released in 0.3.0: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, `nest-ultrafast check --json` for it, and [this round](#this-round). **None of the 42 builds yet.**
 
 ## This round {#this-round}
 
-The owner decided this round on 2026-12-14, from the real-app corpus. It is done on `main` and not released (the current release is 0.2.1):
+The owner decided this round on 2026-12-14, from the real-app corpus. It is done and released in 0.3.0:
 
 13. **Cheap fixes first, then the real-app corpus measured again.**
     - An app that installs TypeScript 5 has its tsconfig read with TypeScript 5's defaults and rules, and the `TS5069` bug (`declarationMap` kept under `composite: false`) is fixed ([`NU0000`](./diagnostics#nu0000)).

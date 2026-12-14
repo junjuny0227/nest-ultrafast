@@ -98,8 +98,8 @@ always runs. The table is empty: all 23 apps match in both modes (752/752 each, 
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (30/30), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
-`config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps on
-`main`, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
+`config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
+0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
 `cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4). (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
@@ -378,7 +378,7 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   process's variables are seen, through `get`, `getOrThrow`, `process.env` and a
   `useFactory` provider. See `difftest/cases/config-ignore.json`.
 
-The `main.ts` apps (M9, on `main`, not in 0.2.1): each one's bootstrap is written the way
+The `main.ts` apps (M9, since 0.3.0): each one's bootstrap is written the way
 the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
 `difftest/startup.mjs` ([below](#startup-maints)) compares its startup too.
 
@@ -458,8 +458,8 @@ changes were reverted afterwards.
 ## Startup: `main.ts`
 
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
-before and right after it listens is checked by `node difftest/startup.mjs` (on `main`,
-not in 0.2.1; `--native` for the native build, app names to run some, `--show` to print
+before and right after it listens is checked by `node difftest/startup.mjs` (since
+0.3.0; `--native` for the native build, app names to run some, `--show` to print
 what each scenario wrote). Each of its **49 scenarios** starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:

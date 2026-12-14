@@ -32,11 +32,11 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
     0.2.1로 배포: [테스트한 범위 버전 정책](./packages#version-policy). 지원하는 모든 패키지, 그 패키지가 실행하는 패키지, Nest 코어가 정확한 버전 하나 대신 테스트한 버전부터 다음 메이저 전까지(0.x는 다음 마이너 전까지) 받아들이며, Nest 코어는 `>=12.6.2 <13.0.0`입니다([알려진 차이](./compatibility#what-the-behavior-is-compared-against)). [매일 실행하는 drift 워크플로](./verification#the-drift-workflow)가 범위 안의 최신 버전을 두 모드로 차등 테스트합니다.
 
-    0.2.1 이후 `main`에 추가했고 아직 배포하지 않은 것: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개, 이를 위한 `nest-ultrafast check --json`, 그리고 [이번 라운드](#this-round). **42개 중 아직 빌드되는 앱은 없습니다.**
+    0.3.0으로 배포: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개, 이를 위한 `nest-ultrafast check --json`, 그리고 [이번 라운드](#this-round). **42개 중 아직 빌드되는 앱은 없습니다.**
 
 ## 이번 라운드 {#this-round}
 
-2026-12-14, 실제 앱 코퍼스를 보고 소유자가 이번 라운드를 정했습니다. `main`에서 완료했고 아직 배포하지 않았습니다(현재 릴리스는 0.2.1).
+2026-12-14, 실제 앱 코퍼스를 보고 소유자가 이번 라운드를 정했습니다. 완료해 0.3.0으로 배포했습니다.
 
 13. **값싼 수정을 먼저 하고, 실제 앱 코퍼스를 다시 측정합니다.**
     - TypeScript 5를 설치한 앱은 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽고, `TS5069` 버그(`composite: false`인데 `declarationMap`을 남겨 둠)를 고쳤습니다([`NU0000`](./diagnostics#nu0000)).

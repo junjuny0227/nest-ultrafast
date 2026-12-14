@@ -931,7 +931,7 @@ dropped:
   `preview: false`, `rawBody: false`, `return503OnClosing: false` and `snapshot: false`
   (checked in `@nestjs/core`: e.g. `appOptions.bodyParser !== false`,
   `!!appOptions.rawBody`, `autoFlushLogs ?? true`);
-- on `main`, `abortOnError` with either value (a failed start ends with status 1 either
+- since 0.3.0, `abortOnError` with either value (a failed start ends with status 1 either
   way: Nest logs and exits, or the rejection of `bootstrap()` is unhandled), `bufferLogs`
   with either value, `logger` as an array of levels, `true` or `false`, and `cors` as
   `true`, `false` or the options of `app.enableCors()`
@@ -1534,7 +1534,7 @@ package on each side, and the core never names one:
 
 Everything the native backend runs: in difftest, all 23 apps match real Nest in engine
 mode (752/752 cases at `0f99d65`, the default `nest new` app, the three
-`@nestjs/config` apps and, on `main`, the eight `main.ts` apps included), and so do the
+`@nestjs/config` apps and, since 0.3.0, the eight `main.ts` apps included), and so do the
 14 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines and the 47
 startup scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`,
 `difftest/shutdown.mjs`, `difftest/observe.mjs`, `difftest/startup.mjs`, engine mode by

@@ -38,7 +38,7 @@ npx nest-ultrafast check            # or --app path/to/app
 | 1 | `build`가 실패합니다. 빌드가 출력하는 것과 글자 그대로 같은, 위치가 표시된 [진단](./diagnostics)을 출력합니다 |
 | 2 | 애플리케이션을 살펴볼 수 없습니다. `--app`에 디렉터리가 없거나, Node.js나 프론트엔드가 없거나, 사용법 오류입니다 |
 
-`main`에서는(0.2.1에는 없음) `check --json`이 같은 결과를 같은 종료 상태로 stdout에 JSON 문서 하나로 출력해, 도구가 읽을 수 있습니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요.
+0.3.0부터 `check --json`이 같은 결과를 같은 종료 상태로 stdout에 JSON 문서 하나로 출력해, 도구가 읽을 수 있습니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요.
 
 ## 다른 플랫폼용 빌드 {#build-for-another-platform}
 
@@ -46,7 +46,7 @@ npx nest-ultrafast check            # or --app path/to/app
 
 ```bash
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.2.1   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.3.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 

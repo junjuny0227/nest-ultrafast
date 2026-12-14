@@ -35,13 +35,13 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.2.1** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+Version **0.3.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
 packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
 `nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). Since 0.2.1
 every supported package and Nest core accept their tested
 version up to the next major instead of one exact version, checked daily against the
-newest ones ([version policy](#supported-packages)). On `main` since 0.2.1, not released
-yet: `check --json`, the [real-app corpus](#corpus-real-nestjs-apps-from-github), tsconfigs
+newest ones ([version policy](#supported-packages)). 0.3.0 adds
+`check --json`, the [real-app corpus](#corpus-real-nestjs-apps-from-github), tsconfigs
 written for TypeScript 5 read with TypeScript 5's rules, the tsconfig and entry file chosen
 the way `nest build` chooses them, and the `main.ts` forms real apps use (CORS, the port
 and host from `ConfigService`, Nest's `Logger`, `bootstrap().catch()`). If the app uses
@@ -66,7 +66,7 @@ needs `@nestjs/storage` and more, and the `nest new` app is not a sample
 commit: 20 on Nest 12, measured as they are, and 22 on Nest 11, measured with only their
 dependency versions bumped to Nest 12 and marked `upgraded`. 41 were measured and all 41
 stop at `check` with located diagnostics; one cannot be installed from its repository.
-Re-measured on `main` at `1012db9`, after the TypeScript 5, project-layout and `main.ts`
+Re-measured at `1012db9`, after the TypeScript 5, project-layout and `main.ts`
 fixes: TypeScript errors (`NU0000`) are no longer the wall (24 apps stopped there before,
 13 now, 12 of which fail their own `tsc` too; of the 13 apps whose own `tsc` passes, 12 now
 get past it), no app stops at the project layout (`NU0008`, 3 before), 21 apps now stop at
@@ -74,7 +74,7 @@ get past it), no app stops at the project layout (`NU0008`, 3 before), 21 apps n
 a median of **22** packages per app that nest-ultrafast does not reproduce
 (`@nestjs/swagger` in 32 of the 41 apps)
 ([Corpus: real NestJS apps](#corpus-real-nestjs-apps-from-github)). The real-app corpus,
-`check --json` and these fixes are on `main`, not in 0.2.1.
+`check --json` and these fixes are new in 0.3.0.
 
 The
 [differential test](docs/difftest.md) runs **23** apps written for it, the default
@@ -235,8 +235,8 @@ apps of the [benchmark](bench/README.md#build-time-and-size)). The output, here 
 | `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
 | `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
 
-`nest-ultrafast check [--app <APP>] [--json]` takes `--app` and `--json` (on `main`, not
-in 0.2.1; [below](#check-without-building)). `nest-ultrafast --version` prints the
+`nest-ultrafast check [--app <APP>] [--json]` takes `--app` and `--json` (since
+0.3.0; [below](#check-without-building)). `nest-ultrafast --version` prints the
 version.
 
 ### Platforms
@@ -277,7 +277,7 @@ error[NU0006]: `app.enableVersioning();` is not supported yet
 error: could not translate .../crates/nest-ultrafast-cli/tests/fixtures/unsupported (10 errors)
 ```
 
-**`check --json`** (on `main`, not yet released: 0.2.1 does not have it) prints the same
+**`check --json`** (since 0.3.0) prints the same
 outcome as one JSON document on stdout instead of text on stderr, with the same exit
 status and nothing on stderr, for scripts and CI tools. A supported app gives the counts
 and the supported packages it uses; an unsupported one gives the stage that reported it
@@ -308,7 +308,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.2.1   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.3.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -755,7 +755,7 @@ listed fails the build with a located diagnostic.
 | DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks |
 | Async | `async`/`await`, `Promise.resolve()`, `Promise.all()`, `setTimeout` inside `new Promise`, V8's microtask order |
 | Pipeline | Pipe classes, `ValidationPipe` with class-validator DTOs, guards with `Reflector`, interceptors with RxJS `map`/`tap`, at global, class, method and parameter level, in Nest's order |
-| Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). On `main`, not in 0.2.1: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table) |
+| Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table) |
 | Serialization | `ClassSerializerInterceptor` with `@Exclude()`, `@Expose()`, `@Transform()`; `randomUUID()` of `node:crypto` |
 
 <details>
@@ -915,7 +915,7 @@ listed fails the build with a located diagnostic.
   `return503OnClosing: false`, `snapshot: false`), which change nothing. Any other
   value, `logger`, `httpsOptions`, an unknown option and an HTTP adapter as the second
   argument are `NU0006` at the option, each with its reason
-  ([diagnostics](docs/diagnostics.md#nu0006-unsupported-bootstrap)). On `main`,
+  ([diagnostics](docs/diagnostics.md#nu0006-unsupported-bootstrap)). Since 0.3.0,
   `abortOnError`, `bufferLogs`, `cors` and `logger` take more values (below).
 - `@nestjs/config`: env files read when the binary starts, with dotenv's parser and
   `process.env` semantics, and `ConfigService` over the app's configuration factories.
@@ -923,7 +923,7 @@ listed fails the build with a located diagnostic.
   binary started with plus what `@nestjs/config` assigned. Writes and computed names are
   `NU0004`.
 
-**M9, on `main` (not released): the `main.ts` forms and tsconfigs real apps use.** The
+**M9, since 0.3.0: the `main.ts` forms and tsconfigs real apps use.** The
 [real-app corpus](#corpus-real-nestjs-apps-from-github) showed which ones; each form below
 is compared with real Nest 12.6.3 by the difftest's cases or by `difftest/startup.mjs`, in
 both modes ([docs/diagnostics.md](docs/diagnostics.md#nu0006-unsupported-bootstrap) has
@@ -1019,7 +1019,7 @@ Behaviour it knowingly does not reproduce, such as interleaving of pipelined req
 one connection, provider creation order inside a module, and `ValidationPipe`,
 `ClassSerializerInterceptor` and serve-static being reimplementations rather than the
 packages themselves, is listed in [known differences](docs/diagnostics.md#known-differences).
-Among them, for M9: Nest's logger lines (Observe's notice and, on `main`, the
+Among them, for M9: Nest's logger lines (Observe's notice and, since 0.3.0, the
 application's own `Logger` lines included) are written to stderr in the binary's own
 form, and Nest's startup log is not written; `@nestjs/config`
 reads its env files before any of the application's code runs, where Node reads them
@@ -1067,7 +1067,7 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
 `node difftest/observe.mjs` the log lines `@nestjs/observe` adds on **6/6** checks (its
 notice, the trace ids and the "no spans" errors against real Nest, and three startup
-refusals), and `node difftest/startup.mjs` (on `main`) what `main.ts` does on **49/49**
+refusals), and `node difftest/startup.mjs` (since 0.3.0) what `main.ts` does on **49/49**
 scenarios over nine apps (`bootstrap-quiet` has scenarios only): whether the app listens,
 on which host, the exit status of a failed start, its stdout, its stderr and its `Logger`
 lines against real Nest's. All five give the same results in engine mode, the default, and with
@@ -1240,12 +1240,12 @@ about 47 GB of disk, more than a GitHub runner has, and is run by hand.
     each mode; a CI workflow scaffolds a fresh app on every push and daily). The corpus
     stayed at 8/39 build, 6 match. Released in 0.2.1: the tested-range
     [version policy](#supported-packages) for every package and Nest core, and the
-    daily drift workflow on the newest in-range versions. On `main` since 0.2.1, not
-    released: the [real-app corpus](#corpus-real-nestjs-apps-from-github), 42 GitHub
+    daily drift workflow on the newest in-range versions. Released in 0.3.0: the
+    [real-app corpus](#corpus-real-nestjs-apps-from-github), 42 GitHub
     apps pinned by commit, with `check --json` for it, and the round below.
 
-**This round (owner decision of 2026-12-14, from the real-app data), done on `main`, not
-released:**
+**This round (owner decision of 2026-12-14, from the real-app data), done and released
+in 0.3.0:**
 
 1. **Cheap fixes first, then the real-app corpus measured again.** Done:
    - tsconfigs written for TypeScript 5 are read with TypeScript 5's defaults and rules
@@ -1307,7 +1307,7 @@ referenced project that holds the entry), and the entry `nest start` would run, 
 `sourceRoot`/`entryFile` (defaults `src` and `main`;
 [NU0008](docs/diagnostics.md#nu0008-project-setup)). It runs a full type check first; a
 program `tsc` rejects is `NU0000`. The type check uses nest-ultrafast's own TypeScript
-6.0.3, not the app's, but on `main` an app that installs TypeScript 5 has its tsconfig
+6.0.3, not the app's, but since 0.3.0 an app that installs TypeScript 5 has its tsconfig
 read with TypeScript 5's defaults and rules (`strict`, `types`, `esModuleInterop`, module
 resolution, the inferred `rootDir`, no TypeScript 6 deprecations;
 [NU0000](docs/diagnostics.md#nu0000-typescript-error)).
@@ -1316,7 +1316,7 @@ name, so `import { Get as Read }` works and a local function called `Get` is not
 for Nest's.
 
 **What stays the same.** Your source files, `package.json` and `tsconfig`. The port comes
-from the same expression (`app.listen(3000)`, `process.env.PORT ?? 3000` or, on `main`,
+from the same expression (`app.listen(3000)`, `process.env.PORT ?? 3000` or, since 0.3.0,
 `app.get(ConfigService).get('PORT')`), and with
 `@nestjs/config` the binary reads the same `.env` files from its working directory when
 it starts. Responses
@@ -1328,7 +1328,7 @@ Node.js nor `node_modules` to run. Code outside the supported subset is a build 
 not a runtime surprise. Nest's startup log is not reproduced (the binary writes
 `nest-ultrafast: listening on port N` to stderr instead); the Nest logger lines the
 supported features write, such as an exception's error and `@nestjs/observe`'s notice,
-and on `main` the app's own `Logger` lines, go to stderr as `nest-ultrafast: LEVEL
+and since 0.3.0 the app's own `Logger` lines, go to stderr as `nest-ultrafast: LEVEL
 [Context] message`; the app's `console.*` output is reproduced as on Node.
 
 **When the build fails.** Each diagnostic names the construct and its location. The
@@ -1336,7 +1336,7 @@ and on `main` the app's own `Logger` lines, go to stderr as `nest-ultrafast: LEV
 If you think something should translate, open an issue with the diagnostic and a minimal
 app.
 
-**TypeScript versions** (on `main`). The installed TypeScript decides how the tsconfig is
+**TypeScript versions** (since 0.3.0). The installed TypeScript decides how the tsconfig is
 read: 5.x with TypeScript 5's rules, 6.x, 7.x or none with TypeScript 6's. What no
 compiler option turns off, a change in TypeScript's checker between 5 and 6, stays an
 error, and its help names the installed TypeScript (one app of the real-app corpus,
@@ -1392,7 +1392,7 @@ the build checks Nest core, Express, rxjs, class-validator,
 class-transformer and each supported package, and accepts the tested version up to the
 next major (0.x: the next minor): NestJS `>=12.6.2 <13.0.0`, the rest as in
 [Supported packages](#supported-packages); a daily workflow difftests the newest
-versions inside the ranges. TypeScript is the frontend's own (6.0.3); on `main`, a
+versions inside the ranges. TypeScript is the frontend's own (6.0.3); since 0.3.0, a
 tsconfig of an app on TypeScript 5 is read with TypeScript 5's rules
 ([TypeScript versions](#for-nest-developers)). The default app of `nest new` was checked with `@nestjs/cli`
 12.0.15. CI runs on Node.js 22; the recorded corpus

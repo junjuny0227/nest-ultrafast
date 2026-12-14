@@ -50,7 +50,7 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
 
-The type check uses nest-ultrafast's own TypeScript (6.0.3), not the application's (TypeScript 7 has no compiler API to load). What differs between the majors is mostly how a tsconfig is read, so on `main` (not in 0.2.1) the tsconfig is read with the rules of the TypeScript the application installs:
+The type check uses nest-ultrafast's own TypeScript (6.0.3), not the application's (TypeScript 7 has no compiler API to load). What differs between the majors is mostly how a tsconfig is read, so since 0.3.0 the tsconfig is read with the rules of the TypeScript the application installs:
 
 - **TypeScript 5.x installed.** Options the tsconfig (with its `extends`) leaves unset get TypeScript 5's defaults where TypeScript 6 changed them: `strict` (and `alwaysStrict`) false, `esModuleInterop` and `allowSyntheticDefaultImports` as TypeScript 5 derived them, every `node_modules/@types` package, `target`/`module`/`moduleResolution` as TypeScript 5 derived them, `noUncheckedSideEffectImports` false, and the `rootDir` TypeScript 5 inferred; `ignoreDeprecations` is `"6.0"`, because TypeScript 5 reports none of TypeScript 6's deprecations (`baseUrl`, `moduleResolution: node`).
 - **TypeScript 6 or 7 installed, or none**: read as TypeScript 6 reads it (with none, each error's help says so).
@@ -142,7 +142,7 @@ After resolving the modules, the build also reports what only the resolution can
 
 The entry file (found the way `nest start` finds it, see [`NU0008`](#nu0008)) must declare a bootstrap function and call it once. Inside: `const app = await NestFactory.create(RootModule);`, optionally `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, then `[await] app.listen(port)`. Statements after `await app.listen()` run once the server listens.
 
-On `main` (not in 0.2.1), the forms real apps use are supported too, each compared with real Nest 12.6.3 in both build modes by the difftest and by `difftest/startup.mjs` ([Verification](./verification#current-result)):
+Since 0.3.0, the forms real apps use are supported too, each compared with real Nest 12.6.3 in both build modes by the difftest and by `difftest/startup.mjs` ([Verification](./verification#current-result)):
 
 - **The function and the call**: `async function bootstrap()` or a `const` async arrow function, exported or imported from another file of the app; `bootstrap();`, `void bootstrap();`, `await bootstrap();` in an ES module, or `bootstrap().catch(handler)`. The handler may write `console` lines (`console.error`, `console.log`, ...), as Node writes them, and `Logger` lines, but not of the error: its message and stack are Node's text, so `console.error(err)` or `err.message` is `NU0006`. It may set `process.exitCode`, and must end with `process.exit()` or `process.exit(n)`; a failed start (a hook throws, a bad or taken port, a host that does not resolve, a throw after `listen()`) then exits with that status, as on Node.
 - **`const`s** of literals, of `process.env` reads, of expressions over them and arrays of them, in the entry file, the bootstrap's file and the function.
@@ -214,7 +214,7 @@ Also: class inheritance (`implements` is fine), constructor bodies, injection de
 
 ## NU0008: project setup {#nu0008}
 
-The application root cannot be loaded as a Nest project. On `main` (not in 0.2.1), the frontend reads the tsconfig and the entry file the way `nest build` and `nest start` do:
+The application root cannot be loaded as a Nest project. Since 0.3.0, the frontend reads the tsconfig and the entry file the way `nest build` and `nest start` do:
 
 - **nest-cli.json**: `nest-cli.json` or `.nest-cli.json` in the application directory; without one, a [Nest monorepo](https://docs.nestjs.com/cli/monorepo) workspace above it whose `projects` has the directory as `root` (`--app apps/admin` reads the `admin` project, as `nest build admin` does).
 - **tsconfig**: `compilerOptions.tsConfigPath`, else the tsc builder's `configPath`, else `tsconfig.build.json`, else `tsconfig.json`. A solution-style tsconfig (`files: []` and `references`, as Nx writes) is not a program: the program is the first referenced project that holds the entry file, and only it is type-checked.
@@ -333,7 +333,7 @@ A `--native` build on a machine without cargo stops with ``cannot run `cargo`: R
 
 ## Machine-readable output: `check --json` {#machine-readable-output}
 
-On `main`, not yet released (0.2.1 does not have it): `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `f2f7bd3` (macOS arm64, 2026-12-15); the unsupported line holds all 10 diagnostics of the test fixture, two shown here, with the help text cut:
+Since 0.3.0, `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `f2f7bd3` (macOS arm64, 2026-12-15); the unsupported line holds all 10 diagnostics of the test fixture, two shown here, with the help text cut:
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
