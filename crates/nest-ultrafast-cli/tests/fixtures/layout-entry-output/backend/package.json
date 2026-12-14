@@ -1,0 +1,7 @@
+{
+  "name": "layout-entry-output",
+  "version": "0.0.0",
+  "private": true,
+  "description": "rootDir above the app (\"..\", for ../shared) puts src/main.ts at dist/backend/src/main.js, so nest-cli.json's entryFile is backend/src/main, a path in the build output (as in wikidocs).",
+  "license": "UNLICENSED"
+}

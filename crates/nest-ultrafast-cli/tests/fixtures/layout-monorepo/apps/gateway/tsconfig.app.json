@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "declaration": false,
+    "rootDir": "./src",
+    "outDir": "../../dist/apps/gateway"
+  },
+  "include": [
+    "src/**/*"
+  ]
+}

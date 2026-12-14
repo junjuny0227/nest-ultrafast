@@ -1,0 +1,7 @@
+{
+  "name": "layout-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A Nest monorepo (nest-cli.json monorepo: true) with two applications: --app apps/admin reads the admin project as `nest build admin` does; --app . the default project.",
+  "license": "UNLICENSED"
+}

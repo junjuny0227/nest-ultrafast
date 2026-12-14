@@ -1,0 +1,7 @@
+{
+  "name": "layout-solution",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A solution-style tsconfig.json (files: [], references), as Nx writes: the program is the referenced project holding src/main.ts (tsconfig.app.json), not the spec project listed first.",
+  "license": "UNLICENSED"
+}

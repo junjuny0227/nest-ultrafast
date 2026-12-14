@@ -641,15 +641,53 @@ module or a global module, and an export of a module class the module does not i
 
 ## NU0008: project setup
 
-The application root cannot be loaded as a Nest project.
+The application root cannot be loaded as a Nest project. The frontend reads the tsconfig
+and the entry file the way `nest build` and `nest start` do (the rules, with the Nest CLI
+code they follow, are at the top of `frontend/lib/project.mjs`):
+
+- **nest-cli.json**: `nest-cli.json` or `.nest-cli.json` in the application directory.
+  Without one, a [Nest monorepo](https://docs.nestjs.com/cli/monorepo) workspace above it
+  whose `projects` has the directory as `root`: `--app apps/admin` reads the `admin` project
+  the way `nest build admin` does, from the workspace. `--app` at the workspace reads its
+  default project (the top-level values), as `nest build` does.
+- **tsconfig**: `compilerOptions.tsConfigPath` (the project's, else the top-level one),
+  else tsconfig.build.json, else tsconfig.json. A solution-style tsconfig (`files: []` and
+  `references`, as Nx writes) is not a program: the program is the first referenced
+  project, in the order listed, that holds the entry file. Only that project is
+  type-checked.
+- **entry file**: `entryFile` and `sourceRoot` name a file in the build output: `nest start`
+  runs `<outDir>/<sourceRoot>/<entryFile>.js`, else `<outDir>/<entryFile>.js`. The entry is
+  the source file TypeScript compiles to it, so `entryFile: "backend/src/main"` under
+  `rootDir: ".."` is `backend/src/main.ts`. When no source file compiles to either (no
+  outDir, or a build other than `nest build`), and for the swc, webpack and rspack builders,
+  it is `<sourceRoot>/<entryFile>.ts`.
 
 ```
-error[NU0008]: entry file src/main.ts is not part of the TypeScript program
-  --> src/main.ts:1:1
-   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig
+error[NU0008]: entry file src/backend/src/server.ts is not part of the TypeScript program
+  --> src/backend/src/server.ts:1:1
+   = help: check `sourceRoot`/`entryFile` in nest-cli.json and `include` in tsconfig; `nest start` runs dist/src/backend/src/server.js, else dist/backend/src/server.js, and no source file compiles to either
 ```
 
-Other message: `no tsconfig.json in the application root`.
+Other messages:
+
+- `no tsconfig.json in the application root`
+- `entry file src/main.ts is not part of the program of any project tsconfig.json references (tsconfig.spec.json, tsconfig.app.json)`
+- `apps/gateway/tsconfig.missing.json, the tsconfig nest-cli.json names, does not exist`
+- `cannot parse nest-cli.json: <the JSON error>`
+
+Measured on `main` (not in 0.2.1) over the real-app corpus cache (`corpus/.cache/real`:
+the frontend run on each of the 42 apps' `appDir` before and after this loading, Apple M5,
+32 GB, 2026-12-15): the 6 apps that stopped at NU0008 all get past it, and the other 36
+report exactly what they did before.
+
+| App | Layout | Now stops at |
+| --- | --- | --- |
+| wikidocs | output-relative `entryFile` | NU0006, NU0004 |
+| swetrix | Nest monorepo project directory | NU0006, NU0010 |
+| goat-it-api | solution tsconfig | NU0006, NU0010 |
+| ghostfolio | solution tsconfig | NU0000: 2 errors, the 2 its own `tsc -p apps/api/tsconfig.app.json` reports |
+| shipkeep | solution tsconfig | NU0000: 379 errors, the 379 its own `tsc -p` reports (211 TS2307: workspace packages not built) |
+| openclockwork | solution tsconfig | a crash of the frontend's `main.ts` reader on its `app.enableCors()` options (open, not project loading) |
 
 ## NU0010: unsupported package API or version
 
