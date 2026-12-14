@@ -1,0 +1,63 @@
+# Drift inside the supported ranges (docs/architecture.md#version-policy). nest-ultrafast
+# accepts the tested version of Nest core, every supported package and the npm packages
+# they run, up to the next major (0.x: the next minor). scripts/ci/drift.mjs reads those
+# ranges from the frontend's registries, installs the NEWEST version inside each one with
+# no lockfile, prints the installed versions against the tested floors (also in the job
+# summary), and runs `nest-ultrafast check` on every difftest app, the difftest in engine
+# and native mode (run, wiring, shutdown, observe) and the runtime's tests that compare its
+# ports of npm code with the installed packages. Nothing here is pinned to a version, so it
+# runs daily: a release inside a range that answers differently turns it red with no push.
+name: drift
+
+on:
+  schedule:
+    - cron: '47 4 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - frontend/lib/versions.mjs
+      - frontend/lib/packages/**
+      - scripts/ci/drift.mjs
+      - .github/workflows/drift.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  drift:
+    name: newest in-range versions (check, engine and native difftest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      # target/ and each difftest app's generated cargo project (native mode). The script
+      # runs in this checkout (`--in-place`), so the paths are the ones ci.yml caches.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: |
+            difftest/apps/*/.nest-ultrafast/target
+
+      # Node 24 (npm 11), as nest-new.yml: what a fresh `nest new` install uses today.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The committed lockfile only for the frontend's TypeScript, which the script needs
+      # to read the registries; it then deletes node_modules and the lockfile and installs
+      # the newest in-range versions through npm overrides.
+      - run: npm ci
+
+      - name: install the newest in-range versions, check, difftest in both modes
+        run: node scripts/ci/drift.mjs --in-place --mode both
