@@ -10,7 +10,8 @@
 // array literals, object literals with spread, the array methods `push`, `find`,
 // `findIndex`, `filter` and `map` (with an arrow function), and the calls `String(x)`,
 // `Number(x)`, `JSON.stringify(x)`, `Promise.resolve(x)`, `Promise.all(array)` and
-// `console.log(...)` (and `info`, `debug`, `error`, `warn`).
+// `console.log(...)` (and `info`, `debug`, `error`, `warn`), and reads of
+// `process.env.NAME`.
 //
 // Promises: a promise can only be awaited, returned (from a method whose return type
 // is a promise, or a route handler, which Nest awaits), or passed to `Promise.all` /
@@ -56,6 +57,8 @@ const BINARY = new Map([
   [ts.SyntaxKind.BarBarToken, ['logical', '||']],
   [ts.SyntaxKind.QuestionQuestionToken, ['logical', '??']],
 ]);
+
+const PROCESS_ENV_USE = '`process.env` is supported only as `process.env.NAME` or `process.env[\'NAME\']` here, a read of one variable';
 
 const ASSIGNMENT = new Map([
   [ts.SyntaxKind.EqualsToken, '='],
@@ -606,6 +609,8 @@ class Compiler {
   member(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
+    if (this.isProcessEnv(node.expression)) return this.processEnv(node.name, node.name.text);
+    if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
     if (isThis(node.expression)) {
       if (this.entity) return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
       return this.thisMember(node, node.name.text);
@@ -726,11 +731,39 @@ class Compiler {
 
   element(node) {
     if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
+    if (this.isProcessEnv(node.expression)) {
+      const key = unwrap(node.argumentExpression);
+      if (!ts.isStringLiteral(key) && !ts.isNoSubstitutionTemplateLiteral(key)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
+      return this.processEnv(key, key.text);
+    }
     if (isThis(node.expression) && !this.entity) throw new Unsupported(node, THIS_USE, THIS_HELP);
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
     return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
+  }
+
+  /** `process` of Node (not a local of that name), `.env`. */
+  isProcessEnv(node) {
+    node = unwrap(node);
+    return (
+      ts.isPropertyAccessExpression(node) &&
+      !node.questionDotToken &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === 'env' &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === 'process' &&
+      this.isNodeGlobal(resolveSymbol(this.checker, node.expression))
+    );
+  }
+
+  /**
+   * `process.env.NAME`: the variable as a string, or `undefined`. The runtime's
+   * `process.env` is the environment the process started with and what the
+   * application's packages assigned to it since (`@nestjs/config`'s env files).
+   */
+  processEnv(node, name) {
+    return { kind: 'call', callee: 'process.env', args: [this.string(node, name)] };
   }
 
   constantKey(node) {
@@ -762,6 +795,9 @@ class Compiler {
   /** What an assignment or `++`/`--` writes to. */
   target(node) {
     node = unwrap(node);
+    if ((ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) && (this.isProcessEnv(node.expression) || this.isProcessEnv(node))) {
+      throw new Unsupported(node, 'assigning to `process.env` is not supported: it is read only here', SUBSET_HELP);
+    }
     if (ts.isIdentifier(node)) {
       const local = this.locals.get(resolveSymbol(this.checker, node));
       if (!local) throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);

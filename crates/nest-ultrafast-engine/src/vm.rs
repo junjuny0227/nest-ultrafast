@@ -671,6 +671,7 @@ fn global(function: GlobalFunction, args: Vec<Value>) -> Result<Value, Thrown> {
             let target = first();
             js::object_assign(&target, args.get(1..).unwrap_or_default())?
         }
+        GlobalFunction::ProcessEnv => nest_ultrafast_runtime::env::read(&first())?,
     })
 }
 

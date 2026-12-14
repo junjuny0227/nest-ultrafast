@@ -284,6 +284,18 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         "/// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.",
     );
     line(w, "fn main() -> ExitCode {");
+    // What the packages do while the application's modules load (env files), before
+    // any of its code runs.
+    for package in &program.packages {
+        if let Some(start) = support(&package.specifier)?.rust_start(&package.data)? {
+            line(
+                w,
+                &format!(
+                    "    if let Err(message) = {start} {{ eprintln!(\"nest-ultrafast: {{message}}\"); return ExitCode::FAILURE; }}"
+                ),
+            );
+        }
+    }
     graph_code(w, &program.graph);
     line(w, "    let classes = vec![");
     for (index, class) in program.classes.iter().enumerate() {

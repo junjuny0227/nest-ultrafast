@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 11;
+pub const IR_VERSION: u32 = 12;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1066,4 +1066,7 @@ pub enum Global {
     /// `Object.assign(target, ...sources)`
     #[serde(rename = "Object.assign")]
     ObjectAssign,
+    /// `process.env.NAME`: the one argument is the name, a string.
+    #[serde(rename = "process.env")]
+    ProcessEnv,
 }

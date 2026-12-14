@@ -31,7 +31,8 @@
 //! - [`Package::rust_layers`]: the `Vec<Box<dyn Layer>>` of the layers;
 //! - [`Package::rust_enhancer`]: the `pipeline::Interceptor` (or guard, pipe) made
 //!   from the container's instance of an enhancer class;
-//! - [`Package::rust_items`]: Rust items (statics) its factories use.
+//! - [`Package::rust_items`]: Rust items (statics) its factories use;
+//! - [`Package::rust_start`]: what it does before the application's code runs.
 //!
 //! A package module is a module of the container like any other (it takes part in the
 //! scan, the module order and the hook order). Its classes are classes of the graph
@@ -39,6 +40,7 @@
 //! with Nest's rules (`Nest can't resolve dependencies of the CacheInterceptor (?, Reflector)`).
 
 mod cache_manager;
+mod config;
 mod event_emitter;
 mod observe;
 mod serve_static;
@@ -168,6 +170,14 @@ pub trait Package: Sync {
         data: &serde_json::Value,
     ) -> Result<String, String>;
 
+    /// A Rust expression of type `Result<(), String>` for what the package does when
+    /// the application's code is loaded, before anything else runs
+    /// (`ConfigModule.forRoot()` reads its env files then), from its
+    /// [`nest_ultrafast_lir::Package::data`]; `None` when it does nothing then.
+    fn rust_start(&self, _data: &serde_json::Value) -> Result<Option<String>, String> {
+        Ok(None)
+    }
+
     /// A Rust expression of type `Vec<Box<dyn Layer>>` for [`Package::layers`]' data.
     fn rust_layers(&self, _config: &serde_json::Value) -> Result<String, String> {
         Err(format!("{} mounts no middleware", self.specifier()))
@@ -198,6 +208,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &cache_manager::CacheManager,
     &event_emitter::EventEmitter,
     &observe::Observe,
+    &config::Config,
 ];
 
 /// The packages the program uses (a module call, a token, an enhancer or a

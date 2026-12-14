@@ -7,11 +7,13 @@
 //! ([`lir::Program::packages`]) and carries their data in the shapes of
 //! `nest_ultrafast_lir::packages`; each module here turns that data into what the
 //! native backend's generated code would have built: the container's factories of the
-//! package's classes, the middleware its module mounts in `onModuleInit`, and the
-//! enhancers made from its enhancer classes. Nothing else in the engine names a
+//! package's classes, the middleware its module mounts in `onModuleInit`, the
+//! enhancers made from its enhancer classes, and what it does before the application's
+//! code runs. Nothing else in the engine names a
 //! package.
 
 mod cache_manager;
+mod config;
 mod event_emitter;
 mod observe;
 mod serve_static;
@@ -60,6 +62,13 @@ pub trait Package: Sync {
         data: &'static serde_json::Value,
     ) -> Result<Factory, String>;
 
+    /// What the package does when the application's code is loaded, before anything
+    /// else runs (`ConfigModule.forRoot()` reads its env files then); `data` is the
+    /// package's [`lir::Package::data`]. An error ends the process before it starts.
+    fn start(&self, _data: &serde_json::Value) -> Result<(), String> {
+        Ok(())
+    }
+
     /// The middleware of [`lir::PackageLayers::config`].
     fn layers(&self, _config: &serde_json::Value) -> Result<Vec<Box<dyn Layer>>, String> {
         Err(format!("{} mounts no middleware", self.specifier()))
@@ -82,6 +91,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &cache_manager::CacheManager,
     &event_emitter::EventEmitter,
     &observe::Observe,
+    &config::Config,
 ];
 
 /// The engine's support for package `index` of the program.

@@ -39,6 +39,19 @@
 //                  // `export const { A, B } = f(options)`, whose result's properties are
 //                  // modules (`A.forRoot()` reads `modules.A`) or the `instrument` of
 //                  // `NestFactory.create()`; `read` checks the call's options
+//     staticModules: ['ConfigModule'],
+//                  // module classes the application may import as they are
+//                  // (`imports: [ConfigModule]`): the IR's `package` record has the
+//                  // method `''`
+//     topLevel: ['registerAs'],
+//                  // functions the application may call at the top level of a file
+//                  // (`export default registerAs(...)`); the readers that use what
+//                  // they return check the call
+//
+// A module method's reader gets `context.provide(provider)` too: an IR provider
+// (`useFactory` with a factory compiled by `compileFactory`, frontend/lib/handler.mjs)
+// that the call's module provides besides what the translator's package module adds.
+// `@nestjs/config` makes its configuration factories so.
 //
 // `versions` lists exact versions, or a range `>=a.b.c <x.y.z` of releases
 // (`versionMatches`; the translator reads the same specs).
@@ -51,12 +64,13 @@ import { resolveSymbol } from '../symbols.mjs';
 import ts from 'typescript';
 
 import cacheManager from './cache-manager.mjs';
+import config from './config.mjs';
 import eventEmitter from './event-emitter.mjs';
 import observe from './observe.mjs';
 import serveStatic from './serve-static.mjs';
 import { unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -93,10 +107,33 @@ export function readPackageModule(project, bag, call, owner, method) {
     return null;
   }
   const problems = [];
-  const options = reader({ project, report: (node, message) => problems.push({ node, message }) }, call);
+  const providers = [];
+  const context = { project, bag, report: (node, message) => problems.push({ node, message }), provide: (provider) => providers.push(provider) };
+  const options = reader(context, call);
   for (const { node, message } of problems) bag.at(node, Code.PACKAGE, message, { help: pkg.help });
   if (problems.length > 0 || options === null) return null;
-  return { specifier: pkg.specifier, version: readVersion(dir), export: name, method, options };
+  return { specifier: pkg.specifier, version: readVersion(dir), export: name, method, options, providers };
+}
+
+/**
+ * A module class of a registered package imported as it is (`imports: [ConfigModule]`):
+ * the IR's `package` record (`method: ''`), null after a diagnostic, or undefined when no
+ * registered package declares the class (the caller reports it as before).
+ */
+export function readPackageStaticModule(bag, node, owner) {
+  const found = packageOf(owner);
+  if (!found) return undefined;
+  const { pkg, dir } = found;
+  const name = owner.name.text;
+  if (!(pkg.staticModules ?? []).includes(name)) {
+    const methods = Object.keys(pkg.modules[name] ?? {}).map((m) => `\`${name}.${m}()\``);
+    bag.at(node, Code.PACKAGE, `importing \`${name}\` of ${pkg.specifier} by itself is not supported yet`, {
+      help: methods.length > 0 ? `nest-ultrafast supports ${methods.join(', ')} of ${pkg.specifier}` : HELP,
+    });
+    return null;
+  }
+  if (!supported(bag, node, pkg, dir)) return null;
+  return { specifier: pkg.specifier, version: readVersion(dir), export: name, method: '', options: {}, providers: [] };
 }
 
 /** The registered package that declares `symbol` (one of its declarations). */
@@ -294,6 +331,10 @@ export function checkTopLevelPackageCalls(project, bag) {
     const found = packageOfSymbol(resolveSymbol(checker, unwrap(call.expression)));
     if (!found) return;
     const { pkg, dir, name } = found;
+    if (ts.isCallExpression(call) && (pkg.topLevel ?? []).includes(name)) {
+      supported(bag, call, pkg, dir);
+      return;
+    }
     const factory = ts.isCallExpression(call) && Object.hasOwn(pkg.factories ?? {}, name) ? pkg.factories[name] : null;
     if (!factory) {
       bag.at(call, Code.PACKAGE, `\`${call.getText().split('(')[0]}()\` of ${pkg.specifier} at the top level of a file is not supported yet`, { help: pkg.help });

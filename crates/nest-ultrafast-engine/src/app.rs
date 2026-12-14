@@ -39,6 +39,11 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
 /// `onApplicationBootstrap` run). An error is what the process prints before exiting.
 pub fn build(program: &'static lir::Program) -> Result<App, String> {
     let vm: &'static Vm = Box::leak(Box::new(Vm::new(program)));
+    // What the packages do while the application's modules load (env files), before
+    // any of its code runs, as in the native `main()`.
+    for (index, package) in program.packages.iter().enumerate() {
+        packages::of(program, index as u32)?.start(&package.data)?;
+    }
     vm.init_entities()
         .map_err(|thrown| format!("the entities are invalid: {}", thrown.describe()))?;
     // `new X()` enhancers, created when their decorator runs: before the dynamic

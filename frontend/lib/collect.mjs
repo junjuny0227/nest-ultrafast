@@ -18,7 +18,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageToken } from './packages/index.mjs';
+import { isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 const ROUTE_DECORATORS = new Map([
@@ -256,6 +256,16 @@ class AppReader {
           ir.imports.push({ class: imported?.id ?? null, name: element.getText(), source: bag.source(element) });
           return;
         }
+        // A supported package's module class imported as it is (`imports: [ConfigModule]`):
+        // one module, however often it is imported.
+        const owner = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? classDeclarationOf(this.checker, node) : null;
+        const record = owner && isFromPackage(owner) ? readPackageStaticModule(bag, node, owner) : undefined;
+        if (record === null) return;
+        if (record) {
+          this.packageModule({ call: owner, declaration: owner, package: record });
+          ir.imports.push({ class: this.modules.get(owner).id, name: element.getText(), source: bag.source(element) });
+          return;
+        }
       }
       if (key === 'exports' && !ts.isSpreadElement(node) && !ts.isCallExpression(node) && !ts.isObjectLiteralExpression(node)) {
         const target = classDeclarationOf(this.checker, node);
@@ -289,7 +299,7 @@ class AppReader {
    * of its own per call, with no metadata the application can see; the translator's
    * package module knows what it does (the IR's `package` record).
    */
-  packageModule({ call, declaration, package: record }) {
+  packageModule({ call, declaration, package: { providers = [], ...record } }) {
     if (this.modules.has(call)) return;
     const metatype = this.ids.idOf(declaration);
     this.modules.set(call, {
@@ -300,7 +310,9 @@ class AppReader {
       global: false,
       imports: [],
       dynamicImports: 0,
-      providers: [],
+      // What the package's reader made the module provide (`@nestjs/config`'s
+      // configuration factories); the rest comes from the translator's package module.
+      providers,
       controllers: [],
       exports: [],
       enhancers: [],

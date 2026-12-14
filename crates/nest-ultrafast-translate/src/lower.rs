@@ -1716,6 +1716,13 @@ impl Builder<'_, '_> {
             }
             Global::DateNow => code.push(call(G::DateNow, 0)),
             Global::RandomUuid => code.push(call(G::RandomUuid, 0)),
+            Global::ProcessEnv => {
+                let [name] = args else {
+                    return Err("`process.env` is read with one name".to_owned());
+                };
+                self.expr(name, code)?;
+                code.push(call(G::ProcessEnv, 1));
+            }
             Global::String | Global::Number | Global::JsonStringify | Global::IsNaN => {
                 let Some(arg) = args.first() else {
                     code.push(match callee {

@@ -11,7 +11,7 @@ fn native(program: &Program) -> Result<String, String> {
 }
 
 const IR: &str = r#"{
-  "irVersion": 11,
+  "irVersion": 12,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -359,14 +359,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 11", "\"irVersion\": 7")).unwrap_err();
+    let error = parse_ir(&IR.replace("\"irVersion\": 12", "\"irVersion\": 7")).unwrap_err();
     assert!(error.contains("IR version 7"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 11", "\"irVersion\": 11, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 12", "\"irVersion\": 12, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 

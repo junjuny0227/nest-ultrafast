@@ -5,7 +5,7 @@ use nest_ultrafast_lir::{self as lir, Op};
 use nest_ultrafast_translate::{lower, parse_ir};
 
 const IR: &str = r#"{
-  "irVersion": 11,
+  "irVersion": 12,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -248,6 +248,38 @@ fn bodies_become_stack_code() {
     assert_eq!(find_one.closures.len(), 1);
     assert_eq!(find_one.closures[0].params, vec![1]);
     assert!(find_one.code.contains(&Op::Await));
+}
+
+#[test]
+fn process_env_reads_are_a_global_call() {
+    // `return process.env.APP_NAME` in the teapot route.
+    let program = lower(&ir(|json| {
+        without_global_pipe(json);
+        for controller in json["controllers"].as_array_mut().unwrap() {
+            for route in controller["routes"].as_array_mut().unwrap() {
+                if route["handler"] == "teapot" {
+                    route["body"] = serde_json::json!([{ "kind": "return", "value": {
+                        "kind": "call", "callee": "process.env",
+                        "args": [{ "kind": "string", "value": "APP_NAME" }] } }]);
+                }
+            }
+        }
+    }))
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        function(&program, "CatsController.teapot").code,
+        vec![
+            Op::String {
+                value: "APP_NAME".into()
+            },
+            Op::CallGlobal {
+                function: lir::GlobalFunction::ProcessEnv,
+                argc: 1
+            },
+            Op::Return,
+        ]
+    );
 }
 
 fn function_index(program: &lir::Program, name: &str) -> u32 {

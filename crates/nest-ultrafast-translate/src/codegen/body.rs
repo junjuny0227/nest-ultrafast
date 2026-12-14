@@ -964,6 +964,9 @@ impl<'p> Printer<'p> {
                 first().by_ref(),
                 Self::values(args.get(1..).unwrap_or_default())
             ),
+            GlobalFunction::ProcessEnv => {
+                format!("nest_ultrafast_runtime::env::read({})?", first().by_ref())
+            }
         };
         if prefix.is_empty() {
             code

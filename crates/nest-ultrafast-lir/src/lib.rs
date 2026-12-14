@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 2;
+pub const LIR_VERSION: u32 = 3;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -876,6 +876,8 @@ pub enum GlobalFunction {
     IsNaN,
     RandomUuid,
     ObjectAssign,
+    /// `process.env[name]`: the variable as a string, or `undefined`.
+    ProcessEnv,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

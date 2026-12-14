@@ -195,3 +195,63 @@ pub mod observe {
         pub instrument: bool,
     }
 }
+
+/// `@nestjs/config`
+pub mod config {
+    use serde::{Deserialize, Serialize};
+
+    pub const SPECIFIER: &str = "@nestjs/config";
+
+    /// The `ConfigService` provider of one `ConfigModule.forRoot()` or `forFeature()`:
+    /// its factory data is [`Service`].
+    pub const SERVICE: &str = "ConfigService";
+
+    /// The factory of a [`SERVICE`] class: its dependencies are the values of the
+    /// module's configuration factories, in order.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Service {
+        /// The name `registerAs()` gave each factory; `None` for a plain factory.
+        pub namespaces: Vec<Option<String>>,
+    }
+
+    /// [`crate::Package::data`]
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Data {
+        /// What the application's `ConfigModule.forRoot()` does before it starts, if
+        /// it calls it.
+        pub root: Option<Root>,
+    }
+
+    /// `ConfigModule.forRoot()`'s options that decide the environment.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Root {
+        /// `envFilePath`; `None`: `.env` of the working directory.
+        pub env_files: Option<Vec<EnvFile>>,
+        pub ignore_env_file: bool,
+        /// `override`
+        pub override_env: bool,
+        pub skip_process_env: bool,
+    }
+
+    /// A path of `envFilePath`, and how the application wrote it.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct EnvFile {
+        pub base: Base,
+        pub path: String,
+        pub shown: String,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    pub enum Base {
+        /// The application's directory.
+        App,
+        /// `process.cwd()`
+        Cwd,
+        Absolute,
+    }
+}
