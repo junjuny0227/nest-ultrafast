@@ -138,10 +138,10 @@ impl Port {
         let Some(env) = self.env else {
             return Ok(self.default);
         };
-        match std::env::var(env.name) {
-            Err(_) => Ok(self.default),
-            Ok(value) if value.is_empty() && env.empty_falls_back => Ok(self.default),
-            Ok(value) => value
+        match crate::env::var(env.name) {
+            None => Ok(self.default),
+            Some(value) if value.is_empty() && env.empty_falls_back => Ok(self.default),
+            Some(value) => value
                 .parse()
                 .map_err(|_| format!("{}={value:?} is not a TCP port", env.name)),
         }

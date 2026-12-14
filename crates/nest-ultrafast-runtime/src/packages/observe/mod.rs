@@ -106,7 +106,7 @@ pub enum Start {
 /// the process when the environment would connect it.
 pub fn agent(options: Options) -> Factory {
     Factory::new(construct).on_module_init(move |_| {
-        match start(&options, &|name| std::env::var(name).ok()) {
+        match start(&options, &crate::env::var) {
             Start::Notice(level, notice) => log::nest(level, "ObserveAgentWorker", notice),
             Start::Refuse(message) => {
                 eprintln!("nest-ultrafast: {message}");

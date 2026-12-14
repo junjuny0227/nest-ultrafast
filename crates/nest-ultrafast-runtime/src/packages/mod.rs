@@ -15,6 +15,8 @@
 //!   `EventEmitter2`, `@OnEvent()` listeners).
 //! - [`observe`]: `@nestjs/observe` 0.3.x unconnected (`ObserveModule.forRoot()` with
 //!   the placeholders of `nest new`: its notice and the trace id of Nest's log lines).
+//! - [`config`]: `@nestjs/config` 12.1.1 (`ConfigModule.forRoot()`'s env files,
+//!   `forFeature()`, `registerAs()` and `ConfigService`'s `get`/`getOrThrow`).
 //!
 //! Besides middleware, a package's classes are classes of the container: generated code
 //! gives the container a `di::Factory` for each (with its methods by name, for calls
@@ -23,6 +25,7 @@
 //! application's instances.
 
 pub mod cache_manager;
+pub mod config;
 pub mod event_emitter;
 pub mod observe;
 pub mod serve_static;

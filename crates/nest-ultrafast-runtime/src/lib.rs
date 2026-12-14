@@ -8,6 +8,8 @@
 //!   lifecycle hooks.
 //! - [`js`]: JavaScript values and operators, which translated handler bodies run on.
 //! - [`realm`]: one thread of JavaScript at a time, as on Node's event loop.
+//! - [`env`]: `process.env`, the environment the process started with and what the
+//!   application assigned to it since.
 //! - [`router`]: Express route matching, literal segments and `:name` parameters;
 //!   [`path_pattern`]: the rest of path-to-regexp's syntax, for global prefix exclusions.
 //! - [`querystring`], [`body`]: `req.query` and Nest's default JSON/urlencoded parsers.
@@ -26,6 +28,7 @@ mod app;
 pub mod body;
 pub mod di;
 mod dispatch;
+pub mod env;
 pub mod exception;
 pub mod express;
 pub mod js;
