@@ -93,7 +93,7 @@ impl fmt::Display for PayloadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             PayloadError::Missing => f.write_str(
-                "this is the nest-ultrafast engine without an application; build one with `nest-ultrafast build --engine`",
+                "this is the nest-ultrafast engine without an application; build one with `nest-ultrafast build`",
             ),
             PayloadError::Corrupt(reason) => write!(f, "the application payload is corrupt: {reason}"),
             PayloadError::Version { found } => write!(
