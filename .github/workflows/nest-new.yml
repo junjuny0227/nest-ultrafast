@@ -40,9 +40,11 @@ jobs:
       # compiles its generated project in the scaffold's own directory, uncached.
       - uses: Swatinem/rust-cache@v2
 
+      # Node 24 (npm 11): the npm 10 that comes with Node 22 cannot install today's
+      # `nest new` scaffold ("Cannot read properties of null (reading 'edgesOut')").
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
 
       # TypeScript for the frontend that `nest-ultrafast check` and `build` run.
