@@ -14,7 +14,7 @@ packages dominate what keeps real NestJS apps from building: a median of 22 unsu
 packages per app, 410 distinct plain npm packages, and package-by-package support gets no
 app to zero known blockers before about fix 80. If application code could call any npm
 package, one app would reach zero after 11 fixes and six after 20. (Those are the numbers
-of the measurement at 5858dd0 that prompted this spike. The re-measurement at 6746fde, after
+of the measurement at 5858dd0 that prompted this spike. The re-measurement at 1012db9, after
 the TypeScript 5 and bootstrap work, shows the same picture with more blockers visible: no
 app at zero before about the 100th fix package by package; with any npm package callable, 1
 app after 2 fixes, 4 after 20. That estimate assumes every package runs, which the results
@@ -341,7 +341,7 @@ Does not work, or only with work that grows with every package:
 | **A. Per-package interop at the IR boundary** (leaf calls into an embedded engine; Rust keeps HTTP, DI and the app's code) | only pure and shimmable packages: removes some blockers, gets 1 of 41 apps past its npm packages; nothing that does I/O | yes: +1.9 MB (QuickJS) or +44 MB (V8) | the app stays native; package calls 4 to 19 times slower (QuickJS) or 0.65 to 2.7 times plain Node's time (V8); +11 to 14 MiB (QuickJS) or 16 to 30 MiB (V8) per engine instance | the package's own code, but every shim is a reimplementation to difftest, and copied values lose JavaScript identity across the boundary |
 | **B. All JavaScript in an embedded engine, Rust for HTTP/DI** (Nest, Express and the app run in the engine) | as far as the Node-compatible API layer goes, which means a Node reimplementation the size of Deno, Bun or LLRT | yes, at 45 MB plus that layer (V8) | V8: near Node; QuickJS: well below Node (see the load table) | no closed subset any more: Nest's code runs instead of being reproduced, and the gaps in the compatibility layer show only at run time, not as located diagnostics |
 | **C. Node SEA, or SEA plus a Rust sidecar** | everything Node runs; native addons need files next to the binary | SEA: one 148 MB file; a sidecar adds a second process | Node's: 118 to 176 ms start, about 100 MiB idle; a sidecar splits one app's state (DI singletons, caches) between two runtimes | it is Node, so exact. A sidecar is not drop-in: routes behave differently depending on which side serves them |
-| **D. Status quo**: translate a closed subset, reproduce packages one by one | grows slowly (corpus at 6746fde: no app at zero blockers before about the 100th fix) | 2.8 MB | 8 ms start, 7 MiB idle, 0.84 to 1.55 times Node's throughput ([benchmarks](../benchmarks.md)) | difftested, located diagnostics for everything else |
+| **D. Status quo**: translate a closed subset, reproduce packages one by one | grows slowly (corpus at 1012db9: no app at zero blockers before about the 100th fix) | 2.8 MB | 8 ms start, 7 MiB idle, 0.84 to 1.55 times Node's throughput ([benchmarks](../benchmarks.md)) | difftested, located diagnostics for everything else |
 
 Two facts decide between them. First, an embedded engine is only an ECMAScript
 interpreter. Everything that makes a NestJS app run (Node's I/O, timers, crypto, the event

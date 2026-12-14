@@ -66,7 +66,7 @@ needs `@nestjs/storage` and more, and the `nest new` app is not a sample
 commit: 20 on Nest 12, measured as they are, and 22 on Nest 11, measured with only their
 dependency versions bumped to Nest 12 and marked `upgraded`. 41 were measured and all 41
 stop at `check` with located diagnostics; one cannot be installed from its repository.
-Re-measured on `main` at `6746fde`, after the TypeScript 5, project-layout and `main.ts`
+Re-measured on `main` at `1012db9`, after the TypeScript 5, project-layout and `main.ts`
 fixes: TypeScript errors (`NU0000`) are no longer the wall (24 apps stopped there before,
 13 now, 12 of which fail their own `tsc` too; of the 13 apps whose own `tsc` passes, 12 now
 get past it), no app stops at the project layout (`NU0008`, 3 before), 21 apps now stop at
@@ -1129,7 +1129,7 @@ uses, to tell an app that does not type-check from one that type-checks with its
 TypeScript but not with nest-ultrafast's. It builds where the check passes. (The earlier
 second pass, `ts6-config`, which edited compiler options, is retired: the frontend now
 reads a TypeScript 5 tsconfig with TypeScript 5's rules itself.) Every result is in
-[`corpus/real/results.json`](corpus/real/results.json), measured at `6746fde` on
+[`corpus/real/results.json`](corpus/real/results.json), measured at `1012db9` on
 2026-12-14 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (246 s with cached installs,
 about an hour cold).
 
@@ -1256,7 +1256,7 @@ released:**
      runs with a 16 GB heap limit (`NEST_ULTRAFAST_NODE_OPTIONS` replaces it);
    - the `main.ts` forms real apps use ([the list](#supported-nest-features)), difftested
      in both modes: 23 apps, 752/752 cases, and 49/49 startup scenarios;
-   - the corpus measured again at `6746fde`: 12 of the 13 apps whose own `tsc` passes get
+   - the corpus measured again at `1012db9`: 12 of the 13 apps whose own `tsc` passes get
      past `NU0000`, none stops at `NU0008`, 7 get past `main.ts` into their modules, and
      still 0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).
 2. **A JavaScript-interop spike**: can a JavaScript engine inside the binary run real npm
