@@ -47,10 +47,15 @@ reports `Missing: @nest-ultrafast/linux-…-musl from lock file`, the lockfile w
 against a registry that lacked that package; run `npm install` once against the npm
 registry and commit the result.
 
-## Before nest-ultrafast is on npm
+This was checked with 0.1.0 from the npm registry: a `package-lock.json` written on
+macOS by npm 11.20.0 listed all six platform packages, and `npm ci` from it in
+`node:24-alpine` (linux-arm64-musl) and `node:24-bookworm-slim` (linux-arm64-gnu)
+installed exactly the matching package and built and served `hello-world` with no cargo.
 
-Until the first release is published, `npm i -D nest-ultrafast` has nothing to install.
-The Dockerfile takes the packed tarballs instead:
+## Testing unreleased packages
+
+The normal path is `npm ci` with `nest-ultrafast` in the app's devDependencies. To try a
+build that is not on npm, the Dockerfile also takes packed tarballs:
 
 ```
 # in a nest-ultrafast checkout: build the musl binaries for the cpu (on Linux, or in a
@@ -63,10 +68,9 @@ cp target/npm/nest-ultrafast-0.1.0.tgz target/npm/nest-ultrafast-linux-arm64-mus
 
 When `nest-ultrafast-packages/` exists, the step after `npm ci` installs the main package
 and the musl package for the image's cpu from it. Without the directory the step does
-nothing. Once nest-ultrafast is published, delete the directory and run `npm i -D
-nest-ultrafast`; the Dockerfile stays as it is. `scripts/release/docker-e2e.sh` is this
-path end to end; CI runs it on Linux x64, and the release workflow runs it on x64 and
-arm64 before publishing.
+nothing, so the same Dockerfile serves both paths. `scripts/release/docker-e2e.sh` is the
+tarball path end to end; CI runs it on Linux x64, and the release workflow runs it on x64
+and arm64 before publishing.
 
 ## The other way: build on the host with `--target`
 

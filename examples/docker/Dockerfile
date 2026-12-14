@@ -19,10 +19,10 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
-# Until nest-ultrafast is on npm: the tarballs from `node scripts/npm/pack.mjs` in
-# ./nest-ultrafast-packages/ (the main package and linux-<cpu>-musl) are installed here.
-# Without that directory this copies only package.json and installs nothing; once the
-# app lists nest-ultrafast in its devDependencies, npm ci above is all it takes.
+# Optional, for builds that are not on npm (scripts/release/docker-e2e.sh uses it): the
+# tarballs from `node scripts/npm/pack.mjs` in ./nest-ultrafast-packages/ (the main
+# package and linux-<cpu>-musl) are installed here. Without that directory this copies
+# only package.json and installs nothing, and npm ci above is all it takes.
 COPY package.json nest-ultrafast-package[s] /tmp/nest-ultrafast-packages/
 RUN cd /tmp/nest-ultrafast-packages \
  && if ls nest-ultrafast-*.tgz > /dev/null 2>&1; then \
