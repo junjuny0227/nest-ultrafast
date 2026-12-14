@@ -1,0 +1,21 @@
+[
+  {"name": "GET without an Origin", "method": "GET", "path": "/api/items"},
+  {"name": "GET with an allowed Origin", "method": "GET", "path": "/api/items", "headers": {"origin": "https://b.example"}},
+  {"name": "GET with another Origin", "method": "GET", "path": "/api/items", "headers": {"origin": "https://evil.example"}},
+  {"name": "a route's own Vary header with an Origin", "method": "GET", "path": "/api/items/vary", "headers": {"origin": "https://b.example"}},
+  {"name": "a route's exposed header", "method": "GET", "path": "/api/items/total", "headers": {"origin": "https://b.example"}},
+  {"name": "HEAD with an Origin", "method": "HEAD", "path": "/api/items", "headers": {"origin": "https://b.example"}},
+  {"name": "POST JSON with an Origin", "method": "POST", "path": "/api/items", "headers": {"origin": "https://b.example", "content-type": "application/json"}, "body": "{\"name\":\"x\"}"},
+  {"name": "malformed JSON with an Origin", "method": "POST", "path": "/api/items", "headers": {"origin": "https://b.example", "content-type": "application/json"}, "body": "{\"name\":"},
+  {"name": "an HttpException with an Origin", "method": "GET", "path": "/api/items/missing", "headers": {"origin": "https://b.example"}},
+  {"name": "Nest's 404 with an Origin", "method": "GET", "path": "/api/nothing", "headers": {"origin": "https://b.example"}},
+  {"name": "preflight with requested method and headers", "method": "OPTIONS", "path": "/api/items", "headers": {"origin": "https://b.example", "access-control-request-method": "POST", "access-control-request-headers": "content-type,x-token"}},
+  {"name": "preflight from another origin", "method": "OPTIONS", "path": "/api/items", "headers": {"origin": "https://evil.example", "access-control-request-method": "PUT"}},
+  {"name": "preflight without an Origin", "method": "OPTIONS", "path": "/api/items"},
+  {"name": "preflight with two request-headers lines", "method": "OPTIONS", "path": "/api/items/total", "headers": {"origin": "https://b.example", "access-control-request-headers": ["x-a", "x-b"]}},
+  {"name": "OPTIONS on a path with no route", "method": "OPTIONS", "path": "/api/nothing", "headers": {"origin": "https://b.example"}},
+  {"name": "preflight with a JSON body that does not parse", "method": "OPTIONS", "path": "/api/items", "headers": {"origin": "https://b.example", "content-type": "application/json"}, "body": "{"},
+  {"name": "unprefixed path with an allowed Origin", "method": "GET", "path": "/items", "headers": {"origin": "https://a.example"}},
+  {"name": "the other listed origin", "method": "GET", "path": "/api/items", "headers": {"origin": "https://a.example"}},
+  {"name": "an origin that only starts like a listed one", "method": "GET", "path": "/api/items", "headers": {"origin": "https://a.example.evil"}}
+]

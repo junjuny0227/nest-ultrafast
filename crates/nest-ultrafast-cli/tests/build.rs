@@ -30,7 +30,7 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
     assert!(!success, "{stderr}");
 
     let expected = [
-        ("NU0006", "src/main.ts:6:3"),              // app.enableCors()
+        ("NU0006", "src/main.ts:6:3"),              // app.enableVersioning()
         ("NU0005", "src/app.module.ts:7:62"),       // durable
         ("NU0004", "src/cats.controller.ts:10:12"), // return this.cats
         ("NU0002", "src/cats.controller.ts:13:8"),  // '*rest'

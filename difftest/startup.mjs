@@ -26,7 +26,8 @@ const apps = path.join(root, 'difftest', 'apps');
 /**
  * `env` adds variables, `port` replaces the `PORT` the app gets (it then listens on
  * nothing the check can reach), `taken` occupies the port first (Node's
- * `EADDRINUSE`).
+ * `EADDRINUSE`; a string: on that host only), `fails` says the start fails another way (the check then waits for
+ * the exit).
  */
 const SCENARIOS = [
   { name: 'exported const arrow bootstrap: hooks, then the lines after listen', app: 'bootstrap-forms' },
@@ -41,6 +42,30 @@ const SCENARIOS = [
   { name: 'imported bootstrap: APP_NAME set', app: 'bootstrap-imported', env: { APP_NAME: 'custom' } },
   { name: 'imported bootstrap: PORT with a leading zero', app: 'bootstrap-imported', leadingZero: true },
   { name: 'imported bootstrap: the port is taken', app: 'bootstrap-imported', taken: true },
+  // `bootstrap().catch((error) => { console.error(...); process.exit(1); })`, and the host
+  // from `process.env.BIND_HOST ?? '0.0.0.0'`.
+  { name: 'catch with exit(1): listens on 0.0.0.0, getUrl() is 127.0.0.1', app: 'cors-default' },
+  { name: 'catch with exit(1): the host 127.0.0.1 from the environment', app: 'cors-default', env: { BIND_HOST: '127.0.0.1' } },
+  { name: 'catch with exit(1): the host ::1 from the environment', app: 'cors-default', env: { BIND_HOST: '::1' } },
+  { name: 'catch with exit(1): the host localhost, resolved', app: 'cors-default', env: { BIND_HOST: 'localhost' } },
+  { name: 'catch with exit(1): a host that does not resolve fails the start', app: 'cors-default', env: { BIND_HOST: 'no-such-host.invalid' }, fails: true },
+  { name: 'catch with exit(1): a hook throws', app: 'cors-default', env: { FAIL_INIT: '1' } },
+  { name: 'catch with exit(1): the port is taken', app: 'cors-default', taken: true },
+  { name: 'catch with exit(1): a throw after listen ends the process', app: 'cors-default', env: { FAIL_AFTER: '1' }, fails: true },
+  // `.catch((err) => { ...; process.exitCode = 2; process.exit(); })`, host `'::'`.
+  { name: 'catch with exitCode = 2: listens on ::, getUrl() is [::1]', app: 'cors-options' },
+  { name: 'catch with exitCode = 2: a hook throws', app: 'cors-options', env: { FAIL_INIT: '1' } },
+  { name: 'catch with exitCode = 2: Number(PORT) is NaN', app: 'cors-options', port: 'abc' },
+  { name: 'catch with exitCode = 2: the port is taken', app: 'cors-options', taken: true },
+  // `.catch(function (error) { console.warn(...); process.exit(3); })`
+  { name: 'catch with exit(3): listens on the host const', app: 'cors-continue' },
+  { name: 'catch with exit(3): an empty LISTEN_HOST falls back (||)', app: 'cors-continue', env: { LISTEN_HOST: '' } },
+  { name: 'catch with exit(3): a hook throws', app: 'cors-continue', env: { FAIL_INIT: '1' } },
+  { name: 'catch with exit(3): the port is taken on its host', app: 'cors-continue', taken: '127.0.0.1' },
+  { name: 'catch with exit(3): a throw after listen ends the process', app: 'cors-continue', env: { FAIL_AFTER: '1' }, fails: true },
+  // `void bootstrap()` without a handler: Node's unhandled rejection, status 1.
+  { name: 'no handler: a fixed host', app: 'cors-fixed' },
+  { name: 'no handler: a hook throws', app: 'cors-fixed', env: { FAIL_INIT: '1' } },
 ];
 
 const QUIET_MS = 300;
@@ -56,23 +81,28 @@ function freePort() {
   });
 }
 
-function canConnect(port) {
-  return new Promise((resolve) => {
-    const socket = net.connect(port, '127.0.0.1');
-    socket.once('connect', () => {
-      socket.destroy();
-      resolve(true);
+/** Whether something listens on `port` of the IPv4 or the IPv6 loopback address. */
+async function canConnect(port) {
+  for (const host of ['127.0.0.1', '::1']) {
+    const connected = await new Promise((resolve) => {
+      const socket = net.connect(port, host);
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(true);
+      });
+      socket.once('error', () => resolve(false));
     });
-    socket.once('error', () => resolve(false));
-  });
+    if (connected) return true;
+  }
+  return false;
 }
 
-/** Holds `port` on every interface, as another server would. */
-function occupy(port) {
+/** Holds `port` on `host` (every interface by default), as another server would. */
+function occupy(port, host = '::') {
   return new Promise((resolve, reject) => {
     const server = net.createServer((socket) => socket.destroy());
     server.once('error', reject);
-    server.listen(port, '::', () => resolve(server));
+    server.listen(port, host, () => resolve(server));
   });
 }
 
@@ -135,8 +165,8 @@ async function main() {
     const port = await freePort();
     const portValue = scenario.port ?? (scenario.leadingZero ? `0${port}` : String(port));
     const env = { ...(scenario.env ?? {}), PORT: portValue };
-    const watchPort = scenario.port === undefined && !scenario.taken;
-    const blocker = scenario.taken ? await occupy(port) : null;
+    const watchPort = scenario.port === undefined && !scenario.taken && !scenario.fails;
+    const blocker = scenario.taken ? await occupy(port, typeof scenario.taken === 'string' ? scenario.taken : undefined) : null;
     let nest;
     let ours;
     try {

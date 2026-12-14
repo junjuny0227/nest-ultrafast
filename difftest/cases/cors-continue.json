@@ -1,0 +1,18 @@
+[
+  {"name": "GET without an Origin", "method": "GET", "path": "/items"},
+  {"name": "GET with an allowed Origin", "method": "GET", "path": "/items", "headers": {"origin": "https://any.example"}},
+  {"name": "GET with another Origin", "method": "GET", "path": "/items", "headers": {"origin": "null"}},
+  {"name": "a route's own Vary header with an Origin", "method": "GET", "path": "/items/vary", "headers": {"origin": "https://any.example"}},
+  {"name": "a route's exposed header", "method": "GET", "path": "/items/total", "headers": {"origin": "https://any.example"}},
+  {"name": "HEAD with an Origin", "method": "HEAD", "path": "/items", "headers": {"origin": "https://any.example"}},
+  {"name": "POST JSON with an Origin", "method": "POST", "path": "/items", "headers": {"origin": "https://any.example", "content-type": "application/json"}, "body": "{\"name\":\"x\"}"},
+  {"name": "malformed JSON with an Origin", "method": "POST", "path": "/items", "headers": {"origin": "https://any.example", "content-type": "application/json"}, "body": "{\"name\":"},
+  {"name": "an HttpException with an Origin", "method": "GET", "path": "/items/missing", "headers": {"origin": "https://any.example"}},
+  {"name": "Nest's 404 with an Origin", "method": "GET", "path": "/nothing", "headers": {"origin": "https://any.example"}},
+  {"name": "preflight with requested method and headers", "method": "OPTIONS", "path": "/items", "headers": {"origin": "https://any.example", "access-control-request-method": "POST", "access-control-request-headers": "content-type,x-token"}},
+  {"name": "preflight from another origin", "method": "OPTIONS", "path": "/items", "headers": {"origin": "null", "access-control-request-method": "PUT"}},
+  {"name": "preflight without an Origin", "method": "OPTIONS", "path": "/items"},
+  {"name": "preflight with two request-headers lines", "method": "OPTIONS", "path": "/items/total", "headers": {"origin": "https://any.example", "access-control-request-headers": ["x-a", "x-b"]}},
+  {"name": "OPTIONS on a path with no route", "method": "OPTIONS", "path": "/nothing", "headers": {"origin": "https://any.example"}},
+  {"name": "preflight with a JSON body that does not parse", "method": "OPTIONS", "path": "/items", "headers": {"origin": "https://any.example", "content-type": "application/json"}, "body": "{"}
+]

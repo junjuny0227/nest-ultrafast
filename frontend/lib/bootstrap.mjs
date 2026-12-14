@@ -30,7 +30,6 @@ const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInt
 const DEFAULT_OPTIONS = {
   autoFlushLogs: [true, "Nest's startup log is not reproduced, so there is nothing to buffer"],
   bodyParser: [true, 'the JSON and urlencoded body parsers always run'],
-  cors: [false, 'CORS is not reproduced yet'],
   forceCloseConnections: [false, 'busy connections always get to finish their response'],
   preview: [false, 'preview mode (no providers created) is not reproduced'],
   rawBody: [false, 'the raw request body (`req.rawBody`) is not kept'],
@@ -59,13 +58,14 @@ const OTHER_OPTIONS = {
   routeResolutionStrategy: "only Nest's default route resolution is reproduced",
 };
 const OPTIONS_HELP =
-  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `cors` (false), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
+  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`) `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
 /** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
 export function readBootstrap(project, bag) {
   const { checker, entryFile } = project;
   const context = { project, pure: new Map(), functions: new Map() };
   let invoked = null;
+  let startFailure = null;
 
   for (const statement of entryFile.statements) {
     if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) continue;
@@ -81,6 +81,12 @@ export function readBootstrap(project, bag) {
       continue;
     }
     const chained = ts.isExpressionStatement(statement) ? chainedInvocation(statement.expression) : null;
+    // `bootstrap().catch((error) => { console.error(...); process.exit(1); })`
+    if (chained?.handler && !invoked) {
+      startFailure = readCatchHandler(context, chained.handler, bag);
+      invoked = chained.call;
+      continue;
+    }
     if (chained) {
       bag.at(chained.name, Code.BOOTSTRAP, `\`bootstrap().${chained.name.text}(...)\` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it`, {
         help: CALL_HELP,
@@ -101,7 +107,8 @@ export function readBootstrap(project, bag) {
     }
     return null;
   }
-  return readBootstrapBody(project, bootstrap, bag, context);
+  const read = readBootstrapBody(project, bootstrap, bag, context);
+  return read && startFailure ? { ...read, startFailure } : read;
 }
 
 const CALL_HELP =
@@ -157,6 +164,9 @@ function isPure(context, node, seen = new Set()) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isNumericLiteral(node)) return true;
   if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind)) return true;
   if (ts.isTemplateExpression(node)) return node.templateSpans.every((span) => isPure(context, span.expression, seen));
+  // An array of such values (`const ORIGINS = ['https://a.example']`): read where it is
+  // given (the CORS options), never mutated by the statements nest-ultrafast reads.
+  if (ts.isArrayLiteralExpression(node)) return node.elements.every((element) => !ts.isSpreadElement(element) && !ts.isOmittedExpression(element) && isPure(context, element, seen));
   if (processEnvName(checker, program, node) !== null) return true;
   if (ts.isIdentifier(node)) {
     const symbol = resolveSymbol(checker, node);
@@ -235,7 +245,135 @@ function chainedInvocation(expression) {
     node = node.expression.expression;
   }
   const call = first && invocation(node);
-  return call ? { name: first, call } : null;
+  if (!call) return null;
+  // Exactly `f().catch(handler)`: the handler the frontend reads.
+  const outer = ts.isVoidExpression(expression) || ts.isAwaitExpression(expression) ? expression.expression : expression;
+  const single = outer.expression?.expression === call && first.text === 'catch' && outer.arguments.length === 1;
+  return { name: first, call, handler: single ? outer.arguments[0] : null };
+}
+
+const CATCH_HELP =
+  'the `.catch()` handler of `bootstrap()` may take the error, run `console.error(...)` or `console.warn(...)` (their arguments read no more than the error, literals and `const`s) and `process.exitCode = n`, and must end with `process.exit()` or `process.exit(n)`; the binary writes its own line about the failed start on stderr';
+
+/**
+ * `bootstrap().catch(handler)` whose handler ends with `process.exit()`: `{ status }`,
+ * the status the process ends with. Its `console.error()`/`console.warn()` lines go to
+ * stderr, where the binary writes its own line instead. A handler that does not exit
+ * is not supported: whether Node then ends, and when, depends on what the failed start
+ * left open (a port in use, a pipe `listen()` opened for a port that is not a number).
+ * Null after a diagnostic.
+ */
+function readCatchHandler(context, handler, bag) {
+  const { checker, program } = context.project;
+  handler = unwrap(handler);
+  if (!(ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) || handler.parameters.length > 1 || handler.asteriskToken) {
+    bag.at(handler, Code.BOOTSTRAP, 'the handler of `bootstrap().catch()` must be a function written here, of at most one parameter', { help: CATCH_HELP });
+    return null;
+  }
+  const param = handler.parameters[0];
+  if (param && (!ts.isIdentifier(param.name) || param.initializer || param.dotDotDotToken)) {
+    bag.at(param, Code.BOOTSTRAP, 'the parameter of the `.catch()` handler must be a plain name here', { help: CATCH_HELP });
+    return null;
+  }
+  const errorSymbol = param ? resolveSymbol(checker, param.name) : null;
+  const statements = ts.isBlock(handler.body) ? handler.body.statements : [ts.factory.createExpressionStatement(handler.body)];
+  let status = 0;
+  let ok = true;
+  for (const statement of statements) {
+    const at = statement.pos >= 0 ? statement : handler.body;
+    const expression = ts.isExpressionStatement(statement) ? unwrap(statement.expression) : null;
+    // `process.exitCode = n`
+    if (
+      expression && ts.isBinaryExpression(expression) && expression.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isPropertyAccessExpression(expression.left) && expression.left.name.text === 'exitCode' &&
+      isNodeProcess(checker, program, expression.left.expression)
+    ) {
+      const code = exitStatus(expression.right);
+      if (code === null) {
+        bag.at(expression.right, Code.BOOTSTRAP, '`process.exitCode` must be an integer from 0 to 255 here', { help: CATCH_HELP });
+        ok = false;
+      } else status = code;
+      continue;
+    }
+    if (expression && ts.isCallExpression(expression) && ts.isPropertyAccessExpression(expression.expression)) {
+      const { expression: receiver, name } = expression.expression;
+      // `process.exit(n)`: the process ends there; what follows never runs.
+      if (name.text === 'exit' && isNodeProcess(checker, program, receiver)) {
+        const [arg, ...rest] = expression.arguments;
+        const code = arg ? exitStatus(arg) : status;
+        if (code === null || rest.length > 0) {
+          bag.at(arg ?? expression, Code.BOOTSTRAP, '`process.exit()` takes an integer from 0 to 255 here', { help: CATCH_HELP });
+          return null;
+        }
+        return ok ? { status: code } : null;
+      }
+      // `console.error(...)` and `console.warn(...)` write to stderr.
+      if (['error', 'warn'].includes(name.text) && isNodeConsole(checker, program, receiver)) {
+        const unsafe = expression.arguments.find((arg) => !readsOnly(context, arg, errorSymbol));
+        if (unsafe) {
+          bag.at(unsafe, Code.BOOTSTRAP, `this argument of \`console.${name.text}()\` is not supported in the \`.catch()\` handler: it may run code`, { help: CATCH_HELP });
+          ok = false;
+        }
+        continue;
+      }
+    }
+    bag.at(at, Code.BOOTSTRAP, `\`${firstLine(statement.pos >= 0 ? statement : handler.body)}\` is not supported in the \`.catch()\` handler of \`bootstrap()\``, { help: CATCH_HELP });
+    ok = false;
+  }
+  if (ok) {
+    bag.at(handler, Code.BOOTSTRAP, 'a `.catch()` handler of `bootstrap()` that does not end with `process.exit()` is not supported yet: whether Node then ends the process, and when, depends on what the failed start left open', { help: CATCH_HELP });
+  }
+  return null;
+}
+
+/** Node's global `console` (declared by @types/node or the default library), not a local. */
+function isNodeConsole(checker, program, node) {
+  if (!ts.isIdentifier(node) || node.text !== 'console') return false;
+  return (resolveSymbol(checker, node)?.declarations ?? []).some((declaration) => {
+    const file = declaration.getSourceFile();
+    return program.isSourceFileDefaultLibrary(file) || file.fileName.split('\\').join('/').includes('/node_modules/@types/node/');
+  });
+}
+
+/** An integer literal from 0 to 255: the status Node exits with. */
+function exitStatus(node) {
+  node = unwrap(node);
+  if (!ts.isNumericLiteral(node)) return null;
+  const value = Number(node.text);
+  return Number.isInteger(value) && value >= 0 && value <= 255 ? value : null;
+}
+
+/**
+ * An expression that reads only the handler's error, literals and `const`s, through
+ * property reads, templates and operators: evaluating it runs no code of the
+ * application (a getter of the error aside).
+ */
+function readsOnly(context, node, errorSymbol) {
+  const { checker } = context.project;
+  let ok = true;
+  const visit = (n) => {
+    if (!ok) return;
+    if (ts.isCallExpression(n) || ts.isNewExpression(n) || ts.isTaggedTemplateExpression(n) || ts.isAwaitExpression(n) || ts.isFunctionLike(n)) {
+      ok = false;
+      return;
+    }
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      ok = false;
+      return;
+    }
+    if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(n.operator)) {
+      ok = false;
+      return;
+    }
+    if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+      const symbol = resolveSymbol(checker, n);
+      if (symbol !== errorSymbol && !context.pure.has(symbol) && n.text !== 'undefined') ok = false;
+      return;
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return ok;
 }
 
 /** What a statement of the entry file does that nest-ultrafast does not run, if known. */
@@ -341,6 +479,10 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   const shutdownHooks = [];
   // `NestFactory.create(M, { instrument })`: the package's instrument.
   let instrument = null;
+  // `app.listen(port, host)`
+  let host = null;
+  // `NestFactory.create(M, { cors })` or `app.enableCors(options)`, and where it was set.
+  let cors = null;
   // Where diagnostics about the whole function go: its name, or the function itself.
   const named = bootstrap.name ?? (ts.isVariableDeclaration(bootstrap.parent) ? bootstrap.parent.name : bootstrap);
 
@@ -364,6 +506,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
         const options = readCreateOptions(project, optionsArg, bag);
         if (!options) continue;
         instrument = options.instrument;
+        if (options.cors) cors = options.cors;
       }
       rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) {
@@ -380,6 +523,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     const listen = appSymbol && !port && appListen(checker, statement, appSymbol);
     if (listen) {
       port = readPort(context, listen, bag);
+      if (port) host = readHost(context, listen, bag);
       // What follows `await app.listen()` runs once the server listens, with the
       // `const`s it reads (pure, so computing them there gives the same values).
       const esm = isEsmFile(project.program, bootstrap.getSourceFile());
@@ -393,6 +537,18 @@ function readBootstrapBody(project, bootstrap, bag, context) {
       const read = readGlobalPrefix(checker, call.call, bag);
       // Nest keeps the last prefix, and the last options given with one.
       if (read) globalPrefix = { prefix: read.prefix, exclude: read.exclude ?? globalPrefix?.exclude ?? [] };
+      continue;
+    }
+    if (call?.name === 'enableCors') {
+      const [options, ...rest] = call.call.arguments;
+      if (rest.length > 0) {
+        bag.at(rest[0], Code.BOOTSTRAP, '`app.enableCors()` takes one options object here', { help: CORS_HELP });
+      } else if (cors) {
+        // Each call mounts one more `cors` middleware; the first answers preflights.
+        bag.at(statement, Code.BOOTSTRAP, 'CORS is enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`): only one is supported', { help: CORS_HELP });
+      } else {
+        cors = options ? readCorsOptions(context, options, bag) : corsDefaults();
+      }
       continue;
     }
     if (call?.name === 'enableShutdownHooks') {
@@ -419,7 +575,18 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   }
   // The declaration: the function's, or the `const` statement that holds it.
   const declared = ts.isVariableDeclaration(bootstrap.parent) ? bootstrap.parent.parent.parent : bootstrap;
-  return { rootModule, port, source: bag.source(declared), globals, afterListen, globalPrefix, shutdownHooks, instrument };
+  return {
+    rootModule,
+    port,
+    source: bag.source(declared),
+    globals,
+    afterListen,
+    globalPrefix,
+    shutdownHooks,
+    instrument,
+    ...(host ? { host } : {}),
+    ...(cors?.origin !== undefined ? { cors } : {}),
+  };
 }
 
 /** A `const` statement whose every value is pure ([`isPure`]). */
@@ -478,7 +645,6 @@ const APP_METHODS = {
   get: '`app.get()` of a provider in the bootstrap is not supported yet',
   resolve: '`app.resolve()` of a provider in the bootstrap is not supported yet',
   select: '`app.select()` of a module in the bootstrap is not supported yet',
-  enableCors: 'CORS (`app.enableCors()`) is not reproduced yet',
   useLogger: '`app.useLogger()` is not supported yet: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)',
   flushLogs: 'the binary writes Nest\'s logger lines in its own form, so there is no buffer to flush',
   enableVersioning: 'API versioning (`app.enableVersioning()`) is not supported yet',
@@ -559,9 +725,18 @@ function readCreateOptions(project, node, bag) {
   const entries = objectEntries(project, node);
   if (entries instanceof Problem) return fail(entries.node, `the options of \`NestFactory.create()\` ${entries.message}`);
   let instrument = null;
+  let cors = null;
   let ok = true;
   for (const { key, keyNode, node: valueNode } of entries) {
-    if (key === 'instrument') {
+    if (key === 'cors') {
+      // `applyOptions()`: `enableCors()` for `true`, `enableCors(options)` for an object.
+      const value = unwrap(valueNode);
+      if (value.kind === ts.SyntaxKind.TrueKeyword) cors = corsDefaults();
+      else if (ts.isObjectLiteralExpression(value)) ok = Boolean((cors = readCorsOptions(project, value, bag))) && ok;
+      else if (value.kind !== ts.SyntaxKind.FalseKeyword) {
+        ok = fail(valueNode, '`cors` of `NestFactory.create()` must be `true`, `false` or an options object written here') ?? false;
+      }
+    } else if (key === 'instrument') {
       const read = readPackageInstrument(project.checker, bag, valueNode);
       if (read === undefined) {
         ok = fail(valueNode, '`instrument` must be the `ObserveInstrument` that `createObserveModule()` of @nestjs/observe returns here') ?? false;
@@ -589,7 +764,111 @@ function readCreateOptions(project, node, bag) {
       ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
     }
   }
-  return ok ? { instrument } : null;
+  return ok ? { instrument, cors } : null;
+}
+
+const CORS_HELP =
+  "`app.enableCors(options)` and the `cors` option of `NestFactory.create()` support the `cors` middleware's `origin` (a string, a boolean or an array of strings), `methods`, `allowedHeaders` (or `headers`) and `exposedHeaders` (a string or an array of strings), `credentials`, `maxAge`, `preflightContinue` and `optionsSuccessStatus`, each known when the application is built (literals and `const`s of them); a RegExp or function `origin` and an options function are not supported yet";
+
+/** `cors()`: the middleware's defaults, in the LIR's shape. */
+function corsDefaults() {
+  return {
+    origin: { kind: 'any' },
+    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE',
+    allowedHeaders: null,
+    exposedHeaders: '',
+    credentials: false,
+    maxAge: '',
+    preflightContinue: false,
+    optionsSuccessStatus: 204,
+  };
+}
+
+/**
+ * The options of the `cors` middleware (2.8), resolved as it reads them
+ * (`Object.assign({}, defaults, options)`, then each `configure*()`): an empty string
+ * is a header it does not send. Null after a diagnostic.
+ */
+function readCorsOptions(project, node, bag) {
+  const fail = (at, message) => {
+    bag.at(at, Code.BOOTSTRAP, message, { help: CORS_HELP });
+    return null;
+  };
+  if (!ts.isObjectLiteralExpression(unwrap(node)) && (ts.isArrowFunction(unwrap(node)) || ts.isFunctionExpression(unwrap(node)))) {
+    return fail(node, 'an options function of `app.enableCors()` is not supported yet');
+  }
+  const entries = objectEntries(project, node);
+  if (entries instanceof Problem) return fail(entries.node, `the CORS options ${entries.message}`);
+  const options = { ...corsDefaults() };
+  const given = {};
+  let ok = true;
+  for (const { key, keyNode, node: valueNode } of entries) {
+    const value = literal(project, valueNode);
+    if (value instanceof Problem) {
+      ok = fail(value.node, `\`${key}\` of the CORS options: ${value.message}${/regular expression|function/.test(value.message) ? ' yet' : ''}`) ?? false;
+      continue;
+    }
+    if (!['origin', 'methods', 'allowedHeaders', 'headers', 'exposedHeaders', 'credentials', 'maxAge', 'preflightContinue', 'optionsSuccessStatus'].includes(key)) {
+      ok = fail(keyNode, `\`${key}\` is not an option of the \`cors\` middleware that nest-ultrafast supports`) ?? false;
+      continue;
+    }
+    given[key] = { value, node: valueNode };
+  }
+  if (!ok) return null;
+  const strings = (value) => Array.isArray(value) && value.every((item) => typeof item === 'string');
+  // `origin`: a falsy one leaves every request alone.
+  if (Object.hasOwn(given, 'origin')) {
+    const { value, node: at } = given.origin;
+    if (!value) options.origin = null;
+    else if (value === '*') options.origin = { kind: 'any' };
+    else if (typeof value === 'string') options.origin = { kind: 'fixed', value };
+    else if (value === true) options.origin = { kind: 'allowed', values: null };
+    else if (strings(value)) options.origin = { kind: 'allowed', values: value };
+    else return fail(at, '`origin` of the CORS options must be a string, a boolean or an array of strings here');
+  }
+  // `methods`: `methods.join(',')` for an array, the string otherwise.
+  if (Object.hasOwn(given, 'methods')) {
+    const { value, node: at } = given.methods;
+    if (typeof value === 'string') options.methods = value;
+    else if (strings(value)) options.methods = value.join(',');
+    else return fail(at, '`methods` of the CORS options must be a string or an array of strings here');
+  }
+  // `allowedHeaders || headers`: falsy reflects the request's
+  // `Access-Control-Request-Headers`; an array is joined (and may join to nothing).
+  for (const key of ['allowedHeaders', 'headers']) {
+    if (!Object.hasOwn(given, key)) continue;
+    const { value, node: at } = given[key];
+    if (value !== undefined && value !== null && value !== false && typeof value !== 'string' && !strings(value)) {
+      return fail(at, `\`${key}\` of the CORS options must be a string or an array of strings here`);
+    }
+  }
+  const allowed = given.allowedHeaders?.value || given.headers?.value;
+  options.allowedHeaders = !allowed ? null : Array.isArray(allowed) ? allowed.join(',') : allowed;
+  if (Object.hasOwn(given, 'exposedHeaders')) {
+    const { value, node: at } = given.exposedHeaders;
+    if (!value) options.exposedHeaders = '';
+    else if (typeof value === 'string') options.exposedHeaders = value;
+    else if (strings(value)) options.exposedHeaders = value.join(',');
+    else return fail(at, '`exposedHeaders` of the CORS options must be a string or an array of strings here');
+  }
+  if (Object.hasOwn(given, 'credentials')) options.credentials = given.credentials.value === true;
+  // `(typeof maxAge === 'number' || maxAge) && maxAge.toString()`
+  if (Object.hasOwn(given, 'maxAge')) {
+    const { value, node: at } = given.maxAge;
+    if (typeof value === 'number' || typeof value === 'string') options.maxAge = String(value);
+    else if (!value) options.maxAge = '';
+    else return fail(at, '`maxAge` of the CORS options must be a number or a string here');
+  }
+  if (Object.hasOwn(given, 'preflightContinue')) options.preflightContinue = Boolean(given.preflightContinue.value);
+  if (Object.hasOwn(given, 'optionsSuccessStatus')) {
+    const { value, node: at } = given.optionsSuccessStatus;
+    // Node refuses a status outside 100-999 (`res.statusCode = ...` throws).
+    if (!Number.isInteger(value) || value < 100 || value > 999) {
+      return fail(at, '`optionsSuccessStatus` of the CORS options must be an integer from 100 to 999 here');
+    }
+    options.optionsSuccessStatus = value;
+  }
+  return options;
 }
 
 /** `app.<name>(...)` as a statement, on the bootstrap's `app`. */
@@ -924,16 +1203,17 @@ function appListen(checker, statement, appSymbol) {
 }
 
 const PORT_HELP =
-  'the port may be a number, `process.env.NAME` (alone, `?? number` or `|| number`, the number may be a string such as `\'3000\'`), `process.env.NAME ?? number` or `|| number` inside `Number(...)` or `parseInt(..., 10)`, or a `const` holding one of these';
+  'the host may be a string or `process.env.NAME` (alone, `?? \'host\'` or `|| \'host\'`); the port may be a number, `process.env.NAME` (alone, `?? number` or `|| number`, the number may be a string such as `\'3000\'`), `process.env.NAME ?? number` or `|| number` inside `Number(...)` or `parseInt(..., 10)`, or a `const` holding one of these';
 
 function readPort(context, listen, bag) {
   const [arg, host, ...rest] = listen.arguments;
-  if (!arg || rest.length > 0) {
-    bag.at(listen, Code.BOOTSTRAP, '`app.listen()` takes exactly a port here', { help: PORT_HELP });
+  const callback = [host, ...rest].find((node) => node && (ts.isArrowFunction(unwrap(node)) || ts.isFunctionExpression(unwrap(node))));
+  if (callback) {
+    bag.at(callback, Code.BOOTSTRAP, 'a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`', { help: PORT_HELP });
     return null;
   }
-  if (host) {
-    bag.at(host, Code.BOOTSTRAP, '`app.listen()` takes exactly a port here: a host argument is not supported yet (the binary listens on every interface, as `app.listen(port)` does)', { help: PORT_HELP });
+  if (!arg || rest.length > 0) {
+    bag.at(listen, Code.BOOTSTRAP, '`app.listen()` takes exactly a port here', { help: PORT_HELP });
     return null;
   }
   const port = portOf(context, arg, bag, new Set());
@@ -942,6 +1222,47 @@ function readPort(context, listen, bag) {
   const { withDefault, ...ir } = port;
   void withDefault;
   return ir;
+}
+
+/**
+ * The host of `app.listen(port, host)`, in the LIR's shape: a string known when the
+ * application is built, or `process.env.NAME` alone or with a string default (a
+ * `const` of one of these). Null without one, or after a diagnostic.
+ */
+function readHost(context, listen, bag) {
+  const [, host] = listen.arguments;
+  if (!host) return null;
+  const read = hostOf(context, host, new Set());
+  if (!read) {
+    bag.at(host, Code.BOOTSTRAP, 'the host must be a string or `process.env.NAME` (with a string as default) here', { help: PORT_HELP });
+    return null;
+  }
+  return read;
+}
+
+function hostOf(context, node, seen) {
+  const { checker, program } = context.project;
+  node = unwrap(node);
+  const fixed = constantString(checker, node);
+  if (fixed !== null) return { kind: 'fixed', value: fixed };
+  if (ts.isIdentifier(node)) {
+    const found = context.pure.get(resolveSymbol(checker, node));
+    if (!found || seen.has(found.declaration)) return null;
+    seen.add(found.declaration);
+    return hostOf(context, found.declaration.initializer, seen);
+  }
+  const name = processEnvName(checker, program, node);
+  if (name !== null) return { kind: 'env', name, default: null, emptyFallsBack: false };
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    const env = processEnvName(checker, program, node.left);
+    const fallback = constantString(checker, node.right);
+    if (env === null || fallback === null) return null;
+    return { kind: 'env', name: env, default: fallback, emptyFallsBack: node.operatorToken.kind === ts.SyntaxKind.BarBarToken };
+  }
+  return null;
 }
 
 /**

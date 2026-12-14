@@ -137,12 +137,12 @@ test('negative control: a tampered app reports the known diagnostic at its locat
   const clean = await checkApp(cli, dir, dir);
   assert.equal(clean.status, 'supported', JSON.stringify(clean));
   const main = path.join(dir, 'src/main.ts');
-  fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('  await app.listen', '  app.enableCors();\n  await app.listen'));
+  fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('  await app.listen', '  app.enableVersioning();\n  await app.listen'));
   const tampered = await checkApp(cli, dir, dir);
   assert.equal(tampered.status, 'unsupported');
   assert.equal(tampered.stage, 'frontend');
   assert.deepEqual(tampered.diagnostics.map((d) => [d.code, d.file, d.line, d.message]),
-    [['NU0006', 'src/main.ts', 6, '`app.enableCors();` is not supported yet']]);
+    [['NU0006', 'src/main.ts', 6, '`app.enableVersioning();` is not supported yet']]);
 });
 
 test('negative control: a TypeScript 5 tsconfig stops pass as-is at NU0000; pass ts6-config gets past it', async () => {
