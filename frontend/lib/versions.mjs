@@ -35,6 +35,8 @@ export const NEST_CORE = {
     ['@nestjs/common', NEST, '@nestjs/core'],
     ['@nestjs/platform-express', NEST, '@nestjs/core'],
     ['express', '>=5.3.0 <6.0.0', '@nestjs/platform-express'],
+    // Observables in interceptors and handlers run on the runtime's own port (js/rx.rs).
+    ['rxjs', '>=7.8.2 <8.0.0', '@nestjs/core'],
   ],
 };
 
@@ -57,7 +59,7 @@ export const CLASS_SERIALIZER = {
   runtime: [['class-transformer', '>=0.5.1 <0.6.0', '@nestjs/common']],
 };
 
-export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.3.0 <6.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
+export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 

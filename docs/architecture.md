@@ -964,6 +964,7 @@ every registry entry is the policy's range or one of the exact pins documented b
 | `@nestjs/core` | the file that declares `NestFactory` | `>=12.6.2 <13.0.0` |
 | `@nestjs/common`, `@nestjs/platform-express` | `@nestjs/core` (Nest loads the adapter from there) | `>=12.6.2 <13.0.0` |
 | `express` | `@nestjs/platform-express` | `>=5.3.0 <6.0.0` |
+| `rxjs` (observables in handlers and interceptors run on the runtime's port, `js/rx.rs`) | `@nestjs/core` | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer` (at `new ValidationPipe()`) | `@nestjs/common` (its `loadPackage`) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer` (at `ClassSerializerInterceptor`) | `@nestjs/common` | `>=0.5.1 <0.6.0` |
 

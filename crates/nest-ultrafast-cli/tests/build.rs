@@ -861,7 +861,7 @@ fn nest_core_needs_a_tested_version() {
         files.extend_from_slice(extra);
         scratch_app(name, &files)
     };
-    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0";
+    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0";
     for version in ["12.6.1", "13.0.0", "13.0.0-beta.1", "12.7.0-rc.1"] {
         let core = package_json("@nestjs/core", version);
         let old = app(

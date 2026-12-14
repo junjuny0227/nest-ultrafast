@@ -674,7 +674,7 @@ Express's own dependencies are left to the drift workflow
 ```
 error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.6.2 <13.0.0
   --> src/main.ts:5:21
-   = help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)
+   = help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)
 error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0
   --> src/main.ts:5:21
 error[NU0010]: @nestjs/common runs class-validator 0.14.1, which nest-ultrafast does not reproduce: it supports class-validator >=0.15.1 <0.16.0
