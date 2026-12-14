@@ -141,6 +141,7 @@ fn program() -> Program {
                 },
                 pipes: vec![Enhancer::ParsePipe {
                     pipe: ParsePipe::Int,
+                    options: ParseOptions::default(),
                 }],
             }],
             arity: 1,

@@ -34,7 +34,7 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
         ("NU0005", "src/app.module.ts:7:62"),       // durable
         ("NU0004", "src/cats.controller.ts:10:12"), // return this.cats
         ("NU0002", "src/cats.controller.ts:13:8"),  // '*rest'
-        ("NU0003", "src/cats.controller.ts:14:24"), // ParseUUIDPipe
+        ("NU0003", "src/cats.controller.ts:14:24"), // ParseArrayPipe
         ("NU0001", "src/cats.controller.ts:19:3"),  // @Redirect
         ("NU0003", "src/cats.controller.ts:20:9"),  // @Req()
         ("NU0001", "src/cats.controller.ts:25:13"), // @HttpCode(42)
@@ -124,8 +124,8 @@ fn emit_translates_parameters_pipes_and_handler_logic() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "let e0: pipeline::Pipe = pipeline::parse_pipe(pipes::parse_int);",
-        "ParamSpec { index: 1, extract: Box::new(|req: &Request| req.param(\"postId\")), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: vec![e0.clone()] }",
+        "let e0: pipeline::Pipe = pipeline::parse_pipe(|v| pipes::parse_int(v, pipes::Options::new(400, \"Bad Request\", false)));",
+        "ParamSpec { index: 1, extract: Extract::Request(Box::new(|req: &Request| req.param(\"postId\"))), metadata: ArgumentMetadata { param_type: ParamType::Param, data: Some(\"postId\"), metatype: Metatype::Global(\"Number\") }, pipes: vec![e0.clone()] }",
         "Route::pipeline(Method::Delete, \"/users/:id\", 204,",
         ".header(\"X-Custom\", \"bottom\").header(\"X-Custom\", \"top\")",
         "return Err(Thrown::builtin(401, \"Unauthorized\", &[]));",
@@ -217,6 +217,85 @@ fn emit_translates_guards_interceptors_and_validation() {
             "missing {expected} in:\n{stdout}"
         );
     }
+}
+
+#[test]
+fn emit_translates_custom_parameter_decorators_and_parse_pipe_options() {
+    let app = repo().join("difftest/apps/params-custom");
+    let (success, stdout, stderr) = nest_ultrafast(&[
+        "build",
+        "--native",
+        "--emit",
+        "--app",
+        app.to_str().unwrap(),
+    ]);
+    assert!(success, "{stderr}");
+    for expected in [
+        "extract: Extract::Custom(Box::new({ move |ctx: &Arc<ExecutionContext>| -> Result<Value, Thrown> { let mut s0: Value = Value::str(\"email\"); let s1: Arc<ExecutionContext> = Arc::clone(ctx);",
+        "metadata: ArgumentMetadata { param_type: ParamType::Custom, data: Some(\"email\"),",
+        "pipeline::parse_pipe(|v| pipes::parse_uuid(v, Some(\"4\"), pipes::Options::new(400, \"Bad Request\", false)))",
+        "pipeline::parse_pipe(|v| pipes::parse_int(v, pipes::Options::new(406, \"Not Acceptable\", false)))",
+        "pipeline::parse_pipe(|v| pipes::parse_bool(v, pipes::Options::new(418, \"I'm a teapot\", true)))",
+        "validate_custom_decorators: true",
+    ] {
+        assert!(
+            stdout.contains(expected),
+            "missing {expected} in:\n{stdout}"
+        );
+    }
+}
+
+/// Custom parameter decorators and parse pipe options outside what is translated: each
+/// a diagnostic at the factory or the argument, and the route's body is not read.
+#[test]
+fn unsupported_parameter_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-params");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0004",
+            "src/decorators.ts:3:47",
+            "async factories of `createParamDecorator()` are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/decorators.ts:5:89",
+            "`request.ip` is not supported yet",
+        ),
+        (
+            "NU0003",
+            "src/decorators.ts:7:71",
+            "the enhancers of `createParamDecorator()` are not supported yet",
+        ),
+        (
+            "NU0003",
+            "src/cats.controller.ts:24:12",
+            "`constructor` is inherited from a JavaScript prototype; reading it is not supported",
+        ),
+        (
+            "NU0003",
+            "src/cats.controller.ts:29:12",
+            "the data of `@Field()` must be a string literal here",
+        ),
+        (
+            "NU0003",
+            "src/cats.controller.ts:34:38",
+            "`exceptionFactory` of `ParseUUIDPipe` is not supported yet (supported: errorHttpStatusCode, optional, version)",
+        ),
+        (
+            "NU0003",
+            "src/cats.controller.ts:39:58",
+            "`errorHttpStatusCode` must be a status of Nest's `HttpErrorByCode` here (a number or an `HttpStatus` member)",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {code} {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(7 errors)"), "{stderr}");
 }
 
 #[test]

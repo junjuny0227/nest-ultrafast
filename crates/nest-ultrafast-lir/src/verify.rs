@@ -3,8 +3,8 @@
 //! an error at startup instead of a crash in the middle of a request.
 
 use crate::{
-    Class, Enhancer, Export, FieldInit, Function, Host, Metatype, Op, ParamKind, Port, Program,
-    Provide, Receiver, Token,
+    Class, Enhancer, Export, Extract, FieldInit, Function, Host, Metatype, Op, ParamKind, Port,
+    Program, Provide, Receiver, Token,
 };
 
 pub fn verify(program: &Program) -> Result<(), String> {
@@ -104,6 +104,20 @@ pub fn verify(program: &Program) -> Result<(), String> {
                 && index as usize >= program.dtos.len()
             {
                 return Err(format!("{what} names a DTO that does not exist"));
+            }
+            if let Extract::Custom { function: id } = param.extract {
+                function(id, &what)?;
+                let f = &program.functions[id as usize];
+                if f.params != 2
+                    || f.param_kinds != [ParamKind::Value, ParamKind::Context]
+                    || f.is_async
+                    || f.class.is_some()
+                    || f.entity.is_some()
+                {
+                    return Err(format!(
+                        "{what}: a parameter factory must be a plain function of `data` and an `ExecutionContext`"
+                    ));
+                }
             }
         }
         let pipes = route.params.iter().flat_map(|p| &p.pipes);

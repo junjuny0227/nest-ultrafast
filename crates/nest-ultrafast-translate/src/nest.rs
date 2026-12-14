@@ -190,6 +190,38 @@ pub fn builtin_exception(name: &str) -> Option<(u16, &'static str)> {
     })
 }
 
+/// `HttpErrorByCode[status]` of `@nestjs/common` 12, the exception class a parse pipe
+/// throws for `errorHttpStatusCode`: every built-in subclass, by its status. Its
+/// status and default description.
+pub fn http_error_by_code(status: u16) -> Option<(u16, &'static str)> {
+    [
+        "BadGatewayException",
+        "BadRequestException",
+        "ConflictException",
+        "ForbiddenException",
+        "GatewayTimeoutException",
+        "GoneException",
+        "HttpVersionNotSupportedException",
+        "ImATeapotException",
+        "InternalServerErrorException",
+        "MethodNotAllowedException",
+        "MisdirectedException",
+        "NotAcceptableException",
+        "NotFoundException",
+        "NotImplementedException",
+        "PayloadTooLargeException",
+        "PreconditionFailedException",
+        "RequestTimeoutException",
+        "ServiceUnavailableException",
+        "UnauthorizedException",
+        "UnprocessableEntityException",
+        "UnsupportedMediaTypeException",
+    ]
+    .into_iter()
+    .filter_map(builtin_exception)
+    .find(|(s, _)| *s == status)
+}
+
 /// A route in the order Nest registers it with Express.
 pub struct MappedRoute<'a> {
     /// The module (index) whose controller instance handles the route.

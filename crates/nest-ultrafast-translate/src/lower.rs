@@ -595,6 +595,32 @@ impl<'a> Lowering<'a> {
         Ok(out)
     }
 
+    /// `factory(data, ctx)` of a decorator made with `createParamDecorator()`.
+    fn param_factory(&mut self, factory: &crate::ir::ParamFactory) -> Result<lir::FuncId, String> {
+        let params: Vec<&str> = factory.params.iter().map(String::as_str).collect();
+        if params.len() != 2 {
+            return Err(format!(
+                "the factory of `{}` must have two parameters",
+                factory.name
+            ));
+        }
+        let function = self.function(
+            Spec {
+                name: factory.name.clone(),
+                source: &factory.source,
+                params: &params,
+                is_async: false,
+                this: None,
+                module: None,
+                url: false,
+                kinds: &[ParamKind::Value, ParamKind::Context],
+                entity: None,
+            },
+            Body::Statements(&factory.body),
+        )?;
+        Ok(self.add(function))
+    }
+
     fn metadata(
         &mut self,
         entries: &[MetadataEntry],
@@ -645,9 +671,7 @@ impl<'a> Lowering<'a> {
     ) -> Result<lir::Enhancer, String> {
         let wiring = self.wiring;
         let (class, instance) = match enhancer {
-            Enhancer::ParsePipe { .. } => {
-                return pipe(enhancer).ok_or_else(|| "a parse pipe".to_owned());
-            }
+            Enhancer::ParsePipe { pipe: p, options } => return pipe(*p, options),
             Enhancer::ValidationPipe { options } => {
                 return Ok(lir::Enhancer::ValidationPipe {
                     options: lir::ValidationOptions {
@@ -658,6 +682,9 @@ impl<'a> Lowering<'a> {
                         forbid_unknown_values: options.forbid_unknown_values,
                         skip_missing_properties: options.skip_missing_properties,
                         stop_at_first_error: options.stop_at_first_error,
+                        validate_custom_decorators: options
+                            .validate_custom_decorators
+                            .unwrap_or(false),
                     },
                 });
             }
@@ -754,6 +781,14 @@ impl<'a> Lowering<'a> {
         for route in mapped {
             let controller = route.controller;
             let r = route.route;
+            // The factories of custom decorators, by parameter.
+            let mut factories = Vec::new();
+            for param in &r.params {
+                factories.push(match &param.factory {
+                    Some(factory) => Some(self.param_factory(factory)?),
+                    None => None,
+                });
+            }
             let list = |kind: EnhancerKind,
                         global: &[lir::Enhancer],
                         own: &mut dyn Iterator<Item = &Enhancer>|
@@ -816,6 +851,13 @@ impl<'a> Lowering<'a> {
                             None => lir::Extract::Headers,
                         },
                         lir::ParamType::Headers,
+                    ),
+                    ParamDecorator::Custom => (
+                        lir::Extract::Custom {
+                            function: factories[index]
+                                .ok_or("a custom parameter decorator without its factory")?,
+                        },
+                        lir::ParamType::Custom,
                     ),
                 };
                 let metatype = match &param.metatype {
@@ -2069,18 +2111,26 @@ impl Builder<'_, '_> {
     }
 }
 
-/// One of Nest's parse pipes.
-fn pipe(enhancer: &Enhancer) -> Option<lir::Enhancer> {
-    match enhancer {
-        Enhancer::ParsePipe { pipe } => Some(lir::Enhancer::ParsePipe {
-            pipe: match pipe {
-                Pipe::ParseIntPipe => lir::ParsePipe::Int,
-                Pipe::ParseFloatPipe => lir::ParsePipe::Float,
-                Pipe::ParseBoolPipe => lir::ParsePipe::Bool,
-            },
-        }),
-        _ => None,
-    }
+/// One of Nest's parse pipes, with its options.
+fn pipe(pipe: Pipe, options: &crate::ir::ParseOptions) -> Result<lir::Enhancer, String> {
+    let status = options.error_http_status_code.unwrap_or(400);
+    let (status, error) = crate::nest::http_error_by_code(status).ok_or_else(|| {
+        format!("`errorHttpStatusCode` {status} is not a status of `HttpErrorByCode`")
+    })?;
+    Ok(lir::Enhancer::ParsePipe {
+        pipe: match pipe {
+            Pipe::ParseIntPipe => lir::ParsePipe::Int,
+            Pipe::ParseFloatPipe => lir::ParsePipe::Float,
+            Pipe::ParseBoolPipe => lir::ParsePipe::Bool,
+            Pipe::ParseUuidPipe => lir::ParsePipe::Uuid,
+        },
+        options: lir::ParseOptions {
+            status,
+            error: error.to_owned(),
+            optional: options.optional.unwrap_or(false),
+            version: options.version.clone(),
+        },
+    })
 }
 
 fn reflect_target(target: ReflectTarget) -> lir::ReflectTarget {

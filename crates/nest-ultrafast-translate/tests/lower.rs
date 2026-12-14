@@ -178,7 +178,8 @@ fn routes_follow_nest_registration_order_and_parameter_order() {
     assert_eq!(
         find.params[1].pipes,
         vec![lir::Enhancer::ParsePipe {
-            pipe: lir::ParsePipe::Int
+            pipe: lir::ParsePipe::Int,
+            options: lir::ParseOptions::default(),
         }]
     );
     assert_eq!(find.arity, 2);

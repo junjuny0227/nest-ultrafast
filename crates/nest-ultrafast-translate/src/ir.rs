@@ -241,8 +241,13 @@ pub enum Enhancer {
     Instance { class: String },
     /// Nest's `ValidationPipe` (`new ValidationPipe(options)` or the class).
     ValidationPipe { options: ValidationOptions },
-    /// Nest's `ParseIntPipe`, `ParseFloatPipe` or `ParseBoolPipe` (class or `new X()`).
-    ParsePipe { pipe: Pipe },
+    /// Nest's `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe` or `ParseUUIDPipe`
+    /// (the class, or `new X()` with options).
+    ParsePipe {
+        pipe: Pipe,
+        #[serde(default)]
+        options: ParseOptions,
+    },
     /// Nest's `ClassSerializerInterceptor` with its default options.
     ClassSerializer,
     /// An enhancer class of a supported package (`CacheInterceptor`), created by Nest
@@ -261,6 +266,18 @@ pub struct ValidationOptions {
     pub forbid_unknown_values: Option<bool>,
     pub skip_missing_properties: Option<bool>,
     pub stop_at_first_error: Option<bool>,
+    pub validate_custom_decorators: Option<bool>,
+}
+
+/// `new ParseIntPipe({ ... })` and the like: the options given, as literals.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseOptions {
+    /// One of the statuses of Nest's `HttpErrorByCode`.
+    pub error_http_status_code: Option<u16>,
+    pub optional: Option<bool>,
+    /// `ParseUUIDPipe`'s `version`: `"1"` to `"8"` or `"all"`.
+    pub version: Option<String>,
 }
 
 /// `{ provide: APP_GUARD | APP_INTERCEPTOR | APP_PIPE, useClass }` in `providers`.
@@ -732,6 +749,21 @@ pub struct Param {
     pub pipes: Vec<Enhancer>,
     /// The parameter's type, as `design:paramtypes` holds it.
     pub metatype: Metatype,
+    /// The factory of a [`ParamDecorator::Custom`] decorator.
+    pub factory: Option<ParamFactory>,
+}
+
+/// `createParamDecorator((data, ctx) => ...)`: the factory, read for the `data` of one
+/// use (the key of [`Param`]), which its body sees as a constant. Its parameters are
+/// `data` and the `ExecutionContext`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParamFactory {
+    /// The decorator's name, for messages.
+    pub name: String,
+    pub source: Source,
+    pub params: Vec<String>,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -740,6 +772,8 @@ pub enum ParamDecorator {
     Query,
     Body,
     Headers,
+    /// A decorator made with `createParamDecorator()`.
+    Custom,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -747,6 +781,8 @@ pub enum Pipe {
     ParseIntPipe,
     ParseFloatPipe,
     ParseBoolPipe,
+    #[serde(rename = "ParseUUIDPipe")]
+    ParseUuidPipe,
 }
 
 /// A statement of the supported JavaScript subset.

@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 5;
+pub const LIR_VERSION: u32 = 6;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -536,6 +536,10 @@ pub enum Extract {
     Header { name: String },
     /// `req.headers`
     Headers,
+    /// `factory(data, ctx)` of a decorator made with `createParamDecorator()`: a plain
+    /// function of two parameters, a value (`data`, which [`Param::data`] holds) and a
+    /// [`ParamKind::Context`].
+    Custom { function: FuncId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -545,6 +549,8 @@ pub enum ParamType {
     Query,
     Param,
     Headers,
+    /// A decorator made with `createParamDecorator()` (`metadata.type` is `custom`).
+    Custom,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -560,8 +566,11 @@ pub enum Metatype {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Enhancer {
-    /// `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`
-    ParsePipe { pipe: ParsePipe },
+    /// `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe`
+    ParsePipe {
+        pipe: ParsePipe,
+        options: ParseOptions,
+    },
     /// `new ValidationPipe(options)` (or the class)
     ValidationPipe { options: ValidationOptions },
     /// `ClassSerializerInterceptor` with its default options
@@ -633,6 +642,7 @@ pub struct ValidationOptions {
     pub forbid_unknown_values: Option<bool>,
     pub skip_missing_properties: Option<bool>,
     pub stop_at_first_error: Option<bool>,
+    pub validate_custom_decorators: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -641,6 +651,31 @@ pub enum ParsePipe {
     Int,
     Float,
     Bool,
+    Uuid,
+}
+
+/// `new ParseIntPipe({ ... })` and the like: the exception a failure throws (the
+/// status of `errorHttpStatusCode` and the default description of the exception class
+/// `HttpErrorByCode` maps it to), `optional`, and `ParseUUIDPipe`'s `version` (`None`
+/// when not given).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseOptions {
+    pub status: u16,
+    pub error: String,
+    pub optional: bool,
+    pub version: Option<String>,
+}
+
+impl Default for ParseOptions {
+    fn default() -> Self {
+        ParseOptions {
+            status: 400,
+            error: "Bad Request".to_owned(),
+            optional: false,
+            version: None,
+        }
+    }
 }
 
 /// A class with class-validator rules.

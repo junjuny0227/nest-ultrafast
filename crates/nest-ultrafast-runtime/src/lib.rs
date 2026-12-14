@@ -14,7 +14,7 @@
 //!   [`path_pattern`]: the rest of path-to-regexp's syntax, for global prefix exclusions.
 //! - [`querystring`], [`body`]: `req.query` and Nest's default JSON/urlencoded parsers.
 //! - [`request`]: what `@Param`, `@Query`, `@Body` and `@Headers` read.
-//! - [`pipes`]: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`.
+//! - [`pipes`]: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe`.
 //! - [`pipeline`]: guards, interceptors and pipes around a handler, in Nest's order.
 //! - [`validation`]: `ValidationPipe` with class-validator's decorators.
 //! - [`serializer`]: `ClassSerializerInterceptor` with class-transformer's `instanceToPlain`.
@@ -67,8 +67,8 @@ pub mod prelude {
         js::{self, Object},
         packages::{self, FsPath},
         pipeline::{
-            self, ArgumentMetadata, CallHandler, ExecutionContext, Handler, Metadata, Metatype,
-            ParamSpec, ParamType, Reflect, RouteInfo, Target,
+            self, ArgumentMetadata, CallHandler, ExecutionContext, Extract, Handler, Metadata,
+            Metatype, ParamSpec, ParamType, Reflect, RouteInfo, Target,
         },
         pipes, serializer,
         validation::{self, Dto, Rule},

@@ -140,13 +140,14 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
             .map(|param| -> Result<ParamSpec, String> {
                 Ok(ParamSpec {
                     index: param.index as usize,
-                    extract: extract(&param.extract),
+                    extract: extract(vm, &param.extract, param.data.as_deref()),
                     metadata: ArgumentMetadata {
                         param_type: match param.param_type {
                             lir::ParamType::Body => ParamType::Body,
                             lir::ParamType::Query => ParamType::Query,
                             lir::ParamType::Param => ParamType::Param,
                             lir::ParamType::Headers => ParamType::Headers,
+                            lir::ParamType::Custom => ParamType::Custom,
                         },
                         data: param.data.as_deref(),
                         metatype: match &param.metatype {
@@ -295,8 +296,12 @@ fn method(method: lir::HttpMethod) -> Method {
     }
 }
 
-fn extract(extract: &'static lir::Extract) -> pipeline::Extract {
-    match extract {
+fn extract(
+    vm: &'static Vm,
+    extract: &'static lir::Extract,
+    data: Option<&'static str>,
+) -> pipeline::Extract {
+    let read: pipeline::RequestRead = match extract {
         lir::Extract::Param { name: Some(name) } => Box::new(move |req: &Request| req.param(name)),
         lir::Extract::Param { name: None } => Box::new(|req: &Request| req.params()),
         lir::Extract::Query { name: Some(name) } => {
@@ -309,7 +314,24 @@ fn extract(extract: &'static lir::Extract) -> pipeline::Extract {
         lir::Extract::Body { name: None } => Box::new(|req: &Request| req.body()),
         lir::Extract::Header { name } => Box::new(move |req: &Request| req.header(name)),
         lir::Extract::Headers => Box::new(|req: &Request| req.headers()),
-    }
+        // `factory(data, ctx)`: the context is no value, the frame holds it.
+        lir::Extract::Custom { function } => {
+            let function = *function;
+            return pipeline::Extract::Custom(Box::new(move |context| {
+                vm.invoke(
+                    function,
+                    Call {
+                        this: None,
+                        object: None,
+                        context: Some(Arc::clone(context)),
+                        next: None,
+                    },
+                    vec![data.map_or(Value::Undefined, Value::str), Value::Undefined],
+                )
+            }));
+        }
+    };
+    pipeline::Extract::Request(read)
 }
 
 /// Makes the guards, interceptors and pipes of the program.
@@ -480,12 +502,23 @@ impl Enhancers<'_> {
     fn pipe(&self, enhancer: &'static lir::Enhancer) -> Result<pipeline::Pipe, String> {
         let vm = self.vm;
         match enhancer {
-            lir::Enhancer::ParsePipe { pipe } => {
-                return Ok(pipeline::parse_pipe(match pipe {
-                    lir::ParsePipe::Int => pipes::parse_int,
-                    lir::ParsePipe::Float => pipes::parse_float,
-                    lir::ParsePipe::Bool => pipes::parse_bool,
-                }));
+            lir::Enhancer::ParsePipe { pipe, options } => {
+                let given = pipes::Options::new(options.status, &options.error, options.optional);
+                let version = options.version.as_deref();
+                return Ok(match pipe {
+                    lir::ParsePipe::Int => {
+                        pipeline::parse_pipe(move |v| pipes::parse_int(v, given))
+                    }
+                    lir::ParsePipe::Float => {
+                        pipeline::parse_pipe(move |v| pipes::parse_float(v, given))
+                    }
+                    lir::ParsePipe::Bool => {
+                        pipeline::parse_pipe(move |v| pipes::parse_bool(v, given))
+                    }
+                    lir::ParsePipe::Uuid => {
+                        pipeline::parse_pipe(move |v| pipes::parse_uuid(v, version, given))
+                    }
+                });
             }
             lir::Enhancer::ValidationPipe { options } => {
                 return Ok(validation::validation_pipe(validation::Options {
@@ -496,6 +529,7 @@ impl Enhancers<'_> {
                     forbid_unknown_values: options.forbid_unknown_values,
                     skip_missing_properties: options.skip_missing_properties,
                     stop_at_first_error: options.stop_at_first_error,
+                    validate_custom_decorators: options.validate_custom_decorators,
                 }));
             }
             _ => {}

@@ -23,7 +23,8 @@
 // (as a `Reflector` target, or for `.name`); the request object only for property
 // reads and writes; a `CallHandler` only as `next.handle()`, returned by `intercept()`
 // as it is or through `.pipe(map(...), tap(...))`. An `ArgumentMetadata` parameter
-// only for `metadata.type` and `metadata.data`.
+// only for `metadata.type` and `metadata.data`. The factory of `createParamDecorator()`
+// is read like a guard's method, with its `data` parameter a constant of each use.
 
 import ts from 'typescript';
 
@@ -263,6 +264,52 @@ export function compileExpression({ program, checker }, expression, bag, locals 
   compiler.constants = true;
   for (const [symbol, name] of locals) compiler.declare(symbol, name);
   return compiler.run(bag, () => compiler.expression(expression));
+}
+
+/**
+ * Reads the factory of `createParamDecorator(factory)` for one use of the decorator:
+ * `{ params, body }`, or null after a diagnostic. `factory(data, ctx)` runs per
+ * request; `data` is what the use passes (a string, or `undefined`), which the body
+ * sees as that constant (so `user[data]` reads a constant key); `ctx` is the
+ * `ExecutionContext`, used as in guards. Unnamed parameters get names no identifier
+ * can have.
+ */
+export function compileParamFactory({ program, checker }, fn, data, bag) {
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = assignedSymbols(checker, fn.body);
+  return compiler.run(bag, () => {
+    if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) {
+      throw new Unsupported(fn, 'the factory of `createParamDecorator()` must be an arrow function or a function expression here', PARAM_FACTORY_HELP);
+    }
+    if (fn.asteriskToken) throw new Unsupported(fn, 'generator functions are not supported');
+    if (isAsync(fn)) {
+      throw new Unsupported(fn, 'async factories of `createParamDecorator()` are not supported yet', PARAM_FACTORY_HELP);
+    }
+    if (fn.parameters.length > 2) {
+      throw new Unsupported(fn.parameters[2], 'the factory of `createParamDecorator()` gets two arguments: `data` and the `ExecutionContext`', PARAM_FACTORY_HELP);
+    }
+    const params = ['#data', '#context'];
+    fn.parameters.forEach((parameter, i) => {
+      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
+        throw new Unsupported(parameter, 'factory parameters must be plain names (no defaults, rest or destructuring) here');
+      }
+      const name = asciiName(parameter.name);
+      const symbol = resolveSymbol(checker, parameter.name);
+      if (compiler.assigned.has(symbol)) {
+        throw new Unsupported(parameter, `assigning \`${name}\` inside the factory is not supported yet`, PARAM_FACTORY_HELP);
+      }
+      if (i === 0) compiler.locals.set(symbol, { name, depth: 0, kind: 'data', value: data });
+      else compiler.declare(symbol, name, 'context');
+      params[i] = name;
+    });
+    let body;
+    if (ts.isBlock(fn.body)) {
+      body = compiler.statements(fn.body.statements);
+    } else {
+      body = [{ kind: 'return', value: compiler.expression(fn.body) }];
+    }
+    return { params, body };
+  });
 }
 
 /**
@@ -569,6 +616,8 @@ class Compiler {
     const symbol = resolveSymbol(this.checker, node);
     if (this.locals.has(symbol)) {
       const local = this.useLocal(node, symbol);
+      // The `data` of a parameter decorator's factory: a constant for each use.
+      if (local.kind === 'data') return local.value === undefined ? { kind: 'undefined' } : this.string(node, local.value);
       const uses = {
         context: '`context.switchToHttp().getRequest()`, `context.getHandler()` and `context.getClass()`',
         callHandler: '`next.handle()`',
@@ -770,6 +819,9 @@ class Compiler {
     const key = unwrap(node);
     if (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) return key.text;
     if (ts.isNumericLiteral(key)) return String(Number(key.text));
+    // `user[data]` in a parameter decorator's factory: `String(data)`.
+    const local = this.localOf(key);
+    if (local?.kind === 'data') return local.value === undefined ? 'undefined' : local.value;
     throw new Unsupported(key, 'only constant keys are supported in `object[key]` yet', SUBSET_HELP);
   }
 
@@ -1486,6 +1538,20 @@ export function decoratorId(declaration) {
   return decoratorIds.get(declaration);
 }
 
+/**
+ * `const X = createParamDecorator(factory)` of `@nestjs/common` in a file of the
+ * application: `{ declaration, call }` if `node` names one, else null.
+ */
+export function paramDecoratorOf(checker, node) {
+  node = unwrap(node);
+  if (!ts.isIdentifier(node)) return null;
+  const declaration = resolveSymbol(checker, node)?.declarations?.[0];
+  if (!declaration || isFromPackage(declaration) || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return null;
+  const call = unwrap(declaration.initializer);
+  if (!ts.isCallExpression(call) || packageExport(checker, unwrap(call.expression), ['@nestjs/common'])?.name !== 'createParamDecorator') return null;
+  return { declaration, call };
+}
+
 /** `const X = Reflector.createDecorator<T>()`: the declaration of `X`, if `node` names one. */
 export function createdDecorator(checker, node) {
   node = unwrap(node);
@@ -1542,6 +1608,8 @@ const ENHANCER_HELP =
   'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`; pipes `metadata.type` and `metadata.data`';
 const ENTITY_HELP =
   'a class that translated code creates with `new` has fields, a constructor (assignments, `Object.assign(this, ...)`), getters, and the class-transformer decorators `@Exclude()`, `@Expose()` and `@Transform()`';
+const PARAM_FACTORY_HELP =
+  'a parameter decorator made with `createParamDecorator((data, ctx) => ...)` may use `ctx.switchToHttp().getRequest()` (its properties), `data` (also as a key: `user[data]`) and the rest of the method subset; it runs once per request and gets no `this`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
 
 /** The initializer of a module-level `const` holding a literal, for `symbol`. */

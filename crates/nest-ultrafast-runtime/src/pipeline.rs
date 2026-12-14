@@ -10,9 +10,10 @@
 //!    answered without them);
 //! 3. the interceptors (global, controller, handler), each subscribed when the one
 //!    before it calls `next.handle()` and subscribes ([`js::rx`]);
-//! 4. inside the innermost `handle()`: every parameter's pipes (global, controller,
-//!    handler, then the parameter's own), all parameters together in one
-//!    `Promise.all`, in the order Nest keeps them (the last parameter first);
+//! 4. inside the innermost `handle()`: every parameter's value (a custom decorator's
+//!    factory runs here), then its pipes (global, controller, handler, then the
+//!    parameter's own), all parameters together in one `Promise.all`, in the order
+//!    Nest keeps them (the last parameter first);
 //! 5. the handler, whose result travels back out through the interceptors' operators.
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -90,6 +91,11 @@ impl ExecutionContext {
     /// `context.switchToHttp().getRequest()`
     pub fn request(&self) -> Value {
         self.request.js_object()
+    }
+
+    /// The request, as the route params factory reads it.
+    pub fn http_request(&self) -> &Request {
+        &self.request
     }
 
     /// `httpAdapter.setHeader(context.switchToHttp().getResponse(), name, value)`
@@ -186,9 +192,14 @@ pub fn pipe(f: impl Fn(Value, &ArgumentMetadata) -> Outcome + Send + Sync + 'sta
     Arc::new(f)
 }
 
-/// One of Nest's parse pipes (`ParseIntPipe`, ...): an async `transform`.
-pub fn parse_pipe(parse: fn(Value) -> Outcome) -> Pipe {
-    Arc::new(move |value, _| Ok(js::async_fn(async move { parse(value) })))
+/// One of Nest's parse pipes (`ParseIntPipe`, ...) with its options: an async
+/// `transform`.
+pub fn parse_pipe(parse: impl Fn(Value) -> Outcome + Send + Sync + 'static) -> Pipe {
+    let parse = Arc::new(parse);
+    Arc::new(move |value, _| {
+        let parse = Arc::clone(&parse);
+        Ok(js::async_fn(async move { parse(value) }))
+    })
 }
 
 /// The `next` of an interceptor.
@@ -202,13 +213,15 @@ impl CallHandler {
     }
 }
 
-/// `RouteParamtypes`: what a parameter decorator reads.
+/// `RouteParamtypes`: what a parameter decorator reads, or `Custom` for a decorator
+/// made with `createParamDecorator()`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParamType {
     Body,
     Query,
     Param,
     Headers,
+    Custom,
 }
 
 impl ParamType {
@@ -219,6 +232,7 @@ impl ParamType {
             ParamType::Query => "query",
             ParamType::Param => "param",
             ParamType::Headers => "headers",
+            ParamType::Custom => "custom",
         }
     }
 }
@@ -253,8 +267,18 @@ impl ArgumentMetadata {
     }
 }
 
-/// How Nest's route params factory reads a parameter from the request.
-pub type Extract = Box<dyn Fn(&Request) -> Value + Send + Sync>;
+/// The route params factory: a read of the request.
+pub type RequestRead = Box<dyn Fn(&Request) -> Value + Send + Sync>;
+
+/// `factory(data, ctx)` of a decorator made with `createParamDecorator()`, with the
+/// `ExecutionContext` of the request (`data` is part of the function). It may throw.
+pub type ParamFactory = Box<dyn Fn(&Arc<ExecutionContext>) -> Outcome + Send + Sync>;
+
+/// How Nest reads a parameter's value.
+pub enum Extract {
+    Request(RequestRead),
+    Custom(ParamFactory),
+}
 
 /// A handler parameter: how to read it, and its pipes.
 pub struct ParamSpec {
@@ -302,8 +326,8 @@ pub fn run(handler: &Arc<Handler>, request: &Arc<Request>) -> Outcome {
             request.release_route_headers();
         }
         let next = {
-            let (handler, request) = (Arc::clone(&handler), Arc::clone(&request));
-            Arc::new(move || call_handler(&handler, &request))
+            let (handler, context) = (Arc::clone(&handler), Arc::clone(&context));
+            Arc::new(move || call_handler(&handler, &context))
         };
         // `await this.interceptorsConsumer.intercept(...)`
         let result = js::await_value(intercept(&handler, &context, next)).await?;
@@ -445,15 +469,27 @@ fn transform_deferred(next: &Next) -> Value {
 
 /// `handler(args, req, res, next)`: an async function that applies the pipes and calls
 /// the route handler.
-fn call_handler(handler: &Arc<Handler>, request: &Arc<Request>) -> Value {
-    let (handler, request) = (Arc::clone(handler), Arc::clone(request));
+fn call_handler(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Value {
+    let (handler, context) = (Arc::clone(handler), Arc::clone(context));
     js::async_fn(async move {
         let args = Arc::new(Mutex::new(vec![Value::Undefined; handler.arity]));
         // `fnApplyPipes(args, req, res, next)`: a value no pipe runs on is set at once;
-        // the others go through one `Promise.all()`.
+        // the others, and an extractor that throws (`Promise.reject(err)`), go through
+        // one `Promise.all()`.
         let mut pending = Vec::new();
         for (position, param) in handler.params.iter().enumerate() {
-            let value = (param.extract)(&request);
+            let value = match &param.extract {
+                Extract::Request(read) => read(context.http_request()),
+                // `(...args) => factory(data, contextFactory(args))`: a context of the
+                // same request, class and handler.
+                Extract::Custom(factory) => match factory(&context) {
+                    Ok(value) => value,
+                    Err(thrown) => {
+                        pending.push(Value::Promise(Promise::settled(Err(thrown))));
+                        continue;
+                    }
+                },
+            };
             if param.pipes.is_empty() {
                 lock(&args)[param.index] = value;
             } else {
@@ -607,26 +643,29 @@ mod tests {
             })],
             params: vec![ParamSpec {
                 index: 0,
-                extract: Box::new(|req: &Request| req.param("id")),
+                extract: Extract::Request(Box::new(|req: &Request| req.param("id"))),
                 metadata: ArgumentMetadata {
                     param_type: ParamType::Param,
                     data: Some("id"),
                     metatype: Metatype::Global("Number"),
                 },
-                pipes: vec![parse_pipe(pipes::parse_int), {
-                    let l = l4.clone();
-                    pipe(move |v, m| {
-                        note(&l, "pipe");
-                        assert_eq!(
-                            json::stringify(&m.to_js())
-                                .unwrap()
-                                .unwrap()
-                                .to_string_lossy(),
-                            r#"{"type":"param","data":"id"}"#
-                        );
-                        Ok(v)
-                    })
-                }],
+                pipes: vec![
+                    parse_pipe(|v| pipes::parse_int(v, pipes::Options::DEFAULT)),
+                    {
+                        let l = l4.clone();
+                        pipe(move |v, m| {
+                            note(&l, "pipe");
+                            assert_eq!(
+                                json::stringify(&m.to_js())
+                                    .unwrap()
+                                    .unwrap()
+                                    .to_string_lossy(),
+                                r#"{"type":"param","data":"id"}"#
+                            );
+                            Ok(v)
+                        })
+                    },
+                ],
             }],
             arity: 1,
             call: Box::new(move |args| {

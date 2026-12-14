@@ -8,12 +8,14 @@ import {
   compileFactory,
   compileFunction,
   compileInitializer,
+  compileParamFactory,
   constantStatus,
   createdDecorator,
   decoratorId,
   INHERITED_NAMES,
   isAsync,
   metadataKeyOf,
+  paramDecoratorOf,
   parameterKind,
   parameterName,
 } from './handler.mjs';
@@ -31,9 +33,14 @@ const ROUTE_DECORATORS = new Map([
 ]);
 
 const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers']);
-const PIPES = new Set(['ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe']);
+const PIPES = new Set(['ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe', 'ParseUUIDPipe']);
 const PARAM_HELP =
-  'nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application';
+  'nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application';
+const CUSTOM_PARAM_HELP =
+  'a decorator made with `createParamDecorator()` takes an optional string literal (its `data`) and pipes: `@CurrentUser()`, `@CurrentUser(\'email\')`, `@CurrentUser(\'id\', ParseIntPipe)`';
+/** The statuses of Nest's `HttpErrorByCode`: what `errorHttpStatusCode` of a parse pipe may be. */
+const HTTP_ERROR_BY_CODE = new Set([400, 401, 403, 404, 405, 406, 408, 409, 410, 412, 413, 415, 418, 421, 422, 500, 501, 502, 503, 504, 505]);
+const UUID_VERSIONS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', 'all']);
 
 const ENHANCER_DECORATORS = { UseGuards: 'guard', UseInterceptors: 'interceptor', UsePipes: 'pipe' };
 const ENHANCER_METHODS = { guard: 'canActivate', interceptor: 'intercept', pipe: 'transform' };
@@ -48,6 +55,7 @@ const VALIDATION_OPTIONS = new Set([
   'forbidUnknownValues',
   'skipMissingProperties',
   'stopAtFirstError',
+  'validateCustomDecorators',
 ]);
 const VALIDATORS = new Set(['IsString', 'IsInt', 'IsNumber', 'IsBoolean', 'IsNotEmpty', 'IsOptional', 'Min', 'Max', 'Length']);
 const DTO_HELP =
@@ -136,6 +144,8 @@ class AppReader {
     this.dtos = new Map();
     /** Handler parameters typed with a class: checked once every pipe is known. */
     this.typedParams = [];
+    /** `createParamDecorator()` calls -> data (a string or undefined) -> IR factory or null. */
+    this.paramFactories = new Map();
   }
 
   decorators(declaration) {
@@ -926,8 +936,9 @@ class AppReader {
     const nest = packageExport(checker, reference, ['@nestjs/common']);
     if (nest) {
       if (kind === 'pipe' && PIPES.has(nest.name)) {
-        if (args.length > 0) return fail(args[0], `options of \`${nest.name}\` are not supported yet`);
-        return { kind: 'parsePipe', pipe: nest.name };
+        if (args.length === 0) return { kind: 'parsePipe', pipe: nest.name };
+        const options = this.parsePipeOptions(nest.name, args, fail);
+        return options && { kind: 'parsePipe', pipe: nest.name, options };
       }
       if (kind === 'pipe' && nest.name === 'ValidationPipe') {
         if (!this.nestRunsSupported(VALIDATION_PIPE, reference, node)) return null;
@@ -992,6 +1003,66 @@ class AppReader {
     const callee = unwrapExpression(call.expression);
     if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'get') return false;
     return packageExport(this.checker, unwrapExpression(call.arguments[0]), ['@nestjs/core'])?.name === 'Reflector';
+  }
+
+  /**
+   * `new ParseIntPipe({ errorHttpStatusCode: HttpStatus.NOT_ACCEPTABLE, optional: true })`,
+   * `new ParseUUIDPipe({ version: '4' })`: literal options, null after a diagnostic.
+   */
+  parsePipeOptions(pipe, args, fail) {
+    const [object, ...rest] = args.map(unwrapExpression);
+    if (rest.length > 0 || !ts.isObjectLiteralExpression(object)) return fail(args[0], `\`${pipe}\` options must be one object literal`);
+    const supported = pipe === 'ParseUUIDPipe' ? 'errorHttpStatusCode, optional, version' : 'errorHttpStatusCode, optional';
+    const options = {};
+    for (const property of object.properties) {
+      const name = ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) ? property.name.text : null;
+      const value = name && unwrapExpression(property.initializer);
+      if (name === 'errorHttpStatusCode') {
+        const status = constantStatus(this.checker, value);
+        if (!HTTP_ERROR_BY_CODE.has(status)) {
+          return fail(property.initializer, '`errorHttpStatusCode` must be a status of Nest\'s `HttpErrorByCode` here (a number or an `HttpStatus` member)');
+        }
+        options.errorHttpStatusCode = status;
+      } else if (name === 'optional') {
+        if (value.kind !== ts.SyntaxKind.TrueKeyword && value.kind !== ts.SyntaxKind.FalseKeyword) {
+          return fail(property.initializer, '`optional` must be `true` or `false` here');
+        }
+        options.optional = value.kind === ts.SyntaxKind.TrueKeyword;
+      } else if (name === 'version' && pipe === 'ParseUUIDPipe') {
+        const version = ts.isNumericLiteral(value) ? String(Number(value.text)) : stringLiteral(value);
+        if (!UUID_VERSIONS.has(version)) return fail(property.initializer, '`version` must be `\'1\'` to `\'8\'` (or the number) or `\'all\'` here');
+        options.version = version;
+      } else if (name === 'exceptionFactory') {
+        return fail(property, `\`exceptionFactory\` of \`${pipe}\` is not supported yet (supported: ${supported})`);
+      } else {
+        return fail(property, `this \`${pipe}\` option is not supported yet (supported: ${supported})`);
+      }
+    }
+    return options;
+  }
+
+  /**
+   * The factory of a decorator made with `createParamDecorator()` (`call`), read for
+   * one `data`: the IR, or null after a diagnostic (reported once per factory and data).
+   */
+  paramFactory({ declaration, call }, data) {
+    if (!this.paramFactories.has(call)) this.paramFactories.set(call, new Map());
+    const byData = this.paramFactories.get(call);
+    if (byData.has(data)) return byData.get(data);
+    byData.set(data, null);
+    const { bag } = this;
+    const [fn, enhancers, ...rest] = call.arguments;
+    let ir = null;
+    if (!fn) {
+      bag.at(call, Code.HANDLER_PARAMETERS, '`createParamDecorator()` needs a factory', { help: CUSTOM_PARAM_HELP });
+    } else if (enhancers || rest.length > 0) {
+      bag.at(enhancers ?? rest[0], Code.HANDLER_PARAMETERS, 'the enhancers of `createParamDecorator()` are not supported yet', { help: CUSTOM_PARAM_HELP });
+    } else {
+      const factory = compileParamFactory(this.project, unwrapExpression(fn), data, bag);
+      if (factory) ir = { name: declaration.name.getText(), source: bag.source(fn), ...factory };
+    }
+    byData.set(data, ir);
+    return ir;
   }
 
   /** `new ValidationPipe({ whitelist: true, ... })`: boolean literal options. */
@@ -1126,13 +1197,16 @@ class AppReader {
    * nest-ultrafast can read; reported once all pipes are known.
    */
   checkValidatedTypes(globals, modules) {
-    const validates = (list) => list.some((e) => e.kind === 'validationPipe');
-    const global = validates(globals.filter((g) => g.kind === 'pipe').map((g) => g.enhancer)) ||
-      modules.some((m) => validates(m.enhancers.filter((e) => e.kind === 'pipe').map((e) => e.enhancer)));
+    // A `ValidationPipe` validates a custom decorator's value only with `validateCustomDecorators`.
+    const validates = (list, custom) => list.some((e) => e.kind === 'validationPipe' && (!custom || e.options.validateCustomDecorators));
+    const globalPipes = [
+      ...globals.filter((g) => g.kind === 'pipe').map((g) => g.enhancer),
+      ...modules.flatMap((m) => m.enhancers.filter((e) => e.kind === 'pipe').map((e) => e.enhancer)),
+    ];
     const reported = new Set();
-    for (const { declaration, pipes } of this.typedParams) {
+    for (const { declaration, pipes, custom = false } of this.typedParams) {
       const { problem, ir } = this.dtos.get(declaration);
-      if (problem && (global || validates(pipes)) && !reported.has(declaration)) {
+      if (problem && (validates(globalPipes, custom) || validates(pipes, custom)) && !reported.has(declaration)) {
         reported.add(declaration);
         this.bag.at(problem.node, Code.HANDLER_PARAMETERS, `\`ValidationPipe\` cannot validate \`${ir.name}\` yet: it has ${problem.message}`, { help: DTO_HELP });
       }
@@ -1485,8 +1559,9 @@ function readParam(reader, parameter, host, routePipes) {
   if (decorators.length === 0) return fail(parameter, 'handler parameters without a decorator are not supported');
   if (decorators.length > 1) return fail(decorators[1].node, 'a parameter may have only one decorator');
   const [decorator] = decorators;
-  const kind = decorator.nest?.name;
-  if (!PARAM_DECORATORS.has(kind)) return fail(decorator.node, `\`@${decorator.text}\` is not supported yet`);
+  const custom = decorator.nest ? null : paramDecoratorOf(checker, decorator.callee);
+  const kind = custom ? 'Custom' : decorator.nest?.name;
+  if (!PARAM_DECORATORS.has(kind) && !custom) return fail(decorator.node, `\`@${decorator.text}\` is not supported yet`);
   if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
   if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken) {
     return fail(parameter.name, 'destructured and rest parameters are not supported yet');
@@ -1495,6 +1570,7 @@ function readParam(reader, parameter, host, routePipes) {
   const name = parameterName(parameter.name);
   if (!name) return fail(parameter.name, 'non-ASCII parameter names are not supported yet');
 
+  if (custom) return readCustomParam(reader, parameter, decorator, custom, name, host, routePipes);
   const args = [...decorator.args];
   let key = null;
   if (args.length > 0 && stringLiteral(args[0]) !== null) {
@@ -1520,6 +1596,50 @@ function readParam(reader, parameter, host, routePipes) {
     reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes] });
   }
   return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype } };
+}
+
+/**
+ * `@CurrentUser()`, `@CurrentUser('email')`, `@CurrentUser('id', ParseIntPipe)` of
+ * `CurrentUser = createParamDecorator(factory)`: Nest calls `factory(data, ctx)` for
+ * the value (after the guards and the interceptors, with the other parameters), then
+ * the global, controller, handler and own pipes, with `metadata.type` `custom`. The
+ * first argument is `data` unless it is a pipe.
+ */
+function readCustomParam(reader, parameter, decorator, custom, name, host, routePipes) {
+  const { checker, bag } = reader;
+  const fail = (node, message) => {
+    bag.at(node, Code.HANDLER_PARAMETERS, message, { help: CUSTOM_PARAM_HELP });
+    return null;
+  };
+  const args = [...decorator.args];
+  let data;
+  if (args.length > 0) {
+    const first = unwrapExpression(args[0]);
+    const isPipe = ts.isNewExpression(first) || (ts.isIdentifier(first) && classDeclarationOf(checker, first));
+    if (stringLiteral(first) !== null) {
+      data = stringLiteral(first);
+      args.shift();
+      if (INHERITED_NAMES.has(data) || data === '__proto__') {
+        return fail(decorator.args[0], `\`${data}\` is inherited from a JavaScript prototype; reading it is not supported`);
+      }
+    } else if (!isPipe) {
+      return fail(args[0], `the data of \`@${decorator.text}()\` must be a string literal here`);
+    }
+  }
+  const pipes = [];
+  for (const arg of args) {
+    const pipe = reader.enhancer('pipe', arg, Code.HANDLER_PARAMETERS);
+    if (!pipe) return null;
+    pipes.push(pipe);
+  }
+  const factory = reader.paramFactory(custom, data);
+  if (!factory) return null;
+  const { declaration, ...metatype } = reader.metatype(host, parameter);
+  if (declaration) reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes], custom: true });
+  return {
+    symbol: resolveSymbol(checker, parameter.name),
+    ir: { name, decorator: 'Custom', key: data ?? null, pipes, metatype, factory },
+  };
 }
 
 /** A number literal, possibly negative, or null. */

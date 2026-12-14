@@ -319,7 +319,7 @@ mod tests {
                 Ok(Value::array(vec![Value::str("Tom")]))
             }),
             Route::new(Method::Get, "/cats/:id", 200, |req| {
-                pipes::parse_int(req.param("id"))
+                pipes::parse_int(req.param("id"), pipes::Options::DEFAULT)
             })
             .header("X-Trace", "on"),
         ]

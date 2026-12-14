@@ -1087,13 +1087,21 @@ impl<'a> Enhancers<'a> {
             lir::Role::Enhancer => "di::Role::Enhancer",
         };
         let (instance, method, args) = match enhancer {
-            lir::Enhancer::ParsePipe { pipe } => {
-                let function = match pipe {
-                    lir::ParsePipe::Int => "parse_int",
-                    lir::ParsePipe::Float => "parse_float",
-                    lir::ParsePipe::Bool => "parse_bool",
+            lir::Enhancer::ParsePipe { pipe, options } => {
+                let given = format!(
+                    "pipes::Options::new({}, {:?}, {})",
+                    options.status, options.error, options.optional
+                );
+                let call = match pipe {
+                    lir::ParsePipe::Int => format!("pipes::parse_int(v, {given})"),
+                    lir::ParsePipe::Float => format!("pipes::parse_float(v, {given})"),
+                    lir::ParsePipe::Bool => format!("pipes::parse_bool(v, {given})"),
+                    lir::ParsePipe::Uuid => format!(
+                        "pipes::parse_uuid(v, {:?}, {given})",
+                        options.version.as_deref()
+                    ),
                 };
-                return Ok(format!("pipeline::parse_pipe(pipes::{function})"));
+                return Ok(format!("pipeline::parse_pipe(|v| {call})"));
             }
             lir::Enhancer::ValidationPipe { options } => {
                 return Ok(format!(
@@ -1171,7 +1179,7 @@ fn validation_options(options: &lir::ValidationOptions) -> String {
         Some(b) => format!("Some({b})"),
     };
     format!(
-        "validation::Options {{ transform: {}, disable_error_messages: {}, whitelist: {}, forbid_non_whitelisted: {}, forbid_unknown_values: {}, skip_missing_properties: {}, stop_at_first_error: {} }}",
+        "validation::Options {{ transform: {}, disable_error_messages: {}, whitelist: {}, forbid_non_whitelisted: {}, forbid_unknown_values: {}, skip_missing_properties: {}, stop_at_first_error: {}, validate_custom_decorators: {} }}",
         options.transform,
         options.disable_error_messages,
         flag(options.whitelist),
@@ -1179,6 +1187,7 @@ fn validation_options(options: &lir::ValidationOptions) -> String {
         flag(options.forbid_unknown_values),
         flag(options.skip_missing_properties),
         flag(options.stop_at_first_error),
+        options.validate_custom_decorators,
     )
 }
 
@@ -1194,7 +1203,7 @@ fn route_code<'a>(
     let interceptors = enhancers.list(packages::Kind::Interceptor, &route.interceptors)?;
     let mut params = Vec::new();
     for param in &route.params {
-        let extract = match &param.extract {
+        let read = |extract: &lir::Extract| match extract {
             lir::Extract::Param { name: Some(name) } => format!("req.param({name:?})"),
             lir::Extract::Param { name: None } => "req.params()".to_owned(),
             lir::Extract::Query { name: Some(name) } => format!("req.query_value({name:?})"),
@@ -1203,12 +1212,34 @@ fn route_code<'a>(
             lir::Extract::Body { name: None } => "req.body()".to_owned(),
             lir::Extract::Header { name } => format!("req.header({name:?})"),
             lir::Extract::Headers => "req.headers()".to_owned(),
+            lir::Extract::Custom { .. } => unreachable!("a custom decorator's value is no read"),
+        };
+        let extract = match &param.extract {
+            // `factory(data, ctx)`: slot 0 holds `data`, slot 1 the context.
+            lir::Extract::Custom { function } => {
+                let data = param
+                    .data
+                    .as_deref()
+                    .map_or("Value::Undefined".to_owned(), |d| {
+                        format!("Value::str({d:?})")
+                    });
+                format!(
+                    "Extract::Custom(Box::new({{ {}move |ctx: &Arc<ExecutionContext>| -> Result<Value, Thrown> {{ let mut s0: Value = {data}; let s1: Arc<ExecutionContext> = Arc::clone(ctx); {} }} }}))",
+                    functions.copies(*function),
+                    functions.body(*function, 0)?.join(" ")
+                )
+            }
+            other => format!(
+                "Extract::Request(Box::new(|req: &Request| {}))",
+                read(other)
+            ),
         };
         let param_type = match param.param_type {
             lir::ParamType::Param => "Param",
             lir::ParamType::Query => "Query",
             lir::ParamType::Body => "Body",
             lir::ParamType::Headers => "Headers",
+            lir::ParamType::Custom => "Custom",
         };
         let data = match &param.data {
             Some(key) => format!("Some({key:?})"),
@@ -1220,7 +1251,7 @@ fn route_code<'a>(
             lir::Metatype::Dto { index } => format!("Metatype::Class(Arc::clone(&dto_{index}))"),
         };
         params.push(format!(
-            "ParamSpec {{ index: {}, extract: Box::new(|req: &Request| {extract}), metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype} }}, pipes: {} }}",
+            "ParamSpec {{ index: {}, extract: {extract}, metadata: ArgumentMetadata {{ param_type: ParamType::{param_type}, data: {data}, metatype: {metatype} }}, pipes: {} }}",
             param.index,
             enhancers.list(packages::Kind::Pipe, &param.pipes)?
         ));

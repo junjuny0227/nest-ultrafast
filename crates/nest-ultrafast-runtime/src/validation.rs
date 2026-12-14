@@ -163,6 +163,8 @@ pub struct Options {
     pub forbid_unknown_values: Option<bool>,
     pub skip_missing_properties: Option<bool>,
     pub stop_at_first_error: Option<bool>,
+    /// `validateCustomDecorators`: validate the values of custom parameter decorators.
+    pub validate_custom_decorators: bool,
 }
 
 impl Options {
@@ -204,6 +206,15 @@ pub fn validation_pipe(options: Options) -> Pipe {
 
 /// `ValidationPipe.transform(value, metadata)`
 async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) -> Outcome {
+    // `toValidate(metadata)`: a custom decorator's value only with
+    // `validateCustomDecorators`.
+    if metadata.param_type == ParamType::Custom && !options.validate_custom_decorators {
+        return Ok(if options.transform {
+            transform_primitive(value, metadata)?
+        } else {
+            value
+        });
+    }
     let dto = match &metadata.metatype {
         Metatype::Class(dto) => Arc::clone(dto),
         Metatype::Global(name)
