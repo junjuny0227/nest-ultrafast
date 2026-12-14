@@ -30,7 +30,10 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
   `tsconfig.json`), plus `sourceRoot`/`entryFile` from `nest-cli.json` (defaults `src`
   and `main`).
 - Runs a full type check. A program that `tsc` rejects is reported as `NU0000` and is
-  not translated.
+  not translated. The check uses the frontend's own TypeScript (6.0.3), not the
+  application's; the [real-app corpus](../corpus/real/README.md#the-drop-in-headline-and-typescript-6)
+  showed that this makes many apps on TypeScript 5 stop here although their own `tsc`
+  passes ([known issues](diagnostics.md#nu0000-typescript-error)).
 - Identifies decorators and `NestFactory` by **symbol resolution**: where the symbol is
   declared (`@nestjs/common`, `@nestjs/core`), not its local name. So
   `import { Get as Read }` works, and a local function named `Get` is not mistaken for
@@ -1450,6 +1453,8 @@ apps included since M9), and so do the
 native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
+None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
+in the frontend ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
 `ExecutionContext` or a `CallHandler`, and a package whose middleware the lowering

@@ -55,13 +55,29 @@ case, in engine mode and with `--native` alike
 other 31 stop with the same located diagnostics in both modes, none crashes. M9 changed
 no corpus status: the one sample that uses `@nestjs/config`, `39-file-storage`, still
 needs `@nestjs/storage` and more, and the `nest new` app is not a sample
-([what M9 changed](corpus/README.md#what-m9-changed)). The
+([what M9 changed](corpus/README.md#what-m9-changed)).
+
+**Real apps do not build yet: 0 of 42.** The
+[real-app corpus](corpus/real/README.md) pins 42 NestJS applications from GitHub by
+commit: 20 on Nest 12, measured as they are, and 22 on Nest 11, measured with only their
+dependency versions bumped to Nest 12 and marked `upgraded`. 41 were measured and all 41
+stop at `check` with located diagnostics; one cannot be installed from its repository.
+As they are, 24 stop at TypeScript errors (`NU0000`): nest-ultrafast type-checks with its
+own TypeScript 6, and on 13 of the 24 the app's own `tsc` passes (12 of them on
+TypeScript 5.9, one hit by a nest-ultrafast bug), so **nest-ultrafast is not drop-in for
+apps on TypeScript 5**. Behind that, packages
+dominate: a median of **22** packages per app that nest-ultrafast does not reproduce
+(`@nestjs/swagger` in 32 of the 41 apps), and the bootstrap in `main.ts` is the first core
+feature they hit ([Corpus: real NestJS apps](#corpus-real-nestjs-apps-from-github)). The
+real-app corpus and `check --json`, which it reads, are on `main`, not in 0.2.1.
+
+The
 [differential test](docs/difftest.md) runs **15** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
 **656/656** cases, plus **14/14** startup wiring errors, **3/3** shutdown signals and
 **6/6** checks of `@nestjs/observe`'s log lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **274** tests. CI checks all of it in both
+(`--native`). `cargo test --workspace` runs **275** tests. CI checks all of it in both
 modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
 it with no Rust toolchain, on Linux and macOS, builds the
@@ -126,7 +142,9 @@ time** and emits a Rust program that does the rest:
 The reference for "correct" is real NestJS, never a reading of its docs. Every supported
 feature is checked by sending the same requests to the app on Node and to the binary and
 comparing status, headers and body byte for byte ([docs/difftest.md](docs/difftest.md)).
-The [corpus](corpus/README.md) measures the same thing on nestjs/nest's own sample apps.
+The [corpus](corpus/README.md) measures the same thing on nestjs/nest's own sample apps,
+and the [real-app corpus](corpus/real/README.md) measures how far 42 real applications
+from GitHub get today and what stops them.
 
 ## Getting started
 
@@ -211,8 +229,9 @@ apps of the [benchmark](bench/README.md#build-time-and-size)). The output, here 
 | `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
 | `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
 
-`nest-ultrafast check [--app <APP>]` takes only `--app`. `nest-ultrafast --version`
-prints the version.
+`nest-ultrafast check [--app <APP>] [--json]` takes `--app` and `--json` (on `main`, not
+in 0.2.1; [below](#check-without-building)). `nest-ultrafast --version` prints the
+version.
 
 ### Platforms
 
@@ -251,6 +270,29 @@ error[NU0006]: `app.enableCors();` is not supported yet
 ...
 error: could not translate .../crates/nest-ultrafast-cli/tests/fixtures/unsupported (10 errors)
 ```
+
+**`check --json`** (on `main`, not yet released: 0.2.1 does not have it) prints the same
+outcome as one JSON document on stdout instead of text on stderr, with the same exit
+status and nothing on stderr, for scripts and CI tools. A supported app gives the counts
+and the supported packages it uses; an unsupported one gives the stage that reported it
+(`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`,
+`line`, `column`, and `help` when there is one; a usage or environment problem gives
+`"status":"error"` and the message. Run on this checkout (`./target/debug/nest-ultrafast`
+at `3f3e62e`, macOS arm64, 2026-12-15):
+
+```text
+$ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap        # exit 0
+{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+$ ./target/debug/nest-ultrafast check --json --app difftest/apps/nest-new         # exit 0
+{"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
+$ ./target/debug/nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+$ ./target/debug/nest-ultrafast check --json --app /nonexistent-dir                # exit 2
+{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+```
+
+The unsupported output is one line with all 10 diagnostics; two are shown here, with the
+help text cut. The [real-app corpus](corpus/real/README.md) reads this output.
 
 ### Build for another platform: `--target`
 
@@ -368,6 +410,9 @@ node scripts/ci/drift.mjs                              # the newest in-range ver
 node --test npm/test/launcher.test.mjs                 # = npm run npm:test; the npm launcher's platform choice and errors
 npm run corpus                                         # = node corpus/run.mjs: all 39 samples in both modes (network on first run; rewrites corpus/results.json)
 node corpus/run.mjs --app 01-cats-app --mode engine    # one app, one mode (engine, native or both)
+node --test corpus/real/test.mjs                       # the real-app corpus harness's tests (no network)
+node corpus/real/run.mjs                               # the 42 real GitHub apps (network, ~47 GB of disk; rewrites corpus/real/results.json)
+node corpus/real/analyze.mjs --write                   # the blocker tables of corpus/real/README.md, from results.json
 ```
 
 ## Looks like Nest
@@ -675,6 +720,7 @@ written down.
 | [`frontend/`](frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
 | [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `apps/<app>/` (15 unchanged Nest apps), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
 | [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine\|native\|both`), `cases/`, generated `results.json` |
+| [`corpus/real/`](corpus/real/README.md) | The real-app corpus: 42 GitHub apps pinned by commit in `apps.toml` (fetched into the gitignored `corpus/.cache/real`), `run.mjs` (fetch, Nest 11 bump, install, `check --json` in two passes), `attribute.mjs`, `analyze.mjs` (the ranked blockers), `test.mjs`, generated `results.json` |
 | [`bench/`](bench/README.md) | The benchmark of Node, native and engine builds: `run.mjs`, `config.json`, `results/` |
 | [`compat/`](compat/README.md) | Plan for porting nestjs/nest's own tests; nothing ported yet |
 | [`docs/`](docs/architecture.md) | Architecture, diagnostics, difftest, benchmarks, releasing |
@@ -995,6 +1041,75 @@ CI's corpus guard rebuilds every app committed as `matches` from a fresh `result
 in engine mode and with `--native`, and fails unless each still matches on every case in
 each mode it was committed as matching in.
 
+### Corpus: real NestJS apps from GitHub
+
+The samples show one feature each; the [real-app corpus](corpus/real/README.md) measures
+nest-ultrafast against **42 real NestJS applications** from GitHub (products and
+services, MIT 18, AGPL-3.0 14, Apache-2.0 7, GPL-3.0 1, NOASSERTION 2), pinned by
+commit in [`corpus/real/apps.toml`](corpus/real/apps.toml) with their license, Nest major
+and packages, and fetched into a gitignored cache: none of their source is in this
+repository. The **20 Nest 12 apps** are measured as they are; the **22 Nest 11 apps** with
+only their `@nestjs/*` versions bumped to Nest 12 (no source or tsconfig change), marked
+`upgraded`. `node corpus/real/run.mjs` installs each app, runs
+[`check --json`](#check-without-building) in two passes, **as-is** (the drop-in number)
+and **ts6-config** (only where as-is stopped at `NU0000`: the tsconfig gets the
+TypeScript 5 defaults the app relies on, sources untouched), and builds where a pass is
+supported. Every result is in [`corpus/real/results.json`](corpus/real/results.json)
+(measured 2026-12-14 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0; about an hour cold,
+7.5 minutes with cached installs).
+
+**0 of 42 build, in either pass.** 41 were measured and stop at `check` with located
+diagnostics, all from the frontend: none reached the wiring check or the lowering, so none
+was built or compared with real Nest. One (competition-factory-server) is an
+`install_error`: its pnpm overrides link to sibling checkouts of the author's.
+
+| Where the drop-in check (pass as-is) stops | Nest 12 apps | upgraded apps |
+|---|---:|---:|
+| `NU0000`: TypeScript errors (2 of them: the tsconfig alone) | 4 | 20 |
+| the entry file `main.ts` (modules not read) | 9 | 1 |
+| `NU0008`: project layout | 2 | 1 |
+| modules read, other diagnostics | 4 | 0 |
+| install failed | 1 | 0 |
+
+What the data says, from [corpus/real/README.md](corpus/real/README.md#results):
+
+- **Not drop-in for apps on TypeScript 5.** nest-ultrafast type-checks with its own
+  TypeScript 6.0.3. 24 apps stop at `NU0000` as they are, 21 of them on TypeScript 5.9;
+  on 13 of the 24 the app's own `tsc --noEmit` passes. TypeScript 6 changed defaults
+  (`strict`, no automatic `@types`, `esModuleInterop`) and deprecated `baseUrl` and
+  `moduleResolution: node`; pass ts6-config, which edits only compiler options, gets 9 of
+  the 24 past `NU0000` ([details](corpus/real/README.md#the-drop-in-headline-and-typescript-6)).
+- **Packages dominate.** Each app imports a median of 22 packages at run time that
+  nest-ultrafast does not reproduce (5 `@nestjs/*`, 16 other npm packages), 454 different
+  ones in all (21 `@nestjs/*`, 23 third-party Nest integrations, 410 other npm packages).
+  By apps blocked: `@nestjs/swagger` 32 of 41, `@nestjs/schedule` 24, `@nestjs/jwt` 22,
+  `@nestjs/throttler` 18, `@nestjs/passport` 17; passport-jwt 17, zod 17, helmet 16,
+  nestjs-pino 15.
+- **One package at a time gets no app to build soon.** Fixing every known blocker in the
+  order of apps blocked, no app reaches zero known blockers before the 76th fix. If
+  application code could call any npm package, the same order gets 1 app to zero after
+  11 fixes, 3 after 14 and 6 after 20
+  ([the tables](corpus/real/README.md#if-we-fixed-blockers-in-that-order-every-known-blocker)).
+- **The bootstrap is the first core blocker.** Statements next to `bootstrap()` in the
+  entry file (13 apps), `bootstrap()` called in another form such as `.catch()` (11), the
+  listen port from configuration (11), other code in `bootstrap()` (9), `app.use()`
+  middleware (8), `app.get(ConfigService)` or `app.get(Logger)` (8).
+- **Nest 11 apps after the bump** all install, 13 of 22 with a fallback
+  (`--legacy-peer-deps`, the engines check off; 2 of the 20 Nest 12 apps needed one); 20
+  have a dependency whose peer range excludes the installed Nest or TypeScript, and 9 fail
+  their own `tsc` after the bump (an upper bound: the corpus does not measure them before
+  the bump).
+  Beyond that they hit the same blockers as the Nest 12 apps
+  ([details](corpus/real/README.md#nest-11-apps-after-the-bump)).
+
+Known blockers are a **lower bound**: `NU0000` and a `main.ts` the frontend cannot read
+stop it before the rest, so the harness also counts the packages each app imports at run
+time from its source. `results.json` keeps every diagnostic of every pass except
+TypeScript's own errors past the first 200 per pass, which it counts per TS code (the full
+list stays in the gitignored cache). CI runs only the harness's tests
+(`node --test corpus/real/test.mjs`, no network); the corpus itself needs the network and
+about 47 GB of disk, more than a GitHub runner has, and is run by hand.
+
 ## Roadmap
 
 1. ~~**M0**: the application shape: controllers, routes, `NestFactory.create()` +
@@ -1036,12 +1151,32 @@ each mode it was committed as matching in.
     most, and the `@nestjs/config` options real apps use next (`expandVariables`,
     injecting a namespace by `KEY`). Released in 0.2.1: the tested-range
     [version policy](#supported-packages) for every package and Nest core, and the
-    daily drift workflow on the newest in-range versions.
+    daily drift workflow on the newest in-range versions. On `main` since 0.2.1: the
+    [real-app corpus](#corpus-real-nestjs-apps-from-github), 42 GitHub apps pinned by
+    commit, with `check --json` for it. None builds yet; its ranked blockers
+    ([corpus/real/README.md](corpus/real/README.md#results)) set the next steps.
 
-Next:
+Next (owner decision, 2026-12-14, from the real-app data):
 
-- More of M9: a corpus of real-world Nest apps next to the nestjs/nest samples, and the
-  packages they need, such as TypeORM, Swagger and Passport.
+1. **Cheap fixes first, then measure the real-app corpus again**: compatibility with
+   tsconfigs written for TypeScript 5 (24 apps stop at `NU0000` as they are; on 13 of
+   them the app's own `tsc` passes), the `main.ts`/bootstrap forms real apps use (the top
+   core blockers: statements next to `bootstrap()` in 13 apps, `bootstrap()` in another
+   form in 11, the listen port from configuration in 11), and the `TS5069` bug
+   (`declarationMap` kept under `composite: false`, 2 apps). Why first: known blockers
+   are a lower bound, because `NU0000` and an unreadable `main.ts` hide everything
+   behind them; these fixes are cheap, and the next measurement shows what they uncover.
+2. **In parallel, a JavaScript-interop spike**: a JavaScript engine in the binary that
+   runs real npm packages' code. The data points there: support added package by
+   package, in the order of apps blocked, gets no app to zero known blockers before the
+   76th fix, while with arbitrary npm calls allowed 1 app reaches zero after 11 fixes and
+   6 after 20. The spike is an experiment, not a promise: its result decides whether
+   interop becomes the following milestone.
+3. **Not next**: package-by-package support (Swagger first). `@nestjs/swagger` blocks the
+   most apps (32 of 41), but one more package alone moves no app to a build.
+
+Later:
+
 - Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
   options other than Nest's defaults, such as `cors: true` and `logger`; server-sent
   events, standalone application contexts).
@@ -1054,6 +1189,7 @@ Next:
 **What the build reads.** The same project `nest build` reads: `tsconfig.build.json`
 (else `tsconfig.json`) and `sourceRoot`/`entryFile` from `nest-cli.json` (defaults `src`
 and `main`). It runs a full type check first; a program `tsc` rejects is `NU0000`.
+The type check uses nest-ultrafast's own TypeScript 6.0.3, not the app's.
 Decorators and `NestFactory` are recognized by where their symbol is declared, not by
 name, so `import { Get as Read }` works and a local function called `Get` is not mistaken
 for Nest's.
@@ -1078,6 +1214,19 @@ is reproduced as on Node.
 If you think something should translate, open an issue with the diagnostic and a minimal
 app.
 
+**Known issues** (found by the [real-app corpus](#corpus-real-nestjs-apps-from-github),
+not fixed yet; first on the [roadmap](#roadmap)):
+
+- An app whose tsconfig was written for TypeScript 5 can stop at `NU0000` although its
+  own `tsc` passes: TypeScript 6 turns `strict` on by default, includes no `@types`
+  packages unless `types` lists them, always interops CommonJS (`esModuleInterop`), and
+  deprecates `baseUrl` and `moduleResolution: node`
+  ([docs/diagnostics.md](docs/diagnostics.md#nu0000-typescript-error)).
+- An app whose tsconfig sets `declarationMap` can get `NU0000` `TS5069`
+  (`declarationMap` without `declaration` or `composite`) although its own `tsc` passes:
+  the frontend sets `composite: false` to emit in memory but leaves `declarationMap` on.
+  A nest-ultrafast bug (2 apps of the real-app corpus).
+
 ## Documentation
 
 - Site: [junjuny0227.github.io/nest-ultrafast](https://junjuny0227.github.io/nest-ultrafast/) (English, 한국어)
@@ -1096,6 +1245,8 @@ app.
   distroless image
 - [`corpus/README.md`](corpus/README.md): the nestjs/nest sample corpus, its statuses and
   what blocks each app
+- [`corpus/real/README.md`](corpus/real/README.md): the real-app corpus, 42 GitHub apps
+  pinned by commit, how they are measured, and their blockers ranked by apps blocked
 - [`compat/README.md`](compat/README.md): the plan for porting nestjs/nest's own tests
 
 ## FAQ
@@ -1104,6 +1255,8 @@ app.
 No. nest-ultrafast is not a JavaScript engine. It reads the TypeScript sources and the
 type checker's view of them, and lowers what it understands to a program of its own,
 which it attaches to a prebuilt engine (the default) or prints as Rust (`--native`).
+Whether the binary should also embed a JavaScript engine for npm packages' code is what
+the interop spike on the [roadmap](#roadmap) is meant to find out.
 
 **What happens to code it does not understand?**
 The build fails with a located `NUxxxx` diagnostic. It never emits a binary that silently
@@ -1117,7 +1270,8 @@ the build checks Nest core, Express, rxjs, class-validator,
 class-transformer and each supported package, and accepts the tested version up to the
 next major (0.x: the next minor): NestJS `>=12.6.2 <13.0.0`, the rest as in
 [Supported packages](#supported-packages); a daily workflow difftests the newest
-versions inside the ranges. TypeScript is the frontend's own (6.0.3). The default app of `nest new` was checked with `@nestjs/cli`
+versions inside the ranges. TypeScript is the frontend's own (6.0.3); a tsconfig written
+for TypeScript 5 can fail its check ([known issues](#for-nest-developers)). The default app of `nest new` was checked with `@nestjs/cli`
 12.0.15. CI runs on Node.js 22; the recorded corpus
 run and the benchmark used Node.js 24.21 and the difftest numbers above were taken on
 Node.js 26.13.
@@ -1155,7 +1309,8 @@ pull request, run the checks in [From source](#from-source): tests, rustfmt,
 clippy, the difftest, and the wiring, shutdown and Observe log checks, in engine mode and with
 `--native`, and `node --test npm/test/launcher.test.mjs` when the launcher changes. A
 corpus run rewrites `corpus/results.json`; commit it only together with the change that
-moved it. Releases are tagged by the maintainer ([docs/releasing.md](docs/releasing.md)).
+moved it (the same holds for `corpus/real/results.json`, which `node
+corpus/real/run.mjs` rewrites). Releases are tagged by the maintainer ([docs/releasing.md](docs/releasing.md)).
 
 ## License
 

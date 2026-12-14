@@ -450,6 +450,16 @@ The difftest apps keep the default mode, both servers at once on free ports. A c
 case may carry a `mask` as above. See [corpus/README.md](../corpus/README.md) for the
 corpus.
 
+The **real-app corpus** ([corpus/real/README.md](../corpus/real/README.md)) uses none of
+this: 42 NestJS applications from GitHub, pinned by commit and fetched into the
+gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast check
+--json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
+bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
+only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
+42 on 2026-12-14; 41 stop with located diagnostics, one cannot be installed). An app
+whose real Nest dies without its database cannot match, so a real app would get cases
+only once it builds and starts without external services.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every push to `main` and every pull request, on
@@ -463,11 +473,15 @@ tests, in the job that caches each difftest app's generated cargo project:
 2. `cargo fmt --all -- --check`
 3. `cargo clippy --workspace --all-targets --locked -- -D warnings`
 4. `cargo test --workspace --locked`
-5. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
+5. `node --test corpus/real/test.mjs`: the real-app corpus harness's own tests and
+   negative controls, on copies of `difftest/apps/hello-world`, with no network (the 42
+   real apps themselves are not run in CI: they need the network and about 47 GB of
+   disk, more than a GitHub runner has).
+6. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
    exits 1 and fails the job.
-6. `node difftest/wiring.mjs --native`
-7. `node difftest/shutdown.mjs --native`
-8. `node difftest/observe.mjs --native`
+7. `node difftest/wiring.mjs --native`
+8. `node difftest/shutdown.mjs --native`
+9. `node difftest/observe.mjs --native`
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an

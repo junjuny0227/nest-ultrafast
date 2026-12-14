@@ -19,7 +19,8 @@ error: could not translate /path/to/app (10 errors)
   everything else, because nothing is translated from a program that does not type-check.
 - `nest-ultrafast check` prints the same diagnostics, word for word, without building
   anything, and exits 1 as well (0 when there are none; see
-  [exit statuses](#installation-check-and---target-errors)).
+  [exit statuses](#installation-check-and---target-errors)). `check --json` (on `main`,
+  not in 0.2.1) prints them as JSON instead ([machine-readable output](#machine-readable-output-check---json)).
 
 The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by
 `crates/nest-ultrafast-cli/src/diagnostics.rs`. The translator reports some of them too:
@@ -45,6 +46,28 @@ report. The message is TypeScript's own, with its `TS` number.
 error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
+
+The type check uses nest-ultrafast's own TypeScript (6.0.3, the frontend's dependency),
+not the application's. Known issues, found by the
+[real-app corpus](../corpus/real/README.md#the-drop-in-headline-and-typescript-6) and not
+fixed yet:
+
+- **A tsconfig written for TypeScript 5.** TypeScript 6 turns `strict` on when the
+  tsconfig leaves it unset, includes no `node_modules/@types` package unless `types`
+  lists it, always interops CommonJS modules (`esModuleInterop`), wants `rootDir` where
+  it cannot infer it, and reports `baseUrl` and `moduleResolution: node` as deprecated
+  (TS5101/TS5107). An application that type-checks with its own TypeScript 5 can
+  therefore stop here: as they were, 24 of the 42 real apps stopped at `NU0000`, and on
+  13 of them the app's own `tsc --noEmit` passed (one of those is the next issue). Setting those options in the tsconfig
+  (`strict: false`, `esModuleInterop: false`, `types`, `rootDir`, `ignoreDeprecations:
+  "6.0"`) got 9 of the 24 past `NU0000`.
+- **TS5069 on `declarationMap`, a nest-ultrafast bug.** The frontend sets
+  `composite: false` to emit in memory but leaves the tsconfig's `declarationMap` on, so
+  an application whose own `tsc` passes can get `TS5069` (`declarationMap` without
+  `declaration` or `composite`); 2 real apps did.
+
+`NU0000` stops the frontend before anything else is looked at, so an application that
+hits it may have other diagnostics behind it.
 
 ## NU0001: unsupported decorator
 
@@ -885,6 +908,43 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 
 A `--native` build without cargo stops with
 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
+
+## Machine-readable output: `check --json`
+
+On `main`, not yet released (0.2.1 does not have it): `nest-ultrafast check --json` prints
+the outcome as one JSON document on stdout instead of text on stderr. The exit status is
+the same as without `--json`, and nothing is written to stderr. Keys are sorted. Three
+shapes:
+
+- `"status": "supported"` (exit 0) with `modules`, `controllers`, `providers`, `routes`
+  and `packages` (the supported packages the application uses);
+- `"status": "unsupported"` (exit 1) with `stage`, the part that reported the problems
+  (`frontend`, `wiring` for `NU0009`, or `lowering` for `NU0011`), and `diagnostics`,
+  every one of them, each with `code`, `message`, `file`, `line`, `column` and, when the
+  diagnostic has help text, `help`;
+- `"status": "error"` (exit 2) with `error`, the message the text output prints after
+  `error:`.
+
+Real output of this checkout's CLI (`./target/debug/nest-ultrafast`, macOS arm64,
+2026-12-15); the unsupported one is a single line with all 10 diagnostics of the test
+fixture, shortened here to two and with its help text cut:
+
+```
+$ nest-ultrafast check --json --app difftest/apps/bootstrap
+{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+$ nest-ultrafast check --json --app difftest/apps/nest-new
+{"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
+$ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+$ nest-ultrafast check --json --app /nonexistent-dir
+{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+```
+
+The [real-app corpus](../corpus/real/README.md) runs `check --json` on every app and
+records each diagnostic with its stage. The test
+`crates/nest-ultrafast-cli/tests/check.rs` (`json_output_has_the_outcome_the_text_has`)
+checks that the JSON carries what the text prints: the counts, every diagnostic in its
+order, and the stage.
 
 ## Installation, `check` and `--target` errors
 
