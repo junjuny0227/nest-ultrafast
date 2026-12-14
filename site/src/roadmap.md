@@ -32,11 +32,17 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 
     Released in 0.2.1: a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
 
+    On `main` since 0.2.1: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, and `nest-ultrafast check --json` for it. **None of the 42 builds yet**; its ranked blockers decided what comes next.
+
 ## Next
 
-13. More of **M9**: a corpus of real-world Nest apps next to the nestjs/nest samples, and the packages they need, such as TypeORM, Swagger and Passport.
-14. **Exception filters** and the remaining core bootstrap calls: `NestFactory.create()` options other than Nest's defaults (`cors: true`, `logger`, ...), server-sent events, standalone application contexts.
-15. Growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
+The owner decided the next steps on 2026-12-14, from the real-app corpus:
+
+13. **Cheap fixes first, then measure the real-app corpus again.** Compatibility with tsconfigs written for TypeScript 5 (24 apps stop at `NU0000` as they are; on 13 of them the app's own `tsc` passes), the `main.ts`/bootstrap forms real apps use (the top core blockers: statements next to `bootstrap()` in 13 apps, `bootstrap()` called in another form in 11, the listen port from configuration in 11), and the `TS5069` bug (`declarationMap` kept under `composite: false`, 2 apps). They come first because the known blockers are a lower bound: a TypeScript error or a `main.ts` the frontend cannot read hides everything behind it, and these fixes are cheap, so the next measurement shows what they uncover.
+14. **In parallel, a JavaScript-interop spike**: a JavaScript engine in the binary that runs real npm packages' code. The data points there: adding support package by package, in the order of apps blocked, gets no app to zero known blockers before the 76th fix, while with arbitrary npm calls allowed 1 app reaches zero after 11 fixes and 6 after 20. The spike is an experiment, not a promise; its result decides whether interop becomes the following milestone.
+15. **Not next: package-by-package support** (Swagger first). `@nestjs/swagger` blocks the most apps (32 of 41), but supporting it alone moves no app to a build.
+
+Later: **exception filters** and the remaining core bootstrap calls (`NestFactory.create()` options other than Nest's defaults, such as `cors: true` and `logger`, server-sent events, standalone application contexts); growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 
 ## The compatibility ledger
 

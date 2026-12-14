@@ -33,6 +33,7 @@ difftest/observe.mjs              @nestjs/observe's log lines against Nest
 difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
+corpus/real/                      real GitHub apps pinned by commit: apps.toml, run.mjs, analyze.mjs, results.json
 bench/                            benchmark of Node, native and engine builds (run.mjs, results/)
 compat/                           plan for porting nestjs/nest's own tests
 npm/                              the npm packages: nest-ultrafast (launcher, platforms.json) and the
@@ -67,6 +68,8 @@ node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new a
 node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions, both modes (the drift workflow)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
 npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
+node --test corpus/real/test.mjs                            # the real-app corpus harness (no network; in CI too)
+node corpus/real/run.mjs                                    # the 42 real GitHub apps (network, ~47 GB of disk)
 ```
 
 ## Rules of the project

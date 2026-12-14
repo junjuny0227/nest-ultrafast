@@ -1,6 +1,6 @@
 ---
 title: 검증
-description: 번역된 앱이 실제 NestJS처럼 응답하는지 nest-ultrafast가 확인하는 방법. 차등 테스트, 연결·종료 검사, nestjs/nest 샘플 코퍼스, CI, 매일 실행하는 drift 워크플로.
+description: 번역된 앱이 실제 NestJS처럼 응답하는지 nest-ultrafast가 확인하는 방법. 차등 테스트, 연결·종료 검사, nestjs/nest 샘플 코퍼스, 실제 앱 코퍼스, CI, 매일 실행하는 drift 워크플로.
 ---
 
 # 검증
@@ -111,11 +111,46 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 | `mismatch` | 빌드되지만 실제 Nest와 다른 케이스가 있음 |
 | `matches` | 빌드되고 모든 케이스가 실제 Nest와 일치함 |
 
+## 실제 앱 코퍼스 {#the-real-app-corpus}
+
+샘플은 기능 하나씩을 보여 주는 작은 앱입니다. 실제 앱 코퍼스([`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md), `main`에 있으며 0.2.1에는 없음)는 사람들이 실제로 운영하는 제품과 서비스, 즉 GitHub의 **실제 NestJS 애플리케이션 42개**로 nest-ultrafast를 측정해, 어떤 패키지와 코어 기능이 가장 많은 실제 앱을 막는지 찾습니다. 각 앱은 `corpus/real/apps.toml`에 커밋으로 고정되며 라이선스(MIT 18, AGPL-3.0 14, Apache-2.0 7, GPL-3.0 1, NOASSERTION 2), Nest 메이저 버전, 쓰는 패키지가 함께 기록되고, gitignore된 `corpus/.cache/real`로 받아 옵니다. 그 소스는 이 저장소에 커밋하지 않습니다. **Nest 12 앱 20개**는 그대로 측정합니다. **Nest 11 앱 22개**는 `@nestjs/*` 버전만 Nest 12로 올리고(소스와 tsconfig는 그대로) `upgraded`로 표시합니다.
+
+```bash
+node corpus/real/run.mjs              # every app (about an hour cold, 7.5 min with cached installs; ~47 GB of disk)
+node corpus/real/run.mjs --app kan    # one app; the other results are kept
+node corpus/real/analyze.mjs --write  # the blocker tables of corpus/real/README.md, from results.json
+node --test corpus/real/test.mjs      # the harness's own tests, no network (also in CI)
+```
+
+러너는 앱마다 고정 커밋을 받아 오고, Nest 11 버전 올림을 적용하고, 앱의 패키지 매니저로 라이프사이클 스크립트 없이 설치한 뒤, [`nest-ultrafast check --json`](./diagnostics#machine-readable-output)을 두 패스로 실행합니다. **as-is**는 그대로 끼워 넣었을 때의 수치이고, **ts6-config**는 as-is가 TypeScript 오류에서 멈춘 앱에만, 앱이 기대는 TypeScript 5 기본값을 tsconfig에 넣고 다시 검사합니다(소스는 그대로, tsconfig는 끝난 뒤 되돌림). 패스가 지원되면 엔진·네이티브 모드로 빌드합니다. 모든 결과는 `corpus/real/results.json`에 기록됩니다. 모든 패스의 모든 진단을 담되, 패스마다 처음 200개를 넘는 TypeScript 자체 오류는 TS 코드별 개수로만 남깁니다(전체 목록은 gitignore된 캐시에 있음). 2026-12-14에 macOS arm64(Apple M5, 32 GB, Node.js 26.13.0)에서 측정했습니다.
+
+**현재 상태: 두 패스 모두 42개 중 0개 빌드.** 측정한 41개는 모두 `check`에서 프론트엔드의 위치가 표시된 진단으로 멈춥니다. 연결 검사나 lowering까지 간 앱은 없으므로, 빌드하거나 실제 Nest와 비교한 앱도 없습니다. 1개는 저장소만으로는 설치할 수 없습니다(`install_error`).
+
+| 그대로 넣은 검사(as-is 패스)가 멈추는 곳 | Nest 12 앱 | upgraded 앱 |
+| --- | --- | --- |
+| `NU0000`: TypeScript 오류(그중 2개는 tsconfig만의 문제) | 4 | 20 |
+| 진입 파일 `main.ts`(모듈은 읽지 못함) | 9 | 1 |
+| `NU0008`: 프로젝트 구성 | 2 | 1 |
+| 모듈까지 읽음, 다른 진단 | 4 | 0 |
+| 설치 실패 | 1 | 0 |
+
+데이터가 말하는 것:
+
+- **TypeScript 5를 쓰는 앱에는 그대로 끼워 넣을 수 없습니다.** nest-ultrafast는 자체 TypeScript 6.0.3으로 타입 검사를 합니다. 그대로 두면 24개 앱이 `NU0000`에서 멈추고 그중 21개가 TypeScript 5.9를 씁니다. 24개 중 13개는 앱 자체의 `tsc --noEmit`이 통과합니다. 컴파일러 옵션(`strict`, `esModuleInterop`, `types`, `rootDir`, `ignoreDeprecations`)만 고치는 ts6-config 패스는 24개 중 9개를 통과시킵니다. [알려진 문제](./diagnostics#nu0000)를 참고하세요.
+- **패키지가 압도적입니다.** 앱마다 실행 시점에 import하는 패키지 중 nest-ultrafast가 재현하지 않는 것이 중앙값 22개(`@nestjs/*` 5개, 그 밖의 npm 패키지 16개)이고, 모두 합쳐 454개(`@nestjs/*` 21개, 서드파티 Nest 통합 23개, 그 밖의 npm 패키지 410개)입니다. 막는 앱 수로는 `@nestjs/swagger` 41개 중 32개, `@nestjs/schedule` 24개, `@nestjs/jwt` 22개, `@nestjs/throttler` 18개, `@nestjs/passport` 17개, passport-jwt 17개, zod 17개, helmet 16개, nestjs-pino 15개입니다.
+- **패키지를 하나씩 지원해서는 곧 빌드되는 앱이 없습니다.** 알려진 차단 요인을 막는 앱 수 순서대로 고치면 76번째 수정 전에는 알려진 차단 요인이 0인 앱이 하나도 없습니다. 애플리케이션 코드가 어떤 npm 패키지든 호출할 수 있다면, 같은 순서로 11번째 수정 뒤에 1개, 14번째 뒤에 3개, 20번째 뒤에 6개 앱이 0이 됩니다.
+- **부트스트랩이 첫 번째 코어 차단 요인입니다.** 진입 파일에서 `bootstrap()` 옆의 문장(13개 앱), `.catch()` 같은 다른 형태로 부르는 `bootstrap()`(11개), 설정에서 읽는 listen 포트(11개), `bootstrap()` 안의 다른 코드(9개), `app.use()` 미들웨어(8개), `app.get(ConfigService)`나 `app.get(Logger)`(8개)입니다.
+- **버전을 올린 Nest 11 앱**은 모두 설치되지만 22개 중 13개는 대체 방법이 필요했습니다(`--legacy-peer-deps`나 engines 검사 끄기. Nest 12 앱은 20개 중 2개). 20개는 설치된 Nest나 TypeScript를 peer 범위에서 제외하는 의존성이 있고, 9개는 버전을 올린 뒤 자체 `tsc`가 실패합니다. 코퍼스는 올리기 전 상태를 측정하지 않으므로 이는 상한입니다. 그 밖에는 Nest 12 앱과 같은 차단 요인에 부딪힙니다.
+
+알려진 차단 요인은 **하한**입니다. TypeScript 오류나 프론트엔드가 읽지 못하는 `main.ts`가 나머지보다 먼저 프론트엔드를 멈추므로, 하니스는 각 앱이 소스에서 실행 시점에 import하는 패키지도 셉니다. 이 수치로 정한 것은 [로드맵](./roadmap#next)에 있습니다. 앱별 표는 모두 [corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md)에 있습니다.
+
+이 코퍼스에는 차등 테스트 케이스가 없습니다. 42개 중 데이터베이스나 Redis 없이 시작하는 앱은 3개뿐이고, 데이터베이스 없이 실제 Nest가 죽는 앱은 일치할 수 없기 때문입니다. CI는 하니스의 테스트만 실행합니다. 코퍼스 자체는 네트워크와 GitHub 러너보다 많은 약 47 GB의 디스크가 필요해 직접 실행합니다.
+
 ## CI {#ci}
 
 `.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행되며, job은 여섯 개입니다.
 
-1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`, `node difftest/observe.mjs --native`
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `node --test corpus/real/test.mjs`([실제 앱 코퍼스](#the-real-app-corpus) 하니스의 테스트, 네트워크 없음), 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`, `node difftest/observe.mjs --native`
 2. **difftest (engine mode, the default)**: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`를 실행합니다.
 3. **corpus parity (matching apps, engine and native mode)**: `corpus/results.json`에 모드별로 `matches`로 커밋된 모든 앱을 새 `results.json`에서 두 모드로 다시 빌드하고, 각 앱이 `matches`로 커밋된 모든 모드에서 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
 4. **rust-version (1.88)**: 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`

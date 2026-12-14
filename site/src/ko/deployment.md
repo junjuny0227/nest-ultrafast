@@ -38,6 +38,8 @@ npx nest-ultrafast check            # or --app path/to/app
 | 1 | `build`가 실패합니다. 빌드가 출력하는 것과 글자 그대로 같은, 위치가 표시된 [진단](./diagnostics)을 출력합니다 |
 | 2 | 애플리케이션을 살펴볼 수 없습니다. `--app`에 디렉터리가 없거나, Node.js나 프론트엔드가 없거나, 사용법 오류입니다 |
 
+`main`에서는(0.2.1에는 없음) `check --json`이 같은 결과를 같은 종료 상태로 stdout에 JSON 문서 하나로 출력해, 도구가 읽을 수 있습니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요.
+
 ## 다른 플랫폼용 빌드 {#build-for-another-platform}
 
 빌드는 프로그램을 엔진에 붙일 뿐이고, 프로그램은 모든 플랫폼에서 같습니다. 그래서 다른 플랫폼용으로 빌드할 때는 그 플랫폼의 엔진만 있으면 되고, 크로스 컴파일러도 cargo도 필요 없습니다. Mac이나 glibc Linux CI 러너에서 최소 컨테이너가 실행할 정적 Linux 바이너리를 만들 수 있습니다.

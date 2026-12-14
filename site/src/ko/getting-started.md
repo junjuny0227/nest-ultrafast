@@ -117,7 +117,14 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 | `--debug` | `--native`와 함께: 생성된 크레이트를 `--release` 없이 빌드(더 빨리 컴파일됨) |
 | `--engine` | 폐기 예정: 엔진 모드가 기본입니다. 기존 스크립트가 계속 동작하도록 받아들이며, `--native`나 `--debug`와 함께 쓸 수 없음 |
 
-`nest-ultrafast check`는 `--app`만 받습니다. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용합니다.
+`nest-ultrafast check`는 `--app`과, `main`에서(0.2.1에는 없음) `--json`을 받습니다. `--json`은 결과를 같은 종료 상태로 stdout에 JSON 문서 하나로 출력하므로 스크립트와 CI에서 읽기 좋습니다.
+
+```bash
+$ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
+{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+```
+
+지원하지 않는 앱은 `"status":"unsupported"`, 단계, 위치가 표시된 모든 진단을 줍니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용합니다. 타입 검사는 nest-ultrafast 자체의 TypeScript 6.0.3으로 합니다. 그래서 TypeScript 5용으로 쓴 tsconfig는 앱 자체의 `tsc`가 통과해도 [`NU0000`](./diagnostics#nu0000)에서 멈출 수 있습니다. [로드맵](./roadmap#next)이 가장 먼저 다루는 알려진 문제입니다.
 
 설치된 CLI는 프론트엔드를 `nest-ultrafast` 패키지에서, 엔진을 자기 옆, 즉 `@nest-ultrafast/<platform>`에서 찾으며, 두 패키지의 버전이 같아야 합니다. 체크아웃에서 빌드한 CLI는 그 체크아웃의 `frontend/index.mjs`, 엔진 `target/release/nest-ultrafast-engine`, 그리고 `--native`일 때 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`을 설정하세요. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제이고 어떻게 고치는지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다.
 

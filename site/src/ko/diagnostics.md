@@ -50,6 +50,15 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
 
+타입 검사는 애플리케이션의 TypeScript가 아니라 nest-ultrafast 자체의 TypeScript(6.0.3)로 합니다. `NU0000`은 다른 무엇보다 먼저 프론트엔드를 멈추므로, 이 오류가 난 앱에는 그 뒤에 진단이 더 있을 수 있습니다.
+
+::: warning 알려진 문제
+[실제 앱 코퍼스](./verification#the-real-app-corpus)가 찾았고, 아직 고치지 않았으며, [로드맵](./roadmap#next)에서 가장 먼저 다룹니다.
+
+- **TypeScript 5용으로 쓴 tsconfig.** TypeScript 6은 tsconfig가 `strict`를 정하지 않으면 켜고, `types`에 없는 `@types` 패키지는 포함하지 않으며, CommonJS를 항상 interop하고(`esModuleInterop`), 추론할 수 없는 곳에서는 `rootDir`을 요구하며, `baseUrl`과 `moduleResolution: node`를 폐기 예정으로 보고합니다. 그래서 자체 TypeScript 5로는 타입 검사를 통과하는 앱도 여기서 멈출 수 있습니다. 실제 앱 42개 중 24개가 그랬고, 그중 13개는 앱 자체의 `tsc`가 통과했습니다(그중 하나는 다음 문제). tsconfig에 이 옵션들을 정해 주면 24개 중 9개가 `NU0000`을 넘었습니다.
+- **`declarationMap`에서 나는 `TS5069`, nest-ultrafast의 버그.** 프론트엔드는 메모리 안에서 출력하려고 `composite: false`를 설정하지만 tsconfig의 `declarationMap`은 켜 둡니다. 그래서 자체 `tsc`가 통과하는 앱도 `TS5069`(`declaration`이나 `composite` 없는 `declarationMap`)를 받을 수 있습니다. 실제 앱 2개가 그랬습니다.
+:::
+
 ## NU0001: 지원하지 않는 데코레이터 {#nu0001}
 
 nest-ultrafast가 번역하지 않는 데코레이터, 사용했지만 호출하지 않은 데코레이터, `@Controller()` 없이 모듈에 등록한 컨트롤러, 또는 한 핸들러에 붙은 둘 이상의 라우트 데코레이터입니다. 번역하는 것은 `@Module`, 옵션 없는 `@Injectable()`, `@Controller`, 라우트 데코레이터, `@HttpCode`, `@Header`, NU0003의 파라미터 데코레이터, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, 메타데이터 데코레이터, `ClassSerializerInterceptor`, 엔티티의 class-transformer `@Exclude`/`@Expose`/`@Transform`입니다.
@@ -267,6 +276,21 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 ```
 
 cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``로 멈춥니다.
+
+## 기계가 읽는 출력: `check --json` {#machine-readable-output}
+
+`main`에 있으며 아직 배포하지 않았습니다(0.2.1에는 없음). `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 10개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
+
+```bash
+$ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
+{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+$ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+$ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
+{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+```
+
+[실제 앱 코퍼스](./verification#the-real-app-corpus)가 모든 앱에서 이 출력을 읽습니다.
 
 ## 설치와 명령줄 오류 {#installation-and-command-line-errors}
 

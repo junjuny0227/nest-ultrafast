@@ -38,6 +38,8 @@ npx nest-ultrafast check            # or --app path/to/app
 | 1 | `build` would fail; prints the same located [diagnostics](./diagnostics) a build prints, word for word |
 | 2 | nest-ultrafast could not look at the application: no directory at `--app`, no Node.js, no frontend, or a usage error |
 
+On `main` (not in 0.2.1), `check --json` prints the same outcome as one JSON document on stdout, with the same exit status, for tools that read it: see [machine-readable output](./diagnostics#machine-readable-output).
+
 ## Build for another platform
 
 A build only attaches the program to an engine, and the program is the same for every platform. So building for another platform needs that platform's engine and nothing else: no cross compiler, no cargo. A Mac or a glibc Linux CI runner can make the static Linux binary a minimal container runs.

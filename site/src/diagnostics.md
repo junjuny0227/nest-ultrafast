@@ -50,6 +50,15 @@ error[NU0000]: TS2322: Type 'string' is not assignable to type 'number'.
   --> src/main.ts:1:7
 ```
 
+The type check uses nest-ultrafast's own TypeScript (6.0.3), not the application's. `NU0000` stops the frontend before anything else, so an app that hits it may have more diagnostics behind it.
+
+::: warning Known issues
+Found by the [real-app corpus](./verification#the-real-app-corpus), not fixed yet, and first on the [roadmap](./roadmap#next):
+
+- **A tsconfig written for TypeScript 5.** TypeScript 6 turns `strict` on when the tsconfig leaves it unset, includes no `@types` package unless `types` lists it, always interops CommonJS (`esModuleInterop`), wants `rootDir` where it cannot infer it, and reports `baseUrl` and `moduleResolution: node` as deprecated. An app that type-checks with its own TypeScript 5 can stop here: 24 of the 42 real apps did, and on 13 of them the app's own `tsc` passed (one of those is the next issue). Setting those options in the tsconfig got 9 of the 24 past `NU0000`.
+- **`TS5069` on `declarationMap`, a nest-ultrafast bug.** The frontend sets `composite: false` to emit in memory but leaves the tsconfig's `declarationMap` on, so an app whose own `tsc` passes can get `TS5069` (`declarationMap` without `declaration` or `composite`); 2 real apps did.
+:::
+
 ## NU0001: unsupported decorator {#nu0001}
 
 A decorator that nest-ultrafast does not translate, a decorator that is used but not called, a controller listed in a module without `@Controller()`, or more than one route decorator on a handler. Translated: `@Module`, `@Injectable()` (without options), `@Controller`, the route decorators, `@HttpCode`, `@Header`, the parameter decorators of NU0003, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, metadata decorators, `ClassSerializerInterceptor` and class-transformer's `@Exclude`/`@Expose`/`@Transform` on entities.
@@ -267,6 +276,21 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 ```
 
 A `--native` build on a machine without cargo stops with ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
+
+## Machine-readable output: `check --json` {#machine-readable-output}
+
+On `main`, not yet released (0.2.1 does not have it): `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` (macOS arm64, 2026-12-15); the unsupported line holds all 10 diagnostics of the test fixture, two shown here, with the help text cut:
+
+```bash
+$ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
+{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+$ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"bootstrap supports `NestFactory.create(AppModule)`, ...","line":6,"message":"`app.enableCors();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+$ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
+{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+```
+
+The [real-app corpus](./verification#the-real-app-corpus) reads this output for every app.
 
 ## Installation and command-line errors {#installation-and-command-line-errors}
 

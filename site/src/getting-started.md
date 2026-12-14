@@ -117,7 +117,14 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 | `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
 | `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
 
-`nest-ultrafast check` takes only `--app`. The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`).
+`nest-ultrafast check` takes `--app` and, on `main` (not in 0.2.1), `--json`, which prints the outcome as one JSON document on stdout with the same exit status, for scripts and CI:
+
+```bash
+$ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
+{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+```
+
+An unsupported app gives `"status":"unsupported"`, the stage and every diagnostic with its location; see [machine-readable output](./diagnostics#machine-readable-output). The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`). It is type-checked with nest-ultrafast's own TypeScript 6.0.3: a tsconfig written for TypeScript 5 can stop at [`NU0000`](./diagnostics#nu0000) although the app's own `tsc` passes, a known issue the [roadmap](./roadmap#next) takes on first.
 
 An installed CLI finds the frontend in the `nest-ultrafast` package and the engine next to itself in `@nest-ultrafast/<platform>`; both must be the same version. A CLI built in a checkout finds `frontend/index.mjs`, the engine `target/release/nest-ultrafast-engine` and, for `--native`, `crates/nest-ultrafast-runtime` in that checkout. `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` and `NEST_ULTRAFAST_RUNTIME` point elsewhere. A missing engine, an engine of another LIR version or a file that is not an engine fails the build with a message that says which and how to fix it; there is no silent fallback to cargo.
 

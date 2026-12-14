@@ -32,11 +32,17 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
     0.2.1로 배포: [테스트한 범위 버전 정책](./packages#version-policy). 지원하는 모든 패키지, 그 패키지가 실행하는 패키지, Nest 코어가 정확한 버전 하나 대신 테스트한 버전부터 다음 메이저 전까지(0.x는 다음 마이너 전까지) 받아들이며, Nest 코어는 `>=12.6.2 <13.0.0`입니다([알려진 차이](./compatibility#what-the-behavior-is-compared-against)). [매일 실행하는 drift 워크플로](./verification#the-drift-workflow)가 범위 안의 최신 버전을 두 모드로 차등 테스트합니다.
 
+    0.2.1 이후 `main`에 추가: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개와, 이를 위한 `nest-ultrafast check --json`. **42개 중 아직 빌드되는 앱은 없으며**, 순위를 매긴 차단 요인이 다음 일을 정했습니다.
+
 ## 다음 {#next}
 
-13. **M9**의 나머지: nestjs/nest 샘플 옆에 실제 Nest 앱 코퍼스를 두고, 그 앱들이 필요로 하는 TypeORM, Swagger, Passport 같은 패키지를 지원합니다.
-14. **예외 필터**와 남은 코어 부트스트랩 호출: Nest 기본값이 아닌 `NestFactory.create()` 옵션(`cors: true`, `logger` 등), server-sent events, 독립 실행 애플리케이션 컨텍스트.
-15. 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, 그리고 nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
+2026-12-14, 실제 앱 코퍼스를 보고 소유자가 다음 단계를 정했습니다.
+
+13. **값싼 수정을 먼저 하고, 실제 앱 코퍼스를 다시 측정합니다.** TypeScript 5용으로 쓴 tsconfig와의 호환(그대로 두면 24개 앱이 `NU0000`에서 멈추고, 그중 13개는 앱 자체의 `tsc`가 통과), 실제 앱이 쓰는 `main.ts`/부트스트랩 형태(가장 많은 앱을 막는 코어 요인: `bootstrap()` 옆의 문장 13개 앱, 다른 형태로 부르는 `bootstrap()` 11개, 설정에서 읽는 listen 포트 11개), 그리고 `TS5069` 버그(`composite: false`인데 `declarationMap`을 남겨 둠, 2개 앱)입니다. 이것이 먼저인 이유: 알려진 차단 요인은 하한입니다. TypeScript 오류나 프론트엔드가 읽지 못하는 `main.ts`가 그 뒤의 모든 것을 가리기 때문입니다. 이 수정들은 값싸고, 다음 측정이 그 뒤에 무엇이 있는지 보여 줍니다.
+14. **병행해서 JavaScript 인터롭 스파이크**: 실제 npm 패키지 코드를 실행하는 JavaScript 엔진을 바이너리에 넣는 실험입니다. 데이터가 그쪽을 가리킵니다. 막는 앱 수 순서대로 패키지를 하나씩 지원하면 76번째 수정 전에는 알려진 차단 요인이 0인 앱이 하나도 없지만, 임의의 npm 호출을 허용하면 11번째 수정 뒤에 1개, 20번째 뒤에 6개 앱이 0이 됩니다. 스파이크는 약속이 아니라 실험이며, 그 결과가 인터롭을 다음 마일스톤으로 삼을지 정합니다.
+15. **다음이 아닌 것: 패키지별 지원**(Swagger부터). `@nestjs/swagger`가 가장 많은 앱(41개 중 32개)을 막지만, 그것만 지원해서는 빌드되는 앱이 하나도 생기지 않습니다.
+
+그 뒤: **예외 필터**와 남은 코어 부트스트랩 호출(Nest 기본값이 아닌 `NestFactory.create()` 옵션, 예를 들어 `cors: true`와 `logger`, server-sent events, 독립 실행 애플리케이션 컨텍스트), 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 
 ## 호환성 원장 {#the-compatibility-ledger}
 
