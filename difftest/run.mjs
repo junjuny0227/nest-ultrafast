@@ -16,6 +16,11 @@
 //
 // Every app runs in both modes. An app that works in one mode only is listed in
 // `excluded` below with the reason, so a full run says what it skips.
+//
+// Both servers start in the app's directory (where `@nestjs/config` finds `.env`),
+// with this process's environment plus `PORT`. `cases/<app>.env.json`, if there is
+// one, adds variables to both (`{ "NAME": "value" }`): what the environment of a
+// deployment sets besides the app's env files.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +41,7 @@ async function main() {
   const requested = args.filter((arg) => arg !== '--native' && arg !== '--engine');
   let apps = requested;
   if (apps.length === 0) {
-    const all = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5)).sort();
+    const all = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json')).map((f) => f.slice(0, -5)).sort();
     apps = all.filter((app) => !(app in excluded[mode]));
     for (const [app, reason] of Object.entries(excluded[mode])) console.log(`skipped in ${mode} mode: ${app} (${reason})`);
   }
@@ -52,12 +57,14 @@ async function main() {
 async function runApp(app, native) {
   const appDir = path.join(root, 'difftest', 'apps', app);
   const cases = JSON.parse(fs.readFileSync(path.join(casesDir, `${app}.json`), 'utf8'));
+  const envFile = path.join(casesDir, `${app}.env.json`);
+  const env = fs.existsSync(envFile) ? JSON.parse(fs.readFileSync(envFile, 'utf8')) : {};
   console.log(`\n== ${app}: ${cases.length} cases (${native ? 'native' : 'engine'})`);
 
   buildOracle(appDir);
   const mode = native ? ['--native'] : [];
   run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
-  return runCases(appDir, cases);
+  return runCases(appDir, cases, { env });
 }
 
 stopOnSignal();

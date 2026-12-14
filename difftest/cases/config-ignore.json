@@ -1,0 +1,8 @@
+[
+  {"name": "get: the process's variable", "method": "GET", "path": "/get/SHARED"},
+  {"name": "get: a variable only the ignored file has", "method": "GET", "path": "/get/FROM_FILE"},
+  {"name": "get: the process's variable", "method": "GET", "path": "/get/REGION"},
+  {"name": "getOrThrow: a variable only the ignored file has", "method": "GET", "path": "/throw/FROM_FILE"},
+  {"name": "process.env without the file", "method": "GET", "path": "/env/x"},
+  {"name": "a useFactory provider without the file", "method": "GET", "path": "/settings"}
+]

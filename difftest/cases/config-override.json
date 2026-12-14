@@ -1,0 +1,12 @@
+[
+  {"name": "get: skipProcessEnv: an env variable is not read", "method": "GET", "path": "/get/SHARED"},
+  {"name": "get: skipProcessEnv: nor one only the file has", "method": "GET", "path": "/get/FROM_FILE"},
+  {"name": "get: an async load factory saw the overridden variable", "method": "GET", "path": "/get/fromLoad"},
+  {"name": "get: registerAs with a function passed by name", "method": "GET", "path": "/get/region"},
+  {"name": "get: a comparison in it", "method": "GET", "path": "/get/region.upper"},
+  {"name": "get: skipProcessEnv: not even PATH", "method": "GET", "path": "/get/PATH"},
+  {"name": "getOrThrow: skipProcessEnv makes an env variable missing", "method": "GET", "path": "/throw/SHARED"},
+  {"name": "process.env: override replaced the process's value", "method": "GET", "path": "/env/x"},
+  {"name": "a useFactory provider read process.env after the env file", "method": "GET", "path": "/settings"},
+  {"name": "ConfigModule imported by itself gives a feature module the same ConfigService", "method": "GET", "path": "/feature"}
+]

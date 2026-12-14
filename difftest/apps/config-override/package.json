@@ -1,0 +1,25 @@
+{
+  "name": "config-override-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: @nestjs/config `forRoot({ override: true, skipProcessEnv: true })` with the default `.env` of the working directory, an async `load` factory declared as a function, a `registerAs()` factory passed by name, a `useFactory` provider that reads `process.env`, and a feature module that imports `ConfigModule` by itself. difftest/cases/config-override.env.json sets the variables the process starts with.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

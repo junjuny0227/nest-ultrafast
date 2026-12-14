@@ -1,0 +1,25 @@
+{
+  "name": "config-ignore-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: @nestjs/config `forRoot({ ignoreEnvFile: true, isGlobal: true })` next to a `.env` that is not read; `ConfigService` answers from the process's environment only.",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

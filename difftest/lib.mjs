@@ -37,11 +37,12 @@ export function buildOracle(appDir) {
  *
  * Without `port`, both servers run at once on free ports passed as `PORT`. An app that
  * listens on a fixed port (most nestjs/nest samples: `app.listen(3000)`) gets `port`:
- * then the oracle runs alone and answers every case, then the candidate does.
+ * then the oracle runs alone and answers every case, then the candidate does. `env`
+ * adds variables to the environment both start with.
  */
-export async function runCases(appDir, cases, { entry = 'dist/main.js', port, log = console.log } = {}) {
-  const startOracle = (p) => start('nest (node)', process.execPath, [entry], appDir, p);
-  const startCandidate = (p) => start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, p);
+export async function runCases(appDir, cases, { entry = 'dist/main.js', port, log = console.log, env = {} } = {}) {
+  const startOracle = (p) => start('nest (node)', process.execPath, [entry], appDir, p, env);
+  const startCandidate = (p) => start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, p, env);
   let expected;
   let actual;
   if (port === undefined) {
@@ -113,10 +114,10 @@ export function run(command, args, cwd, label) {
   }
 }
 
-async function start(label, command, args, cwd, port) {
+async function start(label, command, args, cwd, port, env = {}) {
   if (await canConnect(port)) throw new Error(`${label}: port ${port} is already in use`);
   const started = performance.now();
-  const child = spawn(command, args, { cwd, env: { ...process.env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(command, args, { cwd, env: { ...process.env, ...env, PORT: String(port), NO_COLOR: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   children.add(child);
   const output = { stdout: '', last: performance.now() };
   child.stdout.setEncoding('utf8');
