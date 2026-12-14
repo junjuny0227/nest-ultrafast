@@ -574,7 +574,8 @@ Most corpus apps that do not build are blocked by a package rather than by Nest'
 reproduced like Express's and Nest's, and checked the same way. M5 adds the layer those
 packages go into, and three packages: `@nestjs/serve-static`, `@nestjs/cache-manager` and
 `@nestjs/event-emitter`. M9 adds `@nestjs/observe`, which the default `nest new` app
-wires ([below](#nestjsobserve)).
+wires ([below](#nestjsobserve)), and `@nestjs/config`, the package real applications
+use most ([below](#nestjsconfig)).
 
 ### One module per package, in each half
 
@@ -625,6 +626,10 @@ registry:
 | injectable | `EventEmitter2` as a parameter type, `@Inject(CACHE_MANAGER)`, `Cache` | `injectables`: the token (IR `Token::Package`) and the methods translated code may call on it | `classes`: the token's class; the module's providers resolve it | `di::call` reaches the methods through the factory's dispatch |
 | enhancer class | `@UseInterceptors(CacheInterceptor)`, `APP_INTERCEPTOR` with `useClass` | `enhancers`: by class only (IR `Enhancer::Package`); `new CacheInterceptor()` is NU0010 | `classes` (its constructor parameters, resolved with Nest's rules) and `rust_enhancer` (the interceptor made from the container's instance) | `pipeline::Interceptor` |
 | decorator | `@CacheTTL()`, `@CacheKey()`, `@OnEvent()` | `decorators`: `metadata` ones are `SetMetadata` (read by the `Reflector`), `method` ones are recorded on the method (IR `Method.decorators`) | `data`: what the whole program contributes (every `@OnEvent()` listener), printed by `rust_items` as Rust statics | a lifecycle hook of the package's class uses them with `di::discovered()` |
+| configuration factory (M9) | `load: [databaseConfig]`, `ConfigModule.forFeature(catsConfig)` | a module reader's `context.provide(provider)`: an IR `useFactory` provider of the call's module, its function compiled by `compileFactory` like the application's own | `module`: classes whose dependencies are those providers' tokens | the core calls the factory; the package's class gets its value |
+| static module (M9) | `imports: [ConfigModule]` | `staticModules`: one IR `package` record with the method `''`, however often it is imported | `module` of that record | |
+| top-level call (M9) | `export default registerAs('database', () => ({ ... }))` | `topLevel`: allowed at the top level of a file; the reader that uses the result checks the call | | |
+| start (M9) | `ConfigModule.forRoot()` reading `.env` | | `rust_start` (engine: `start`): what runs before the application's code, from the package's `data` | a function the generated `main()` (or the engine) calls first |
 | factory (M9) | `export const { ObserveModule, ObserveInstrument } = createObserveModule()` | `factories`: a function called once at the top level of a file and destructured; its result's properties are modules (`ObserveModule.forRoot()` is read by `modules.ObserveModule`) or the `instrument` of `NestFactory.create()` (IR `bootstrap.instrument`) | `data` reads `bootstrap.instrument` | a hook of the module's class installs a `log::RequestHook` |
 
 `di::discovered()` is Nest's `DiscoveryService`: the class instances of every module's
@@ -772,6 +777,69 @@ it is linked); **accepting the wiring and doing nothing** (the trace ids and the
 notice are observable, and keys set in production would silently send nothing);
 **rejecting the default app** (the first thing a NestJS user builds would not build).
 
+### @nestjs/config
+
+`@nestjs/config` 12.1.1 (the current release, for `@nestjs/common` 11 and 12) is in
+most real applications. What it does is reproduced from its source and compared with
+it, not translated:
+
+- **Env files, before anything runs.** `ConfigModule.forRoot()` reads its env files
+  while the module that calls it loads, before `NestFactory.create()`: `envFilePath`
+  (a path or a list, relative to the working directory), else `.env` of the working
+  directory, skipping files that do not exist. Each file is parsed by dotenv 18.0.3's
+  `parse` (the package's default parser: the regular-expression one), which the runtime
+  matches with a small backtracking matcher of that one expression, so its odd cases
+  (`KEY\n=value`, an unterminated quote, `NAME: value`) come out the same;
+  `tests/config.rs` compares it with dotenv on 1,861 generated files. The first file
+  that defines a variable wins; a value with a NUL character ends the application.
+  Each variable is assigned to `process.env` unless the process already has it (an
+  empty string counts), or always with `override: true`. The binary runs this first
+  thing (`Package::rust_start`, the engine's `start`), so `app.listen(process.env.PORT
+  ?? 3000)` and every factory see the files' variables, as in Node.
+- **`process.env` is the runtime's.** `crates/nest-ultrafast-runtime/src/env.rs` is
+  the process's environment plus what was assigned since; translated code reads it
+  with `process.env.NAME` (a core expression since IR 12: `@nestjs/config` factories
+  are full of it, and so are services), and the listen port and Observe read it too.
+  Nothing writes it but the env files.
+- **The configuration.** A `load` factory, `forFeature()`'s factory and the function
+  `registerAs(name, fn)` wraps are application code, translated like a `useFactory`
+  (the frontend's `compileFactory`) and made providers of the call's module under
+  Nest's tokens (`CONFIGURATION(name)`). The module's `ConfigService` class injects
+  them and merges their values into the one configuration object of the process (the
+  package's global `CONFIGURATION_TOKEN`), as its `CONFIGURATION_LOADER` does: a
+  `registerAs` value under its name (`setProperty`), a plain factory's into the root
+  (`Object.assign`). Every `ConfigService` is the same instance in Nest, so the
+  runtime keeps the state in the process and each instance answers the same.
+- **`get(path, default)`** looks the property path (es-toolkit's `toPath`: `a.b`,
+  `a[0]`, a key that exists as it is) up in the configuration, then in `process.env`
+  (unless `skipProcessEnv`), then gives the default (`{ infer: true }` is not one);
+  a path never reaches a member of a built-in prototype (`constructor`, `toString`).
+  `getOrThrow` throws Nest's `TypeError: Configuration key "x" does not exist`, a 500
+  from a handler. `cache: true` changes nothing observable: it caches values of
+  `process.env`, which nothing changes after startup.
+
+`ConfigModule.forRoot()` is global with `isGlobal`; `forFeature()` and `ConfigModule`
+imported by itself provide `ConfigService` to the importing module. The difftest apps
+`config` (two env files, every parser case it found, `load` with a plain factory and
+`registerAs()`, `forFeature()`, paths, defaults, `getOrThrow`, `process.env` directly),
+`config-override` (`override`, `skipProcessEnv`, an async factory, `ConfigModule` by
+itself) and `config-ignore` (`ignoreEnvFile`) run both servers in the app's directory,
+with variables of the process from `difftest/cases/<app>.env.json`.
+
+**Not reproduced, and rejected where it is written (`NU0010`):** `expandVariables`
+(dotenv-expand), `validate`, `validationSchema` and `validationOptions` (the
+environment is not validated), a custom `parser`, a second `forRoot()`, `set()`,
+`changes$` and any other `ConfigService` member, and injecting a namespace by its
+`KEY` (`@Inject(databaseConfig.KEY)`: inject `ConfigService` and `get('database')`
+instead). Rejected alternatives: **porting dotenv's parser as hand-written rules**
+(its expression decides results through backtracking, `\s*` crossing lines and quotes
+searched across the file; rules written from reading it missed cases a matcher of the
+expression does not); **reading the env files at build time** (a binary is deployed
+with another `.env`, or none, and Nest reads it where the process runs);
+**evaluating configuration factories in the frontend** (they read `process.env`, which
+only exists at run time); **a mini language for factories** (the core's `useFactory`
+lowering already runs them in both backends).
+
 ### Options of `NestFactory.create()`
 
 `bootstrap.mjs` reads the options object property by property, and nothing is
@@ -859,13 +927,15 @@ directory (`FsPath::Cwd`).
 
 A package's support is written against, and difftested with, specific installed
 versions, which the package module lists: `@nestjs/serve-static` 12.1.1,
-`@nestjs/cache-manager` 12.0.5, `@nestjs/event-emitter` 12.0.3, and one range,
+`@nestjs/cache-manager` 12.0.5, `@nestjs/event-emitter` 12.0.3, `@nestjs/config`
+12.1.1 (exact, like the others: two releases in 60 days), and one range,
 `@nestjs/observe` `>=0.3.30 <0.4.0`. The frontend reads the
 installed `package.json` next to the declaration it resolved, and also checks the
 packages the support reproduces, resolved the way Node loads them from it (for
 serve-static: `express`, then its `serve-static` 2.2.1, `send` 1.2.1, `mime-types`
 3.0.2, `mime-db` 1.54.0; for cache-manager: `cache-manager` 7.2.9, then its `keyv`
-5.6.0; for event-emitter: `eventemitter2` 6.4.9). Any other version fails the build with `NU0010` at the call,
+5.6.0; for event-emitter: `eventemitter2` 6.4.9; for config: `dotenv` 18.0.3, then
+`es-toolkit` 1.53.1). Any other version fails the build with `NU0010` at the call,
 rather than produce a binary that may answer differently. Supporting a new version
 means rerunning the difftest against it and adding it to the list; exact versions, not
 ranges, because only those were compared.
@@ -1000,7 +1070,8 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 2: LIR 1 had no enhancers, entities or packages)
+**Versioning.** `LIR_VERSION` (now 3: LIR 1 had no enhancers, entities or packages,
+LIR 2 no `process.env` global)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -1311,8 +1382,9 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all twelve apps match real Nest in
-engine mode (564/564 cases, the default `nest new` app included since M9), and so do the
+Everything the native backend runs: in difftest, all fifteen apps match real Nest in
+engine mode (656/656 cases, the default `nest new` app and the three `@nestjs/config`
+apps included since M9), and so do the
 14 wiring errors, the 3 shutdown signals and the 6 checks of Observe's log lines
 (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, engine mode by default; `--native` runs the same checks on the
@@ -1607,7 +1679,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-10: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+12: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -1618,7 +1690,9 @@ bootstrap's global prefix and exclusions, shutdown hooks, `module.hot` and the e
 record, the call of a supported package's dynamic module; version 9 the
 `new Promise(resolve => setTimeout(resolve, ms))` expression; version 10 a package's
 tokens (`Token::Package`), enhancer classes (`Enhancer::Package`) and method decorators
-(`Method.decorators`)). On the Rust side it is
+(`Method.decorators`); version 11 `bootstrap.instrument`; version 12 the `process.env`
+global call, `useFactory` providers in a package module's `providers`, and the method
+`''` of a package module imported by itself). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 

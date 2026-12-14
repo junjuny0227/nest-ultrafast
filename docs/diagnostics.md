@@ -215,6 +215,11 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   `console.error` and `console.warn`) of the global objects, `Object.assign(target,
   ...sources)`, and `randomUUID()` (no options) imported from `node:crypto` or
   `crypto`, a version-4 UUID from the operating system's random source;
+- `process.env.NAME` and `process.env['NAME']` (M9): one variable, a string or
+  `undefined`, read from the environment the binary started with plus what
+  `@nestjs/config` assigned from env files when the application loaded (see
+  [NU0010](#nu0010-unsupported-package-api-or-version)). `process.env` itself, a
+  computed name and any assignment are reported;
 - `new X(...)` of a class of the application that is not a provider (an entity or a
   DTO): its fields, constructor (assignments and `Object.assign(this, ...)`) and getters
   are translated, and its instances keep their class for `ClassSerializerInterceptor`.
@@ -301,6 +306,8 @@ Other messages:
   ``` `new HttpException()` takes a response, a status and optional options ```,
   ``` `new NotFoundException()` takes at most two arguments ```, `spread arguments are not supported`
 - ``` `x` is not a parameter or a local of this method ```
+- ``` `process.env` is supported only as `process.env.NAME` or `process.env['NAME']` here, a read of one variable ```,
+  ``` assigning to `process.env` is not supported: it is read only here ```
 - `` `new` is supported for classes of this application only `` (`new Date()`, a
   package's class), ``` `randomUUID()` is supported without options here ```,
   ``` `Object.assign()` needs a target ```
@@ -618,6 +625,7 @@ checks two things where the package is used:
 | `@nestjs/serve-static` | 12.1.1 | `express` (any 5.x, as the core), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
 | `@nestjs/cache-manager` | 12.0.5 | `cache-manager` 7.2.9, `keyv` 5.6.0 | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
 | `@nestjs/event-emitter` | 12.0.3 | `eventemitter2` 6.4.9 | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
+| `@nestjs/config` | 12.1.1 | `dotenv` 18.0.3, `es-toolkit` 1.53.1 | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` (a range, [why](architecture.md#version-policy)) | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
@@ -750,6 +758,60 @@ nest-ultrafast: the environment configures @nestjs/observe to connect and send t
 
 (`OBSERVE_ENDPOINT is set and names a collector`; `..., which is empty` for a key set to
 an empty string). The values are never printed.
+
+For `@nestjs/config`, each of these was produced by `nest-ultrafast check` on a copy of
+`difftest/apps/config` with one change:
+
+```
+error[NU0010]: `expandVariables` is not supported yet: nest-ultrafast reads env files without dotenv-expand
+  --> src/app.module.ts:14:7
+error[NU0010]: `validate` is not supported yet: nest-ultrafast does not validate the environment
+  --> src/app.module.ts:14:7
+error[NU0010]: `parser` is not supported: nest-ultrafast reads env files with dotenv's parser, the package's default
+  --> src/app.module.ts:14:7
+error[NU0010]: only one `ConfigModule.forRoot()` per application is supported
+  --> src/cats/cats.module.ts:7:50
+error[NU0010]: `set()` of `ConfigService` (@nestjs/config) is not supported yet
+  --> src/app.controller.ts:24:17
+   = help: nest-ultrafast supports `get()`, `getOrThrow()` of `ConfigService`
+error[NU0010]: injecting `KEY` of @nestjs/config is not supported yet
+  --> src/cats/cats.controller.ts:7:63
+   = help: nest-ultrafast injects `ConfigService` of @nestjs/config
+error[NU0010]: `registerAs()` is supported with a string name here
+  --> src/cats/cats.config.ts:3:38
+error[NU0010]: `{ a: 1 } as never` (load[2]) is not supported: a configuration factory is a function, or `registerAs(name, function)`, here
+  --> src/app.module.ts:15:45
+error[NU0010]: `envFilePath`: ``.env.${process.env.NODE_ENV}`` is not a literal
+  --> src/app.module.ts:14:21
+error[NU0010]: @nestjs/config 12.1.0 is installed; nest-ultrafast supports 12.1.1
+  --> src/app.module.ts:11:5
+```
+
+(`validationSchema` and `validationOptions` get the `validate` message.) The code of a
+configuration factory is application code: what the subset does not cover is an
+`NU0004` in the factory's file (`process.env.DATABASE_NAME?.trim()`: ``optional
+chaining is not supported yet``), and a module that injects `ConfigService` without
+seeing a `ConfigModule` is Nest's own `NU0009` (``Nest can't resolve dependencies of
+the CatsController (?). Please make sure that the argument ConfigService at index [0]
+is available in the CatsModule module.``). Other messages: ``` `x` is not an option of
+`ConfigModule.forRoot()` that nest-ultrafast supports ```, ``` `isGlobal` must be
+`true` or `false` here ``` (each flag), ``` `envFilePath` must be a path or an array of
+paths here ```, ``` `load` must be an array literal of configuration factories here ```,
+``` `ConfigModule.forFeature()` needs a configuration factory ```, ``` importing `X` of
+@nestjs/config by itself is not supported yet ``` and ``@nestjs/config runs dotenv
+18.0.4, which nest-ultrafast does not reproduce: it supports dotenv 18.0.3``.
+
+**At startup.** The env files are read when the binary starts, from its working
+directory, as `forRoot()` reads them from Node's. What Nest's loading throws ends the
+binary before it listens, with exit status 1 as in Node, but as one line on stderr
+instead of Nest's `ERROR [ExceptionHandler]` and a stack:
+
+```
+nest-ultrafast: Environment variable "BAD" in ".env" contains a NUL character
+```
+
+(the package's own message; a file that exists but cannot be read gives ``reading the
+env file .env: <the system's error>``).
 
 ## NU0011: no lowering yet
 
@@ -972,3 +1034,20 @@ the source code does not show it:
   Observe would reuse the SDK's id (only in log lines). One key set in the environment
   and not the other stops the binary at startup, where Observe would warn that a key is
   missing and send nothing.
+- **`@nestjs/config` reads its env files before the application's code runs.** Node
+  reads them while the file that calls `ConfigModule.forRoot()` loads, after the files
+  it imports: code that runs when an earlier file loads (a `new X()` guard's
+  constructor in a decorator) would not see the files' variables in Node and sees them
+  in the binary. Everything after that (factories, `app.listen(process.env.PORT)`,
+  handlers) sees the same `process.env` in both. The binary's `process.env` is its own
+  view: the environment it started with plus the files' variables; it is never
+  written to the operating system's environment, which nothing it runs reads.
+- **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.**
+  Nest makes `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself
+  wait until `forRoot()`'s `load` factories are merged; the binary merges each module's
+  factories when that module's `ConfigService` is created, in its own creation order
+  (see *Provider creation order* above). A constructor or factory that calls `get` for
+  another module's configuration while the application starts can therefore see it
+  missing; handlers and lifecycle hooks always see all of it. `cache: true` is accepted
+  and changes nothing: it caches what `process.env` held, which nothing changes after
+  startup here.
