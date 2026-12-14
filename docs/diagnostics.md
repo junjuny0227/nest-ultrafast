@@ -391,7 +391,8 @@ and ``` `config` is used as a value here (its type is not a class of the applica
 
 The entry file (`src/main.ts` unless `nest-cli.json` says otherwise) must declare a
 bootstrap function and call it (`bootstrap();` or `void bootstrap();`). The function
-must contain `const app = await NestFactory.create(RootModule);`, then optionally
+must contain `const app = await NestFactory.create(RootModule);` (or with options, see
+below), then optionally
 `app.useGlobalPipes(...)`, `app.useGlobalGuards(...)` and `app.useGlobalInterceptors(...)`
 with instances (`new ValidationPipe({ ... })`, `new RolesGuard()`; the enhancer rules of
 NU0001 apply), then `[await] app.listen(port)`. Statements after `await app.listen()`
@@ -430,6 +431,45 @@ Since the M4 quick wins, the bootstrap may also call:
   binary prints `module is not defined in ES module scope`; Node 26 words it as
   `ERR_AMBIGUOUS_MODULE_SYNTAX`).
 
+Since M9, `NestFactory.create(RootModule, options)` takes an options object, read
+option by option ([architecture.md](architecture.md#options-of-nestfactorycreate)):
+`instrument: ObserveInstrument` of `@nestjs/observe`'s `createObserveModule()` (as
+`nest new` writes it), and Nest's options given with Nest's default value, which
+change nothing: `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`,
+`bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`,
+`rawBody: false`, `return503OnClosing: false`, `snapshot: false`. Every other option
+or value is a diagnostic at the option. The fixture
+`crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` gives:
+
+```
+error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
+  --> src/main.ts:6:17
+error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
+  --> src/main.ts:8:5
+error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet: the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet
+  --> src/main.ts:9:5
+error[NU0006]: `snapshot` of `NestFactory.create()` must be `true` or `false` here
+  --> src/main.ts:10:15
+error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
+  --> src/main.ts:11:5
+```
+
+Each carries the help ``` `NestFactory.create(AppModule, options)` supports
+`instrument: ObserveInstrument` (@nestjs/observe) and Nest's default values of ... ```.
+The other values of the defaulted options say why (`cors: true`: ``CORS is not
+reproduced yet``; `bodyParser: false`: ``the JSON and urlencoded body parsers always
+run``; `forceCloseConnections: true`: ``busy connections always get to finish their
+response``; `abortOnError: false`, `bufferLogs: true`, `autoFlushLogs: false`,
+`preview: true`, `return503OnClosing: true`, `snapshot: true` likewise), and so do
+`httpsOptions` (``the binary serves HTTP only``), `cookies`, `forceConsole`,
+`moduleIdGeneratorAlgorithm`, `routeConflictPolicy` and `routeResolutionStrategy`.
+Other messages: ``an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not
+supported: nest-ultrafast reproduces Nest on Express, its default adapter`` (`new
+FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
+`ObserveInstrument` that `createObserveModule()` of @nestjs/observe returns here ```,
+``` `NestFactory.create()` takes the root module and, optionally, options here ```,
+``the options of `NestFactory.create()` must be an object literal here``.
+
 ```
 error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
@@ -451,8 +491,7 @@ Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and opt
 own error), ``options of `app.enableShutdownHooks()` are not supported yet``,
 `the signals must be an array literal of strings here`, `a signal must be a string literal here`.
 
-Other messages: ``options to `NestFactory.create()` are not supported yet``,
-``` `app.listen()` takes exactly a port here; a host argument is not supported yet ```,
+Other messages: ``` `app.listen()` takes exactly a port here; a host argument is not supported yet ```,
 `cannot find the invoked bootstrap function`, `unsupported statement in the entry file`,
 ``the port must be a number or `process.env.NAME ?? number` ``,
 `the root module must be a class declared in this application`, `<n> is not a TCP port`.
@@ -579,6 +618,7 @@ checks two things where the package is used:
 | `@nestjs/serve-static` | 12.1.1 | `express` (any 5.x, as the core), `serve-static` 2.2.1, `send` 1.2.1, `mime-types` 3.0.2, `mime-db` 1.54.0 | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
 | `@nestjs/cache-manager` | 12.0.5 | `cache-manager` 7.2.9, `keyv` 5.6.0 | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
 | `@nestjs/event-emitter` | 12.0.3 | `eventemitter2` 6.4.9 | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
+| `@nestjs/observe` | `>=0.3.30 <0.4.0` (a range, [why](architecture.md#version-policy)) | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
 object literal of them, a `const` holding one, or, for a path, `join`/`resolve`/`dirname`
@@ -660,6 +700,56 @@ supported yet ```, ``` `priority` must be a finite number here ```, ``` injectin
 on a class instead of a method, and
 ``@nestjs/cache-manager runs keyv 5.6.1, which nest-ultrafast does not reproduce: it supports
 keyv 5.6.0``.
+
+For `@nestjs/observe`, the fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-observe`
+gives eleven, among them:
+
+```
+error[NU0010]: `attachTraceIdToLogs` of `createObserveModule()` is not supported yet: nest-ultrafast reproduces its defaults (trace ids from `x-request-id` or a random UUIDv7, attached to every log line of a request)
+  --> src/app.module.ts:4:75
+error[NU0010]: `defaultTraceIdGenerator()` of @nestjs/observe at the top level of a file is not supported yet
+  --> src/app.module.ts:6:19
+error[NU0010]: `appKey` is not the placeholder 'YOUR_APP_KEY' of `nest new`: with a real key Observe sends telemetry, which nest-ultrafast does not reproduce
+  --> src/app.module.ts:25:15
+error[NU0010]: `appSecret` from the environment alone connects Observe once the variable is set (`npx @nestjs/observe link` writes it so): nest-ultrafast does not send telemetry; use `process.env.OBSERVE_APP_SECRET ?? 'YOUR_APP_SECRET'` to run unconnected, as `nest new` does
+  --> src/app.module.ts:26:18
+error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does not send telemetry: it reproduces Observe unconnected only
+  --> src/app.module.ts:28:7
+error[NU0010]: injecting `TracerService` of @nestjs/observe is not supported yet
+  --> src/app.module.ts:10:40
+```
+
+Other messages: ``` `createObserveModule()` of @nestjs/observe is supported only as
+`export const { ObserveModule, ObserveInstrument } = createObserveModule();` at the top
+level of a file ``` (also for any other use of its result), ``` `createObserveModule()`
+of @nestjs/observe is called more than once (first at src/x.ts): one per application is
+supported ```, ``only one `ObserveModule.forRoot()` per application is supported``,
+``` `ObserveModule.forRootAsync()` of @nestjs/observe is not supported yet ```,
+``` `@Objective` of @nestjs/observe is not supported yet ```, ``` `x` is not an option of
+`ObserveModule.forRoot()` that nest-ultrafast supports ``` (`debug`, `http`, `rpc`,
+`ws`, `jobs`, `skipSpans`, `spanCollapse`, `outgoing`, ...), the "configures what
+Observe sends" message for `otlp`, `openTelemetry`, `flushInterval`,
+`shutdownFlushTimeout`, `maxTracesPerBatch`, `tracesSampleRate`, `runtimeMetrics`,
+`runtimeMetricsInterval`, `forwardLogs`, `redaction` and `serviceVersion`,
+``` `appKey` must be given, as `nest new` writes it ```, ``` `serviceId` must be a string
+literal here ```, ``` `enabled` must be `true` or `false` here ``` and
+``@nestjs/observe 0.3.29 is installed; nest-ultrafast supports >=0.3.30 <0.4.0``. A call
+of any supported package's export at the top level of a file (outside functions and
+classes) that its module does not read is reported the same way: it would run when the
+file loads.
+
+**At startup.** What turns Observe on can also come from the environment, which the
+build cannot see. The binary resolves the keys as the agent does (the option's
+expression, then `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` in place of an empty or
+placeholder value), and unless `enabled: false` it stops before it listens, with exit
+status 1, when a key is then anything but its placeholder or `OBSERVE_ENDPOINT` is set:
+
+```
+nest-ultrafast: the environment configures @nestjs/observe to connect and send telemetry (appKey is taken from OBSERVE_APP_KEY, which is a key), which nest-ultrafast does not reproduce: it runs Observe only unconnected, with appKey and appSecret the placeholders from nest new. Unset it to run this binary, or run the application with Node to use Observe
+```
+
+(`OBSERVE_ENDPOINT is set and names a collector`; `..., which is empty` for a key set to
+an empty string). The values are never printed.
 
 ## NU0011: no lowering yet
 
@@ -864,3 +954,21 @@ the source code does not show it:
   the compiled module's location is resolved from the binary's location; if the
   application's directory is reached through a symbolic link, Node may see another
   spelling of the same path (only visible in messages Nest does not expose).
+- **Nest's logger lines are the binary's own.** The binary prints none of Nest's
+  startup log (`[NestFactory]`, `[InstanceLoader]`, `[RoutesResolver]`, ...,
+  including the `DiscoveryModule` and `ObserveModule` lines Observe adds). The lines it
+  does write for Nest's logger go to stderr as `nest-ultrafast: <LEVEL> [<context>]
+  <message>`, without Nest's `[Nest] <pid>  - <date>` prefix and without the stack
+  under an exception; Nest writes `LOG` and `WARN` to stdout. So `@nestjs/observe`'s
+  startup notice is on stderr. The texts, and Observe's `   Trace ID: <id>` at their
+  end, are compared with Nest's by `difftest/observe.mjs`.
+- **`@nestjs/observe` is reproduced unconnected only.** Its instance proxies (the spans
+  it records in process, the stand-ins it gives guards as `context.getHandler()`) are
+  not reproduced, since nothing reads them unconnected. `difftest/apps/nest-new` runs
+  real Nest with them, and the cases of `difftest/apps/observe` (guards, pipes, a
+  timer, 500s) also matched 15/15 against real Nest with `instrument` added (checked
+  by hand at M9). A request carrying a `traceparent` of
+  Observe's browser SDK gets a random UUIDv7 as its trace id in the binary, where
+  Observe would reuse the SDK's id (only in log lines). One key set in the environment
+  and not the other stops the binary at startup, where Observe would warn that a key is
+  missing and send nothing.

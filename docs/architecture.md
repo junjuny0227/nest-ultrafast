@@ -573,7 +573,8 @@ Most corpus apps that do not build are blocked by a package rather than by Nest'
 `CacheModule`, `EventEmitterModule`, `TypeOrmModule`, ... A package's behavior has to be
 reproduced like Express's and Nest's, and checked the same way. M5 adds the layer those
 packages go into, and three packages: `@nestjs/serve-static`, `@nestjs/cache-manager` and
-`@nestjs/event-emitter`.
+`@nestjs/event-emitter`. M9 adds `@nestjs/observe`, which the default `nest new` app
+wires ([below](#nestjsobserve)).
 
 ### One module per package, in each half
 
@@ -624,6 +625,7 @@ registry:
 | injectable | `EventEmitter2` as a parameter type, `@Inject(CACHE_MANAGER)`, `Cache` | `injectables`: the token (IR `Token::Package`) and the methods translated code may call on it | `classes`: the token's class; the module's providers resolve it | `di::call` reaches the methods through the factory's dispatch |
 | enhancer class | `@UseInterceptors(CacheInterceptor)`, `APP_INTERCEPTOR` with `useClass` | `enhancers`: by class only (IR `Enhancer::Package`); `new CacheInterceptor()` is NU0010 | `classes` (its constructor parameters, resolved with Nest's rules) and `rust_enhancer` (the interceptor made from the container's instance) | `pipeline::Interceptor` |
 | decorator | `@CacheTTL()`, `@CacheKey()`, `@OnEvent()` | `decorators`: `metadata` ones are `SetMetadata` (read by the `Reflector`), `method` ones are recorded on the method (IR `Method.decorators`) | `data`: what the whole program contributes (every `@OnEvent()` listener), printed by `rust_items` as Rust statics | a lifecycle hook of the package's class uses them with `di::discovered()` |
+| factory (M9) | `export const { ObserveModule, ObserveInstrument } = createObserveModule()` | `factories`: a function called once at the top level of a file and destructured; its result's properties are modules (`ObserveModule.forRoot()` is read by `modules.ObserveModule`) or the `instrument` of `NestFactory.create()` (IR `bootstrap.instrument`) | `data` reads `bootstrap.instrument` | a hook of the module's class installs a `log::RequestHook` |
 
 `di::discovered()` is Nest's `DiscoveryService`: the class instances of every module's
 providers (container order, `providers` order, aliases left out), then of every
@@ -684,6 +686,114 @@ wildcards and the other emitter options, `async`/`nextTick`/`promisify` listener
 `suppressErrors: false`, array or symbol events. eventemitter2's max-listeners warning
 (more than 10 listeners for one event) is a Node process warning on stderr and is not
 printed.
+
+### @nestjs/observe
+
+The default app of `nest new` (`@nestjs/cli` 12.0.15) wires `@nestjs/observe`, Nest's
+APM agent: `export const { ObserveModule, ObserveInstrument } = createObserveModule();`
+at the top of `app.module.ts`, `ObserveModule.forRoot({ appKey:
+process.env.OBSERVE_APP_KEY ?? 'YOUR_APP_KEY', appSecret: process.env.OBSERVE_APP_SECRET
+?? 'YOUR_APP_SECRET', serviceId: '<project>' })` in its `imports`, and
+`NestFactory.create(AppModule, { instrument: ObserveInstrument })` in `main.ts`. Until
+someone links a project, the keys are those placeholders and the agent sends nothing.
+
+**What is reproduced: Observe unconnected, as measured.** With real Nest 12.6.3 and
+Observe 0.3.30 and no configuration, the app opens no socket and no worker thread,
+mounts no route and adds no header: every response is byte for byte the one of the same
+app without Observe (the baseline compared them, and `difftest/apps/nest-new` keeps
+doing it). What Observe adds is in the log, and the runtime
+(`crates/nest-ultrafast-runtime/src/packages/observe`) writes the same lines:
+
+- at startup, `ObserveAgentWorker`'s notice: `LOG ... Observe is installed but not
+  connected yet: ...`, a `WARN` worded for deployments when `NODE_ENV` is `production`,
+  or `Observe is disabled (enabled: false): ...`;
+- while a request runs, every line of Nest's logger ends with `   Trace ID: <id>`, also
+  with `enabled: false`. The id is the request's `x-request-id` when that is 1 to 128
+  characters of `A-Z a-z 0-9 . _ : -` (Node joins a repeated header with `, `, which is
+  not), else a new random UUIDv7. A timer the request's code starts keeps the request's
+  id, as `AsyncLocalStorage` does;
+- without the `instrument` option (and not disabled), each request a route handled,
+  including one a guard or a pipe rejected, logs `ERROR [OperationTraceRegistry]
+  Operation "<METHOD> <route path>" produced no spans ...`, after the
+  `ExceptionsHandler` line of a 500; the first one carries a paragraph of help. A request
+  no route matched logs nothing.
+
+`difftest/observe.mjs` compares these lines with real Nest's (prefix, stream and
+Node's stack aside), for the `nest new` app and for `difftest/apps/observe` (no
+`instrument`, a global prefix, a guard, a pipe, a timer, 500s).
+
+**How it is wired.** The frontend's package module reads `createObserveModule()` (no
+options) and `ObserveModule.forRoot()` (`appKey` and `appSecret` the placeholders,
+directly or as the fallback of `process.env.NAME ?? ...` or `||`; a string `serviceId`;
+a boolean `enabled`), and `bootstrap.mjs` reads `instrument` through the registry
+(IR `bootstrap.instrument`). The translator gives the module one class,
+`ObserveAgentWorker`, whose factory data are the options, and the package's data is
+whether the instrument was passed. The class's `onModuleInit` logs the notice and
+installs a `log::RequestHook`. That hook is the one extension point this needed in the
+core (`crates/nest-ultrafast-runtime/src/log.rs`): the dispatcher asks it for a
+`RequestLog` when a request arrives, makes that the current log while the request's
+code runs (and carries it into the request's timers), appends its suffix to the lines
+of Nest's logger (`log::nest`), and calls `routed(method, path)` once a route's reply
+is made. The core does not know what a trace id is.
+
+**What is not reproduced, and fails instead.** Observe's agent sends telemetry once it
+has keys: a worker thread posts batches to `https://observe-api.nestjs.com` (or
+`OBSERVE_ENDPOINT`). nest-ultrafast does not send telemetry, and must not silently not
+send it:
+
+- in the source, keys that are not the placeholders, `appKey: process.env.X` with no
+  placeholder fallback (what `npx @nestjs/observe link` writes), and the options that
+  shape what is sent (`endpoint`, `otlp`, `openTelemetry`, `forwardLogs`,
+  `runtimeMetrics`, `serviceVersion`, ...) are `NU0010` where they are written, as are
+  other options (`debug`, `http`, ...), `forRootAsync()`, `createObserveModule()` with
+  options, a second `createObserveModule()` or `ObserveModule.forRoot()`, injecting
+  `TracerService` (custom spans and metrics), `@Objective()` and any other call of the
+  package at the top level of a file;
+- at startup, the agent's own resolution of the keys is done on the environment: the
+  option's expression (`process.env.NAME ?? 'YOUR_APP_KEY'`), then
+  `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` in place of an empty or placeholder value. If
+  either key is then anything but its placeholder, or `OBSERVE_ENDPOINT` is set, the
+  binary stops before it listens: `nest-ultrafast: the environment configures
+  @nestjs/observe to connect and send telemetry (appKey is taken from
+  OBSERVE_APP_KEY, which is a key), which nest-ultrafast does not reproduce: ...`, exit
+  status 1, the values not repeated. With `enabled: false` the environment is ignored,
+  as Observe ignores it. A single key (Observe would warn that the other is missing and
+  send nothing) is refused too: that path's wording was not measured.
+
+**Why this boundary (owner decision, 2026-12-14).** Observe is source-available, not
+MIT, since 0.3.21: its license allows using it to send telemetry to Observe's service
+and forbids derivative works that change where telemetry goes. Reimplementing the
+agent's sending or its wire format could be such a derivative. The unconnected path
+needs no telemetry code, and it is what every `nest new` app runs until it is linked,
+so that is what is supported, written from the measured behavior, not from the
+package's code. Rejected: **porting the agent** (the license, and a large APM client
+with batching, gzip, back-off and OTLP export for a feature the app does not use until
+it is linked); **accepting the wiring and doing nothing** (the trace ids and the
+notice are observable, and keys set in production would silently send nothing);
+**rejecting the default app** (the first thing a NestJS user builds would not build).
+
+### Options of `NestFactory.create()`
+
+`bootstrap.mjs` reads the options object property by property, and nothing is
+dropped:
+
+- `instrument` must be the `ObserveInstrument` of `createObserveModule()` (through
+  the registry's `factories`); an instrument without `ObserveModule` imported is
+  accepted, because real Nest then shows nothing either (measured);
+- an option given with Nest 12's default value changes nothing and is accepted:
+  `abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`,
+  `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`,
+  `return503OnClosing: false` and `snapshot: false` (checked in `@nestjs/core`: e.g.
+  `appOptions.bodyParser !== false`, `!!appOptions.rawBody`, `autoFlushLogs ?? true`);
+- any other value of those, `logger`, `httpsOptions`, `cookies`, `forceConsole`,
+  `moduleIdGeneratorAlgorithm`, `routeConflictPolicy`, `routeResolutionStrategy`,
+  an option Nest does not have, and an HTTP adapter as the second argument (`new
+  FastifyAdapter()`) are `NU0006` at the option, each saying why.
+
+`logger` is the one a real app is most likely to pass. It is rejected rather than
+honored because the binary writes Nest's logger lines in a form of its own, so log
+levels would filter lines that are already different; supporting it means reproducing
+`ConsoleLogger` first.
 
 ### Why it looks like this
 
@@ -749,7 +859,8 @@ directory (`FsPath::Cwd`).
 
 A package's support is written against, and difftested with, specific installed
 versions, which the package module lists: `@nestjs/serve-static` 12.1.1,
-`@nestjs/cache-manager` 12.0.5, `@nestjs/event-emitter` 12.0.3. The frontend reads the
+`@nestjs/cache-manager` 12.0.5, `@nestjs/event-emitter` 12.0.3, and one range,
+`@nestjs/observe` `>=0.3.30 <0.4.0`. The frontend reads the
 installed `package.json` next to the declaration it resolved, and also checks the
 packages the support reproduces, resolved the way Node loads them from it (for
 serve-static: `express`, then its `serve-static` 2.2.1, `send` 1.2.1, `mime-types`
@@ -758,6 +869,18 @@ serve-static: `express`, then its `serve-static` 2.2.1, `send` 1.2.1, `mime-type
 rather than produce a binary that may answer differently. Supporting a new version
 means rerunning the difftest against it and adding it to the list; exact versions, not
 ranges, because only those were compared.
+
+**The exception: `@nestjs/observe`, a tested range (owner decision, 2026-12-14).**
+Observe had 35 releases in 90 days, and `nest new` writes `^0.3.0`, so a freshly
+scaffolded app installs whatever 0.3.x is newest that day. An exact pin would fail
+every new app (and the CI job that scaffolds one) within days of each release. The
+range starts at 0.3.30, the version measured and difftested, and stops before 0.4.0,
+the next minor of a 0.x package, where a change of behavior is expected. What is
+reproduced is small and fails loudly where it could drift: the notice texts and the
+trace-id rules are compared by `difftest/observe.mjs` on every run, and a CI job
+scaffolds with the newest `@nestjs/cli` 12.x, so a release that changes them shows up
+there rather than in a user's binary. Both registries read the same spec syntax
+(`>=a.b.c <x.y.z`, releases only, no prerelease tags).
 
 ### Adding a package
 
@@ -1188,10 +1311,12 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all ten apps match real Nest in engine
-mode (531/531 cases), and so do the 14 wiring errors and the 3 shutdown signals
-(`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`, engine mode
-by default; `--native` runs the same checks on the native build). In the corpus, the
+Everything the native backend runs: in difftest, all twelve apps match real Nest in
+engine mode (564/564 cases, the default `nest new` app included since M9), and so do the
+14 wiring errors, the 3 shutdown signals and the 6 checks of Observe's log lines
+(`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
+`difftest/observe.mjs`, engine mode by default; `--native` runs the same checks on the
+native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
