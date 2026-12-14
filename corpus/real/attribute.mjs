@@ -27,7 +27,8 @@ export function attribute(file, diagnostic, { appDir, repoDir }) {
   if (inModules) return { package: inModules.split(path.sep).join('/'), via: 'node_modules' };
   // `… of <package> is not supported …` (packages/index.mjs) and the version problems of
   // versions.mjs (`<package> 1.2.3 is installed; …`, `<package> runs …`, `<package> needs …`).
-  const named = /` of (@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) /.exec(diagnostic.message)
+  // The package is followed by `is`, `at` or `by` there; `origin` of the CORS options is no package.
+  const named = /` of (@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:is|at|by) /.exec(diagnostic.message)
     ?? /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/.exec(diagnostic.message);
   if (named) {
     return describe(named[1], 'message', { file, appDir, repoDir });

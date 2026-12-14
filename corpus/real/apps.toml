@@ -176,7 +176,12 @@ starter = false
 packages = ["@nestjs/config", "@nestjs/platform-express", "@nestjs/swagger", "@prisma/client", "pg", "class-validator", "class-transformer", "zod", "helmet", "nestjs-pino", "pino", "argon2"]
 needs = ["postgres"]
 setup = ["prisma generate", "build workspace deps: @shipkeep/api-client, @shipkeep/config-schema, @shipkeep/domain"]
-notes = "Self-hosted PaaS control plane. pnpm workspace at repo root; app in apps/api (main.ts -> createApp() in bootstrap.ts). Prisma; workspace deps @shipkeep/domain, config-schema, api-client."
+# The workspace packages apps/api imports (its tsconfig.app.json references), built the way
+# its own `nx build api` builds them: nx.json's @nx/js/typescript plugin runs
+# `tsc --build tsconfig.lib.json` per package. They have no `build` script, so the runner's
+# pnpm workspace build does not reach them.
+prepare = [".: node_modules/.bin/tsc --build packages/proto-ts/tsconfig.lib.json packages/domain/tsconfig.lib.json packages/config-schema/tsconfig.lib.json"]
+notes = "Self-hosted PaaS control plane. pnpm workspace at repo root; app in apps/api (main.ts -> createApp() in bootstrap.ts). Prisma; workspace deps @shipkeep/domain, config-schema, proto-ts (api-client is the web app's)."
 
 [[app]]
 name = "competition-factory-server"

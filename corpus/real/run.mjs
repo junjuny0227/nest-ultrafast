@@ -17,14 +17,11 @@
 //      (corepack for pnpm/yarn, bun if installed); the fallback used is recorded.
 //   4. Prepare: `prisma generate` for tracked Prisma schemas, then the `prepare` commands of
 //      apps.toml (workspace packages the app imports from their build output).
-//   5. Pass `as-is`: `nest-ultrafast check --json` on the app as it is.
-//      Pass `ts6-config`: the frontend type-checks with its own TypeScript 6, so a tsconfig
-//      written for TypeScript 5 stops at NU0000 before anything else is looked at. This pass
-//      restores the TypeScript 5 defaults the app relies on and makes the migrations TS 6
-//      asks for, in the tsconfig the frontend reads, and checks again (recorded per app).
-//      Where pass as-is has NU0000, the app's own `tsc --noEmit` (its installed TypeScript)
-//      is run too.
-//   6. Where a pass is supported: `nest-ultrafast build` (engine mode), then `--native`.
+//   5. Check: `nest-ultrafast check --json` on the app as it is (the drop-in number; the
+//      frontend reads a TypeScript 5 app's tsconfig with TypeScript 5's rules itself). Where
+//      it reports NU0000, the app's own `tsc --noEmit` (its installed TypeScript) runs too,
+//      on the tsconfig `nest build` compiles with.
+//   6. Where the check passes: `nest-ultrafast build` (engine mode), then `--native`.
 
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -100,9 +97,8 @@ async function main() {
   await fetching;
   const document = write(apps, results, previous, requested, startRevision);
   const { summary } = document;
-  console.log(`\nas-is:      ${Object.entries(summary.asIs).map(([s, n]) => `${s} ${n}`).join(', ')}`);
-  console.log(`ts6-config: ${Object.entries(summary.ts6Config).map(([s, n]) => `${s} ${n}`).join(', ')}`);
-  console.log(`real corpus: ${summary.builds.asIs}/${summary.total} build as-is, ${summary.builds.ts6Config}/${summary.total} with the TS 6 config`);
+  console.log(`\nas-is: ${Object.entries(summary.asIs).map(([s, n]) => `${s} ${n}`).join(', ')}`);
+  console.log(`real corpus: ${summary.builds}/${summary.total} build as-is`);
 }
 
 function write(apps, results, previous, requested, startRevision) {
@@ -138,11 +134,7 @@ function summarize(apps) {
     nest12: apps.filter((app) => !app.upgraded).length,
     upgraded: apps.filter((app) => app.upgraded).length,
     asIs: count((app) => app.status),
-    ts6Config: count((app) => app.statusTs6Config),
-    builds: {
-      asIs: apps.filter((app) => app.status === 'builds').length,
-      ts6Config: apps.filter((app) => app.statusTs6Config === 'builds').length,
-    },
+    builds: apps.filter((app) => app.status === 'builds').length,
   };
 }
 
@@ -202,10 +194,9 @@ async function runApp(app, fetched, context) {
     packageManager: app.package_manager,
     needs: app.needs ?? [],
     status: 'not_run',
-    statusTs6Config: 'not_run',
   };
   if (!fetched?.ok) {
-    result.status = result.statusTs6Config = 'install_error';
+    result.status = 'install_error';
     result.install = { ok: false, error: `fetch failed: ${fetched?.error ?? 'not fetched'}` };
     console.log('   install_error (fetch)');
     return result;
@@ -244,7 +235,7 @@ async function runApp(app, fetched, context) {
   }
   console.log(`   install: ${result.install.ok ? 'ok' : 'FAILED'} (${result.install.command}, ${result.install.seconds}s)`);
   if (!result.install.ok) {
-    result.status = result.statusTs6Config = 'install_error';
+    result.status = 'install_error';
     return result;
   }
   result.versions = installedVersions(appDir, installRoot);
@@ -257,7 +248,7 @@ async function runApp(app, fetched, context) {
   const sourceRoot = result.nestCli && !result.nestCli.monorepo ? readSourceRoot(appDir) : 'src';
   result.imports = { sourceRoot, ...runtimeImports(path.join(appDir, sourceRoot), repoDir) };
 
-  // Pass as-is.
+  // The check, on the app as it is.
   const asIs = await checkApp(context.cli, appDir, repoDir);
   result.asIs = asIs;
   console.log(`   as-is: ${asIs.status}${asIs.diagnostics ? ` (${asIs.diagnostics.length} diagnostics: ${codes(asIs)})` : ''}`);
@@ -266,27 +257,14 @@ async function runApp(app, fetched, context) {
     console.log(`   own tsc ${result.ownTypeScript.version ?? '?'}: ${result.ownTypeScript.ok ? 'passes' : `fails (${result.ownTypeScript.errors ?? '?'} errors)`}`);
   }
 
-  // Pass ts6-config: only where the configuration can matter (NU0000 in pass as-is).
-  if (asIs.diagnostics?.some((d) => d.code === 'NU0000')) {
-    const migrated = await ts6ConfigPass(context.cli, appDir, repoDir);
-    result.ts6Config = migrated;
-    console.log(`   ts6-config: ${migrated.status}${migrated.diagnostics ? ` (${migrated.diagnostics.length} diagnostics: ${codes(migrated)})` : ''}; ${migrated.changes.map((c) => c.option).join(', ') || 'no change'}`);
-  } else {
-    result.ts6Config = { sameAsAsIs: true, reason: 'pass as-is had no NU0000' };
-  }
-
-  // Build where a pass is supported, with that pass's configuration.
-  for (const [name, pass] of [['asIs', asIs], ['ts6Config', result.ts6Config]]) {
-    if (pass.status !== 'supported' || !context.build) continue;
-    if (name === 'ts6Config') applyConfig(appDir, pass.configFile, pass.changes);
+  // Build where the check passes.
+  if (asIs.status === 'supported' && context.build) {
     context.ensureEngine();
-    pass.build = await buildApp(context.cli, appDir);
-    if (name === 'ts6Config') restoreConfig(appDir, pass.configFile);
-    console.log(`   build (${name}): engine ${pass.build.engine.status}, native ${pass.build.native?.status ?? 'not_run'}`);
+    asIs.build = await buildApp(context.cli, appDir);
+    console.log(`   build: engine ${asIs.build.engine.status}, native ${asIs.build.native?.status ?? 'not_run'}`);
   }
 
   result.status = overall(asIs);
-  result.statusTs6Config = result.ts6Config.sameAsAsIs ? result.status : overall(result.ts6Config);
   return result;
 }
 
@@ -678,7 +656,7 @@ function binary(dir, name) {
 /** `nest-ultrafast check --json`, with every diagnostic attributed to a package if it can be. */
 export async function checkApp(cli, appDir, repoDir, label = 'as-is') {
   const started = Date.now();
-  const done = await run(cli, ['check', '--json', '--app', appDir], { cwd: root, timeout: HOUR, env: { ...QUIET, NODE_OPTIONS: '--max-old-space-size=16384' } });
+  const done = await run(cli, ['check', '--json', '--app', appDir], { cwd: root, timeout: HOUR, env: QUIET });
   const seconds = secondsSince(started);
   if (done.timedOut) return { status: 'timeout', seconds };
   let document;
@@ -729,102 +707,7 @@ export async function checkApp(cli, appDir, repoDir, label = 'as-is') {
 /** TypeScript errors (NU0000) kept per pass in results.json; the rest are counted. */
 const NU0000_KEPT = 200;
 
-// ---------------------------------------------------------------- pass ts6-config
-
-/** TypeScript errors that name a compiler option TypeScript 6 wants changed. */
-const CONFIG_ERRORS = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
-
-/**
- * Restores the TypeScript 5 defaults the app relies on, and makes the migrations TS 6 asks
- * for, in the tsconfig the frontend reads (tsconfig.build.json, else tsconfig.json), then
- * checks again; repeated while TypeScript names another option (at most 5 rounds).
- *   strict unset           -> strict: false            (TS 5 default; TS 6 defaults to true)
- *   esModuleInterop unset  -> esModuleInterop: false   (TS 5 default; TS 6 always interops)
- *   types unset            -> types: the @types packages TS 5 included automatically
- *   TS5011 rootDir         -> rootDir: the common source directory TS names
- *   TS5101/5107 deprecated -> ignoreDeprecations: "6.0"
- *   TS2591/2580 (node)     -> types += node;  TS2582/2593 (test runner) -> types += jest
- *   TS2882 side effects    -> noUncheckedSideEffectImports: false
- */
-export async function ts6ConfigPass(cli, appDir, repoDir) {
-  const configFile = ['tsconfig.build.json', 'tsconfig.json'].map((n) => path.join(appDir, n)).find((f) => fs.existsSync(f));
-  const pass = { configFile: configFile ? rel(appDir, configFile) : null, changes: [] };
-  if (!configFile) return { ...pass, status: 'not_run', reason: 'no tsconfig' };
-  const options = effectiveOptions(configFile);
-  if (options && options.strict === undefined) pass.changes.push({ option: 'strict', value: false, why: 'unset: TS 5 default false, TS 6 default true' });
-  // TS 6 always interops: `import * as x` of a CommonJS function is no longer callable.
-  if (options && options.esModuleInterop === undefined) pass.changes.push({ option: 'esModuleInterop', value: false, why: 'unset: TS 5 default false, TS 6 default true' });
-  if (options && options.types === undefined) {
-    const types = automaticTypes(appDir);
-    pass.changes.push({ option: 'types', value: types, why: 'unset: TS 5 included every node_modules/@types package, TS 6 none' });
-  }
-  let outcome;
-  for (let round = 0; round < 5; round++) {
-    applyConfig(appDir, pass.configFile, pass.changes);
-    outcome = await checkApp(cli, appDir, repoDir, 'ts6-config');
-    const asked = (outcome.diagnostics ?? []).filter((d) => d.code === 'NU0000')
-      .map((d) => ({ ts: Number(/^TS(\d+):/.exec(d.message)?.[1]), message: d.message }))
-      .filter((d) => CONFIG_ERRORS.has(d.ts));
-    const before = JSON.stringify(pass.changes);
-    for (const { ts: code, message } of asked) {
-      if (code === 5011) {
-        const dir = /common source directory of '[^']*' is '([^']+)'/.exec(message)?.[1] ?? /is '([^']+)'/.exec(message)?.[1];
-        if (dir) setChange(pass, 'rootDir', dir, firstLine(message));
-      } else if ([5101, 5102, 5107, 5108, 5110].includes(code)) {
-        setChange(pass, 'ignoreDeprecations', '6.0', firstLine(message));
-      } else if (code === 2591 || code === 2580) {
-        addType(pass, 'node', firstLine(message));
-      } else if (code === 2582 || code === 2593) {
-        addType(pass, 'jest', firstLine(message));
-      } else if (code === 2882) {
-        setChange(pass, 'noUncheckedSideEffectImports', false, firstLine(message));
-      }
-    }
-    if (JSON.stringify(pass.changes) === before) break;
-  }
-  restoreConfig(appDir, pass.configFile);
-  return { ...pass, ...outcome };
-}
-
-function setChange(pass, option, value, why) {
-  const existing = pass.changes.find((c) => c.option === option);
-  if (existing) { existing.value = value; return; }
-  pass.changes.push({ option, value, why });
-}
-
-function addType(pass, type, why) {
-  const existing = pass.changes.find((c) => c.option === 'types');
-  if (existing) {
-    if (!existing.value.includes(type)) { existing.value = [...existing.value, type]; existing.why += `; ${why}`; }
-  } else {
-    pass.changes.push({ option: 'types', value: [type], why, mode: 'append' });
-  }
-}
-
-/** Writes `changes` into compilerOptions of the config (JSON with comments is rewritten as JSON). */
-function applyConfig(appDir, configName, changes) {
-  const file = path.join(appDir, configName);
-  const original = `${file}.nu-original`;
-  if (!fs.existsSync(original)) fs.copyFileSync(file, original);
-  const text = fs.readFileSync(original, 'utf8');
-  const config = parseJsonc(text);
-  config.compilerOptions ??= {};
-  for (const change of changes) {
-    if (change.mode === 'append') {
-      const own = config.compilerOptions.types ?? inheritedTypes(file) ?? [];
-      config.compilerOptions.types = [...new Set([...own, ...change.value])];
-    } else {
-      config.compilerOptions[change.option] = change.value;
-    }
-  }
-  fs.writeFileSync(file, `${JSON.stringify(config, null, 2)}\n`);
-}
-
-/** Puts back the configuration file `applyConfig` changed. */
-function restoreConfig(appDir, configName) {
-  const file = path.join(appDir, configName);
-  if (fs.existsSync(`${file}.nu-original`)) fs.renameSync(`${file}.nu-original`, file);
-}
+// ---------------------------------------------------------------- own TypeScript
 
 function parseJsonc(text) {
   const parsed = ts.parseConfigFileTextToJson('tsconfig.json', text);
@@ -832,33 +715,70 @@ function parseJsonc(text) {
   return parsed.config;
 }
 
-function inheritedTypes(file) {
-  return effectiveOptions(`${file}.nu-original`, path.dirname(file))?.types;
-}
-
-/** The compiler options of a config with its `extends` chain, as TypeScript reads them. */
-function effectiveOptions(configFile, base = path.dirname(configFile)) {
-  const read = ts.readConfigFile(configFile, ts.sys.readFile);
-  if (read.error) return null;
-  return ts.parseJsonConfigFileContent(read.config, ts.sys, base, undefined, configFile).options;
-}
-
-/** The @types packages TypeScript 5 included without `types`: node_modules/@types/* upwards. */
-function automaticTypes(appDir) {
-  const names = new Set();
+/**
+ * The tsconfig `nest build` compiles the app with, chosen as frontend/lib/project.mjs
+ * chooses it (see the top of that file): nest-cli.json in the app directory, else the Nest
+ * monorepo workspace above it that has the app as a project's `root`; then
+ * `compilerOptions.tsConfigPath`, a tsc builder's `options.configPath`, tsconfig.build.json,
+ * tsconfig.json. A solution-style tsconfig (`files: []` and `references`) is not a program:
+ * the first referenced project (depth first) whose files hold `<sourceRoot>/<entryFile>.ts`,
+ * else the first referenced project. `null` when there is none.
+ */
+export function buildTsconfig(appDir) {
+  let cwd = appDir;
+  let cli = {};
+  let project;
   for (let dir = appDir; ; dir = path.dirname(dir)) {
-    const types = path.join(dir, 'node_modules', '@types');
-    if (fs.existsSync(types)) {
-      for (const name of fs.readdirSync(types)) {
-        if (!name.startsWith('.') && fs.existsSync(path.join(types, name, 'package.json'))) names.add(name);
+    const file = ['nest-cli.json', '.nest-cli.json'].map((n) => path.join(dir, n)).find((f) => fs.existsSync(f));
+    if (file) {
+      let config;
+      try { config = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { break; }
+      if (dir === appDir) {
+        cli = config;
+      } else {
+        const projects = config.projects ?? {};
+        const name = Object.keys(projects).find((k) => typeof projects[k]?.root === 'string' && path.resolve(dir, projects[k].root) === appDir);
+        if (name !== undefined) { cli = config; project = name; cwd = dir; }
       }
+      break;
     }
-    if (dir === path.dirname(dir) || dir === cacheDir) break;
+    if (dir === path.dirname(dir)) break;
   }
-  return [...names].sort();
+  const get = (...keys) => {
+    const at = (object) => keys.reduce((value, key) => (value == null ? undefined : value[key]), object);
+    const own = project !== undefined ? at(cli.projects?.[project]) : undefined;
+    return own !== undefined ? own : at(cli);
+  };
+  const builder = get('compilerOptions', 'builder');
+  const named = get('compilerOptions', 'tsConfigPath') ?? (builder?.type === 'tsc' ? builder.options?.configPath : undefined);
+  const config = named !== undefined ? path.resolve(cwd, named)
+    : ['tsconfig.build.json', 'tsconfig.json'].map((n) => path.join(cwd, n)).find((f) => fs.existsSync(f));
+  if (!config || !fs.existsSync(config)) return null;
+  const parse = (file) => {
+    const read = ts.readConfigFile(file, ts.sys.readFile);
+    return read.error ? null : ts.parseJsonConfigFileContent(read.config, ts.sys, path.dirname(file), undefined, file);
+  };
+  const isSolution = (parsed) => parsed && parsed.fileNames.length === 0 && (parsed.projectReferences?.length ?? 0) > 0;
+  const top = parse(config);
+  if (!isSolution(top)) return config;
+  const entry = path.resolve(cwd, get('sourceRoot') ?? 'src', `${get('entryFile') ?? 'main'}.ts`);
+  const projects = [];
+  const visit = (parsed, seen) => {
+    for (const reference of parsed.projectReferences ?? []) {
+      const file = ts.resolveProjectReferencePath(reference);
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const inner = parse(file);
+      if (!inner) continue;
+      if (isSolution(inner)) visit(inner, seen);
+      else projects.push({ file, holdsEntry: inner.fileNames.some((f) => path.resolve(f) === entry) });
+    }
+  };
+  visit(top, new Set([config]));
+  return (projects.find((p) => p.holdsEntry) ?? projects[0])?.file ?? config;
 }
 
-/** The app's own TypeScript on the config the frontend reads: does the app type-check at all? */
+/** The app's own TypeScript on the tsconfig `nest build` uses: does the app type-check at all? */
 async function ownTypeScript(appDir, installRoot) {
   const pkg = resolvePackageJson(appDir, 'typescript') ?? resolvePackageJson(installRoot, 'typescript');
   if (!pkg) return { ok: false, error: 'typescript is not installed' };
@@ -869,9 +789,11 @@ async function ownTypeScript(appDir, installRoot) {
   const name = Object.keys(bins).find((b) => /^tsc\d*$/.test(b));
   if (!name) return { version, ok: false, error: 'the installed typescript has no tsc' };
   const tsc = path.join(path.dirname(pkg), bins[name]);
-  const config = ['tsconfig.build.json', 'tsconfig.json'].find((n) => fs.existsSync(path.join(appDir, n)));
+  const file = buildTsconfig(appDir);
+  if (!file) return { version, ok: false, error: 'no tsconfig' };
+  const config = rel(appDir, file);
   const started = Date.now();
-  const done = await run(process.execPath, ['--max-old-space-size=16384', tsc, '-p', config, '--noEmit'], { cwd: appDir, timeout: HOUR, env: QUIET });
+  const done = await run(process.execPath, ['--max-old-space-size=16384', tsc, '-p', file, '--noEmit'], { cwd: appDir, timeout: HOUR, env: QUIET });
   const errors = (done.stdout.match(/error TS\d+/g) ?? []).length;
   return {
     version,
@@ -889,7 +811,7 @@ async function buildApp(cli, appDir) {
   const build = {};
   for (const [mode, flags] of [['engine', []], ['native', ['--native']]]) {
     const started = Date.now();
-    const done = await run(cli, ['build', ...flags, '--app', appDir], { cwd: root, timeout: HOUR, env: { ...QUIET, NODE_OPTIONS: '--max-old-space-size=16384' } });
+    const done = await run(cli, ['build', ...flags, '--app', appDir], { cwd: root, timeout: HOUR, env: QUIET });
     build[mode] = { status: done.status === 0 ? 'builds' : 'build_error', seconds: secondsSince(started), ...(done.status === 0 ? {} : { error: tail(done.output) }) };
     if (done.status !== 0) break;
   }
@@ -943,7 +865,6 @@ function check(result, label) {
 const rel = (from, to) => path.relative(from, to).split(path.sep).join('/') || '.';
 const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const secondsSince = (start) => Math.round((Date.now() - start) / 100) / 10;
-const firstLine = (text) => text.split('\n')[0];
 
 function scrub(text) {
   return String(text).split(cacheDir).join('<cache>').split(root).join('<repo>').split(os.homedir()).join('~');

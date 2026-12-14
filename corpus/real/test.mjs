@@ -10,7 +10,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { attribute, runtimeImports } from './attribute.mjs';
-import { bumpToNest12, checkApp, satisfies, ts6ConfigPass } from './run.mjs';
+import { buildTsconfig, bumpToNest12, checkApp, satisfies } from './run.mjs';
 import { readToml } from './toml.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -107,6 +107,8 @@ test('attribution: decorators, calls and injected members by their import', () =
   assert.deepEqual(at(8, 16), { package: null, via: 'local', symbol: 'Thing', module: 'src/thing' });
   // The message names the package.
   assert.equal(at(1, 1, '`@ApiTags` of @nestjs/swagger is not supported yet').package, '@nestjs/swagger');
+  // ... but not a phrase that only looks like one.
+  assert.equal(at(1, 1, '`origin` of the CORS options: `origins` is not a literal').package, null);
   assert.deepEqual(attribute(path.join(dir, 'node_modules/.pnpm/a@1/node_modules/@scope/pkg/index.d.ts'), { code: 'NU0000', message: 'TS1', line: 1, column: 1 }, { appDir: dir, repoDir: dir }),
     { package: '@scope/pkg', via: 'node_modules' });
 });
@@ -145,7 +147,7 @@ test('negative control: a tampered app reports the known diagnostic at its locat
     [['NU0006', 'src/main.ts', 6, '`app.enableVersioning();` is not supported yet']]);
 });
 
-test('negative control: a TypeScript 5 tsconfig stops pass as-is at NU0000; pass ts6-config gets past it', async () => {
+test('a TypeScript 5 tsconfig is read with the rules of the TypeScript the app installs', async () => {
   const dir = helloWorld('ts5-config');
   // The classic `nest new` tsconfig of Nest 10/11: baseUrl, no types, no rootDir, no strict.
   const config = {
@@ -158,14 +160,50 @@ test('negative control: a TypeScript 5 tsconfig stops pass as-is at NU0000; pass
   };
   fs.writeFileSync(path.join(dir, 'tsconfig.json'), `// comments as in a real tsconfig\n${JSON.stringify(config, null, 2)}\n`);
   const before = fs.readFileSync(path.join(dir, 'tsconfig.json'), 'utf8');
-  const asIs = await checkApp(cli, dir, dir);
-  assert.equal(asIs.status, 'unsupported');
-  assert.ok(asIs.diagnostics.length > 0 && asIs.diagnostics.every((d) => d.code === 'NU0000'), JSON.stringify(asIs.diagnostics));
-  assert.ok(asIs.diagnostics.some((d) => d.message.startsWith('TS5101:')), JSON.stringify(asIs.diagnostics));
-  const migrated = await ts6ConfigPass(cli, dir, dir);
-  assert.equal(migrated.status, 'supported', JSON.stringify(migrated));
-  assert.deepEqual(migrated.changes.map((c) => c.option).sort(), ['esModuleInterop', 'ignoreDeprecations', 'rootDir', 'strict', 'types']);
-  // The tsconfig is put back.
+  // Which TypeScript the app installs: only its package.json is read.
+  const installs = (version) => {
+    fs.mkdirSync(path.join(dir, 'node_modules/typescript'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'node_modules/typescript/package.json'), JSON.stringify({ name: 'typescript', version }));
+  };
+  // Negative control: an app on TypeScript 6 with this tsconfig stops at NU0000.
+  installs('6.0.3');
+  const ts6 = await checkApp(cli, dir, dir);
+  assert.equal(ts6.status, 'unsupported');
+  assert.ok(ts6.diagnostics.length > 0 && ts6.diagnostics.every((d) => d.code === 'NU0000'), JSON.stringify(ts6.diagnostics));
+  assert.ok(ts6.diagnostics.some((d) => d.message.startsWith('TS5101:')), JSON.stringify(ts6.diagnostics));
+  installs('5.9.3');
+  const ts5 = await checkApp(cli, dir, dir);
+  assert.equal(ts5.status, 'supported', JSON.stringify(ts5));
+  // The check edits nothing.
   assert.equal(fs.readFileSync(path.join(dir, 'tsconfig.json'), 'utf8'), before);
-  assert.equal(fs.existsSync(path.join(dir, 'tsconfig.json.nu-original')), false);
+});
+
+test('buildTsconfig: the tsconfig nest build compiles with (tsConfigPath, solution, monorepo project)', () => {
+  const dir = path.join(scratch, 'build-tsconfig');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const write = (file, value) => {
+    fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    fs.writeFileSync(path.join(dir, file), typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  // Defaults: tsconfig.build.json before tsconfig.json.
+  write('plain/tsconfig.json', { include: ['src'] });
+  write('plain/tsconfig.build.json', { extends: './tsconfig.json' });
+  write('plain/src/main.ts', 'export {};');
+  assert.equal(buildTsconfig(path.join(dir, 'plain')), path.join(dir, 'plain/tsconfig.build.json'));
+  // nest-cli.json's tsConfigPath wins over tsconfig.build.json.
+  write('named/nest-cli.json', { compilerOptions: { tsConfigPath: 'configs/tsconfig.app.json' } });
+  write('named/tsconfig.build.json', {});
+  write('named/configs/tsconfig.app.json', { include: ['../src'] });
+  assert.equal(buildTsconfig(path.join(dir, 'named')), path.join(dir, 'named/configs/tsconfig.app.json'));
+  // A solution: the referenced project that holds src/main.ts, not the first one listed.
+  write('solution/tsconfig.json', { files: [], references: [{ path: './tsconfig.spec.json' }, { path: './tsconfig.app.json' }] });
+  write('solution/tsconfig.spec.json', { include: ['test/**/*.ts'] });
+  write('solution/tsconfig.app.json', { include: ['src/**/*.ts'] });
+  write('solution/src/main.ts', 'export {};');
+  write('solution/test/a.spec.ts', 'export {};');
+  assert.equal(buildTsconfig(path.join(dir, 'solution')), path.join(dir, 'solution/tsconfig.app.json'));
+  // A Nest monorepo project: the workspace's nest-cli.json, paths relative to the workspace.
+  write('workspace/nest-cli.json', { monorepo: true, projects: { admin: { root: 'apps/admin', compilerOptions: { tsConfigPath: 'apps/admin/tsconfig.app.json' } } } });
+  write('workspace/apps/admin/tsconfig.app.json', {});
+  assert.equal(buildTsconfig(path.join(dir, 'workspace/apps/admin')), path.join(dir, 'workspace/apps/admin/tsconfig.app.json'));
 });
