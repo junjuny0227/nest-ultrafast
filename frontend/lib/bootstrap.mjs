@@ -599,7 +599,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
         // Each call mounts one more `cors` middleware; the first answers preflights.
         bag.at(statement, Code.BOOTSTRAP, 'CORS is enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`): only one is supported', { help: CORS_HELP });
       } else {
-        cors = options ? readCorsOptions(context, options, bag) : corsDefaults();
+        cors = options ? readCorsOptions(project, options, bag) : corsDefaults();
       }
       continue;
     }
