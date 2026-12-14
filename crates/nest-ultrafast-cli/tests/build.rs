@@ -627,7 +627,7 @@ fn an_unsupported_package_version_fails_the_build() {
     assert!(!success, "{stderr}");
     assert!(
         stderr.contains(
-            "error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports 12.1.1\n  --> src/app.module.ts:4:21"
+            "error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0\n  --> src/app.module.ts:4:21"
         ),
         "{stderr}"
     );
@@ -830,6 +830,233 @@ fn observe_needs_a_tested_version_and_one_module() {
         &[(
             "only one `ObserveModule.forRoot()` per application is supported",
             "src/app.module.ts:7:53",
+        )],
+    );
+}
+
+/// The entry file and an empty root module, for the version policy's scratch apps.
+const VERSION_MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nbootstrap();\n";
+const NEST_CORE_TYPES: &str =
+    "export declare class NestFactory { static create(module: unknown): Promise<any>; }\n";
+
+fn package_json(name: &str, version: &str) -> String {
+    format!(r#"{{ "name": "{name}", "version": "{version}", "types": "index.d.ts" }}"#)
+}
+
+/// Nest core takes its tested version up to the next major: another `@nestjs/core`,
+/// or `@nestjs/platform-express` or Express as Nest loads them from it, fails where the
+/// application calls `NestFactory.create()`; a newer in-range one passes.
+#[test]
+fn nest_core_needs_a_tested_version() {
+    let tsconfig = include_str!("fixtures/unsupported-create-options/tsconfig.json");
+    let module =
+        "import { Module } from '@nestjs/common';\n\n@Module({})\nexport class AppModule {}\n";
+    let app = |name: &str, extra: &[(&str, &str)]| {
+        let mut files = vec![
+            ("tsconfig.json", tsconfig),
+            ("src/main.ts", VERSION_MAIN),
+            ("src/app.module.ts", module),
+            ("node_modules/@nestjs/core/index.d.ts", NEST_CORE_TYPES),
+        ];
+        files.extend_from_slice(extra);
+        scratch_app(name, &files)
+    };
+    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0";
+    for version in ["12.6.1", "13.0.0", "13.0.0-beta.1", "12.7.0-rc.1"] {
+        let core = package_json("@nestjs/core", version);
+        let old = app(
+            &format!("nest-core-{version}"),
+            &[("node_modules/@nestjs/core/package.json", &core)],
+        );
+        let (success, _, stderr) = nest_ultrafast(&["check", "--app", old.to_str().unwrap()]);
+        assert!(!success, "{version}: {stderr}");
+        assert_diagnostics(
+            &stderr,
+            "NU0010",
+            &[(
+                &format!(
+                    "@nestjs/core {version} is installed; nest-ultrafast supports >=12.6.2 <13.0.0"
+                ),
+                "src/main.ts:5:21",
+            )],
+        );
+        assert!(stderr.contains(help), "{stderr}");
+    }
+
+    for version in ["12.6.2", "12.9.9"] {
+        let core = package_json("@nestjs/core", version);
+        let newer = app(
+            &format!("nest-core-{version}"),
+            &[("node_modules/@nestjs/core/package.json", &core)],
+        );
+        let (success, _, stderr) = nest_ultrafast(&["check", "--app", newer.to_str().unwrap()]);
+        assert!(success, "{version}: {stderr}");
+    }
+
+    // Nest loads `@nestjs/platform-express` from `@nestjs/core`, and Express from it.
+    let core = package_json("@nestjs/core", "12.6.3");
+    let adapter = package_json("@nestjs/platform-express", "12.6.3");
+    let express = package_json("express", "6.0.0");
+    let express6 = app(
+        "nest-core-express-6",
+        &[
+            ("node_modules/@nestjs/core/package.json", &core),
+            (
+                "node_modules/@nestjs/core/node_modules/@nestjs/platform-express/package.json",
+                &adapter,
+            ),
+            (
+                "node_modules/@nestjs/core/node_modules/@nestjs/platform-express/node_modules/express/package.json",
+                &express,
+            ),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["check", "--app", express6.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "@nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0",
+            "src/main.ts:5:21",
+        )],
+    );
+}
+
+/// `ValidationPipe` takes the class-validator and class-transformer that
+/// `@nestjs/common` loads in their tested version up to the next minor (0.x).
+#[test]
+fn validation_pipe_needs_tested_class_validator_and_class_transformer() {
+    let tsconfig = include_str!("fixtures/unsupported-create-options/tsconfig.json");
+    let main = "import { ValidationPipe } from '@nestjs/common';\nimport { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  app.useGlobalPipes(new ValidationPipe());\n  await app.listen(3000);\n}\nbootstrap();\n";
+    let module =
+        "import { Module } from '@nestjs/common';\n\n@Module({})\nexport class AppModule {}\n";
+    let common_types = "export declare function Module(metadata: object): ClassDecorator;\nexport declare class ValidationPipe { constructor(options?: object); transform(value: any, metadata: any): any; }\n";
+    let common = package_json("@nestjs/common", "12.6.3");
+    let check = |name: &str, validator: &str, transformer: &str| {
+        let validator = package_json("class-validator", validator);
+        let transformer = package_json("class-transformer", transformer);
+        let app = scratch_app(
+            name,
+            &[
+                ("tsconfig.json", tsconfig),
+                ("src/main.ts", main),
+                ("src/app.module.ts", module),
+                ("node_modules/@nestjs/common/package.json", &common),
+                ("node_modules/@nestjs/common/index.d.ts", common_types),
+                ("node_modules/class-validator/package.json", &validator),
+                ("node_modules/class-transformer/package.json", &transformer),
+            ],
+        );
+        nest_ultrafast(&["check", "--app", app.to_str().unwrap()])
+    };
+    let (success, _, stderr) = check("validation-0.14", "0.14.1", "0.5.1");
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "@nestjs/common runs class-validator 0.14.1, which nest-ultrafast does not reproduce: it supports class-validator >=0.15.1 <0.16.0",
+            "src/main.ts:7:22",
+        )],
+    );
+    let (success, _, stderr) = check("validation-transformer-0.6", "0.15.1", "0.6.0");
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "@nestjs/common runs class-transformer 0.6.0, which nest-ultrafast does not reproduce: it supports class-transformer >=0.5.1 <0.6.0",
+            "src/main.ts:7:22",
+        )],
+    );
+    let (success, _, stderr) = check("validation-0.15.9", "0.15.9", "0.5.9");
+    assert!(success, "{stderr}");
+}
+
+/// A supported package below its tested version fails; a newer one before the next
+/// major passes; what it runs is resolved as Node loads it (es-toolkit from
+/// `@nestjs/config`, not from dotenv) and takes its tested range too.
+#[test]
+fn package_versions_take_their_tested_range() {
+    let tsconfig = include_str!("fixtures/unsupported-create-options/tsconfig.json");
+    let module = "import { Module } from '@nestjs/common';\nimport { ConfigModule } from '@nestjs/config';\n\n@Module({ imports: [ConfigModule] })\nexport class AppModule {}\n";
+    let types = "export declare class ConfigModule { static forRoot(options?: object): any; }\n";
+    let check = |name: &str, extra: &[(&str, &str)]| {
+        let mut files = vec![
+            ("tsconfig.json", tsconfig),
+            ("src/main.ts", VERSION_MAIN),
+            ("src/app.module.ts", module),
+            ("node_modules/@nestjs/config/index.d.ts", types),
+        ];
+        files.extend_from_slice(extra);
+        let app = scratch_app(name, &files);
+        nest_ultrafast(&["check", "--app", app.to_str().unwrap()])
+    };
+    let located = "src/app.module.ts:4:21";
+
+    let old = package_json("@nestjs/config", "12.1.0");
+    let (success, _, stderr) = check(
+        "config-12.1.0",
+        &[("node_modules/@nestjs/config/package.json", &old)],
+    );
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "@nestjs/config 12.1.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0",
+            located,
+        )],
+    );
+
+    let newer = package_json("@nestjs/config", "12.9.9");
+    let (success, _, stderr) = check(
+        "config-12.9.9",
+        &[("node_modules/@nestjs/config/package.json", &newer)],
+    );
+    assert!(success, "{stderr}");
+
+    let dotenv = package_json("dotenv", "19.0.0");
+    let (success, _, stderr) = check(
+        "config-dotenv-19",
+        &[
+            ("node_modules/@nestjs/config/package.json", &newer),
+            (
+                "node_modules/@nestjs/config/node_modules/dotenv/package.json",
+                &dotenv,
+            ),
+        ],
+    );
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "@nestjs/config runs dotenv 19.0.0, which nest-ultrafast does not reproduce: it supports dotenv >=18.0.3 <19.0.0",
+            located,
+        )],
+    );
+
+    // dotenv resolves from the repository (18.0.3); es-toolkit 2 sits beside the package.
+    let toolkit = package_json("es-toolkit", "2.0.0");
+    let (success, _, stderr) = check(
+        "config-es-toolkit-2",
+        &[
+            ("node_modules/@nestjs/config/package.json", &newer),
+            (
+                "node_modules/@nestjs/config/node_modules/es-toolkit/package.json",
+                &toolkit,
+            ),
+        ],
+    );
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[(
+            "@nestjs/config runs es-toolkit 2.0.0, which nest-ultrafast does not reproduce: it supports es-toolkit >=1.53.1 <2.0.0",
+            located,
         )],
     );
 }

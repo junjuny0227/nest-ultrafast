@@ -11,10 +11,19 @@ const PLAIN_PATH = /^(?:\/[A-Za-z0-9._~-]+)+$/;
 
 export default {
   specifier: '@nestjs/serve-static',
-  versions: ['12.1.1'],
+  versions: ['>=12.1.1 <13.0.0'],
   // ExpressLoader loads `express` from the package; `express.static` is serve-static
-  // over send, whose Content-Type comes from mime-types and mime-db.
-  runtime: [['express'], ['serve-static', ['2.2.1']], ['send', ['1.2.1']], ['mime-types', ['3.0.2']], ['mime-db', ['1.54.0']]],
+  // over send, whose Content-Type comes from mime-types and mime-db. mime-types and
+  // mime-db stay exact: the runtime's Content-Type table is generated from them, and a
+  // newer mime-db changes types the difftest never requests
+  // (docs/architecture.md#version-policy).
+  runtime: [
+    ['express', '>=5.3.0 <6.0.0'],
+    ['serve-static', '>=2.2.1 <3.0.0'],
+    ['send', '>=1.2.1 <2.0.0'],
+    ['mime-types', '3.0.2'],
+    ['mime-db', '1.54.0'],
+  ],
   help: 'nest-ultrafast reads `ServeStaticModule.forRoot()` options that are literals: `rootPath` (a string, or a path built with `join`/`resolve`/`dirname` from `__dirname`, `import.meta.url` or `process.cwd()`), `serveRoot`, `useGlobalPrefix`, `exclude` (paths) and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds, `immutable`, `acceptRanges`)',
   modules: {
     ServeStaticModule: { forRoot: readForRoot },

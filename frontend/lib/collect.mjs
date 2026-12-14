@@ -20,6 +20,7 @@ import {
 import { LoadOrder } from './loadorder.mjs';
 import { isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
+import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
 const ROUTE_DECORATORS = new Map([
   ['Get', 'GET'],
@@ -929,6 +930,7 @@ class AppReader {
         return { kind: 'parsePipe', pipe: nest.name };
       }
       if (kind === 'pipe' && nest.name === 'ValidationPipe') {
+        if (!this.nestRunsSupported(VALIDATION_PIPE, reference, node)) return null;
         const options = this.validationOptions(args, fail);
         return options && { kind: 'validationPipe', options };
       }
@@ -939,6 +941,7 @@ class AppReader {
         if (args.length === 1 && !this.isReflectorLookup(args[0])) {
           return fail(args[0], '`new ClassSerializerInterceptor()` takes `app.get(Reflector)` here');
         }
+        if (!this.nestRunsSupported(CLASS_SERIALIZER, reference, node)) return null;
         return { kind: 'classSerializer' };
       }
       return fail(node, `\`${nest.name}\` is not supported yet`);
@@ -969,6 +972,17 @@ class AppReader {
       return fail(node, `\`${ir.name}.${methodName}()\` must take ${types} here`);
     }
     return { kind: isNew ? 'instance' : 'class', class: ir.id };
+  }
+
+  /**
+   * The version policy for what a Nest class (`ValidationPipe`) loads from its package
+   * (`spec`, ../versions.mjs): false after reporting it at `node`.
+   */
+  nestRunsSupported(spec, reference, node) {
+    const declaration = resolveSymbol(this.checker, reference).declarations[0];
+    const problem = checkVersions(spec, packageDirOf(declaration.getSourceFile().fileName, spec.specifier));
+    if (problem) this.bag.at(node, Code.PACKAGE, problem, { help: NEST_HELP });
+    return !problem;
   }
 
   /** `x.get(Reflector)` with `Reflector` of `@nestjs/core`. */

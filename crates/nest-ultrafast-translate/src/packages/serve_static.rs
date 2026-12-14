@@ -108,7 +108,7 @@ impl Package for ServeStatic {
     }
 
     fn versions(&self) -> &'static [&'static str] {
-        &["12.1.1"]
+        &[">=12.1.1 <13.0.0"]
     }
 
     fn check(&self, module: &PackageModule, program: &Program) -> Vec<String> {

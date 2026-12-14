@@ -5,11 +5,12 @@
 //
 //   export default {
 //     specifier: '@nestjs/serve-static',   // the import specifier
-//     versions: ['12.1.1'],               // installed versions the runtime reproduces
-//     runtime: [['express'], ['serve-static', ['2.2.1']], ...],
-//                                         // what it runs, resolved as Node loads it,
-//                                         // each from the one before; pinned when
-//                                         // versions are given
+//     versions: ['>=12.1.1 <13.0.0'],     // installed versions the runtime reproduces
+//     runtime: [['express', '>=5.3.0 <6.0.0'], ['serve-static', '>=2.2.1 <3.0.0'], ...],
+//                                         // what it runs, resolved as Node loads it
+//                                         // from the entry before (or from the
+//                                         // package a third element names), and the
+//                                         // versions of it the runtime reproduces
 //     modules: { ServeStaticModule: { forRoot(context, call) { ... } } },
 //   };
 //
@@ -53,14 +54,16 @@
 // that the call's module provides besides what the translator's package module adds.
 // `@nestjs/config` makes its configuration factories so.
 //
-// `versions` lists exact versions, or a range `>=a.b.c <x.y.z` of releases
-// (`versionMatches`; the translator reads the same specs).
+// `versions` and `runtime` take the version specs of ../versions.mjs: a range
+// `>=a.b.c <x.y.z` of releases from the tested version to the next major (0.x: the next
+// minor), or an exact version where a newer one could answer differently unseen
+// (docs/architecture.md#version-policy). The translator reads the same specs.
 
-import fs from 'node:fs';
 import path from 'node:path';
 
 import { Code } from '../diagnostics.mjs';
 import { resolveSymbol } from '../symbols.mjs';
+import { checkVersions, packageDirOf, readVersion } from '../versions.mjs';
 import ts from 'typescript';
 
 import cacheManager from './cache-manager.mjs';
@@ -76,11 +79,10 @@ const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.
 
 /** The registered package that declares `declaration`, and its installed directory. */
 export function packageOf(declaration) {
-  const file = declaration.getSourceFile().fileName.split(path.sep).join('/');
+  const file = declaration.getSourceFile().fileName;
   for (const pkg of PACKAGES) {
-    const marker = `/node_modules/${pkg.specifier}/`;
-    const at = file.lastIndexOf(marker);
-    if (at !== -1) return { pkg, dir: file.slice(0, at + marker.length - 1) };
+    const dir = packageDirOf(file, pkg.specifier);
+    if (dir) return { pkg, dir };
   }
   return null;
 }
@@ -366,61 +368,5 @@ export function checkTopLevelPackageCalls(project, bag) {
     const problems = [];
     factory.read({ project, report: (node, message) => problems.push({ node, message }) }, call);
     for (const { node, message } of problems) bag.at(node, Code.PACKAGE, message, { help: pkg.help });
-  }
-}
-
-function readVersion(dir) {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).version ?? null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The version policy: the package and each pinned package it runs must be installed
- * in a version the support was written and difftested against. A message, or null.
- */
-function checkVersions(pkg, dir) {
-  const version = readVersion(dir);
-  if (!pkg.versions.some((spec) => versionMatches(spec, version))) {
-    return `${pkg.specifier} ${version ?? '(unknown version)'} is installed; nest-ultrafast supports ${pkg.versions.join(', ')}`;
-  }
-  let from = dir;
-  for (const [name, versions] of pkg.runtime ?? []) {
-    const found = resolvePackageDir(from, name);
-    if (!found) return `${pkg.specifier} needs \`${name}\`, which is not installed where Node would load it from`;
-    const installed = readVersion(found);
-    if (versions && !versions.includes(installed)) {
-      return `${pkg.specifier} runs ${name} ${installed}, which nest-ultrafast does not reproduce: it supports ${name} ${versions.join(', ')}`;
-    }
-    from = found;
-  }
-  return null;
-}
-
-/**
- * Whether `version` is `spec`: the same exact version, or for a range `>=a.b.c <x.y.z`
- * a release (no prerelease tag) from `a.b.c` up to, not including, `x.y.z`.
- */
-export function versionMatches(spec, version) {
-  if (typeof version !== 'string') return false;
-  if (!spec.startsWith('>=')) return spec === version;
-  const parse = (text) => (/^\d+\.\d+\.\d+$/.test(text) ? text.split('.').map(Number) : null);
-  const [low, high] = spec.slice(2).split(' <').map(parse);
-  const at = parse(version);
-  if (!low || !high || !at) return false;
-  const compare = (a, b) => a.map((n, i) => n - b[i]).find((d) => d !== 0) ?? 0;
-  return compare(low, at) <= 0 && compare(at, high) < 0;
-}
-
-/** Node's lookup of a bare specifier from `dir`: `node_modules/<name>` upwards. */
-function resolvePackageDir(dir, name) {
-  for (let current = dir; ; current = path.dirname(current)) {
-    if (path.basename(current) !== 'node_modules') {
-      const candidate = path.join(current, 'node_modules', name);
-      if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate;
-    }
-    if (path.dirname(current) === current) return null;
   }
 }

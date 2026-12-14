@@ -10,6 +10,7 @@ import { isEsmFile } from './loadorder.mjs';
 import { readPackageInstrument } from './packages/index.mjs';
 import { Problem, literal, objectEntries } from './packages/values.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
+import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -104,6 +105,9 @@ function readBootstrapBody(project, bootstrap, bag) {
     const create = !appSymbol && nestFactoryCreate(checker, statement);
     if (create) {
       appSymbol = resolveSymbol(checker, create.name);
+      // The version policy for Nest itself, where the application starts it.
+      const versionProblem = checkVersions(NEST_CORE, create.coreDir);
+      if (versionProblem) bag.at(create.call, Code.PACKAGE, versionProblem, { help: NEST_HELP });
       const [moduleArg, optionsArg, ...extra] = create.call.arguments;
       if (!moduleArg || extra.length > 0) {
         bag.at(create.call, Code.BOOTSTRAP, '`NestFactory.create()` takes the root module and, optionally, options here', {
@@ -434,7 +438,7 @@ function useGlobal(checker, statement, appSymbol) {
   return { kind, call };
 }
 
-/** `const app = await NestFactory.create(...)` */
+/** `const app = await NestFactory.create(...)`, with `@nestjs/core`'s installed directory. */
 function nestFactoryCreate(checker, statement) {
   if (!ts.isVariableStatement(statement)) return null;
   const [declaration] = statement.declarationList.declarations;
@@ -445,7 +449,10 @@ function nestFactoryCreate(checker, statement) {
   const { expression: receiver, name } = call.expression;
   if (name.text !== 'create') return null;
   const factory = packageExport(checker, receiver, ['@nestjs/core']);
-  return factory?.name === 'NestFactory' ? { name: declaration.name, call } : null;
+  if (factory?.name !== 'NestFactory') return null;
+  // `@nestjs/core`'s directory, from the file that declares `NestFactory`.
+  const coreDir = packageDirOf(resolveSymbol(checker, receiver).declarations[0].getSourceFile().fileName, '@nestjs/core');
+  return { name: declaration.name, call, coreDir };
 }
 
 /** `await app.listen(port)` or `app.listen(port)` */

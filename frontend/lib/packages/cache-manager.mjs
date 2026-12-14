@@ -12,10 +12,10 @@ const CACHE_METHODS = ['get', 'set', 'del', 'clear'];
 
 export default {
   specifier: '@nestjs/cache-manager',
-  versions: ['12.0.5'],
+  versions: ['>=12.0.5 <13.0.0'],
   // The package creates its cache with cache-manager's `createCache()`, which stores
   // entries in a Keyv instance (keyv decides expiry and stores values by reference).
-  runtime: [['cache-manager', ['7.2.9']], ['keyv', ['5.6.0']]],
+  runtime: [['cache-manager', '>=7.2.9 <8.0.0'], ['keyv', '>=5.6.0 <6.0.0']],
   help: 'nest-ultrafast reads `CacheModule.register()` with literal options `ttl` (milliseconds) and `isGlobal`, `CacheInterceptor` by class, `@CacheTTL(ms)` and `@CacheKey(key)` with literals, and `get`, `set`, `del` and `clear` of the `CACHE_MANAGER` cache',
   modules: {
     CacheModule: { register: readRegister },

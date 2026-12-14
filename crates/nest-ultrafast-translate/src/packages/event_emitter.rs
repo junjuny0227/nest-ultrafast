@@ -93,7 +93,7 @@ impl Package for EventEmitter {
     }
 
     fn versions(&self) -> &'static [&'static str] {
-        &["12.0.3"]
+        &[">=12.0.3 <13.0.0"]
     }
 
     fn check(&self, module: &PackageModule, _program: &Program) -> Vec<String> {

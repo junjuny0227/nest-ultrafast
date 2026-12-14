@@ -6,7 +6,9 @@
 //! (dispatch, container, server) never names a package; generated code wires a package
 //! in through the functions its module exports, and the translator decides which ones
 //! (`crates/nest-ultrafast-translate/src/packages`). See
-//! `docs/architecture.md#packages` for the boundary and how to add a package.
+//! `docs/architecture.md#packages` for the boundary and how to add a package. The
+//! versions below are the ones each was written and difftested against; the build
+//! accepts them up to the next major (`docs/architecture.md#version-policy`).
 //!
 //! - [`serve_static`]: `@nestjs/serve-static` 12.1.1 on Express (`ServeStaticModule.forRoot()`).
 //! - [`cache_manager`]: `@nestjs/cache-manager` 12.0.5 (`CacheModule.register()`,

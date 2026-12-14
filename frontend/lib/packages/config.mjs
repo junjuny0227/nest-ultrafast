@@ -25,10 +25,10 @@ const VALIDATION_INPUT = ['validatePredefined', 'ignoreEnvVars'];
 
 export default {
   specifier: SPECIFIER,
-  versions: ['12.1.1'],
+  versions: ['>=12.1.1 <13.0.0'],
   // The env file parser the package calls (`getDefaultParser()`), and the property
-  // path parser of `ConfigService#get`.
-  runtime: [['dotenv', ['18.0.3']], ['es-toolkit', ['1.53.1']]],
+  // path parser of `ConfigService#get`, both loaded by the package itself.
+  runtime: [['dotenv', '>=18.0.3 <19.0.0'], ['es-toolkit', '>=1.53.1 <2.0.0', SPECIFIER]],
   help: 'nest-ultrafast reads `ConfigModule` imported by itself, `ConfigModule.forRoot()` with `envFilePath` (paths), `load` (configuration factories), `isGlobal`, `cache`, `ignoreEnvFile`, `override` and `skipProcessEnv`, `ConfigModule.forFeature(config)`, `registerAs(name, factory)` with a string name, and `get` and `getOrThrow` of `ConfigService`; a configuration factory is translated like a `useFactory`',
   modules: {
     ConfigModule: { forRoot: readForRoot, forFeature: readForFeature },

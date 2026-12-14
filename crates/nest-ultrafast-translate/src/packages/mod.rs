@@ -121,9 +121,10 @@ pub trait Package: Sync {
     /// The import specifier: `@nestjs/serve-static`.
     fn specifier(&self) -> &'static str;
 
-    /// The installed versions whose behavior this support reproduces: exact versions,
-    /// or a range `>=a.b.c <x.y.z` ([`version_matches`]). Any other version fails the
-    /// build (the frontend reports it where the package is used).
+    /// The installed versions whose behavior this support reproduces: the difftested
+    /// version up to the next major (0.x: the next minor), as a range `>=a.b.c <x.y.z`
+    /// ([`version_matches`], `docs/architecture.md#version-policy`). Any other version
+    /// fails the build (the frontend reports it where the package is used).
     fn versions(&self) -> &'static [&'static str];
 
     /// Problems with one module call that the frontend could not see.
@@ -308,25 +309,90 @@ pub fn support(module: &PackageModule) -> Result<&'static dyn Package, String> {
     Ok(package)
 }
 
-/// Whether `version` is `spec`: the same exact version, or (for a range `>=a.b.c
-/// <x.y.z`) a release (no prerelease tag) from `a.b.c` up to, not including, `x.y.z`.
-/// `frontend/lib/packages/index.mjs` reads the same specs.
+/// Whether the installed `version` is `spec`: for an exact spec (`1.54.0`) that version,
+/// for a range `>=a.b.c <x.y.z` a release (no prerelease tag) from `a.b.c` up to, not
+/// including, `x.y.z`. A prerelease is never in a range, and is an exact spec's version
+/// only when the spec names it; build metadata (`+build.5`) is ignored, as semver
+/// orders versions. `frontend/lib/versions.mjs` reads the same specs the same way
+/// (tests/versions.rs compares the two).
 pub fn version_matches(spec: &str, version: &str) -> bool {
-    let Some(range) = spec.strip_prefix(">=") else {
-        return spec == version;
-    };
-    let parse = |text: &str| -> Option<(u64, u64, u64)> {
-        let mut parts = text.split('.').map(|part| part.parse::<u64>().ok());
-        let parsed = (parts.next()??, parts.next()??, parts.next()??);
-        parts.next().is_none().then_some(parsed)
-    };
-    let Some((low, high)) = range.split_once(" <") else {
+    let Some(at) = parse_version(version) else {
         return false;
     };
-    match (parse(low), parse(high), parse(version)) {
-        (Some(low), Some(high), Some(version)) => low <= version && version < high,
-        _ => false,
+    if let Some(range) = spec.strip_prefix(">=") {
+        return parse_range(range).is_some_and(|(low, high)| {
+            at.prerelease.is_none() && low <= at.release && at.release < high
+        });
     }
+    parse_version(spec)
+        .is_some_and(|exact| exact.release == at.release && exact.prerelease == at.prerelease)
+}
+
+/// `major.minor.patch`
+type Release = (u64, u64, u64);
+
+/// A semver version: `major.minor.patch`, an optional `-prerelease` and `+build`.
+struct Version<'a> {
+    release: Release,
+    prerelease: Option<&'a str>,
+    build: bool,
+}
+
+fn parse_version(text: &str) -> Option<Version<'_>> {
+    let identifiers = |part: &str| {
+        part.split('.')
+            .all(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    };
+    let (rest, build) = match text.split_once('+') {
+        Some((rest, build)) => (rest, Some(build)),
+        None => (text, None),
+    };
+    let (core, prerelease) = match rest.split_once('-') {
+        Some((core, prerelease)) => (core, Some(prerelease)),
+        None => (rest, None),
+    };
+    if !build.is_none_or(identifiers) || !prerelease.is_none_or(identifiers) {
+        return None;
+    }
+    let number = |part: &str| {
+        let plain = !part.is_empty()
+            && part.chars().all(|c| c.is_ascii_digit())
+            && (part == "0" || !part.starts_with('0'));
+        plain.then(|| part.parse::<u64>().ok()).flatten()
+    };
+    let mut parts = core.split('.').map(number);
+    let release = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(Version {
+        release,
+        prerelease,
+        build: build.is_some(),
+    })
+}
+
+/// The bounds of a range `a.b.c <x.y.z` (after `>=`): releases, low below high.
+fn parse_range(range: &str) -> Option<(Release, Release)> {
+    let (low, high) = range.split_once(" <")?;
+    let release = |text: &str| {
+        parse_version(text)
+            .filter(|v| v.prerelease.is_none() && !v.build)
+            .map(|v| v.release)
+    };
+    let (low, high) = (release(low)?, release(high)?);
+    (low < high).then_some((low, high))
+}
+
+/// Whether `spec` is the version policy's range: from a tested release up to the next
+/// major, or for 0.x up to the next minor (`>=12.1.1 <13.0.0`, `>=0.3.30 <0.4.0`).
+pub fn is_tested_range(spec: &str) -> bool {
+    spec.strip_prefix(">=")
+        .and_then(parse_range)
+        .is_some_and(|((major, minor, _), high)| {
+            high == if major == 0 {
+                (0, minor + 1, 0)
+            } else {
+                (major + 1, 0, 0)
+            }
+        })
 }
 
 /// Every package module call's problems, as located diagnostics.
@@ -359,18 +425,17 @@ fn rust_str(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::version_matches;
+    use super::{PACKAGES, is_tested_range};
 
     #[test]
-    fn versions_are_exact_or_a_release_range() {
-        assert!(version_matches("12.0.3", "12.0.3"));
-        assert!(!version_matches("12.0.3", "12.0.4"));
-        let range = ">=0.3.30 <0.4.0";
-        assert!(version_matches(range, "0.3.30"));
-        assert!(version_matches(range, "0.3.131"));
-        assert!(!version_matches(range, "0.3.29"));
-        assert!(!version_matches(range, "0.4.0"));
-        assert!(!version_matches(range, "0.3.31-beta.1"));
-        assert!(!version_matches(range, "0.3"));
+    fn every_package_takes_its_tested_version_up_to_the_next_major() {
+        for package in PACKAGES {
+            assert!(
+                package.versions().iter().all(|spec| is_tested_range(spec)),
+                "{}: {:?}",
+                package.specifier(),
+                package.versions()
+            );
+        }
     }
 }

@@ -107,7 +107,7 @@ impl Package for Config {
     }
 
     fn versions(&self) -> &'static [&'static str] {
-        &["12.1.1"]
+        &[">=12.1.1 <13.0.0"]
     }
 
     /// One `forRoot()` per application: a second one would load its env files and

@@ -435,7 +435,7 @@ fn package_versions_and_options_the_build_cannot_reproduce_are_located_errors() 
     assert_eq!(diagnostics[0].code, "NU0010");
     assert_eq!(
         diagnostics[0].message,
-        "`@nestjs/serve-static` 12.0.0 is installed; nest-ultrafast supports 12.1.1"
+        "`@nestjs/serve-static` 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0"
     );
     assert_eq!(
         (diagnostics[0].file.as_str(), diagnostics[0].line),

@@ -26,8 +26,7 @@ const EXPORTING = ['endpoint', 'otlp', 'openTelemetry', 'flushInterval', 'shutdo
 
 export default {
   specifier: '@nestjs/observe',
-  // A tested range rather than one version: Observe releases every few days and
-  // `nest new` installs the newest 0.3.x (docs/architecture.md#version-policy).
+  // The tested version up to the next minor (0.x; docs/architecture.md#version-policy).
   versions: ['>=0.3.30 <0.4.0'],
   help: "nest-ultrafast reproduces @nestjs/observe unconnected, as `nest new` wires it: `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, `ObserveModule.forRoot()` with `appKey` and `appSecret` the placeholders 'YOUR_APP_KEY' and 'YOUR_APP_SECRET' (directly or as the fallback of `process.env.NAME ?? ...`), a string `serviceId` and a boolean `enabled`, and `instrument: ObserveInstrument` in `NestFactory.create()`; it sends no telemetry",
   factories: {

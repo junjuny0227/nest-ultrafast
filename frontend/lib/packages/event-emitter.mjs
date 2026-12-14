@@ -10,9 +10,9 @@ import { Problem, literal, objectEntries } from './values.mjs';
 
 export default {
   specifier: '@nestjs/event-emitter',
-  versions: ['12.0.3'],
+  versions: ['>=12.0.3 <13.0.0'],
   // `EventEmitter2` is eventemitter2's class (the package pins it).
-  runtime: [['eventemitter2', ['6.4.9']]],
+  runtime: [['eventemitter2', '>=6.4.9 <7.0.0']],
   help: 'nest-ultrafast reads `EventEmitterModule.forRoot()` with the literal option `global`, `emit` and `emitAsync` of an injected `EventEmitter2`, and `@OnEvent(event)` with a string event and the literal options `prependListener`, `priority` and `suppressErrors: true`',
   modules: {
     EventEmitterModule: { forRoot: readForRoot },

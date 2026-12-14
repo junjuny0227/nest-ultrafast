@@ -41,7 +41,7 @@ impl Package for CacheManager {
     }
 
     fn versions(&self) -> &'static [&'static str] {
-        &["12.0.5"]
+        &[">=12.0.5 <13.0.0"]
     }
 
     fn check(&self, module: &PackageModule, _program: &Program) -> Vec<String> {
