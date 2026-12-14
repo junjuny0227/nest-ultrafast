@@ -1,6 +1,10 @@
 // The entry file: `async function bootstrap() { const app = await NestFactory.create(M);
 // await app.listen(port); }` followed by `bootstrap();`, `void bootstrap();` or (in an ES
-// module) `await bootstrap();`.
+// module) `await bootstrap();`. The function may also be a `const` of an async arrow
+// function, exported, or imported from another file of the application; the entry file
+// and the function may declare `const`s of literals and `process.env` reads (pure
+// values, see `isPure`), which the listen port and the statements after
+// `app.listen()` may read.
 
 import ts from 'typescript';
 
@@ -24,16 +28,26 @@ const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInt
  * changes nothing; any other value is reported with why it is not reproduced.
  */
 const DEFAULT_OPTIONS = {
-  abortOnError: [true, 'an error while the application starts always ends the process here'],
   autoFlushLogs: [true, "Nest's startup log is not reproduced, so there is nothing to buffer"],
   bodyParser: [true, 'the JSON and urlencoded body parsers always run'],
-  bufferLogs: [false, "Nest's startup log is not reproduced, so there is nothing to buffer"],
   cors: [false, 'CORS is not reproduced yet'],
   forceCloseConnections: [false, 'busy connections always get to finish their response'],
   preview: [false, 'preview mode (no providers created) is not reproduced'],
   rawBody: [false, 'the raw request body (`req.rawBody`) is not kept'],
   return503OnClosing: [false, 'requests while closing are answered as usual'],
   snapshot: [false, 'the graph snapshot is not recorded'],
+};
+/**
+ * Options accepted with either value, and why both behave the same in the binary.
+ */
+const EITHER_VALUE = {
+  // A failed start ends the process with status 1 either way: Nest logs the error
+  // and exits (`true`), or rethrows it and `bootstrap()`'s rejection is unhandled
+  // (`false`). nest-ultrafast prints its own line about the error in both cases.
+  abortOnError: true,
+  // Only Nest's own logger lines are buffered, and the binary writes those in its own
+  // form, on stderr (docs/diagnostics.md#known-differences).
+  bufferLogs: true,
 };
 const OTHER_OPTIONS = {
   logger: "the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet",
@@ -45,38 +59,163 @@ const OTHER_OPTIONS = {
   routeResolutionStrategy: "only Nest's default route resolution is reproduced",
 };
 const OPTIONS_HELP =
-  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe) and Nest's default values of `abortOnError` (true), `autoFlushLogs` (true), `bodyParser` (true), `bufferLogs` (false), `cors` (false), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
+  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `cors` (false), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
 /** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
 export function readBootstrap(project, bag) {
   const { checker, entryFile } = project;
-  const functions = new Map();
+  const context = { project, pure: new Map(), functions: new Map() };
   let invoked = null;
 
   for (const statement of entryFile.statements) {
-    if (ts.isImportDeclaration(statement)) continue;
+    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement)) continue;
     // `declare const module: any;`: an ambient declaration emits no JavaScript.
     if ((ts.getModifiers(statement) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
-    if (ts.isFunctionDeclaration(statement) && statement.name && statement.body) {
-      functions.set(resolveSymbol(checker, statement.name), statement);
-      continue;
-    }
+    // Types and interfaces emit nothing; `export { main }` only names what the file exports.
+    if (ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement)) continue;
+    if (ts.isExportDeclaration(statement)) continue;
+    if (moduleLevel(context, statement)) continue;
     const call = ts.isExpressionStatement(statement) ? invocation(statement.expression) : null;
     if (call && !invoked) {
       invoked = call;
       continue;
     }
-    bag.at(statement, Code.BOOTSTRAP, 'unsupported statement in the entry file', { help: UNSUPPORTED_HELP });
+    const chained = ts.isExpressionStatement(statement) ? chainedInvocation(statement.expression) : null;
+    if (chained) {
+      bag.at(chained.name, Code.BOOTSTRAP, `\`bootstrap().${chained.name.text}(...)\` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it`, {
+        help: CALL_HELP,
+      });
+      // The function is still read, so that its own diagnostics are reported too.
+      if (!invoked) invoked = chained.call;
+      continue;
+    }
+    reportEntryStatement(checker, bag, statement);
   }
 
-  const bootstrap = invoked && functions.get(resolveSymbol(checker, invoked.expression));
+  const bootstrap = invoked && bootstrapFunction(context, invoked.expression, bag);
   if (!bootstrap) {
-    bag.at(invoked ?? entryFile, Code.BOOTSTRAP, 'cannot find the invoked bootstrap function', {
-      help: 'the entry file should declare `async function bootstrap()` and call it',
-    });
+    if (!bag.hasErrors()) {
+      bag.at(invoked ?? entryFile, Code.BOOTSTRAP, 'cannot find the invoked bootstrap function', {
+        help: 'the entry file should declare `async function bootstrap()` (or `const bootstrap = async () => { ... }`) and call it',
+      });
+    }
     return null;
   }
-  return readBootstrapBody(project, bootstrap, bag);
+  return readBootstrapBody(project, bootstrap, bag, context);
+}
+
+const CALL_HELP =
+  'the entry file may declare a bootstrap function (`async function bootstrap()`, `const bootstrap = async () => { ... }`, exported or imported from a file of the application), `const`s of literals and `process.env` reads, and call it once as `bootstrap();`, `void bootstrap();` or (in an ES module) `await bootstrap();`';
+
+/**
+ * A statement of the entry file (or of the file that declares the bootstrap function)
+ * that runs nothing nest-ultrafast has to reproduce: a function declaration (recorded),
+ * or a `const` of a function (recorded) or of a pure value (recorded, so the bootstrap
+ * may read it). False for anything else.
+ */
+function moduleLevel(context, statement) {
+  const { checker } = context.project;
+  if (ts.isFunctionDeclaration(statement) && statement.name && statement.body) {
+    context.functions.set(resolveSymbol(checker, statement.name), statement);
+    return true;
+  }
+  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return false;
+  const functions = [];
+  for (const declaration of statement.declarationList.declarations) {
+    if (!ts.isIdentifier(declaration.name) || !declaration.initializer) return false;
+    const init = unwrap(declaration.initializer);
+    if ((ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && ts.isBlock(init.body)) {
+      functions.push([resolveSymbol(checker, declaration.name), init]);
+    } else if (!isPure(context, init)) {
+      return false;
+    }
+  }
+  for (const [symbol, fn] of functions) context.functions.set(symbol, fn);
+  recordPure(context, statement);
+  return true;
+}
+
+/** Records the pure `const`s a statement declares (functions aside). */
+function recordPure(context, statement) {
+  const { checker } = context.project;
+  for (const declaration of statement.declarationList.declarations) {
+    const init = unwrap(declaration.initializer);
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) continue;
+    context.pure.set(resolveSymbol(checker, declaration.name), { declaration, statement });
+  }
+}
+
+/**
+ * An expression that reads only literals, `process.env` and `const`s of the same kind,
+ * and cannot throw: computing it at a later point gives the same value with no other
+ * effect (the environment nest-ultrafast reads is fixed once the process started).
+ */
+function isPure(context, node, seen = new Set()) {
+  const { project } = context;
+  const { checker, program } = project;
+  node = unwrap(node);
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node) || ts.isNumericLiteral(node)) return true;
+  if ([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword].includes(node.kind)) return true;
+  if (ts.isTemplateExpression(node)) return node.templateSpans.every((span) => isPure(context, span.expression, seen));
+  if (processEnvName(checker, program, node) !== null) return true;
+  if (ts.isIdentifier(node)) {
+    const symbol = resolveSymbol(checker, node);
+    if (node.text === 'undefined' && isDefaultLibrary(program, symbol)) return true;
+    const declaration = symbol?.declarations?.[0];
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+    if (!(declaration.parent.flags & ts.NodeFlags.Const) || seen.has(declaration)) return false;
+    if (declaration.getSourceFile() !== node.getSourceFile()) return false;
+    // `seen` holds the `const`s on the way here (a cycle is not pure), not every one read.
+    return isPure(context, declaration.initializer, new Set(seen).add(declaration));
+  }
+  if (ts.isPrefixUnaryExpression(node)) {
+    return [ts.SyntaxKind.ExclamationToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.PlusToken].includes(node.operator) && isPure(context, node.operand, seen);
+  }
+  if (ts.isBinaryExpression(node)) {
+    return PURE_OPERATORS.has(node.operatorToken.kind) && isPure(context, node.left, seen) && isPure(context, node.right, seen);
+  }
+  if (ts.isConditionalExpression(node)) {
+    return isPure(context, node.condition, seen) && isPure(context, node.whenTrue, seen) && isPure(context, node.whenFalse, seen);
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
+    const name = node.expression.text;
+    if (!['Number', 'String', 'parseInt'].includes(name) || !isDefaultLibrary(program, resolveSymbol(checker, node.expression))) return false;
+    const [value, radix, ...rest] = node.arguments;
+    if (!value || rest.length > 0 || (radix && (name !== 'parseInt' || !ts.isNumericLiteral(unwrap(radix)) || Number(unwrap(radix).text) !== 10))) return false;
+    return !ts.isSpreadElement(value) && isPure(context, value, seen);
+  }
+  return false;
+}
+
+const PURE_OPERATORS = new Set([
+  ts.SyntaxKind.PlusToken,
+  ts.SyntaxKind.MinusToken,
+  ts.SyntaxKind.AsteriskToken,
+  ts.SyntaxKind.SlashToken,
+  ts.SyntaxKind.PercentToken,
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+  ts.SyntaxKind.AmpersandAmpersandToken,
+  ts.SyntaxKind.BarBarToken,
+  ts.SyntaxKind.QuestionQuestionToken,
+]);
+
+function isDefaultLibrary(program, symbol) {
+  const declaration = symbol?.declarations?.[0];
+  return Boolean(declaration && program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+}
+
+/** Node's global `process` (declared by @types/node or the default library), not a local. */
+function isNodeProcess(checker, program, node) {
+  if (!ts.isIdentifier(node) || node.text !== 'process') return false;
+  return (resolveSymbol(checker, node)?.declarations ?? []).some((declaration) => {
+    const file = declaration.getSourceFile();
+    return program.isSourceFileDefaultLibrary(file) || file.fileName.split('\\').join('/').includes('/node_modules/@types/node/');
+  });
 }
 
 /** `f()`, `void f()` or `await f()` with no arguments. */
@@ -87,7 +226,109 @@ function invocation(expression) {
     : null;
 }
 
-function readBootstrapBody(project, bootstrap, bag) {
+/** `f().catch(...)`, `f().then(...)`, `f().finally(...)` (possibly chained): the first handler's name. */
+function chainedInvocation(expression) {
+  let node = ts.isVoidExpression(expression) || ts.isAwaitExpression(expression) ? expression.expression : expression;
+  let first = null;
+  while (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['catch', 'then', 'finally'].includes(node.expression.name.text)) {
+    first = node.expression.name;
+    node = node.expression.expression;
+  }
+  const call = first && invocation(node);
+  return call ? { name: first, call } : null;
+}
+
+/** What a statement of the entry file does that nest-ultrafast does not run, if known. */
+function entryStatementReason(checker, statement) {
+  const call = firstCall(statement);
+  if (call && ts.isPropertyAccessExpression(call.expression) && ts.isIdentifier(call.expression.expression) && call.expression.expression.text === 'process') {
+    return `\`process.${call.expression.name.text}(...)\` is not supported: the binary has no \`process\` events (\`unhandledRejection\`, \`uncaughtException\`, signals other than \`app.enableShutdownHooks()\`'s), so the handler would never run`;
+  }
+  const created = firstNew(statement);
+  if (created && ts.isIdentifier(created.expression) && packageExport(checker, created.expression, ['@nestjs/common'])?.name === 'Logger') {
+    return '`new Logger(...)` is not supported yet: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)';
+  }
+  if (ts.isVariableStatement(statement)) {
+    return statement.declarationList.flags & ts.NodeFlags.Const
+      ? 'only `const`s of literals and `process.env` reads (and of functions) are supported yet: this value is computed by code nest-ultrafast does not run here'
+      : '`let` and `var` are not supported yet';
+  }
+  if (ts.isTryStatement(statement) || (ts.isExpressionStatement(statement) && ts.isAwaitExpression(statement.expression))) {
+    return 'top-level code is not supported as the bootstrap: the entry file should declare a bootstrap function and call it';
+  }
+  return null;
+}
+
+/** `unsupported statement in the entry file`, with what is known about why in the help. */
+function reportEntryStatement(checker, bag, statement, where = '') {
+  const reason = entryStatementReason(checker, statement);
+  bag.at(statement, Code.BOOTSTRAP, `unsupported statement in the entry file${where}`, { help: reason ? `${reason}; ${CALL_HELP}` : CALL_HELP });
+}
+
+function firstCall(node) {
+  let found = null;
+  const visit = (n) => {
+    if (found) return;
+    if (ts.isCallExpression(n)) found = n;
+    else ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
+}
+
+function firstNew(node) {
+  let found = null;
+  const visit = (n) => {
+    if (found) return;
+    if (ts.isNewExpression(n)) found = n;
+    else ts.forEachChild(n, visit);
+  };
+  visit(node);
+  return found;
+}
+
+/**
+ * The function an entry file's call invokes: a function declaration or a `const` of an
+ * arrow or function expression with a block body, in the entry file or imported from
+ * another file of the application, taking no parameters. Null after a diagnostic (or
+ * when there is none).
+ */
+function bootstrapFunction(context, callee, bag) {
+  const { checker } = context.project;
+  const symbol = resolveSymbol(checker, callee);
+  let fn = context.functions.get(symbol) ?? null;
+  if (!fn) {
+    const declaration = symbol?.declarations?.[0];
+    if (!declaration) return null;
+    if (declaration.getSourceFile().isDeclarationFile || isFromPackage(declaration)) {
+      bag.at(callee, Code.BOOTSTRAP, `\`${callee.text}\` is not a function of this application`, { help: CALL_HELP });
+      return null;
+    }
+    // Imported from another file of the application: that file's top level must be as
+    // plain as the entry file's.
+    const file = declaration.getSourceFile();
+    for (const statement of file.statements) {
+      if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement)) continue;
+      if ((ts.getModifiers(statement) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+      if (ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isClassDeclaration(statement)) continue;
+      if (moduleLevel(context, statement)) continue;
+      reportEntryStatement(checker, bag, statement, ' (the file that declares the bootstrap function)');
+    }
+    fn = context.functions.get(symbol) ?? null;
+    if (!fn) return null;
+  }
+  if (fn.parameters.length > 0) {
+    bag.at(fn.parameters[0], Code.BOOTSTRAP, 'the bootstrap function takes no parameters here', { help: CALL_HELP });
+    return null;
+  }
+  if (fn.asteriskToken) {
+    bag.at(fn, Code.BOOTSTRAP, 'the bootstrap function cannot be a generator', { help: CALL_HELP });
+    return null;
+  }
+  return fn;
+}
+
+function readBootstrapBody(project, bootstrap, bag, context) {
   const { checker } = project;
   let appSymbol = null;
   let rootModule = null;
@@ -100,6 +341,8 @@ function readBootstrapBody(project, bootstrap, bag) {
   const shutdownHooks = [];
   // `NestFactory.create(M, { instrument })`: the package's instrument.
   let instrument = null;
+  // Where diagnostics about the whole function go: its name, or the function itself.
+  const named = bootstrap.name ?? (ts.isVariableDeclaration(bootstrap.parent) ? bootstrap.parent.name : bootstrap);
 
   for (const [index, statement] of statements.entries()) {
     const create = !appSymbol && nestFactoryCreate(checker, statement);
@@ -110,7 +353,9 @@ function readBootstrapBody(project, bootstrap, bag) {
       if (versionProblem) bag.at(create.call, Code.PACKAGE, versionProblem, { help: NEST_HELP });
       const [moduleArg, optionsArg, ...extra] = create.call.arguments;
       if (!moduleArg || extra.length > 0) {
-        bag.at(create.call, Code.BOOTSTRAP, '`NestFactory.create()` takes the root module and, optionally, options here', {
+        bag.at(create.call, Code.BOOTSTRAP, extra.length > 0 && ts.isNewExpression(unwrap(optionsArg))
+          ? 'an HTTP adapter (`NestFactory.create(AppModule, adapter, options)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter'
+          : '`NestFactory.create()` takes the root module and, optionally, options here', {
           help: OPTIONS_HELP,
         });
         continue;
@@ -127,12 +372,20 @@ function readBootstrapBody(project, bootstrap, bag) {
       }
       continue;
     }
+    // `const port = process.env.PORT ?? 3000`: computed again where it is read.
+    if (isPureConstStatement(context, statement)) {
+      recordPure(context, statement);
+      continue;
+    }
     const listen = appSymbol && !port && appListen(checker, statement, appSymbol);
     if (listen) {
-      port = readPort(listen, bag);
-      // What follows `await app.listen()` runs once the server listens.
-      const esm = isEsmFile(project.program, project.entryFile);
-      afterListen = compileBootstrapTail(project, statements.slice(index + 1), appSymbol, bag, { esm }) ?? [];
+      port = readPort(context, listen, bag);
+      // What follows `await app.listen()` runs once the server listens, with the
+      // `const`s it reads (pure, so computing them there gives the same values).
+      const esm = isEsmFile(project.program, bootstrap.getSourceFile());
+      const tail = statements.slice(index + 1);
+      const hoisted = hoistedConsts(context, tail, bag);
+      if (hoisted) afterListen = compileBootstrapTail(project, [...hoisted, ...tail], appSymbol, bag, { esm }) ?? [];
       break;
     }
     const call = appSymbol && !port && appCall(checker, statement, appSymbol);
@@ -152,18 +405,141 @@ function readBootstrapBody(project, bootstrap, bag) {
       for (const node of global.call.arguments) globals.push({ kind: global.kind, node });
       continue;
     }
-    bag.at(statement, Code.BOOTSTRAP, `\`${firstLine(statement)}\` is not supported yet`, { help: UNSUPPORTED_HELP });
+    const [at, message, help] = bodyStatementProblem(project, statement, appSymbol);
+    bag.at(at, Code.BOOTSTRAP, message, { help });
   }
 
   if (!rootModule || !port) {
     if (!bag.hasErrors()) {
-      bag.at(bootstrap.name, Code.BOOTSTRAP, 'bootstrap must create the app and call `app.listen()`', {
+      bag.at(named, Code.BOOTSTRAP, 'bootstrap must create the app and call `app.listen()`', {
         help: UNSUPPORTED_HELP,
       });
     }
     return null;
   }
-  return { rootModule, port, source: bag.source(bootstrap), globals, afterListen, globalPrefix, shutdownHooks, instrument };
+  // The declaration: the function's, or the `const` statement that holds it.
+  const declared = ts.isVariableDeclaration(bootstrap.parent) ? bootstrap.parent.parent.parent : bootstrap;
+  return { rootModule, port, source: bag.source(declared), globals, afterListen, globalPrefix, shutdownHooks, instrument };
+}
+
+/** A `const` statement whose every value is pure ([`isPure`]). */
+function isPureConstStatement(context, statement) {
+  if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return false;
+  return statement.declarationList.declarations.every(
+    (declaration) => ts.isIdentifier(declaration.name) && declaration.initializer && isPure(context, declaration.initializer),
+  );
+}
+
+/**
+ * The statements of the pure `const`s (entry file and bootstrap) that `statements`
+ * read, directly or through each other, in source order. Null after a diagnostic.
+ */
+function hoistedConsts(context, statements, bag) {
+  const { checker } = context.project;
+  const needed = new Set();
+  const visit = (node) => {
+    if (ts.isIdentifier(node)) {
+      const found = context.pure.get(resolveSymbol(checker, node));
+      if (found && !needed.has(found.statement)) {
+        needed.add(found.statement);
+        visit(found.declaration.initializer);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const statement of statements) visit(statement);
+  const ordered = [...new Set([...context.pure.values()].map((p) => p.statement))].filter((s) => needed.has(s));
+  const names = new Map();
+  for (const statement of ordered) {
+    for (const declaration of statement.declarationList.declarations) {
+      const name = declaration.name.text;
+      if (names.has(name)) {
+        bag.at(declaration.name, Code.BOOTSTRAP, `\`${name}\` is declared in the entry file and in the bootstrap function: rename one of them`, { help: UNSUPPORTED_HELP });
+        return null;
+      }
+      names.set(name, declaration);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * What a `app.<method>(...)` call in the bootstrap does that nest-ultrafast does not
+ * reproduce, by method.
+ */
+const APP_METHODS = {
+  use: 'Express middleware (`app.use()`) runs code of npm packages or of the application that nest-ultrafast does not translate yet',
+  set: 'Express settings (`app.set()`) are not reproduced yet',
+  disable: 'Express settings (`app.disable()`) are not reproduced yet',
+  enable: 'Express settings (`app.enable()`) are not reproduced yet',
+  engine: 'view engines are not supported',
+  setBaseViewsDir: 'view engines are not supported',
+  setViewEngine: 'view engines are not supported',
+  get: '`app.get()` of a provider in the bootstrap is not supported yet',
+  resolve: '`app.resolve()` of a provider in the bootstrap is not supported yet',
+  select: '`app.select()` of a module in the bootstrap is not supported yet',
+  enableCors: 'CORS (`app.enableCors()`) is not reproduced yet',
+  useLogger: '`app.useLogger()` is not supported yet: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)',
+  flushLogs: 'the binary writes Nest\'s logger lines in its own form, so there is no buffer to flush',
+  enableVersioning: 'API versioning (`app.enableVersioning()`) is not supported yet',
+  useStaticAssets: '`app.useStaticAssets()` is not supported yet (`ServeStaticModule` of @nestjs/serve-static is)',
+  useBodyParser: '`app.useBodyParser()` is not supported yet: the default JSON and urlencoded parsers always run',
+  useGlobalFilters: 'global exception filters (`app.useGlobalFilters()`) are not supported yet',
+  useWebSocketAdapter: 'WebSockets are not supported',
+  connectMicroservice: 'microservices are not supported',
+  startAllMicroservices: 'microservices are not supported',
+  getHttpAdapter: 'the Express instance (`app.getHttpAdapter()`) is not exposed: nest-ultrafast reproduces what Nest does with it, not Express itself',
+  getHttpServer: 'the HTTP server (`app.getHttpServer()`) is not exposed',
+  useSecurityHeaders: '`app.useSecurityHeaders()` is not supported yet',
+  register: 'Fastify plugins (`app.register()`) are not supported: nest-ultrafast reproduces Nest on Express',
+  init: '`app.init()` before `app.listen()` is not supported yet',
+  close: '`app.close()` in the bootstrap is not supported yet',
+};
+
+/**
+ * Where and why a statement of the bootstrap function is not supported: the statement,
+ * the message (`` `<its first line>` is not supported yet ``) and a help that says
+ * what the statement does that nest-ultrafast does not reproduce, when that is known.
+ */
+function bodyStatementProblem(project, statement, appSymbol) {
+  const { checker } = project;
+  let reason = null;
+  const visit = (node) => {
+    if (reason) return;
+    if (
+      appSymbol &&
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      ts.isIdentifier(node.expression.expression) &&
+      resolveSymbol(checker, node.expression.expression) === appSymbol
+    ) {
+      const name = node.expression.name.text;
+      reason = APP_METHODS[name] ? `\`app.${name}()\`: ${APP_METHODS[name]}` : `\`app.${name}()\` is not supported yet`;
+      return;
+    }
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : node.expression;
+      const swagger = ts.isIdentifier(callee) && packageExport(checker, callee, ['@nestjs/swagger']);
+      if (swagger) {
+        reason = `\`${swagger.name}\` of @nestjs/swagger is not supported yet`;
+        return;
+      }
+      if (ts.isPropertyAccessExpression(node.expression) && isNodeProcess(checker, project.program, node.expression.expression)) {
+        const name = node.expression.name.text;
+        reason = ['on', 'once', 'addListener'].includes(name)
+          ? `\`process.${name}(...)\` is not supported: the binary has no \`process\` events, so the handler would never run`
+          : `\`process.${name}()\` is not supported yet`;
+        return;
+      }
+      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && packageExport(checker, node.expression, ['@nestjs/common'])?.name === 'Logger') {
+        reason = '`new Logger(...)` is not supported yet in the bootstrap: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)';
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(statement);
+  return [statement, `\`${firstLine(statement)}\` is not supported yet`, reason ? `${reason}; ${UNSUPPORTED_HELP}` : UNSUPPORTED_HELP];
 }
 
 /**
@@ -194,6 +570,11 @@ function readCreateOptions(project, node, bag) {
       } else {
         instrument = read;
       }
+    } else if (Object.hasOwn(EITHER_VALUE, key)) {
+      const value = literal(project, valueNode);
+      if (value instanceof Problem || typeof value !== 'boolean') {
+        ok = fail(valueNode, `\`${key}\` of \`NestFactory.create()\` must be \`true\` or \`false\` here`) ?? false;
+      }
     } else if (Object.hasOwn(DEFAULT_OPTIONS, key)) {
       const [standard, why] = DEFAULT_OPTIONS[key];
       const value = literal(project, valueNode);
@@ -221,15 +602,92 @@ function appCall(checker, statement, appSymbol) {
   return { name: name.text, call };
 }
 
-/** A string literal or a module-level `const` of one. */
+/**
+ * A string known when the application is built: a literal, or an expression of
+ * literals and `const`s of them that JavaScript evaluates to a string (`` `v${N}` ``,
+ * `N > 1 ? 'v2' : 'v1'`). Null otherwise.
+ */
 function constantString(checker, node) {
+  const value = constantValue(checker, node, 0);
+  return value !== null && typeof value.value === 'string' ? value.value : null;
+}
+
+/**
+ * `{ value }` of an expression of literals, `const`s of such expressions, the
+ * operators of `isPure` and `Number()`, `String()` and `parseInt()`, computed with
+ * JavaScript's own operators; null when it reads anything else (`process.env`).
+ */
+function constantValue(checker, node, depth) {
+  if (depth > 32) return null;
+  const of = (child) => constantValue(checker, child, depth + 1);
   node = unwrap(node);
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (!ts.isIdentifier(node)) return null;
-  const declaration = resolveSymbol(checker, node)?.declarations?.[0];
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return null;
-  const init = declaration.initializer && unwrap(declaration.initializer);
-  return init && (ts.isStringLiteral(init) || ts.isNoSubstitutionTemplateLiteral(init)) ? init.text : null;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return { value: node.text };
+  if (ts.isNumericLiteral(node)) return { value: Number(node.text) };
+  if (node.kind === ts.SyntaxKind.TrueKeyword) return { value: true };
+  if (node.kind === ts.SyntaxKind.FalseKeyword) return { value: false };
+  if (node.kind === ts.SyntaxKind.NullKeyword) return { value: null };
+  if (ts.isTemplateExpression(node)) {
+    let text = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = of(span.expression);
+      if (!part || typeof part.value === 'symbol') return null;
+      text += `${part.value}${span.literal.text}`;
+    }
+    return { value: text };
+  }
+  if (ts.isIdentifier(node)) {
+    const declaration = resolveSymbol(checker, node)?.declarations?.[0];
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return null;
+    return declaration.initializer ? of(declaration.initializer) : null;
+  }
+  if (ts.isPrefixUnaryExpression(node)) {
+    const operand = of(node.operand);
+    if (!operand) return null;
+    switch (node.operator) {
+      case ts.SyntaxKind.ExclamationToken: return { value: !operand.value };
+      case ts.SyntaxKind.MinusToken: return { value: -operand.value };
+      case ts.SyntaxKind.PlusToken: return { value: +operand.value };
+      default: return null;
+    }
+  }
+  if (ts.isConditionalExpression(node)) {
+    const test = of(node.condition);
+    return test ? of(test.value ? node.whenTrue : node.whenFalse) : null;
+  }
+  if (ts.isBinaryExpression(node)) {
+    const left = of(node.left);
+    if (!left) return null;
+    const kind = node.operatorToken.kind;
+    // The short-circuit operators read the right side only when JavaScript would.
+    if (kind === ts.SyntaxKind.AmpersandAmpersandToken) return left.value ? of(node.right) : left;
+    if (kind === ts.SyntaxKind.BarBarToken) return left.value ? left : of(node.right);
+    if (kind === ts.SyntaxKind.QuestionQuestionToken) return left.value === null ? of(node.right) : left;
+    const right = of(node.right);
+    if (!right) return null;
+    const [a, b] = [left.value, right.value];
+    const operators = {
+      [ts.SyntaxKind.PlusToken]: () => a + b,
+      [ts.SyntaxKind.MinusToken]: () => a - b,
+      [ts.SyntaxKind.AsteriskToken]: () => a * b,
+      [ts.SyntaxKind.SlashToken]: () => a / b,
+      [ts.SyntaxKind.PercentToken]: () => a % b,
+      [ts.SyntaxKind.LessThanToken]: () => a < b,
+      [ts.SyntaxKind.LessThanEqualsToken]: () => a <= b,
+      [ts.SyntaxKind.GreaterThanToken]: () => a > b,
+      [ts.SyntaxKind.GreaterThanEqualsToken]: () => a >= b,
+      [ts.SyntaxKind.EqualsEqualsEqualsToken]: () => a === b,
+      [ts.SyntaxKind.ExclamationEqualsEqualsToken]: () => a !== b,
+    };
+    return operators[kind] ? { value: operators[kind]() } : null;
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && !node.questionDotToken) {
+    const [arg, radix, ...rest] = node.arguments;
+    const fn = { Number, String, parseInt: (v) => (radix ? parseInt(v, 10) : parseInt(v)) }[node.expression.text];
+    if (!fn || !arg || rest.length > 0 || (radix && (node.expression.text !== 'parseInt' || constantValue(checker, radix, depth + 1)?.value !== 10))) return null;
+    const value = of(arg);
+    return value ? { value: fn(value.value) } : null;
+  }
+  return null;
 }
 
 /**
@@ -247,7 +705,7 @@ function readGlobalPrefix(checker, call, bag) {
   };
   if (!prefixNode || rest.length > 0) return fail(call, '`app.setGlobalPrefix()` takes a prefix and optional options');
   const prefix = constantString(checker, prefixNode);
-  if (prefix === null) return fail(prefixNode, 'the global prefix must be a string literal here');
+  if (prefix === null) return fail(prefixNode, 'the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env`)');
   // The prefix becomes part of every route's path: literal text and `:name` segments.
   const tokens = parsePathPattern(prefix);
   const plain = Array.isArray(tokens) && tokens.every((t) => t.kind === 'text' || (t.kind === 'param' && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name)));
@@ -465,26 +923,93 @@ function appListen(checker, statement, appSymbol) {
   return resolveSymbol(checker, receiver) === appSymbol ? expression : null;
 }
 
-function readPort(listen, bag) {
-  if (listen.arguments.length !== 1) {
-    bag.at(listen, Code.BOOTSTRAP, '`app.listen()` takes exactly a port here; a host argument is not supported yet');
+const PORT_HELP =
+  'the port may be a number, `process.env.NAME` (alone, `?? number` or `|| number`, the number may be a string such as `\'3000\'`), `process.env.NAME ?? number` or `|| number` inside `Number(...)` or `parseInt(..., 10)`, or a `const` holding one of these';
+
+function readPort(context, listen, bag) {
+  const [arg, host, ...rest] = listen.arguments;
+  if (!arg || rest.length > 0) {
+    bag.at(listen, Code.BOOTSTRAP, '`app.listen()` takes exactly a port here', { help: PORT_HELP });
     return null;
   }
-  const arg = listen.arguments[0];
-  if (ts.isNumericLiteral(arg)) return fixedPort(arg, bag);
-  if (
-    ts.isBinaryExpression(arg) &&
-    (arg.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || arg.operatorToken.kind === ts.SyntaxKind.BarBarToken)
-  ) {
-    const name = processEnvName(arg.left);
-    if (name && ts.isNumericLiteral(arg.right)) {
-      const fallback = arg.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? 'nullish' : 'falsy';
-      const port = fixedPort(arg.right, bag);
-      return port && { kind: 'env', name, default: port.value, fallback };
-    }
+  if (host) {
+    bag.at(host, Code.BOOTSTRAP, '`app.listen()` takes exactly a port here: a host argument is not supported yet (the binary listens on every interface, as `app.listen(port)` does)', { help: PORT_HELP });
+    return null;
   }
-  bag.at(arg, Code.BOOTSTRAP, 'the port must be a number or `process.env.NAME ?? number`');
-  return null;
+  const port = portOf(context, arg, bag, new Set());
+  if (port === undefined) bag.at(arg, Code.BOOTSTRAP, 'the port must be a number or `process.env.NAME` (with a number as default) here', { help: PORT_HELP });
+  if (!port) return null;
+  const { withDefault, ...ir } = port;
+  void withDefault;
+  return ir;
+}
+
+/**
+ * The port an expression gives `app.listen()`: `{ kind: 'fixed', value }` or
+ * `{ kind: 'env', name, default, fallback }` (`default` 0 without one: Node's
+ * `listen(undefined)` takes a free port, as `listen(0)` does). `Number(x)` and
+ * `parseInt(x, 10)` around one give the same port for every value a variable can
+ * hold that the binary accepts (decimal digits); it refuses the others at startup.
+ * Undefined when the form is not supported, null after a diagnostic.
+ */
+function portOf(context, node, bag, seen) {
+  const { checker, program } = context.project;
+  node = unwrap(node);
+  if (ts.isNumericLiteral(node)) return fixedPort(node, bag);
+  if (ts.isIdentifier(node)) {
+    const found = context.pure.get(resolveSymbol(checker, node));
+    if (!found || seen.has(found.declaration)) return undefined;
+    seen.add(found.declaration);
+    return portOf(context, found.declaration.initializer, bag, seen);
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && isDefaultLibrary(program, resolveSymbol(checker, node.expression))) {
+    const [value, radix, ...rest] = node.arguments;
+    const name = node.expression.text;
+    const radixTen = !radix || (name === 'parseInt' && ts.isNumericLiteral(unwrap(radix)) && Number(unwrap(radix).text) === 10);
+    if (!['Number', 'parseInt'].includes(name) || !value || !radixTen || rest.length > 0) return undefined;
+    const inner = portOf(context, value, bag, seen);
+    // `Number(undefined)` is NaN, which Node refuses, not a free port: a variable
+    // needs its default inside the call.
+    if (inner?.kind === 'env' && !inner.withDefault) return undefined;
+    return inner;
+  }
+  const envName = processEnvName(checker, program, node);
+  if (envName !== null) return { kind: 'env', name: envName, default: 0, fallback: 'nullish', withDefault: false };
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken || node.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
+    const name = processEnvName(checker, program, node.left);
+    const fallback = constantPort(context, node.right, bag);
+    if (name === null || fallback === undefined) return undefined;
+    if (fallback === null) return null;
+    return { kind: 'env', name, default: fallback, fallback: node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ? 'nullish' : 'falsy', withDefault: true };
+  }
+  return undefined;
+}
+
+/**
+ * The default of `process.env.NAME ?? x`: a number, a string of decimal digits (Node
+ * listens on the number), or a `const` of one. Undefined when it is none of these,
+ * null after a diagnostic.
+ */
+function constantPort(context, node, bag) {
+  const { checker } = context.project;
+  node = unwrap(node);
+  if (ts.isIdentifier(node)) {
+    const found = context.pure.get(resolveSymbol(checker, node));
+    return found ? constantPort(context, found.declaration.initializer, bag) : undefined;
+  }
+  if (ts.isNumericLiteral(node)) return fixedPort(node, bag)?.value ?? null;
+  if ((ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && /^\d{1,5}$/.test(node.text)) {
+    const value = Number(node.text);
+    if (value > 65535) {
+      bag.at(node, Code.BOOTSTRAP, `${node.text} is not a TCP port`);
+      return null;
+    }
+    return value;
+  }
+  return undefined;
 }
 
 function fixedPort(literal, bag) {
@@ -496,15 +1021,21 @@ function fixedPort(literal, bag) {
   return { kind: 'fixed', value };
 }
 
-/** `process.env.PORT` or `process.env['PORT']` → 'PORT' */
-function processEnvName(node) {
+/** `process.env.PORT` or `process.env['PORT']` of Node's `process` → 'PORT', else null. */
+function processEnvName(checker, program, node) {
+  node = unwrap(node);
   const isProcessEnv = (expression) =>
     ts.isPropertyAccessExpression(expression) &&
-    ts.isIdentifier(expression.expression) &&
-    expression.expression.text === 'process' &&
-    expression.name.text === 'env';
-  if (ts.isPropertyAccessExpression(node) && isProcessEnv(node.expression)) return node.name.text;
-  if (ts.isElementAccessExpression(node) && isProcessEnv(node.expression) && ts.isStringLiteral(node.argumentExpression)) {
+    !expression.questionDotToken &&
+    expression.name.text === 'env' &&
+    isNodeProcess(checker, program, expression.expression);
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && isProcessEnv(node.expression)) return node.name.text;
+  if (
+    ts.isElementAccessExpression(node) &&
+    !node.questionDotToken &&
+    isProcessEnv(node.expression) &&
+    (ts.isStringLiteral(node.argumentExpression) || ts.isNoSubstitutionTemplateLiteral(node.argumentExpression))
+  ) {
     return node.argumentExpression.text;
   }
   return null;

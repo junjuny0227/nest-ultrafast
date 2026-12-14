@@ -1,0 +1,8 @@
+[
+  {"name": "route under the prefix of a conditional on a const", "method": "GET", "path": "/v2/info"},
+  {"name": "query string under the prefix", "method": "GET", "path": "/v2/info?name=nest&name=ultrafast"},
+  {"name": "plain text reply", "method": "GET", "path": "/v2/info/plain"},
+  {"name": "the other version's prefix is a 404", "method": "GET", "path": "/v1/info"},
+  {"name": "unprefixed path is a 404", "method": "GET", "path": "/info"},
+  {"name": "POST to a GET route is a 404", "method": "POST", "path": "/v2/info"}
+]

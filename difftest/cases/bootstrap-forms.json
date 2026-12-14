@@ -1,0 +1,14 @@
+[
+  {"name": "both lifecycle hooks ran before the first request, under the prefix from a const", "method": "GET", "path": "/api/forms"},
+  {"name": "route parameter under the prefix", "method": "GET", "path": "/api/forms/settings"},
+  {"name": "HEAD under the prefix", "method": "HEAD", "path": "/api/forms/settings"},
+  {"name": "unprefixed path is a 404", "method": "GET", "path": "/forms"},
+  {"name": "half the prefix is a 404", "method": "GET", "path": "/ap/forms"},
+  {"name": "the prefix alone is Nest's 404", "method": "GET", "path": "/api"},
+  {"name": "JSON body parsed", "method": "POST", "path": "/api/forms/echo", "headers": {"content-type": "application/json"}, "body": "{\"a\":[1,2,{\"b\":null}],\"s\":\"x\"}"},
+  {"name": "urlencoded body parsed", "method": "POST", "path": "/api/forms/echo", "headers": {"content-type": "application/x-www-form-urlencoded"}, "body": "a=1&b=two%20words&c="},
+  {"name": "malformed JSON is Nest's 400", "method": "POST", "path": "/api/forms/echo", "headers": {"content-type": "application/json"}, "body": "{\"a\":"},
+  {"name": "empty JSON body", "method": "POST", "path": "/api/forms/echo", "headers": {"content-type": "application/json"}, "body": ""},
+  {"name": "text body is not parsed", "method": "POST", "path": "/api/forms/echo", "headers": {"content-type": "text/plain"}, "body": "plain"},
+  {"name": "wrong method under the prefix is a 404", "method": "DELETE", "path": "/api/forms"}
+]
