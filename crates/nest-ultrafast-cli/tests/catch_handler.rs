@@ -5,7 +5,10 @@
 //!
 //! Like `check.rs`, these need Node.js and `npm install` at the repository root.
 
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -30,7 +33,7 @@ fn app_with_main(name: &str, main: &str) -> PathBuf {
 }
 
 /// `check --json`: the exit code and the document.
-fn check(app: &PathBuf) -> (Option<i32>, serde_json::Value) {
+fn check(app: &Path) -> (Option<i32>, serde_json::Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
         .args(["check", "--json", "--app", app.to_str().unwrap()])
         .env("NEST_ULTRAFAST_ENGINE", "/no/engine/for/check")
