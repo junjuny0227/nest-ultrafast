@@ -57,6 +57,12 @@ jobs:
       - name: cargo test
         run: cargo test --workspace --locked
 
+      # The real-app corpus harness (corpus/real/README.md): its tests and negative
+      # controls on copies of difftest/apps/hello-world. No network; the corpus itself
+      # (42 GitHub repositories) is not run in CI.
+      - name: real-app corpus harness tests
+        run: node --test corpus/real/test.mjs
+
       # Real NestJS (the oracle) against nest-ultrafast; exits non-zero on any mismatch.
       - name: native-mode difftest
         run: node difftest/run.mjs --native

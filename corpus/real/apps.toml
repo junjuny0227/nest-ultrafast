@@ -1,0 +1,986 @@
+# Real NestJS applications from GitHub that nest-ultrafast is measured against. See corpus/real/README.md.
+# Picked by hand (2026-12-14) from GitHub repository searches; criteria in the README.
+# Third-party source is never committed: `node corpus/real/run.mjs` fetches repo@commit into
+# corpus/.cache/real/<name> (gitignored).
+#
+# nest_major 12: measured as-is. nest_major 11: only dependency versions are bumped to Nest 12
+# (recorded per app in results.json) and the app is marked `upgraded`.
+# path         package dir holding the app's package.json
+# entry        the file calling NestFactory.create (or the main.ts that reaches it)
+# app_dir      optional: the directory passed to `nest-ultrafast check --app`
+#              (default: the part of `entry` before /src/)
+# install_root where the lockfile / workspace root is (the install runs there)
+# needs        external services the module wiring connects to at start (a static judgement)
+# setup        what the app needs before a type check, as found by the scout (informational)
+# prepare      optional: commands the runner runs before the check, as "<dir>: <command>"
+#              (<dir> relative to the repository root)
+# size         non-test .ts lines under the entry's src dir: S <5k, M <30k, L <120k, XL
+# license      GitHub's SPDX id (NOASSERTION: see notes)
+
+[[app]]
+name = "immich"
+repo = "https://github.com/immich-app/immich"
+commit = "a24ee80125fa0450527b52065fc80d4c57e82e19"
+path = "server"
+entry = "server/src/workers/api.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.0.0"
+nest_major = 12
+license = "AGPL-3.0"
+stars = 121400
+default_branch = "main"
+adapter = "express"
+size = "L"
+src_lines = 60170
+starter = false
+packages = ["@nestjs/bullmq", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/websockets", "kysely", "pg", "ioredis", "bullmq", "socket.io", "zod", "helmet", "compression", "cookie-parser", "multer", "nestjs-cls", "nodemailer", "@opentelemetry/api", "cron", "jsonwebtoken", "bcrypt"]
+needs = ["postgres", "redis"]
+setup = ["build workspace deps: @immich/native-core, @immich/plugin-sdk"]
+notes = "Photo/video server. server/src/main.ts forks worker processes (node:child_process/worker_threads) by path, so the entry is the API worker server/src/workers/api.ts, which calls NestFactory.create. Kysely+pg, BullMQ, socket.io. Workspace deps @immich/native-core (native module) and @immich/plugin-sdk. Runs DB migrations at boot."
+
+[[app]]
+name = "twenty"
+repo = "https://github.com/twentyhq/twenty"
+commit = "68df7f825b41540ac5f205722f3814405563ccb5"
+path = "packages/twenty-server"
+entry = "packages/twenty-server/src/main.ts"
+install_root = "."
+package_manager = "yarn"
+lockfile = "yarn.lock"
+nest_range = "^12.3.0"
+nest_major = 12
+license = "NOASSERTION"
+stars = 62238
+default_branch = "main"
+adapter = "express"
+size = "XL"
+src_lines = 867791
+starter = false
+packages = ["@nestjs/axios", "@nestjs/cache-manager", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/graphql", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/terminus", "@nestjs/typeorm", "typeorm", "pg", "ioredis", "redis", "bullmq", "graphql", "passport", "passport-jwt", "class-validator", "class-transformer", "zod", "express-session", "@sentry/nestjs", "@sentry/node", "nodemailer", "cache-manager", "@aws-sdk/client-s3", "stripe", "@opentelemetry/api", "jsonwebtoken", "bcrypt"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "CRM, largest app (Yarn 4 berry monorepo). License: AGPL-3.0 except files marked Enterprise (commercial) -> GitHub NOASSERTION. GraphQL + TypeORM + BullMQ. ClickHouse client is wired too (analytics; not checked whether optional)."
+
+[[app]]
+name = "bookorbit"
+repo = "https://github.com/bookorbit/bookorbit"
+commit = "db95b854e2d430ec2ff020acc834b2b98193466f"
+path = "server"
+entry = "server/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "AGPL-3.0"
+stars = 7970
+default_branch = "main"
+adapter = "fastify"
+size = "XL"
+src_lines = 295555
+starter = false
+packages = ["@nestjs/config", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-fastify", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/throttler", "@nestjs/websockets", "drizzle-orm", "pg", "mysql2", "socket.io", "passport", "passport-jwt", "class-validator", "class-transformer", "zod", "nestjs-pino", "nodemailer", "fastify", "@fastify/static", "@fastify/multipart", "@fastify/cookie", "cron", "bcryptjs"]
+needs = ["postgres"]
+setup = ["build workspace deps: @bookorbit/plugin-api, @bookorbit/types"]
+notes = "Reading/library server on Fastify. Drizzle (pg/mysql2), socket.io, passport-jwt, terminus. Workspace deps @bookorbit/plugin-api, @bookorbit/types."
+
+[[app]]
+name = "swetrix"
+repo = "https://github.com/Swetrix/swetrix"
+commit = "a9c96899f208afe53fb8d855813d06971bd7a7d4"
+path = "backend"
+entry = "backend/apps/community/src/main.ts"
+install_root = "backend"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "AGPL-3.0"
+stars = 1238
+default_branch = "main"
+adapter = "express"
+size = "L"
+src_lines = 82779
+starter = false
+packages = ["@nestjs/bullmq", "@nestjs/config", "@nestjs/jwt", "@nestjs/mapped-types", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/typeorm", "@nestjs/websockets", "typeorm", "mysql2", "ioredis", "bullmq", "socket.io", "passport", "passport-jwt", "class-validator", "class-transformer", "zod", "cookie-parser", "multer", "nestjs-i18n", "@sentry/nestjs", "@nestjs-modules/mailer", "nodemailer", "bcrypt"]
+needs = ["clickhouse", "redis"]
+setup = []
+notes = "Web analytics. Nest CLI monorepo under backend/: apps/community (self-hosted, chosen) and apps/cloud (nest-cli default; adds TypeORM/MySQL). ClickHouse + Redis (BullMQ)."
+
+[[app]]
+name = "invoicerr"
+repo = "https://github.com/invoicerr-app/invoicerr"
+commit = "592a3dbb498f0a4d69c39d173209c9b51ac19730"
+path = "backend"
+entry = "backend/src/main.ts"
+install_root = "backend"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^12.5.0"
+nest_major = 12
+license = "AGPL-3.0"
+stars = 737
+default_branch = "dev"
+adapter = "express"
+size = "XL"
+src_lines = 129099
+starter = false
+packages = ["@nestjs/bullmq", "@nestjs/config", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/throttler", "@prisma/client", "prisma", "pg", "ioredis", "bullmq", "zod", "cookie-parser", "multer", "@sentry/node", "nodemailer", "better-auth", "@thallesp/nestjs-better-auth", "@aws-sdk/client-s3", "stripe", "@opentelemetry/api", "prom-client"]
+needs = ["redis"]
+setup = ["prisma generate"]
+notes = "Invoicing app. NestFactory.create lives in backend/src/create-app.ts, called from main.ts. Prisma (needs prisma generate) + BullMQ; better-auth via @thallesp/nestjs-better-auth; .npmrc maps @jsr scope to npm.jsr.io (public)."
+
+[[app]]
+name = "idenplane"
+repo = "https://github.com/idenplane/idenplane"
+commit = "a5a8f16ed1b900f52bb54bfb68534de75231363e"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "AGPL-3.0"
+stars = 17
+default_branch = "dev"
+adapter = "express"
+size = "XL"
+src_lines = 158169
+starter = false
+packages = ["@nestjs/config", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/serve-static", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/throttler", "@prisma/client", "prisma", "pg", "ioredis", "ws", "class-validator", "class-transformer", "helmet", "cookie-parser", "nestjs-pino", "pino", "nodemailer", "prom-client", "bcryptjs", "argon2"]
+needs = ["postgres", "redis"]
+setup = ["prisma generate"]
+notes = "IAM server (Keycloak alternative). Prisma with $connect, Redis, ws, nestjs-pino."
+
+[[app]]
+name = "shipkeep"
+repo = "https://github.com/shipkeepdev/shipkeep"
+commit = "4faf72d08ea44c99e8a6c1dc4f4ec2148e25ceca"
+path = "."
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.3.1"
+nest_major = 12
+license = "Apache-2.0"
+stars = 9
+default_branch = "main"
+adapter = "express"
+size = "L"
+src_lines = 43095
+starter = false
+packages = ["@nestjs/config", "@nestjs/platform-express", "@nestjs/swagger", "@prisma/client", "pg", "class-validator", "class-transformer", "zod", "helmet", "nestjs-pino", "pino", "argon2"]
+needs = ["postgres"]
+setup = ["prisma generate", "build workspace deps: @shipkeep/api-client, @shipkeep/config-schema, @shipkeep/domain"]
+notes = "Self-hosted PaaS control plane. pnpm workspace at repo root; app in apps/api (main.ts -> createApp() in bootstrap.ts). Prisma; workspace deps @shipkeep/domain, config-schema, api-client."
+
+[[app]]
+name = "competition-factory-server"
+repo = "https://github.com/CourtHive/competition-factory-server"
+commit = "7005064245fb3415f8bcb9793dae0a2500eb73ba"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 4
+default_branch = "main"
+adapter = "express"
+size = "L"
+src_lines = 38668
+starter = false
+packages = ["@nestjs/cache-manager", "@nestjs/config", "@nestjs/jwt", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/swagger", "@nestjs/throttler", "@nestjs/websockets", "pg", "redis", "socket.io", "class-validator", "class-transformer", "compression", "cache-manager", "bcryptjs"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "Tournament data server. Redis + pg, socket.io, cache-manager, throttler."
+
+[[app]]
+name = "goat-it-api"
+repo = "https://github.com/antoinezanardi/goat-it-api"
+commit = "c25ee7badf3a00540a8fd1e5192e10d246b833fc"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 13
+default_branch = "main"
+adapter = "fastify"
+size = "M"
+src_lines = 10115
+starter = false
+packages = ["@nestjs/axios", "@nestjs/config", "@nestjs/mongoose", "@nestjs/platform-fastify", "@nestjs/serve-static", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/throttler", "mongoose", "zod", "nestjs-zod", "nestjs-pino", "@sentry/nestjs", "fastify", "@fastify/static"]
+needs = ["mongodb"]
+setup = []
+notes = "Party-game API on Fastify, ESM. Mongoose, nestjs-zod, Sentry, terminus. NestFactory.create in src/infrastructure/api/server/server.ts."
+
+[[app]]
+name = "mdm-api"
+repo = "https://github.com/UK-Export-Finance/mdm-api"
+commit = "86def9e139b5c0913e5748c170efcc2c1d866d86"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 5
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 14168
+starter = false
+packages = ["@nestjs/axios", "@nestjs/config", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/typeorm", "typeorm", "passport", "class-validator", "class-transformer", "compression", "nestjs-pino"]
+needs = ["mssql"]
+setup = []
+notes = "Government master-data API. TypeORM (MSSQL), passport header-API-key, terminus."
+
+[[app]]
+name = "bloom-backend"
+repo = "https://github.com/chaynHQ/bloom-backend"
+commit = "5fd1bbe4a159313b976f67a4c4fc23b1c86479f1"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "yarn"
+lockfile = "yarn.lock"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 35
+default_branch = "develop"
+adapter = "express"
+size = "M"
+src_lines = 16910
+starter = false
+packages = ["@nestjs/axios", "@nestjs/config", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/throttler", "@nestjs/typeorm", "@nestjs/websockets", "typeorm", "pg", "socket.io", "class-validator", "class-transformer", "multer", "nestjs-cls", "firebase-admin"]
+needs = ["postgres"]
+setup = []
+notes = "Non-profit service backend. TypeORM/pg, socket.io, firebase-admin, nestjs-cls."
+
+[[app]]
+name = "kan"
+repo = "https://github.com/kanbn/kan"
+commit = "17b6689245d74b7e7b483f98f91b7e55fd7b41c4"
+path = "apps/api"
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.5.0"
+nest_major = 12
+license = "AGPL-3.0"
+stars = 6152
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 14511
+starter = false
+packages = ["@nestjs/microservices", "@nestjs/platform-express", "@nestjs/swagger", "zod", "nestjs-zod"]
+needs = ["postgres"]
+setup = ["build workspace deps: @kan/auth, @kan/db, @kan/logger, @kan/server, @kan/shared, @kan/stripe"]
+notes = "Trello alternative; Nest API is apps/api in a pnpm/Turborepo workspace (pnpm 9). Uses an in-process MCP custom transport (connectMicroservice with a strategy, no broker). DB via workspace @kan/db (Drizzle/pg)."
+
+[[app]]
+name = "nest-admin"
+repo = "https://github.com/buqiyuan/nest-admin"
+commit = "40be7066d14141783a952c9b24693bb428fee15f"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 2301
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 12994
+starter = true
+packages = ["@nestjs/bullmq", "@nestjs/cache-manager", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/platform-node", "@nestjs/platform-socket.io", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/throttler", "@nestjs/typeorm", "@nestjs/websockets", "typeorm", "pg", "mysql2", "ioredis", "bullmq", "socket.io", "class-validator", "class-transformer", "zod", "nestjs-pino", "pino", "nestjs-cls", "@nestjs-modules/mailer", "nodemailer", "cache-manager", "@aws-sdk/client-s3"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "Starter-like admin system (RBAC CRUD). TypeORM/MySQL, ioredis, BullMQ, socket.io, mailer. Uses @nestjs/platform-node."
+
+[[app]]
+name = "report-daily"
+repo = "https://github.com/daetojecactus/report-daily"
+commit = "0f9ba7ce7b64b11ab98d958042432bacd658cd8d"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "12.3.2"
+nest_major = 12
+license = "Apache-2.0"
+stars = 7
+default_branch = "main"
+adapter = "fastify"
+size = "M"
+src_lines = 26416
+starter = false
+packages = ["@nestjs/bullmq", "@nestjs/config", "@nestjs/platform-fastify", "@nestjs/schedule", "drizzle-orm", "pg", "ioredis", "bullmq", "class-validator", "class-transformer", "zod", "nestjs-pino", "pino", "nestjs-cls", "openai", "@nestjs-cls/transactional", "fastify"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "GitLab-activity report bot on Fastify, ESM. Drizzle/pg + BullMQ/ioredis, OpenAI, nestjs-cls transactional."
+
+[[app]]
+name = "canvhq"
+repo = "https://github.com/qaribhaider/canvhq"
+commit = "1003f17224a27a65bb997b39353468a60d1f989f"
+path = "backend"
+entry = "backend/src/main.ts"
+install_root = "backend"
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.4.0"
+nest_major = 12
+license = "Apache-2.0"
+stars = 8
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 7389
+starter = false
+packages = ["@nestjs/config", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/serve-static", "@nestjs/swagger", "@nestjs/throttler", "@prisma/client", "prisma", "pg", "zod", "nestjs-zod", "helmet", "compression", "better-auth", "@aws-sdk/client-s3"]
+needs = ["postgres"]
+setup = ["prisma generate"]
+notes = "Self-hostable whiteboard backend, ESM. Prisma (generate), better-auth, nestjs-zod."
+
+[[app]]
+name = "currencyinfo"
+repo = "https://github.com/Adamant-im/currencyinfo"
+commit = "e9cf32e21d5db6a42dea6042bb7923155c99fb54"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.0.1"
+nest_major = 12
+license = "GPL-3.0"
+stars = 283
+default_branch = "dev"
+adapter = "express"
+size = "M"
+src_lines = 5264
+starter = false
+packages = ["@nestjs/config", "@nestjs/mongoose", "@nestjs/platform-express", "@nestjs/schedule", "mongoose", "zod"]
+needs = ["mongodb"]
+setup = []
+notes = "Exchange-rate service. Mongoose + @nestjs/schedule; small."
+
+[[app]]
+name = "veganify-api"
+repo = "https://github.com/frontendnetwork/Veganify-API"
+commit = "d47f67208890bce934cde94e9a9bc2378dcf84a8"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "bun"
+lockfile = "bun.lock"
+nest_range = "^12.2.0"
+nest_major = 12
+license = "MIT"
+stars = 9
+default_branch = "staging"
+adapter = "express"
+size = "S"
+src_lines = 2243
+starter = false
+packages = ["@nestjs/axios", "@nestjs/config", "@nestjs/platform-express", "@nestjs/swagger", "@nestjs/terminus", "redis", "nestjs-pino", "pino"]
+needs = ["redis"]
+setup = []
+notes = "Small public API (Bun lockfile bun.lock). Redis client connects in onModuleInit and rethrows on failure, so Redis is required to start."
+
+[[app]]
+name = "pwa-rss-reader"
+repo = "https://github.com/dsyncerek/pwa-rss-reader"
+commit = "c2126c7c900ef2c6ed68e869ec8c36b8e81698e7"
+path = "server"
+entry = "server/src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 10
+default_branch = "master"
+adapter = "express"
+size = "S"
+src_lines = 964
+starter = false
+packages = ["@nestjs/config", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/serve-static", "@nestjs/swagger", "@nestjs/typeorm", "typeorm", "pg", "class-validator", "class-transformer", "compression"]
+needs = ["postgres"]
+setup = []
+notes = "Smallest app: RSS reader server, TypeORM/pg + serve-static + schedule."
+
+[[app]]
+name = "e-invoice-eu"
+repo = "https://github.com/gflohr/e-invoice-eu"
+commit = "849848c6203b5191d45b4b09f1005dd7c6e30484"
+path = "apps/server"
+entry = "apps/server/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^12.5.0"
+nest_major = 12
+license = "NOASSERTION"
+stars = 395
+default_branch = "main"
+adapter = "express"
+size = "S"
+src_lines = 894
+starter = false
+packages = ["@nestjs/config", "@nestjs/platform-express", "@nestjs/swagger"]
+needs = []
+setup = ["build workspace deps: @e-invoice-eu/core"]
+notes = "E-invoice generator HTTP server; tiny, no database. License WTFPL (GitHub NOASSERTION). Depends on workspace package @e-invoice-eu/core (needs building)."
+
+[[app]]
+name = "lemuria"
+repo = "https://github.com/7185/lemuria"
+commit = "5dc2deef38fdeca55a87354137fb4e4e0d80c583"
+path = "backend"
+entry = "backend/src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^12.6.3"
+nest_major = 12
+license = "MIT"
+stars = 29
+default_branch = "master"
+adapter = "express"
+size = "S"
+src_lines = 1336
+starter = false
+packages = ["@nestjs/axios", "@nestjs/cache-manager", "@nestjs/jwt", "@nestjs/platform-node", "@nestjs/platform-ws", "@nestjs/serve-static", "@nestjs/terminus", "@nestjs/websockets", "drizzle-orm", "better-sqlite3", "ws", "class-validator", "nestjs-pino", "cache-manager"]
+needs = []
+setup = []
+notes = "Virtual-world backend, ESM. better-sqlite3 (local file, native addon), platform-ws websockets, serve-static, cache-manager, nestjs-pino. Uses @nestjs/platform-node."
+
+[[app]]
+name = "ghostfolio"
+repo = "https://github.com/ghostfolio/ghostfolio"
+commit = "e078f713b1650ea033b684b6fba64b1a0c3578c0"
+path = "."
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "11.2.6"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 9866
+default_branch = "main"
+adapter = "express"
+size = "L"
+src_lines = 44360
+starter = false
+packages = ["@nestjs/bull", "@nestjs/cache-manager", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/microservices", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/serve-static", "@nestjs/throttler", "@prisma/client", "bull", "passport", "passport-jwt", "class-validator", "class-transformer", "zod", "helmet", "cookie-parser", "stripe"]
+needs = ["postgres", "redis"]
+setup = ["prisma generate"]
+notes = "Wealth management (Nx). Single root package.json; API in apps/api. Prisma + Bull (Redis); in-process MCP strategy via connectMicroservice (no broker)."
+
+[[app]]
+name = "hoppscotch"
+repo = "https://github.com/hoppscotch/hoppscotch"
+commit = "f690151d3f262c97305f87ddf141c6c39699b21e"
+path = "packages/hoppscotch-backend"
+entry = "packages/hoppscotch-backend/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "11.2.11"
+nest_major = 11
+license = "MIT"
+stars = 81109
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 27228
+starter = false
+packages = ["@nestjs/apollo", "@nestjs/config", "@nestjs/graphql", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/throttler", "@prisma/client", "prisma", "pg", "graphql", "@apollo/server", "passport", "passport-jwt", "passport-local", "class-validator", "class-transformer", "cookie-parser", "@nestjs-modules/mailer", "nodemailer", "bcrypt", "argon2"]
+needs = ["postgres"]
+setup = ["prisma generate"]
+notes = "API-client platform backend. GraphQL (Apollo) + Prisma + passport strategies."
+
+[[app]]
+name = "tooljet"
+repo = "https://github.com/ToolJet/ToolJet"
+commit = "62ca4eb4df2335f8cfd2db4bb8237c30edc8941e"
+path = "server"
+entry = "server/src/main.ts"
+# No workspaces at the root: server/ has its own lockfile.
+install_root = "server"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.2.8"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 41386
+default_branch = "main"
+adapter = "express"
+size = "XL"
+src_lines = 124984
+starter = false
+packages = ["@nestjs/bull", "@nestjs/bullmq", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/mapped-types", "@nestjs/microservices", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-ws", "@nestjs/schedule", "@nestjs/serve-static", "@nestjs/throttler", "@nestjs/typeorm", "@nestjs/websockets", "typeorm", "pg", "ioredis", "bullmq", "ws", "passport-jwt", "class-validator", "class-transformer", "zod", "joi", "helmet", "compression", "cookie-parser", "nestjs-pino", "nest-winston", "winston", "@sentry/nestjs", "nodemailer", "stripe", "prom-client", "bcrypt"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "Low-code platform server (CE). server/ee is a PRIVATE git submodule (ToolJet/ee-server); src has no static @ee imports, so the CE build should not need it. TypeORM/pg, Bull+BullMQ, platform-ws, microservices."
+
+[[app]]
+name = "abc-user-feedback"
+repo = "https://github.com/line/abc-user-feedback"
+commit = "25abd1c02b4afabe894e3e66fb0fa68fb7c28697"
+path = "apps/api"
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.2.12"
+nest_major = 11
+license = "Apache-2.0"
+stars = 382
+default_branch = "main"
+adapter = "fastify"
+size = "L"
+src_lines = 33506
+starter = false
+packages = ["@nestjs/axios", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-fastify", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/terminus", "@nestjs/typeorm", "typeorm", "mysql2", "passport", "passport-jwt", "passport-local", "class-validator", "class-transformer", "joi", "nestjs-pino", "nestjs-cls", "@nestjs-modules/mailer", "nodemailer", "nestjs-typeorm-paginate", "@aws-sdk/client-s3", "prom-client", "@willsoto/nestjs-prometheus", "fastify", "@fastify/static", "@fastify/multipart", "cron", "bcrypt"]
+needs = ["mysql"]
+setup = ["build workspace deps: @ufb/shared"]
+notes = "Feedback manager (LINE). Fastify adapter. TypeORM/MySQL; OpenSearch optional (opensearch.use config). Workspace dep @ufb/shared."
+
+[[app]]
+name = "ever-traduora"
+repo = "https://github.com/ever-co/ever-traduora"
+commit = "70e86b5a3b28365c56109336ab19a4b557b3ded6"
+path = "api"
+entry = "api/src/main.ts"
+install_root = "."
+package_manager = "yarn"
+lockfile = "yarn.lock"
+nest_range = "^11.2.12"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 2139
+default_branch = "develop"
+adapter = "express"
+size = "M"
+src_lines = 27713
+starter = false
+packages = ["@nestjs/axios", "@nestjs/config", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/swagger", "@nestjs/throttler", "@nestjs/typeorm", "typeorm", "pg", "mysql2", "better-sqlite3", "ioredis", "passport", "passport-jwt", "class-validator", "class-transformer", "helmet", "nodemailer", "stripe", "swagger-ui-express", "bcrypt"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "Translation management. TypeORM (mysql/pg/sqlite drivers), ioredis, passport-jwt."
+
+[[app]]
+name = "dyrectorio"
+repo = "https://github.com/dyrector-io/dyrectorio"
+commit = "8e801e937088e75329575e0abdd97054fe1b697c"
+path = "web/crux"
+entry = "web/crux/src/main.ts"
+install_root = "web/crux"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.1.19"
+nest_major = 11
+license = "Apache-2.0"
+stars = 1844
+default_branch = "develop"
+adapter = "express"
+size = "L"
+src_lines = 36162
+starter = false
+packages = ["@nestjs/axios", "@nestjs/cache-manager", "@nestjs/cli", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/microservices", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-ws", "@nestjs/swagger", "@nestjs/websockets", "@prisma/client", "pg", "ws", "passport", "passport-jwt", "class-validator", "class-transformer", "nestjs-pino", "nodemailer", "cache-manager", "prom-client", "@willsoto/nestjs-prometheus"]
+needs = ["postgres"]
+setup = ["prisma generate"]
+notes = "Container delivery platform (crux). Prisma/pg; gRPC server via connectMicroservice (in-process, not a broker); platform-ws."
+
+[[app]]
+name = "siftgate"
+repo = "https://github.com/seanbabalala/SiftGate"
+commit = "aa0b312432bcf9e731b6c955adec906c17421037"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.2.6"
+nest_major = 11
+license = "MIT"
+stars = 680
+default_branch = "main"
+adapter = "express"
+size = "XL"
+src_lines = 146477
+starter = false
+packages = ["@nestjs/platform-express", "@nestjs/serve-static", "@nestjs/swagger", "@nestjs/typeorm", "typeorm", "pg", "better-sqlite3", "class-validator", "class-transformer", "helmet", "@opentelemetry/api", "swagger-ui-express", "jsonwebtoken", "bcryptjs"]
+needs = ["postgres"]
+setup = []
+notes = "Self-hosted AI gateway; large single package. TypeORM (pg or better-sqlite3)."
+
+[[app]]
+name = "corvo-nfse"
+repo = "https://github.com/corvo-technology/corvo-nfse"
+commit = "f2b8b1be0e40e8abc38315cb24cc2876eb734df0"
+path = "api"
+entry = "api/src/main.ts"
+# The root package.json holds scripts only: api/ has its own yarn.lock.
+install_root = "api"
+package_manager = "yarn"
+lockfile = "yarn.lock"
+nest_range = "^11.1.28"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 549
+default_branch = "main"
+adapter = "express"
+size = "XL"
+src_lines = 136264
+starter = false
+packages = ["@nestjs/bullmq", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/throttler", "@nestjs/typeorm", "typeorm", "pg", "ioredis", "bullmq", "class-validator", "class-transformer", "zod", "helmet", "multer", "nestjs-pino", "pino", "@sentry/nestjs", "nodemailer", "@aws-sdk/client-s3", "stripe", "@opentelemetry/api", "argon2"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "Brazilian e-invoice API. main.ts -> bootstrap-http.ts; separate worker entry. TypeORM/pg + BullMQ."
+
+[[app]]
+name = "wikidocs"
+repo = "https://github.com/Zavy86/WikiDocs"
+commit = "0f3f8b14328c613d1b7ac2e6bc9c745660019a3f"
+path = "backend"
+entry = "backend/src/main.ts"
+install_root = "backend"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.0.1"
+nest_major = 11
+license = "MIT"
+stars = 536
+default_branch = "main"
+adapter = "express"
+size = "S"
+src_lines = 3184
+starter = false
+packages = ["@nestjs/config", "@nestjs/jwt", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/swagger", "class-validator", "class-transformer"]
+needs = []
+setup = []
+notes = "Databaseless flat-file markdown wiki backend; small, no external services."
+
+[[app]]
+name = "libre-closet"
+repo = "https://github.com/Lazztech/Libre-Closet"
+commit = "08f66dd9fe071e3b62e529d0ca4050169d31532d"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.0.1"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 446
+default_branch = "main"
+adapter = "fastify"
+size = "M"
+src_lines = 6071
+starter = false
+packages = ["@nestjs/cache-manager", "@nestjs/config", "@nestjs/jwt", "@nestjs/platform-fastify", "@nestjs/throttler", "@mikro-orm/core", "class-validator", "class-transformer", "joi", "nestjs-pino", "nestjs-i18n", "nodemailer", "cache-manager", "@fastify/static", "@fastify/multipart", "@fastify/cookie", "bcryptjs"]
+needs = ["postgres"]
+setup = []
+notes = "Wardrobe organizer on Fastify. MikroORM (@mikro-orm/postgresql), nestjs-i18n."
+
+[[app]]
+name = "uhq-panel-os"
+repo = "https://github.com/BloumeSAS/UHQ-Panel-OS"
+commit = "0e97c621db5a511b271a429b3eef5353e018439a"
+path = "api"
+entry = "api/src/main.ts"
+install_root = "api"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.2.11"
+nest_major = 11
+license = "MIT"
+stars = 359
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 26603
+starter = false
+packages = ["@nestjs/jwt", "@nestjs/platform-express", "@nestjs/platform-ws", "@nestjs/schedule", "@nestjs/serve-static", "@nestjs/swagger", "@nestjs/websockets", "@prisma/client", "prisma", "ws", "class-validator", "class-transformer", "helmet", "nestjs-i18n", "nodemailer", "@aws-sdk/client-s3", "bcryptjs"]
+needs = ["postgres"]
+setup = ["prisma generate"]
+notes = "Self-hosted reseller panel. Prisma, platform-ws, nestjs-i18n."
+
+[[app]]
+name = "orderrestro"
+repo = "https://github.com/Raktim94/orderrestro"
+commit = "90dfac63914dd0294bc46142336639bb5d2279c9"
+path = "apps/backend"
+entry = "apps/backend/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.2.6"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 333
+default_branch = "master"
+adapter = "express"
+size = "L"
+src_lines = 64265
+starter = false
+packages = ["@nestjs/config", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/throttler", "@nestjs/websockets", "@prisma/client", "prisma", "socket.io", "passport", "passport-jwt", "class-validator", "class-transformer", "zod", "helmet", "cookie-parser", "multer", "nodemailer", "@aws-sdk/client-s3", "bcrypt"]
+needs = ["postgres"]
+setup = ["prisma generate", "build workspace deps: @nodedr-restaurant/types"]
+notes = "Restaurant POS backend. Prisma, socket.io, passport-jwt; workspace dep @nodedr-restaurant/types."
+
+[[app]]
+name = "openathlete"
+repo = "https://github.com/openathleteorg/openathlete"
+commit = "d0abed287eeb54464c56e9d70ddc08f2cb9dabc5"
+path = "apps/api"
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.2.10"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 182
+default_branch = "main"
+adapter = "express"
+size = "XL"
+src_lines = 149751
+starter = false
+packages = ["@nestjs/bull", "@nestjs/bullmq", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/throttler", "@nestjs/websockets", "@prisma/client", "ioredis", "bull", "bullmq", "socket.io", "passport-jwt", "class-validator", "class-transformer", "zod", "nestjs-zod", "helmet", "nodemailer", "@aws-sdk/client-s3", "stripe", "openai", "firebase-admin", "jsonwebtoken", "argon2"]
+needs = ["postgres", "redis"]
+setup = ["prisma generate", "build workspace deps: @openathlete/database, @openathlete/shared"]
+notes = "Training platform (TrainingPeaks alternative). Prisma via workspace @openathlete/database, Bull+BullMQ, socket.io, Stripe, Firebase."
+
+[[app]]
+name = "daily-hot-api"
+repo = "https://github.com/HelTi/daily-hot-api"
+commit = "365b40c708b651e23f4079002e37d9447f0a63c5"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.0.1"
+nest_major = 11
+license = "MIT"
+stars = 132
+default_branch = "main"
+adapter = "express"
+size = "L"
+src_lines = 51466
+starter = false
+packages = ["@nestjs/axios", "@nestjs/cache-manager", "@nestjs/config", "@nestjs/mongoose", "@nestjs/platform-express", "@nestjs/schedule", "mongoose", "ioredis", "class-validator", "class-transformer", "zod", "cache-manager", "openai", "cron"]
+needs = ["mongodb", "redis"]
+setup = []
+notes = "Trending-list aggregator API. Mongoose + ioredis cache + schedule; OpenAI briefs."
+
+[[app]]
+name = "vela-server"
+repo = "https://github.com/VelaPayments/vela-server"
+commit = "9b869afa6ccc12d8f20ad712dc0610e94cae6a15"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.0.1"
+nest_major = 11
+license = "MIT"
+stars = 127
+default_branch = "main"
+adapter = "express"
+size = "S"
+src_lines = 4600
+starter = false
+packages = ["@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/swagger", "@nestjs/throttler", "@prisma/client", "passport", "passport-jwt", "class-validator", "class-transformer", "joi", "helmet", "compression", "swagger-ui-express", "jsonwebtoken"]
+needs = ["postgres"]
+setup = ["prisma generate"]
+notes = "Payments prototype backend, small. Prisma, passport-jwt, throttler."
+
+[[app]]
+name = "drive-server-wip"
+repo = "https://github.com/internxt/drive-server-wip"
+commit = "adc25e5c55afd33799fe91e9e37de628a77921e4"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.2.10"
+nest_major = 11
+license = "AGPL-3.0"
+stars = 22
+default_branch = "master"
+adapter = "express"
+size = "L"
+src_lines = 52525
+starter = false
+packages = ["@nestjs/axios", "@nestjs/bullmq", "@nestjs/cache-manager", "@nestjs/cli", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/schedule", "@nestjs/sequelize", "@nestjs/swagger", "@nestjs/throttler", "sequelize", "sequelize-typescript", "pg", "ioredis", "redis", "bullmq", "passport", "passport-jwt", "class-validator", "class-transformer", "helmet", "nestjs-pino", "nestjs-cls", "cache-manager", "@aws-sdk/client-s3", "stripe", "swagger-ui-express", "bcryptjs"]
+needs = ["postgres", "redis"]
+setup = []
+notes = "Internxt Drive server. Sequelize (sequelize-typescript)/pg, BullMQ, Redis, passport-jwt."
+
+[[app]]
+name = "ratingo"
+repo = "https://github.com/eurusik/ratingo"
+commit = "12ad46a39a2a1a9dde99b470d097cb35255e0c70"
+path = "apps/api"
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "^11.2.8"
+nest_major = 11
+license = "MIT"
+stars = 37
+default_branch = "main"
+adapter = "fastify"
+size = "L"
+src_lines = 94924
+starter = false
+packages = ["@nestjs/bullmq", "@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-fastify", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/throttler", "drizzle-orm", "ioredis", "bullmq", "passport", "passport-jwt", "passport-local", "class-validator", "class-transformer", "zod", "joi", "@aws-sdk/client-s3", "@opentelemetry/api", "fastify", "@fastify/static", "@fastify/multipart", "@fastify/cookie", "cron", "bcrypt"]
+needs = ["postgres", "redis"]
+setup = ["build workspace deps: @ratingo/node-telemetry"]
+notes = "TV/movie tracker API on Fastify. Drizzle/pg + BullMQ/ioredis; workspace dep @ratingo/node-telemetry."
+
+[[app]]
+name = "multiwa"
+repo = "https://github.com/ribato22/MultiWA"
+commit = "06fa9146c08c81eb7ea6264b7c732abbd78b7d63"
+path = "apps/api"
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.2.12"
+nest_major = 11
+license = "MIT"
+stars = 43
+default_branch = "main"
+adapter = "fastify"
+size = "M"
+src_lines = 25746
+starter = false
+packages = ["@nestjs/config", "@nestjs/event-emitter", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-fastify", "@nestjs/platform-socket.io", "@nestjs/schedule", "@nestjs/swagger", "@nestjs/throttler", "@nestjs/websockets", "ioredis", "bullmq", "socket.io", "passport", "passport-jwt", "class-validator", "class-transformer", "@sentry/nestjs", "nodemailer", "@aws-sdk/client-s3", "prom-client", "fastify", "@fastify/static", "@fastify/multipart", "bcrypt"]
+needs = ["postgres", "redis"]
+setup = ["build workspace deps: @multiwa/core, @multiwa/database, @multiwa/engine-runtime, @multiwa/engines"]
+notes = "WhatsApp API gateway on Fastify. DB via workspace @multiwa/database (Prisma), BullMQ/ioredis, socket.io."
+
+[[app]]
+name = "openclockwork"
+repo = "https://github.com/patrickschiller/openclockwork"
+commit = "61d929564c143125fe143ad9cda76826177de097"
+path = "."
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.1.27"
+nest_major = 11
+license = "Apache-2.0"
+stars = 20
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 24434
+starter = false
+packages = ["@nestjs/config", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/platform-socket.io", "@nestjs/swagger", "@nestjs/websockets", "@prisma/client", "prisma", "socket.io", "passport", "passport-jwt", "class-validator", "class-transformer", "zod", "bcrypt", "argon2"]
+needs = ["postgres"]
+setup = ["prisma generate"]
+notes = "Time tracking. Root package.json with the API in apps/api; Prisma, socket.io."
+
+[[app]]
+name = "scrape-dojo"
+repo = "https://github.com/Disane87/scrape-dojo"
+commit = "cfd5e2054fc22b92ac69577669dc410233c8086c"
+path = "."
+entry = "apps/api/src/main.ts"
+install_root = "."
+package_manager = "pnpm"
+lockfile = "pnpm-lock.yaml"
+nest_range = "^11.1.16"
+nest_major = 11
+license = "MIT"
+stars = 22
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 15359
+starter = false
+packages = ["@nestjs/config", "@nestjs/jwt", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/swagger", "@nestjs/typeorm", "typeorm", "pg", "mysql2", "passport", "passport-jwt", "passport-local", "class-validator", "class-transformer", "helmet", "bcrypt"]
+needs = ["postgres"]
+setup = []
+notes = "Scraping workflow engine. Root package.json with the API in apps/api; TypeORM (pg/mysql2)."
+
+[[app]]
+name = "nestjs-boilerplate"
+repo = "https://github.com/brocoders/nestjs-boilerplate"
+commit = "9620f159eefe38f47747d02ab162852367c5472c"
+path = "."
+entry = "src/main.ts"
+install_root = "."
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "11.1.18"
+nest_major = 11
+license = "MIT"
+stars = 4438
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 5828
+starter = true
+packages = ["@nestjs/config", "@nestjs/jwt", "@nestjs/mongoose", "@nestjs/passport", "@nestjs/platform-express", "@nestjs/swagger", "@nestjs/typeorm", "typeorm", "mongoose", "pg", "passport", "passport-jwt", "class-validator", "class-transformer", "helmet", "multer", "nestjs-i18n", "nodemailer", "@aws-sdk/client-s3", "swagger-ui-express", "bcryptjs"]
+needs = ["mongodb"]
+setup = []
+notes = "Starter-like (popular boilerplate, GitHub template repo). TypeORM/pg and Mongoose (one selected by config), passport, i18n, mailer."
+
+[[app]]
+name = "dx-desk"
+repo = "https://github.com/TLU-OpenCoreSQN/dx-desk"
+commit = "7c2c259dcbb1859dfc530a1ad9a7f199ee0b6246"
+path = "apps/api"
+entry = "apps/api/src/main.ts"
+install_root = "apps/api"
+package_manager = "npm"
+lockfile = "package-lock.json"
+nest_range = "11.2.7"
+nest_major = 11
+license = "Apache-2.0"
+stars = 19
+default_branch = "main"
+adapter = "express"
+size = "M"
+src_lines = 5444
+starter = false
+packages = ["@nestjs/platform-express", "pg", "class-validator", "class-transformer"]
+needs = ["postgres"]
+setup = []
+notes = "IT service desk API; small. Raw pg Pool queried in onModuleInit."

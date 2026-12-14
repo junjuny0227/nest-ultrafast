@@ -1,0 +1,171 @@
+// Tests of the real-app corpus harness: `node --test corpus/real/test.mjs`.
+// Needs `npm install` at the repository root (TypeScript, @nestjs/*) and cargo; the
+// negative controls run the debug CLI on tampered copies of difftest/apps/hello-world.
+
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { attribute, runtimeImports } from './attribute.mjs';
+import { bumpToNest12, checkApp, satisfies, ts6ConfigPass } from './run.mjs';
+import { readToml } from './toml.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const scratch = path.join(root, 'target', 'real-corpus-test');
+const cli = path.join(root, 'target', 'debug', 'nest-ultrafast');
+
+/** A copy of hello-world under target/ (its @nestjs/* resolve from the repository). */
+function helloWorld(name) {
+  const dir = path.join(scratch, name);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  const source = path.join(root, 'difftest/apps/hello-world');
+  fs.cpSync(path.join(source, 'src'), path.join(dir, 'src'), { recursive: true });
+  for (const file of ['package.json', 'tsconfig.json', 'nest-cli.json']) fs.copyFileSync(path.join(source, file), path.join(dir, file));
+  return dir;
+}
+
+test.before(() => {
+  const built = spawnSync('cargo', ['build', '-q', '-p', 'nest-ultrafast-cli'], { cwd: root, stdio: 'inherit' });
+  assert.equal(built.status, 0);
+});
+
+test('apps.toml: every app pinned by a full SHA, with license, Nest major and packages', () => {
+  const apps = readToml(path.join(root, 'corpus/real/apps.toml')).app;
+  assert.ok(apps.length >= 40, `${apps.length} apps`);
+  assert.equal(new Set(apps.map((a) => a.name)).size, apps.length);
+  for (const app of apps) {
+    assert.match(app.commit, /^[0-9a-f]{40}$/, app.name);
+    assert.match(app.repo, /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/, app.name);
+    assert.ok([11, 12].includes(app.nest_major), app.name);
+    assert.ok(app.license && Array.isArray(app.packages), app.name);
+  }
+});
+
+test('satisfies: the npm ranges of peer dependencies', () => {
+  assert.equal(satisfies('12.6.3', '^10.0.0 || ^11.0.0'), false);
+  assert.equal(satisfies('12.6.3', '^11.0.0 || ^12.0.0'), true);
+  assert.equal(satisfies('12.6.3', '>=10.0.0'), true);
+  assert.equal(satisfies('12.6.3', '>=8.0.0 <12.0.0'), false);
+  assert.equal(satisfies('12.6.3', '12.x'), true);
+  assert.equal(satisfies('12.6.3', '~12.6.0'), true);
+  assert.equal(satisfies('12.6.3', '~12.5.0'), false);
+  assert.equal(satisfies('12.6.3', '*'), true);
+});
+
+test('the Nest 12 bump rewrites only @nestjs/* versions', async () => {
+  const dir = path.join(scratch, 'bump');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, 'packages/lib'), { recursive: true });
+  const app = '{\n  "name": "x",\n  "dependencies": {\n    "@nestjs/common": "^11.0.1",\n    "@nestjs/swagger": "^11.2.0",\n    "@nestjs/old": "^9.0.0",\n    "@x/lib": "workspace:*",\n    "rxjs": "^7.8.1"\n  },\n  "devDependencies": { "@nestjs/testing": "11.1.0" }\n}\n';
+  fs.writeFileSync(path.join(dir, 'package.json'), app);
+  fs.writeFileSync(path.join(dir, 'packages/lib/package.json'), '{ "name": "@x/lib", "peerDependencies": { "@nestjs/core": "^11.0.0" } }\n');
+  fs.writeFileSync(path.join(dir, 'pnpm-workspace.yaml'), "packages:\n  - packages/*\ncatalog:\n  '@nestjs/core': ^11.1.0\n  zod: ^3.0.0\n");
+  for (const args of [['init', '-q'], ['add', '.']]) assert.equal(spawnSync('git', args, { cwd: dir }).status, 0);
+  // No registry: the non-core package's Nest 12 release is given, @nestjs/old has none.
+  const cache = new Map([['@nestjs/swagger', '^12.1.3'], ['@nestjs/old', null]]);
+  const bump = await bumpToNest12(dir, dir, cache);
+  const target = `^${bump.target}`;
+  assert.deepEqual(bump.files, {
+    'package.json': { '@nestjs/common': ['^11.0.1', target], '@nestjs/swagger': ['^11.2.0', '^12.1.3'], '@nestjs/testing': ['11.1.0', target] },
+    'packages/lib/package.json': { '@nestjs/core': ['^11.0.0', target] },
+    'pnpm-workspace.yaml': { '@nestjs/core': ['^11.1.0', target] },
+  });
+  assert.deepEqual(bump.kept, { '@nestjs/old': '^9.0.0' });
+  // Only the versions changed: same text with the specs put back.
+  const after = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+  assert.equal(after.replace(`"@nestjs/common": "${target}"`, '"@nestjs/common": "^11.0.1"').replace('"^12.1.3"', '"^11.2.0"')
+    .replace(`"@nestjs/testing": "${target}"`, '"@nestjs/testing": "11.1.0"'), app);
+  assert.match(fs.readFileSync(path.join(dir, 'pnpm-workspace.yaml'), 'utf8'), new RegExp(`'@nestjs/core': \\${target}\n  zod: \\^3\\.0\\.0`));
+});
+
+test('attribution: decorators, calls and injected members by their import', () => {
+  const dir = path.join(scratch, 'attribute');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, 'node_modules/@nestjs/swagger'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'node_modules/@nestjs/swagger/package.json'), '{"name":"@nestjs/swagger","version":"12.1.3"}');
+  const file = path.join(dir, 'cats.controller.ts');
+  fs.writeFileSync(file, [
+    "import { ApiTags, SwaggerModule } from '@nestjs/swagger';",
+    "import { Roles } from './roles.decorator';",
+    "import { Thing } from 'src/thing';",
+    '@ApiTags()',
+    'export class C {',
+    '  constructor(private readonly docs: SwaggerModule) {}',
+    '  @Roles() a() { return this.docs.createDocument(); }',
+    '  b() { return Thing.make(); }',
+    '}',
+  ].join('\n'));
+  const at = (line, column, message = 'x is not supported yet') => attribute(file, { code: 'NU0001', message, line, column }, { appDir: dir, repoDir: dir });
+  assert.deepEqual(at(4, 1), { package: '@nestjs/swagger', via: 'import', symbol: 'ApiTags', module: '@nestjs/swagger' });
+  assert.deepEqual(at(7, 3), { package: null, via: 'local', symbol: 'Roles', module: './roles.decorator' });
+  assert.deepEqual(at(7, 25), { package: '@nestjs/swagger', via: 'import', symbol: 'SwaggerModule', module: '@nestjs/swagger' });
+  // A path alias is not a package.
+  assert.deepEqual(at(8, 16), { package: null, via: 'local', symbol: 'Thing', module: 'src/thing' });
+  // The message names the package.
+  assert.equal(at(1, 1, '`@ApiTags` of @nestjs/swagger is not supported yet').package, '@nestjs/swagger');
+  assert.deepEqual(attribute(path.join(dir, 'node_modules/.pnpm/a@1/node_modules/@scope/pkg/index.d.ts'), { code: 'NU0000', message: 'TS1', line: 1, column: 1 }, { appDir: dir, repoDir: dir }),
+    { package: '@scope/pkg', via: 'node_modules' });
+});
+
+test('runtime imports: packages used as values count, type-only uses do not', () => {
+  const dir = path.join(scratch, 'imports');
+  fs.rmSync(dir, { recursive: true, force: true });
+  for (const name of ['@nestjs/swagger', 'typeorm', 'uuid', 'express']) {
+    fs.mkdirSync(path.join(dir, 'node_modules', name), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'node_modules', name, 'package.json'), `{"name":"${name}"}`);
+  }
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/a.service.ts'), [
+    "import { ApiProperty } from '@nestjs/swagger';",
+    "import { Repository } from 'typeorm';",
+    "import type { Request } from 'express';",
+    "import { v4 } from 'uuid';",
+    "import { local } from 'src/alias';",
+    "import { readFileSync } from 'node:fs';",
+    'export class A { @ApiProperty() x: string; constructor(private r: Repository<A>) {} f(q: Request) { return v4() + local + readFileSync; } }',
+  ].join('\n'));
+  fs.writeFileSync(path.join(dir, 'src/a.service.spec.ts'), "import { v4 } from 'uuid'; v4();");
+  assert.deepEqual(runtimeImports(path.join(dir, 'src'), dir), { files: 1, packages: { '@nestjs/swagger': 1, uuid: 1 } });
+});
+
+test('negative control: a tampered app reports the known diagnostic at its location', async () => {
+  const dir = helloWorld('tampered');
+  const clean = await checkApp(cli, dir, dir);
+  assert.equal(clean.status, 'supported', JSON.stringify(clean));
+  const main = path.join(dir, 'src/main.ts');
+  fs.writeFileSync(main, fs.readFileSync(main, 'utf8').replace('  await app.listen', '  app.enableCors();\n  await app.listen'));
+  const tampered = await checkApp(cli, dir, dir);
+  assert.equal(tampered.status, 'unsupported');
+  assert.equal(tampered.stage, 'frontend');
+  assert.deepEqual(tampered.diagnostics.map((d) => [d.code, d.file, d.line, d.message]),
+    [['NU0006', 'src/main.ts', 6, '`app.enableCors();` is not supported yet']]);
+});
+
+test('negative control: a TypeScript 5 tsconfig stops pass as-is at NU0000; pass ts6-config gets past it', async () => {
+  const dir = helloWorld('ts5-config');
+  // The classic `nest new` tsconfig of Nest 10/11: baseUrl, no types, no rootDir, no strict.
+  const config = {
+    compilerOptions: {
+      module: 'commonjs', declaration: true, removeComments: true, emitDecoratorMetadata: true, experimentalDecorators: true,
+      allowSyntheticDefaultImports: true, target: 'ES2021', sourceMap: true, outDir: './dist', baseUrl: './', incremental: true,
+      skipLibCheck: true, strictNullChecks: false, noImplicitAny: false, strictBindCallApply: false,
+      forceConsistentCasingInFileNames: false, noFallthroughCasesInSwitch: false,
+    },
+  };
+  fs.writeFileSync(path.join(dir, 'tsconfig.json'), `// comments as in a real tsconfig\n${JSON.stringify(config, null, 2)}\n`);
+  const before = fs.readFileSync(path.join(dir, 'tsconfig.json'), 'utf8');
+  const asIs = await checkApp(cli, dir, dir);
+  assert.equal(asIs.status, 'unsupported');
+  assert.ok(asIs.diagnostics.length > 0 && asIs.diagnostics.every((d) => d.code === 'NU0000'), JSON.stringify(asIs.diagnostics));
+  assert.ok(asIs.diagnostics.some((d) => d.message.startsWith('TS5101:')), JSON.stringify(asIs.diagnostics));
+  const migrated = await ts6ConfigPass(cli, dir, dir);
+  assert.equal(migrated.status, 'supported', JSON.stringify(migrated));
+  assert.deepEqual(migrated.changes.map((c) => c.option).sort(), ['ignoreDeprecations', 'rootDir', 'strict', 'types']);
+  // The tsconfig is put back.
+  assert.equal(fs.readFileSync(path.join(dir, 'tsconfig.json'), 'utf8'), before);
+  assert.equal(fs.existsSync(path.join(dir, 'tsconfig.json.nu-original')), false);
+});
