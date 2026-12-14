@@ -29,6 +29,7 @@ use super::{
     TypeError, Value,
     promise::{Promise, run_microtasks},
 };
+use crate::log::{self, RequestLog};
 
 /// `TIMEOUT_MAX` of Node's timers: 2^31 - 1.
 const TIMEOUT_MAX: f64 = 2_147_483_647.0;
@@ -38,6 +39,9 @@ struct Timer {
     /// Creation order, for timers that expire at the same time.
     seq: u64,
     promise: Arc<Promise>,
+    /// The log of the request that scheduled it: its callback runs as part of that
+    /// request ([`crate::log`]).
+    log: Option<Arc<dyn RequestLog>>,
 }
 
 struct Queue {
@@ -93,6 +97,7 @@ fn schedule(delay: Duration, promise: Arc<Promise>) {
         due: Instant::now() + delay,
         seq,
         promise,
+        log: log::current(),
     });
     WAKE.notify_all();
 }
@@ -138,6 +143,7 @@ fn drive() {
             }
         };
         let _realm = crate::realm::enter();
+        let _scope = log::scope(timer.log);
         timer.promise.settle(Ok(Value::Undefined));
         run_microtasks();
         lock().firing -= 1;

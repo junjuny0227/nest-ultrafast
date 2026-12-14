@@ -10,6 +10,7 @@ use crate::{
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
     js::{self, Value, json, number, promise::Settled, timers},
+    log::{self, Level},
     middleware::{Error, Flow, Layer, Response, status_text},
     path_pattern::PathPattern,
     realm,
@@ -64,6 +65,9 @@ pub(crate) fn start(
     request: &RequestHead,
     body: &[u8],
 ) -> Dispatched {
+    // What the logger adds to the lines written while this request runs.
+    let request_log = log::start(request);
+    let _scope = log::scope(request_log.clone());
     // `app.use(json())` and `app.use(urlencoded())` run before any route.
     let content_length = request.header("content-length");
     let has_body = request.header("transfer-encoding").is_some()
@@ -115,12 +119,18 @@ pub(crate) fn start(
         let answer = {
             let (request, status, route_headers) =
                 (request.clone(), route.status, route.headers.clone());
+            let (request_log, path) = (request_log.clone(), route.path.clone());
             move |settled: Settled| {
+                let _scope = log::scope(request_log.clone());
                 let headers = input.reply_headers(&route_headers);
-                match settled {
+                let outgoing = match settled {
                     Ok(value) => reply(&request, status, &headers, &value),
                     Err(thrown) => reply_thrown(&request, &headers, &thrown),
+                };
+                if let Some(request_log) = &request_log {
+                    request_log.routed(&request.method, &path);
                 }
+                outgoing
             }
         };
         // `await` of what the handler returned (Nest awaits a promise).
@@ -212,10 +222,7 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
         // A server fault stays unmapped: `handleUnknownError` answers its status and
         // status text, and logs it.
         Error::Http(error) => {
-            eprintln!(
-                "nest-ultrafast: ERROR [ExceptionsHandler] {}",
-                error.message
-            );
+            log::nest(Level::Error, "ExceptionsHandler", &error.message);
             let message = if error.expose {
                 error.message.as_str()
             } else {
@@ -238,8 +245,10 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
     if let Some((_, content_type)) = content_type
         && !content_type.to_ascii_lowercase().contains("json")
     {
-        eprintln!(
-            "nest-ultrafast: WARN [ExpressAdapter] Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses"
+        log::nest(
+            Level::Warn,
+            "ExpressAdapter",
+            "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
         );
     }
     reply_thrown(request, &response.headers, &thrown)
@@ -279,7 +288,7 @@ fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Th
     match thrown {
         Thrown::Http { .. } => {}
         Thrown::Error(message) => {
-            eprintln!("nest-ultrafast: ERROR [ExceptionsHandler] {message}");
+            log::nest(Level::Error, "ExceptionsHandler", message);
         }
         Thrown::Unsupported(what) => {
             eprintln!(

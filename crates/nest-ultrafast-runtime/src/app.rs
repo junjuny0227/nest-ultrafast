@@ -45,6 +45,8 @@ type Handler = Box<dyn Fn(&Arc<Request>) -> Outcome + Send + Sync>;
 /// One mapped route: the result of a `@Get()`/`@Post()`/... method in a controller.
 pub struct Route {
     pub(crate) method: Method,
+    /// The full path as mapped (`/items/:id`), for what a package logs about it.
+    pub(crate) path: String,
     pub(crate) pattern: Pattern,
     pub(crate) status: u16,
     /// `@Header(name, value)` calls, in the order Nest applies them.
@@ -63,6 +65,7 @@ impl Route {
     ) -> Self {
         Route {
             method,
+            path: path.to_owned(),
             pattern: Pattern::parse(path),
             status,
             headers: Vec::new(),

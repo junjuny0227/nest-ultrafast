@@ -29,6 +29,7 @@ use crate::{
     di::{self, Injected, Instance},
     exception::Thrown,
     js::{self, JsString, TypeError, Value},
+    log::{self, Level},
 };
 
 /// One `@OnEvent(event, options)` of a method of an application class, as the build
@@ -178,7 +179,7 @@ fn call(listener: Listener, args: Vec<Value>) -> Value {
             Ok(value) => Ok(value),
             Err(thrown) => {
                 // `this.logger.error(error.message, error.stack)` of `Logger('Event')`.
-                eprintln!("nest-ultrafast: ERROR [Event] {}", describe(&thrown));
+                log::nest(Level::Error, "Event", &describe(&thrown));
                 Ok(Value::Undefined)
             }
         }

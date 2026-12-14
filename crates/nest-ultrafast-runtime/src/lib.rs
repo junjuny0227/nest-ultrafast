@@ -29,6 +29,7 @@ mod dispatch;
 pub mod exception;
 pub mod express;
 pub mod js;
+pub mod log;
 pub mod middleware;
 pub mod packages;
 pub mod path_pattern;
