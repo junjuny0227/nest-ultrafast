@@ -21,9 +21,9 @@
 ## The one-command swap
 
 ```diff
-# build (in the app directory, where tsconfig.json is)
+# npm i -D nest-ultrafast, then in the app directory, where tsconfig.json is:
 - nest build
-+ /path/to/nest-ultrafast/target/debug/nest-ultrafast build
++ npx nest-ultrafast build
 
 # run
 - node dist/main
@@ -31,11 +31,13 @@
 ```
 
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
-executable to `dist/app`. By default it attaches the app's program to a prebuilt engine
-and needs no Rust compiler; `--native` compiles the app with cargo instead. The CLI and
-the engine are **not published** yet (every crate is `publish = false`, the frontend
-package is private; prebuilt engines through npm are [M8](#roadmap)); build them from a
-checkout as in [Getting started](#getting-started). If the app uses something nest-ultrafast cannot
+executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
+engine for the machine, the build attaches the app's program to it, and no Rust
+toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
+**The npm package is not published yet.** The packages are built, installed and tested
+from packed tarballs, and the release workflow is ready, but nothing is on npm until the
+first release ([docs/releasing.md](docs/releasing.md)); until then, build from a checkout
+as in [From source](#from-source). If the app uses something nest-ultrafast cannot
 translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -52,8 +54,10 @@ other 31 stop with the same located diagnostics in both modes, none crashes. The
 12.6.3 on Express 5.3.0 and matches on **531/531** cases, plus **14/14** startup wiring
 errors and **3/3** shutdown signals, in both build modes: [engine mode](#getting-started)
 (the default since M7) and the native build (`--native`). `cargo test --workspace` runs
-**227** tests. CI checks all of it in both modes, and re-runs the 6 matching corpus apps
-in both modes, on every push.
+**247** tests. CI checks all of it in both modes, and re-runs the 6 matching corpus apps
+in both modes, on every push; it also installs the npm packages into a fresh app from a
+local registry and builds and serves it with no Rust toolchain, on Linux and macOS, and
+builds the [Docker example](examples/docker/README.md).
 
 [The benchmark](#benchmark) compares real Nest on Node.js with both builds on four apps
 on one machine: the binaries start in 6 to 9 ms instead of 160 to 194 ms and idle at 3
@@ -66,6 +70,11 @@ Method, every number and what they do not show: [bench/README.md](bench/README.m
 - [The one-command swap](#the-one-command-swap)
 - [What is this?](#what-is-this)
 - [Getting started](#getting-started)
+  - [Platforms](#platforms)
+  - [Check without building](#check-without-building)
+  - [Build for another platform: `--target`](#build-for-another-platform---target)
+  - [Docker](#docker)
+  - [From source](#from-source)
 - [Looks like Nest](#looks-like-nest)
 - [How it works](#how-it-works)
 - [Why Rust?](#why-rust)
@@ -110,11 +119,163 @@ The [corpus](corpus/README.md) measures the same thing on nestjs/nest's own samp
 
 ## Getting started
 
-Requirements: Node.js 22 or newer (`engines` in [package.json](package.json)), the app's
-own dependencies installed (the frontend type-checks against them), and, until M8 ships
-prebuilt engines, Rust 1.88 or newer (`rust-version` in [Cargo.toml](Cargo.toml)) to build
-the CLI and the engine from the checkout once. Building an app needs no Rust; only
-`--native` builds do.
+> [!IMPORTANT]
+> **nest-ultrafast is not on npm yet.** The packages below are built, installed from a
+> local registry into fresh apps and tested in CI, and `npm publish --dry-run` accepts
+> them, but the first release waits for the project's npm account
+> ([docs/releasing.md](docs/releasing.md)). Until then `npm i -D nest-ultrafast` finds
+> nothing: build from a checkout as in [From source](#from-source), or install packed
+> tarballs ([examples/docker](examples/docker/README.md#before-nest-ultrafast-is-on-npm)).
+
+Requirements: Node.js 22 or newer, macOS or Linux ([Platforms](#platforms)), and the
+app's own dependencies installed (the frontend type-checks against them). No Rust.
+
+```sh
+npm i -D nest-ultrafast
+```
+
+npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the
+`typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package with
+the CLI and the prebuilt engine for this machine. Then swap the two scripts of the Nest
+starter's `package.json` (`nest build` and `node dist/main`):
+
+```json
+{
+  "scripts": {
+    "build": "nest-ultrafast build",
+    "start:prod": "./dist/app"
+  }
+}
+```
+
+```sh
+npx nest-ultrafast check     # supported or not, with located diagnostics; builds nothing
+npm run build                # writes dist/app
+PORT=3000 npm run start:prod
+```
+
+On the difftest's `hello-world` app, installed from a local registry with no `cargo` or
+`rustc` on `PATH` (macOS arm64, 2026-12-14):
+
+```text
+$ npx nest-ultrafast check
+nest-ultrafast: /path/to/app is supported (1 module, 3 controllers, 0 providers, 13 routes); `nest-ultrafast build` builds it
+$ npm run build
+nest-ultrafast: built /path/to/app/dist/app (engine /path/to/app/node_modules/@nest-ultrafast/darwin-arm64/bin/nest-ultrafast-engine, 8250 bytes of program)
+$ PORT=3000 npm run start:prod
+nest-ultrafast: listening on port 3000
+$ curl localhost:3000/
+Hello World!
+```
+
+The build lowers the app's TypeScript to a program (LIR) and attaches it to a copy of the
+engine, the runtime plus a bytecode VM: no cargo runs, and the build takes about as long
+as the TypeScript frontend (0.45 s for hello-world; 0.51 to 0.57 s for the four apps of
+the [benchmark](bench/README.md#build-time-and-size)). The output needs neither Node.js
+nor `node_modules`.
+
+| `nest-ultrafast build` option | Meaning |
+|---|---|
+| `--app <APP>` | Application root, the directory with `tsconfig.json` (default `.`) |
+| `--out <OUT>` | Where to put the executable (default `<app>/dist/app`) |
+| `--target <PLATFORM>` | Build for another platform, with that platform's prebuilt engine ([`--target`](#build-for-another-platform---target)); not with `--native` |
+| `--emit` | Print the IR and the lowered program (LIR), build nothing; with `--native`, the IR and the generated Rust |
+| `--native` | Generate Rust and compile it with cargo instead of attaching the program to the prebuilt engine (needs a Rust toolchain and a [checkout](#from-source): the npm package does not ship the runtime's sources) |
+| `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
+| `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
+
+`nest-ultrafast check [--app <APP>]` takes only `--app`. `nest-ultrafast --version`
+prints the version.
+
+### Platforms
+
+| Platform | npm package | Release build |
+|---|---|---|
+| macOS arm64 | `@nest-ultrafast/darwin-arm64` | on a macOS arm64 runner, signed ad hoc |
+| macOS x64 | `@nest-ultrafast/darwin-x64` | on a macOS Intel runner, signed ad hoc |
+| Linux x64, glibc | `@nest-ultrafast/linux-x64-gnu` | on Ubuntu 22.04, so glibc 2.35 or newer is enough |
+| Linux arm64, glibc | `@nest-ultrafast/linux-arm64-gnu` | on Ubuntu 22.04 (arm64), likewise |
+| Linux x64, musl | `@nest-ultrafast/linux-x64-musl` | static: Alpine, distroless, `FROM scratch` |
+| Linux arm64, musl | `@nest-ultrafast/linux-arm64-musl` | static, likewise |
+
+npm picks the package whose `os`, `cpu` and `libc` match the machine, and the launcher
+makes the same choice when it runs. **Windows is not supported in M8**: the runtime does
+not handle shutdown signals there yet, so `enableShutdownHooks()` would silently never
+run the hooks. On Windows the launcher stops with that reason and points to WSL2 (where
+the Linux packages work) or Docker. Installing with `--omit=optional`, or copying a
+`node_modules` from another platform, leaves out the platform package; the launcher then
+names the missing package and exits 2. The design is in
+[docs/architecture.md](docs/architecture.md#distribution).
+
+### Check without building
+
+`nest-ultrafast check` runs everything `build` runs before it writes anything (the
+frontend's type check and diagnostics, the DI wiring check, the lowering and the Rust
+`--native` would print) and stops there: no engine, no cargo, nothing written. Exit
+status 0 means `build` will succeed and prints a summary; 1 means it will not, with the
+same located diagnostics a build prints, word for word; 2 is a usage or environment
+error (no application at `--app`, no Node.js, no frontend). It fits a CI step or a
+pre-commit hook:
+
+```text
+$ ./target/debug/nest-ultrafast check --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
+error[NU0006]: `app.enableCors();` is not supported yet
+  --> src/main.ts:6:3
+...
+error: could not translate .../crates/nest-ultrafast-cli/tests/fixtures/unsupported (10 errors)
+```
+
+### Build for another platform: `--target`
+
+A build only attaches the program to an engine, so building for another platform needs
+that platform's engine and nothing else: no cross compiler, no cargo. A Mac or a glibc
+Linux CI runner can make the static Linux binary a minimal container runs:
+
+```sh
+npm ci
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.1.0   # the version of your nest-ultrafast
+npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
+```
+
+The engine comes from the `@nest-ultrafast/<platform>` package, which npm installs only
+for the machine it runs on. `npm i -D` of another platform's package fails with
+`EBADPLATFORM`, and so does adding `--os`/`--cpu`/`--libc` (npm applies those to
+optional dependencies only). `npm i -D --force` installs it but saves it, and then every
+later `npm install` and `npm ci` fails with `EBADPLATFORM`. `--no-save --force` leaves
+`package.json` and the lockfile alone; the next plain `npm install` removes the package
+again, so in CI run it after `npm ci`. When the package is missing, the CLI's error
+prints this command with the exact version. `NEST_ULTRAFAST_ENGINE` can name an engine
+file instead.
+
+- The platforms are the six above; anything else is a usage error that lists them.
+- The engine found must be an executable of the target (format, cpu, and glibc or musl),
+  or the build stops before writing anything; a musl engine is not taken for a `-gnu`
+  target.
+- `darwin-*` targets need a macOS host: the output must be signed with `codesign`.
+- `--target` with `--native` is refused: the cargo build compiles for this machine only.
+- Choose a `-musl` target for distroless static or `scratch` images; a `-gnu` binary
+  needs an image with glibc.
+- Only npm was tried for the foreign package; pnpm (`supportedArchitectures`) is untested.
+
+### Docker
+
+[`examples/docker`](examples/docker/README.md) builds a Nest app into an image that holds
+only the binary: a `node:24-alpine` stage runs `npm ci` and `npx nest-ultrafast build`
+(Alpine is musl, so npm picks the static `linux-*-musl` package), and the final stage is
+`gcr.io/distroless/static-debian13:nonroot` with `/app` alone, running as `nonroot`. The
+`hello-world` image was 10.7 MB, with no Node.js, no shell and no package manager. As
+PID 1 the binary handles `SIGTERM` only if the app calls `enableShutdownHooks()`;
+otherwise `docker stop` waits for its timeout and kills it (exit 137), so run it with
+`docker run --init` (in the test it then stopped in 0.13 s, exit 143).
+`Dockerfile.target` is the other way: build with `--target` on the host and copy
+`dist/app` into the image. Until the first release, the example installs packed
+tarballs instead of the registry package; the same Dockerfile works after it.
+
+### From source
+
+For contributors, and until the first release. Building the CLI and the engine takes
+Rust 1.88 or newer (`rust-version` in [Cargo.toml](Cargo.toml)), once; building an app
+still needs no Rust, only `--native` builds do.
 
 ```sh
 git clone https://github.com/junjuny0227/nest-ultrafast
@@ -133,27 +294,17 @@ curl localhost:3000/        # Hello World!
 curl localhost:3000/info    # {"10":"integer keys come first in JavaScript","name":"nest-ultrafast","version":1,"ratio":0.5,"tags":["rust","nest"],"nested":{"ok":true,"nothing":null}}
 ```
 
-The build lowers the app's TypeScript to a program (LIR) and attaches it to a copy of the
-engine, the runtime plus a bytecode VM: no cargo runs, and the build takes about as long
-as the TypeScript frontend (0.45 s for hello-world here; 0.51 to 0.57 s for the four apps
-of the [benchmark](bench/README.md#build-time-and-size)). Building the engine compiles the
-runtime in release mode once and takes a while. The CLI finds `frontend/index.mjs`, the
-engine `target/release/nest-ultrafast-engine` and, for `--native`,
-`crates/nest-ultrafast-runtime` relative to its own source checkout; set
-`NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` or `NEST_ULTRAFAST_RUNTIME` to point
-elsewhere. A missing engine fails the build with a message that says how to build one
-(or to use `--native`); there is no silent fallback to cargo. Your own app works the same
-way: install its dependencies, then run the CLI with `--app` pointing at it (or from
-inside it, without `--app`).
-
-| `nest-ultrafast build` option | Meaning |
-|---|---|
-| `--app <APP>` | Application root, the directory with `tsconfig.json` (default `.`) |
-| `--out <OUT>` | Where to put the executable (default `<app>/dist/app`) |
-| `--emit` | Print the IR and the lowered program (LIR), build nothing; with `--native`, the IR and the generated Rust |
-| `--native` | Generate Rust and compile it with cargo instead of attaching the program to the prebuilt engine (needs a Rust toolchain) |
-| `--debug` | With `--native`: build the generated crate without `--release` (compiles faster) |
-| `--engine` | Deprecated: engine mode is the default. Accepted so existing scripts keep working; cannot be combined with `--native` or `--debug` |
+Building the engine compiles the runtime in release mode once and takes a while. A CLI
+built in a checkout finds `frontend/index.mjs`, the engine
+`target/release/nest-ultrafast-engine` and, for `--native`,
+`crates/nest-ultrafast-runtime` in that checkout (an installed one finds them in its npm
+packages); set `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` or
+`NEST_ULTRAFAST_RUNTIME` to point elsewhere. A missing engine fails the build with a
+message that says how to build one (or to use `--native`); there is no silent fallback
+to cargo. Your own app works the same way: install its dependencies, then run the CLI
+with `--app` pointing at it (or from inside it, without `--app`). `--target` from a
+checkout takes `target/<rust triple>/release/nest-ultrafast-engine`, what
+`cargo build --release -p nest-ultrafast-engine --target <triple>` writes.
 
 **`--native`** is the cargo build of M0 to M6: the same lowered program printed as Rust
 and compiled in `<app>/.nest-ultrafast/` (with its own `target/`) against the runtime
@@ -182,6 +333,7 @@ node difftest/run.mjs --native                         # the same with build --n
 node difftest/run.mjs hello-world                      # one app
 node difftest/wiring.mjs                               # NU0009 against Nest's startup errors (add --native for the native build)
 node difftest/shutdown.mjs                             # enableShutdownHooks() against Nest, Unix (add --native too)
+node --test npm/test/launcher.test.mjs                 # = npm run npm:test; the npm launcher's platform choice and errors
 npm run corpus                                         # = node corpus/run.mjs: all 39 samples in both modes (network on first run; rewrites corpus/results.json)
 node corpus/run.mjs --app 01-cats-app --mode engine    # one app, one mode (engine, native or both)
 ```
@@ -483,7 +635,7 @@ written down.
 
 | Path | What it is |
 |---|---|
-| [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, attaches the program to the engine and signs it (`engine.rs`), or with `--native` writes `<app>/.nest-ultrafast/` and runs `cargo build` (`build.rs`) |
+| [`crates/nest-ultrafast-cli`](crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, attaches the program to the engine and signs it (`engine.rs`), or with `--native` writes `<app>/.nest-ultrafast/` and runs `cargo build` (`build.rs`); `check` (`check.rs`), the `--target` platforms (`target.rs`), and where the frontend, engine and runtime are, installed or in a checkout (`paths.rs`) |
 | [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
 | [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of the default build: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
@@ -493,8 +645,12 @@ written down.
 | [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine\|native\|both`), `cases/`, generated `results.json` |
 | [`bench/`](bench/README.md) | The benchmark of Node, native and engine builds: `run.mjs`, `config.json`, `results/` |
 | [`compat/`](compat/README.md) | Plan for porting nestjs/nest's own tests; nothing ported yet |
-| [`docs/`](docs/architecture.md) | Architecture, diagnostics, difftest, benchmarks |
-| [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | CI |
+| [`docs/`](docs/architecture.md) | Architecture, diagnostics, difftest, benchmarks, releasing |
+| [`npm/`](npm/nest-ultrafast/package.json) | The npm packages: `nest-ultrafast` (the launcher `bin/nest-ultrafast.mjs`, `lib/platform.mjs`, and `lib/platforms.json`, the one table of platforms) and the `@nest-ultrafast/<platform>` template; `test/launcher.test.mjs` |
+| [`scripts/npm/`](scripts/npm/pack.mjs) | `pack.mjs` assembles and packs the seven packages from `dist-bin/<platform>/`, checking every binary; `registry.mjs` runs a throwaway local registry (verdaccio) |
+| [`scripts/release/`](scripts/release/publish.mjs) | The release's steps: `stage.sh`, `version.mjs`, `publish.mjs` (a dry run unless in the release workflow), `e2e.sh` and `compare.mjs` (install, build without Rust, compare with real Nest), `docker-e2e.sh` |
+| [`examples/docker/`](examples/docker/README.md) | A Nest app as one binary on distroless: `Dockerfile` (build in the image) and `Dockerfile.target` (copy a `--target` build) |
+| [`.github/workflows/`](.github/workflows/ci.yml) | `ci.yml` (every push), `release.yml` (build, pack, test and publish; [docs/releasing.md](docs/releasing.md)), `pages.yml` (the documentation site) |
 
 ## Compatibility
 
@@ -767,16 +923,23 @@ each mode it was committed as matching in.
     (`--engine` is accepted as a deprecated alias).~~ Done: the difftest, wiring and
     shutdown checks and the corpus run in both modes, in CI too (corpus 8/39 build,
     6 match in each), and [the benchmark](#benchmark) compares Node, native and engine.
+11. **M8**: distribution through npm as a devDependency. Built and dry-run verified: the
+    `nest-ultrafast` package with a launcher and the frontend, prebuilt CLI and engine
+    packages for six platforms, `nest-ultrafast check`, `build --target`, a release
+    workflow that builds, packs, installs and tests every platform before publishing, and
+    a [Docker example](examples/docker/README.md). Publishing waits for the npm account
+    ([docs/releasing.md](docs/releasing.md)).
 
 Next:
 
-- **M8**: distribution through npm: prebuilt engines per platform, so that building an
-  app needs Node.js only; a check command; and `--target`, to build for another platform
-  by picking another engine.
+- **M9**: real applications. A corpus of real-world Nest apps next to the nestjs/nest
+  samples, and the packages they need first, such as `@nestjs/config`, TypeORM,
+  Swagger and Passport.
 - Exception filters and the remaining core bootstrap calls (`NestFactory.create()`
   options, server-sent events, standalone application contexts).
 - Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and match,
   and starting the [compat ledger](compat/README.md) of nestjs/nest's own tests.
+- Windows, once the runtime handles its shutdown signals.
 
 ## For Nest developers
 
@@ -815,6 +978,10 @@ app.
   app covers, the two build modes, CI, and how to add cases and apps
 - [`docs/benchmarks.md`](docs/benchmarks.md): the benchmark's results in short;
   [`bench/README.md`](bench/README.md): its method, every table and its limits
+- [`docs/releasing.md`](docs/releasing.md): the one-time npm setup and how a version is
+  tagged, built, tested and published
+- [`examples/docker/README.md`](examples/docker/README.md): a Nest app as one binary in a
+  distroless image
 - [`corpus/README.md`](corpus/README.md): the nestjs/nest sample corpus, its statuses and
   what blocks each app
 - [`compat/README.md`](compat/README.md): the plan for porting nestjs/nest's own tests
@@ -839,9 +1006,15 @@ run and the benchmark used Node.js 24.21 and the difftest numbers above were tak
 Node.js 26.13.
 
 **Do I need Rust?**
-To build an app, no: the default build attaches it to a prebuilt engine. Until M8 ships
-prebuilt engines through npm, Rust builds the CLI and the engine from the checkout once.
-`--native` builds need cargo for every app.
+No. `npm i -D nest-ultrafast` brings a prebuilt CLI and engine for the machine, and the
+default build attaches the app to that engine (once the package is published; until then
+Rust builds the CLI and the engine from a checkout, once). Only `--native` builds need
+cargo, for every app, and a checkout.
+
+**Does it run on Windows?**
+Not in M8: the runtime does not handle shutdown signals there yet, so
+`enableShutdownHooks()` would never run the hooks. Use WSL2, where the Linux packages
+work, or Docker ([Docker](#docker)).
 
 **Is it faster?**
 On [the benchmark](#benchmark) (four small apps, one shared machine): it is ready 17 to
@@ -862,10 +1035,11 @@ The most useful contributions close a gap the corpus or a diagnostic shows. Ever
 behaviour change comes with difftest cases that compare it with real Nest
 ([adding cases](docs/difftest.md#adding-cases), [adding an app](docs/difftest.md#adding-an-app));
 a new package follows [adding a package](docs/architecture.md#adding-a-package). Before a
-pull request, run the checks in [Getting started](#getting-started): tests, rustfmt,
+pull request, run the checks in [From source](#from-source): tests, rustfmt,
 clippy, the difftest, and the wiring and shutdown checks, in engine mode and with
-`--native`. A corpus run rewrites `corpus/results.json`; commit it only together with the
-change that moved it.
+`--native`, and `node --test npm/test/launcher.test.mjs` when the launcher changes. A
+corpus run rewrites `corpus/results.json`; commit it only together with the change that
+moved it. Releases are tagged by the maintainer ([docs/releasing.md](docs/releasing.md)).
 
 ## License
 
