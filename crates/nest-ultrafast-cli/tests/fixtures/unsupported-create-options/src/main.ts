@@ -6,7 +6,7 @@ async function bootstrap() {
     instrument: ObserveModule as never,
     bufferLogs: false,
     rawBody: true,
-    logger: false,
+    logger: console as never,
     snapshot: 1 as never,
     unknownOption: true,
   } as any);

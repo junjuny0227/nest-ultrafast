@@ -2,15 +2,25 @@
 // Startup check: what the bootstrap of an app does before and right after it listens,
 // compared with real Nest. Each scenario starts real Nest (`node dist/main.js`) and the
 // nest-ultrafast binary of a difftest app, one after the other on the same port, and
-// compares whether it listens, its exit status when it does not (a failed start), and
-// what it wrote to stdout: the lifecycle hooks' and the statements after
-// `app.listen()`'s `console.log` lines, including `await app.getUrl()`. Nest's own
-// logger lines (`[Nest] <pid>  - <date> LOG [...]`) are dropped: the binary writes them
-// in its own form, on stderr (docs/diagnostics.md#known-differences), and stderr is
-// not compared for the same reason (a failed start prints Node's stack there).
+// compares whether it listens, its exit status when it does not (a failed start), what
+// it wrote to stdout (the lifecycle hooks' and the bootstrap's `console.log` lines,
+// including `await app.getUrl()`), and the lines of Nest's `Logger` the application
+// writes (`new Logger('Bootstrap').log(...)`, `Logger.warn(...)`), in the bootstrap and
+// in its `.catch()` handler.
+//
+// Real Nest writes a logger line as `[Nest] <pid>  - <date>     LOG [Context] message`,
+// VERBOSE, DEBUG, LOG and WARN on stdout, ERROR and FATAL on stderr; the binary writes
+// `nest-ultrafast: LOG [Context] message`, all on stderr. Both are reduced to `LOG
+// [Context] message` (pid and date dropped), the stdout levels' lines before the stderr
+// levels', each in the order written. The lines of Nest's own startup (`NestFactory`,
+// `InstanceLoader`, `RoutesResolver`, `RouterExplorer`, `NestApplication`,
+// `ExceptionHandler`), which the binary does not print (docs/diagnostics.md#known-differences),
+// are left out, and so is the rest of stderr (a failed start prints Node's stack there).
 //
 //   node difftest/startup.mjs            # engine mode
 //   node difftest/startup.mjs --native   # the apps built with `build --native`
+//   node difftest/startup.mjs <app>...   # only those apps' scenarios
+//   node difftest/startup.mjs --show     # also what each scenario printed
 //
 // `--engine` is accepted and changes nothing: engine mode is the default.
 
@@ -66,6 +76,28 @@ const SCENARIOS = [
   // `void bootstrap()` without a handler: Node's unhandled rejection, status 1.
   { name: 'no handler: a fixed host', app: 'cors-fixed' },
   { name: 'no handler: a hook throws', app: 'cors-fixed', env: { FAIL_INIT: '1' } },
+  // ConfigService in the bootstrap (port, host, name), a provider got with `app.get()`,
+  // a `Logger` of the entry file with `bufferLogs: true`, and `Logger` lines in the
+  // `.catch()` handler.
+  { name: 'ConfigService: port, host and name; buffered Logger lines', app: 'bootstrap-config' },
+  { name: 'ConfigService: STAGE and MODE from the environment', app: 'bootstrap-config', env: { STAGE: 'prod', MODE: 'from-process' } },
+  { name: 'ConfigService: BIND_HOST ::1', app: 'bootstrap-config', env: { BIND_HOST: '::1' } },
+  { name: 'ConfigService: NEST_LOG_LEVEL=warn hides log, debug and verbose', app: 'bootstrap-config', env: { NEST_LOG_LEVEL: 'warn' } },
+  { name: 'ConfigService: NEST_LOG_LEVEL=>=debug', app: 'bootstrap-config', env: { NEST_LOG_LEVEL: '>=debug' } },
+  { name: 'ConfigService: an invalid NEST_LOG_LEVEL warns once', app: 'bootstrap-config', env: { NEST_LOG_LEVEL: 'loud' } },
+  { name: 'ConfigService: a hook throws, the buffer is flushed, then the handler', app: 'bootstrap-config', env: { FAIL_INIT: '1' } },
+  { name: 'ConfigService: getOrThrow() throws before listen, the buffer is never flushed', app: 'bootstrap-config', env: { NO_NAME: '1' } },
+  { name: 'ConfigService: PORT is not a number', app: 'bootstrap-config', port: 'abc' },
+  { name: 'ConfigService: the port is taken', app: 'bootstrap-config', taken: '127.0.0.1' },
+  // The `logger` option with levels, `new Logger()`, the static methods, `app.useLogger()`
+  // with levels, a `Logger` and `false`.
+  { name: 'Logger: levels, contexts, static lines and useLogger', app: 'bootstrap-logger' },
+  { name: 'Logger: NEST_LOG_LEVEL changes nothing once levels are set', app: 'bootstrap-logger', env: { NEST_LOG_LEVEL: 'fatal' } },
+  { name: 'Logger: the PORT string from ConfigService with a leading zero', app: 'bootstrap-logger', leadingZero: true },
+  { name: 'Logger: the PORT string from ConfigService is out of range', app: 'bootstrap-logger', port: '70000' },
+  // `logger: false` with `bufferLogs: true`, then `app.useLogger()`.
+  { name: 'logger: false, useLogger(levels) then useLogger(logger), flushLogs()', app: 'bootstrap-quiet' },
+  { name: 'logger: false: a hook throws, the handler writes through the named logger', app: 'bootstrap-quiet', env: { FAIL_INIT: '1' } },
 ];
 
 const QUIET_MS = 300;
@@ -109,12 +141,15 @@ function occupy(port, host = '::') {
 /** Starts `command` in the app's directory and reports what it did. */
 async function observe(appDir, command, args, env, port, { watchPort }) {
   const child = spawn(command, args, { cwd: appDir, env: { ...process.env, ...env, NO_COLOR: '1' } });
-  const out = { stdout: '', last: Date.now() };
+  const out = { stdout: '', stderr: '', last: Date.now() };
   child.stdout.on('data', (chunk) => {
     out.stdout += chunk;
     out.last = Date.now();
   });
-  child.stderr.resume();
+  child.stderr.on('data', (chunk) => {
+    out.stderr += chunk;
+    out.last = Date.now();
+  });
   const ended = new Promise((resolve) => child.once('exit', (code, signal) => resolve({ code, signal })));
   const deadline = Date.now() + 15_000;
   let listening = false;
@@ -138,29 +173,52 @@ async function observe(appDir, command, args, env, port, { watchPort }) {
     }
     child.kill('SIGKILL');
     await ended;
-    return { listening: true, stdout: lines(out.stdout) };
+    return { listening: true, stdout: lines(out.stdout), log: logLines(out) };
   }
   const exit = await ended;
-  return { listening: false, exit: exit.code ?? exit.signal, stdout: lines(out.stdout) };
+  return { listening: false, exit: exit.code ?? exit.signal, stdout: lines(out.stdout), log: logLines(out) };
 }
 
 function lines(text) {
   return text.split('\n').filter((line) => line !== '' && !line.startsWith('[Nest] '));
 }
 
+const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
+const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) (.*)$`);
+const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (.*)$`);
+const NEST_CONTEXTS = ['NestFactory', 'InstanceLoader', 'RoutesResolver', 'RouterExplorer', 'NestApplication', 'ExceptionHandler'];
+
+/** The application's logger lines, `LEVEL [Context] message`: stdout's levels, then stderr's. */
+function logLines({ stdout, stderr }) {
+  const found = [];
+  for (const raw of `${stdout}\n${stderr}`.split('\n')) {
+    const match = NEST_LINE.exec(raw) ?? BINARY_LINE.exec(raw);
+    if (!match) continue;
+    const [, level, rest] = match;
+    const context = /^\[([^\]]*)\] /.exec(rest)?.[1];
+    if (NEST_CONTEXTS.includes(context)) continue;
+    found.push({ stream: ['ERROR', 'FATAL'].includes(level) ? 1 : 0, line: `${level} ${rest}` });
+  }
+  // Stable: each stream keeps the order it was written in.
+  return found.sort((a, b) => a.stream - b.stream).map((entry) => entry.line);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const native = args.includes('--native');
   if (native && args.includes('--engine')) throw new Error('--native and --engine are two modes: pick one');
+  // `node difftest/startup.mjs bootstrap-config`: only that app's scenarios.
+  const only = args.filter((arg) => !arg.startsWith('--'));
+  const scenarios = only.length > 0 ? SCENARIOS.filter((s) => only.includes(s.app)) : SCENARIOS;
   console.log(native ? 'native mode' : 'engine mode');
   if (!native) run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
-  for (const app of [...new Set(SCENARIOS.map((s) => s.app))]) {
+  for (const app of [...new Set(scenarios.map((s) => s.app))]) {
     const appDir = path.join(apps, app);
     buildOracle(appDir);
     run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...(native ? ['--native'] : []), '--app', appDir], root, 'nest-ultrafast build');
   }
   let failed = 0;
-  for (const scenario of SCENARIOS) {
+  for (const scenario of scenarios) {
     const appDir = path.join(apps, scenario.app);
     const port = await freePort();
     const portValue = scenario.port ?? (scenario.leadingZero ? `0${port}` : String(port));
@@ -179,14 +237,15 @@ async function main() {
     const masked = (result) => JSON.stringify(result).replaceAll(String(port), '<port>');
     const same = masked(nest) === masked(ours);
     const how = nest.listening ? `listens, ${nest.stdout.length} lines` : `exits ${nest.exit}, ${nest.stdout.length} lines`;
-    console.log(`${same ? 'ok  ' : 'FAIL'} ${scenario.name}: ${how}`);
+    console.log(`${same ? 'ok  ' : 'FAIL'} ${scenario.name}: ${how}, ${nest.log.length} logger lines`);
+    if (args.includes('--show')) console.log(`     ${masked(nest)}`);
     if (!same) {
       failed += 1;
       console.log(`     nest:           ${masked(nest)}`);
       console.log(`     nest-ultrafast: ${masked(ours)}`);
     }
   }
-  console.log(`${SCENARIOS.length - failed}/${SCENARIOS.length} matched`);
+  console.log(`${scenarios.length - failed}/${scenarios.length} matched`);
   process.exitCode = failed > 0 ? 1 : 0;
 }
 

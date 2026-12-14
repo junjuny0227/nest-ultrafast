@@ -1,0 +1,9 @@
+[
+  {"name": "the bootstrap's app.get() calls reached the instance the controller has: two greetings", "method": "GET", "path": "/greetings"},
+  {"name": "a third greeting through the controller", "method": "GET", "path": "/greetings/alice"},
+  {"name": "the same instance counts on", "method": "GET", "path": "/greetings/bob"},
+  {"name": "all greetings, in order", "method": "GET", "path": "/greetings"},
+  {"name": "HEAD of the list", "method": "HEAD", "path": "/greetings"},
+  {"name": "unknown path is Nest's 404", "method": "GET", "path": "/missing"},
+  {"name": "wrong method is Nest's 404", "method": "POST", "path": "/greetings"}
+]

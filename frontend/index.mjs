@@ -14,7 +14,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { readBootstrap } from './lib/bootstrap.mjs';
+import { appGetProviders, readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
 import { compileEntities } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
@@ -35,6 +35,7 @@ function main() {
     if (bootstrap) {
       const { globals, modules, controllers, providers, dtos } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
       const entities = compileEntities(project, bag);
+      const appGets = appGetProviders(bootstrap, providers, controllers, bag);
       if (!bag.hasErrors() && entities) {
         reply(0, {
           ok: true,
@@ -52,6 +53,12 @@ function main() {
               ...(bootstrap.host ? { host: bootstrap.host } : {}),
               ...(bootstrap.cors ? { cors: bootstrap.cors } : {}),
               ...(bootstrap.startFailure ? { startFailure: bootstrap.startFailure } : {}),
+              ...(bootstrap.failureHandler ? { failureHandler: bootstrap.failureHandler } : {}),
+              ...(bootstrap.beforeListen ? { beforeListen: bootstrap.beforeListen } : {}),
+              ...(appGets.length > 0 ? { providers: appGets } : {}),
+              ...(bootstrap.hostValue ? { hostValue: bootstrap.hostValue } : {}),
+              ...(bootstrap.logger ? { logger: bootstrap.logger } : {}),
+              ...(bootstrap.bufferLogs ? { bufferLogs: true } : {}),
             },
             modules,
             controllers,

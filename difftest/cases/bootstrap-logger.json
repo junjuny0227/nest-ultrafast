@@ -1,0 +1,6 @@
+[
+  {"name": "the app the logger forms started answers", "method": "GET", "path": "/status"},
+  {"name": "HEAD", "method": "HEAD", "path": "/status"},
+  {"name": "unknown path is Nest's 404", "method": "GET", "path": "/nope"},
+  {"name": "wrong method is Nest's 404", "method": "DELETE", "path": "/status"}
+]

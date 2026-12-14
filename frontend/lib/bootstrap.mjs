@@ -9,9 +9,9 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { compileBootstrapTail } from './handler.mjs';
+import { compileBootstrapTail, compileExpression, findMethod, isAsync } from './handler.mjs';
 import { isEsmFile } from './loadorder.mjs';
-import { readPackageInstrument } from './packages/index.mjs';
+import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { Problem, literal, objectEntries } from './packages/values.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
 import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf } from './versions.mjs';
@@ -28,7 +28,7 @@ const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInt
  * changes nothing; any other value is reported with why it is not reproduced.
  */
 const DEFAULT_OPTIONS = {
-  autoFlushLogs: [true, "Nest's startup log is not reproduced, so there is nothing to buffer"],
+  autoFlushLogs: [true, 'only the automatic flush of the lines `bufferLogs` keeps (when `app.listen()` initializes the application) is reproduced'],
   bodyParser: [true, 'the JSON and urlencoded body parsers always run'],
   forceCloseConnections: [false, 'busy connections always get to finish their response'],
   preview: [false, 'preview mode (no providers created) is not reproduced'],
@@ -44,12 +44,8 @@ const EITHER_VALUE = {
   // and exits (`true`), or rethrows it and `bootstrap()`'s rejection is unhandled
   // (`false`). nest-ultrafast prints its own line about the error in both cases.
   abortOnError: true,
-  // Only Nest's own logger lines are buffered, and the binary writes those in its own
-  // form, on stderr (docs/diagnostics.md#known-differences).
-  bufferLogs: true,
 };
 const OTHER_OPTIONS = {
-  logger: "the binary writes Nest's logger lines in its own form (docs/diagnostics.md#known-differences), so a logger or log levels cannot be set yet",
   httpsOptions: 'the binary serves HTTP only',
   cookies: 'cookie parsing is not reproduced yet',
   forceConsole: "the binary writes Nest's logger lines in its own form",
@@ -58,12 +54,24 @@ const OTHER_OPTIONS = {
   routeResolutionStrategy: "only Nest's default route resolution is reproduced",
 };
 const OPTIONS_HELP =
-  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`) `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
+  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
 /** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
 export function readBootstrap(project, bag) {
   const { checker, entryFile } = project;
-  const context = { project, pure: new Map(), functions: new Map() };
+  const context = {
+    project,
+    pure: new Map(),
+    functions: new Map(),
+    // `const logger = new Logger(context)` of @nestjs/common: symbol -> the `new` expression.
+    loggers: new Map(),
+    // `app.get(token)` calls: `{ ir: { token, name, source }, declaration, methods }`.
+    appGets: [],
+    // `const config = app.get(ConfigService)`: symbol -> index in `appGets`.
+    providerLocals: new Map(),
+    // `const port = config.get('PORT')` before `app.listen()`: symbol -> `{ name, init, recomputable }`.
+    values: new Map(),
+  };
   let invoked = null;
   let startFailure = null;
 
@@ -108,7 +116,9 @@ export function readBootstrap(project, bag) {
     return null;
   }
   const read = readBootstrapBody(project, bootstrap, bag, context);
-  return read && startFailure ? { ...read, startFailure } : read;
+  if (!read || !startFailure) return read;
+  const { status, handler } = startFailure;
+  return { ...read, startFailure: { status }, ...(handler.length > 0 ? { failureHandler: handler } : {}) };
 }
 
 const CALL_HELP =
@@ -128,16 +138,20 @@ function moduleLevel(context, statement) {
   }
   if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) return false;
   const functions = [];
+  const loggers = [];
   for (const declaration of statement.declarationList.declarations) {
     if (!ts.isIdentifier(declaration.name) || !declaration.initializer) return false;
     const init = unwrap(declaration.initializer);
     if ((ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && ts.isBlock(init.body)) {
       functions.push([resolveSymbol(checker, declaration.name), init]);
+    } else if (newLogger(checker, init)) {
+      loggers.push([resolveSymbol(checker, declaration.name), init]);
     } else if (!isPure(context, init)) {
       return false;
     }
   }
   for (const [symbol, fn] of functions) context.functions.set(symbol, fn);
+  for (const [symbol, created] of loggers) context.loggers.set(symbol, created);
   recordPure(context, statement);
   return true;
 }
@@ -147,7 +161,7 @@ function recordPure(context, statement) {
   const { checker } = context.project;
   for (const declaration of statement.declarationList.declarations) {
     const init = unwrap(declaration.initializer);
-    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) continue;
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init) || newLogger(context.project.checker, init)) continue;
     context.pure.set(resolveSymbol(checker, declaration.name), { declaration, statement });
   }
 }
@@ -253,11 +267,11 @@ function chainedInvocation(expression) {
 }
 
 const CATCH_HELP =
-  'the `.catch()` handler of `bootstrap()` may take the error, run `console.error(...)` or `console.warn(...)` (their arguments read no more than the error, literals and `const`s) and `process.exitCode = n`, and must end with `process.exit()` or `process.exit(n)`; the binary writes its own line about the failed start on stderr';
+  'the `.catch()` handler of `bootstrap()` may take the error, run `console.error(...)` or `console.warn(...)` (their arguments read no more than the error, literals and `const`s), the lines of a `Logger` of @nestjs/common (their arguments read literals and `const`s, not the error) and `process.exitCode = n`, and must end with `process.exit()` or `process.exit(n)`; the binary writes its own line about the failed start on stderr';
 
 /**
- * `bootstrap().catch(handler)` whose handler ends with `process.exit()`: `{ status }`,
- * the status the process ends with. Its `console.error()`/`console.warn()` lines go to
+ * `bootstrap().catch(handler)` whose handler ends with `process.exit()`: `{ status,
+ * handler }`, the status the process ends with and the IR of its `Logger` lines. Its `console.error()`/`console.warn()` lines go to
  * stderr, where the binary writes its own line instead. A handler that does not exit
  * is not supported: whether Node then ends, and when, depends on what the failed start
  * left open (a port in use, a pipe `listen()` opened for a port that is not a number).
@@ -277,6 +291,10 @@ function readCatchHandler(context, handler, bag) {
   }
   const errorSymbol = param ? resolveSymbol(checker, param.name) : null;
   const statements = ts.isBlock(handler.body) ? handler.body.statements : [ts.factory.createExpressionStatement(handler.body)];
+  // `logger.error(...)` of a `Logger` of @nestjs/common: its lines, before the exit.
+  const logs = new BootCode(context, null, bag, 'failure');
+  logs.errorSymbol = errorSymbol;
+  const lines = [];
   let status = 0;
   let ok = true;
   for (const statement of statements) {
@@ -305,7 +323,15 @@ function readCatchHandler(context, handler, bag) {
           bag.at(arg ?? expression, Code.BOOTSTRAP, '`process.exit()` takes an integer from 0 to 255 here', { help: CATCH_HELP });
           return null;
         }
-        return ok ? { status: code } : null;
+        if (!ok) return null;
+        const handled = logs.finish(lines);
+        return handled ? { status: code, handler: handled } : null;
+      }
+      if (logs.loggerOf(unwrap(receiver))) {
+        const out = logs.run(statement);
+        if (out) lines.push(...out);
+        else ok = false;
+        continue;
       }
       // `console.error(...)` and `console.warn(...)` write to stderr.
       if (['error', 'warn'].includes(name.text) && isNodeConsole(checker, program, receiver)) {
@@ -383,9 +409,7 @@ function entryStatementReason(checker, statement) {
     return `\`process.${call.expression.name.text}(...)\` is not supported: the binary has no \`process\` events (\`unhandledRejection\`, \`uncaughtException\`, signals other than \`app.enableShutdownHooks()\`'s), so the handler would never run`;
   }
   const created = firstNew(statement);
-  if (created && ts.isIdentifier(created.expression) && packageExport(checker, created.expression, ['@nestjs/common'])?.name === 'Logger') {
-    return '`new Logger(...)` is not supported yet: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)';
-  }
+  if (created && isNestLogger(checker, created.expression)) return LOGGER_HELP;
   if (ts.isVariableStatement(statement)) {
     return statement.declarationList.flags & ts.NodeFlags.Const
       ? 'only `const`s of literals and `process.env` reads (and of functions) are supported yet: this value is computed by code nest-ultrafast does not run here'
@@ -483,6 +507,14 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   let host = null;
   // `NestFactory.create(M, { cors })` or `app.enableCors(options)`, and where it was set.
   let cors = null;
+  // `NestFactory.create(M, { logger, bufferLogs })`
+  let logger = null;
+  let bufferLogs = false;
+  // The statements between `NestFactory.create()` and `app.listen()` that run code, and
+  // the port and host computed by them.
+  let code = null;
+  const beforeListen = [];
+  let hostValue = null;
   // Where diagnostics about the whole function go: its name, or the function itself.
   const named = bootstrap.name ?? (ts.isVariableDeclaration(bootstrap.parent) ? bootstrap.parent.name : bootstrap);
 
@@ -490,6 +522,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     const create = !appSymbol && nestFactoryCreate(checker, statement);
     if (create) {
       appSymbol = resolveSymbol(checker, create.name);
+      code = new BootCode(context, appSymbol, bag, 'before');
       // The version policy for Nest itself, where the application starts it.
       const versionProblem = checkVersions(NEST_CORE, create.coreDir);
       if (versionProblem) bag.at(create.call, Code.PACKAGE, versionProblem, { help: NEST_HELP });
@@ -507,6 +540,8 @@ function readBootstrapBody(project, bootstrap, bag, context) {
         if (!options) continue;
         instrument = options.instrument;
         if (options.cors) cors = options.cors;
+        logger = options.logger;
+        bufferLogs = options.bufferLogs;
       }
       rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) {
@@ -522,14 +557,31 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     }
     const listen = appSymbol && !port && appListen(checker, statement, appSymbol);
     if (listen) {
-      port = readPort(context, listen, bag);
-      if (port) host = readHost(context, listen, bag);
+      port = readPort(context, listen, bag, code);
+      if (port) {
+        host = readHost(context, listen, bag, code);
+        if (host?.kind === 'value') {
+          hostValue = host.value;
+          host = { kind: 'value' };
+        }
+      }
       // What follows `await app.listen()` runs once the server listens, with the
       // `const`s it reads (pure, so computing them there gives the same values).
       const esm = isEsmFile(project.program, bootstrap.getSourceFile());
       const tail = statements.slice(index + 1);
-      const hoisted = hoistedConsts(context, tail, bag);
-      if (hoisted) afterListen = compileBootstrapTail(project, [...hoisted, ...tail], appSymbol, bag, { esm }) ?? [];
+      if (code.reads(tail)) {
+        // A `Logger`'s lines, or what `app.get()` returned: read as the bootstrap's own code.
+        const after = new BootCode(context, appSymbol, bag, 'after');
+        const out = [];
+        for (const statement of tail) {
+          const read = after.run(statement);
+          if (read) out.push(...read);
+        }
+        afterListen = after.finish(out) ?? [];
+      } else {
+        const hoisted = hoistedConsts(context, tail, bag);
+        if (hoisted) afterListen = compileBootstrapTail(project, [...hoisted, ...tail], appSymbol, bag, { esm }) ?? [];
+      }
       break;
     }
     const call = appSymbol && !port && appCall(checker, statement, appSymbol);
@@ -561,7 +613,13 @@ function readBootstrapBody(project, bootstrap, bag, context) {
       for (const node of global.call.arguments) globals.push({ kind: global.kind, node });
       continue;
     }
-    const [at, message, help] = bodyStatementProblem(project, statement, appSymbol);
+    // `const config = app.get(ConfigService)`, `logger.log(...)`, `app.useLogger(...)`, ...
+    if (code?.accepts(statement)) {
+      const read = code.run(statement);
+      if (read) beforeListen.push(...read);
+      continue;
+    }
+    const [at, message, help] = bodyStatementProblem(project, statement, appSymbol, context);
     bag.at(at, Code.BOOTSTRAP, message, { help });
   }
 
@@ -575,6 +633,8 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   }
   // The declaration: the function's, or the `const` statement that holds it.
   const declared = ts.isVariableDeclaration(bootstrap.parent) ? bootstrap.parent.parent.parent : bootstrap;
+  const before = code.finish(beforeListen);
+  if (!before) return null;
   return {
     rootModule,
     port,
@@ -586,6 +646,11 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     instrument,
     ...(host ? { host } : {}),
     ...(cors?.origin !== undefined ? { cors } : {}),
+    ...(before.length > 0 ? { beforeListen: before } : {}),
+    ...(hostValue ? { hostValue } : {}),
+    ...(logger ? { logger } : {}),
+    ...(bufferLogs ? { bufferLogs } : {}),
+    appGets: context.appGets,
   };
 }
 
@@ -642,11 +707,11 @@ const APP_METHODS = {
   engine: 'view engines are not supported',
   setBaseViewsDir: 'view engines are not supported',
   setViewEngine: 'view engines are not supported',
-  get: '`app.get()` of a provider in the bootstrap is not supported yet',
+  get: '`app.get(Token)` is supported as `const x = app.get(Token)` or `app.get(Token).method(...)` (of `ConfigService` or a class provider of the application), whose methods the bootstrap then calls',
   resolve: '`app.resolve()` of a provider in the bootstrap is not supported yet',
   select: '`app.select()` of a module in the bootstrap is not supported yet',
-  useLogger: '`app.useLogger()` is not supported yet: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)',
-  flushLogs: 'the binary writes Nest\'s logger lines in its own form, so there is no buffer to flush',
+  useLogger: '`app.useLogger()` takes `false`, an array of log levels or a `Logger` of @nestjs/common (`new Logger(context)`) here',
+  flushLogs: '`app.flushLogs()` is supported as a statement of its own',
   enableVersioning: 'API versioning (`app.enableVersioning()`) is not supported yet',
   useStaticAssets: '`app.useStaticAssets()` is not supported yet (`ServeStaticModule` of @nestjs/serve-static is)',
   useBodyParser: '`app.useBodyParser()` is not supported yet: the default JSON and urlencoded parsers always run',
@@ -667,11 +732,18 @@ const APP_METHODS = {
  * the message (`` `<its first line>` is not supported yet ``) and a help that says
  * what the statement does that nest-ultrafast does not reproduce, when that is known.
  */
-function bodyStatementProblem(project, statement, appSymbol) {
+function bodyStatementProblem(project, statement, appSymbol, context) {
   const { checker } = project;
   let reason = null;
   const visit = (node) => {
     if (reason) return;
+    if (!appSymbol && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const receiver = unwrap(node.expression.expression);
+      if ((ts.isIdentifier(receiver) && context.loggers.has(resolveSymbol(checker, receiver))) || isNestLogger(checker, receiver)) {
+        reason = "a `Logger`'s line before `NestFactory.create()` is not supported yet: Nest's logger options and its buffer apply from `NestFactory.create()` on, and the binary sets them up first";
+        return;
+      }
+    }
     if (
       appSymbol &&
       ts.isCallExpression(node) &&
@@ -697,8 +769,8 @@ function bodyStatementProblem(project, statement, appSymbol) {
           : `\`process.${name}()\` is not supported yet`;
         return;
       }
-      if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && packageExport(checker, node.expression, ['@nestjs/common'])?.name === 'Logger') {
-        reason = '`new Logger(...)` is not supported yet in the bootstrap: the binary writes Nest\'s logger lines in its own form (docs/diagnostics.md#known-differences)';
+      if (ts.isNewExpression(node) && isNestLogger(checker, node.expression)) {
+        reason = LOGGER_HELP;
         return;
       }
     }
@@ -726,9 +798,27 @@ function readCreateOptions(project, node, bag) {
   if (entries instanceof Problem) return fail(entries.node, `the options of \`NestFactory.create()\` ${entries.message}`);
   let instrument = null;
   let cors = null;
+  let logger = null;
+  let bufferLogs = false;
   let ok = true;
   for (const { key, keyNode, node: valueNode } of entries) {
-    if (key === 'cors') {
+    if (key === 'logger') {
+      // `registerLoggerConfiguration()`: `Logger.overrideLogger(logger)` unless `true`.
+      const value = unwrap(valueNode);
+      if (value.kind === ts.SyntaxKind.FalseKeyword) logger = { kind: 'disabled' };
+      else if (ts.isArrayLiteralExpression(value)) {
+        const levels = logLevels(value, bag, OPTIONS_HELP);
+        if (levels) logger = { kind: 'levels', levels };
+        else ok = false;
+      } else if (value.kind !== ts.SyntaxKind.TrueKeyword) {
+        ok = fail(keyNode, "the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)") ?? false;
+      }
+    } else if (key === 'bufferLogs') {
+      const value = literal(project, valueNode);
+      if (value instanceof Problem || typeof value !== 'boolean') {
+        ok = fail(valueNode, '`bufferLogs` of `NestFactory.create()` must be `true` or `false` here') ?? false;
+      } else bufferLogs = value;
+    } else if (key === 'cors') {
       // `applyOptions()`: `enableCors()` for `true`, `enableCors(options)` for an object.
       const value = unwrap(valueNode);
       if (value.kind === ts.SyntaxKind.TrueKeyword) cors = corsDefaults();
@@ -764,7 +854,7 @@ function readCreateOptions(project, node, bag) {
       ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
     }
   }
-  return ok ? { instrument, cors } : null;
+  return ok ? { instrument, cors, logger, bufferLogs } : null;
 }
 
 const CORS_HELP =
@@ -984,7 +1074,7 @@ function readGlobalPrefix(checker, call, bag) {
   };
   if (!prefixNode || rest.length > 0) return fail(call, '`app.setGlobalPrefix()` takes a prefix and optional options');
   const prefix = constantString(checker, prefixNode);
-  if (prefix === null) return fail(prefixNode, 'the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env`)');
+  if (prefix === null) return fail(prefixNode, 'the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route\'s path, which nest-ultrafast fixes when it builds)');
   // The prefix becomes part of every route's path: literal text and `:name` segments.
   const tokens = parsePathPattern(prefix);
   const plain = Array.isArray(tokens) && tokens.every((t) => t.kind === 'text' || (t.kind === 'param' && /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(t.name)));
@@ -1157,6 +1247,545 @@ function readSignals(call, bag) {
   return { list: signals };
 }
 
+const LOG_LEVELS = ['verbose', 'debug', 'log', 'warn', 'error', 'fatal'];
+const LOGGER_HELP =
+  '`new Logger()` and `new Logger(context)` of @nestjs/common (the context a string known when the application is built: a literal or a `const`) are supported in the entry file and in the bootstrap, with its `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines (also the static `Logger.log(...)`) after `NestFactory.create()`, after `app.listen()` and in the `.catch()` handler; their arguments may be strings, numbers, booleans, `undefined` or `null` (not objects or errors)';
+const CODE_HELP =
+  'between `NestFactory.create()` and `app.listen()` (and after it) the bootstrap may declare `const x = app.get(Token)` of `ConfigService` or of a class provider and call its methods (`config.get(\'PORT\')`, `config.getOrThrow(\'app.port\', { infer: true })`), `const`s of such values, a `Logger`\'s lines, `console.log(...)`, `app.useLogger(...)` and `app.flushLogs()`; ' +
+  LOGGER_HELP;
+const CONSOLE = ['log', 'info', 'debug', 'error', 'warn'];
+const OPERATORS = new Map([
+  [ts.SyntaxKind.PlusToken, ['binary', '+']],
+  [ts.SyntaxKind.MinusToken, ['binary', '-']],
+  [ts.SyntaxKind.AsteriskToken, ['binary', '*']],
+  [ts.SyntaxKind.SlashToken, ['binary', '/']],
+  [ts.SyntaxKind.PercentToken, ['binary', '%']],
+  [ts.SyntaxKind.LessThanToken, ['binary', '<']],
+  [ts.SyntaxKind.LessThanEqualsToken, ['binary', '<=']],
+  [ts.SyntaxKind.GreaterThanToken, ['binary', '>']],
+  [ts.SyntaxKind.GreaterThanEqualsToken, ['binary', '>=']],
+  [ts.SyntaxKind.EqualsEqualsEqualsToken, ['binary', '===']],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, ['binary', '!==']],
+  [ts.SyntaxKind.AmpersandAmpersandToken, ['logical', '&&']],
+  [ts.SyntaxKind.BarBarToken, ['logical', '||']],
+  [ts.SyntaxKind.QuestionQuestionToken, ['logical', '??']],
+]);
+const UNARY = new Map([
+  [ts.SyntaxKind.ExclamationToken, '!'],
+  [ts.SyntaxKind.MinusToken, '-'],
+  [ts.SyntaxKind.PlusToken, '+'],
+]);
+
+/** `Logger` of @nestjs/common, by its identifier. */
+function isNestLogger(checker, node) {
+  node = unwrap(node);
+  return ts.isIdentifier(node) && packageExport(checker, node, ['@nestjs/common'])?.name === 'Logger';
+}
+
+/** `new Logger(...)` of @nestjs/common: the expression, else null. */
+function newLogger(checker, node) {
+  node = unwrap(node);
+  return ts.isNewExpression(node) && isNestLogger(checker, node.expression) ? node : null;
+}
+
+/** An array literal of log level names: the names, or null after a diagnostic. */
+function logLevels(node, bag, help) {
+  const levels = [];
+  for (const element of unwrap(node).elements) {
+    const value = unwrap(element);
+    if (!(ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) || !LOG_LEVELS.includes(value.text)) {
+      bag.at(element, Code.BOOTSTRAP, `a log level must be one of ${LOG_LEVELS.map((l) => `'${l}'`).join(', ')}, written here`, { help });
+      return null;
+    }
+    levels.push(value.text);
+  }
+  return levels;
+}
+
+/** What the bootstrap's own code cannot do, where. */
+class BootError {
+  constructor(node, message, help = CODE_HELP, code = Code.BOOTSTRAP) {
+    this.node = node;
+    this.message = message;
+    this.help = help;
+    this.code = code;
+  }
+}
+
+/** A diagnostic already reported (by the handler compiler). */
+const REPORTED = Symbol('reported');
+
+/**
+ * The bootstrap's own code, read into IR statements of one function: `before` (the
+ * statements between `NestFactory.create()` and `app.listen()`, then the port and host
+ * computed there), `after` (the statements after `app.listen()`) or `failure` (the
+ * `Logger` lines of the `.catch()` handler). What it reads: `app.get(Token)` (a provider,
+ * called by method), the `Logger`s of @nestjs/common (a `Logger` is its context: the
+ * IR passes that), `const`s of values computed from them, `console.*` lines,
+ * `app.useLogger()` and `app.flushLogs()`. The pure `const`s it reads (entry file and
+ * bootstrap) are declared again at the start of the function, as after `app.listen()`.
+ */
+class BootCode {
+  constructor(context, appSymbol, bag, mode) {
+    this.context = context;
+    this.project = context.project;
+    this.checker = context.project.checker;
+    this.appSymbol = appSymbol;
+    this.bag = bag;
+    this.mode = mode;
+    /** symbol -> name: the `const`s this function declares. */
+    this.locals = new Map();
+    /** Nodes whose pure `const`s the function declares first. */
+    this.pureRefs = [];
+    /** `const`s computed before `app.listen()`, computed again after it. */
+    this.prelude = [];
+    /** The `.catch()` handler's error parameter. */
+    this.errorSymbol = null;
+  }
+
+  /** The statement as IR statements, or null after a diagnostic. */
+  run(statement) {
+    try {
+      return this.statement(statement);
+    } catch (error) {
+      if (error === REPORTED) return null;
+      if (!(error instanceof BootError)) throw error;
+      this.bag.at(error.node, error.code, error.message, { help: error.help });
+      return null;
+    }
+  }
+
+  /** `node` as a value of the port or the host, or null when it is not such code. */
+  tryValue(node) {
+    try {
+      return this.expr(node);
+    } catch (error) {
+      if (error === REPORTED || error instanceof BootError) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * The function's statements: the pure `const`s read, the values computed again,
+   * then `statements`. Null after a diagnostic.
+   */
+  finish(statements) {
+    const hoisted = hoistedConsts(this.context, this.pureRefs, this.bag);
+    if (!hoisted) return null;
+    let head = [];
+    if (hoisted.length > 0) {
+      head = compileBootstrapTail(this.project, hoisted, this.appSymbol, this.bag);
+      if (!head) return null;
+    }
+    const names = new Set();
+    for (const statement of [...head, ...this.prelude, ...statements]) {
+      if (statement.kind !== 'const') continue;
+      if (names.has(statement.name)) {
+        this.bag.at(this.anchor ?? this.project.entryFile, Code.BOOTSTRAP, `\`${statement.name}\` is declared twice in the code nest-ultrafast reads as one function (the entry file's and the bootstrap's \`const\`s): rename one of them`, { help: CODE_HELP });
+        return null;
+      }
+      names.add(statement.name);
+    }
+    return [...head, ...this.prelude, ...statements];
+  }
+
+  symbolOf(node) {
+    return resolveSymbol(this.checker, node);
+  }
+
+  isApp(node) {
+    node = unwrap(node);
+    return Boolean(this.appSymbol) && ts.isIdentifier(node) && this.symbolOf(node) === this.appSymbol;
+  }
+
+  /** `app.<name>(...)`: the call, else null. */
+  appCall(node, name) {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return null;
+    return this.isApp(node.expression.expression) && node.expression.name.text === name ? node : null;
+  }
+
+  /** Whether the code reads anything only this reader reads. */
+  reads(nodes) {
+    let found = false;
+    const visit = (node) => {
+      if (found) return;
+      if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.name === node)) {
+        const symbol = this.symbolOf(node);
+        const { loggers, providerLocals, values } = this.context;
+        if (loggers.has(symbol) || providerLocals.has(symbol) || values.has(symbol) || isNestLogger(this.checker, node)) found = true;
+      }
+      if (this.appCall(node, 'get') || this.appCall(node, 'useLogger') || this.appCall(node, 'flushLogs')) found = true;
+      ts.forEachChild(node, visit);
+    };
+    for (const node of nodes) visit(node);
+    return found;
+  }
+
+  /** A statement of the bootstrap between `NestFactory.create()` and `app.listen()` this reader takes. */
+  accepts(statement) {
+    if (ts.isVariableStatement(statement)) {
+      return statement.declarationList.declarations.some((d) => d.initializer && (newLogger(this.checker, d.initializer) || this.reads([d.initializer])));
+    }
+    if (!ts.isExpressionStatement(statement)) return false;
+    const expression = unwrap(statement.expression);
+    if (!ts.isCallExpression(expression) || !ts.isPropertyAccessExpression(expression.expression)) return this.reads([statement]);
+    const receiver = unwrap(expression.expression.expression);
+    return this.reads([statement]) || (ts.isIdentifier(receiver) && receiver.text === 'console' && CONSOLE.includes(expression.expression.name.text));
+  }
+
+  statement(node) {
+    this.anchor ??= node;
+    if (ts.isEmptyStatement(node)) return [];
+    if (ts.isVariableStatement(node)) {
+      if (!(node.declarationList.flags & ts.NodeFlags.Const)) throw new BootError(node, '`let` and `var` are not supported in the bootstrap yet');
+      const out = [];
+      for (const declaration of node.declarationList.declarations) {
+        if (!ts.isIdentifier(declaration.name) || !declaration.initializer) {
+          throw new BootError(declaration, 'only `const name = value` is supported in the bootstrap here');
+        }
+        const symbol = this.symbolOf(declaration.name);
+        const init = unwrap(declaration.initializer);
+        const created = newLogger(this.checker, init);
+        if (created) {
+          this.loggerContext(created);
+          this.context.loggers.set(symbol, created);
+          continue;
+        }
+        const get = this.appCall(init, 'get');
+        if (get) {
+          if (this.mode !== 'before') throw new BootError(get, '`app.get()` after `app.listen()` is not supported yet: call it before', CODE_HELP);
+          this.context.providerLocals.set(symbol, this.appGet(get));
+          continue;
+        }
+        const name = declaration.name.text;
+        if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name)) throw new BootError(declaration.name, 'a `const` of the bootstrap must have an ASCII name here');
+        const value = this.expr(init);
+        this.locals.set(symbol, name);
+        if (this.mode === 'before') this.context.values.set(symbol, { name, init, recomputable: this.recomputable(init) });
+        out.push({ kind: 'const', name, value });
+      }
+      return out;
+    }
+    if (ts.isExpressionStatement(node)) {
+      const expression = unwrap(node.expression);
+      return [{ kind: 'expression', value: this.expr(expression, { statement: true }) }];
+    }
+    throw new BootError(node, `\`${firstLine(node)}\` is not supported in the bootstrap yet`);
+  }
+
+  /**
+   * Whether a value computed before `app.listen()` can be computed again after it with
+   * the same result and no other effect: it reads pure values, values of the same kind
+   * and `ConfigService`'s `get`/`getOrThrow` (which read the configuration nest-ultrafast
+   * loads once).
+   */
+  recomputable(node) {
+    let ok = true;
+    const visit = (n) => {
+      if (!ok) return;
+      if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
+        const index = this.providerOf(n.expression.expression);
+        if (index !== null) {
+          if (this.context.appGets[index].ir.token.kind !== 'package') ok = false;
+          n.arguments.forEach(visit);
+          return;
+        }
+      }
+      if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+        const value = this.context.values.get(this.symbolOf(n));
+        if (value && !value.recomputable) ok = false;
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return ok;
+  }
+
+  /** An expression of the bootstrap's code as IR. */
+  expr(node, { statement = false } = {}) {
+    node = unwrap(node);
+    if (this.isPureValue(node)) return this.pure(node);
+    if (ts.isIdentifier(node)) return this.identifier(node);
+    if (ts.isTemplateExpression(node)) {
+      return {
+        kind: 'template',
+        quasis: [node.head.text, ...node.templateSpans.map((span) => span.literal.text)],
+        values: node.templateSpans.map((span) => this.expr(span.expression)),
+      };
+    }
+    if (ts.isBinaryExpression(node)) {
+      const operator = OPERATORS.get(node.operatorToken.kind);
+      if (!operator) throw new BootError(node.operatorToken, `the \`${node.operatorToken.getText()}\` operator is not supported in the bootstrap yet`);
+      const [kind, op] = operator;
+      return { kind, op, left: this.expr(node.left), right: this.expr(node.right) };
+    }
+    if (ts.isPrefixUnaryExpression(node) && UNARY.has(node.operator)) {
+      return { kind: 'unary', op: UNARY.get(node.operator), operand: this.expr(node.operand) };
+    }
+    if (ts.isConditionalExpression(node)) {
+      return { kind: 'conditional', test: this.expr(node.condition), then: this.expr(node.whenTrue), otherwise: this.expr(node.whenFalse) };
+    }
+    if (ts.isPropertyAccessExpression(node) && !node.questionDotToken && ts.isIdentifier(node.name)) {
+      const object = unwrap(node.expression);
+      if (this.providerOf(object) !== null || this.loggerOf(object) || this.isApp(object)) {
+        throw new BootError(node, `reading \`${firstLine(node)}\` is not supported in the bootstrap yet: only calls of its methods are`);
+      }
+      return { kind: 'member', object: this.expr(object), property: node.name.text };
+    }
+    if (ts.isAwaitExpression(node)) {
+      if (this.mode === 'after' && this.appCall(node.expression, 'getUrl')?.arguments.length === 0) return { kind: 'appUrl' };
+      throw new BootError(node, '`await` is supported in the bootstrap code nest-ultrafast reads only as `await app.getUrl()` after `app.listen()`');
+    }
+    if (ts.isCallExpression(node)) return this.call(node, statement);
+    throw new BootError(node, `\`${firstLine(node)}\` is not supported in the bootstrap yet`);
+  }
+
+  /** A pure value (see `isPure`), or an object literal of them (`{ infer: true }`). */
+  isPureValue(node) {
+    if (ts.isObjectLiteralExpression(node)) {
+      return node.properties.every((p) => ts.isPropertyAssignment(p) && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) && this.isPureValue(unwrap(p.initializer)));
+    }
+    if (ts.isIdentifier(node) && this.locals.has(this.symbolOf(node))) return false;
+    return isPure(this.context, node);
+  }
+
+  /** A pure value, through the handler compiler; its `const`s are declared first. */
+  pure(node) {
+    const locals = [];
+    const visit = (n) => {
+      if (ts.isIdentifier(n) && !(ts.isPropertyAccessExpression(n.parent) && n.parent.name === n)) {
+        const symbol = this.symbolOf(n);
+        if (this.locals.has(symbol)) locals.push([symbol, this.locals.get(symbol)]);
+        else if (this.context.pure.has(symbol)) {
+          locals.push([symbol, this.context.pure.get(symbol).declaration.name.text]);
+          this.pureRefs.push(n);
+        }
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(node);
+    const ir = compileExpression(this.project, node, this.bag, locals);
+    if (!ir) throw REPORTED;
+    return ir;
+  }
+
+  identifier(node) {
+    const symbol = this.symbolOf(node);
+    if (this.mode === 'failure' && symbol && symbol === this.errorSymbol) {
+      throw new BootError(node, "a `Logger` line of the `.catch()` handler cannot read the error here: its text is Node's or Nest's, which the binary does not reproduce (it writes its own line about the failed start)", CATCH_HELP);
+    }
+    if (this.locals.has(symbol)) return { kind: 'local', name: this.locals.get(symbol) };
+    const value = this.context.values.get(symbol);
+    if (value && this.mode === 'after') {
+      if (!value.recomputable) {
+        throw new BootError(node, `\`${node.text}\` is computed before \`app.listen()\` by a provider's method; reading it after \`app.listen()\` is not supported yet`);
+      }
+      // Computed again here, after the values it reads.
+      const ir = this.expr(value.init);
+      this.locals.set(symbol, value.name);
+      this.prelude.push({ kind: 'const', name: value.name, value: ir });
+      return { kind: 'local', name: value.name };
+    }
+    if (this.context.providerLocals.has(symbol) || this.context.loggers.has(symbol)) {
+      throw new BootError(node, `\`${node.text}\` can only be called here (\`${node.text}.method(...)\`)`);
+    }
+    throw new BootError(node, `\`${node.text}\` is not a value the bootstrap code nest-ultrafast reads can use here`);
+  }
+
+  /** The index in `appGets` of a receiver: a `const` of `app.get()`, or `app.get()` itself. */
+  providerOf(node) {
+    node = unwrap(node);
+    if (ts.isIdentifier(node)) {
+      const index = this.context.providerLocals.get(this.symbolOf(node));
+      return index ?? null;
+    }
+    const get = this.appCall(node, 'get');
+    if (get) {
+      if (this.mode !== 'before') throw new BootError(get, '`app.get()` after `app.listen()` is not supported yet: call it before', CODE_HELP);
+      return this.appGet(get);
+    }
+    return null;
+  }
+
+  /** A `Logger` receiver: `{ context }` (the IR of its context) of an instance, `'static'` for `Logger`. */
+  loggerOf(node) {
+    node = unwrap(node);
+    if (isNestLogger(this.checker, node)) return 'static';
+    const created = ts.isIdentifier(node) ? this.context.loggers.get(this.symbolOf(node)) : newLogger(this.checker, node);
+    return created ? { created } : null;
+  }
+
+  /** The context of `new Logger(context)` as IR (`undefined` without one). */
+  loggerContext(created) {
+    const [context, options, ...rest] = created.arguments ?? [];
+    if (options || rest.length > 0) {
+      throw new BootError(options ?? rest[0], 'the options of `new Logger(context, options)` (`timestamp`) are not supported yet', LOGGER_HELP);
+    }
+    if (!context) return { kind: 'undefined' };
+    if (!isPure(this.context, unwrap(context))) {
+      throw new BootError(context, 'the context of `new Logger(context)` must be known when the application is built here: a string, or an expression of literals and `const`s', LOGGER_HELP);
+    }
+    return this.pure(unwrap(context));
+  }
+
+  call(node, statement) {
+    if (node.questionDotToken) throw new BootError(node, 'optional calls are not supported in the bootstrap');
+    for (const arg of node.arguments) {
+      if (ts.isSpreadElement(arg)) throw new BootError(arg, 'spread arguments are not supported in the bootstrap yet');
+    }
+    const callee = unwrap(node.expression);
+    if (ts.isPropertyAccessExpression(callee) && !callee.questionDotToken) {
+      const method = callee.name.text;
+      const receiver = unwrap(callee.expression);
+      const provider = this.providerOf(receiver);
+      if (provider !== null) return this.providerCall(node, provider, method);
+      const logger = this.loggerOf(receiver);
+      if (logger) return this.logCall(node, logger, method, statement);
+      if (ts.isIdentifier(receiver) && receiver.text === 'console' && isNodeConsole(this.checker, this.project.program, receiver)) {
+        if (!CONSOLE.includes(method)) throw new BootError(callee, `\`console.${method}()\` is not supported yet`);
+        return { kind: 'call', callee: `console.${method}`, args: node.arguments.map((arg) => this.expr(arg)) };
+      }
+      if (this.isApp(receiver)) {
+        if (!statement) throw new BootError(node, `\`app.${method}()\` is supported as a statement of its own here`);
+        if (method === 'useLogger') return this.useLogger(node);
+        if (method === 'flushLogs' && node.arguments.length === 0) return { kind: 'flushLogs' };
+        const why = APP_METHODS[method];
+        throw new BootError(node, why ? `\`app.${method}()\` here: ${why}` : `\`app.${method}()\` is not supported here yet`);
+      }
+    }
+    if (ts.isIdentifier(callee) && ['Number', 'String', 'parseInt'].includes(callee.text) && isDefaultLibrary(this.project.program, this.symbolOf(callee))) {
+      const [value, radix, ...rest] = node.arguments;
+      if (!value || rest.length > 0 || (radix && (callee.text !== 'parseInt' || !ts.isNumericLiteral(unwrap(radix)) || Number(unwrap(radix).text) !== 10))) {
+        throw new BootError(node, `\`${callee.text}()\` takes one value here (and \`parseInt()\` the radix 10)`);
+      }
+      return { kind: 'call', callee: callee.text, args: node.arguments.map((arg) => this.expr(arg)) };
+    }
+    throw new BootError(node, `calling \`${firstLine(callee)}\` is not supported in the bootstrap yet`);
+  }
+
+  /** `app.get(Token)`: its index in `appGets`. */
+  appGet(call) {
+    const [tokenNode, ...rest] = call.arguments;
+    if (!tokenNode || rest.length > 0) {
+      throw new BootError(rest[0] ?? call, '`app.get()` takes exactly a token here (no options such as `{ strict: true }`)');
+    }
+    let token = unwrap(tokenNode);
+    // `app.get(ConfigService<AllConfigType>)`
+    if (ts.isExpressionWithTypeArguments(token)) token = unwrap(token.expression);
+    const name = firstLine(token);
+    if (isNestLogger(this.checker, token)) {
+      throw new BootError(call, 'Nest could not find Logger element (this provider does not exist in the current context): `app.get(Logger)` throws in Nest unless a module provides `Logger` of @nestjs/common, which nest-ultrafast does not support yet; `new Logger(context)` is supported', LOGGER_HELP);
+    }
+    const packaged = readPackageToken(this.checker, this.bag, token);
+    if (packaged === null) throw REPORTED;
+    const source = this.bag.source(call);
+    if (packaged) {
+      const methods = packageTypeMethods(this.checker, token)?.methods ?? [];
+      return this.context.appGets.push({ ir: { token: packaged, name, source }, declaration: null, methods }) - 1;
+    }
+    const declaration = classDeclarationOf(this.checker, token);
+    if (!declaration || !declaration.name) {
+      throw new BootError(tokenNode, '`app.get()` takes a class here: `ConfigService`, or a class provider of the application');
+    }
+    if (isFromPackage(declaration)) {
+      throw new BootError(tokenNode, `\`app.get(${name})\`: \`${name}\` is a class of a package nest-ultrafast does not support in \`app.get()\` (it supports \`ConfigService\` of @nestjs/config)`);
+    }
+    return this.context.appGets.push({ ir: { token: { kind: 'class', id: null, name: declaration.name.text }, name, source }, declaration, call, methods: null }) - 1;
+  }
+
+  /** `provider.method(args)`, by name. */
+  providerCall(node, index, method) {
+    const get = this.context.appGets[index];
+    if (get.methods) {
+      if (!get.methods.includes(method)) {
+        throw new BootError(node.expression, `\`${method}()\` of \`${get.ir.token.name}\` is not supported yet`, `nest-ultrafast supports ${get.methods.map((m) => `\`${m}()\``).join(', ')} of \`${get.ir.token.name}\``, Code.PACKAGE);
+      }
+    } else {
+      const declared = findMethod(get.declaration, method);
+      if (!declared) throw new BootError(node.expression, `\`${method}\` is not a method of \`${get.ir.token.name}\` that the bootstrap can call here`);
+      const type = this.checker.getTypeAtLocation(node);
+      if (isAsync(declared) || ['Promise', 'PromiseLike', 'Observable'].includes(type.getSymbol()?.name)) {
+        throw new BootError(node, `\`${get.ir.token.name}.${method}()\` returns a promise or an Observable: awaiting a provider's method in the bootstrap is not supported yet`);
+      }
+    }
+    return {
+      kind: 'methodCall',
+      receiver: { kind: 'provider', index },
+      class: null,
+      method,
+      args: node.arguments.map((arg) => this.expr(arg)),
+    };
+  }
+
+  /** A line of `Logger`: `logger.log(...)`, `Logger.warn(...)`, `Logger.flush()`. */
+  logCall(node, logger, method, statement) {
+    if (this.mode === 'before' && !this.appSymbol) throw new BootError(node, "a `Logger`'s line before `NestFactory.create()` is not supported yet", LOGGER_HELP);
+    if (logger === 'static' && method === 'flush' && node.arguments.length === 0) return { kind: 'flushLogs' };
+    if (!LOG_LEVELS.includes(method)) {
+      throw new BootError(node.expression, `\`${firstLine(node.expression)}()\` of \`Logger\` is not supported yet`, LOGGER_HELP);
+    }
+    if (!statement) throw new BootError(node, "a `Logger`'s line is supported as a statement of its own here", LOGGER_HELP);
+    for (const arg of node.arguments) {
+      const type = this.checker.getTypeAtLocation(arg);
+      const primitive = (t) => (t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+      if (!(type.isUnion() ? type.types.every(primitive) : primitive(type))) {
+        throw new BootError(arg, "printing an object or an error with Nest's logger is not supported yet: `ConsoleLogger` prints it as JSON or with its stack", LOGGER_HELP);
+      }
+    }
+    const args = node.arguments.map((arg) => this.expr(arg));
+    if (logger === 'static') return { kind: 'log', level: method, args };
+    return { kind: 'log', level: method, logger: this.loggerContext(logger.created), args };
+  }
+
+  /** `app.useLogger(false | levels | new Logger(context) | logger)` */
+  useLogger(node) {
+    const [arg, ...rest] = node.arguments;
+    const help = '`app.useLogger()` takes `false`, an array of log levels or a `Logger` of @nestjs/common (`new Logger(context)`, or a `const` of one) here; a logger of the application or of another package runs code nest-ultrafast does not translate yet, and the binary writes Nest\'s own lines in its own form (docs/diagnostics.md#known-differences)';
+    if (!arg || rest.length > 0) throw new BootError(node, '`app.useLogger()` takes one logger here', help);
+    const value = unwrap(arg);
+    if (value.kind === ts.SyntaxKind.FalseKeyword) return { kind: 'useLogger', setting: { kind: 'disabled' } };
+    if (ts.isArrayLiteralExpression(value)) {
+      const levels = logLevels(value, this.bag, help);
+      if (!levels) throw REPORTED;
+      return { kind: 'useLogger', setting: { kind: 'levels', levels } };
+    }
+    const logger = this.loggerOf(value);
+    if (logger && logger !== 'static') {
+      return { kind: 'useLogger', setting: { kind: 'logger' }, context: this.loggerContext(logger.created) };
+    }
+    const get = this.appCall(value, 'get');
+    if (get) this.appGet(get);
+    throw new BootError(arg, '`app.useLogger()` is supported with `false`, an array of log levels or a `Logger` of @nestjs/common here', help);
+  }
+}
+
+/**
+ * The ids of the classes `app.get()` reads, once the application's classes are known
+ * (`providers` and `controllers` of the IR): `bootstrap.providers`, in the IR's shape.
+ * A class no module provides is the error Nest throws, located.
+ */
+export function appGetProviders(bootstrap, providers, controllers, bag) {
+  const out = [];
+  for (const get of bootstrap.appGets ?? []) {
+    if (get.declaration) {
+      const at = bag.source(get.declaration.name);
+      const same = (entry) => entry.source.file === at.file && entry.source.line === at.line && entry.source.column === at.column;
+      const found = providers.find(same) ?? controllers.find(same);
+      if (!found) {
+        bag.at(get.call, Code.WIRING, `Nest could not find ${get.ir.token.name} element (this provider does not exist in the current context)`, {
+          help: `\`app.get(${get.ir.name})\` throws in Nest: no module of the application provides \`${get.ir.token.name}\` (${bag.relative(get.declaration.getSourceFile().fileName)})`,
+        });
+        continue;
+      }
+      out.push({ ...get.ir, token: { kind: 'class', id: found.id, name: found.name } });
+    } else {
+      out.push(get.ir);
+    }
+  }
+  return out;
+}
+
 function unwrap(node) {
   while (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node) || ts.isNonNullExpression(node)) {
     node = node.expression;
@@ -1203,9 +1832,9 @@ function appListen(checker, statement, appSymbol) {
 }
 
 const PORT_HELP =
-  'the host may be a string or `process.env.NAME` (alone, `?? \'host\'` or `|| \'host\'`); the port may be a number, `process.env.NAME` (alone, `?? number` or `|| number`, the number may be a string such as `\'3000\'`), `process.env.NAME ?? number` or `|| number` inside `Number(...)` or `parseInt(..., 10)`, or a `const` holding one of these';
+  'the host may be a string or `process.env.NAME` (alone, `?? \'host\'` or `|| \'host\'`); the port may be a number, `process.env.NAME` (alone, `?? number` or `|| number`, the number may be a string such as `\'3000\'`), `process.env.NAME ?? number` or `|| number` inside `Number(...)` or `parseInt(..., 10)`, or a `const` holding one of these; either may also be computed by the bootstrap from what `app.get(ConfigService)` returns (`config.get(\'PORT\')`, `config.get<number>(\'PORT\', 3000)`, `config.getOrThrow(\'app.port\')`), with the operators, templates and `Number()`/`String()`/`parseInt()` of the supported subset';
 
-function readPort(context, listen, bag) {
+function readPort(context, listen, bag, code) {
   const [arg, host, ...rest] = listen.arguments;
   const callback = [host, ...rest].find((node) => node && (ts.isArrowFunction(unwrap(node)) || ts.isFunctionExpression(unwrap(node))));
   if (callback) {
@@ -1217,6 +1846,12 @@ function readPort(context, listen, bag) {
     return null;
   }
   const port = portOf(context, arg, bag, new Set());
+  // Computed by the bootstrap (`config.get('PORT')`): Node's `server.listen()` reads the
+  // value when the binary starts.
+  if (port === undefined && code) {
+    const value = code.tryValue(arg);
+    if (value) return { kind: 'value', value };
+  }
   if (port === undefined) bag.at(arg, Code.BOOTSTRAP, 'the port must be a number or `process.env.NAME` (with a number as default) here', { help: PORT_HELP });
   if (!port) return null;
   const { withDefault, ...ir } = port;
@@ -1229,10 +1864,14 @@ function readPort(context, listen, bag) {
  * application is built, or `process.env.NAME` alone or with a string default (a
  * `const` of one of these). Null without one, or after a diagnostic.
  */
-function readHost(context, listen, bag) {
+function readHost(context, listen, bag, code) {
   const [, host] = listen.arguments;
   if (!host) return null;
-  const read = hostOf(context, host, new Set());
+  let read = hostOf(context, host, new Set());
+  if (!read && code) {
+    const value = code.tryValue(host);
+    if (value) read = { kind: 'value', value };
+  }
   if (!read) {
     bag.at(host, Code.BOOTSTRAP, 'the host must be a string or `process.env.NAME` (with a string as default) here', { help: PORT_HELP });
     return null;
