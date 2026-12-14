@@ -115,6 +115,12 @@ pub fn run(options: &Options) -> Result<ExitCode> {
 }
 
 pub(crate) fn fail(app: &Path, found: &[diagnostics::Diagnostic]) -> ExitCode {
+    report(app, found);
+    ExitCode::FAILURE
+}
+
+/// Prints the diagnostics and the one-line summary `build` and `check` share.
+pub(crate) fn report(app: &Path, found: &[diagnostics::Diagnostic]) {
     for diagnostic in found {
         eprint!("{}", diagnostics::render(diagnostic));
     }
@@ -124,7 +130,6 @@ pub(crate) fn fail(app: &Path, found: &[diagnostics::Diagnostic]) -> ExitCode {
         found.len(),
         if found.len() == 1 { "" } else { "s" }
     );
-    ExitCode::FAILURE
 }
 
 fn write_project(project: &Path, main_rs: &str) -> Result<()> {

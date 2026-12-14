@@ -34,7 +34,7 @@ fn check(app: &Path) -> Result<u8> {
         Analysis::Supported(supported) => (supported.program, supported.lowered),
         Analysis::Unsupported(found) => {
             // Word for word what `build` prints.
-            build::fail(&app, &found);
+            build::report(&app, &found);
             return Ok(UNSUPPORTED);
         }
     };
