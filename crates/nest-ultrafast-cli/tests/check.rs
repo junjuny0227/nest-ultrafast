@@ -122,6 +122,107 @@ fn an_unsupported_application_gets_the_diagnostics_build_prints() {
     assert!(stderr.ends_with("(10 errors)\n"), "{stderr}");
 }
 
+fn check_json(app: &str, frontend: Option<&str>) -> (Option<i32>, serde_json::Value) {
+    let (code, stdout, stderr) = nest_ultrafast(&["check", "--json", "--app", app], frontend);
+    assert_eq!(stderr, "", "--json prints nothing on stderr");
+    assert_eq!(stdout.lines().count(), 1, "one JSON document: {stdout}");
+    (code, serde_json::from_str(&stdout).expect("stdout is JSON"))
+}
+
+#[test]
+fn json_output_has_the_outcome_the_text_has() {
+    // Supported: the counts of the text summary, as numbers.
+    let app = hello_world_copy("check-json-supported");
+    let (code, document) = check_json(app.to_str().unwrap(), None);
+    assert_eq!(code, Some(0));
+    assert_eq!(
+        document,
+        serde_json::json!({ "status": "supported", "modules": 1, "controllers": 3,
+                            "providers": 0, "routes": 13, "packages": [] })
+    );
+    let cache_manager = repo().join("difftest/apps/cache-manager");
+    let (_, document) = check_json(cache_manager.to_str().unwrap(), None);
+    assert_eq!(
+        document["packages"],
+        serde_json::json!(["@nestjs/cache-manager"])
+    );
+
+    // Unsupported: every diagnostic the text prints, in its order, with the stage that
+    // found them (the frontend, or the wiring check that runs only after it).
+    for (name, stage) in [
+        ("unsupported", "frontend"),
+        ("unsupported-packages", "frontend"),
+        ("wiring/missing-provider", "wiring"),
+    ] {
+        let app = fixture(name);
+        let (code, document) = check_json(&app, None);
+        assert_eq!(code, Some(1), "{name}");
+        assert_eq!(document["status"], "unsupported", "{name}");
+        assert_eq!(document["stage"], stage, "{name}");
+        let (_, _, text) = nest_ultrafast(&["check", "--app", &app], None);
+        let items = document["diagnostics"].as_array().unwrap();
+        let heads: Vec<String> = items
+            .iter()
+            .map(|d| {
+                format!(
+                    "error[{}]: {}\n  --> {}:{}:{}\n",
+                    d["code"].as_str().unwrap(),
+                    d["message"].as_str().unwrap(),
+                    d["file"].as_str().unwrap(),
+                    d["line"],
+                    d["column"]
+                )
+            })
+            .collect();
+        let mut rest = text.as_str();
+        for head in &heads {
+            let at = rest
+                .find(head.as_str())
+                .unwrap_or_else(|| panic!("{name}: {head} in {text}"));
+            rest = &rest[at + head.len()..];
+        }
+        let n = items.len();
+        assert!(
+            rest.ends_with(&format!("({n} error{})\n", if n == 1 { "" } else { "s" })),
+            "{name}: {text}"
+        );
+    }
+    // The location the text test above checks.
+    let (_, document) = check_json(&fixture("unsupported"), None);
+    let req = document["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["code"] == "NU0003" && d["line"] == 20)
+        .expect("the @Req diagnostic");
+    assert_eq!(req["message"], "`@Req` is not supported yet");
+    assert_eq!(req["file"], "src/cats.controller.ts");
+    assert_eq!(req["column"], 9);
+
+    // An environment error is a document too, with the same exit status 2.
+    let (code, document) = check_json("/no/such/app", None);
+    assert_eq!(code, Some(2));
+    assert_eq!(document["status"], "error");
+    assert!(
+        document["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("no application at /no/such/app"),
+        "{document}"
+    );
+    let hello_world = repo().join("difftest/apps/hello-world");
+    let (code, document) = check_json(hello_world.to_str().unwrap(), Some("/no/frontend.mjs"));
+    assert_eq!(code, Some(2));
+    assert_eq!(document["status"], "error");
+    assert!(
+        document["error"]
+            .as_str()
+            .unwrap()
+            .starts_with("cannot find the frontend at /no/frontend.mjs"),
+        "{document}"
+    );
+}
+
 #[test]
 fn usage_and_environment_errors_exit_with_2() {
     let (code, _, stderr) = nest_ultrafast(&["check", "--app", "/no/such/app"], None);

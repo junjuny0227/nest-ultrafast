@@ -29,8 +29,30 @@ pub struct Options {
 /// What the application is, as far as nest-ultrafast can tell without building it.
 pub enum Analysis {
     Supported(Box<Supported>),
-    /// The located diagnostics that fail the build.
-    Unsupported(Vec<diagnostics::Diagnostic>),
+    /// The located diagnostics that fail the build, and the stage that reported them.
+    Unsupported(Stage, Vec<diagnostics::Diagnostic>),
+}
+
+/// Where the analysis stopped. A later stage runs only when the earlier ones found
+/// nothing, so its diagnostics come on top of none from the earlier stages.
+#[derive(Clone, Copy)]
+pub enum Stage {
+    /// The TypeScript frontend (NU0000..NU0008, NU0010).
+    Frontend,
+    /// Dependency injection Nest would reject at startup (NU0009).
+    Wiring,
+    /// The lowering both backends share (NU0011).
+    Lowering,
+}
+
+impl Stage {
+    pub fn name(self) -> &'static str {
+        match self {
+            Stage::Frontend => "frontend",
+            Stage::Wiring => "wiring",
+            Stage::Lowering => "lowering",
+        }
+    }
 }
 
 /// A supported application: the IR as the frontend wrote it, parsed, and lowered.
@@ -51,13 +73,16 @@ pub fn app_root(app: &Path) -> Result<PathBuf> {
 pub fn analyze(app: &Path) -> Result<Analysis> {
     let ir_json = match frontend::run(app)? {
         frontend::Outcome::Ir(json) => json,
-        frontend::Outcome::Unsupported(found) => return Ok(Analysis::Unsupported(found)),
+        frontend::Outcome::Unsupported(found) => {
+            return Ok(Analysis::Unsupported(Stage::Frontend, found));
+        }
     };
     let program = nest_ultrafast_translate::parse_ir(&ir_json).map_err(anyhow::Error::msg)?;
     // Wiring Nest would reject while it starts the application.
     let wiring = nest_ultrafast_translate::check(&program).map_err(anyhow::Error::msg)?;
     if !wiring.is_empty() {
         return Ok(Analysis::Unsupported(
+            Stage::Wiring,
             wiring.into_iter().map(Into::into).collect(),
         ));
     }
@@ -69,6 +94,7 @@ pub fn analyze(app: &Path) -> Result<Analysis> {
             lowered,
         }))),
         Err(found) => Ok(Analysis::Unsupported(
+            Stage::Lowering,
             found.into_iter().map(Into::into).collect(),
         )),
     }
@@ -78,7 +104,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
     let app = app_root(&options.app)?;
     let (ir_json, lowered) = match analyze(&app)? {
         Analysis::Supported(supported) => (supported.ir_json, supported.lowered),
-        Analysis::Unsupported(found) => return Ok(fail(&app, &found)),
+        Analysis::Unsupported(_, found) => return Ok(fail(&app, &found)),
     };
     if !options.native {
         return crate::engine::build(
@@ -121,15 +147,19 @@ pub(crate) fn fail(app: &Path, found: &[diagnostics::Diagnostic]) -> ExitCode {
 
 /// Prints the diagnostics and the one-line summary `build` and `check` share.
 pub(crate) fn report(app: &Path, found: &[diagnostics::Diagnostic]) {
-    for diagnostic in found {
-        eprint!("{}", diagnostics::render(diagnostic));
-    }
-    eprintln!(
-        "error: could not translate {} ({} error{})",
+    eprint!("{}", render_report(app, found));
+}
+
+/// The diagnostics and the one-line summary, as `report` prints them.
+pub(crate) fn render_report(app: &Path, found: &[diagnostics::Diagnostic]) -> String {
+    let mut out: String = found.iter().map(diagnostics::render).collect();
+    out.push_str(&format!(
+        "error: could not translate {} ({} error{})\n",
         app.display(),
         found.len(),
         if found.len() == 1 { "" } else { "s" }
-    );
+    ));
+    out
 }
 
 fn write_project(project: &Path, main_rs: &str) -> Result<()> {

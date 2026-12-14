@@ -71,6 +71,10 @@ enum Command {
         /// Application root (the directory with tsconfig.json).
         #[arg(long, default_value = ".")]
         app: PathBuf,
+        /// Print the outcome as one JSON document on stdout instead of text on stderr
+        /// (the same exit status).
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -101,6 +105,6 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Command::Check { app } => check::run(&app),
+        Command::Check { app, json } => check::run(&app, json),
     }
 }
