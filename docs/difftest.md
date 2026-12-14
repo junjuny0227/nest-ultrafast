@@ -533,7 +533,8 @@ runs `e2e.sh` on the macOS and glibc platforms and `docker-e2e.sh` on the two mu
 before it publishes ([releasing.md](releasing.md)).
 
 **The `nest new` workflow** (`.github/workflows/nest-new.yml`, one job on
-`ubuntu-latest`, Node.js 22) runs on every push to `main`, every pull request, daily at
+`ubuntu-latest`, Node.js 24: the npm 10 that comes with Node.js 22 failed to install the
+scaffold on CI, `Cannot read properties of null (reading 'edgesOut')`) runs on every push to `main`, every pull request, daily at
 03:23 UTC and by hand. After `npm ci` it runs `node scripts/ci/nest-new.mjs --cli 12
 --mode both`, which builds the CLI and the release engine, scaffolds a fresh app with
 `npx -y @nestjs/cli@12 new` (the newest 12.x, and whatever its dependencies resolve to

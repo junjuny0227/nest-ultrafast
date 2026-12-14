@@ -11,7 +11,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 
 - **Node.js 22** or newer (the `engines` minimum).
 - **macOS or Linux**, on arm64 or x64; on Linux, glibc or musl ([Platforms](./deployment#platforms)). Windows is not supported yet: use WSL2 or Docker.
-- A NestJS application whose dependencies are installed: the frontend type-checks the program the way `nest build` does.
+- A NestJS application whose dependencies are installed: the frontend type-checks the program the way `nest build` does. To scaffold one with `nest new`, use npm 11 (Node.js 24 has it): on CI, the npm 10 of Node.js 22 failed to install today's scaffold.
 - No Rust. Only `--native` builds need a Rust toolchain, and a checkout.
 
 ## Installation

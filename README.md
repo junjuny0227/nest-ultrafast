@@ -129,7 +129,8 @@ The [corpus](corpus/README.md) measures the same thing on nestjs/nest's own samp
 
 Requirements: Node.js 22 or newer, macOS or Linux ([Platforms](#platforms)), and the
 app's own dependencies installed (the frontend type-checks against them). No Rust.
-A new app works as `nest new` writes it:
+A new app works as `nest new` writes it (scaffold it with npm 11, as Node.js 24 has: on
+CI, the npm 10 of Node.js 22 failed to install today's scaffold):
 
 ```sh
 npx @nestjs/cli@12 new my-app    # or cd into your own Nest app
