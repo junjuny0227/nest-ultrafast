@@ -33,7 +33,9 @@ line):
    cargo build of the generated Rust. Either writes `dist/app`. If either build fails,
    the runner stops with exit code 2.
 3. **Start both.** Picks two free ports and starts `node dist/main.js` and
-   `dist/app`, each with `PORT=<port>` and `NO_COLOR=1` in the environment. A server is
+   `dist/app`, both in the app's directory (`difftest/apps/<app>`, where
+   `@nestjs/config` finds `.env`), each with this process's environment, the app's
+   variables ([below](#variables-of-the-process)), `PORT=<port>` and `NO_COLOR=1`. A server is
    ready when a TCP connection to `127.0.0.1:<port>` succeeds. The runner waits up to
    30 s. It prints the time from spawn to first accept for each server. That number is
    a single sample, not a benchmark.
@@ -50,6 +52,27 @@ line):
 
 The process exits with 0 if every case of every app matched, 1 if any case differed, and
 2 if a build or server start failed.
+
+### Variables of the process
+
+An app may need variables that a deployment sets in the process's environment besides
+its env files (M9, for `@nestjs/config`: which wins, an empty variable, `skipProcessEnv`).
+`difftest/cases/<app>.env.json`, next to the cases file, holds them as one object of
+strings; the runner adds them to both servers' environment, oracle and candidate alike:
+
+```json
+{
+  "SHARED": "from-process",
+  "EMPTY_IN_PROCESS": "",
+  "CATS_LIMIT": "7",
+  "DATABASE_SSL": "true"
+}
+```
+
+(`difftest/cases/config.env.json`.) The file is optional; `config`, `config-override`
+and `config-ignore` have one. A file name ending in `.env.json` is never taken for an
+app's cases. The app's env files themselves (`.env`, `.env.local`) live in its
+directory, as in a real project, and both servers read them from there.
 
 ## Engine mode and native mode
 
@@ -70,14 +93,16 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: since M7 all ten apps match in both modes,
-`hello-world` (28/28), `params` (104/104), `di` (45/45), `providers` (43/43), `async`
-(46/46), `pipeline` (59/59), `bootstrap` (56/56), `serve-static` (60/60),
-`cache-manager` (60/60) and `event-emitter` (30/30). (M6 kept the list of engine-mode
-apps in `difftest/engine.json`; M7 removed it.)
+always runs. The table is empty: all fifteen apps match in both modes (656/656 each),
+the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45), `providers`
+(43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56), `serve-static`
+(60/60), `cache-manager` (60/60) and `event-emitter` (30/30), and the five of M9,
+`nest-new` (18/18), `observe` (15/15), `config` (76/76), `config-override` (10/10) and
+`config-ignore` (6/6). (M6 kept the list of engine-mode apps in `difftest/engine.json`;
+M7 removed it.)
 
-`node difftest/wiring.mjs` and `node difftest/shutdown.mjs` (below) take the same flags
-and match 14/14 and 3/3 in both modes. The wiring is checked before anything is lowered,
+`node difftest/wiring.mjs`, `node difftest/shutdown.mjs` and `node difftest/observe.mjs`
+(below) take the same flags and match 14/14, 3/3 and 6/6 in both modes. The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -110,7 +135,9 @@ to a mask (below).
   from the moment the case's request was sent until its output had been quiet for
   100 ms (`console.log` in a handler or an event listener) must be equal as a string.
   Nest's own logger lines are written at startup, before any case, and its error lines
-  go to stderr, which is never compared. Cases without the flag ignore stdout.
+  go to stderr, which `run.mjs` never compares (`difftest/observe.mjs` compares the
+  lines `@nestjs/observe` adds, [below](#observes-log-lines)). Cases without the flag
+  ignore stdout.
 
 ### Masks for random values
 
@@ -310,6 +337,42 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   provider's `onApplicationBootstrap` reaching nobody; a `ParseIntPipe` 400 and a 404
   emitting nothing; three concurrent orders. See `difftest/cases/event-emitter.json`.
 
+- `difftest/apps/nest-new` (M9): **18/18 matched**. The app `nest new` scaffolds
+  (`@nestjs/cli` 12.0.15, an ES module), unchanged but for its `serviceId`: the root
+  route, `@nestjs/observe` wired with `createObserveModule()`, `ObserveModule.forRoot()`
+  with the placeholder keys and `NestFactory.create(AppModule, { instrument })`. The
+  cases show that Observe changes no response: the route, `HEAD`, a query string,
+  `x-request-id` (also repeated) and a `traceparent` with Observe's `tracestate`,
+  freshness, Nest's 404 and the methods with no route (`OPTIONS` without CORS), a
+  malformed JSON body, a `GET` with a body, an encoded path, ten concurrent requests.
+  See `difftest/cases/nest-new.json`.
+- `difftest/apps/observe` (M9): **15/15 matched**. `@nestjs/observe` without the
+  `instrument` option (`ObserveModule.forRoot()` with `process.env.X || placeholder`),
+  under a global prefix, with a guard that denies, `ParseIntPipe`, a `TypeError` before
+  and after a timer (Nest's 500), Express's and Nest's 404s, a `POST` echoing its body,
+  a 129-character `x-request-id` and five concurrent requests. Its log lines are
+  checked by `difftest/observe.mjs` ([below](#observes-log-lines)). See
+  `difftest/cases/observe.json`.
+- `difftest/apps/config` (M9): **76/76 matched**. `@nestjs/config` with two env files
+  (`envFilePath: ['.env.local', '.env']`) and variables of the process
+  (`cases/config.env.json`). The cases read each variable through `ConfigService.get`
+  and through `process.env`: every dotenv parser case the app's `.env` holds (spaces,
+  the three quotes and their escapes, comments with and without a space, empty values,
+  `NAME: value`, values over several lines, an unterminated quote, `export`, a name
+  whose `=` is on the next line, UTF-8), which file wins, the process winning over the
+  files (an empty variable too), `load` with a plain factory and `registerAs()`,
+  `forFeature()`, property paths into namespaces and arrays, own properties only
+  (`constructor`, `__proto__`), defaults, `{ infer: true }`, `getOrThrow` (a missing
+  key is Nest's 500). See `difftest/cases/config.json`.
+- `difftest/apps/config-override` (M9): **10/10 matched**. `override: true` (the
+  file's value replaces the process's), `skipProcessEnv` (not even `PATH` is read), an
+  async `load` factory, `registerAs()` with a function passed by name, a `useFactory`
+  provider reading `process.env` after the files, and `ConfigModule` imported by
+  itself in a feature module. See `difftest/cases/config-override.json`.
+- `difftest/apps/config-ignore` (M9): **6/6 matched**. `ignoreEnvFile: true`: only the
+  process's variables are seen, through `get`, `getOrThrow`, `process.env` and a
+  `useFactory` provider. See `difftest/cases/config-ignore.json`.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -343,7 +406,37 @@ temporarily left out of `Cache-Control` (55/60: the five cases of the mounted as
 that `send` answered failed). For `cache-manager`, the interceptor's key was temporarily
 `request.path` instead of `request.originalUrl` (19/60), and for `event-emitter` the
 listeners of equal priority were temporarily registered in reverse discovery order
-(20/30). All changes were reverted afterwards.
+(20/30). At M9, for `config` (engine mode): an env file winning over the process
+(72/76), dotenv keeping the quotes (67/76), `get` not splitting paths (64/76), and the
+frontend dropping `registerAs()` names (66/76); for Observe, the runtime ignoring
+`x-request-id` made `observe.mjs` 5/6, and the frontend dropping `instrument` 4/6. All
+changes were reverted afterwards.
+
+## Observe's log lines
+
+`@nestjs/observe` changes no response while it is unconnected; what it adds is in the
+log, which `run.mjs` does not compare. `node difftest/observe.mjs` (and `--native`)
+does, in six scenarios, **6/6 matched** in both modes:
+
+- the `nest-new` app, plain and with `NODE_ENV=production`: Observe's startup notice
+  (`LOG`, then the deployment `WARN`), against real Nest;
+- the `observe` app without `instrument`: 35 log lines over a run of requests, the
+  `OperationTraceRegistry` "produced no spans" error of each routed request (with its
+  help text the first time), the `ExceptionsHandler` error of a 500, and the
+  `   Trace ID: <id>` each line ends with: an `x-request-id` of 128 characters is the
+  id, one of 129 is not, and a timer keeps the request's id;
+- three startup refusals, the binary alone: `OBSERVE_APP_KEY` and
+  `OBSERVE_APP_SECRET` set to keys, `OBSERVE_ENDPOINT` set, and `OBSERVE_APP_KEY` read
+  through `||`. Each must stop the binary, naming the variable, where real Nest would
+  connect.
+
+Real Nest writes `[Nest] <pid>  - <date>   LEVEL [Context] message`, `LOG` and `WARN`
+on stdout and `ERROR` on stderr with a stack under an exception; the binary writes
+`nest-ultrafast: LEVEL [Context] message` on stderr, without the stack. Both are reduced
+to `LEVEL [Context] message` (and the help lines) before they are compared. A trace id
+that is a random UUIDv7 is masked as `<uuid N>`, numbered by first appearance, so the
+same id must appear in the same places; one taken from `x-request-id` is compared as it
+is.
 
 ## Shared code and the corpus
 
@@ -374,12 +467,13 @@ tests, in the job that caches each difftest app's generated cargo project:
    exits 1 and fails the job.
 6. `node difftest/wiring.mjs --native`
 7. `node difftest/shutdown.mjs --native`
+8. `node difftest/observe.mjs --native`
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
-application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs` and
-`node difftest/shutdown.mjs` with no flag. Every app with a cases file runs, so a new app
-is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
+application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
+`node difftest/shutdown.mjs` and `node difftest/observe.mjs` with no flag. Every app with
+a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 
 **`corpus parity (matching apps, engine and native mode)`** (`corpus`), the corpus
@@ -438,6 +532,20 @@ The release workflow
 runs `e2e.sh` on the macOS and glibc platforms and `docker-e2e.sh` on the two musl ones
 before it publishes ([releasing.md](releasing.md)).
 
+**The `nest new` workflow** (`.github/workflows/nest-new.yml`, one job on
+`ubuntu-latest`, Node.js 22) runs on every push to `main`, every pull request, daily at
+03:23 UTC and by hand. After `npm ci` it runs `node scripts/ci/nest-new.mjs --cli 12
+--mode both`, which builds the CLI and the release engine, scaffolds a fresh app with
+`npx -y @nestjs/cli@12 new` (the newest 12.x, and whatever its dependencies resolve to
+that day, printed), fails if the scaffold no longer wires `@nestjs/observe`, requires
+`nest-ultrafast check` to pass, builds real Nest with `nest build`, and then, in each
+mode, builds the binary and replays `difftest/cases/nest-new.json` against both with
+`runCases`, and compares Observe's startup notice, plain and with
+`NODE_ENV=production`. It uses free ports only. Nothing is pinned, so a release of
+`@nestjs/cli`, its schematics or `@nestjs/observe` that changes the default app fails it
+even without a push here; that is what the daily run is for. Locally (macOS arm64, cli
+12.0.15, `@nestjs/observe` 0.3.30) it gave 18/18 cases and the notice in both modes.
+
 The full corpus is run by hand and its results are committed; CI runs the apps
 committed as matching, as a guard. The [benchmark](benchmarks.md) is not part of CI (it
 needs oha and about 12 minutes). Locally, the difftest and the wiring check also matched on
@@ -481,3 +589,6 @@ rejects before Nest sees it. Give such a case an explicit `Content-Length` heade
    `difftest/apps/*` glob.
 4. Add `difftest/cases/<app>.json`. The runner picks up every cases file. A cases file
    without a matching app directory makes the run fail.
+5. If the app needs variables in the process's environment, add
+   `difftest/cases/<app>.env.json` ([variables of the process](#variables-of-the-process));
+   env files go in the app's directory.

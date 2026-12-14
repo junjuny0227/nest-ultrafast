@@ -480,7 +480,7 @@ FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
 ```
 error[NU0006]: `app.enableCors();` is not supported yet
   --> src/main.ts:6:3
-   = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: bootstrap supports `NestFactory.create(AppModule)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.listen(port)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
 ```
 
 Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and optional options ```,
