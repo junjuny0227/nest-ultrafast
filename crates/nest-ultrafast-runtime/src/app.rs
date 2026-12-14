@@ -148,10 +148,63 @@ impl Port {
     }
 }
 
+/// The host given to `app.listen(port, host)`.
+#[derive(Clone, Copy, Debug)]
+pub struct Host {
+    env: Option<EnvPort>,
+    default: Option<&'static str>,
+}
+
+impl Host {
+    /// `app.listen(port, '0.0.0.0')`
+    pub fn fixed(host: &'static str) -> Self {
+        Host {
+            env: None,
+            default: Some(host),
+        }
+    }
+
+    /// `app.listen(port, process.env.HOST ?? '0.0.0.0')` (`default` none:
+    /// `process.env.HOST` alone; `empty_falls_back`: `||`).
+    pub fn env(name: &'static str, default: Option<&'static str>, empty_falls_back: bool) -> Self {
+        Host {
+            env: Some(EnvPort {
+                name,
+                empty_falls_back,
+            }),
+            default,
+        }
+    }
+
+    /// The host to listen on; `None` (unset or empty, as Node reads it): every interface.
+    pub(crate) fn resolve(self) -> Option<String> {
+        let host = match self.env {
+            None => self.default.map(str::to_owned),
+            Some(env) => match crate::env::var(env.name) {
+                None => self.default.map(str::to_owned),
+                Some(value) if value.is_empty() && env.empty_falls_back => {
+                    self.default.map(str::to_owned)
+                }
+                Some(value) => Some(value),
+            },
+        };
+        host.filter(|host| !host.is_empty())
+    }
+}
+
+/// `bootstrap().catch(handler)` that ends with `process.exit()`: the status.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct StartFailure {
+    pub(crate) status: u8,
+}
+
 /// A translated Nest application: its routes in Nest's registration order, and its port.
 pub struct App {
     pub(crate) routes: Vec<Route>,
     port: Port,
+    host: Option<Host>,
+    pub(crate) cors: Option<crate::cors::Cors>,
+    pub(crate) start_failure: Option<StartFailure>,
     pub(crate) listening: Option<Listening>,
     pub(crate) shutdown: Option<Shutdown>,
     pub(crate) not_found: NotFound,
@@ -173,6 +226,9 @@ impl App {
         App {
             routes: Vec::new(),
             port,
+            host: None,
+            cors: None,
+            start_failure: None,
             listening: None,
             shutdown: None,
             not_found: NotFound::Nest,
@@ -227,6 +283,31 @@ impl App {
         self
     }
 
+    /// `app.listen(port, host)`
+    pub fn host(mut self, host: Host) -> Self {
+        self.host = Some(host);
+        self
+    }
+
+    /// `app.enableCors(options)`, or the `cors` option of `NestFactory.create()`.
+    pub fn cors(mut self, cors: crate::cors::Cors) -> Self {
+        self.cors = Some(cors);
+        self
+    }
+
+    /// `bootstrap().catch(handler)` whose handler ends with `process.exit()`: a failed
+    /// start, before or after the application listens, ends the process with `status`.
+    pub fn on_start_failure(mut self, status: u8) -> Self {
+        self.start_failure = Some(StartFailure { status });
+        self
+    }
+
+    /// The exit status of a start that failed before the application listens: 1, from
+    /// Node's unhandled rejection, or the `.catch()` handler's.
+    pub(crate) fn failure_status(start_failure: Option<StartFailure>) -> ExitCode {
+        start_failure.map_or(ExitCode::FAILURE, |failure| ExitCode::from(failure.status))
+    }
+
     pub fn route(mut self, route: Route) -> Self {
         self.routes.push(route);
         self
@@ -234,18 +315,20 @@ impl App {
 
     /// Listens until the process is stopped, like `await app.listen(...)`.
     pub fn run(self) -> ExitCode {
+        let failure = App::failure_status(self.start_failure);
         let port = match self.port.resolve() {
             Ok(port) => port,
             Err(message) => {
                 eprintln!("nest-ultrafast: {message}");
-                return ExitCode::FAILURE;
+                return failure;
             }
         };
-        match crate::server::serve(self, port) {
+        let host = self.host.and_then(Host::resolve);
+        match crate::server::serve(self, port, host) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("nest-ultrafast: {error}");
-                ExitCode::FAILURE
+                failure
             }
         }
     }

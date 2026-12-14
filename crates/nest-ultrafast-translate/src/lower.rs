@@ -916,6 +916,9 @@ impl<'a> Lowering<'a> {
                 .then(|| shutdown_signals(&b.shutdown_hooks)),
             after_listen,
             layers: Vec::new(),
+            host: b.host.clone(),
+            cors: b.cors.clone(),
+            start_failure: b.start_failure,
         })
     }
 

@@ -284,6 +284,12 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         "/// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.",
     );
     line(w, "fn main() -> ExitCode {");
+    // A failed start: Node's status 1 for an unhandled rejection, or what the
+    // `.catch()` handler of `bootstrap()` sets.
+    let failure = program.bootstrap.start_failure.map_or_else(
+        || "ExitCode::FAILURE".to_owned(),
+        |f| format!("ExitCode::from({})", f.status),
+    );
     // What the packages do while the application's modules load (env files), before
     // any of its code runs.
     for package in &program.packages {
@@ -291,7 +297,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
             line(
                 w,
                 &format!(
-                    "    if let Err(message) = {start} {{ eprintln!(\"nest-ultrafast: {{message}}\"); return ExitCode::FAILURE; }}"
+                    "    if let Err(message) = {start} {{ eprintln!(\"nest-ultrafast: {{message}}\"); return {failure}; }}"
                 ),
             );
         }
@@ -373,7 +379,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "    let new_{index}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.describe()); return ExitCode::FAILURE; }} }};",
+                "    let new_{index}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.describe()); return {failure}; }} }};",
                 program.classes[class as usize].name
             ),
         );
@@ -386,7 +392,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, "        Ok(container) => container,");
     line(w, "        Err(message) => {");
     line(w, "            eprintln!(\"nest-ultrafast: {message}\");");
-    line(w, "            return ExitCode::FAILURE;");
+    line(w, &format!("            return {failure};"));
     line(w, "        }");
     line(w, "    };");
 
@@ -492,6 +498,23 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
             ),
         );
     }
+    if let Some(host) = &bootstrap.host {
+        let host = match host {
+            lir::Host::Fixed { value } => format!("Host::fixed({value:?})"),
+            lir::Host::Env {
+                name,
+                default,
+                empty_falls_back,
+            } => format!("Host::env({name:?}, {default:?}, {empty_falls_back})"),
+        };
+        line(w, &format!("        .host(nest_ultrafast_runtime::{host})"));
+    }
+    if let Some(options) = &bootstrap.cors {
+        line(w, &format!("        .cors({})", cors_code(options)));
+    }
+    if let Some(failure) = bootstrap.start_failure {
+        line(w, &format!("        .on_start_failure({})", failure.status));
+    }
     if let Some(signals) = &bootstrap.shutdown_signals {
         line(
             w,
@@ -508,6 +531,41 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, "        .run()");
     line(w, "}");
     Ok(out)
+}
+
+/// `cors::Cors` with the options of `app.enableCors()`.
+fn cors_code(options: &lir::Cors) -> String {
+    let origin = match &options.origin {
+        None => "None".to_owned(),
+        Some(lir::CorsOrigin::Any) => "Some(cors::Origin::Any)".to_owned(),
+        Some(lir::CorsOrigin::Fixed { value }) => {
+            format!("Some(cors::Origin::Fixed({value:?}.to_owned()))")
+        }
+        Some(lir::CorsOrigin::Allowed { values: None }) => {
+            "Some(cors::Origin::Allowed(None))".to_owned()
+        }
+        Some(lir::CorsOrigin::Allowed {
+            values: Some(values),
+        }) => format!(
+            "Some(cors::Origin::Allowed(Some(vec![{}])))",
+            values
+                .iter()
+                .map(|v| format!("{v:?}.to_owned()"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    format!(
+        "nest_ultrafast_runtime::cors::Cors::new({}).methods({:?}).allowed_headers({:?}).exposed_headers({:?}).credentials({}).max_age({:?}).preflight_continue({}).options_success_status({})",
+        origin.replace("cors::", "nest_ultrafast_runtime::cors::"),
+        options.methods,
+        options.allowed_headers,
+        options.exposed_headers,
+        options.credentials,
+        options.max_age,
+        options.preflight_continue,
+        options.options_success_status
+    )
 }
 
 /// The native support of a package of the program.

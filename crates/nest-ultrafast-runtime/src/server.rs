@@ -1,18 +1,32 @@
 //! The HTTP/1.1 listener (hyper on a multi-threaded tokio runtime).
 
-use std::{convert::Infallible, io, net::SocketAddr, sync::Arc};
+use std::{
+    convert::Infallible,
+    io,
+    net::{IpAddr, SocketAddr},
+    pin::Pin,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context, Poll, ready},
+};
 
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, Response, body::Incoming, server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
-use tokio::net::TcpListener;
+use tokio::{
+    io::{AsyncRead, AsyncWrite, ReadBuf},
+    net::TcpListener,
+};
 
 use tokio::{sync::watch, task::JoinSet};
 
 use crate::{
     App, Route,
-    app::{Listening, Shutdown},
+    app::{Listening, Shutdown, StartFailure},
+    cors::{self, Cors},
     di::ShutdownPhase,
     dispatch::{self, Dispatched, NotFound},
     exception::Thrown,
@@ -22,49 +36,43 @@ use crate::{
     signal,
 };
 
-pub(crate) fn serve(app: App, port: u16) -> io::Result<()> {
+pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     runtime.block_on(accept_loop(
-        Arc::new((app.routes, app.layers, app.not_found)),
-        port,
+        Arc::new((app.routes, app.layers, app.not_found, app.cors)),
+        (port, host),
         app.listening,
         app.shutdown,
+        app.start_failure,
     ))
 }
 
-type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound);
+type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound, Option<Cors>);
 
 async fn accept_loop(
     routes: Arc<Routes>,
-    port: u16,
+    (port, host): (u16, Option<String>),
     listening: Option<Listening>,
     shutdown: Option<Shutdown>,
+    start_failure: Option<StartFailure>,
 ) -> io::Result<()> {
-    let listener = bind(port).await?;
+    let listener = bind(port, host.as_deref()).await?;
     eprintln!("nest-ultrafast: listening on port {port}");
     if let Some(listening) = listening {
-        // `NestApplication.getUrl()`: `[::1]` for the IPv6 wildcard, `127.0.0.1` for
-        // the IPv4 one.
-        let address = listener.local_addr()?;
-        let host = if address.is_ipv6() {
-            "[::1]"
-        } else {
-            "127.0.0.1"
-        };
-        let url = format!("http://{host}:{}", address.port());
+        let url = format!("http://{}", url_host(listener.local_addr()?));
         let _realm = crate::realm::enter();
         let outcome = listening(&url);
         crate::js::run_microtasks();
         if let Err(thrown) = outcome {
-            // The promise of `bootstrap()` rejects and nothing handles it: Node prints
-            // the error and exits with status 1.
             match &thrown {
                 Thrown::Error(error) => eprintln!("nest-ultrafast: bootstrap() threw {error}"),
                 other => eprintln!("nest-ultrafast: bootstrap() threw {}", other.describe()),
             }
-            std::process::exit(1);
+            // Without a `.catch()` handler nothing handles the rejection: Node prints
+            // it and exits with status 1; the handler's `process.exit()` otherwise.
+            std::process::exit(start_failure.map_or(1, |StartFailure { status }| status.into()));
         }
     }
     let mut signals = match &shutdown {
@@ -80,9 +88,12 @@ async fn accept_loop(
                 let routes = Arc::clone(&routes);
                 let mut closed = closed.clone();
                 connections.spawn(async move {
+                    let armed = Arc::new(AtomicBool::new(false));
+                    let stream = ZeroLength::new(stream, Arc::clone(&armed));
                     let service = service_fn(move |request| {
                         let routes = Arc::clone(&routes);
-                        async move { Ok::<_, Infallible>(respond(&routes, request).await) }
+                        let armed = Arc::clone(&armed);
+                        async move { Ok::<_, Infallible>(respond(&routes, request, &armed).await) }
                     });
                     // A broken connection only ends that connection, as in Node.
                     let connection = http1::Builder::new()
@@ -128,14 +139,34 @@ async fn next_signal(signals: &mut Option<signal::Listener>) -> &'static str {
 }
 
 /// `app.listen(port)` binds every interface; prefer dual-stack IPv6 like Node.
-async fn bind(port: u16) -> io::Result<TcpListener> {
+/// `app.listen(port, host)` binds the host's address (the first one it resolves to).
+async fn bind(port: u16, host: Option<&str>) -> io::Result<TcpListener> {
+    if let Some(host) = host {
+        return TcpListener::bind((host, port)).await;
+    }
     match TcpListener::bind(SocketAddr::from(([0u16; 8], port))).await {
         Ok(listener) => Ok(listener),
         Err(_) => TcpListener::bind(SocketAddr::from(([0u8; 4], port))).await,
     }
 }
 
-async fn respond(routes: &Routes, request: Request<Incoming>) -> Response<Full<Bytes>> {
+/// `NestApplication.getUrl()`'s host and port: `[::1]` for the IPv6 wildcard,
+/// `127.0.0.1` for the IPv4 one, the bound address otherwise (in brackets for IPv6).
+fn url_host(address: SocketAddr) -> String {
+    let host = match address.ip() {
+        IpAddr::V6(ip) if ip.is_unspecified() => "[::1]".to_owned(),
+        IpAddr::V6(ip) => format!("[{ip}]"),
+        IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".to_owned(),
+        IpAddr::V4(ip) => ip.to_string(),
+    };
+    format!("{host}:{}", address.port())
+}
+
+async fn respond(
+    routes: &Routes,
+    request: Request<Incoming>,
+    armed: &AtomicBool,
+) -> Response<Full<Bytes>> {
     let (parts, incoming) = request.into_parts();
     let head = request_head(&parts);
     // The body parsers read the whole body; a body that breaks off is treated as empty.
@@ -143,16 +174,39 @@ async fn respond(routes: &Routes, request: Request<Incoming>) -> Response<Full<B
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
     };
-    let outgoing = match dispatch::start(&routes.0, &routes.1, &routes.2, &head, &body) {
+    // The `cors` middleware runs before the body parsers and the routes.
+    let set_by_cors = match routes.3.as_ref().map(|cors| cors.apply(&head)) {
+        Some(cors::Applied::Answered(outgoing)) => return response(outgoing, armed),
+        Some(cors::Applied::Next(headers)) => headers,
+        None => Vec::new(),
+    };
+    let mut outgoing = match dispatch::start(&routes.0, &routes.1, &routes.2, &head, &body) {
         Dispatched::Ready(outgoing) => outgoing,
         // The handler waits for a timer; the realm is free meanwhile.
         Dispatched::Pending(reply) => reply
             .await
             .expect("the timer that settles a handler's promise sends its reply"),
     };
+    if !set_by_cors.is_empty() {
+        cors::merge(set_by_cors, &mut outgoing);
+    }
+    response(outgoing, armed)
+}
+
+fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<Full<Bytes>> {
     let mut response = Response::builder().status(outgoing.status);
+    // hyper never sends `Content-Length` with a 204 or a 304; Node sends the one set
+    // (`Content-Length: 0` of an answered CORS preflight). A marker header of the same
+    // length goes out in its place, and the connection's writer renames it.
+    let no_length = matches!(outgoing.status, 204 | 304);
     for (name, value) in &outgoing.headers {
-        response = response.header(name.as_str(), value.as_str());
+        let name = if no_length && name.eq_ignore_ascii_case("content-length") {
+            armed.store(true, Ordering::Relaxed);
+            LENGTH_MARKER
+        } else {
+            name.as_str()
+        };
+        response = response.header(name, value.as_str());
     }
     response
         .body(Full::new(Bytes::from(outgoing.body)))
@@ -177,5 +231,93 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
                 )
             })
             .collect(),
+    }
+}
+
+/// The header that stands for `Content-Length` on a 204 or 304 response: as hyper writes
+/// it (title case), as long as `Content-Length`, so renaming it changes no length.
+const LENGTH_MARKER: &str = "x-nu-zero-len0";
+const MARKER_WRITTEN: &[u8] = b"X-Nu-Zero-Len0: ";
+const LENGTH_WRITTEN: &[u8] = b"Content-Length: ";
+
+/// The connection's stream, which writes [`LENGTH_MARKER`] as `Content-Length`. It only
+/// looks at what it writes while a response with the marker is on its way (`armed`).
+struct ZeroLength<S> {
+    inner: S,
+    armed: Arc<AtomicBool>,
+    /// How much of the renamed header a partial write already sent.
+    sent: usize,
+}
+
+impl<S> ZeroLength<S> {
+    fn new(inner: S, armed: Arc<AtomicBool>) -> Self {
+        ZeroLength {
+            inner,
+            armed,
+            sent: 0,
+        }
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for ZeroLength<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for ZeroLength<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = &mut *self;
+        if !this.armed.load(Ordering::Relaxed) {
+            return Pin::new(&mut this.inner).poll_write(cx, buf);
+        }
+        // The rest of a renamed header a partial write cut.
+        if this.sent > 0 {
+            let rest = &LENGTH_WRITTEN[this.sent..];
+            let n = ready!(Pin::new(&mut this.inner).poll_write(cx, rest))?;
+            this.finish(n);
+            return Poll::Ready(Ok(n));
+        }
+        match buf
+            .windows(MARKER_WRITTEN.len())
+            .position(|window| window == MARKER_WRITTEN)
+        {
+            // Up to the marker first, so that it starts a write of its own.
+            Some(at) if at > 0 => Pin::new(&mut this.inner).poll_write(cx, &buf[..at]),
+            Some(_) => {
+                let n = ready!(Pin::new(&mut this.inner).poll_write(cx, LENGTH_WRITTEN))?;
+                this.finish(n);
+                Poll::Ready(Ok(n))
+            }
+            None => Pin::new(&mut this.inner).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
+impl<S> ZeroLength<S> {
+    /// `n` more bytes of the renamed header are written; once all are, the writer stops
+    /// looking.
+    fn finish(&mut self, n: usize) {
+        self.sent += n;
+        if self.sent >= LENGTH_WRITTEN.len() {
+            self.sent = 0;
+            self.armed.store(false, Ordering::Relaxed);
+        }
     }
 }

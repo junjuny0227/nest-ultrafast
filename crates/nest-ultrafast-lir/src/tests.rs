@@ -71,6 +71,9 @@ fn program() -> Program {
             shutdown_signals: None,
             after_listen: None,
             layers: vec![],
+            host: None,
+            cors: None,
+            start_failure: None,
         },
         graph: Graph {
             classes: vec![ClassDef {

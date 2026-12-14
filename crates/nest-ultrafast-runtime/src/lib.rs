@@ -26,6 +26,7 @@
 
 mod app;
 pub mod body;
+pub mod cors;
 pub mod di;
 mod dispatch;
 pub mod env;
@@ -47,7 +48,7 @@ mod server;
 mod signal;
 pub mod validation;
 
-pub use app::{App, Method, Outcome, Port, Route};
+pub use app::{App, Host, Method, Outcome, Port, Route};
 pub use exception::Thrown;
 pub use js::Value;
 pub use request::Request;

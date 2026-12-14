@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 3;
+pub const LIR_VERSION: u32 = 4;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -146,6 +146,78 @@ pub struct Bootstrap {
     /// The statements after `await app.listen()`: a function of one parameter, the URL
     /// `app.getUrl()` resolves to.
     pub after_listen: Option<FuncId>,
+    /// The host given to `app.listen(port, host)`; every interface without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<Host>,
+    /// `app.enableCors(options)` or the `cors` option of `NestFactory.create()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cors: Option<Cors>,
+    /// `bootstrap().catch(handler)` whose handler ends with `process.exit()`: the
+    /// status of a failed start; without one, Node prints the rejection and exits with
+    /// status 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_failure: Option<StartFailure>,
+}
+
+/// The host given to `app.listen(port, host)`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Host {
+    /// `app.listen(port, '0.0.0.0')`
+    Fixed { value: String },
+    /// `process.env.NAME`, alone (`default` none) or with `?? 'host'` (`emptyFallsBack`:
+    /// `||`). An unset or empty host listens on every interface, as Node does.
+    #[serde(rename_all = "camelCase")]
+    Env {
+        name: String,
+        default: Option<String>,
+        empty_falls_back: bool,
+    },
+}
+
+/// The options of the `cors` middleware (2.8) as Nest mounts it, resolved the way the
+/// middleware reads them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Cors {
+    /// `None`: a falsy `origin`, which leaves every request alone.
+    pub origin: Option<CorsOrigin>,
+    /// `Access-Control-Allow-Methods` of a preflight; empty: not sent.
+    pub methods: String,
+    /// `Access-Control-Allow-Headers` of a preflight (empty: not sent); `None`: the
+    /// request's `Access-Control-Request-Headers`, with `Vary`.
+    pub allowed_headers: Option<String>,
+    /// `Access-Control-Expose-Headers`; empty: not sent.
+    pub exposed_headers: String,
+    /// `credentials: true`
+    pub credentials: bool,
+    /// `Access-Control-Max-Age` of a preflight; empty: not sent.
+    pub max_age: String,
+    /// A preflight goes on to the routes instead of being answered.
+    pub preflight_continue: bool,
+    /// The status of an answered preflight.
+    pub options_success_status: u16,
+}
+
+/// The `origin` option of the `cors` middleware.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum CorsOrigin {
+    /// `'*'` (the default)
+    Any,
+    /// Another string: sent as is, with `Vary: Origin`.
+    Fixed { value: String },
+    /// `true`: the request's origin; an array: the request's origin when it is one of
+    /// `values`. With `Vary: Origin`.
+    Allowed { values: Option<Vec<String>> },
+}
+
+/// `bootstrap().catch(handler)`: the status the handler's `process.exit()` ends the
+/// process with (`process.exit(n)`, or `process.exitCode` set before `process.exit()`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StartFailure {
+    pub status: u8,
 }
 
 /// The port given to `app.listen()`.

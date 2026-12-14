@@ -1051,6 +1051,9 @@ mod tests {
                 global_prefix: None,
                 shutdown_signals: None,
                 layers: vec![],
+                host: None,
+                cors: None,
+                start_failure: None,
                 after_listen: None,
             },
             graph: lir::Graph {

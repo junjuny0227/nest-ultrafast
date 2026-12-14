@@ -135,6 +135,16 @@ pub struct Bootstrap {
     pub shutdown_hooks: Vec<Vec<String>>,
     /// `NestFactory.create(M, { instrument })`: the package whose instrument it is.
     pub instrument: Option<Instrument>,
+    /// `app.listen(port, host)`: the host, in the shape of the LIR's.
+    #[serde(default)]
+    pub host: Option<nest_ultrafast_lir::Host>,
+    /// `app.enableCors(options)` or `NestFactory.create(M, { cors })`, resolved as the
+    /// `cors` middleware reads its options (the LIR's shape).
+    #[serde(default)]
+    pub cors: Option<nest_ultrafast_lir::Cors>,
+    /// `bootstrap().catch(handler)`: what the handler does (the LIR's shape).
+    #[serde(default)]
+    pub start_failure: Option<nest_ultrafast_lir::StartFailure>,
 }
 
 /// The `instrument` option of `NestFactory.create()`: what a supported package's

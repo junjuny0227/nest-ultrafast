@@ -9,7 +9,7 @@ use std::{process::ExitCode, sync::Arc};
 
 use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
-    App, Method, Port, Request, Route, Value,
+    App, Host, Method, Port, Request, Route, Value, cors,
     di::{self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Graph, ModuleDef},
     pipeline::{
         self, ArgumentMetadata, Handler, Metadata, Metatype, ParamSpec, ParamType, RouteInfo,
@@ -30,7 +30,11 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
         Ok(app) => app.run(),
         Err(message) => {
             eprintln!("nest-ultrafast: {message}");
-            ExitCode::FAILURE
+            // `bootstrap()` rejects: status 1, or what its `.catch()` handler sets.
+            program
+                .bootstrap
+                .start_failure
+                .map_or(ExitCode::FAILURE, |failure| ExitCode::from(failure.status))
         }
     }
 }
@@ -158,6 +162,22 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         let excluded: Vec<&str> = prefix.excluded.iter().map(String::as_str).collect();
         app = app.global_prefix(&prefix.prefix, &excluded);
     }
+    if let Some(host) = &bootstrap.host {
+        app = app.host(match host {
+            lir::Host::Fixed { value } => Host::fixed(value),
+            lir::Host::Env {
+                name,
+                default,
+                empty_falls_back,
+            } => Host::env(name, default.as_deref(), *empty_falls_back),
+        });
+    }
+    if let Some(options) = &bootstrap.cors {
+        app = app.cors(cors_of(options));
+    }
+    if let Some(failure) = bootstrap.start_failure {
+        app = app.on_start_failure(failure.status);
+    }
     match &bootstrap.shutdown_signals {
         Some(signals) => {
             let signals: Vec<&'static str> = signals.iter().map(String::as_str).collect();
@@ -169,6 +189,22 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         }
     }
     Ok(app)
+}
+
+fn cors_of(options: &lir::Cors) -> cors::Cors {
+    let origin = options.origin.as_ref().map(|origin| match origin {
+        lir::CorsOrigin::Any => cors::Origin::Any,
+        lir::CorsOrigin::Fixed { value } => cors::Origin::Fixed(value.clone()),
+        lir::CorsOrigin::Allowed { values } => cors::Origin::Allowed(values.clone()),
+    });
+    cors::Cors::new(origin)
+        .methods(&options.methods)
+        .allowed_headers(options.allowed_headers.as_deref())
+        .exposed_headers(&options.exposed_headers)
+        .credentials(options.credentials)
+        .max_age(&options.max_age)
+        .preflight_continue(options.preflight_continue)
+        .options_success_status(options.options_success_status)
 }
 
 fn port(port: &'static lir::Port) -> Port {
@@ -677,6 +713,9 @@ mod tests {
                 shutdown_signals: None,
                 after_listen: None,
                 layers: vec![],
+                host: None,
+                cors: None,
+                start_failure: None,
             },
             graph: lir::Graph {
                 classes: vec![
