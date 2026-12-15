@@ -500,7 +500,7 @@ error[NU0004]: `this.cats` is an injected provider: only its methods can be call
    = help: M2 translates class fields, method calls on `this` and method calls on injected providers
 error[NU0004]: the `**` operator is not supported yet
   --> src/cats.controller.ts:27:21
-   = help: nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`
+   = help: nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, and calls of JavaScript's standard library: string, number and `Math` functions, `Date`, `Map`/`Set` and their iteration, array methods with arrow callbacks (`map`, `filter`, `reduce`, `sort`, ...), `Object.keys`/`values`/`entries`/`fromEntries`, `JSON.parse`/`stringify`, `Promise.all`/`allSettled`/`race`/`resolve`, `console.log()`, and Node's `Buffer`, `node:path`, `process.cwd()`, `URL`/`URLSearchParams` and `createHash`/`createHmac`/`randomBytes`/`randomUUID` of `node:crypto`; regular expressions and locale-dependent (`Intl`, `toLocale*`) methods are not translated yet
 error[NU0004]: `work` is async: its promise must be awaited or returned here
   --> src/jobs.service.ts:13:5
    = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
@@ -646,7 +646,36 @@ Other messages:
   can be caught and read) and `JSON.stringify(value, replacer, space)` with a replacer
   array (the keys to write), a replacer arrow or top-level function (called with
   `(key, value)` after `toJSON`) or `null`, and an indent (a number up to 10 or the first
-  10 characters of a string). A method runs on what the receiver is when it runs (a
+  10 characters of a string). Node's built-ins (M12 slice 5), matched by their declarations
+  in `@types/node`: `createHash(algorithm)` and `createHmac(algorithm, key)` of
+  `node:crypto` (md5, sha1, sha224, sha256, sha384, sha512 under any of OpenSSL's names
+  for them, in any letter case) with `update(data[, encoding])` (a string in any
+  encoding below, or a `Buffer`; chained) and `digest([encoding])` (a string in any
+  encoding, a `Buffer` without one or for an unknown one), `randomBytes(size)`,
+  `timingSafeEqual(a, b)` and the existing `randomUUID()`; `Buffer.from(string[,
+  encoding])` (utf8, utf16le/ucs2, latin1/binary, ascii, hex, base64, base64url: malformed
+  base64 and hex decode as Node's lenient decoders do, lone surrogates become `EF BF BD`),
+  `Buffer.from(array | buffer | { type: 'Buffer', data })`, `Buffer.alloc(size[, fill[,
+  encoding]])`, `Buffer.concat(list[, length])`, `Buffer.byteLength`, `Buffer.isBuffer`,
+  and `Buffer.prototype` `toString([encoding[, start[, end]]])`, `toJSON`, `equals`,
+  `subarray`/`slice`, `readUInt8`/`readUInt16LE`/`BE`/`readUInt32LE`/`BE` (also the
+  `readUint*` spellings) and `readInt8`/`16`/`32`, `buf.length`, `buf[0]`, `String(buf)`
+  (UTF-8), a `Buffer` in JSON (`{"type":"Buffer","data":[...]}`), under
+  `ClassSerializerInterceptor` (copied, as class-transformer does) and printed by `console`
+  (`<Buffer 68 69>`, 50 bytes at most); the POSIX `node:path` functions `join`, `resolve`,
+  `normalize`, `isAbsolute`, `dirname`, `basename`, `extname`, `relative` (also through
+  `path.posix`), `path.sep`, `path.delimiter`, and `process.cwd()`; `new URL(input[, base])`
+  with its getters (`href`, `origin`, `protocol`, `username`, `password`, `host`,
+  `hostname`, `port`, `pathname`, `search`, `hash`, `searchParams`), `toString`, `toJSON`,
+  `URL.canParse`, `TypeError: Invalid URL` (exact: it can be caught and its `message`
+  read), a `URL` in JSON (its href); `new URLSearchParams(init)` from a string, a plain
+  object, an array of pairs or another `URLSearchParams`, with `append`, `set`, `delete`,
+  `get`, `getAll`, `has`, `toString` and `size`, where the `searchParams` of a `URL` write
+  their serialization back into its query; and `Promise.allSettled(array)` and
+  `Promise.race(array)` (V8's order of settling; an `allSettled` result's `reason` reads
+  as a caught error: `String(r.reason)`, `r.reason.message`, `instanceof`). Node's own
+  errors (`ERR_INVALID_ARG_TYPE`, `ERR_UNKNOWN_ENCODING`, ...) are thrown with Node's text
+  and can be caught and tested with `instanceof`, but reading their text is refused. A method runs on what the receiver is when it runs (a
   field typed `string` can hold a number from JSON), also on receivers typed `any`: a
   string, number or boolean gets the method, `null`/`undefined` and values without it get
   V8's `TypeError`, and a value whose prototype has a method nest-ultrafast does not run
@@ -672,10 +701,17 @@ Other messages:
   ``` a replacement function of `replace()` is not supported yet ```,
   ``` `String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object ```
   (a receiver whose type is a union with an object or an array), and
+  ``` a callback of `randomBytes()` is not supported yet: call it without one ```,
+  ``` options of `createHash()` are not supported yet ``` (also `createHmac()`),
+  ``` `path.win32.join()` is not supported: only the POSIX functions of `node:path` are ```,
+  ``` `Hash.prototype.update()` is supported on a `Hash` only here; this receiver may be another value ```
+  (also `Buffer`, `URL`, `URLSearchParams`; their methods are not resolved through `any`),
   ``` `Array.prototype.toString()` is not supported yet ``` for any other built-in
   (`Math.fround`, the array, `Date`, `Map`, `Set`, `Object` and `JSON` methods not listed,
   such as `Array.prototype.keys`/`values`/`entries`, `with`, `toSpliced`, `copyWithin`,
-  `Object.freeze`, `Map.prototype.getOrInsert` or `Set.prototype.union`)
+  `Object.freeze`, `Map.prototype.getOrInsert` or `Set.prototype.union`, and Node's
+  functions not listed, such as `Buffer.prototype.write`, `crypto.createCipheriv` or
+  `path.parse`)
 - ``` the `-=` operator is not supported yet ``` (any other operator),
   `this expression is not supported yet` (`void`, tagged templates, ...),
   ``only constant keys are supported in `object[key]` yet``,
@@ -1802,6 +1838,33 @@ the source code does not show it:
   3,000 `JSON.stringify` calls with indents and replacers and 2,000 `Object.fromEntries`/
   `keys` key orders with Node; `difftest/apps/stdlib-arrays` checks them through real
   requests.
+
+- **Node's built-ins past what nest-ultrafast reproduces** (M12 slice 5). These answer a
+  500 and log ``nest-ultrafast does not support ... yet`` where Node would go on:
+  `createHash`/`createHmac` of an algorithm other than md5, sha1, sha224, sha256, sha384
+  and sha512 (Node knows many more, and throws `Digest method not supported` for the
+  rest); a `URL` whose host needs IDNA (non-ASCII, percent-encoded non-ASCII or `xn--`
+  labels, which Node maps with ICU's UTS #46 data; also inside a `blob:` URL) and every
+  `file:` URL; assigning a property of a `Buffer`, `URL` or `URLSearchParams` (`url.pathname
+  = ...`, `buf[0] = 1`); reading a property of a `Hash`/`Hmac` or a method of these objects
+  as a value; `console.log` of a `URL`, `URLSearchParams`, `Hash`, or of a caught error
+  inside another value; `Buffer.from()` of an object other than a `Buffer`, an array or
+  `{ type: 'Buffer', data }`, `Buffer.alloc()` with a fill that is no number or string,
+  allocations above 2³⁰ bytes; `new URLSearchParams()` of an iterable other than an array
+  of arrays; a `node:path` argument holding a lone surrogate; `Object.keys` of a `Buffer`
+  or `Hash`; a `URL`, `URLSearchParams` or `Hash` under `ClassSerializerInterceptor`; a
+  caught error in JSON (an `allSettled` reason returned as it is) and reading a property of
+  one other than `message` and `name`. Node's own errors are thrown with Node's text but
+  not marked exact, so reading `e.message` of one answers a 500. Random values
+  (`randomBytes`, `randomUUID`) differ by nature; `difftest/apps/stdlib-node` compares
+  their shape.
+  `crates/nest-ultrafast-runtime/tests/node.rs` compares 4,000 generated `Buffer.from`/
+  `toString`/`byteLength` calls (malformed base64 and hex, lone surrogates, strings past
+  1,024 characters), 600 hash/HMAC programs, 3,000 `node:path` calls, 4,000 generated URLs
+  (every getter; refused ones counted) and 1,500 `URLSearchParams` programs with Node 26;
+  under Node 22 (ada 2.9, an older URL Standard) it skips the URLs whose path holds
+  `{}|^`` ` `` or that resolve against an opaque base. `difftest/apps/stdlib-node` checks
+  them through real requests.
 
 - **`Date` local time outside UTC is refused** (M12). Node computes local time (the
   getters and setters without `UTC`, `getTimezoneOffset`, `toString`, `toDateString`,
