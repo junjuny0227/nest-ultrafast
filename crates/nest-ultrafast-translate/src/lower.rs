@@ -2593,6 +2593,33 @@ impl Builder<'_, '_> {
             });
             return Ok(());
         }
+        if let Receiver::Local { name } = receiver {
+            // `config.get(...)` in a factory: by name on the instance `inject` gave it.
+            if let Some(class) = class {
+                let declared = self
+                    .lowering
+                    .wiring
+                    .classes
+                    .iter()
+                    .find(|c| c.id() == class)
+                    .and_then(|c| c.methods().iter().find(|m| m.name == method));
+                if declared.is_some_and(|m| {
+                    m.getter || m.param_kinds.iter().any(|k| *k != ParamKind::Value)
+                }) {
+                    self.unsupported(
+                        "a method that takes an `ExecutionContext` or a `CallHandler`",
+                    );
+                }
+            }
+            self.expr(&Expr::Local { name: name.clone() }, code)?;
+            self.exprs(args, code)?;
+            code.push(Op::CallValue {
+                method: method.to_owned(),
+                callee: format!("{name}.{method}"),
+                argc: args.len() as u32,
+            });
+            return Ok(());
+        }
         if let Receiver::Dependency { name } = receiver {
             let (dep, shape) = self.dep(name)?;
             if class.is_none() || shape == Shape::Dynamic {
@@ -2630,7 +2657,9 @@ impl Builder<'_, '_> {
             Receiver::Dependency { name } => lir::Receiver::Dep {
                 index: self.dep(name)?.0,
             },
-            Receiver::Provider { .. } => unreachable!("called by name above"),
+            Receiver::Provider { .. } | Receiver::Local { .. } => {
+                unreachable!("called by name above")
+            }
         };
         self.exprs(args, code)?;
         code.push(Op::Call {

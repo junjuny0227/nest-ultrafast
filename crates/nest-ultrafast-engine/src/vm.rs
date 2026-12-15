@@ -593,6 +593,15 @@ impl Vm {
                     let target = &this(frame)?.deps[*dep as usize];
                     stack.push(di::call(target, method, callee, args)?);
                 }
+                Op::CallValue {
+                    method,
+                    callee,
+                    argc,
+                } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    let target = pop(&mut stack)?;
+                    stack.push(di::call_value(&target, method, callee, args)?);
+                }
                 Op::MethodOf { method } => {
                     let object = stack.last().ok_or_else(|| invalid("empty stack"))?;
                     js::method_of(object, method)?;

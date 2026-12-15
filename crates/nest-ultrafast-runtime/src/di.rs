@@ -1474,8 +1474,10 @@ impl Container {
                         .into_iter()
                         .map(|arg| match arg {
                             Injected::Value(value) => value,
-                            // The build only lets factories inject values.
-                            Injected::Object { .. } => Value::Undefined,
+                            // The build lets the factory only call its methods by name.
+                            object @ Injected::Object { .. } => {
+                                Value::from_object(crate::js::Object::injected(object))
+                            }
                         })
                         .collect();
                     // `instance = await factory(...deps)`
@@ -1760,6 +1762,23 @@ pub fn call(
         .into()),
         Injected::Value(_) => Err(TypeError(format!("{callee} is not a function")).into()),
     }
+}
+
+/// `value.method(args)` by name on a value: the instance a factory's parameter holds
+/// ([`Object::injected`]), or any other value, which throws V8's `TypeError`.
+pub fn call_value(
+    target: &Value,
+    method: &str,
+    callee: &str,
+    args: Vec<Value>,
+) -> Result<Value, Thrown> {
+    if let Value::Object(object) = target {
+        let injected = object.borrow().injected_instance().cloned();
+        if let Some(injected) = injected {
+            return call(&injected, method, callee, args);
+        }
+    }
+    call(&Injected::Value(target.clone()), method, callee, args)
 }
 
 /// Argument `index` of a call by name: `undefined` when the caller passed fewer.

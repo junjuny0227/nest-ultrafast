@@ -537,19 +537,31 @@ impl<'a> Wiring<'a> {
                 continue;
             };
             let (m, e) = self.factories[f];
-            let ProviderEntry::UseFactory { inject, .. } = &self.program.modules[m].providers[e]
+            let ProviderEntry::UseFactory {
+                inject, factory, ..
+            } = &self.program.modules[m].providers[e]
             else {
                 continue;
             };
+            // What `inject` gives each parameter the factory reads, against what the
+            // parameter's declared type says the code does with it.
             for (i, arg) in planned.args.iter().enumerate() {
-                if let Some(Some(other)) = made(arg) {
-                    diagnostics.push(unsupported(
-                        &inject[i].source,
-                        format!(
-                            "this factory gets an instance of `{}` here: factories that take class instances are not supported yet",
-                            self.graph.classes[other].name
-                        ),
-                    ));
+                let Some(param) = factory.params.get(i) else {
+                    break;
+                };
+                let object = factory.objects.get(i).copied().unwrap_or(false);
+                let message = match made(arg) {
+                    Some(Some(other)) if !object => Some(format!(
+                        "`{param}` is used as a value here (its type is not a class), but this factory gets an instance of `{}`: type the parameter with its class (`{param}: {}`) to call its methods; reading class instances as values is not supported yet",
+                        self.graph.classes[other].name, self.graph.classes[other].name
+                    )),
+                    Some(None) | None if object => Some(format!(
+                        "`{param}` is an object whose methods are called here, but this factory gets a value (`useValue`, `useFactory`, or nothing for an optional token): calling methods of injected values is not supported yet"
+                    )),
+                    _ => None,
+                };
+                if let Some(message) = message {
+                    diagnostics.push(unsupported(&inject[i].source, message));
                 }
             }
         }

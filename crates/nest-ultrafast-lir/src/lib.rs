@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 11;
+pub const LIR_VERSION: u32 = 12;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -948,6 +948,14 @@ pub enum Op {
     /// `callee` is the source text, for V8's message.
     CallByName {
         dep: u32,
+        method: String,
+        callee: String,
+        argc: u32,
+    },
+    /// `value.method(args)` by name on a value: pops `argc` arguments, then the value. A
+    /// factory's parameter holding the instance `inject` gave it (`config.get('X')`).
+    /// `callee` is the source text, for V8's message.
+    CallValue {
         method: String,
         callee: String,
         argc: u32,

@@ -567,7 +567,15 @@ class AppReader {
         }
       }
     }
-    const factory = compileFactory(this.project, fn, bag, locals);
+    // What each parameter is, from its declared type (as a constructor's): an object
+    // whose methods the factory calls (a class instance `inject` gives it), or a value.
+    const uses = fn.parameters.map((parameter) => {
+      const usage = this.usage(parameter);
+      if (usage.kind !== 'object') return { kind: 'value' };
+      const packageType = parameter.type && ts.isTypeReferenceNode(parameter.type) ? packageTypeMethods(this.checker, parameter.type.typeName) : undefined;
+      return { kind: 'object', target: usage.declaration ?? null, classId: usage.class ?? null, packageType };
+    });
+    const factory = compileFactory(this.project, fn, bag, locals, uses);
     return factory && { kind: 'useFactory', token, factory, inject, source };
   }
 

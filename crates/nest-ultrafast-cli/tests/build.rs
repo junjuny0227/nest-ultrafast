@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":17"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":18"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":17",
+        "\"irVersion\":18",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -935,6 +935,105 @@ fn factory_with_an_unknown_symbol() {
          argument Symbol(PREFIX) at index [1] is available in the AppModule module.\n  --> src/app.module.ts:7:111\n"
     ), "{stderr}");
 }
+
+#[test]
+fn factory_class_instance_not_in_imports() {
+    let stderr = wiring_errors("factory-config-missing");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the JWT_MODULE_OPTIONS (?). Please make sure that the \
+         argument ConfigService at index [0] is available in the JwtModule module.\n  --> src/app.module.ts:11:16\n"
+    ), "{stderr}");
+}
+
+#[test]
+fn factory_class_instance_provided_nowhere() {
+    let stderr = wiring_errors("factory-provider-missing");
+    assert!(stderr.contains(
+        "error[NU0009]: Nest can't resolve dependencies of the GREETING (ConfigService, ?). Please make sure that \
+         the argument SecretsService at index [1] is available in the AppModule module.\n  --> src/app.module.ts:11:31\n"
+    ), "{stderr}");
+}
+
+// A factory calls the methods of the class instances `inject` gives it through
+// parameters typed with their class; a parameter read as a value cannot hold one, and
+// a parameter whose methods it calls cannot hold a value.
+#[test]
+fn factory_parameters_and_what_inject_gives() {
+    let module = r#"import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+
+@Module({
+  imports: [ConfigModule],
+  providers: [
+    { provide: 'NAME', useValue: 'cats' },
+    { provide: 'A', inject: [ConfigService], useFactory: (config: unknown) => [config] },
+    { provide: 'B', inject: ['NAME'], useFactory: (name: ConfigService) => name.get('X') },
+    { provide: 'C', inject: [ConfigService, 'NAME'], useFactory: (config: ConfigService) => config.get('X') },
+  ],
+})
+export class AppModule {}
+"#;
+    let app = scratch_app(
+        "factory-parameters",
+        &[
+            ("tsconfig.json", WIRING_TSCONFIG),
+            ("src/main.ts", WIRING_MAIN),
+            ("src/app.module.ts", module),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert!(stderr.contains("(2 errors)"), "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0005",
+        &[
+            (
+                "`config` is used as a value here (its type is not a class), but this factory gets an instance of `ConfigService`: type the parameter with its class (`config: ConfigService`) to call its methods; reading class instances as values is not supported yet",
+                "src/app.module.ts:8:30",
+            ),
+            (
+                "`name` is an object whose methods are called here, but this factory gets a value (`useValue`, `useFactory`, or nothing for an optional token): calling methods of injected values is not supported yet",
+                "src/app.module.ts:9:30",
+            ),
+        ],
+    );
+}
+
+// `config.get()` on a factory parameter without a class type: the parameter is a value.
+#[test]
+fn factory_parameter_without_a_class_type() {
+    let module = r#"import { Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+
+@Module({
+  imports: [ConfigModule],
+  providers: [{ provide: 'A', inject: [ConfigService], useFactory: (config: any) => config.get('X') }],
+})
+export class AppModule {}
+"#;
+    let app = scratch_app(
+        "factory-untyped-parameter",
+        &[
+            ("tsconfig.json", WIRING_TSCONFIG),
+            ("src/main.ts", WIRING_MAIN),
+            ("src/app.module.ts", module),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["build", "--emit", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0005",
+        &[(
+            "`config.get()` calls a method of a factory parameter whose type is not a class: give it the class of what `inject` gives it (`(config: ConfigService) => ...`)",
+            "src/app.module.ts:6:85",
+        )],
+    );
+}
+
+const WIRING_TSCONFIG: &str = include_str!("fixtures/wiring/missing-provider/tsconfig.json");
+const WIRING_MAIN: &str = include_str!("fixtures/wiring/missing-provider/src/main.ts");
 
 #[test]
 fn unknown_exported_token() {

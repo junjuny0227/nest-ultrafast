@@ -91,6 +91,9 @@ pub enum ClassRef {
     Thrown(Arc<crate::exception::Thrown>),
     /// The response object of `@Res()` ([`crate::response`]).
     Response(crate::request::ResponseRef),
+    /// A class instance a factory's `inject` gave it (`useFactory: (config:
+    /// ConfigService) => ...`): the frontend lets code only call its methods by name.
+    Injected(crate::di::Injected),
 }
 
 impl Object {
@@ -128,7 +131,9 @@ impl Object {
         match &self.class {
             Some(ClassRef::Named(name)) => Some(name),
             Some(ClassRef::Class(class)) => Some(class.name),
-            Some(ClassRef::Thrown(_) | ClassRef::Response(_)) | None => None,
+            Some(ClassRef::Thrown(_) | ClassRef::Response(_) | ClassRef::Injected(_)) | None => {
+                None
+            }
         }
     }
 
@@ -147,6 +152,23 @@ impl Object {
             properties: Vec::new(),
             null_prototype: false,
             class: Some(ClassRef::Response(crate::request::ResponseRef(request))),
+        }
+    }
+
+    /// The object a factory's parameter holds for a class instance it injects.
+    pub fn injected(injected: crate::di::Injected) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Injected(injected)),
+        }
+    }
+
+    /// The injected instance the object stands for, if it is one.
+    pub fn injected_instance(&self) -> Option<&crate::di::Injected> {
+        match &self.class {
+            Some(ClassRef::Injected(injected)) => Some(injected),
+            _ => None,
         }
     }
 

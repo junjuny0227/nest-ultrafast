@@ -683,6 +683,19 @@ impl<'p> Printer<'p> {
                     Self::values(&args)
                 )));
             }
+            Op::CallValue {
+                method,
+                callee,
+                argc,
+            } => {
+                let args = Self::pop_n(b, *argc as usize)?;
+                let target = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "di::call_value({}, {method:?}, {callee:?}, vec![{}])?",
+                    target.by_ref(),
+                    Self::values(&args)
+                )));
+            }
             Op::MethodOf { method } => {
                 // Reading `array.method` throws for `null` and `undefined` before the
                 // arguments are computed.

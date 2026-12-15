@@ -683,8 +683,19 @@ error[NU0005]: `cats` is an object whose methods are called here, but `CatsServi
    = help: nest-ultrafast holds an injected instance of a class as that class, and anything else as a JavaScript value; the dependency's declared type says which one the code expects
 ```
 
-and ``` `config` is used as a value here (its type is not a class of the application), but `CONFIG` is provided by an instance of `ConfigService`: injecting class instances as values is not supported yet ```,
-``` this factory gets an instance of `ConfigService` here: factories that take class instances are not supported yet ```.
+and ``` `config` is used as a value here (its type is not a class of the application), but `CONFIG` is provided by an instance of `ConfigService`: injecting class instances as values is not supported yet ```.
+
+A `useFactory` (an application's custom provider, or the options factory of a package's
+`registerAsync()`, such as `JwtModule.registerAsync({ imports: [ConfigModule], inject:
+[ConfigService], useFactory: (config: ConfigService) => ({ secret: config.get('JWT_SECRET') }) })`)
+gets the class instances its `inject` names, resolved as Nest resolves them (a token no
+module in reach provides is Nest's own startup error, `NU0009`). A parameter typed with a
+class may only have its methods called (`config.get()`, `config.getOrThrow()`, a method of
+an application provider, awaited or not), by name on whatever instance Nest hands over; a
+parameter of any other type is a value. The wiring check compares the two:
+``` `config` is used as a value here (its type is not a class), but this factory gets an instance of `ConfigService`: type the parameter with its class (`config: ConfigService`) to call its methods; reading class instances as values is not supported yet ```,
+``` `name` is an object whose methods are called here, but this factory gets a value (`useValue`, `useFactory`, or nothing for an optional token): calling methods of injected values is not supported yet ```,
+and, from the frontend, ``` `config.get()` calls a method of a factory parameter whose type is not a class: give it the class of what `inject` gives it (`(config: ConfigService) => ...`) ```.
 
 ## NU0006: unsupported bootstrap
 

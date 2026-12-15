@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 17;
+pub const IR_VERSION: u32 = 18;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -535,6 +535,9 @@ impl ProviderEntry {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Function {
     pub params: Vec<String>,
+    /// `objects[i]`: parameter `i` holds an instance whose methods the factory calls by
+    /// name (its declared type is a class: `config: ConfigService`), else a value.
+    pub objects: Vec<bool>,
     #[serde(rename = "async")]
     pub is_async: bool,
     pub body: Vec<Stmt>,
@@ -1271,6 +1274,10 @@ pub enum Receiver {
     Dependency { name: String },
     /// What `app.get()` returned in `bootstrap()`: [`Bootstrap::providers`]`[index]`.
     Provider { index: u32 },
+    /// A factory's parameter that holds the instance `inject` gives it
+    /// ([`Function::objects`]): called by name. `class` of the call is the parameter's
+    /// declared class, if it is one of the application.
+    Local { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

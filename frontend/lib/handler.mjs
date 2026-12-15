@@ -643,9 +643,13 @@ export function compileParamFactory({ program, checker }, fn, data, bag) {
 
 /**
  * Reads a `useFactory` function (arrow or function expression, sync or async):
- * `{ params, async, body }`, or null after a diagnostic. Nest awaits what it returns.
+ * `{ params, objects, async, body }`, or null after a diagnostic. Nest awaits what it
+ * returns. `uses[i]` says what parameter `i` is (`collect.mjs` `factoryProvider()`):
+ * `{ kind: 'object', target, packageType }` for an instance whose methods the factory
+ * calls by name (`config.get('X')`), else a value; `objects[i]` records it for the
+ * wiring check, which compares it with what `inject` gives.
  */
-export function compileFactory({ program, checker }, fn, bag, locals = []) {
+export function compileFactory({ program, checker }, fn, bag, locals = [], uses = []) {
   const async = isAsync(fn);
   const compiler = new Compiler(program, checker, null, { async, route: false, returnsPromise: true });
   compiler.assigned = assignedSymbols(checker, fn.body);
@@ -656,16 +660,22 @@ export function compileFactory({ program, checker }, fn, bag, locals = []) {
       if (compiler.assigned.has(symbol)) throw new Unsupported(fn, `assigning \`${name}\` inside a factory is not supported yet`);
       compiler.declare(symbol, name);
     }
-    const params = fn.parameters.map((parameter) => {
+    const params = fn.parameters.map((parameter, i) => {
       if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
         throw new Unsupported(parameter, 'factory parameters must be plain names (no defaults, rest or destructuring) here');
       }
       const name = asciiName(parameter.name);
       const symbol = resolveSymbol(checker, parameter.name);
-      compiler.declare(symbol, name);
-      compiler.factoryParams.add(symbol);
+      const use = uses[i];
+      if (use?.kind === 'object') {
+        compiler.locals.set(symbol, { name, depth: 0, kind: 'injected', target: use.target, classId: use.classId, packageType: use.packageType });
+      } else {
+        compiler.declare(symbol, name);
+        compiler.factoryParams.add(symbol);
+      }
       return name;
     });
+    const objects = fn.parameters.map((_, i) => uses[i]?.kind === 'object');
     let body;
     if (ts.isBlock(fn.body)) {
       body = compiler.statements(fn.body.statements);
@@ -673,7 +683,7 @@ export function compileFactory({ program, checker }, fn, bag, locals = []) {
       compiler.promiseOk = true;
       body = [{ kind: 'return', value: compiler.expression(fn.body) }];
     }
-    return { params, async, body };
+    return { params, objects, async, body };
   });
 }
 
@@ -1435,6 +1445,7 @@ class Compiler {
         response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
         function: 'calling it',
         dependency: `calling its methods (\`${node.text}.method()\`): it is an injected provider`,
+        injected: `calling its methods (\`${node.text}.method()\`): it is the instance \`inject\` gives the factory`,
         depValue: `nothing yet: a constructor parameter that holds a value can be read as a parameter property (\`private readonly ${node.text}\`, then \`this.${node.text}\`)`,
       };
       if (local.kind === 'caught') {
@@ -2113,6 +2124,8 @@ class Compiler {
       if (isNestLogger(this.checker, receiver)) return this.logCall(node, name, null);
       // `this.dependency.method(...)`, or `dependency.method(...)` of a constructor's parameter
       const parameter = ts.isIdentifier(receiver) ? this.localOf(receiver) : null;
+      // `config.get('X')` in `useFactory: (config: ConfigService) => ...`
+      if (parameter?.kind === 'injected') return this.injectedCall(node, callee, receiver, parameter, name);
       const dependency =
         parameter?.kind === 'dependency'
           ? parameter.name
@@ -2166,12 +2179,12 @@ class Compiler {
         if (node.arguments.length === 0) throw new Unsupported(node, '`Object.assign()` needs a target');
         return { kind: 'call', callee: 'Object.assign', args: node.arguments.map((arg) => this.expression(arg)) };
       }
-      // `config.get('X')` in `useFactory: (config: ConfigService) => ...`
+      // `config.get('X')` of a factory parameter without a class type
       if (ts.isIdentifier(receiver) && this.factoryParams.has(resolveSymbol(this.checker, receiver))) {
         throw new Unsupported(
           callee,
-          `\`${callee.getText()}()\` calls a method of what \`inject\` gives the factory: factories that take class instances (\`inject: [ConfigService]\`) are not supported yet`,
-          'a factory may read values it injects (`useValue`/`useFactory` tokens) and `process.env`; nest-ultrafast does not hand it class instances yet',
+          `\`${callee.getText()}()\` calls a method of a factory parameter whose type is not a class: give it the class of what \`inject\` gives it (\`(config: ConfigService) => ...\`)`,
+          'a factory calls the methods of the class instances `inject` gives it through parameters typed with their class (`useFactory: (config: ConfigService) => ...`), and reads values (`useValue`/`useFactory` tokens) through other parameters',
           Code.MODULE_METADATA,
         );
       }
@@ -2224,6 +2237,41 @@ class Compiler {
       throw new Unsupported(node, `only \`${name}(value)\` with one argument is supported`);
     }
     return { kind: 'call', callee: name, args: node.arguments.map((arg) => this.expression(arg)) };
+  }
+
+  /**
+   * `config.get('X')` on a factory parameter that holds what `inject` gives it: called
+   * by name on whatever instance that is (the wiring check makes sure it is one), as
+   * Node calls `config.get` on the instance Nest passes.
+   */
+  injectedCall(node, callee, receiver, local, name) {
+    const call = (target) => ({
+      kind: 'methodCall',
+      receiver: { kind: 'local', name: local.name },
+      class: target,
+      method: name,
+      args: node.arguments.map((arg) => this.expression(arg)),
+    });
+    const { packageType } = local;
+    if (packageType) {
+      if (!packageType.methods.includes(name)) {
+        throw new Unsupported(
+          callee.name,
+          `\`${name}()\` of \`${packageType.name}\` (${packageType.specifier}) is not supported yet`,
+          `nest-ultrafast supports ${packageType.methods.map((m) => `\`${m}()\``).join(', ')} of \`${packageType.name}\``,
+          Code.PACKAGE,
+        );
+      }
+      return call(null);
+    }
+    if (local.target) {
+      const method = findMethod(local.target, name, this.checker);
+      // The class's own method: the translator checks it can be called by name.
+      if (method) return call(local.classId);
+    }
+    const declared = this.checker.getTypeAtLocation(receiver).getProperty(name);
+    if (declared && this.checker.getTypeOfSymbolAtLocation(declared, receiver).getCallSignatures().length > 0) return call(null);
+    throw new Unsupported(callee.name, `\`${name}\` is not a method of \`${receiver.getText()}\` that can be called here`, THIS_HELP);
   }
 
   /**
