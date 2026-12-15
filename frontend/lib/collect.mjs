@@ -1061,13 +1061,26 @@ class AppReader {
     };
   }
 
-  /** Whether code under `node` reads `symbol`. */
-  references(node, symbol) {
+  /**
+   * Whether code under `node` reads `symbol`, other than passing it on in its place to
+   * `super.<method>(...)` (which gets the same `undefined`).
+   */
+  references(node, symbol, method) {
     let found = false;
     const visit = (n) => {
       if (found) return;
-      if (ts.isIdentifier(n) && resolveSymbol(this.checker, n) === symbol) found = true;
-      else ts.forEachChild(n, visit);
+      if (ts.isIdentifier(n) && resolveSymbol(this.checker, n) === symbol) {
+        const call = n.parent;
+        const passedOn =
+          ts.isCallExpression(call) &&
+          ts.isPropertyAccessExpression(call.expression) &&
+          call.expression.expression.kind === ts.SyntaxKind.SuperKeyword &&
+          call.expression.name.text === method &&
+          call.arguments[symbol.valueDeclaration?.parent?.parameters?.indexOf(symbol.valueDeclaration)] === n;
+        if (!passedOn) found = true;
+      } else {
+        ts.forEachChild(n, visit);
+      }
     };
     visit(node);
     return found;
@@ -1117,7 +1130,7 @@ class AppReader {
       // What a package's base class passes this method (`handleRequest()` of `AuthGuard()`).
       const given = owner?.base?.paramKinds?.[member.name.text]?.[params.length];
       const symbol = resolveSymbol(this.checker, parameter.name);
-      if (given === 'unused' && member.body && this.references(member.body, symbol)) {
+      if (given === 'unused' && member.body && this.references(member.body, symbol, member.name.text)) {
         this.bag.at(parameter, Code.HANDLER_BODY, `\`${parameter.name.text}\` is not supported here: the \`ExecutionContext\` that \`${owner.base.text}\` passes \`${member.name.text}()\` is not passed on yet`, { help: owner.base.help });
         return null;
       }
