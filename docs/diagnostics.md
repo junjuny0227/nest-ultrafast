@@ -1262,6 +1262,7 @@ checks two things where the package is used:
 | `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects, or, since `d859b70`, calls methods of the class instances it injects: `inject: [ConfigService]`, `useFactory: (config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`, see [NU0005](#nu0005-unsupported-module-metadata-or-provider)), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies: `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`), `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`), each resolved from the application's file that names it | `PassportModule` imported by itself, `PassportModule.register({ defaultStrategy, session, property: 'user' })` (literals; they change nothing for the guards here); strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt and passport-local, with or without a constructor, code before `super(...)`, and `super(options)` an object literal evaluated as written (passport-jwt: `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme(s)`, `fromHeader(n)`, `fromUrlQueryParameter(n)`, `fromBodyField(n)` or `fromExtractors([...])` of them, `secretOrKey` (HMAC), `ignoreExpiration`, `algorithms`, `audience`, `issuer`, `passReqToCallback`; passport-local: `usernameField`, `passwordField`, `passReqToCallback`), and their `validate(...)` (sync or async, a user, a falsy value, `[user, info]`, or a throw); `AuthGuard(name)` in `@UseGuards()`, and classes that extend it: empty, with `canActivate(context)` (calling `super.canActivate(context)`, awaited or not) and with `handleRequest(err, user, info, context, status)` (`err` and `info` may be tested, thrown again — also `throw err \|\| new X()` — compared with `instanceof`, and passed to `super.handleRequest(...)`; `context` only passed on to it); `req.user` and `req.authInfo`. Other strategies (OAuth, API keys, `passport-strategy`'s `Strategy`), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, `property` other than `'user'`, `secretOrKeyProvider`, `jsonWebTokenOptions`, an application function as `jwtFromRequest`, `callbackArity`, and replacing `getRequest`, `getResponse`, `getAuthenticateOptions`, `logIn` or `options` of `AuthGuard()` (NU0007) are NU0010; reading `handleRequest`'s `context` is NU0004 |
+| `@nestjs/typeorm` (M13) | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (loaded by the package; its `DataSource` is checked where it is used; the two majors send the same statements for these forms, compared at M13 T1), `pg` `>=8.23.1 <9.0.0` (loaded by typeorm): the binary talks to Postgres itself, as node-pg does | `TypeOrmModule.forRoot(options)` (with `@nestjs/config`, no `process.env` read in the options: they run where the module is defined) and `TypeOrmModule.forRootAsync({ imports, inject, useFactory })`, once per application, with `type: 'postgres'`, `url` (`postgres://user:password@host:port/database`, no query parameters) or `host`, `port`, `username`, `password`, `database` (node-pg's defaults and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` fill what is missing), `synchronize`, `migrationsRun`, `logging` and `autoLoadEntities` `false`, `entities: []`, `retryAttempts` and `retryDelay`; `DataSource` injected by type or with `@InjectDataSource()`, and its `query(sql, parameters?)` (rows through pg-types' default parsers, `[rows, rowCount]` for `UPDATE`/`DELETE`, `QueryFailedError` with the server's message). Written in the call: another `type`, `synchronize`/`migrationsRun`/`logging`/`autoLoadEntities` other than `false`, entities, `ssl`, `extra`, `name`, any other option, `useClass`/`useExisting`, `dataSourceFactory`, `extraProviders`, `TypeOrmModule.forFeature()`, `@InjectDataSource(name)`, a second `forRoot[Async]()` and the other exports of typeorm (`Repository`, `EntityManager`, ...) are NU0010; what a factory returns is checked when the data source is created ([Known differences](#known-differences)) |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
@@ -1894,6 +1895,52 @@ the source code does not show it:
   compares 20,000 generated strings with Node; `difftest/apps/stdlib-date` checks the
   forms through real requests (`TZ=UTC`).
 
+- **TypeORM options read when the application starts are refused there** (M13). What
+  `TypeOrmModule.forRootAsync()`'s factory returns (or a `forRoot()` value the build cannot
+  read) is checked when the `DataSource` is created: another `type` than `'postgres'`,
+  `synchronize`, `migrationsRun`, `logging` or `autoLoadEntities` other than `false`,
+  entities, any option outside the supported list (TLS: `ssl`; `extra`, `poolSize`,
+  `schema`, `applicationName`, ...), a URL with query parameters (`?sslmode=require`) or a
+  socket, and the node-pg environment variables beyond the address and credentials
+  (`PGSSLMODE` other than `disable`, `PGAPPNAME`, `PGOPTIONS`, `PGCLIENT_ENCODING`, ...)
+  end the start: `nest-ultrafast: creating DataSource threw ...` naming the option, exit
+  status 1. Node would run them.
+- **A database that cannot be reached at startup is refused** (M13). @nestjs/typeorm
+  logs `ERROR [TypeOrmModule] Unable to connect to the database. Retrying (1)...` with the
+  driver error's V8 stack, retries `retryAttempts` (9) times every `retryDelay` (3000) ms,
+  and then fails the start with an `ExceptionHandler` entry. The binary stops at the first
+  failed connection with its own line (`nest-ultrafast: creating DataSource threw ...: a
+  database that cannot be reached at startup (...)`) and exit status 1. A server that asks
+  for a password when none is configured is refused the same way (node-pg would read
+  `PGPASSWORD`, then `~/.pgpass`), as is an authentication method other than trust,
+  cleartext, MD5 and SCRAM-SHA-256.
+- **Database values nest-ultrafast has no kind for are refused** (M13). node-pg turns an
+  `interval` into a `PostgresInterval`, a `point` or `circle` into an object of its own:
+  a row with such a column answers 500 + log. `date` and `timestamp` (without time zone)
+  values are read in the process's local zone, and a `Date` parameter is written with the
+  local offset: both are refused outside UTC, as local time is
+  ([`Date` local time](#known-differences)). A `bytea` in the escape format
+  (`bytea_output = escape`) and a query parameter that is an object other than a plain
+  object, an array, a `Date` or a `Buffer` (a class instance, a `Map`) are refused too.
+- **A `QueryFailedError` is not printed** (M13). Its `message` (the server's), `name` and
+  `String(e)` are exact. Node prints it with its own properties after the stack (`query`,
+  `parameters`, `driverError` with the server's fields and its own frames, then those
+  fields again); the binary does not reproduce them, so a `Logger` line or `console` call
+  that prints a caught one is refused (500 + log), and when one reaches Nest unhandled the
+  reply is Nest's 500 while the binary writes, instead of the `ExceptionsHandler` entry,
+  its own line saying that the entry is not reproduced.
+- **Query parameters are read one microtask after `query()`** (M13). node-pg serializes
+  the parameters (`prepareValue`) when the query is sent, a few microtasks after
+  `dataSource.query()` (after TypeORM's own `await`s); the binary reads them one microtask
+  after the call. Code that changes a parameter (an array, an object) after the call and
+  before its `await`, synchronously, is seen by both; a change made by another promise
+  chain in between is seen by Node only.
+- **Database I/O and the realm** (M13). A query releases the realm while it waits for the
+  server, as Node's event loop runs other callbacks then; its reply is handled as one
+  event-loop callback. Concurrent requests that query at once can therefore interleave in
+  either, but the order in which two connections' replies arrive is the server's and the
+  network's: difftests send cases one after another and compare the statement log per
+  connection.
 - **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several
   requests on one connection and they arrive in one TCP read, Node starts all their
   handlers in the same event-loop callback, so their `await`s interleave (ten pipelined
