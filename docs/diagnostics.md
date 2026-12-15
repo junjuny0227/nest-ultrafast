@@ -8,7 +8,7 @@ status 1:
 error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
    = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
-error: could not translate /path/to/app (10 errors)
+error: could not translate /path/to/app (9 errors)
 ```
 
 - The location is `file:line:column`, 1-based, relative to the application root (`--app`).
@@ -481,7 +481,7 @@ error[NU0004]: `this.cats` is an injected provider: only its methods can be call
    = help: M2 translates class fields, method calls on `this` and method calls on injected providers
 error[NU0004]: the `**` operator is not supported yet
   --> src/cats.controller.ts:27:21
-   = help: nest-ultrafast translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()` and `console.log()`
+   = help: nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`
 error[NU0004]: `work` is async: its promise must be awaited or returned here
   --> src/jobs.service.ts:13:5
    = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
@@ -894,7 +894,7 @@ FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
 ``the options of `NestFactory.create()` must be an object literal here``.
 
 A call on `app` that is not supported names itself; the test fixture
-`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `64af690`):
+`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `d09acd1`):
 
 ```
 error[NU0006]: `app.enableVersioning();` is not supported yet
@@ -1420,8 +1420,8 @@ shapes:
 - `"status": "error"` (exit 2) with `error`, the message the text output prints after
   `error:`.
 
-Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `f2f7bd3`, macOS
-arm64, 2026-12-15); the unsupported one is a single line with all 10 diagnostics of the test
+Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `d09acd1`, macOS
+arm64, 2026-12-15); the unsupported one is a single line with all 9 diagnostics of the test
 fixture, shortened here to two and with its help text cut:
 
 ```
@@ -1430,7 +1430,7 @@ $ nest-ultrafast check --json --app difftest/apps/bootstrap
 $ nest-ultrafast check --json --app difftest/apps/nest-new
 {"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":21,"file":"src/cats.controller.ts","help":"...","line":27,"message":"the `**` operator is not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```

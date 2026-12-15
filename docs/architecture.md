@@ -644,6 +644,85 @@ would otherwise crash). A handler promise that is still pending after the queue 
 cannot be built from the supported subset; the dispatcher would answer it with a logged
 500.
 
+## The language subset (M10)
+
+M10 widened what a method body, a parameter, a class and a module may hold, from what the 7
+real apps that reach their modules write most. Each form keeps JavaScript's and Nest's
+semantics in both backends and has a difftest app of its own
+([difftest.md](difftest.md#current-result)); what it cannot reproduce exactly stays a
+located diagnostic ([diagnostics.md](diagnostics.md#nu0004-unsupported-method-body)). On
+`main`, not released yet.
+
+### Syntax as desugaring
+
+Destructuring, parameter defaults and optional chaining are rewritten by the frontend into
+reads of hidden locals (`#t`), so LIR needs no pattern instruction: a default is
+`#t === undefined ? d : #t`, evaluated where JavaScript evaluates it; `a?.b` stores the
+receiver once and tests it with `IsNullish`. Loops and `switch` are structured LIR
+(`Loop { body, next }`, `Block`, `Break`/`Continue { depth }`), which the VM runs with a
+stack of resume points inside the same async interpreter (so `await` in a loop needs
+nothing extra) and the native backend prints as labelled Rust loops. Rejected: a
+general-purpose control-flow graph with jumps, which the native backend would have to turn
+back into structured Rust, and lowering `for...of` to an index loop over a snapshot (an
+array that grows while it is iterated must be read live, as V8's array iterator does; the
+difftest has the case).
+
+### Module scope
+
+Module-level `const`s, `enum`s and static fields are `Program.scope` values: evaluated once
+at startup, before any other application code, in the order Node runs the files' top-level
+code (the load order the frontend already computes for decorators: import order, then
+source position), so identity and mutation across requests hold. Literals are inlined
+instead. Top-level functions are functions without `this` (`Op::CallFunction`). The same
+load order decides what a decorator argument, a module's `useValue` or a scope value may
+read: a binding declared later in its file, or one in a file that is still loading (a
+circular import), is a diagnostic, also through a function it calls. Rejected: running
+every top-level statement (that would need the whole module's code, packages included, and
+an unread statement with a side effect is listed as a
+[known difference](diagnostics.md#known-differences) instead).
+
+### Classes and inheritance
+
+A class that extends another class of the application is read by the frontend as one class:
+one constructor body that runs each base's parameter properties, field initializers and
+constructor body at its `super(...)`, methods and getters of the whole chain with overrides
+winning (also when a base method calls them), and `super.m()` as a hidden method
+`#super:Base.m`. The runtime and LIR stay unchanged by inheritance; `instanceof X` is true
+for `X` and every class of the application that extends it. Constructor bodies run in the
+container's instantiation order, which makes that order observable; `difftest/apps/module-scope`
+checks one module's against Nest's. The alternative, prototype chains in the runtime, would
+make every property read walk a chain, for what the build can resolve once.
+
+### Exceptions
+
+`Op::Try { body, catch, finally }` runs each block on its own: the VM in a separate
+interpreter run on the same frame (a `break` or `continue` leaving the blocks travels out as
+a jump), the native backend as a closure, or `async {}` awaited, returning a `Completion`
+(normal, return, jump) that a `match` then carries out, so that `finally` can run after any
+of them and replace it with its own, as JavaScript does. A caught value is opaque: it can be
+thrown again, tested with `instanceof`, and read only where TypeScript's narrowed type
+proves it is an `HttpException`, whose message and name come from its constructor
+arguments. Everything else about a caught error (`message`, `stack`, printing it) is V8's
+or a package's text, which nest-ultrafast cannot reproduce, so it is a diagnostic.
+Rejected: proving that a `try` block cannot raise a V8 error, which nearly every property
+read can. An error the runtime raises because it cannot do what Node would is never caught
+and skips `finally`: it must reach the 500 and its log line.
+
+### The request and the response
+
+`@Req()` is the object guards get from `getRequest()`, plus Express's `path` getter and
+`get(name)` with a literal name. `@Res()` is a reference to the request's response state
+(`runtime/src/response.rs`): its methods are reproductions of Express 5's (`send` with its
+`ETag` and freshness, `json`, `redirect` with `res.format()`'s negotiation, `cookie` as
+`cookie` 0.7 serializes, `sendStatus` with the application's `statuses`), and the values
+Express takes from `mime-types` and `statuses` are computed by the frontend from the
+application's own installed packages. A route with `@Res()` replies through
+`response::finish`; every other route keeps the reply path it had. The response object
+may only be the receiver of a method call in a statement: as a value it could be stored
+or passed on, and the build could no longer see what is sent. A handler that owns the
+response and never sends is answered with a 500 where Node would leave the request open
+([known differences](diagnostics.md#known-differences)).
+
 ## Packages
 
 Most corpus apps that do not build are blocked by a package rather than by Nest's core
@@ -1275,15 +1354,19 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 5: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 11: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
-LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup)
+LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
+custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
+loops, `switch` and the syntax operations, LIR 8 the module scope and top-level functions,
+LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's defined
+fields)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
 the payload trailer carries the version, so the engine refuses another one before
 parsing; and `decode()` reads the JSON's `lirVersion` before the rest, so a newer
-program is reported as "built for LIR version 5" rather than as an unknown field.
+program is reported as "built for LIR version 11" rather than as an unknown field.
 Then `verify()` checks every index (functions, slots, fields, dependencies, closures,
 classes, modules, tokens) and that `await` appears only in async functions, so the VM
 can index without checks and a corrupt payload fails at startup, not in a request.
@@ -1588,12 +1671,13 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 23 apps match real Nest in engine
-mode (752/752 cases at `0f99d65`, the default `nest new` app, the three
-`@nestjs/config` apps and, since 0.3.0, the eight `main.ts` apps included), and so do the
-14 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines and the 49
-startup scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`,
-`difftest/shutdown.mjs`, `difftest/observe.mjs`, `difftest/startup.mjs`, engine mode by
+Everything the native backend runs: in difftest, all 30 apps match real Nest in engine
+mode (1104/1104 cases at `d09acd1`, the default `nest new` app, the three
+`@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps and, on `main`, the seven M10
+apps included), and so do the 14 wiring errors, the 3 shutdown signals, the 6 checks of
+Observe's log lines, the 49 startup scenarios and the 5 runs of the application's `Logger`
+lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
+`difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
 default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
@@ -1890,7 +1974,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-12: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+17: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -1903,7 +1987,10 @@ record, the call of a supported package's dynamic module; version 9 the
 tokens (`Token::Package`), enhancer classes (`Enhancer::Package`) and method decorators
 (`Method.decorators`); version 11 `bootstrap.instrument`; version 12 the `process.env`
 global call, `useFactory` providers in a package module's `providers`, and the method
-`''` of a package module imported by itself). On the Rust side it is
+`''` of a package module imported by itself; M10's version 13 the syntax forms (optional
+chains, loops, `switch`, `typeof`, `instanceof`), 14 the module scope (`scope`,
+`functions`), 15 `try`/`catch`/`finally` and caught errors, 16 the request and the
+response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 

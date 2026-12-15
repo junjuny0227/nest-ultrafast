@@ -93,21 +93,24 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 23 apps match in both modes (752/752 each, at
-`0f99d65`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 30 apps match in both modes (1104/1104 each, at
+`d09acd1`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (30/30), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
 0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
 `cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
-`bootstrap-config` (7/7) and `bootstrap-logger` (4/4). (`difftest/apps/bootstrap-quiet`
+`bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
+`params-custom` (80/80), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
+(31/31), `exceptions` (62/62), `req-res` (72/72) and `swagger` (29/29).
+(`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
-`node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`
-and `node difftest/startup.mjs` (below) take the same flags and match 14/14, 3/3, 6/6
-and 49/49 in both modes. The wiring is checked before anything is lowered,
+`node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
+`node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
+match 14/14, 3/3, 6/6, 49/49 and 5/5 in both modes. The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -416,6 +419,56 @@ the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
   and `false`, the port from `app.get(ConfigService).get('PORT')`; its lines are
   compared by `startup.mjs`.
 
+The M10 apps (on `main`, not released yet): each one covers the forms the 7 real apps that
+reach their modules write most, and came with negative controls (below).
+
+- `difftest/apps/params-custom`: **80/80 matched**. Decorators of the application made
+  with `createParamDecorator()` (with and without `data`, used as a key, with pipes and
+  `ValidationPipe` under `validateCustomDecorators`, a throw inside the factory, the order
+  against guards and interceptors, the last parameter first), `ParseUUIDPipe` as a class
+  and with `version` 1 to 8 and `'all'`, and the parse pipes' `errorHttpStatusCode` and
+  `optional`.
+- `difftest/apps/logger-providers`: **10/10 matched**. `Logger` fields of providers and
+  controllers (`X.name`, literals, `const`s, none, `{ timestamp: true }`) and the static
+  `Logger`, at startup and per request; the lines themselves are compared by `logs.mjs`
+  ([below](#logger-lines)).
+- `difftest/apps/syntax`: **68/68 matched**. Optional chaining on `null`, `undefined` and
+  a later nullish link; destructuring with defaults (not applied to `null`), holes, rest and
+  strings by code points; parameter defaults of route handlers and callbacks; `for...of`
+  over an array that grows while it is iterated, with `await`, `break` and `continue`;
+  nested loops; `switch` with fall through, `default` in the middle, `NaN` and `await`;
+  `typeof` of every kind; `instanceof` of an entity, a DTO, `Array` and an exception;
+  `== null`; the 500s of destructuring `null` and iterating a number.
+- `difftest/apps/module-scope`: **31/31 matched**. Module-level tables whose identity and
+  mutations last across requests, enums with reverse mappings, colliding values and odd
+  keys, `HttpStatus`/`RequestMethod` (also in `@HttpCode()`), top-level helpers (defaults,
+  patterns, recursion, async, throws), the construction order of five providers and three
+  controllers (static initializers at load, field initializers before constructor bodies,
+  a base constructor before a subclass's fields), getters, statics, inheritance
+  (`super.method()`, abstract methods called from the base, a subclass without a
+  constructor injected through its base) and an entity chain with `instanceof`.
+- `difftest/apps/exceptions`: **62/62 matched**. Caught built-in exceptions with string,
+  object, array and no responses, `getStatus()`/`getResponse()` (the same object),
+  `instanceof` along Nest's classes and JavaScript's error classes, rethrow and conversion
+  from awaited methods, `finally` across `await` with an observable tick counter,
+  `return`/`throw`/`continue` in `finally` replacing the completion, loops and nested
+  `switch` through `finally`, `catch` without a binding, a returned promise not caught,
+  `Promise.all`'s first rejection, a runtime `TypeError` caught and rethrown, and uncaught
+  errors that are no `HttpException` (500).
+- `difftest/apps/req-res`: **72/72 matched**. `@Req()` reads (`path`, `get()`, `referrer`,
+  a guard's `req.user`, JSON and form bodies); `@Res({ passthrough: true })` with
+  `status()` (also invalid and fractional codes), headers, `type()`, cookies and an
+  exception keeping the headers; an owned response with `json`, `send` of text, objects,
+  numbers, `null` and nothing, `end`, `redirect` negotiated on `Accept` (also `HEAD` and
+  `301`), `sendStatus`, `ETag` and `If-None-Match`, a throw before and after sending.
+- `difftest/apps/swagger` (its own `package.json`, `@nestjs/swagger` 12.1.3): **29/29
+  matched**. Controllers, handlers, an entity and DTOs under every kind of decorator, with
+  `const`s, enums, `getSchemaPath()`, `refs()` and `Object.values()` in the arguments;
+  `ValidationPipe`'s whitelist and a second `forbidNonWhitelisted` pipe over DTOs with
+  documented-only fields (which showed that `plainToInstance` must define every declared
+  field first, fixed in both backends); excluded endpoints and controllers still served; a
+  404 for `/api` and `/api-json`, since `SwaggerModule.setup()` is not reproduced.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -452,8 +505,20 @@ listeners of equal priority were temporarily registered in reverse discovery ord
 (20/30). At M9, for `config` (engine mode): an env file winning over the process
 (72/76), dotenv keeping the quotes (67/76), `get` not splitting paths (64/76), and the
 frontend dropping `registerAs()` names (66/76); for Observe, the runtime ignoring
-`x-request-id` made `observe.mjs` 5/6, and the frontend dropping `instrument` 4/6. All
-changes were reverted afterwards.
+`x-request-id` made `observe.mjs` 5/6, and the frontend dropping `instrument` 4/6. At
+M10: `params-custom` 66/80 (a runtime change), 70/80 (the parameter order and `data`) and
+74/80 (native code generation); `logs.mjs` 0/4, 0/4 and 1/4 with the logger dropping a
+message's last line, never printing the time, or not counting Nest's startup lines;
+`syntax` 54/68 with defaults applied to `null`, `switch` without fall through and
+`for...of` over a snapshot; `module-scope`, while its cases grew, 18/19 (no numeric reverse
+mapping), 19/25 (the VM skipping constructor bodies), 21/25 (static reads inlined) and
+28/31 (`instanceof` without subclasses, a base's part after the subclass's fields); `exceptions` 48/62 (`finally` skipped after a `return` and `instanceof`
+ignoring the class itself), 61/62 (an `HttpException` message ignoring a string response),
+native 57/62 (`finally` unable to replace the completion), and `logs.mjs` 0/1 without its
+stack mask; `req-res` 69/72 (`redirect` ignoring `Accept`), 67/72 (`res.send` never `304`),
+native 65/72 (`res.status()` ignored); `swagger` 24/29 (`plainToInstance` defining no
+fields), 25/29 (documented-only fields counted as validated), native 24/29 (code generation
+dropping that). All changes were reverted afterwards.
 
 ## Startup: `main.ts`
 
@@ -506,6 +571,27 @@ before the 204 `Content-Length` fix, 6 preflight cases per CORS app failed; befo
 dropped them, `cors-options` and `cors-continue` gave 3/9 (each failed start missed the
 handler's stderr line).
 
+## Logger lines
+
+`run.mjs` compares responses; the application's `Logger` lines go to the log.
+`node difftest/logs.mjs` (M10; `--native` for the native build, `--show` to print what
+each scenario wrote) starts real Nest and the binary of a difftest app, sends both the
+requests of `difftest/cases/<app>.json` one after another, and compares, request by
+request, the lines of `new Logger(context)` fields of providers and controllers, of the
+static `Logger` and of Nest's `ExceptionsHandler`, with the lines that continue them. Both
+sides are reduced to `LEVEL [Context] message` (pid and date dropped), stdout's levels
+before stderr's within a request; Nest's own startup contexts and the binary's own lines
+are left out. A `{ timestamp: true }` logger's ` +<ms>ms` is masked to ` +<n>ms`: whether it
+is there is compared, its number is not. One thing more is masked, explicitly: the V8 stack
+frames (`    at ...`) after an `ExceptionsHandler` line for an error that is no
+`HttpException`, which a binary does not have
+([known differences](diagnostics.md#known-differences)).
+
+Five scenarios, **5/5 matched** in both modes (at `d09acd1`): `logger-providers` with every
+level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
+`>=debug` and `error,log`, and `exceptions` (errors logged in `catch` blocks, and the
+`ExceptionsHandler` lines of errors that are no `HttpException`).
+
 ## Observe's log lines
 
 `@nestjs/observe` changes no response while it is unconnected; what it adds is in the
@@ -550,7 +636,7 @@ gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast 
 --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `1012db9`; 41 stop with located diagnostics, one cannot be
+42, measured again at `544d7df` after M10; 41 stop with located diagnostics, one cannot be
 installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -579,12 +665,14 @@ tests, in the job that caches each difftest app's generated cargo project:
 9. `node difftest/observe.mjs --native`
 10. `node difftest/startup.mjs --native`: the `main.ts` startup scenarios
     ([above](#startup-maints)).
+11. `node difftest/logs.mjs --native`: the application's `Logger` lines
+    ([above](#logger-lines)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
 application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
-`node difftest/shutdown.mjs`, `node difftest/observe.mjs` and `node difftest/startup.mjs`
-with no flag. Every app with
+`node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`
+and `node difftest/logs.mjs` with no flag. Every app with
 a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 
