@@ -177,6 +177,7 @@ pub fn json_stringify(
         gap,
         indent: JsString::new(),
         stack: Vec::new(),
+        depth: 0,
     };
     Ok(match writer.property(&JsString::new(), arg(args, 0))? {
         Some(text) => Value::String(text),
@@ -191,10 +192,28 @@ struct Writer<'a, 'b> {
     gap: JsString,
     indent: JsString,
     stack: Vec<usize>,
+    /// Nesting of `property` calls: a replacer can nest without end (`(k, v) => [v]`),
+    /// where V8 throws its stack-overflow `RangeError` at a depth of its stack.
+    depth: usize,
 }
+
+/// How deep `JSON.stringify` may nest before the runtime gives up.
+const DEPTH: usize = 1_000;
 
 impl Writer<'_, '_> {
     fn property(&mut self, key: &JsString, value: Value) -> Result<Option<JsString>, Thrown> {
+        if self.depth > DEPTH {
+            return Err(Thrown::unsupported(format!(
+                "`JSON.stringify()` of values nested more than {DEPTH} deep (V8 throws a stack overflow somewhere deeper)"
+            )));
+        }
+        self.depth += 1;
+        let written = self.serialize(key, value);
+        self.depth -= 1;
+        written
+    }
+
+    fn serialize(&mut self, key: &JsString, value: Value) -> Result<Option<JsString>, Thrown> {
         // `toJSON()`: a `Date`'s is `toISOString()`, `null` for an invalid date.
         let mut value = match value.date_value() {
             Some(time) if time.is_finite() => {

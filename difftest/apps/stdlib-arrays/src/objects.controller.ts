@@ -94,7 +94,7 @@ export class ObjectsController {
       case 'drop':
         return key.startsWith('x') ? undefined : value;
       case 'wrap':
-        return typeof value === 'string' ? [value] : value;
+        return typeof value === 'string' && key !== '0' ? [value] : value;
       case 'root':
         return key === '' ? { wrapped: value, n: 1 } : value;
       case 'key':

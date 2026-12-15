@@ -557,8 +557,9 @@ Other messages:
   ``` `Promise.all()` takes an array here ```, ``only `Promise.resolve(value)` with one argument is supported``,
   ``` `console.table()` is not supported yet ``` (any other `console.*` function)
 - ``` `find()` takes one arrow function here ```, `async callbacks are not supported yet`,
-  `rest parameters of callbacks are not supported yet`, `a callback takes at most three parameters here`,
-  ``functions are supported only as the callback of `find`, `findIndex`, `filter` and `map` ``,
+  `rest parameters of callbacks are not supported yet`, `a callback takes at most three parameters here`
+  (two for `sort`'s comparator and `JSON.stringify`'s replacer, four for `reduce`),
+  ``functions are supported only as the callback of an array method (`map`, `forEach`, `reduce`, `sort`, ...) or another built-in that calls them (`Map.prototype.forEach`, `Array.from`, `JSON.stringify`) ``,
   `assigning a variable of the enclosing method inside a callback is not supported yet`,
   ``only variables, `this.field` and `object.property` can be assigned``
 - `method parameters must be plain ASCII names (no rest parameters) here`
@@ -624,7 +625,28 @@ Other messages:
   `console`/`Logger`. Their methods need a receiver typed `Map`/`ReadonlyMap`/`Set`/
   `ReadonlySet` (or `MapIterator`/`SetIterator` for `next()`): on a receiver typed `any`,
   `x.get()` stays `this call is not supported yet`, since `get`, `set`, `has` and `next`
-  are as often other objects' methods. A method runs on what the receiver is when it runs (a
+  are as often other objects' methods. Arrays, `Object` and `JSON` (M12 slice 4):
+  `Array.prototype` `at`, `concat`, `fill`, `flat`, `includes` (SameValueZero), `indexOf`,
+  `lastIndexOf`, `join` (an array inside itself joins as `''`), `pop`, `shift`, `unshift`,
+  `reverse`, `toReversed`, `slice`, `splice`, and with a callback `forEach`, `every`,
+  `flatMap`, `findLast`, `findLastIndex`, `reduce`/`reduceRight` (V8's `TypeError` for an
+  empty array without an initial value), `sort`/`toSorted` (a port of V8's TimSort: the
+  comparator is called with the same pairs in the same order, its result converted with
+  `ToNumber` and `NaN` read as `0`, so an inconsistent comparator gives V8's order;
+  `undefined`s last; without a comparator by the strings' UTF-16 units) besides the
+  existing `find`, `findIndex`, `filter`, `map`, `some`, `push`. A callback is an arrow
+  function or a top-level function of the application (`list.map(toDto)`, called with every
+  argument, as in Node) and gets `(value, index, array)`; a callback that shortens the
+  array it iterates turns the removed indices into holes as in V8 (`forEach`, `every`,
+  `some`, `filter`, `reduce`, `flatMap` skip them, `find*` read `undefined`); the methods
+  need a receiver typed as an array or tuple (or `any`). `Object.keys`, `Object.values`,
+  `Object.entries` (V8's order: array indices ascending, then the other keys as added;
+  V8's `TypeError` for `null`/`undefined`), `Object.fromEntries` (any iterable above,
+  V8's `TypeError`s), `Object.hasOwn`; `JSON.parse(text)` (V8's `SyntaxError` texts, which
+  can be caught and read) and `JSON.stringify(value, replacer, space)` with a replacer
+  array (the keys to write), a replacer arrow or top-level function (called with
+  `(key, value)` after `toJSON`) or `null`, and an indent (a number up to 10 or the first
+  10 characters of a string). A method runs on what the receiver is when it runs (a
   field typed `string` can hold a number from JSON), also on receivers typed `any`: a
   string, number or boolean gets the method, `null`/`undefined` and values without it get
   V8's `TypeError`, and a value whose prototype has a method nest-ultrafast does not run
@@ -642,14 +664,18 @@ Other messages:
   (a receiver whose type is a union of `Date` with something else),
   ``` `new WeakMap()` is not supported yet ``` (a built-in constructor other than `new Date`,
   `new Map` and `new Set`),
-  ``` `Set.prototype.forEach()` takes an arrow function here ``` (also `Map.prototype.forEach`
-  and the map function of `Array.from`: a method or a function passed by name),
+  ``` `Set.prototype.forEach()` takes an arrow function here ``` (also `Map.prototype.forEach`,
+  the map function of `Array.from`, the array methods' callbacks, `sort`'s comparator and
+  `JSON.stringify`'s replacer: a method of the class or a local function value),
+  ``` a reviver of `JSON.parse()` is not supported yet ```,
+  ``` `Array.prototype.forEach()` is supported on arrays only here; this receiver may be another value ```,
   ``` a replacement function of `replace()` is not supported yet ```,
   ``` `String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object ```
   (a receiver whose type is a union with an object or an array), and
   ``` `Array.prototype.toString()` is not supported yet ``` for any other built-in
   (`Math.fround`, the array, `Date`, `Map`, `Set`, `Object` and `JSON` methods not listed,
-  such as `Map.prototype.getOrInsert` or `Set.prototype.union`)
+  such as `Array.prototype.keys`/`values`/`entries`, `with`, `toSpliced`, `copyWithin`,
+  `Object.freeze`, `Map.prototype.getOrInsert` or `Set.prototype.union`)
 - ``` the `-=` operator is not supported yet ``` (any other operator),
   `this expression is not supported yet` (`void`, tagged templates, ...),
   ``only constant keys are supported in `object[key]` yet``,
@@ -1731,8 +1757,8 @@ the source code does not show it:
   standard-library method call whose receiver is typed `any` (or typed `string` but holding
   another value at run time) runs the method of what the value is, as V8 does. Where that
   value's prototype has the method but nest-ultrafast does not run it for that kind (an
-  array's `includes`, a plain object's `toString`, a method of a class instance), the
-  request answers a 500 and logs ``nest-ultrafast does not support `Array.prototype.includes()` yet``
+  array's `keys`, a plain object's `toString`, a method of a class instance), the
+  request answers a 500 and logs ``nest-ultrafast does not support `Array.prototype.keys()` yet``
   instead of the value Node computes. Values without the method get
   V8's `TypeError` (`x.trim is not a function`, a 500 in both).
   `crates/nest-ultrafast-runtime/tests/builtins.rs` compares the methods with Node on
@@ -1754,6 +1780,24 @@ the source code does not show it:
   `crates/nest-ultrafast-runtime/tests/collections.rs` compares 3,000 generated programs
   (operations with live `for...of` and `forEach` iteration) and the printed form of 1,508
   generated values with Node; `difftest/apps/stdlib-collections` checks them through real
+  requests.
+
+- **Arrays and JSON past what nest-ultrafast holds** (M12). nest-ultrafast's arrays have
+  no holes, so `map()` whose callback shortens the array it maps (V8 leaves holes in the
+  result) answers a 500 and logs
+  ``nest-ultrafast does not support `map()` of an array its callback shortened (V8 leaves holes in the result) yet``.
+  `flat()` of arrays nested more than 1,000 deep and `JSON.stringify` of values nested more
+  than 1,000 deep (also through a replacer that nests without end, such as
+  `(k, v) => [v]`, where V8 throws its stack-overflow `RangeError` at a depth that depends
+  on its stack) answer a 500 and log ``... nested more than 1000 deep ...``.
+  `Object.keys`/`values`/`entries`/`hasOwn` of an object nest-ultrafast holds by reference
+  (an injected class instance, the `@Res()` object, a caught error) answer a 500.
+  `crates/nest-ultrafast-runtime/tests/arrays.rs` compares 3,000 generated `sort`/`toSorted`
+  programs (consistent, inconsistent and non-numeric comparators, comparators that change
+  the array; every comparator call), 1,500 default sorts of mixed values, 3,000 callback
+  programs that change the array they iterate, 4,000 calls of the other array methods,
+  3,000 `JSON.stringify` calls with indents and replacers and 2,000 `Object.fromEntries`/
+  `keys` key orders with Node; `difftest/apps/stdlib-arrays` checks them through real
   requests.
 
 - **`Date` local time outside UTC is refused** (M12). Node computes local time (the
