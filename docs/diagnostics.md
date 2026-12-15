@@ -817,7 +817,9 @@ of another package (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`)
 `new Logger(context, options)`, objects or errors as `Logger` arguments, a `Logger` line
 before `NestFactory.create()`, a RegExp or function `origin`, an options function, CORS
 options from `process.env`, unknown CORS keys, CORS enabled twice, a host that is not a
-string, Swagger setup and other HTTP adapters.
+string, Swagger setup (`SwaggerModule`, `DocumentBuilder`: serving the OpenAPI document
+is not reproduced; the decorators of `@nestjs/swagger` are supported, see NU0010) and
+other HTTP adapters.
 
 Since the M4 quick wins, the bootstrap may also call:
 
@@ -1094,6 +1096,7 @@ checks two things where the package is used:
 | `@nestjs/cache-manager` | `>=12.0.5 <13.0.0` | `cache-manager` `>=7.2.9 <8.0.0`, `keyv` `>=5.6.0 <6.0.0` | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
+| `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
@@ -1122,8 +1125,55 @@ and, with another version installed:
 ```
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0
 ```
+
+**@nestjs/swagger (M10).** Its decorators only record metadata, so the build leaves
+them out ([why](architecture.md#nestjsswagger)) after checking each one in every file
+Node loads: the version (once, at the first decorator), that it is called, where it is
+(a method decorator on a class throws in Node), and its arguments, which run when the
+class is defined and so must only read values that exist then: literals, object and
+array literals, template strings of primitives, functions, module-level bindings
+initialized by then, properties of enums, classes, namespace imports and object
+literal `const`s, and `getSchemaPath()`, `refs()`, `Object.values()`/`Object.keys()`.
+On a provider or a module class they stay NU0001 (`` `@ApiTags` is not supported yet ``).
+The fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` gives (nine of
+its thirteen; the others are NU0006 for `DocumentBuilder`/`SwaggerModule.setup()`, NU0001
+for `@ApiTags()` on a provider, NU0003 for a DTO extending `PartialType()`, and NU0004
+for a `Reflector` read of `swagger/apiOperation`):
+
+```
+error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
+  --> nest-cli.json:6:7
+   = help: remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it
+error[NU0010]: `@ApiProperty()`: `example()` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `const`s and functions (which it does not call) here
+  --> src/cat.dto.ts:14:27
+error[NU0010]: `@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here
+  --> src/cat.dto.ts:18:31
+error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nestjs/swagger reads `name` and warns about `parent` and `kind` when the class is defined
+  --> src/cats.controller.ts:13:10
+error[NU0010]: `@ApiResponse()` takes an object literal of options here: @nestjs/swagger reads its properties and writes `type`, `isArray` and `description` into it when the class is defined
+  --> src/cats.controller.ts:19:16
+error[NU0010]: `@ApiExtension()` takes a key that starts with `x-` (a string literal) here: @nestjs/swagger throws when the class is defined otherwise
+  --> src/cats.controller.ts:20:17
+error[NU0010]: a function `enum` of `@ApiQuery()` is called when the class is defined; pass the enum itself here
+  --> src/cats.controller.ts:21:36
+error[NU0010]: `@ApiLink` of @nestjs/swagger is not supported yet
+  --> src/cats.controller.ts:22:3
+error[NU0004]: `swagger/apiOperation` is metadata that the decorators of @nestjs/swagger write, which the build leaves out; reading it is not supported
+  --> src/doc.guard.ts:9:42
+```
+
+(the `help` of the decorator lines lists what is accepted). Other messages:
+``` `@X` of @nestjs/swagger applies to a class or a method, not to a field ``` (and the
+other places), ``` `@X` must be called: `@X()` ```, ``` `X` is not initialized yet when
+this decorator runs (it is declared later, or in a file that is still loading) ```,
+``` `X` is `undefined` when this decorator runs: its file is still loading (a circular
+import) ```, ``` `X` is not a value of the module scope ```, ``` `X` is a getter, which
+runs code here ```, ``` `@ApiHeaders()` takes an array literal of header options here
+```, and ``` `@X` of @nestjs/swagger is supported on controllers, route handlers, DTOs
+and classes created with `new` only ``` (on a provider's method). The CLI plugin is
+accepted with the swc builder, which only writes `metadata.ts` from it.
 
 **Nest itself.** Nest core is checked the same way, where the application calls
 `NestFactory.create()`: `@nestjs/core` (where `NestFactory` is declared),

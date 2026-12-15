@@ -653,7 +653,9 @@ reproduced like Express's and Nest's, and checked the same way. M5 adds the laye
 packages go into, and three packages: `@nestjs/serve-static`, `@nestjs/cache-manager` and
 `@nestjs/event-emitter`. M9 adds `@nestjs/observe`, which the default `nest new` app
 wires ([below](#nestjsobserve)), and `@nestjs/config`, the package real applications
-use most ([below](#nestjsconfig)).
+use most ([below](#nestjsconfig)). M10 adds the decorators of `@nestjs/swagger`, which
+only record metadata and so have no half in the translator or the runtime
+([below](#nestjsswagger)).
 
 ### One module per package, in each half
 
@@ -707,6 +709,7 @@ registry:
 | configuration factory (M9) | `load: [databaseConfig]`, `ConfigModule.forFeature(catsConfig)` | a module reader's `context.provide(provider)`: an IR `useFactory` provider of the call's module, its function compiled by `compileFactory` like the application's own | `module`: classes whose dependencies are those providers' tokens | the core calls the factory; the package's class gets its value |
 | static module (M9) | `imports: [ConfigModule]` | `staticModules`: one IR `package` record with the method `''`, however often it is imported | `module` of that record | |
 | top-level call (M9) | `export default registerAs('database', () => ({ ... }))` | `topLevel`: allowed at the top level of a file; the reader that uses the result checks the call | | |
+| metadata-only decorator (M10) | `@ApiTags()`, `@ApiProperty()`, `@ApiOkResponse()` | `inert`: where each may be (`on`) and a reader of its arguments; checked in every loaded file by `checkInertDecorators`, then left out by the class readers wherever they accept them | | |
 | start (M9) | `ConfigModule.forRoot()` reading `.env` | | `rust_start` (engine: `start`): what runs before the application's code, from the package's `data` | a function the generated `main()` (or the engine) calls first |
 | factory (M9) | `export const { ObserveModule, ObserveInstrument } = createObserveModule()` | `factories`: a function called once at the top level of a file and destructured; its result's properties are modules (`ObserveModule.forRoot()` is read by `modules.ObserveModule`) or the `instrument` of `NestFactory.create()` (IR `bootstrap.instrument`) | `data` reads `bootstrap.instrument` | a hook of the module's class installs a `log::RequestHook` |
 
@@ -917,6 +920,59 @@ with another `.env`, or none, and Nest reads it where the process runs);
 **evaluating configuration factories in the frontend** (they read `process.env`, which
 only exists at run time); **a mini language for factories** (the core's `useFactory`
 lowering already runs them in both backends).
+
+### @nestjs/swagger
+
+`@nestjs/swagger` (`>=12.1.3 <13.0.0`) is supported for its decorators, which only
+record OpenAPI metadata. Each accepted one was read in the package's source
+(`dist/decorators/*.js`): it calls `Reflect.defineMetadata()` under a `swagger/` key on
+the class, the prototype or the method, and returns what it was given (or nothing), so
+it never replaces a class or a method; nothing registers a route, and no key is one that
+Nest, class-validator or class-transformer reads. Only `SwaggerModule.createDocument()`
+reads that metadata, and serving the document is not reproduced (`SwaggerModule` and
+`DocumentBuilder` in `main.ts` stay NU0006). So the frontend leaves these decorators out
+of the IR (`inert` in `frontend/lib/packages/swagger.mjs`; there is no translator or
+runtime module), and only checks what Node still does when the class is defined:
+
+- **The arguments run.** They must only read values that exist then
+  (`loadTimeProblem` in `frontend/lib/packages/values.mjs`): literals, object and array
+  literals, template strings of primitives, functions (which these decorators do not
+  call, except a function `enum` of `@ApiParam()`/`@ApiQuery()`/`@ApiBody()`/
+  `@ApiHeader()`, which is NU0010), module-level bindings that are initialized at that
+  point of the load order (`LoadOrder.valueAt`, the check decorators already get), and
+  properties of values that cannot be `null` or `undefined` then (enums, classes,
+  namespace imports, object literal `const`s). The calls `getSchemaPath()`, `refs()`,
+  `Object.values()` and `Object.keys()` only read. Anything else (a helper call, `new`,
+  a property of a value that may be missing) is NU0010: evaluating it could act or throw,
+  and the binary would not.
+- **The decorator runs.** It throws or logs for a few shapes, which are NU0010: a method
+  decorator on a class (`descriptor.value` of `undefined`), `@ApiExtension()` without an
+  `x-` key, an object in `@ApiTags()` (a warning for `parent`/`kind`), and an
+  `@ApiResponse()` whose options are not an object literal (it writes `type`, `isArray`
+  and `description` into them, which code reading a shared object would see).
+
+Not accepted: `@ApiLink()` and `@ApiDefaultGetter()` (they read `.prototype` of an
+argument and write metadata on another class), the mapped types (`PartialType`,
+`PickType`, `OmitType`, `IntersectionType` make classes at run time and copy
+class-validator and class-transformer metadata: a DTO extending one is NU0003 like any
+DTO inheritance), a `Reflector` read of a `swagger/` key (NU0004: the metadata is not
+recorded), and the CLI plugin. `nest build` with the tsc or webpack builder runs the
+plugin's transformers (`dist/plugin/visitors`), which add a static
+`_OPENAPI_METADATA_FACTORY()` to each DTO class, returning every field's initializer as
+`default` and its enum as an eager reference (`require("./role.enum").Role`), and an
+`@ApiResponse()` with a `require()`d `type` to each route handler. `@ApiProperty()` calls
+that factory while the class is defined, so field initializers run and files load at
+other points than the source says; the frontend reports the plugin entry of
+`nest-cli.json` (NU0010). The swc builder runs the plugin read-only (it writes
+`metadata.ts` for `SwaggerModule.loadPluginMetadata()`), which changes nothing that runs.
+
+Proof: `difftest/apps/swagger` (controllers, handlers, a DTO under two
+`ValidationPipe`s and a class created with `new`, all decorated). It also showed what a
+documented-only field does to `ValidationPipe`: `plainToInstance()` creates the DTO with
+`new`, so with `useDefineForClassFields` every field exists (as `undefined`) before the
+body's properties are copied; the runtime now does the same (IR `Dto.defineFields`, LIR
+`Dto::define_fields`), which fixes the key order and lets a second pipe with
+`forbidNonWhitelisted` reject the fields the first one defined.
 
 ### Options of `NestFactory.create()`
 
