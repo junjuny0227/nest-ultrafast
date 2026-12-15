@@ -27,5 +27,11 @@
   {"name": "DELETE again: 404", "method": "DELETE", "path": "/cats/1"},
   {"name": "the list after rename and delete", "method": "GET", "path": "/cats"},
   {"name": "no route for the swagger document: Nest's 404", "method": "GET", "path": "/api"},
-  {"name": "no route for the swagger JSON: Nest's 404", "method": "GET", "path": "/api-json"}
+  {"name": "no route for the swagger JSON: Nest's 404", "method": "GET", "path": "/api-json"},
+  {"name": "values: @ApiOperation/@ApiQuery/@ApiProduces with `+`, `[...ROLES]` and `...MIME_TYPES` arguments only document", "method": "GET", "path": "/values"},
+  {"name": "values: HEAD of the same route", "method": "HEAD", "path": "/values"},
+  {"name": "values: Accept text/plain, one of the @ApiProduces() types: the response stays JSON", "method": "GET", "path": "/values", "headers": {"accept": "text/plain"}},
+  {"name": "values: POST validated by a DTO whose @ApiProperty() arguments read shorthands, spreads, [0] and a regex's source", "method": "POST", "path": "/values", "headers": {"content-type": "application/json"}, "body": "{\"industry\": \"1908\", \"leadDays\": 5, \"role\": \"viewer\", \"color\": \"teal\", \"postcode\": \"SW1A 1AA\"}"},
+  {"name": "values: the documented-only field is whitelisted out, the regex `pattern` validates nothing", "method": "POST", "path": "/values", "headers": {"content-type": "application/json"}, "body": "{\"industry\": \"1908\", \"leadDays\": 0, \"postcode\": \"not a postcode\", \"note\": \"x\"}"},
+  {"name": "values: invalid body (the enum and example arguments validate nothing; class-validator does)", "method": "POST", "path": "/values", "headers": {"content-type": "application/json"}, "body": "{\"industry\": 1908, \"leadDays\": -1, \"postcode\": \"SW1\"}"}
 ]

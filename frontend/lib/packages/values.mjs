@@ -233,12 +233,23 @@ const LOAD_TIME_FORMS = 'literals, object and array literals, classes, enums, mo
  * throw while its file loads, as a Problem, or null when evaluating it only reads values
  * that exist then. Decorator arguments run once, when the class is defined; a package
  * decorator that only records metadata is left out of the build, so its arguments must
- * not do anything Node would see: they are literals, object and array literals (no array
- * spread: it iterates), template strings of primitives, functions (not called while the
- * file loads), and reads of module-level bindings that are initialized when `host`'s
- * decorators run (`project.loads`, ../loadorder.mjs), or properties of values that cannot
- * be `null` or `undefined` then (an enum, a class, a namespace import, an object literal
- * `const`). `allowCall(call)` names further calls that only read (`getSchemaPath(X)`).
+ * not do anything Node would see: they are literals, object and array literals, template
+ * strings and `+` of strings, numbers and booleans (judged by their TypeScript types, as
+ * template spans are), functions (not called while the file loads), reads of module-level
+ * bindings that are initialized when `host`'s decorators run (`project.loads`,
+ * ../loadorder.mjs), properties of values that cannot be `null` or `undefined` then
+ * (`valueOf`: an enum, a class, a namespace import, an object or array literal `const`,
+ * followed through its properties, shorthands and literal indexes), `source` and `flags` of
+ * a regular expression literal, and spreads (`[...X]`, `@Dec(...X)`) of an array literal
+ * `const`. A regular expression is only stored: the decorators record their options as
+ * metadata, which the build leaves out.
+ *
+ * Two assumptions, the same for every read here: the application does not change these
+ * `const`s' contents after they are defined (no assignment to their properties, no getter
+ * defined on them), and nothing replaces the built-in array iterator
+ * (`Array.prototype[Symbol.iterator]`, `%ArrayIteratorPrototype%.next`), which a spread
+ * calls. Under them, reading or spreading these values runs no code of the application and
+ * cannot throw. `allowCall(call)` names further calls that only read (`getSchemaPath(X)`).
  */
 export function loadTimeProblem(project, node, host, { allowCall = () => false } = {}) {
   const { checker } = project;
@@ -286,10 +297,30 @@ export function loadTimeProblem(project, node, host, { allowCall = () => false }
       }
       return null;
     }
+    // `[...X]`, `@Dec(...X)`: the built-in array iterator over an array literal `const`.
+    if (ts.isSpreadElement(n)) {
+      const problem = visit(n.expression);
+      if (problem) return problem;
+      const value = valueOf(project, n.expression, host);
+      if (!value?.node || !ts.isArrayLiteralExpression(value.node)) {
+        return new Problem(n, `\`${shorten(n.getText())}\` iterates a value that is not known to be an array when this decorator runs: nest-ultrafast spreads array literal \`const\`s here`);
+      }
+      return null;
+    }
+    // `'a' + B`: concatenation or addition of primitives runs no code and cannot throw.
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      for (const side of [n.left, n.right]) {
+        const problem = visit(side);
+        if (problem) return problem;
+        if (!isScalar(checker.getTypeAtLocation(side))) {
+          return new Problem(side, `\`${shorten(side.getText())}\` is not a string, number or boolean: \`+\` takes only those here (it converts other values by calling their methods, or throws)`);
+        }
+      }
+      return null;
+    }
     if (ts.isArrayLiteralExpression(n)) {
       for (const element of n.elements) {
         if (ts.isOmittedExpression(element)) continue;
-        if (ts.isSpreadElement(element)) return new Problem(element, 'spread elements are not supported here');
         const problem = visit(element);
         if (problem) return problem;
       }
@@ -320,8 +351,13 @@ export function loadTimeProblem(project, node, host, { allowCall = () => false }
     if ((ts.isPropertyAccessExpression(n) && !n.questionDotToken) || (keyed && !n.questionDotToken)) {
       const problem = visit(n.expression);
       if (problem) return problem;
-      if (!nonNullish(checker, n.expression)) {
+      const base = nonNullish(project, n.expression, host);
+      if (!base) {
         return new Problem(n.expression, `\`${shorten(n.expression.getText())}\` could be \`null\` or \`undefined\` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal \`const\`s here`);
+      }
+      // `RegExp.prototype` getters: only the two that turn it back into text.
+      if (base.node && ts.isRegularExpressionLiteral(base.node) && !(ts.isPropertyAccessExpression(n) && ['source', 'flags'].includes(n.name.text))) {
+        return new Problem(n, `\`${shorten(n.getText())}\`: nest-ultrafast reads only \`source\` and \`flags\` of a regular expression here`);
       }
       // `ns.X` of a namespace import names a binding of another file; a static getter runs code.
       const symbol = ts.isPropertyAccessExpression(n) ? resolveSymbol(checker, n) : null;
@@ -342,28 +378,143 @@ export function loadTimeProblem(project, node, host, { allowCall = () => false }
   return visit(node);
 }
 
-/** Whether `node` (already checked by `loadTimeProblem`) cannot be `null` or `undefined` when it is read. */
-function nonNullish(checker, node) {
-  node = unwrap(node);
-  if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
-    const symbol = resolveSymbol(checker, node);
-    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-    if (!declaration) return false;
-    if (ts.isSourceFile(declaration) || ts.isModuleDeclaration(declaration)) return true;
-    if (ts.isClassDeclaration(declaration) || ts.isEnumDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) return true;
-    // An enum member is a string or a number.
-    if (ts.isEnumMember(declaration)) return true;
-    if (ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer) return objectLike(declaration.initializer);
-    // A property of an object literal `const` (`LIMITS.page`), whose value is an object too.
-    if (ts.isPropertyAssignment(declaration) && ts.isPropertyAccessExpression(node) && nonNullish(checker, node.expression)) return objectLike(declaration.initializer);
-    return false;
-  }
-  return objectLike(node);
+/**
+ * Whether `node` (already checked by `loadTimeProblem`) cannot be `null` or `undefined` when
+ * it is read at `at`: its `valueOf`, or null.
+ */
+function nonNullish(project, node, at) {
+  const value = valueOf(project, node, at);
+  if (!value) return null;
+  if (value.declared) return value;
+  const n = value.node;
+  const objectLike = ts.isObjectLiteralExpression(n) || ts.isArrayLiteralExpression(n) || ts.isClassExpression(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n);
+  return objectLike || ts.isRegularExpressionLiteral(n) ? value : null;
 }
 
-function objectLike(node) {
+/**
+ * What `node` evaluates to when it is read at `at` (a class whose decorators run, or the
+ * module-level `const` whose initializer reads it), as far as the build knows it without
+ * running code: `{ node, at }` for the literal it evaluates to (`at`: when that literal was
+ * evaluated), `{ declared: true }` for a class, enum, enum member, function or namespace,
+ * or null. It follows module-level `const`s initialized by then (`project.loads`), and
+ * properties, shorthands (`{ X }`) and literal indexes (`ARR[0]`) of the object and array
+ * literals they hold (`ownProperty`, through spreads of object literals), when TypeScript
+ * took the property's type from an object literal too.
+ */
+function valueOf(project, node, at, depth = 0) {
+  const { checker } = project;
+  if (depth > 64) return null;
   node = unwrap(node);
-  return ts.isObjectLiteralExpression(node) || ts.isArrayLiteralExpression(node) || ts.isClassExpression(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+  if (node.flags & ts.NodeFlags.OptionalChain) return null;
+  if (
+    ts.isObjectLiteralExpression(node) ||
+    ts.isArrayLiteralExpression(node) ||
+    ts.isClassExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isRegularExpressionLiteral(node) ||
+    ts.isStringLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    ts.isNumericLiteral(node)
+  ) {
+    return { node, at };
+  }
+  if (ts.isIdentifier(node)) return declaredValue(project, resolveSymbol(checker, node), at, depth);
+  if (ts.isPropertyAccessExpression(node)) {
+    const base = valueOf(project, node.expression, at, depth + 1);
+    if (!base) return null;
+    const symbol = resolveSymbol(checker, node);
+    if (base.declared) return declaredValue(project, symbol, at, depth);
+    if (!ts.isObjectLiteralExpression(base.node)) return null;
+    // TypeScript took the property's type from an object literal (not from a declared type).
+    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    const fromLiteral = declaration && (ts.isPropertyAssignment(declaration) || ts.isShorthandPropertyAssignment(declaration) || ts.isMethodDeclaration(declaration));
+    if (!fromLiteral || !ts.isObjectLiteralExpression(declaration.parent)) return null;
+    const found = ownProperty(project, base, node.name.text, depth + 1);
+    return found === ABSENT ? null : found;
+  }
+  if (ts.isElementAccessExpression(node) && ts.isNumericLiteral(unwrap(node.argumentExpression))) {
+    const base = valueOf(project, node.expression, at, depth + 1);
+    if (!base?.node || !ts.isArrayLiteralExpression(base.node)) return null;
+    const index = Number(unwrap(node.argumentExpression).text.replace(/_/g, ''));
+    if (!Number.isInteger(index) || index >= base.node.elements.length) return null;
+    const elements = base.node.elements.slice(0, index + 1);
+    // Before a spread or at a hole, the index is not known to hold this element.
+    if (elements.some((e) => ts.isSpreadElement(e) || ts.isOmittedExpression(e))) return null;
+    return valueOf(project, elements[index], base.at, depth + 1);
+  }
+  return null;
+}
+
+const ABSENT = { absent: true };
+
+/**
+ * The value of the own property `key` of the object literal `object` (`{ node, at }`): the
+ * last entry of that name wins, and a spread (`...X`) before it copies `X`'s own properties
+ * when `X` is an object literal too. `ABSENT` when it has no such property, null when the
+ * build cannot know (a computed key, a getter, a spread of anything else).
+ */
+function ownProperty(project, { node: object, at }, key, depth) {
+  if (depth > 64 || key === '__proto__') return null;
+  for (let i = object.properties.length - 1; i >= 0; i--) {
+    const property = object.properties[i];
+    if (ts.isSpreadAssignment(property)) {
+      const source = valueOf(project, property.expression, at, depth + 1);
+      if (!source?.node || !ts.isObjectLiteralExpression(source.node)) return null;
+      const found = ownProperty(project, source, key, depth + 1);
+      if (found !== ABSENT) return found;
+      continue;
+    }
+    const name = propertyKey(property.name);
+    if (name === null) return null;
+    if (name !== key) continue;
+    if (ts.isPropertyAssignment(property)) return valueOf(project, property.initializer, at, depth + 1);
+    if (ts.isShorthandPropertyAssignment(property)) {
+      return declaredValue(project, aliased(project.checker, project.checker.getShorthandAssignmentValueSymbol(property)), at, depth + 1);
+    }
+    if (ts.isMethodDeclaration(property)) return { declared: true };
+    return null;
+  }
+  return ABSENT;
+}
+
+/** The key a property name stands for, or null when it is computed from something else. */
+function propertyKey(name) {
+  const node = ts.isComputedPropertyName(name) ? unwrap(name.expression) : name;
+  if (ts.isIdentifier(node) && !ts.isComputedPropertyName(name)) return node.text;
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
+  if (ts.isNumericLiteral(node)) return String(Number(node.text.replace(/_/g, '')));
+  return null;
+}
+
+/** The value of a declared binding read at `at` (see `valueOf`), or null. */
+function declaredValue(project, symbol, at, depth) {
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  if (!declaration) return null;
+  if (ts.isSourceFile(declaration) || ts.isModuleDeclaration(declaration) || ts.isEnumMember(declaration)) return { declared: true };
+  const declares = ts.isClassDeclaration(declaration) || ts.isEnumDeclaration(declaration) || ts.isFunctionDeclaration(declaration);
+  if (declaration.getSourceFile().isDeclarationFile) return declares ? { declared: true } : null;
+  if (!isModuleLevel(declaration) || !initializedAt(project, at, declaration)) return null;
+  if (declares) return { declared: true };
+  if (ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const && declaration.initializer) {
+    return valueOf(project, declaration.initializer, declaration, depth + 1);
+  }
+  return null;
+}
+
+/**
+ * Whether the module-level `declaration` is initialized when `at` is evaluated: a class's
+ * decorators (`project.loads.valueAt`, as for the decorator's own reads), or a `const`
+ * initializer, which runs after the declarations above it in its file and after the files
+ * that finished loading before its file began.
+ */
+function initializedAt(project, at, declaration) {
+  if (ts.isClassLike(at) || declaration.getSourceFile() !== at.getSourceFile()) return project.loads.valueAt(at, declaration) === 'class';
+  return ts.isFunctionDeclaration(declaration) || declaration.end <= at.pos;
+}
+
+function aliased(checker, symbol) {
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
 /** A declaration of the module scope: a top-level class, enum, function or variable. */
@@ -378,6 +529,12 @@ function isModuleLevel(declaration) {
 function isPrimitive(type) {
   if (type.isUnion()) return type.types.every(isPrimitive);
   return Boolean(type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined));
+}
+
+/** A type whose values `+` adds or joins without running code or throwing (no bigint: `1n + 1` throws). */
+function isScalar(type) {
+  if (type.isUnion()) return type.types.every(isScalar);
+  return Boolean(type.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined));
 }
 
 /** A global of the language or of `@types/node`, not a local of the same name. */
