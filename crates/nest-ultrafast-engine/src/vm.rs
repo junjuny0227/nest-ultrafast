@@ -716,7 +716,11 @@ fn global(function: GlobalFunction, args: Vec<Value>) -> Result<Value, Thrown> {
             js::object_assign(&target, args.get(1..).unwrap_or_default())?
         }
         GlobalFunction::ProcessEnv => nest_ultrafast_runtime::env::read(&first())?,
-        GlobalFunction::Log { level: l, instance } => {
+        GlobalFunction::Log {
+            level: l,
+            instance,
+            timestamp,
+        } => {
             let mut args = args;
             if instance {
                 let context = if args.is_empty() {
@@ -724,9 +728,9 @@ fn global(function: GlobalFunction, args: Vec<Value>) -> Result<Value, Thrown> {
                 } else {
                     args.remove(0)
                 };
-                log::call(level(l), Some(&context), args)?
+                log::call(level(l), Some(&context), timestamp, args)?
             } else {
-                log::call(level(l), None, args)?
+                log::call(level(l), None, false, args)?
             }
         }
     })

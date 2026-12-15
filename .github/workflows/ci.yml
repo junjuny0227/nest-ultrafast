@@ -84,6 +84,11 @@ jobs:
       - name: native-mode startup difftest
         run: node difftest/startup.mjs --native
 
+      # The lines the application's own Loggers write at startup and per request
+      # (fields `new Logger(context)` of providers and controllers), against Nest.
+      - name: native-mode logger difftest
+        run: node difftest/logs.mjs --native
+
   # Engine mode, the default (`nest-ultrafast build`): the prebuilt engine plus each
   # app's lowered program, no cargo per app. Every app with a cases file runs, so a new
   # app is guarded without touching this file. A job of its own so the release build
@@ -142,6 +147,9 @@ jobs:
 
       - name: engine-mode startup difftest
         run: node difftest/startup.mjs
+
+      - name: engine-mode logger difftest
+        run: node difftest/logs.mjs
 
       # On failure: what each engine-mode dist/app is and what it does when started alone.
       # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),

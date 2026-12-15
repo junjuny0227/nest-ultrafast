@@ -298,6 +298,65 @@ fn unsupported_parameter_forms_fail_the_build_with_every_location() {
     assert!(stderr.contains("(7 errors)"), "{stderr}");
 }
 
+/// `Logger` forms outside what is translated: a context or options not known when the
+/// application is built, objects, errors and `any`/`unknown` values as arguments, other
+/// methods, and the logger as a value. Each a diagnostic at its location.
+#[test]
+fn unsupported_logger_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-logger");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "src/cats.controller.ts:8:39",
+            "`this` is not supported here",
+        ),
+        (
+            "src/cats.controller.ts:9:59",
+            "the `timestamp` option must be `true` or `false` written here",
+        ),
+        (
+            "src/cats.controller.ts:10:54",
+            "the options of `new Logger(context, options)` must be written here: `{ timestamp: true }`",
+        ),
+        (
+            "src/cats.controller.ts:14:21",
+            "printing an object or an error with Nest's logger is not supported yet: `ConsoleLogger` prints an object with `util.inspect` (a plain object after the message as structured params) and an error with its stack",
+        ),
+        (
+            "src/cats.controller.ts:20:21",
+            "a `Logger` argument typed `any` or `unknown` is not supported: it may hold an error or an object, which Nest's `ConsoleLogger` prints with its stack or with `util.inspect`, and nest-ultrafast does not reproduce those",
+        ),
+        (
+            "src/cats.controller.ts:25:33",
+            "a `Logger` argument typed `any` or `unknown` is not supported: it may hold an error or an object, which Nest's `ConsoleLogger` prints with its stack or with `util.inspect`, and nest-ultrafast does not reproduce those",
+        ),
+        (
+            "src/cats.controller.ts:29:33",
+            "printing an object or an error with Nest's logger is not supported yet: `ConsoleLogger` prints an object with `util.inspect` (a plain object after the message as structured params) and an error with its stack",
+        ),
+        (
+            "src/cats.controller.ts:33:12",
+            "`isLevelEnabled()` of `Logger` is not supported yet",
+        ),
+        (
+            "src/cats.controller.ts:37:20",
+            "`this.logger` is a `Logger` of @nestjs/common: only its lines can be written here (`this.logger.log(...)`)",
+        ),
+        (
+            "src/cats.controller.ts:42:5",
+            "`flush()` of `Logger` is not supported yet",
+        ),
+    ];
+    for (location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[NU0004]: {message}\n  --> {location}\n")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(10 errors)"), "{stderr}");
+}
+
 #[test]
 fn unsupported_pipeline_forms_fail_the_build_with_every_location() {
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-pipeline");

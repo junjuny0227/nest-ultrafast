@@ -1006,17 +1006,21 @@ impl<'p> Printer<'p> {
             GlobalFunction::ProcessEnv => {
                 format!("nest_ultrafast_runtime::env::read({})?", first().by_ref())
             }
-            GlobalFunction::Log { level, instance } => {
+            GlobalFunction::Log {
+                level,
+                instance,
+                timestamp,
+            } => {
                 let level = log_level(level);
                 if instance {
                     format!(
-                        "nest_ultrafast_runtime::log::call({level}, Some({}), vec![{}])?",
+                        "nest_ultrafast_runtime::log::call({level}, Some({}), {timestamp}, vec![{}])?",
                         first().by_ref(),
                         Self::values(args.get(1..).unwrap_or_default())
                     )
                 } else {
                     format!(
-                        "nest_ultrafast_runtime::log::call({level}, None, vec![{}])?",
+                        "nest_ultrafast_runtime::log::call({level}, None, false, vec![{}])?",
                         Self::values(&args)
                     )
                 }

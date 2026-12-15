@@ -1,0 +1,209 @@
+#!/usr/bin/env node
+// Logger check: the lines an application's own `Logger`s write while it starts and
+// while it answers requests, compared with real Nest. Each scenario starts real Nest
+// and the nest-ultrafast binary of a difftest app, sends both the requests of
+// `difftest/cases/<app>.json` one after another (the requests difftest/run.mjs
+// compares the answers of), and compares, request by request, what each wrote: the
+// lines of `new Logger(context)` fields of providers and controllers, of the static
+// `Logger`, and of Nest's own `ExceptionsHandler`, with the stacks and the lines that
+// continue a message.
+//
+// Real Nest writes `[Nest] <pid>  - <date>     LOG [Context] message`, VERBOSE, DEBUG,
+// LOG and WARN on stdout and ERROR and FATAL (with what continues them, such as a
+// stack) on stderr; the binary writes `nest-ultrafast: LOG [Context] message`, all on
+// stderr. Both are reduced to `LOG [Context] message` (pid and date dropped, nothing
+// else), a record per line written, with the lines that continue it; stdout's
+// levels before stderr's within a request, each in the order written. A `Logger`
+// made with `{ timestamp: true }` ends its lines with ` +<ms>ms`: the number is masked
+// (` +<n>ms`), whether it is there is compared. The lines of Nest's own startup
+// (`NestFactory`, `InstanceLoader`, `RoutesResolver`, `RouterExplorer`,
+// `NestApplication`), which the binary does not print
+// (docs/diagnostics.md#known-differences), are left out, as are the binary's own
+// lines (where it listens).
+//
+//   node difftest/logs.mjs            # engine mode
+//   node difftest/logs.mjs --native   # the apps built with `build --native`
+//   node difftest/logs.mjs --show     # also what each scenario printed
+
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildOracle, run } from './lib.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const apps = path.join(root, 'difftest', 'apps');
+const casesDir = path.join(root, 'difftest', 'cases');
+
+/** `env` adds variables to both processes. */
+export const SCENARIOS = [
+  { name: 'every level enabled', app: 'logger-providers' },
+  { name: 'NEST_LOG_LEVEL=warn: no startup line, so the first timed line has no time', app: 'logger-providers', env: { NEST_LOG_LEVEL: 'warn' } },
+  { name: 'NEST_LOG_LEVEL=>=debug: verbose is filtered out', app: 'logger-providers', env: { NEST_LOG_LEVEL: '>=debug' } },
+  { name: 'NEST_LOG_LEVEL=error,log: a list', app: 'logger-providers', env: { NEST_LOG_LEVEL: 'error,log' } },
+];
+
+const SETTLE_MS = 150;
+const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
+const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) (.*)$`);
+const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (.*)$`);
+const NEST_CONTEXTS = ['NestFactory', 'InstanceLoader', 'RoutesResolver', 'RouterExplorer', 'NestApplication'];
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function canConnect(port) {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1');
+    socket.once('connect', () => {
+      socket.destroy();
+      resolve(true);
+    });
+    socket.once('error', () => resolve(false));
+  });
+}
+
+function send(port, { method, path: target, headers = {}, body }) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, method, path: target, headers, agent: false }, (res) => {
+      res.on('data', () => {});
+      res.on('end', resolve);
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+/**
+ * The output split into records: a logger line and the lines after it that continue
+ * it (a message over several lines, a stack). `binary` says whose output it is.
+ */
+function records(text, stream, binary) {
+  const out = [];
+  for (const raw of text.split('\n').slice(0, -1)) {
+    const match = binary ? BINARY_LINE.exec(raw) : NEST_LINE.exec(raw);
+    if (match) {
+      const [, level, rest] = match;
+      const context = /^\[([^\]]*)\] /.exec(rest)?.[1];
+      out.push({ stream: binary ? (['ERROR', 'FATAL'].includes(level) ? 1 : 0) : stream, skip: NEST_CONTEXTS.includes(context), lines: [`${level} ${rest}`] });
+    } else if (binary && raw.startsWith('nest-ultrafast: ')) {
+      // The binary's own line (where it listens): no logger line.
+      out.push({ stream, skip: true, lines: [raw] });
+    } else if (out.length > 0) {
+      out.at(-1).lines.push(raw);
+    } else {
+      out.push({ stream, skip: false, lines: [raw] });
+    }
+  }
+  return out;
+}
+
+/** What was written since `from`, as compared: stdout's records, then stderr's. */
+function normalize(out, from, binary) {
+  const all = [
+    ...records(out.stdout.slice(from.stdout), 0, binary),
+    ...records(out.stderr.slice(from.stderr), 1, binary),
+  ];
+  return all
+    .filter((record) => !record.skip)
+    .sort((a, b) => a.stream - b.stream)
+    .map((record) => record.lines.join('\n').replace(/ \+\d+ms$/gm, ' +<n>ms'));
+}
+
+/** Starts `command`, sends the requests and returns the lines of startup, then of each request. */
+async function logsOf(appDir, command, args, env, requests) {
+  const port = await freePort();
+  const child = spawn(command, args, { cwd: appDir, env: { ...process.env, ...env, PORT: String(port), NO_COLOR: '1' } });
+  const out = { stdout: '', stderr: '', last: Date.now() };
+  child.stdout.on('data', (chunk) => {
+    out.stdout += chunk;
+    out.last = Date.now();
+  });
+  child.stderr.on('data', (chunk) => {
+    out.stderr += chunk;
+    out.last = Date.now();
+  });
+  const ended = new Promise((resolve) => child.once('exit', resolve));
+  const settle = async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    while (Date.now() - out.last < SETTLE_MS) await new Promise((resolve) => setTimeout(resolve, 20));
+    return { stdout: out.stdout.length, stderr: out.stderr.length };
+  };
+  try {
+    const deadline = Date.now() + 15_000;
+    while (!(await canConnect(port))) {
+      if (child.exitCode !== null || child.signalCode !== null || Date.now() > deadline) {
+        throw new Error(`${command} did not listen on ${port}:\n${out.stderr}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    const groups = [];
+    let from = { stdout: 0, stderr: 0 };
+    let to = await settle();
+    groups.push({ at: 'startup', lines: normalize({ stdout: out.stdout.slice(0, to.stdout), stderr: out.stderr.slice(0, to.stderr) }, from, command !== process.execPath) });
+    for (const request of requests) {
+      from = to;
+      await send(port, request);
+      to = await settle();
+      const slice = { stdout: out.stdout.slice(0, to.stdout), stderr: out.stderr.slice(0, to.stderr) };
+      groups.push({ at: `${request.method} ${request.path}`, lines: normalize(slice, from, command !== process.execPath) });
+    }
+    return groups;
+  } finally {
+    child.kill('SIGKILL');
+    await ended;
+  }
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const native = args.includes('--native');
+  if (native && args.includes('--engine')) throw new Error('--native and --engine are two modes: pick one');
+  const only = args.filter((arg) => !arg.startsWith('--'));
+  const scenarios = only.length > 0 ? SCENARIOS.filter((s) => only.includes(s.app)) : SCENARIOS;
+  console.log(native ? 'native mode' : 'engine mode');
+  if (!native) run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
+  for (const app of [...new Set(scenarios.map((s) => s.app))]) {
+    const appDir = path.join(apps, app);
+    buildOracle(appDir);
+    run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...(native ? ['--native'] : []), '--app', appDir], root, 'nest-ultrafast build');
+  }
+  let failed = 0;
+  for (const scenario of scenarios) {
+    const appDir = path.join(apps, scenario.app);
+    const requests = JSON.parse(fs.readFileSync(path.join(casesDir, `${scenario.app}.json`), 'utf8'));
+    const env = scenario.env ?? {};
+    const nest = await logsOf(appDir, process.execPath, ['dist/main.js'], env, requests);
+    const ours = await logsOf(appDir, path.join(appDir, 'dist', 'app'), [], env, requests);
+    const lines = nest.reduce((n, group) => n + group.lines.length, 0);
+    const different = nest.filter((group, i) => JSON.stringify(group) !== JSON.stringify(ours[i]));
+    console.log(`${different.length === 0 ? 'ok  ' : 'FAIL'} ${scenario.name}: ${lines} lines in ${nest.length} groups`);
+    if (args.includes('--show')) console.log(JSON.stringify(nest, null, 1));
+    if (different.length > 0) {
+      failed += 1;
+      for (const group of different) {
+        const theirs = ours.find((g) => g.at === group.at);
+        console.log(`     ${group.at}`);
+        console.log(`       nest:           ${JSON.stringify(group.lines)}`);
+        console.log(`       nest-ultrafast: ${JSON.stringify(theirs?.lines)}`);
+      }
+    }
+  }
+  console.log(`${scenarios.length - failed}/${scenarios.length} matched`);
+  process.exitCode = failed > 0 ? 1 : 0;
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 2;
+});

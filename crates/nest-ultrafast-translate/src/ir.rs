@@ -972,11 +972,14 @@ pub enum Expr {
     },
     /// A line of `@nestjs/common`'s `Logger`: `logger.warn(args)` of `new
     /// Logger(context)` (`logger`: the context, `undefined` for `new Logger()`), or the
-    /// static `Logger.warn(args)` (`logger` none).
+    /// static `Logger.warn(args)` (`logger` none). `timestamp`: the `Logger` was made
+    /// with `{ timestamp: true }` (a field of a provider: `new Logger(X.name, options)`).
     Log {
         level: nest_ultrafast_lir::LogLevel,
         #[serde(default)]
         logger: Option<Box<Expr>>,
+        #[serde(default)]
+        timestamp: bool,
         args: Vec<Expr>,
     },
     /// `app.useLogger(setting)`; `context` is that of `new Logger(context)`.

@@ -1065,11 +1065,14 @@ pub enum GlobalFunction {
     ProcessEnv,
     /// A line of `@nestjs/common`'s `Logger`: `logger.log(...)` of a `new
     /// Logger(context)` (`instance`: the first value is the context, then the call's
-    /// arguments) or the static `Logger.log(...)` (the arguments only).
+    /// arguments) or the static `Logger.log(...)` (the arguments only). `timestamp`:
+    /// the `Logger` was made with `{ timestamp: true }`.
     #[serde(rename_all = "camelCase")]
     Log {
         level: LogLevel,
         instance: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        timestamp: bool,
     },
 }
 

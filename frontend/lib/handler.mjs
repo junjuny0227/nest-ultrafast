@@ -11,7 +11,11 @@
 // `findIndex`, `filter` and `map` (with an arrow function), and the calls `String(x)`,
 // `Number(x)`, `JSON.stringify(x)`, `Promise.resolve(x)`, `Promise.all(array)` and
 // `console.log(...)` (and `info`, `debug`, `error`, `warn`), and reads of
-// `process.env.NAME`.
+// `process.env.NAME`. The lines of `@nestjs/common`'s `Logger`: `this.logger.log(...)`
+// (and `error`, `warn`, `debug`, `verbose`, `fatal`) of a field `logger = new
+// Logger(context, { timestamp })`, and the static `Logger.log(...)`, with arguments
+// typed as strings, numbers, booleans, `null` or `undefined` (an object or an error
+// prints with `util.inspect` or its stack, which is not reproduced).
 //
 // Promises: a promise can only be awaited, returned (from a method whose return type
 // is a promise, or a route handler, which Nest awaits), or passed to `Promise.all` /
@@ -119,6 +123,7 @@ const NEST_METADATA_KEYS = new Set([
 ]);
 
 const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'error', 'warn']);
+const LOG_LEVELS = ['log', 'error', 'warn', 'debug', 'verbose', 'fatal'];
 
 class Unsupported extends Error {
   constructor(node, message, help, code = Code.HANDLER_BODY) {
@@ -251,6 +256,30 @@ export function compileInitializer({ program, checker }, expression, bag) {
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
   compiler.assigned = new Set();
   return compiler.run(bag, () => compiler.expression(expression));
+}
+
+/** `Logger` of @nestjs/common, by its identifier. */
+function isNestLogger(checker, node) {
+  node = unwrap(node);
+  return ts.isIdentifier(node) && packageExport(checker, node, ['@nestjs/common'])?.name === 'Logger';
+}
+
+/** `new Logger(...)` of @nestjs/common: the expression, else null. */
+export function newNestLogger(checker, node) {
+  node = unwrap(node);
+  return ts.isNewExpression(node) && isNestLogger(checker, node.expression) ? node : null;
+}
+
+/**
+ * A field's `new Logger(context, options)` of @nestjs/common: `{ context, timestamp }`
+ * (the IR of the context, read when each line is written, and the `timestamp`
+ * option), or null after a diagnostic.
+ */
+export function compileLogger({ program, checker }, created, bag) {
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = new Set();
+  compiler.constants = true;
+  return compiler.run(bag, () => compiler.newLogger(created));
 }
 
 /**
@@ -830,6 +859,9 @@ class Compiler {
     const owner = this.owner;
     if (!owner) throw new Unsupported(node, '`this` is not supported here');
     if (owner.fields.has(name)) return { kind: 'field', name };
+    if (owner.loggers?.has(name)) {
+      throw new Unsupported(node, `\`this.${name}\` is a \`Logger\` of @nestjs/common: only its lines can be written here (\`this.${name}.log(...)\`)`, LOGGER_HELP);
+    }
     if (owner.deps.has(name)) {
       throw new Unsupported(node, `\`this.${name}\` is an injected provider: only its methods can be called (\`this.${name}.method()\`)`, THIS_HELP);
     }
@@ -927,6 +959,12 @@ class Compiler {
       if (isThis(receiver) && this.owner?.methods.has(name)) {
         return this.methodCall(node, { kind: 'this' }, this.owner.declaration, this.owner.methods.get(name));
       }
+      // `this.logger.log(...)` of a field `logger = new Logger(...)`
+      if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name) && this.owner?.loggers?.has(receiver.name.text)) {
+        return this.logCall(node, name, this.owner.loggers.get(receiver.name.text));
+      }
+      // `Logger.log(...)`
+      if (isNestLogger(this.checker, receiver)) return this.logCall(node, name, null);
       // `this.dependency.method(...)`
       if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
         const dependency = receiver.name.text;
@@ -1165,6 +1203,86 @@ class Compiler {
   }
 
   /** `new Entity(...)` of a class of the application without decorators ([`compileEntities`]). */
+  /**
+   * A line of `Logger`: `this.logger.<level>(...)` of a field's `logger` (`{ context,
+   * timestamp }`), or the static `Logger.<level>(...)` (`logger` null).
+   */
+  logCall(node, method, logger) {
+    if (!LOG_LEVELS.includes(method)) {
+      throw new Unsupported(node.expression, `\`${method}()\` of \`Logger\` is not supported yet`, LOGGER_HELP);
+    }
+    for (const arg of node.arguments) {
+      const type = this.checker.getTypeAtLocation(arg);
+      const parts = type.isUnion() ? type.types : [type];
+      if (parts.some((t) => t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) {
+        throw new Unsupported(
+          arg,
+          "a `Logger` argument typed `any` or `unknown` is not supported: it may hold an error or an object, which Nest's `ConsoleLogger` prints with its stack or with `util.inspect`, and nest-ultrafast does not reproduce those",
+          LOGGER_HELP,
+        );
+      }
+      const primitive = (t) => (t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) !== 0;
+      if (!parts.every(primitive)) {
+        throw new Unsupported(
+          arg,
+          "printing an object or an error with Nest's logger is not supported yet: `ConsoleLogger` prints an object with `util.inspect` (a plain object after the message as structured params) and an error with its stack",
+          LOGGER_HELP,
+        );
+      }
+    }
+    const args = node.arguments.map((arg) => this.expression(arg));
+    if (!logger) return { kind: 'log', level: method, args };
+    return { kind: 'log', level: method, logger: logger.context, timestamp: logger.timestamp, args };
+  }
+
+  /** `new Logger(context, options)` of @nestjs/common: `{ context, timestamp }`. */
+  newLogger(created) {
+    const [context, options, ...rest] = created.arguments ?? [];
+    if (rest.length > 0) throw new Unsupported(rest[0], '`new Logger()` takes a context and options', LOGGER_HELP);
+    for (const arg of created.arguments ?? []) {
+      if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet', LOGGER_HELP);
+    }
+    let timestamp = false;
+    if (options) {
+      const value = unwrap(options);
+      if (!ts.isObjectLiteralExpression(value)) {
+        throw new Unsupported(options, 'the options of `new Logger(context, options)` must be written here: `{ timestamp: true }`', LOGGER_HELP);
+      }
+      for (const property of value.properties) {
+        const key = ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
+        if (key !== 'timestamp') throw new Unsupported(property, '`timestamp` is the only option of `new Logger(context, options)`', LOGGER_HELP);
+        const flag = unwrap(property.initializer);
+        if (flag.kind === ts.SyntaxKind.TrueKeyword) timestamp = true;
+        else if (flag.kind === ts.SyntaxKind.FalseKeyword) timestamp = false;
+        else throw new Unsupported(property.initializer, 'the `timestamp` option must be `true` or `false` written here', LOGGER_HELP);
+      }
+    }
+    if (!context) return { context: { kind: 'undefined' }, timestamp };
+    return { context: this.loggerContext(context), timestamp };
+  }
+
+  /**
+   * The context of `new Logger(context)`: `X.name` of a class of the application, or a
+   * string known when the application is built (a literal, a `const`, a template of
+   * them).
+   */
+  loggerContext(node) {
+    node = unwrap(node);
+    if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.name) && node.name.text === 'name' && ts.isIdentifier(unwrap(node.expression))) {
+      const declaration = resolveSymbol(this.checker, unwrap(node.expression))?.declarations?.find(ts.isClassDeclaration);
+      if (declaration && !isFromPackage(declaration)) {
+        const ownName = declaration.members.some((m) => m.name && ts.isIdentifier(m.name) && m.name.text === 'name' && (ts.getModifiers(m) ?? []).some((x) => x.kind === ts.SyntaxKind.StaticKeyword));
+        if (!declaration.name || ownName) throw new Unsupported(node, 'the context of `new Logger(X.name)` needs a class with a name of its own here', LOGGER_HELP);
+        return this.string(node, declaration.name.text);
+      }
+    }
+    const parts = (t) => (t.isUnion() ? t.types : [t]);
+    if (!parts(this.checker.getTypeAtLocation(node)).every((t) => t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined))) {
+      throw new Unsupported(node, 'the context of `new Logger(context)` must be a string here: `X.name` of a class, a literal or a `const`', LOGGER_HELP);
+    }
+    return this.expression(node);
+  }
+
   newExpression(node) {
     const callee = unwrap(node.expression);
     const declaration = ts.isIdentifier(callee) ? classDeclarationOf(this.checker, callee) : null;
@@ -1602,6 +1720,8 @@ const SUBSET_HELP =
 const PROMISE_HELP =
   'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
+const LOGGER_HELP =
+  'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, not objects or errors';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, for example `throw new NotFoundException()`';
 const ENHANCER_HELP =

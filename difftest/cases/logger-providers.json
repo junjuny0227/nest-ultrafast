@@ -1,0 +1,12 @@
+[
+  {"name": "timed lines first: the time since the startup lines", "method": "GET", "path": "/logs/timestamp"},
+  {"name": "every level", "method": "GET", "path": "/logs/levels"},
+  {"name": "context overrides, loggers without a context, static lines", "method": "GET", "path": "/logs/contexts"},
+  {"name": "numbers, booleans, null, undefined, templates", "method": "GET", "path": "/logs/values?n=21"},
+  {"name": "values without n (NaN)", "method": "GET", "path": "/logs/values"},
+  {"name": "values with a non-number n", "method": "GET", "path": "/logs/values?n=abc"},
+  {"name": "a provider's lines", "method": "POST", "path": "/logs/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\":\"Tom\"}"},
+  {"name": "a provider's lines, again", "method": "POST", "path": "/logs/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\":\"Felix\"}"},
+  {"name": "a warn line, then a 400", "method": "POST", "path": "/logs/cats", "headers": {"content-type": "application/json"}, "body": "{}"},
+  {"name": "timed lines again", "method": "GET", "path": "/logs/timestamp"}
+]

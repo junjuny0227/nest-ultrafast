@@ -8,6 +8,7 @@ import {
   compileFactory,
   compileFunction,
   compileInitializer,
+  compileLogger,
   compileParamFactory,
   constantStatus,
   createdDecorator,
@@ -15,6 +16,7 @@ import {
   INHERITED_NAMES,
   isAsync,
   metadataKeyOf,
+  newNestLogger,
   paramDecoratorOf,
   parameterKind,
   parameterName,
@@ -715,12 +717,15 @@ class AppReader {
       deps: new Map(),
       /** Dependencies typed with a package's injectable: name -> `{ specifier, name, methods }`. */
       packageTypes: new Map(),
+      /** Fields `logger = new Logger(...)` of @nestjs/common: name -> `{ context, timestamp }`. */
+      loggers: new Map(),
       methods: new Map(),
       idOf: (target) => this.ids.idOf(target),
     };
     const deps = [];
     const propertyDeps = [];
     const fieldMembers = [];
+    const loggerMembers = [];
     const methodMembers = [];
     for (const member of declaration.members) {
       if (ts.isConstructorDeclaration(member)) {
@@ -741,6 +746,12 @@ class AppReader {
         propertyDeps.push(member);
       } else if (ts.isPropertyDeclaration(member)) {
         if (!this.checkMember(member, 'fields')) continue;
+        // `private readonly logger = new Logger(Cats.name)`: its lines are written by
+        // the runtime's logger, so it is no field of the instance.
+        if (member.initializer && newNestLogger(this.checker, member.initializer)) {
+          loggerMembers.push(member);
+          continue;
+        }
         owner.fields.add(member.name.text);
         fieldMembers.push(member);
       } else if (ts.isMethodDeclaration(member)) {
@@ -758,6 +769,11 @@ class AppReader {
       if (!dep) continue;
       deps.push(dep.ir);
       this.ownDependency(owner, dep);
+    }
+    for (const member of loggerMembers) {
+      const logger = compileLogger(project, newNestLogger(this.checker, member.initializer), bag);
+      // After a diagnostic, its lines are still read (their own diagnostics).
+      owner.loggers.set(member.name.text, logger ?? { context: { kind: 'undefined' }, timestamp: false });
     }
     const fields = [];
     for (const member of fieldMembers) {

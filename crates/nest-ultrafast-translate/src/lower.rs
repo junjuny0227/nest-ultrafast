@@ -1836,6 +1836,7 @@ impl Builder<'_, '_> {
             Expr::Log {
                 level,
                 logger,
+                timestamp,
                 args,
             } => {
                 if let Some(context) = logger {
@@ -1846,6 +1847,7 @@ impl Builder<'_, '_> {
                     function: lir::GlobalFunction::Log {
                         level: *level,
                         instance: logger.is_some(),
+                        timestamp: *timestamp,
                     },
                     argc: args.len() as u32 + u32::from(logger.is_some()),
                 });

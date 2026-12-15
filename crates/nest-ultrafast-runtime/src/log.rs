@@ -16,6 +16,14 @@
 //! level prints. With `bufferLogs` ([`start`]) the calls wait in a buffer, and run as
 //! the logger then is when it is flushed ([`flush`]).
 //!
+//! **Loggers of providers.** `new Logger(context)` held in a field of a provider or
+//! controller (`private readonly logger = new Logger(Cats.name)`) writes through the
+//! same [`call`] as the bootstrap's: the levels, the override and the buffer above
+//! apply to it as to any `Logger`. `new Logger(context, { timestamp: true })` ends its
+//! lines with ` +<ms>ms`, the time since any `ConsoleLogger` last printed a line
+//! (`ConsoleLogger.lastTimestampAt`, one for the process). Nest's own startup lines,
+//! which the binary does not print, count as printed lines there ([`nest_lines`]).
+//!
 //! **Lines written while a request runs.** A package may change those, as
 //! `@nestjs/observe` patches `ConsoleLogger` so that every line written inside a
 //! request ends with the request's trace id. It does so through one extension point:
@@ -31,7 +39,11 @@
 use std::{
     cell::RefCell,
     io::Write,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicI64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use crate::{
@@ -142,9 +154,11 @@ enum Target {
 /// One call of a `Logger` method, as the buffer keeps it.
 #[derive(Clone, Debug)]
 enum Call {
-    /// `logger.<level>(...args)` of a `Logger` with this context (`None`: none).
+    /// `logger.<level>(...args)` of a `Logger` with this context (`None`: none) and
+    /// its `timestamp` option.
     Instance {
         context: Option<String>,
+        timestamp: bool,
         level: Level,
         args: Vec<Value>,
     },
@@ -153,6 +167,10 @@ enum Call {
     /// Nest's own first line, `Starting Nest application...`, which the binary does not
     /// print: it is where Nest's logger first reads its levels.
     Startup,
+    /// Other `LOG` lines of Nest's own that the binary does not print
+    /// (`InstanceLoader`, `RoutesResolver`, `NestApplication`): printed or not, they
+    /// decide whether a later timestamped line shows the time since the last one.
+    NestLines,
 }
 
 struct State {
@@ -193,6 +211,15 @@ pub fn start(logger: Option<Setting>, buffer_logs: bool) {
     }
 }
 
+/// Nest's own `LOG` lines that the binary does not print, at this point of the start:
+/// `RoutesResolver`'s before the `onModuleInit` hooks (with controllers), and
+/// `Nest application successfully started` after the hooks.
+pub fn nest_lines() {
+    if !buffered(&Call::NestLines) {
+        run(Call::NestLines);
+    }
+}
+
 /// `Logger.overrideLogger(setting)`.
 fn apply(state: &mut State, setting: Setting) {
     match setting {
@@ -216,9 +243,15 @@ pub fn flush() {
 }
 
 /// A `Logger` call of the application: `logger.<level>(...args)` of `new
-/// Logger(context)` (`context` given), or the static `Logger.<level>(...args)`.
-/// The arguments are primitive values: the build refuses others.
-pub fn call(level: Level, context: Option<&Value>, args: Vec<Value>) -> Result<Value, Thrown> {
+/// Logger(context, { timestamp })` (`context` given), or the static
+/// `Logger.<level>(...args)` (`timestamp` false). The arguments are primitive values:
+/// the build refuses others, and a value that is none at run time is refused here.
+pub fn call(
+    level: Level,
+    context: Option<&Value>,
+    timestamp: bool,
+    args: Vec<Value>,
+) -> Result<Value, Thrown> {
     if let Some(arg) = args.iter().find(|arg| !is_primitive(arg)) {
         return Err(Thrown::unsupported(format!(
             "a `Logger` argument that is no string, number or boolean ({})",
@@ -228,6 +261,7 @@ pub fn call(level: Level, context: Option<&Value>, args: Vec<Value>) -> Result<V
     let call = match context {
         Some(context) => Call::Instance {
             context: context_of(context),
+            timestamp,
             level,
             args,
         },
@@ -269,6 +303,7 @@ fn buffered(call: &Call) -> bool {
 pub fn nest(level: Level, context: &str, message: &str) {
     let call = Call::Instance {
         context: Some(context.to_owned()),
+        timestamp: false,
         level,
         args: vec![Value::str(message)],
     };
@@ -281,6 +316,7 @@ pub fn nest(level: Level, context: &str, message: &str) {
 pub fn nest_with_stack(level: Level, context: &str, message: &str, stack: &str) {
     let call = Call::Instance {
         context: Some(context.to_owned()),
+        timestamp: false,
         level,
         args: vec![Value::str(message), Value::str(stack)],
     };
@@ -294,22 +330,23 @@ pub fn nest_with_stack(level: Level, context: &str, message: &str, stack: &str) 
 fn run(call: Call) {
     let target = state().target.clone();
     match call {
-        Call::Startup => {
-            if target != Target::Disabled {
-                levels();
+        Call::Startup | Call::NestLines => {
+            if target != Target::Disabled && enabled_in(Level::Log, &levels()) {
+                mark_printed();
             }
         }
         Call::Instance {
             context,
+            timestamp,
             level,
             args,
-        } => instance(target, context, level, args),
+        } => instance(target, context, timestamp, level, args),
         Call::Static { level, args } => match target {
             Target::Disabled => {}
-            Target::Default => console(None, level, args),
+            Target::Default => console(None, false, level, args),
             // `staticInstanceRef.log(...)`: that logger's own method.
             Target::Logger(context) => {
-                instance(Target::Logger(context.clone()), context, level, args)
+                instance(Target::Logger(context.clone()), context, false, level, args)
             }
         },
     }
@@ -318,7 +355,13 @@ fn run(call: Call) {
 /// `Logger.prototype.<level>` of a `Logger` with `context`: the context is appended to
 /// the arguments (`error` without other arguments gets `undefined` first), and its
 /// own `ConsoleLogger` (`localInstance`) prints them, unless the logger is disabled.
-fn instance(target: Target, context: Option<String>, level: Level, mut args: Vec<Value>) {
+fn instance(
+    target: Target,
+    context: Option<String>,
+    timestamp: bool,
+    level: Level,
+    mut args: Vec<Value>,
+) {
     if target == Target::Disabled {
         return;
     }
@@ -329,7 +372,7 @@ fn instance(target: Target, context: Option<String>, level: Level, mut args: Vec
         }
         args.push(Value::str(context));
     }
-    console(context, level, args);
+    console(context, timestamp, level, args);
 }
 
 /// The levels that print: `Logger.logLevels`, else `getDefaultLogLevels()` (read once,
@@ -348,7 +391,9 @@ fn levels() -> Vec<Level> {
         (defaults, warning)
     };
     if let Some(warning) = warning {
-        write(Level::Warn, Some("ConsoleLogger"), &warning);
+        // The first `ConsoleLogger` to read the levels warns: `NestFactory`'s, whose
+        // line is the first of the process, so it shows no time either way.
+        write(Level::Warn, Some("ConsoleLogger"), &warning, false);
     }
     levels
 }
@@ -396,9 +441,9 @@ fn default_levels() -> (Vec<Level>, Option<String>) {
 }
 
 /// `ConsoleLogger.prototype.<level>(...args)` of a `ConsoleLogger` with
-/// `own_context`: nothing unless the level is enabled; else the messages, each on its
-/// line, then a stack on stderr.
-fn console(own_context: Option<String>, level: Level, args: Vec<Value>) {
+/// `own_context` and the `timestamp` option: nothing unless the level is enabled; else
+/// the messages, each on its line, then a stack on stderr.
+fn console(own_context: Option<String>, timestamp: bool, level: Level, args: Vec<Value>) {
     if !enabled_in(level, &levels()) {
         return;
     }
@@ -410,7 +455,7 @@ fn console(own_context: Option<String>, level: Level, args: Vec<Value>) {
     };
     let (messages, context, stack) = printed;
     for message in &messages {
-        write(level, context.as_deref(), &stringify(message));
+        write(level, context.as_deref(), &stringify(message), timestamp);
     }
     // `printStackTrace(stack)`: only a non-empty one.
     if let Some(Value::String(stack)) = stack
@@ -533,21 +578,53 @@ fn stringify(message: &Value) -> String {
     }
 }
 
-/// Writes one line on stderr, ending with the current request's suffix.
-fn write(level: Level, context: Option<&str>, message: &str) {
-    let mut out = line(level, context, message).into_bytes();
+/// `ConsoleLogger.lastTimestampAt`: when a `ConsoleLogger` last printed a line, in
+/// milliseconds since the epoch (`NOT_YET`: never).
+static LAST_LINE_AT: AtomicI64 = AtomicI64::new(NOT_YET);
+const NOT_YET: i64 = i64::MIN;
+
+/// `Date.now()`
+fn now_ms() -> i64 {
+    match SystemTime::now().duration_since(UNIX_EPOCH) {
+        Ok(since) => i64::try_from(since.as_millis()).unwrap_or(i64::MAX),
+        Err(before) => -i64::try_from(before.duration().as_millis()).unwrap_or(i64::MAX),
+    }
+}
+
+/// A line was printed now (`ConsoleLogger.lastTimestampAt = Date.now()`).
+fn mark_printed() {
+    LAST_LINE_AT.store(now_ms(), Ordering::Relaxed);
+}
+
+/// `updateAndGetTimestampDiff()`: ` +<ms>ms` for a logger with `timestamp` once a line
+/// has been printed, else nothing; either way this line is now the last one printed.
+fn timestamp_diff(timestamp: bool) -> String {
+    let now = now_ms();
+    let last = LAST_LINE_AT.swap(now, Ordering::Relaxed);
+    if timestamp && last != NOT_YET && last != 0 {
+        format!(" +{}ms", i128::from(now) - i128::from(last))
+    } else {
+        String::new()
+    }
+}
+
+/// Writes one line on stderr, ending with the time since the last line (`timestamp`)
+/// and the current request's suffix.
+fn write(level: Level, context: Option<&str>, message: &str, timestamp: bool) {
+    let diff = timestamp_diff(timestamp);
+    let mut out = line(level, context, message, &diff).into_bytes();
     out.push(b'\n');
     let _ = std::io::stderr().lock().write_all(&out);
 }
 
-fn line(level: Level, context: Option<&str>, message: &str) -> String {
+fn line(level: Level, context: Option<&str>, message: &str, diff: &str) -> String {
     let suffix = current();
     let context = match context {
         Some(context) if !context.is_empty() => format!("[{context}] "),
         _ => String::new(),
     };
     format!(
-        "nest-ultrafast: {} {context}{message}{}",
+        "nest-ultrafast: {} {context}{message}{diff}{}",
         level.as_str(),
         suffix.as_deref().map_or("", RequestLog::suffix)
     )
@@ -626,26 +703,26 @@ mod tests {
     #[test]
     fn lines_carry_the_suffix_of_the_current_request_only() {
         assert_eq!(
-            line(Level::Error, Some("ExceptionsHandler"), "Error: x"),
+            line(Level::Error, Some("ExceptionsHandler"), "Error: x", ""),
             "nest-ultrafast: ERROR [ExceptionsHandler] Error: x"
         );
         {
             let _outer = scope(Some(Arc::new(Suffix("   Trace ID: a"))));
             assert_eq!(
-                line(Level::Warn, Some("C"), "m"),
-                "nest-ultrafast: WARN [C] m   Trace ID: a"
+                line(Level::Warn, Some("C"), "m", " +3ms"),
+                "nest-ultrafast: WARN [C] m +3ms   Trace ID: a"
             );
             {
                 let _inner = scope(None);
                 assert_eq!(
-                    line(Level::Log, Some("C"), "m"),
+                    line(Level::Log, Some("C"), "m", ""),
                     "nest-ultrafast: LOG [C] m"
                 );
             }
             assert!(current().is_some());
         }
         assert!(current().is_none());
-        assert_eq!(line(Level::Log, None, "m"), "nest-ultrafast: LOG m");
+        assert_eq!(line(Level::Log, None, "m", ""), "nest-ultrafast: LOG m");
     }
 
     /// `isLogLevelEnabled`: listed levels, and those at least as high as the highest.
@@ -688,6 +765,19 @@ mod tests {
             context_stack_and_messages(None, vec![s("m"), s("details"), s("Ctx")]);
         assert_eq!(messages.len(), 1);
         assert!(matches!(stack, Some(Value::String(_))));
+    }
+
+    /// `updateAndGetTimestampDiff`: no time before the first printed line, and only for
+    /// a logger with `timestamp`; every line moves the last time on.
+    #[test]
+    fn timestamps_show_the_time_since_the_last_printed_line() {
+        LAST_LINE_AT.store(NOT_YET, Ordering::Relaxed);
+        assert_eq!(timestamp_diff(true), "");
+        LAST_LINE_AT.store(now_ms() - 5, Ordering::Relaxed);
+        assert_eq!(timestamp_diff(false), "");
+        let diff = timestamp_diff(true);
+        assert!(diff.starts_with(" +") && diff.ends_with("ms"), "{diff}");
+        assert!(LAST_LINE_AT.load(Ordering::Relaxed) >= now_ms() - 1_000);
     }
 
     #[test]

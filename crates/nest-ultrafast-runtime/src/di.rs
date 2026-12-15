@@ -1532,9 +1532,22 @@ impl Container {
 
     /// `app.init()`: `onModuleInit`, then `onApplicationBootstrap`, group by group, and
     /// then (whether they threw or not) the lines `bufferLogs` kept. An error is what
-    /// Nest would print before exiting.
+    /// Nest would print before exiting. Nest's own lines around the hooks
+    /// (`RoutesResolver`'s with controllers, `Nest application successfully started`
+    /// after them) are not printed, but count for the next timestamped line.
     pub fn init(&self) -> Result<(), String> {
+        if self
+            .plan
+            .instances
+            .iter()
+            .any(|p| p.role == Role::Controller)
+        {
+            crate::log::nest_lines();
+        }
         let result = self.call_init_hooks();
+        if result.is_ok() {
+            crate::log::nest_lines();
+        }
         crate::log::flush();
         result
     }
