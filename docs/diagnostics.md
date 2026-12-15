@@ -285,10 +285,11 @@ may use this subset of JavaScript, compiled to Rust over the runtime's JavaScrip
 type (`crates/nest-ultrafast-runtime/src/js`):
 
 - statements: `const` (with an initializer) and `let`; `if`/`else`, blocks, `return`,
-  expression statements, loops and `switch` (below), and `throw new X(...)` where `X`
-  is `HttpException` or one of its built-in subclasses in `@nestjs/common`
-  (`BadRequestException`, `NotFoundException`, ...). `HttpException`'s status must be a
-  number between 200 and 599 or an `HttpStatus` member;
+  expression statements, loops and `switch` (below), `try`/`catch`/`finally` (below),
+  and `throw new X(...)` where `X` is `HttpException` or one of its built-in subclasses
+  in `@nestjs/common` (`BadRequestException`, `NotFoundException`, ...).
+  `HttpException`'s status must be a number between 200 and 599 or an `HttpStatus`
+  member;
 - expressions: string, number, boolean and `null` literals, `undefined`, `NaN`,
   `Infinity`, template literals, parameters and locals, property reads with a constant
   key (`a.b`, `a['b']`, `a[0]`), assignment with `=`, `+=` and `-=` to a local, a
@@ -318,9 +319,31 @@ type (`crates/nest-ultrafast-runtime/src/js`):
     until one matches, `default` anywhere, fall through, `break`);
   - `typeof`, `instanceof` with a class of the application (by its name, which no other
     class of the application may have: an entity created with `new` or a DTO that
-    `ValidationPipe` built), `Array`, or an `HttpException` class of `@nestjs/common`
-    (always `false` for now: no value of the subset is an exception object), and `==`
-    / `!=` against `null` or `undefined`;
+    `ValidationPipe` built), `Array`, an `HttpException` class of `@nestjs/common` or
+    one of JavaScript's error classes (`Error`, `TypeError`, ...; only a caught error is
+    one of those, below), and `==` / `!=` against `null` or `undefined`;
+- errors (M10, `difftest/apps/exceptions`): `try { } catch (e) { } finally { }` and
+  `catch { }`, with JavaScript's order across `await`: `finally` runs after the `try`
+  (or `catch`) block ends, returns (the returned value is computed first), leaves a loop
+  or `switch` with `break`/`continue`, or throws, and its own `return`, jump or throw
+  replaces that. `throw new Error(message)` (also `TypeError`, `RangeError`,
+  `SyntaxError`, `ReferenceError`, `URIError`, `EvalError`), with a message typed as a
+  string or none, is an error that is no HttpException: when it reaches Nest, the
+  answer is `500 {"statusCode":500,"message":"Internal server error"}` and the
+  `ExceptionsHandler` logs it (see [Known differences](#known-differences)). A caught
+  error `e` can be thrown again (`throw e`), tested with `instanceof` (along Nest's
+  classes: a `NotFoundException` is also an `HttpException` and an `Error`; a
+  `TypeError` of JavaScript itself is a `TypeError` and an `Error`), and, where
+  TypeScript knows it is an HttpException (inside `if (e instanceof
+  NotFoundException)`), read with `e.getStatus()`, `e.getResponse()` (the response the
+  exception was made with, the same object), `e.message` and `e.name` (as
+  `HttpException` sets them). Anything else that reads a caught error is reported: the
+  `message` or `stack` of an error that is not known to be an HttpException, passing it
+  to a function or a `Logger`, printing it, a pattern in `catch ({ message })`: such
+  an error can come from V8 or a package, whose text nest-ultrafast does not reproduce.
+  An error that nest-ultrafast itself raises because it cannot do what Node would (a
+  500 whose log line says what is not supported) is never caught by `catch` and does
+  not run `finally`;
 - `process.env.NAME` and `process.env['NAME']` (M9): one variable, a string or
   `undefined`, read from the environment the binary started with plus what
   `@nestjs/config` assigned from env files when the application loaded (see
@@ -437,7 +460,7 @@ Other messages:
   ``only `metadata.type` and `metadata.data` can be read here``,
   `assigning to `metadata` is not supported`,
   ``` `helper` is a local function: an operator callback cannot call it yet ```
-- ``` `try` statements are not supported yet ``` (also `for...in`, `labeled`, `for await...of`,
+- ``` `for...in` statements are not supported yet ``` (also `labeled`, `for await...of`,
   ...), ``labeled `break` and `continue` are not supported yet``,
   ``` `for...of` must declare its variable here: `for (const x of items)` ```,
   ``` `x` is declared in another clause of this `switch`: wrap that clause's statements in a block ```
@@ -455,7 +478,7 @@ Other messages:
   (no Rust engine matches V8's syntax and matching rules, so no regex is approximated),
   ``` `==` is supported only against `null` or `undefined` (`x == null`) yet: ... ```
   (also `!=`; other operands go through JavaScript's abstract equality),
-  ``the right side of `instanceof` must be a class of this application, `Array` or an HttpException class of @nestjs/common here``,
+  ``the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class) or an HttpException class of @nestjs/common here``,
   ``` `instanceof User` is not supported: another class of this application is named `User` too ```,
   ``optional calls (`f?.()`) are not supported yet``,
   ``` optional chaining on the injected provider `this.users` is not supported yet ```,
@@ -477,11 +500,24 @@ Other messages:
   `assigning a variable of the enclosing method inside a callback is not supported yet`,
   ``only variables, `this.field` and `object.property` can be assigned``
 - `method parameters must be plain ASCII names (no rest parameters) here`
-- ``only `throw new <HttpException class>(...)` is supported yet``,
-  ``` `Error` is not an HttpException of @nestjs/common ```,
+- ``only `throw new <HttpException class>(...)`, `throw new Error(message)` and `throw e` of a caught error are supported yet``
+  (`throw 'text'`, `throw someValue`),
+  ``` `AppError` is not an HttpException of @nestjs/common ``` (a class of the application
+  that extends `Error`),
+  ``the options of `new Error(message, options)` (`cause`) are not supported yet``,
+  ``the message of `new Error()` must be a string here``,
   ``the status of `new HttpException()` must be a number between 200 and 599 or an `HttpStatus` member``,
   ``` `new HttpException()` takes a response, a status and optional options ```,
   ``` `new NotFoundException()` takes at most two arguments ```, `spread arguments are not supported`
+- caught errors (M10): ``` `e` holds a caught error: it can be thrown again (`throw e`), ... ```
+  (any other use of the binding: a value, an argument, a template, `typeof e`),
+  ``` `e.message` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): ... ```
+  (also `e.name`, and `e.getStatus()`/`e.getResponse()`, which throw V8's `TypeError`
+  on another error; `(e as HttpException).getStatus()` asserts and does not narrow),
+  ``` `e.stack` of a caught error is not supported: ... ``` (any other property or method),
+  ``a pattern in `catch (...)` is not supported: ...``, ``assigning `e` is not supported here``.
+  Logging a caught error (`this.logger.error('failed', e)`) is the `Logger` diagnostic
+  below
 - ``` `x` is not a parameter or a local of this method ```
 - ``` `process.env` is supported only as `process.env.NAME` or `process.env['NAME']` here, a read of one variable ```,
   ``` assigning to `process.env` is not supported: it is read only here ```
@@ -1522,6 +1558,15 @@ the source code does not show it:
   Symbol(Symbol.iterator))``), which names the expression as V8's call printer prints
   it. nest-ultrafast prints names, `this`, property chains, calls and `await` as V8
   does; for other expressions (a conditional, a template, ...) its text can differ.
+- **An error that is no HttpException: the 500 is Nest's, the log line has no stack**
+  (M10). `throw new Error('boom')` (or a `TypeError` of JavaScript itself) that reaches
+  Nest answers the same `500 {"statusCode":500,"message":"Internal server error"}`, and
+  `BaseExceptionFilter` logs it with `Logger.error(error)`, which prints its stack:
+  `ERROR [ExceptionsHandler] Error: boom` (and the further lines of a message over
+  several lines), then V8's frames (`    at ExceptionsService.fail (dist/...js:53:23)`),
+  paths and line numbers of the compiled JavaScript that a binary does not have. The
+  binary writes the first part and no frames. `difftest/logs.mjs` compares these lines
+  and masks exactly that: the `    at ` lines after an `ExceptionsHandler` line.
 - **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.**
   Nest makes `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself
   wait until `forRoot()`'s `load` factories are merged; the binary merges each module's
