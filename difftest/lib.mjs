@@ -59,7 +59,7 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
   let expected;
   let actual;
   if (port === undefined) {
-    const [oraclePort, candidatePort] = [await freePort(), await freePort()];
+    const [oraclePort, candidatePort] = await freePorts(2);
     const oracle = await startOracle(oraclePort);
     let candidate;
     try {
@@ -193,15 +193,25 @@ function canConnect(port) {
   });
 }
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
+/**
+ * `count` distinct free ports. Every probe stays open until all are picked: closing one
+ * before the next `listen(0)` lets the kernel hand the same port out twice, and then the
+ * candidate found the oracle on its port (drift run 49656557365, "port … is already in use").
+ */
+async function freePorts(count) {
+  const servers = [];
+  try {
+    for (let i = 0; i < count; i++) {
+      servers.push(await new Promise((resolve, reject) => {
+        const server = net.createServer();
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => resolve(server));
+      }));
+    }
+    return servers.map((server) => server.address().port);
+  } finally {
+    await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
+  }
 }
 
 async function request(server, port, testCase) {
