@@ -112,6 +112,18 @@ fn transform_value(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, T
         Value::Object(_) if value.date_value().is_some() => {
             Ok(Value::date(value.date_value().unwrap_or(f64::NAN)))
         }
+        Value::Object(object)
+            if {
+                let object = object.borrow();
+                object.collection().is_some() || object.cursor().is_some()
+            } =>
+        {
+            // class-transformer turns a `Set` into an array and walks a `Map`'s keys as
+            // properties: not reproduced.
+            Err(Thrown::unsupported(
+                "a `Map`, `Set` or iterator in a response that `ClassSerializerInterceptor` transforms".to_owned(),
+            ))
+        }
         Value::Object(object) => {
             // `targetType = value.constructor` when it is not `Object`: an own
             // `constructor` property that is truthy (no function can be one here) is taken

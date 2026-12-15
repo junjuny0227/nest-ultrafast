@@ -16,6 +16,7 @@
 use std::cell::Cell;
 use std::hash::{BuildHasher, Hasher};
 
+use super::collections::{self, Callbacks};
 use super::number_format::{parse_float, to_fixed, to_precision, to_radix_string};
 use super::string_methods::{self as strings, Search, Unit};
 use super::{JsString, Prototype, TypeError, Value, date, number, uri};
@@ -71,6 +72,27 @@ pub const IDS: &[&str] = &[
     "Math.sqrt",
     "Math.trunc",
     "Array.isArray",
+    "Array.from",
+    "new Map",
+    "new Set",
+    "Map.prototype.clear",
+    "Map.prototype.delete",
+    "Map.prototype.entries",
+    "Map.prototype.forEach",
+    "Map.prototype.get",
+    "Map.prototype.has",
+    "Map.prototype.keys",
+    "Map.prototype.set",
+    "Map.prototype.values",
+    "Set.prototype.add",
+    "Set.prototype.clear",
+    "Set.prototype.delete",
+    "Set.prototype.entries",
+    "Set.prototype.forEach",
+    "Set.prototype.has",
+    "Set.prototype.keys",
+    "Set.prototype.values",
+    "Iterator.prototype.next",
     "new Date",
     "Date.UTC",
     "Date.parse",
@@ -131,9 +153,35 @@ pub fn call(
     callee: &str,
     prototypes: &[Prototype],
 ) -> Result<Value, Thrown> {
+    call_with(id, this, args, callee, prototypes, None)
+}
+
+/// [`call`] with the function arguments of the call (`map.forEach(callback)`,
+/// `Array.from(items, mapFn)`): `callbacks(i, args)` runs the `i`th, synchronously.
+pub fn call_with(
+    id: &str,
+    this: Option<&Value>,
+    args: &[Value],
+    callee: &str,
+    prototypes: &[Prototype],
+    callbacks: Option<&mut Callbacks<'_>>,
+) -> Result<Value, Thrown> {
+    let mapped = callbacks.is_some();
+    let mut none = |_: usize, _: Vec<Value>| -> Result<Value, Thrown> {
+        Err(Thrown::unsupported(format!(
+            "`{callee}` without the function argument it needs"
+        )))
+    };
+    let callbacks: &mut Callbacks<'_> = match callbacks {
+        Some(callbacks) => callbacks,
+        None => &mut none,
+    };
     match this {
-        Some(this) => method(id, this, args, callee, prototypes),
-        None => function(id, args),
+        Some(this) => method(id, this, args, callee, prototypes, callbacks),
+        None => match id {
+            "Array.from" => collections::array_from(args, mapped, callbacks),
+            _ => function(id, args),
+        },
     }
 }
 
@@ -151,10 +199,30 @@ fn method(
     args: &[Value],
     callee: &str,
     prototypes: &[Prototype],
+    callbacks: &mut Callbacks<'_>,
 ) -> Result<Value, Thrown> {
     let name = id.rsplit('.').next().unwrap_or(id);
     let ported = match this {
         Value::Object(_) if this.date_value().is_some() => date::method(name, this, args)?,
+        Value::Object(object)
+            if {
+                let object = object.borrow();
+                object.collection().is_some() || object.cursor().is_some()
+            } =>
+        {
+            match collections::method(name, this, args, callbacks)? {
+                Some(value) => Some(value),
+                // Not ported: a name of its prototype is refused, any other is no
+                // function (`size` included: a number).
+                None => {
+                    let object = object.borrow();
+                    match collections::property(&object, &JsString::from(name)) {
+                        Some(Err(refused)) => return Err(refused),
+                        _ => return Err(TypeError(format!("{callee} is not a function")).into()),
+                    }
+                }
+            }
+        }
         Value::String(s) => string_method(name, s, args)?,
         Value::Number(n) => number_method(name, *n, args)?,
         Value::Bool(b) => match name {
@@ -417,6 +485,8 @@ fn function(id: &str, args: &[Value]) -> Result<Value, Thrown> {
         "Math.random" => Ok(Value::Number(random())),
         "Array.isArray" => Ok(Value::Bool(matches!(arg(args, 0), Value::Array(_)))),
         "new Date" => date::construct(args),
+        "new Map" => collections::construct(false, args),
+        "new Set" => collections::construct(true, args),
         "Date.UTC" => date::utc(args),
         "Date.parse" => Ok(Value::Number(date::parse_value(
             &arg(args, 0).to_js_string()?.to_string_lossy(),

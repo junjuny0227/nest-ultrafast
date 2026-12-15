@@ -1550,8 +1550,9 @@ impl Builder<'_, '_> {
                     message,
                     body,
                 } => {
-                    // The array (an array is read live, as its iterator reads it) and
-                    // the next index; each run reads the length again.
+                    // The array (an array is read live, as its iterator reads it) or the
+                    // iterator (a `Map`'s, a `Set`'s) and the next index; each run asks
+                    // again whether there is a next element.
                     self.expr(iterable, code)?;
                     let (array, index) = (self.slot(), self.slot());
                     code.extend([
@@ -1567,14 +1568,9 @@ impl Builder<'_, '_> {
                     let element = self.slot();
                     self.bind(name, Binding::Slot(element));
                     let mut run = vec![
-                        Op::Load { slot: index },
                         Op::Load { slot: array },
-                        Op::Get {
-                            key: "length".to_owned(),
-                        },
-                        Op::Binary {
-                            operator: lir::BinaryOp::Less,
-                        },
+                        Op::Load { slot: index },
+                        Op::HasNext,
                         Op::If {
                             then: Vec::new(),
                             otherwise: vec![Op::Break { depth: 0 }],
@@ -2000,6 +1996,7 @@ impl Builder<'_, '_> {
                 args,
                 callee,
                 prototypes,
+                callbacks,
             } => {
                 if let Some(this) = this {
                     self.expr(this, code)?;
@@ -2011,12 +2008,20 @@ impl Builder<'_, '_> {
                     });
                 }
                 self.exprs(args, code)?;
+                let mut closures = Vec::with_capacity(callbacks.len());
+                for callback in callbacks {
+                    let Expr::Arrow { params, body } = callback else {
+                        return Err(format!("`{callee}` takes arrow functions only"));
+                    };
+                    closures.push(self.closure(params, body)?);
+                }
                 code.push(Op::Builtin {
                     builtin: id.clone(),
                     this: this.is_some(),
                     argc: args.len() as u32,
                     callee: callee.clone(),
                     prototypes: prototypes.iter().map(|p| lir_prototype(*p)).collect(),
+                    closures,
                 });
             }
             Expr::Package { function, args } => {

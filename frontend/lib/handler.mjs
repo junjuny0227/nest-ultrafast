@@ -40,7 +40,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { builtinOf, constantOf, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
+import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageOfMetadataKey } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -1001,8 +1001,13 @@ class Compiler {
     if (site === 'declaration') message = arrayPatternMessage(source);
     else if (site === 'forOf') message = '.for is not iterable';
     const array = temp('a', { kind: 'iterable', value, message });
+    // An iterator (a `Map`'s, a `Set`'s) steps once per element, holes included.
+    const stepsHoles = !isArrayOrStringType(this.checker, this.checker.getTypeAtLocation(site === 'declaration' ? source : name));
     name.elements.forEach((element, index) => {
-      if (ts.isOmittedExpression(element)) return;
+      if (ts.isOmittedExpression(element)) {
+        if (stepsHoles) out.push({ kind: 'expression', value: { kind: 'element', array, index } });
+        return;
+      }
       if (element.dotDotDotToken) {
         out.push(...this.bindPattern(element.name, { kind: 'restFrom', array, start: index }, kind, { site: 'array' }));
         return;
@@ -1021,14 +1026,26 @@ class Compiler {
     throw new Unsupported(key, 'computed keys in patterns are not supported yet', PATTERN_HELP);
   }
 
-  /** What `for...of`, a spread or an array pattern iterates must be an array or a string. */
+  /** What `for...of`, a spread or an array pattern iterates must be an array, a string, a `Map`, a `Set` or one of their iterators. */
   checkIterable(node) {
-    if (isIterableType(this.checker, this.checker.getTypeAtLocation(node))) return;
+    if (isIterableType(this.checker, this.checker.getTypeAtLocation(node), this.program)) return;
     throw new Unsupported(
       node,
-      `iterating a value of type \`${this.checker.typeToString(this.checker.getTypeAtLocation(node))}\` is not supported yet: only arrays and strings are`,
+      `iterating a value of type \`${this.checker.typeToString(this.checker.getTypeAtLocation(node))}\` is not supported yet: only arrays, strings, \`Map\`s, \`Set\`s and their iterators are`,
       PATTERN_HELP,
     );
+  }
+
+  /**
+   * The argument a built-in iterates (`new Map(entries)`, `Array.from(items)`): a value
+   * of a type without `[Symbol.iterator]` is fine (V8's `TypeError`, or an array-like
+   * for `Array.from`); an iterable must be one this runtime iterates.
+   */
+  checkIteratedArgument(node) {
+    const type = this.checker.getTypeAtLocation(node);
+    const parts = (t) => (t.isUnion() ? t.types : [t]);
+    if (parts(this.checker.getNonNullableType(type)).every((part) => isIterableType(this.checker, part, this.program) || !hasIterator(this.checker, part))) return;
+    this.checkIterable(node);
   }
 
   /** `for (init; test; update) body` */
@@ -1148,11 +1165,13 @@ class Compiler {
     const value = caught?.kind === 'caught' ? { kind: 'local', name: caught.name } : this.expression(node.left);
     const right = unwrap(node.right);
     const fail = () => {
-      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
+      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
     };
     if (!ts.isIdentifier(right)) fail();
     if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
-    if (right.text === 'Date' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'builtin', name: 'Date' } };
+    if (['Date', 'Map', 'Set'].includes(right.text) && this.isGlobal(resolveSymbol(this.checker, right))) {
+      return { kind: 'instanceOf', value, target: { kind: 'builtin', name: right.text } };
+    }
     if (this.isErrorClass(right)) return { kind: 'instanceOf', value, target: { kind: 'exception', name: right.text } };
     // jsonwebtoken's errors, also as @nestjs/jwt re-exports them: what `JwtService` throws.
     const jwtError = packageExport(this.checker, right, ['@nestjs/jwt', 'jsonwebtoken', '@types/jsonwebtoken']);
@@ -2458,12 +2477,26 @@ class Compiler {
         throw new Unsupported(replacement, `a replacement function of \`${found.id.split('.').at(-1)}()\` is not supported yet`, SUBSET_HELP);
       }
     }
+    const iterated = ['new Map', 'new Set', 'Array.from'].includes(found.id) ? node.arguments?.[0] : undefined;
+    if (iterated) this.checkIteratedArgument(iterated);
     const call = { kind: 'builtin', id: found.id, args: [], callee: callee.getText(), prototypes: [] };
     if (found.method) {
       call.this = this.expression(callee.expression);
       call.prototypes = prototypesWith(callee.name.text);
     }
-    call.args = (node.arguments ?? []).map((arg) => this.expression(arg));
+    const callback = CALLBACKS.get(found.id);
+    (node.arguments ?? []).forEach((arg, index) => {
+      if (callback?.index !== index) {
+        call.args.push(this.expression(arg));
+        return;
+      }
+      // A function argument: an arrow function, which the built-in calls synchronously.
+      const fn = unwrap(arg);
+      if (!ts.isArrowFunction(fn)) {
+        throw new Unsupported(arg, `\`${found.id}()\` takes an arrow function here`, SUBSET_HELP);
+      }
+      call.callbacks = [this.arrow(fn, false, { maxParams: callback.maxParams })];
+    });
     return call;
   }
 
@@ -3574,18 +3607,29 @@ function isThis(node) {
 }
 
 const PATTERN_HELP =
-  'nest-ultrafast translates object patterns (`{ a, b: c, d = 1, ...rest }`, nested) and array patterns (`[a, , b = 2, ...rest]`) of arrays and strings in `const`/`let`, `for...of` and parameters; a default applies when the value is `undefined`';
+  'nest-ultrafast translates object patterns (`{ a, b: c, d = 1, ...rest }`, nested) and array patterns (`[a, , b = 2, ...rest]`) of arrays, strings, `Map`s, `Set`s and their iterators in `const`/`let`, `for...of` and parameters; a default applies when the value is `undefined`';
 
-/** Arrays, tuples and strings (or `any`/`unknown`, which can only hold such iterables here). */
-function isIterableType(checker, type) {
+/**
+ * Arrays, tuples, strings, the lib's `Map`, `Set` and their iterators (or `any`/`unknown`,
+ * which can only hold such iterables here).
+ */
+function isIterableType(checker, type, program) {
   type = checker.getNonNullableType(type);
   const parts = type.isUnion() ? type.types : [type];
   return parts.every(
     (t) =>
       t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.StringLike | ts.TypeFlags.Never) ||
       checker.isArrayType(t) ||
-      checker.isTupleType(t),
+      checker.isTupleType(t) ||
+      isCollectionType(program, t),
   );
+}
+
+/** Whether every value of `type` is an array, a tuple or a string (whose iteration reads by index). */
+function isArrayOrStringType(checker, type) {
+  type = checker.getNonNullableType(type);
+  const parts = type.isUnion() ? type.types : [type];
+  return parts.every((t) => t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Never) || checker.isArrayType(t) || checker.isTupleType(t));
 }
 
 /**

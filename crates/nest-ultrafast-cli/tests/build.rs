@@ -377,7 +377,11 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
         ("48:19", "`String.prototype.match()` is not supported: it takes a regular expression, and nest-ultrafast has no engine with V8's `RegExp` semantics yet".to_owned()),
         ("53:29", format!("`Date.prototype.toLocaleDateString()` is not supported: {icu}")),
         ("58:19", "`Date.prototype.getTime()` is supported on a `Date` only here; this receiver may be another value".to_owned()),
-        ("63:16", "`new Map()` is not supported yet".to_owned()),
+        ("63:16", "`new WeakMap()` is not supported yet".to_owned()),
+        ("68:23", "`Set.prototype.forEach()` takes an arrow function here".to_owned()),
+        ("78:20", "iterating a value of type `Iterable<string>` is not supported yet: only arrays, strings, `Map`s, `Set`s and their iterators are".to_owned()),
+        // `get` on a receiver typed `any` is not resolved to `Map.prototype.get`.
+        ("83:12", "this call is not supported yet".to_owned()),
     ];
     for (location, message) in &expected {
         assert!(
@@ -387,7 +391,7 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
             "missing {message} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(12 errors)"), "{stderr}");
+    assert!(stderr.contains("(15 errors)"), "{stderr}");
 }
 
 /// Everyday syntax outside the supported forms (M10): each is a located diagnostic.
@@ -430,7 +434,7 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.controller.ts:45:25",
-            "iterating a value of type `Map<string, number>` is not supported yet: only arrays and strings are",
+            "iterating a value of type `Iterable<number>` is not supported yet: only arrays, strings, `Map`s, `Set`s and their iterators are",
         ),
         (
             "NU0004",
@@ -440,7 +444,7 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.controller.ts:64:28",
-            "the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here",
+            "the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here",
         ),
         (
             "NU0003",

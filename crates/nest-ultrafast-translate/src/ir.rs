@@ -1182,7 +1182,8 @@ pub enum Expr {
         value: Box<Expr>,
         target: InstanceTarget,
     },
-    /// The elements an iterator of `value` yields ([`Stmt::ForOf`]'s `message`).
+    /// The elements an iterator of `value` yields ([`Stmt::ForOf`]'s `message`): an
+    /// array or a string as an array, a `Map`, `Set` or iterator as an iterator.
     Iterable {
         value: Box<Expr>,
         message: Option<String>,
@@ -1239,6 +1240,10 @@ pub enum Expr {
         callee: String,
         #[serde(default)]
         prototypes: Vec<Prototype>,
+        /// The arrow functions passed to it (`map.forEach(callback)`, `Array.from(items,
+        /// mapFn)`), called synchronously by the built-in.
+        #[serde(default)]
+        callbacks: Vec<Expr>,
     },
 }
 

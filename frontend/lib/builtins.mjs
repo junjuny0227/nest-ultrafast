@@ -17,8 +17,10 @@
 // give REFUSED a precise message for a form that stays a diagnostic. Objects such as
 // Date or Map are runtime values with an internal slot; their constructors resolve to
 // `new Date` the same way (a construct signature of `DateConstructor`), which
-// handler.mjs `newExpression()` consults (M12 slice 2: `Date`). An object prototype's
-// methods take receivers of that lib interface (RECEIVER_OBJECTS).
+// handler.mjs `newExpression()` consults (M12 slice 2: `Date`; slice 3: `Map`, `Set`).
+// An object prototype's methods take receivers of that lib interface (RECEIVER_OBJECTS).
+// A built-in that takes functions lists where in CALLBACKS: the frontend compiles them
+// as arrow functions (IR `callbacks`), the runtime calls them synchronously.
 
 import ts from 'typescript';
 
@@ -72,6 +74,27 @@ export const SUPPORTED = new Set([
   'Math.sqrt',
   'Math.trunc',
   'Array.isArray',
+  'Array.from',
+  'new Map',
+  'new Set',
+  'Map.prototype.clear',
+  'Map.prototype.delete',
+  'Map.prototype.entries',
+  'Map.prototype.forEach',
+  'Map.prototype.get',
+  'Map.prototype.has',
+  'Map.prototype.keys',
+  'Map.prototype.set',
+  'Map.prototype.values',
+  'Set.prototype.add',
+  'Set.prototype.clear',
+  'Set.prototype.delete',
+  'Set.prototype.entries',
+  'Set.prototype.forEach',
+  'Set.prototype.has',
+  'Set.prototype.keys',
+  'Set.prototype.values',
+  'Iterator.prototype.next',
   'new Date',
   'Date.UTC',
   'Date.parse',
@@ -125,8 +148,22 @@ export const SUPPORTED = new Set([
 /** Interfaces of lib.*.d.ts that describe one object, not a prototype. */
 const OBJECTS = new Set(['Math', 'JSON', 'Reflect', 'Atomics', 'Console']);
 
-/** `ReadonlyArray.prototype.x` is `Array.prototype.x` at run time. */
-const PROTOTYPE_OF = new Map([['ReadonlyArray', 'Array']]);
+/** `ReadonlyArray.prototype.x` is `Array.prototype.x` at run time (and so on). */
+const PROTOTYPE_OF = new Map([
+  ['ReadonlyArray', 'Array'],
+  ['ReadonlyMap', 'Map'],
+  ['ReadonlySet', 'Set'],
+]);
+
+/**
+ * Built-ins that take arrow functions: the argument `index` is compiled as a callback
+ * of at most `maxParams` parameters, which the runtime calls synchronously (M12 slice 3).
+ */
+export const CALLBACKS = new Map([
+  ['Map.prototype.forEach', { index: 0, maxParams: 3 }],
+  ['Set.prototype.forEach', { index: 0, maxParams: 3 }],
+  ['Array.from', { index: 1, maxParams: 2 }],
+]);
 
 const ICU = 'its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce';
 const REGEXP = "it takes a regular expression, and nest-ultrafast has no engine with V8's `RegExp` semantics yet";
@@ -173,8 +210,34 @@ const RECEIVER_KINDS = new Map([
   ['Boolean', ts.TypeFlags.BooleanLike],
 ]);
 const PRIMITIVE = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
-/** Prototypes of objects with an internal slot: the receiver's type must be that lib interface (or `any`). */
-const RECEIVER_OBJECTS = new Set(['Date']);
+/**
+ * Prototypes of objects with an internal slot: the receiver's type must be one of these
+ * lib interfaces (or `any`).
+ */
+const RECEIVER_OBJECTS = new Map([
+  ['Date', ['Date']],
+  ['Map', ['Map', 'ReadonlyMap']],
+  ['Set', ['Set', 'ReadonlySet']],
+  ['Iterator', ['MapIterator', 'SetIterator']],
+]);
+/**
+ * Owners whose methods a receiver typed `any` does not resolve to: their names (`get`,
+ * `set`, `has`, `next`) are common on other objects, so such a call stays a diagnostic.
+ */
+const TYPED_ONLY = new Set(['Map', 'Set', 'Iterator']);
+
+/** The lib types `for...of`, spreads, array patterns and `Array.from` iterate here besides arrays and strings. */
+const ITERABLE_OBJECTS = new Set(['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'MapIterator', 'SetIterator']);
+
+/** Whether `type` is one of the lib's `Map`, `Set` or their iterators. */
+export function isCollectionType(program, type) {
+  return Boolean(ITERABLE_OBJECTS.has(type.symbol?.getName()) && type.symbol.declarations?.some((d) => isDefaultLibrary(program, d)));
+}
+
+/** Whether `type` has a `[Symbol.iterator]` method (an iterable of some kind). */
+export function hasIterator(checker, type) {
+  return checker.getPropertiesOfType(checker.getApparentType(type)).some((p) => String(p.escapedName).startsWith('__@iterator'));
+}
 
 /** The built-in prototypes (`ir::Prototype`) that have a property `name`. */
 const PROTOTYPES = [
@@ -226,7 +289,9 @@ export function builtinOf(checker, program, node, receiverIsAny) {
   if (found) return found;
   const callee = node.expression;
   if (!declaration && receiverIsAny && ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name)) {
-    const id = [...SUPPORTED].find((candidate) => candidate.includes('.prototype.') && candidate.endsWith(`.prototype.${callee.name.text}`));
+    const id = [...SUPPORTED].find(
+      (candidate) => candidate.includes('.prototype.') && candidate.endsWith(`.prototype.${callee.name.text}`) && !TYPED_ONLY.has(candidate.split('.')[0]),
+    );
     if (id) return { id, method: true, owner: id.split('.')[0], dynamic: true };
   }
   return null;
@@ -238,11 +303,13 @@ export function builtinOf(checker, program, node, receiverIsAny) {
  */
 export function receiverProblem(found, receiverType, program) {
   if (RECEIVER_OBJECTS.has(found.owner)) {
+    const names = RECEIVER_OBJECTS.get(found.owner);
     const parts = receiverType.isUnion() ? receiverType.types : [receiverType];
     const isOwner = (part) =>
-      part.flags & ts.TypeFlags.Any || (part.symbol?.getName() === found.owner && part.symbol.declarations?.some((d) => isDefaultLibrary(program, d)));
+      part.flags & ts.TypeFlags.Any || (names.includes(part.symbol?.getName()) && part.symbol.declarations?.some((d) => isDefaultLibrary(program, d)));
     if (parts.every(isOwner)) return null;
-    return `\`${found.id}()\` is supported on a \`${found.owner}\` only here; this receiver may be another value`;
+    const what = found.owner === 'Iterator' ? 'an iterator of a `Map` or a `Set`' : `a \`${found.owner}\``;
+    return `\`${found.id}()\` is supported on ${what} only here; this receiver may be another value`;
   }
   const kinds = RECEIVER_KINDS.get(found.owner);
   if (!kinds) return `\`${found.id}()\` is not supported yet`;

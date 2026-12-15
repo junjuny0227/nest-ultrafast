@@ -60,6 +60,26 @@ export class CatsController {
 
   @Post('map')
   map() {
-    return new Map();
+    return new WeakMap();
+  }
+
+  @Post('each')
+  each(@Body() body: { seen: Set<string>; out: string[] }) {
+    body.seen.forEach(this.keep);
+    return body.out;
+  }
+
+  private keep(value: string) {
+    return value;
+  }
+
+  @Post('iterable')
+  iterable(@Body() body: { items: Iterable<string> }) {
+    return new Set(body.items).size;
+  }
+
+  @Post('dynamic')
+  dynamic(@Body() body: any) {
+    return body.cache.get('k');
   }
 }

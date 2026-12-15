@@ -162,6 +162,7 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
             Op::Iterate { closure, .. } | Op::CallClosure { closure, .. } => {
                 closures.insert(*closure);
             }
+            Op::Builtin { closures: used, .. } => closures.extend(used.iter().copied()),
             Op::RxPipe { operators, .. } => {
                 closures.extend(operators.iter().map(|o| o.closure));
             }
@@ -721,19 +722,44 @@ impl<'p> Printer<'p> {
                 argc,
                 callee,
                 prototypes,
+                closures,
             } => {
                 let args = Self::pop_n(b, *argc as usize)?;
-                let receiver = if *this {
-                    format!("Some({})", Self::pop(b)?.by_ref())
-                } else {
-                    "None".to_owned()
-                };
+                let receiver = if *this { Some(Self::pop(b)?) } else { None };
                 let prototypes: Vec<String> = prototypes
                     .iter()
                     .map(|p| format!("js::Prototype::{p:?}"))
                     .collect();
+                if closures.is_empty() {
+                    let receiver = match &receiver {
+                        Some(receiver) => format!("Some({})", receiver.by_ref()),
+                        None => "None".to_owned(),
+                    };
+                    b.stack.push(Operand::expr(format!(
+                        "js::builtins::call({builtin:?}, {receiver}, &[{}], {callee:?}, &[{}])?",
+                        Self::values(&args),
+                        prototypes.join(", ")
+                    )));
+                    return Ok(());
+                }
+                // The receiver and the arguments are computed (owned) before the
+                // callbacks borrow the slots they use; callback `i` gets up to three
+                // arguments (`value, key, collection`; `value, index`).
+                let mut arms = String::new();
+                for (i, closure) in closures.iter().enumerate() {
+                    let callback = self.closure(*closure, 3)?;
+                    arms.push_str(&format!(
+                        "{i} => ({callback})(a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined)), "
+                    ));
+                }
+                let receiver = match &receiver {
+                    Some(receiver) => format!("let r = {}; ", receiver.value()),
+                    None => String::new(),
+                };
+                let passed = if *this { "Some(&r)" } else { "None" };
                 b.stack.push(Operand::expr(format!(
-                    "js::builtins::call({builtin:?}, {receiver}, &[{}], {callee:?}, &[{}])?",
+                    "{{ {receiver}let args: [Value; {}] = [{}]; js::builtins::call_with({builtin:?}, {passed}, &args, {callee:?}, &[{}], Some(&mut |i: usize, a: Vec<Value>| -> Result<Value, Thrown> {{ let mut a = a.into_iter(); match i {{ {arms}_ => unreachable!(\"a built-in's callback {{i}}\") }} }}))? }}",
+                    args.len(),
                     Self::values(&args),
                     prototypes.join(", ")
                 )));
@@ -1255,6 +1281,15 @@ impl<'p> Printer<'p> {
                 b.stack.push(Operand::expr(format!(
                     "js::syntax::element({}, {})?",
                     array.by_ref(),
+                    index.by_ref()
+                )));
+            }
+            Op::HasNext => {
+                let index = Self::pop(b)?;
+                let iterable = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "Value::Bool(js::syntax::has_next({}, {})?)",
+                    iterable.by_ref(),
                     index.by_ref()
                 )));
             }

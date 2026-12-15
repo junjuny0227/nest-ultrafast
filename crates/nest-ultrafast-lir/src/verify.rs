@@ -463,9 +463,20 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
                 }
             }
             Op::CallByName { dep, .. } => scope.dep(*dep)?,
-            Op::Builtin { builtin, this, .. } => {
+            Op::Builtin {
+                builtin,
+                this,
+                closures,
+                ..
+            } => {
                 if !crate::BUILTINS.contains(&builtin.as_str()) {
                     return Err(format!("unknown built-in `{builtin}`"));
+                }
+                if let Some(closure) = closures
+                    .iter()
+                    .find(|&&closure| closure as usize >= scope.function.closures.len())
+                {
+                    return Err(format!("closure {closure} does not exist"));
                 }
                 if builtin.contains(".prototype.") != *this {
                     return Err(format!(

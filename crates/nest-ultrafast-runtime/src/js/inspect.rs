@@ -325,6 +325,18 @@ fn parse_float(text: &JsString) -> f64 {
     text[..end].parse::<f64>().unwrap_or(f64::NAN)
 }
 
+/// The internal slot of an object whose entries `inspect` prints before its properties.
+enum Slot {
+    None,
+    Map(Vec<(Value, Value)>),
+    Set(Vec<Value>),
+    /// What an iterator still yields; `pairs`: `[key, value]` flattened.
+    Iterator {
+        pairs: bool,
+        items: Vec<Value>,
+    },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Extras {
     Object,
@@ -435,6 +447,7 @@ impl Ctx {
         let mut extras = Extras::Object;
         let constructor_name: String;
         let mut keys: Vec<(JsString, Value, bool)> = Vec::new();
+        let mut slot = Slot::None;
         match value {
             Value::Array(items) => {
                 if self.show_hidden {
@@ -454,7 +467,34 @@ impl Ctx {
                     .entries()
                     .map(|(k, v)| (k.clone(), v.clone(), true))
                     .collect();
-                if object.has_null_prototype() {
+                if let Some(table) = object.collection() {
+                    // `formatMap` / `formatSet`: `Map(2) { 'a' => 1, ... }`.
+                    let name = if object.is_set() { "Set" } else { "Map" };
+                    if table.is_empty() && keys.is_empty() {
+                        return JsString::from(format!("{name}(0) {{}}").as_str());
+                    }
+                    braces.0 = format!("{name}({}) {{", table.len());
+                    constructor_name = name.to_owned();
+                    slot = if object.is_set() {
+                        Slot::Set(table.entries().map(|(k, _)| k.clone()).collect())
+                    } else {
+                        Slot::Map(table.entries().cloned().collect())
+                    };
+                } else if let Some(cursor) = object.cursor() {
+                    // `formatIterator`: what is still ahead, without taking it.
+                    let what = if cursor.of_set() { "Set" } else { "Map" };
+                    let tag = if cursor.yields_entries() {
+                        "Entries"
+                    } else {
+                        "Iterator"
+                    };
+                    braces.0 = format!("[{what} {tag}] {{");
+                    constructor_name = format!("Object [{what} Iterator]");
+                    slot = Slot::Iterator {
+                        pairs: cursor.yields_entries(),
+                        items: cursor.remaining(),
+                    };
+                } else if object.has_null_prototype() {
                     braces.0 = "[Object: null prototype] {".to_owned();
                     constructor_name = "[Object: null prototype]".to_owned();
                 } else if let Some(name) = object.class_name() {
@@ -463,7 +503,7 @@ impl Ctx {
                 } else {
                     constructor_name = "Object".to_owned();
                 }
-                if keys.is_empty() {
+                if keys.is_empty() && matches!(slot, Slot::None) {
                     return JsString::from(format!("{}}}", braces.0).as_str());
                 }
             }
@@ -510,7 +550,7 @@ impl Ctx {
                 output
             }
             Value::Promise(promise) => vec![self.promise(promise, recurse_times)],
-            _ => Vec::new(),
+            _ => self.slot_entries(slot, recurse_times),
         };
         for (key, item, enumerable) in &keys {
             let mut entry = if !enumerable {
@@ -579,6 +619,67 @@ impl Ctx {
     }
 
     /// `formatProperty`'s value part: indented two more.
+    /// The entries `formatMap`, `formatSet` and `formatIterator` print, at most
+    /// `maxArrayLength` of them.
+    fn slot_entries(&mut self, slot: Slot, recurse_times: usize) -> Vec<JsString> {
+        let more = |remaining: usize| {
+            JsString::from(
+                format!(
+                    "... {remaining} more item{}",
+                    if remaining > 1 { "s" } else { "" }
+                )
+                .as_str(),
+            )
+        };
+        let mut output = Vec::new();
+        self.indentation += 2;
+        let total = match slot {
+            Slot::None => 0,
+            Slot::Map(entries) => {
+                for (key, value) in entries.iter().take(MAX_ARRAY_LENGTH) {
+                    let mut entry = self.format_value(key, recurse_times);
+                    entry.push_str(" => ");
+                    entry.push_js(&self.format_value(value, recurse_times));
+                    output.push(entry);
+                }
+                entries.len()
+            }
+            Slot::Set(values)
+            | Slot::Iterator {
+                pairs: false,
+                items: values,
+            } => {
+                for value in values.iter().take(MAX_ARRAY_LENGTH) {
+                    output.push(self.format_value(value, recurse_times));
+                }
+                values.len()
+            }
+            Slot::Iterator { pairs: true, items } => {
+                for pair in items.chunks(2).take(MAX_ARRAY_LENGTH) {
+                    let shown = pair
+                        .iter()
+                        .map(|item| self.format_value(item, recurse_times))
+                        .collect();
+                    let braces = ("[".to_owned(), "]");
+                    output.push(self.reduce_to_single_string(
+                        shown,
+                        &JsString::new(),
+                        &braces,
+                        Extras::Array,
+                        recurse_times,
+                        pair,
+                    ));
+                }
+                items.len() / 2
+            }
+        };
+        self.indentation -= 2;
+        if total > MAX_ARRAY_LENGTH {
+            output.push(more(total - MAX_ARRAY_LENGTH));
+        }
+        output
+    }
+
     fn property_value(&mut self, value: &Value, recurse_times: usize) -> JsString {
         self.indentation += 2;
         let out = self.format_value(value, recurse_times);

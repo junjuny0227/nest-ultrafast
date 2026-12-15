@@ -41,8 +41,8 @@ export class CatsController {
   }
 
   @Post('map')
-  map(@Body() body: { seen: Map<string, number>; out: number[] }) {
-    for (const value of body.seen) body.out.push(value[1]);
+  map(@Body() body: { seen: Iterable<number>; out: number[] }) {
+    for (const value of body.seen) body.out.push(value);
     return 1;
   }
 

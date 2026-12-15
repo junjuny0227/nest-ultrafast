@@ -16,6 +16,7 @@
 pub mod builtins;
 mod case_table;
 pub mod class;
+pub mod collections;
 pub mod crypto;
 pub mod date;
 pub mod inspect;
@@ -93,9 +94,14 @@ pub fn get(object: &Value, key: &str) -> Result<Value, Thrown> {
             let target = target.borrow();
             match target.get(&key) {
                 Some(value) => return Ok(value.clone()),
-                None => target
-                    .class()
-                    .and_then(|class| class.getter(&key.to_string_lossy())),
+                None => {
+                    if let Some(read) = collections::property(&target, &key) {
+                        return read;
+                    }
+                    target
+                        .class()
+                        .and_then(|class| class.getter(&key.to_string_lossy()))
+                }
             }
         };
         return match getter {

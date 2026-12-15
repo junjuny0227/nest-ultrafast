@@ -986,6 +986,10 @@ pub enum Op {
         argc: u32,
         callee: String,
         prototypes: Vec<Prototype>,
+        /// Closures of the function passed as its function arguments, in order
+        /// (`map.forEach(callback)`): the built-in calls them synchronously.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        closures: Vec<u32>,
     },
     /// Reads `array.method` before the arguments run: `null` and `undefined` throw.
     /// Leaves the array.
@@ -1158,8 +1162,13 @@ pub enum Op {
     Iterable {
         message: Option<String>,
     },
-    /// `array[index]`: pops the index (a number), then the array.
+    /// `array[index]`: pops the index (a number), then the array. Of an iterator (a
+    /// `Map`'s, a `Set`'s), its next value: the index is ignored.
     Element,
+    /// Whether [`Op::Iterable`]'s result has an element at `index` (an array's length
+    /// read now; an iterator's next live entry, not taken): pops the index, then the
+    /// iterable, pushes a boolean (`for...of`).
+    HasNext,
     /// `array.slice(start)`: pops the array, pushes a new one (a rest element, or the
     /// copy a spread makes when it is reached).
     RestFrom {
@@ -1412,6 +1421,27 @@ pub const BUILTINS: &[&str] = &[
     "Math.sqrt",
     "Math.trunc",
     "Array.isArray",
+    "Array.from",
+    "new Map",
+    "new Set",
+    "Map.prototype.clear",
+    "Map.prototype.delete",
+    "Map.prototype.entries",
+    "Map.prototype.forEach",
+    "Map.prototype.get",
+    "Map.prototype.has",
+    "Map.prototype.keys",
+    "Map.prototype.set",
+    "Map.prototype.values",
+    "Set.prototype.add",
+    "Set.prototype.clear",
+    "Set.prototype.delete",
+    "Set.prototype.entries",
+    "Set.prototype.forEach",
+    "Set.prototype.has",
+    "Set.prototype.keys",
+    "Set.prototype.values",
+    "Iterator.prototype.next",
     "new Date",
     "Date.UTC",
     "Date.parse",

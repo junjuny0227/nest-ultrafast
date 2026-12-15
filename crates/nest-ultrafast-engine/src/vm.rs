@@ -618,17 +618,26 @@ impl Vm {
                     argc,
                     callee,
                     prototypes,
+                    closures: called,
                 } => {
                     let args = pop_n(&mut stack, *argc as usize)?;
                     let receiver = if *this { Some(pop(&mut stack)?) } else { None };
                     let prototypes: Vec<js::Prototype> =
                         prototypes.iter().map(|p| prototype(*p)).collect();
-                    stack.push(js::builtins::call(
+                    let mut callback = |i: usize, args: Vec<Value>| {
+                        self.call_closure(frame, closures, called[i], args)
+                    };
+                    stack.push(js::builtins::call_with(
                         builtin,
                         receiver.as_ref(),
                         &args,
                         callee,
                         &prototypes,
+                        if called.is_empty() {
+                            None
+                        } else {
+                            Some(&mut callback)
+                        },
                     )?);
                 }
                 Op::MethodOf { method } => {
@@ -787,6 +796,11 @@ impl Vm {
                     let index = pop(&mut stack)?;
                     let array = pop(&mut stack)?;
                     stack.push(js::syntax::element(&array, &index)?);
+                }
+                Op::HasNext => {
+                    let index = pop(&mut stack)?;
+                    let iterable = pop(&mut stack)?;
+                    stack.push(Value::Bool(js::syntax::has_next(&iterable, &index)?));
                 }
                 Op::RestFrom { start } => {
                     let array = pop(&mut stack)?;

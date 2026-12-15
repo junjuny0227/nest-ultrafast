@@ -120,6 +120,13 @@ pub enum ClassRef {
     /// A `Date`, with its time value (`[[DateValue]]`: milliseconds since the epoch,
     /// `NaN` for an invalid date). It has no own properties.
     Date(f64),
+    /// A `Map` (`set: false`) or a `Set`, with its entries ([`super::collections`]).
+    Collection {
+        set: bool,
+        table: super::collections::Table,
+    },
+    /// An iterator of a `Map` or a `Set` (`map.keys()`, `set.values()`, ...).
+    Iterator(super::collections::Cursor),
 }
 
 impl Object {
@@ -162,7 +169,9 @@ impl Object {
                 | ClassRef::Stack(_)
                 | ClassRef::Response(_)
                 | ClassRef::Injected(_)
-                | ClassRef::Date(_),
+                | ClassRef::Date(_)
+                | ClassRef::Collection { .. }
+                | ClassRef::Iterator(_),
             )
             | None => None,
         }
@@ -207,6 +216,82 @@ impl Object {
     pub fn set_date_value(&mut self, time: f64) {
         if let Some(ClassRef::Date(value)) = &mut self.class {
             *value = time;
+        }
+    }
+
+    /// A new, empty `Map` (`set: false`) or `Set`.
+    pub fn new_collection(set: bool) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Collection {
+                set,
+                table: super::collections::Table::default(),
+            }),
+        }
+    }
+
+    /// An iterator object of a `Map` or a `Set`.
+    pub fn iterator(cursor: super::collections::Cursor) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Iterator(cursor)),
+        }
+    }
+
+    /// The entries of a `Map` or a `Set`, if the object is one.
+    pub fn collection(&self) -> Option<&super::collections::Table> {
+        match &self.class {
+            Some(ClassRef::Collection { table, .. }) => Some(table),
+            _ => None,
+        }
+    }
+
+    pub fn collection_mut(&mut self) -> Option<&mut super::collections::Table> {
+        match &mut self.class {
+            Some(ClassRef::Collection { table, .. }) => Some(table),
+            _ => None,
+        }
+    }
+
+    /// Whether the object is a `Set`.
+    pub fn is_set(&self) -> bool {
+        matches!(self.class, Some(ClassRef::Collection { set: true, .. }))
+    }
+
+    /// The state of a `Map` or `Set` iterator, if the object is one.
+    pub fn cursor(&self) -> Option<&super::collections::Cursor> {
+        match &self.class {
+            Some(ClassRef::Iterator(cursor)) => Some(cursor),
+            _ => None,
+        }
+    }
+
+    /// The next value of the iterator the object is (`None`: done, or no iterator).
+    pub fn cursor_mut_step(&mut self) -> Option<Value> {
+        match &mut self.class {
+            Some(ClassRef::Iterator(cursor)) => cursor.step(),
+            _ => None,
+        }
+    }
+
+    /// Whether the iterator the object is has a next value.
+    pub fn cursor_has_next(&mut self) -> bool {
+        match &mut self.class {
+            Some(ClassRef::Iterator(cursor)) => cursor.has_next(),
+            _ => false,
+        }
+    }
+
+    /// `Object.prototype.toString`'s tag of a built-in object with an internal slot.
+    pub fn builtin_tag(&self) -> Option<&'static str> {
+        match &self.class {
+            Some(ClassRef::Collection { set: false, .. }) => Some("[object Map]"),
+            Some(ClassRef::Collection { set: true, .. }) => Some("[object Set]"),
+            Some(ClassRef::Iterator(cursor)) if cursor.of_set() => Some("[object Set Iterator]"),
+            Some(ClassRef::Iterator(_)) => Some("[object Map Iterator]"),
+            _ => None,
         }
     }
 
@@ -468,15 +553,18 @@ impl Value {
                     "Cannot convert object to primitive value".to_owned(),
                 ));
             }
-            Value::Object(object) => match object.borrow().date_value() {
-                // `Date.prototype.toString`: local time, reproduced in UTC only.
-                Some(time) => JsString::from(
-                    super::date::local_string(time, true, true)
-                        .map_err(|thrown| TypeError::refusal(&thrown))?
-                        .as_str(),
-                ),
-                None => JsString::from("[object Object]"),
-            },
+            Value::Object(object) => {
+                let object = object.borrow();
+                match object.date_value() {
+                    // `Date.prototype.toString`: local time, reproduced in UTC only.
+                    Some(time) => JsString::from(
+                        super::date::local_string(time, true, true)
+                            .map_err(|thrown| TypeError::refusal(&thrown))?
+                            .as_str(),
+                    ),
+                    None => JsString::from(object.builtin_tag().unwrap_or("[object Object]")),
+                }
+            }
             Value::Promise(_) => JsString::from("[object Promise]"),
             Value::Observable(_) => JsString::from("[object Object]"),
         })
@@ -532,11 +620,16 @@ impl Value {
                         .unwrap_or(Value::Undefined)
                 })
             }
-            Value::Object(object) => Ok(object
-                .borrow()
-                .get(key)
-                .cloned()
-                .unwrap_or(Value::Undefined)),
+            Value::Object(object) => {
+                let object = object.borrow();
+                match object.get(key) {
+                    Some(value) => Ok(value.clone()),
+                    None => match super::collections::property(&object, key) {
+                        Some(read) => read.map_err(|thrown| TypeError::refusal(&thrown)),
+                        None => Ok(Value::Undefined),
+                    },
+                }
+            }
             Value::Bool(_) | Value::Number(_) | Value::Promise(_) | Value::Observable(_) => {
                 Ok(Value::Undefined)
             }

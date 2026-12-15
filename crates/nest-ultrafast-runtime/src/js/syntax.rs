@@ -2,10 +2,13 @@
 //! patterns (an array's iterator, read live), object patterns (the check before the
 //! first read, `...rest`), `typeof`, `instanceof` and `== null`.
 //!
-//! The values of translated code are never Maps, Sets, generators or functions, so the
-//! iterable ones are exactly arrays and strings, and `typeof` has six answers.
+//! The values of translated code are never generators or functions, so the iterable
+//! ones are exactly arrays, strings, `Map`s, `Set`s and their iterators, and `typeof`
+//! has six answers. [`iterable`] gives an array (read live by index) for an array or a
+//! string, and an iterator object ([`super::collections`]) for the others; [`has_next`],
+//! [`element`] and [`rest_from`] step either.
 
-use super::{JsString, Object, TypeError, Value, number, spread_into};
+use super::{JsString, Object, TypeError, Value, collections, number, spread_into};
 
 /// `value == null` (or `== undefined`): `true` for exactly `null` and `undefined`.
 pub fn is_nullish(value: &Value) -> Value {
@@ -42,8 +45,17 @@ pub fn type_of(value: &Value) -> Value {
 /// DTO that `ValidationPipe` built. `None` is `Array`.
 /// `value instanceof Date` (and later the other built-in classes, by name).
 pub fn instance_of_builtin(value: &Value, class: &str) -> Value {
+    let collection = |set: bool| match value {
+        Value::Object(object) => {
+            let object = object.borrow();
+            object.collection().is_some() && object.is_set() == set
+        }
+        _ => false,
+    };
     Value::Bool(match class {
         "Date" => value.date_value().is_some(),
+        "Map" => collection(false),
+        "Set" => collection(true),
         _ => false,
     })
 }
@@ -90,6 +102,21 @@ pub fn iterable(value: &Value, message: Option<&str>) -> Result<Value, TypeError
             }
             Ok(Value::array(points))
         }
+        // `map[Symbol.iterator]()` is `entries()`, a `Set`'s is `values()`; an iterator's
+        // is the iterator itself.
+        Value::Object(object) if iterator_kind(object).is_some() => {
+            Ok(match iterator_kind(object) {
+                Some(Some(set)) => collections::iterator(
+                    object,
+                    if set {
+                        collections::Kind::Values
+                    } else {
+                        collections::Kind::Entries
+                    },
+                ),
+                _ => value.clone(),
+            })
+        }
         _ => Err(TypeError(match message {
             Some(message) => message.to_owned(),
             None => format!(
@@ -98,6 +125,27 @@ pub fn iterable(value: &Value, message: Option<&str>) -> Result<Value, TypeError
             ),
         })),
     }
+}
+
+/// `Some(Some(set))` for a `Map` or `Set`, `Some(None)` for one of their iterators.
+fn iterator_kind(object: &std::sync::Arc<super::Shared<Object>>) -> Option<Option<bool>> {
+    let object = object.borrow();
+    if object.collection().is_some() {
+        Some(Some(object.is_set()))
+    } else if object.cursor().is_some() {
+        Some(None)
+    } else {
+        None
+    }
+}
+
+/// Whether what [`iterable`] returned has an element at `index`: an array is read
+/// live (its length now), an iterator steps to its next live entry without taking it.
+pub fn has_next(iterable: &Value, index: &Value) -> Result<bool, TypeError> {
+    Ok(match iterable {
+        Value::Array(items) => index.to_number()? < items.borrow().len() as f64,
+        other => collections::has_next(other),
+    })
 }
 
 /// How V8 names a value it cannot iterate when the source gives no name.
@@ -113,7 +161,14 @@ fn describe(value: &Value) -> String {
 
 /// `array[index]` of what [`iterable`] returned; past the end is `undefined` (the
 /// iterator is done).
+///
+/// An iterator ignores `index`: it yields its next value (`undefined` once done). The
+/// frontend reads every element of a pattern over a value that may be one, holes
+/// included, so the reads are the iterator's steps in order.
 pub fn element(array: &Value, index: &Value) -> Result<Value, TypeError> {
+    if let Value::Object(_) = array {
+        return Ok(collections::step(array).unwrap_or(Value::Undefined));
+    }
     let index = index.to_number()?;
     Ok(match array {
         Value::Array(items) if index >= 0.0 && index.fract() == 0.0 => items
@@ -134,7 +189,8 @@ pub fn rest_from(array: &Value, start: u32) -> Value {
             .get(start as usize..)
             .map(<[Value]>::to_vec)
             .unwrap_or_default(),
-        _ => Vec::new(),
+        // An iterator: everything it still yields.
+        other => std::iter::from_fn(|| collections::step(other)).collect(),
     };
     Value::array(items)
 }
