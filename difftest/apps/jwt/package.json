@@ -1,0 +1,25 @@
+{
+  "name": "jwt-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: @nestjs/jwt's JwtModule.register()/registerAsync() and JwtService sign/signAsync/verify/verifyAsync/decode (HS256), with the option forms the real-app corpus uses, and a guard that verifies a bearer token by hand.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/jwt": "12.0.5",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

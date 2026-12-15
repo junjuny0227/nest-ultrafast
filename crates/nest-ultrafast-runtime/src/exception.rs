@@ -146,7 +146,15 @@ impl Thrown {
             Thrown::Http { class, .. } => {
                 name == *class || ["HttpException", "IntrinsicException", "Error"].contains(&name)
             }
-            Thrown::Error(text) => name == "Error" || name == error_class(text),
+            Thrown::Error(text) => {
+                let class = error_class(text);
+                name == "Error"
+                    || name == class
+                    // jsonwebtoken's `TokenExpiredError` and `NotBeforeError` extend its
+                    // `JsonWebTokenError`.
+                    || (name == "JsonWebTokenError"
+                        && matches!(class, "TokenExpiredError" | "NotBeforeError"))
+            }
             Thrown::Unsupported(_) => false,
         }
     }
@@ -242,13 +250,14 @@ pub fn caught_error(value: &Value) -> Option<Arc<Thrown>> {
 }
 
 /// The JavaScript class of an error that is no HttpException, from its first line
-/// (`TypeError: ...`): one of the standard ones, else plain `Error`.
+/// (`TypeError: ...`): one of the standard ones or of jsonwebtoken's (only
+/// `packages::jwt` makes those), else plain `Error`.
 fn error_class(text: &str) -> &str {
     let head = text.lines().next().unwrap_or("");
     let name = head.split_once(": ").map_or(head, |(name, _)| name);
     match name {
         "TypeError" | "RangeError" | "SyntaxError" | "ReferenceError" | "URIError"
-        | "EvalError" => name,
+        | "EvalError" | "JsonWebTokenError" | "TokenExpiredError" | "NotBeforeError" => name,
         _ => "Error",
     }
 }
@@ -434,6 +443,17 @@ mod tests {
             !type_error.is_instance_of("RangeError") && !type_error.is_instance_of("HttpException")
         );
         assert!(Thrown::Error("Error".to_owned()).is_instance_of("Error"));
+        let expired = Thrown::Error("TokenExpiredError: jwt expired".to_owned());
+        assert!(
+            expired.is_instance_of("TokenExpiredError")
+                && expired.is_instance_of("JsonWebTokenError")
+        );
+        assert!(expired.is_instance_of("Error") && !expired.is_instance_of("NotBeforeError"));
+        let invalid = Thrown::Error("JsonWebTokenError: invalid signature".to_owned());
+        assert!(
+            invalid.is_instance_of("JsonWebTokenError")
+                && !invalid.is_instance_of("TokenExpiredError")
+        );
         assert!(!Thrown::Unsupported("x".to_owned()).catchable());
         let made = Thrown::new_error("Error", Some(&Value::str(""))).ok();
         assert!(matches!(made, Some(Thrown::Error(text)) if text == "Error"));

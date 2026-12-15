@@ -19,6 +19,8 @@
 //!   the placeholders of `nest new`: its notice and the trace id of Nest's log lines).
 //! - [`config`]: `@nestjs/config` 12.1.1 (`ConfigModule.forRoot()`'s env files,
 //!   `forFeature()`, `registerAs()` and `ConfigService`'s `get`/`getOrThrow`).
+//! - [`jwt`]: `@nestjs/jwt` 12.0.5 on jsonwebtoken 9.0.3 (`JwtService`'s `sign`,
+//!   `signAsync`, `verify`, `verifyAsync` and `decode` with HMAC secrets).
 //!
 //! Besides middleware, a package's classes are classes of the container: generated code
 //! gives the container a `di::Factory` for each (with its methods by name, for calls
@@ -29,6 +31,7 @@
 pub mod cache_manager;
 pub mod config;
 pub mod event_emitter;
+pub mod jwt;
 pub mod observe;
 pub mod serve_static;
 
