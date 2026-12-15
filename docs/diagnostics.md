@@ -312,6 +312,19 @@ type (`crates/nest-ultrafast-runtime/src/js`):
 - classes: `this.field` (a class field), `this.method(...)` (a method of the same
   class) and `this.provider.method(...)` (a method of an injected provider); missing
   arguments are `undefined` and extra ones are evaluated and dropped, as in JavaScript;
+- Nest's `Logger` (`@nestjs/common`, M10): a field `logger = new Logger(context)` of a
+  provider or controller, the context `X.name` of a class of the application, a string
+  literal, a `const` or nothing (`new Logger()`), with the options `{ timestamp: true }`
+  or `{ timestamp: false }` written there; its `this.logger.log(...)`, `error`, `warn`,
+  `debug`, `verbose` and `fatal` lines, and the static `Logger.log(...)` ones. Their
+  arguments must be typed as strings (template literals too), numbers, booleans, `null`
+  or `undefined`: they are read as `ConsoleLogger` reads them (a last string is the
+  context, one line per message, an `error` line's second string its stack). The lines
+  go through the same logger as the bootstrap's (see
+  [NU0006](#nu0006-unsupported-bootstrap) and [Known differences](#known-differences)):
+  the `logger` option, `NEST_LOG_LEVEL`, `bufferLogs` and `app.useLogger()` apply to
+  them. `timestamp: true` ends a line with ` +<ms>ms`, the time since any logger last
+  printed one, Nest's own startup lines included;
 - arrays: `push(...)`, and `find`, `findIndex`, `filter` and `map` with an arrow
   function `(item, index, array) => ...` (expression or block body) on a value whose
   static type is an array;
@@ -405,6 +418,20 @@ Other messages:
 - `BigInt values cannot be serialized by Nest`, `strings with lone surrogates are not supported`,
   `invalid escape sequence in a template literal`, `non-ASCII identifiers are not supported yet`
 - `generator methods are not supported`
+- Nest's `Logger` (M10): ``printing an object or an error with Nest's logger is not supported yet: ...``
+  (an argument whose type is an object, an array, a function or an `Error`),
+  ``a `Logger` argument typed `any` or `unknown` is not supported: ...`` (such as a caught
+  error: `ConsoleLogger` would print an object with `util.inspect` and an error with its
+  stack, which nest-ultrafast does not reproduce), ``` `flush()` of `Logger` is not supported yet ```
+  (any method but the six levels), ``` `this.logger` is a `Logger` of @nestjs/common: only its lines can be written here (`this.logger.log(...)`) ```,
+  ``the context of `new Logger(context)` must be a string here: ...``,
+  ``the options of `new Logger(context, options)` must be written here: `{ timestamp: true }` ``,
+  ``` `timestamp` is the only option of `new Logger(context, options)` ```,
+  ``the `timestamp` option must be `true` or `false` written here``. `providers: [Logger]`
+  and a `Logger` injected through the constructor stay NU0005 and NU0007
+  (``` `providers` entries must be classes declared in this application ```,
+  ``` injecting `Logger` from a package is not supported yet ```): write a field
+  `new Logger(X.name)` instead
 - `spread elements and holes in arrays are not supported yet`,
   ``only `key: value`, shorthand and spread properties are supported in object literals yet``,
   `computed and private property names are not supported yet`,
@@ -1349,7 +1376,11 @@ the source code does not show it:
   own `Logger` lines in the bootstrap ([NU0006](#nu0006-unsupported-bootstrap)) are
   written the same way; which lines print (levels, `useLogger()`, the `bufferLogs`
   buffer) and their text are Nest's, compared by `difftest/startup.mjs` after both are
-  reduced to `LEVEL [Context] message`.
+  reduced to `LEVEL [Context] message`. Since M10 so are the lines of the `Logger` fields
+  of providers and controllers ([NU0004](#nu0004-unsupported-method-body)), at startup
+  and per request, compared by `difftest/logs.mjs` the same way; a `timestamp: true`
+  logger's ` +<ms>ms` is there exactly when Nest's is, its number is the binary's own
+  timing.
 - **A start that fails while `NestFactory.create()` creates the instances, with a
   `.catch()` handler** (since 0.3.0, not difftested). Under Nest's default `abortOnError:
   true`, a constructor or factory that throws there makes Nest log the error and exit
@@ -1371,7 +1402,8 @@ the source code does not show it:
 - **`Logger` arguments typed `any`.** An object or an error passed to a `Logger` line in
   the bootstrap is a build diagnostic when its type says so; one typed `any` that turns
   out to be an object at run time fails the start with the runtime's error that it is
-  not supported, where Nest would print it.
+  not supported, where Nest would print it. In method bodies an argument typed `any` or
+  `unknown` is a build diagnostic ([NU0004](#nu0004-unsupported-method-body)).
 - **`@nestjs/observe` is reproduced unconnected only.** Its instance proxies (the spans
   it records in process, the stand-ins it gives guards as `context.getHandler()`) are
   not reproduced, since nothing reads them unconnected. `difftest/apps/nest-new` runs
