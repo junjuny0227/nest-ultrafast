@@ -41,7 +41,7 @@ DELETE /users/0  →  404
 | 컨트롤러나 핸들러의 `@UseFilters(...)` | [NU0001](../diagnostics#nu0001) |
 | `APP_FILTER` 프로바이더 | [NU0005](../diagnostics#nu0005) |
 | `app.useGlobalFilters(...)` 등 NU0006에 없는 부트스트랩 호출 | [NU0006](../diagnostics#nu0006) |
-| `new <HttpException 클래스>(...)`, `new Error(message)`와 그 표준 하위 클래스 여섯 개, 잡은 오류가 아닌 것의 `throw`(`throw 'text'`, `extends Error`인 애플리케이션 클래스). TypeScript가 `HttpException`이라고 알지 못하는 잡은 오류의 텍스트 읽기(`err.message`, `err.stack`, `Logger`에 넘기기) | [NU0004](../diagnostics#nu0004) |
+| `new <HttpException 클래스>(...)`, `new Error(message)`와 그 표준 하위 클래스 여섯 개, 잡은 오류가 아닌 것의 `throw`(`throw 'text'`, `extends Error`인 애플리케이션 클래스). 잡은 오류의 다른 속성(`err.code`), 함수에 넘기기, 저장하기(M11부터 `main`에서는 `err.message`, `err.name`, `String(err)`, `Logger`나 `console`로 출력하기를 실행 시점에 정확히 읽거나 거부) | [NU0004](../diagnostics#nu0004) |
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet

@@ -127,11 +127,24 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 0.4.0(M10)부터 다음도 됩니다. 모두 두 빌드 모드에서 V8의 의미 그대로입니다.
 
 - **일상 문법:** 옵셔널 체이닝(`a?.b`, `a?.[k]`, `a?.m()`), `const`/`let`, `for...of`, 파라미터의 구조 분해(기본값과 rest 포함), 파라미터 기본값, 배열 spread, `for`, `while`, `do...while`, 배열과 문자열에 대한 `for...of`와 `break`/`continue`, `switch`, `typeof`, `instanceof`, `== null`
-- **오류:** `await`를 지나도 JavaScript 순서를 지키는 `try`/`catch`/`finally`, 그리고 Nest의 500으로 응답하는 `throw new Error(message)`(`TypeError`, `RangeError` 등도). 잡은 오류는 다시 throw하고, `instanceof`로 검사하고, TypeScript가 `HttpException`이라고 아는 곳에서 읽을(`getStatus()`, `getResponse()`, `message`, `name`) 수 있습니다. 그 밖에 읽는 것은 진단합니다. 그 텍스트는 V8이나 패키지가 만들기 때문입니다.
+- **오류:** `await`를 지나도 JavaScript 순서를 지키는 `try`/`catch`/`finally`, 그리고 Nest의 500으로 응답하는 `throw new Error(message)`(`TypeError`, `RangeError` 등도). 잡은 오류는 다시 throw하고, `instanceof`로 검사하고, TypeScript가 `HttpException`이라고 아는 곳에서 읽을(`getStatus()`, `getResponse()`, `message`, `name`) 수 있습니다.
 - **모듈 스코프:** 모듈 수준 `const`(시작할 때 Node의 로드 순서대로 한 번 평가), `enum`, `@nestjs/common`의 enum, 최상위 함수
 - **클래스 모양:** 프로바이더와 컨트롤러의 생성자 본문, getter, static 필드와 메서드, 애플리케이션 클래스 사이의 상속(`super(...)`, `super.method()`)
 - **Nest의 `Logger`:** 프로바이더나 컨트롤러의 필드 `logger = new Logger(X.name)`와 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄. 인자는 문자열, 숫자, 불리언, `null`, `undefined` 타입이어야 합니다.
 - **`@Req()`와 `@Res()`의 요청과 응답**([`NU0003`](#nu0003) 참고): 응답 객체는 문장으로 호출하는 메서드의 수신자로만 씁니다(`res.status(201).json(value);`).
+
+M11부터(`main`, 아직 배포 전):
+
+- **잡은 오류, 정확하거나 거부:** 어떤 `catch` 바인딩이든 `e.message`, `e.name`, `String(e)`, `` `${e}` ``, `e.toString()`, `e?.message`, 그리고 `Logger` 줄(`this.logger.error('failed', e)`, `this.logger.error(e)`, 두 인자 중 두 번째인 `error()`의 `e.stack`)이나 `console`의 인자로 쓰는 바인딩. 실행 시점의 텍스트는 `HttpException`, 애플리케이션이 만든 오류, 이식한 패키지의 오류(jsonwebtoken, passport, `ConfigService.getOrThrow()`)에 대해 Node의 것입니다. V8이 텍스트를 만드는 오류면 요청이 500으로 답하고 로그 줄이 그렇게 알립니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)). 다른 속성(`e.code`), 바인딩을 함수에 넘기기, 저장하기, `typeof e`는 여전히 진단합니다.
+- **내장 프로토타입의 이름**을 `any` 타입 값에서 읽기(`payload.sub`, `.at`, `.includes`): V8처럼 평범한 객체의 속성이거나, V8이 프로토타입의 함수를 줄 곳에서는 로그를 남기는 500입니다. `Object.prototype`의 이름(`toString`, `constructor`)은 여전히 진단합니다.
+- **클래스 인스턴스를 받는 팩토리 파라미터:** `useFactory: (config: ConfigService) => ...`는 `inject`가 주는 것의 메서드를 부릅니다([`NU0005`](#nu0005)).
+
+```txt
+error[NU0004]: `e.code` of a caught error is not supported: it can be thrown again (`throw e`), tested with `instanceof`, read with `message`, `name`, `String(e)`, `` `${e}` `` and `toString()` (and `getStatus()`, `getResponse()` where it is an HttpException), and printed by `console` and `Logger`; other uses (other properties, passing it to a function or storing it) are not supported yet
+  --> src/errors.controller.ts:17:14
+```
+
+(테스트 픽스처 `unsupported-exceptions`, `6ddc6c5`에서.)
 
 ```txt
 error[NU0004]: the `**` operator is not supported yet
@@ -154,7 +167,7 @@ error[NU0005]: `durable` in a custom provider is not supported yet
   --> src/app.module.ts:7:62
 ```
 
-모듈을 해석한 뒤에는 해석 결과만 알 수 있는 것도 보고합니다. 예를 들어 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`)입니다.
+모듈을 해석한 뒤에는 해석 결과만 알 수 있는 것도 보고합니다. 예를 들어 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`)입니다. M11부터 팩토리는 클래스 인스턴스를 받을 수 있습니다. 클래스로 타입을 붙인 파라미터(`(config: ConfigService) => ...`)는 `inject`가 지정한 인스턴스를 받아 그 메서드를 부를 수 있습니다. 팩토리가 값으로 읽는 파라미터에 인스턴스가 오거나, 메서드를 부르는 파라미터에 값이 오면 여기서 보고합니다.
 
 ## NU0006: 지원하지 않는 부트스트랩 {#nu0006}
 
@@ -228,7 +241,7 @@ error[NU0007]: setters are not supported yet
   --> src/cats.service.ts:12:3
 ```
 
-그 밖에 패키지의 클래스나 믹스인 상속(`extends AuthGuard('jwt')`: `only a class of this application can be extended here`), 기반 클래스의 데코레이터가 붙은 메서드, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스(`JwtService`)도 해당합니다.
+그 밖에 [`@nestjs/passport`](./packages#nestjs-passport)의 `PassportStrategy()`와 `AuthGuard()`가 아닌 패키지 클래스나 믹스인 상속(`only a class of this application can be extended here`), `AuthGuard()`의 `getRequest()`, `getResponse()`, `getAuthenticateOptions()`, `logIn()`, `options` 바꾸기, 기반 클래스의 데코레이터가 붙은 메서드, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스도 해당합니다.
 
 ## NU0008: 프로젝트 설정 {#nu0008}
 
@@ -308,6 +321,30 @@ error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nest
 ```
 
 컴파일러 플러그인은 tsc나 webpack 빌더에서 모두 진단합니다. 이 빌더들은 플러그인 코드를 출력 JavaScript에 넣기 때문입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 빌드가 받아들입니다.
+
+M11부터(`main`) swagger 인자는 축약 속성, 객체 리터럴 spread, 리터럴 인덱스의 배열 요소, 정규식의 `source`와 `flags`, 원시값의 `+`, 배열 리터럴 `const`의 spread를 거쳐 리터럴 값을 읽어도 됩니다([패키지](./packages#nestjs-swagger)). 그 이웃 형태는 위치와 함께 남습니다. 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/swagger-values`에서(`6ddc6c5`, 열 개 중 세 개, `help` 줄 생략):
+
+```txt
+error[NU0010]: `@ApiProperty()`: `OPTIONS` is not a string, number or boolean: `+` takes only those here (it converts other values by calling their methods, or throws)
+  --> src/rejected.dto.ts:20:45
+error[NU0010]: `@ApiProperty()`: `...ROLE_SET` iterates a value that is not known to be an array when this decorator runs: nest-ultrafast spreads array literal `const`s here
+  --> src/rejected.dto.ts:23:25
+error[NU0010]: `@ApiProperty()`: `REGEX.UK_POSTCODE.global`: nest-ultrafast reads only `source` and `flags` of a regular expression here
+  --> src/rejected.dto.ts:32:27
+```
+
+[`@nestjs/passport`](./packages#nestjs-passport)(M11)는 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-passport`에서(`6ddc6c5`, 여덟 개 중 네 개, `help` 줄 생략):
+
+```txt
+error[NU0010]: `AuthGuard()` without a strategy name is not supported yet: name the strategy (`AuthGuard('jwt')`); the default strategy of `PassportModule.register()` is read per module when the guard is created
+  --> src/app.module.ts:54:14
+error[NU0010]: `AuthGuard([...])` with several strategies is not supported yet
+  --> src/app.module.ts:60:24
+error[NU0010]: `BaseStrategy` is not a strategy nest-ultrafast supports: it reads `Strategy` of passport-jwt and passport-local (other strategies, such as OAuth ones, are not supported yet)
+  --> src/app.module.ts:7:54
+error[NU0010]: `secretOrKeyProvider` is not supported yet: nest-ultrafast verifies tokens with `secretOrKey` (HMAC: HS256, HS384, HS512)
+  --> src/app.module.ts:18:7
+```
 
 `@nestjs/config`와 `@nestjs/observe`(M9)의 예입니다.
 

@@ -60,17 +60,26 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 17. **[`@nestjs/swagger`](./packages#nestjs-swagger) 데코레이터**, 메타데이터만, 버전 정책을 따라(`>=12.1.3 <13.0.0`; `swagger`). `SwaggerModule.setup()`은 여전히 [`NU0006`](./diagnostics#nu0006)입니다.
 18. **실제 앱 코퍼스 재측정**(`544d7df`): 앱 7개의 진단이 1,992개에서 1,095개로 줄었고, 여전히 42개 중 0개가 빌드되며, 사라진 진단이 가리던 `NU0004` 344개가 드러났습니다([수치](./verification#m10-the-7-apps)). 차등 테스트는 앱 30개, 두 모드에서 1104/1104가 되었습니다.
 
+## M11: 인증 {#m11}
+
+소유자는 2026-12-15에 M10 측정을 보고 다음 실행을 정했습니다. 인증이 먼저이고, 그다음 잡은 오류 읽기와 swagger 과잉 거부입니다. `main`에서 완료했고 **아직 배포하지 않았습니다**(최신 배포는 0.4.0).
+
+19. **[`@nestjs/jwt`](./packages#nestjs-jwt)**, HMAC 비밀 키(HS256, HS384, HS512): jsonwebtoken 9를 런타임에 이식해 Node의 jsonwebtoken과 비교했고 9.0.2도 확인했습니다. 주입받은 `ConfigService`에 `config.get()`을 부르는 팩토리로 `JwtModule.registerAsync()`를 쓸 수 있고, 애플리케이션의 팩토리도 이제 그렇게 할 수 있습니다(`jwt`).
+20. **[`@nestjs/passport`](./packages#nestjs-passport)**: passport-jwt·passport-local 전략, `AuthGuard('name')`와 이를 상속하는 가드(`canActivate`, `handleRequest`), `req.user`(`passport`).
+21. **잡은 오류, 정확하거나 거부**: `e.message`, `String(e)`, `logger.error('failed', e)`는 바이너리가 아는 경우 Node의 텍스트로 답하고, V8이 쓴 텍스트면 로그 한 줄과 함께 500으로 답합니다. V8의 스택 프레임 없이 출력되며, 문서화한 [차이](./compatibility#behavior-that-is-not-reproduced)입니다(`caught-errors`). `any` 타입 값의 `payload.sub`는 속성을 읽거나, V8이 문자열의 메서드를 줄 경우에는 거부합니다.
+22. **`@nestjs/swagger` 인자의 과잉 거부**: 축약 속성, spread, 배열 요소, 문자열과 숫자의 `+`, 배열 리터럴 상수의 spread.
+23. **실제 앱 코퍼스 재측정**(`db01ad0`): 앱 7개의 진단이 1,095개에서 1,042개로, 나머지 34개의 `NU0010`이 302개에서 39개로 줄었고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m11-the-7-apps)). 차등 테스트는 앱 33개, 두 모드에서 1340/1340이 되었습니다. JSON Web Token은 마스킹하지 않고 검증해서 비교합니다([방법](./verification#json-web-tokens)).
+
 ## 다음 {#next}
 
-다음 실행은 소유자가 정합니다. M10 측정에서 나온 후보입니다.
+다음 실행은 소유자가 정합니다. M11 측정에서 나온 후보입니다.
 
-- **`@nestjs/jwt`와 `@nestjs/passport`.** passport에는 `extends AuthGuard('jwt')`가 필요하며, 지금 앱 7개 중 3개에 `NU0007` 10개입니다.
+- **JavaScript 표준 라이브러리와 ORM.** 앱 7개의 진단 1,042개 중 548개가 "this call is not supported yet"입니다(문자열·배열·`Map`/`Set`·`Date`의 메서드, Prisma, TypeORM). 그다음은 패키지나 JavaScript 클래스의 `new`(90개)와 `find`/`filter`/`map` 콜백이 아닌 함수(84개)입니다.
+- **코어 부트스트랩 호출.** 대부분의 앱을 `main.ts`에서 멈추게 하는 것들입니다. `bootstrap()` 안의 다른 코드(앱 26개), Express의 `app.use()`/`app.set()`(12개), 진입 파일의 문장(10개).
+- **막는 앱 수 순서의 패키지**: `@nestjs/schedule`(24개), `@nestjs/throttler`(18개).
+- **값싼 인증 잔여 항목**: passport-anonymous, 여러 전략의 `AuthGuard([...])`(앱 2개), 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류.
 - **e-invoice-eu의 버전 하한.** 가장 가까운 앱(진단 29개, 외부 서비스 없음)은 `@nestjs/core` 12.5.0과 `@nestjs/swagger` 12.1.2를 설치해 하한 12.6.2와 12.1.3보다 낮습니다. 하한을 낮추려면 먼저 그 버전에서 차등 테스트가 필요합니다.
 - **`SwaggerModule.setup()`**: OpenAPI 문서를 제공할지. 그러려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다.
-- **잡은 오류 읽기**: `HttpException`이 아닌 오류의 `e.message`(앱 7개의 소스에 83곳)와 그것을 `Logger`에 넘기기(59곳)가 아직 거부되는 가장 흔한 형태입니다. 그 텍스트는 V8이나 패키지가 만듭니다.
-- **`@nestjs/swagger` 인자 검사의 과잉 거부로 보이는 것**(`description` 안의 문자열 연결, `export *` 배럴을 거친 읽기).
-
-그다음 **M11**: JavaScript 표준 라이브러리(`Date`, `Map`/`Set`, 문자열과 배열 메서드)와 앱들이 가장 많이 부르는 ORM("this call is not supported yet" 진단 554개 중 Prisma 133개, TypeORM 92개).
 
 그 뒤: **예외 필터**와 코퍼스가 이제 보여 주는 코어 부트스트랩 호출(`app.use()` 미들웨어, `enableVersioning`, `rawBody`, `useStaticAssets`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), server-sent events, 독립 실행 애플리케이션 컨텍스트, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 

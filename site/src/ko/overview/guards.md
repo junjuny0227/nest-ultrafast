@@ -50,6 +50,29 @@ export const Tags = (...tags: string[]) => SetMetadata('tags', tags);
 
 클래스로 지정한 가드(`@UseGuards(RolesGuard)`, `useClass`를 쓰는 `APP_GUARD`)는 컨테이너가 의존성과 함께 만들고, `new X()` 인스턴스는 시작할 때 한 번 만들어집니다.
 
+## Passport의 `AuthGuard`(M11) {#authguard}
+
+M11부터(`main`, 아직 배포 전) [`@nestjs/passport`](../packages#nestjs-passport)의 `AuthGuard('name')`를 `@UseGuards()`에 쓸 수 있고, 이를 상속하는 가드도 passport-jwt·passport-local 전략과 함께 동작합니다.
+
+```ts [difftest/apps/passport/src/guards/jwt-auth.guard.ts]
+@Injectable()
+export class JwtAuthGuard extends AuthGuard('jwt') {
+  constructor(private reflector: Reflector) {
+    super();
+  }
+
+  canActivate(context: ExecutionContext) {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [context.getHandler(), context.getClass()]);
+    if (isPublic) {
+      return true;
+    }
+    return super.canActivate(context);
+  }
+}
+```
+
+가드는 Nest의 콜백을 거치는 passport처럼 인증합니다. 전략의 추출기가 토큰을 읽고, jsonwebtoken의 검사가 실행되고(메시지까지 이식), 전략의 `validate()`를 await한 뒤, `handleRequest(err, user, info)`(기본은 `err`나 Nest의 `401 {"message":"Unauthorized","statusCode":401}`을 throw)와 `request.user`로 이어집니다. `handleRequest`를 바꾸는 가드는 `err`와 `info`를 검사하고, throw하고, `instanceof`로 비교하고, `super.handleRequest(...)`를 부를 수 있습니다.
+
 ## 빌드를 실패시키는 것 {#what-fails-the-build}
 
 | 구문 | 코드 |
@@ -58,6 +81,7 @@ export const Tags = (...tags: string[]) => SetMetadata('tags', tags);
 | 애플리케이션의 클래스가 아닌 가드, 생성자 인자가 있는 `new X(...)` | [NU0001](../diagnostics#nu0001) |
 | 문자열 리터럴이나 `const` 문자열이 아닌 메타데이터 키 | [NU0001](../diagnostics#nu0001) |
 | `useClass` 하나나 `useValue: new X()`가 아닌 `APP_GUARD` | [NU0005](../diagnostics#nu0005) |
+| 이름 없는 `AuthGuard()`, `AuthGuard([...])`, passport-jwt·passport-local이 아닌 전략, `AuthGuard`의 `getRequest()`, `getAuthenticateOptions()` 등 바꾸기 | [NU0010](../diagnostics#nu0010), [NU0007](../diagnostics#nu0007) |
 
 ::: tip 힌트
 가드, 인터셉터, 파이프의 실행 순서는 실제 Nest와 비교해 확인합니다. `difftest/apps/pipeline`은 trace 서비스로 실행된 것을 기록하고, 테스트 케이스가 이를 다시 읽습니다. [검증](../verification)을 참고하세요.

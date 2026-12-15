@@ -40,6 +40,10 @@ M9부터 앱에 `difftest/cases/<app>.env.json`을 둘 수 있습니다. 문자�
 
 매 실행마다 달라지는 값(`randomUUID()`의 UUID)이 응답에 들어가는 케이스는 `mask`를 가질 수 있습니다. 비교 전에 양쪽 응답에서 치환할 정규식이며, 마스크가 치환하지 않은 나머지는 모두 그대로 비교합니다.
 
+### JSON Web Token {#json-web-tokens}
+
+`JwtService.sign()`이 만드는 토큰에는 서명한 초인 `iat`가 들어 있으므로, 두 서버가 같은 초에 답하지 않으면 서로 다른 텍스트가 나옵니다. M11부터 이런 케이스는 비밀 키를 적고(`"jwt": { "secret": "..." }`) 토큰은 **마스킹하지 않고 검증합니다**. 각 쪽에서 서명이 앞의 두 부분을 그 비밀 키로 계산한 HMAC(HS256, HS384, HS512)이어야 하고 `iat`는 요청과 응답 사이의 초여야 합니다. 양쪽 사이에서는 헤더가 바이트 단위로 같고, `iat`, `exp`, `nbf`를 뺀 클레임이 순서와 값까지 같고, `exp - iat`와 `nbf - iat`가 같아야 합니다. 응답의 나머지는 토큰을 `<jwt #n>`으로 바꾼 뒤 바이트 단위로 비교합니다(`etag`는 자기 본문에 대한 Express의 약한 ETag인지 확인한 뒤 뺍니다). `node --test difftest/jwt.test.mjs`는 클레임이 바뀌거나, 수명이 다르거나, 클레임 순서가 바뀌거나, 비밀 키가 틀리거나, `iat`가 요청 밖이거나, 헤더가 다를 때 각각 보고되는지 확인합니다. 케이스가 보내는 토큰은 고정된 텍스트이고 `difftest/apps/{jwt,passport}/scripts/tokens.mjs --write`로 다시 만듭니다.
+
 ## 현재 결과 {#current-result}
 
 NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준입니다.
@@ -55,7 +59,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `bootstrap` | quick wins | 56/56 |
 | `serve-static` | M5 | 60/60 |
 | `cache-manager` | M5 | 60/60 |
-| `event-emitter` | M5 | 30/30(stdout 비교) |
+| `event-emitter` | M5 | 38/38(stdout 비교) |
 | `nest-new`(`nest new`가 만든 앱 그대로) | M9 | 18/18 |
 | `observe`(`instrument` 없는 `@nestjs/observe`) | M9 | 15/15 |
 | `config`(env 파일 두 개, 찾은 모든 dotenv 경우, 팩토리, 경로) | M9 | 76/76 |
@@ -75,21 +79,24 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `module-scope`(모듈 `const`, enum, 함수, 생성자 본문, getter, static, 상속) | M10, 0.4.0 | 31/31 |
 | `exceptions`(`try`/`catch`/`finally`, `throw new Error()`, 잡은 오류) | M10, 0.4.0 | 62/62 |
 | `req-res`(`passthrough`가 있고 없는 `@Req()`, `@Res()`) | M10, 0.4.0 | 72/72 |
-| `swagger`(`@nestjs/swagger` 데코레이터, `ValidationPipe` 아래의 DTO) | M10, 0.4.0 | 29/29 |
-| **합계** | | **1104/1104** |
+| `swagger`(`@nestjs/swagger` 데코레이터, `ValidationPipe` 아래의 DTO, `main`에서는 M11의 인자 형태) | M10, 0.4.0 | 35/35 |
+| `jwt`(`JwtModule`, `JwtService`, `ConfigService`를 쓰는 팩토리, `payload.sub`) | M11, `main` | 65/65 |
+| `passport`(passport-jwt·passport-local 전략, `AuthGuard`와 그 하위 클래스, JWT 로그인) | M11, `main` | 86/86 |
+| `caught-errors`(`Logger`와 `console`로 읽고 출력하는 잡은 오류) | M11, `main` | 71/71 |
+| **합계** | | **1340/1340** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서 추가됐습니다. 수치는 `d09acd1` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서 추가됐고, `main` 표시가 있는 앱은 `main`에 있으며 아직 배포 전입니다. 수치는 `6ddc6c5` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
-- `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 14/14 일치.
+- `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
 - `node difftest/observe.mjs`(M9): `run.mjs`가 비교하지 않는, `@nestjs/observe`가 더하는 로그 줄. `nest-new` 앱의 시작 안내문(`LOG`, 그리고 `NODE_ENV=production`일 때 `WARN`), `observe` 앱의 35줄("produced no spans" 오류, 500의 오류, 그리고 각 줄 끝의 `   Trace ID:`. `x-request-id`나 무작위 UUIDv7이며 처음 나온 순서로 마스킹), 그리고 Observe를 연결시키므로 바이너리를 시작할 때 멈춰야 하는 변수 세 가지입니다. 비교 전에 Nest의 `[Nest] <pid> - <date>` 접두사와 바이너리의 `nest-ultrafast: `를 떼어 냅니다. 6/6 일치.
-- `node difftest/startup.mjs`(0.3.0부터): `main.ts`가 listen 전과 직후에 하는 일을 앱 아홉 개, 시나리오 49개로 비교합니다. 시나리오마다 실제 Nest와 바이너리를 같은 포트에서 차례로 시작해, listen하는지와 어느 호스트에서 하는지(`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`, `::`), 시작이 실패할 때의 종료 상태(훅이 throw, `PORT`가 숫자가 아니거나 범위 밖, 포트 사용 중, 해석되지 않는 호스트, listen 뒤의 throw, `.catch()` 핸들러가 있을 때와 없을 때), stdout 줄(`await app.getUrl()` 포함), stderr 줄(`.catch()` 핸들러의 `console.error` 줄 포함, 바이너리 자신의 `nest-ultrafast:` 줄과 Node의 처리되지 않은 거부 보고는 제외), 그리고 애플리케이션의 `Logger` 줄을 비교합니다. `Logger` 줄은 양쪽 모두 `LEVEL [Context] message`로 줄이고, Nest 자신의 시작 줄은 뺍니다. 49/49 일치.
-- `node difftest/logs.mjs`(M10): 애플리케이션의 `Logger` 필드, 정적 `Logger`, Nest의 `ExceptionsHandler`가 시작할 때와 요청마다 쓰는 줄을 양쪽 모두 `LEVEL [Context] message`로 줄여 비교합니다. `{ timestamp: true }` 로거의 ` +<ms>ms`는 ` +<n>ms`로 가리고(붙었는지는 비교), `ExceptionsHandler` 줄 뒤의 V8 스택 프레임도 가립니다. 바이너리에는 없는 것이기 때문입니다. 실행은 다섯 가지입니다. `logger-providers`를 모든 레벨, `NEST_LOG_LEVEL=warn`, `>=debug`, `error,log`로, 그리고 `exceptions`. 5/5 일치.
+- `node difftest/startup.mjs`(0.3.0부터): `main.ts`가 listen 전과 직후에 하는 일을 앱 열 개, 시나리오 51개로 비교합니다. 시나리오마다 실제 Nest와 바이너리를 같은 포트에서 차례로 시작해, listen하는지와 어느 호스트에서 하는지(`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`, `::`), 시작이 실패할 때의 종료 상태(훅이 throw, `PORT`가 숫자가 아니거나 범위 밖, 포트 사용 중, 해석되지 않는 호스트, listen 뒤의 throw, `.catch()` 핸들러가 있을 때와 없을 때), stdout 줄(`await app.getUrl()` 포함), stderr 줄(`.catch()` 핸들러의 `console.error` 줄 포함, 바이너리 자신의 `nest-ultrafast:` 줄과 Node의 처리되지 않은 거부 보고는 제외), 그리고 애플리케이션의 `Logger` 줄을 비교합니다. `Logger` 줄은 양쪽 모두 `LEVEL [Context] message`로 줄이고, Nest 자신의 시작 줄은 뺍니다(M11부터는 시작이 실패할 때 Nest의 `ExceptionHandler` 항목 뒤에 오는 V8 프레임도 뺍니다). 51/51 일치.
+- `node difftest/logs.mjs`(M10): 애플리케이션의 `Logger` 필드, 정적 `Logger`, Nest의 `ExceptionsHandler`가 시작할 때와 요청마다 쓰는 줄을 양쪽 모두 `LEVEL [Context] message`로 줄여 비교합니다. `{ timestamp: true }` 로거의 ` +<ms>ms`는 ` +<n>ms`로 가리고(붙었는지는 비교), V8 스택 프레임(`    at ` 줄)도 가립니다. 바이너리에는 없는 것이기 때문입니다. M10에서는 `ExceptionsHandler` 줄 뒤만 가렸고, M11부터는 애플리케이션의 줄도 잡은 오류를 출력할 수 있으므로 모든 기록에서 가립니다(오류의 속성을 여는 ` {`는 남깁니다). 실행은 여섯 가지입니다. `logger-providers`를 모든 레벨, `NEST_LOG_LEVEL=warn`, `>=debug`, `error,log`로, `exceptions`, 그리고 `caught-errors`. 6/6 일치.
 
-**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 1104/1104). `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`, `node difftest/logs.mjs`도 같은 플래그를 받으며 두 모드에서 14/14, 3/3, 6/6, 49/49, 5/5 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
+**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 1340/1340). `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`, `node difftest/logs.mjs`도 같은 플래그를 받으며 두 모드에서 16/16, 3/3, 6/6, 51/51, 6/6 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
 
 ::: tip 음성 대조
-러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60), env 파일이 프로세스를 이기게 하기(config: 72/76), `get`이 프로퍼티 경로를 나누지 않게 하기(config: 64/76), 런타임이 `x-request-id`를 무시하게 하기(observe.mjs: 5/6), 전역 접두사의 조건식 뒤집기(bootstrap-imported: 1/6), 고정 CORS origin의 `Vary` 빼기(cors-fixed: 1/16) 등입니다. M10 앱마다 자기 대조 실험이 있습니다. `return` 뒤의 `finally`를 건너뛰고 `instanceof`가 클래스 자신을 무시하게 하기(exceptions: 48/62), `res.send`가 `304`로 답하지 않게 하기(req-res: 67/72), `plainToInstance`가 DTO 필드를 정의하지 않게 하기(swagger: 24/29), 기본값을 `null`에도 적용하고 `switch`가 다음 절로 넘어가지 않게 하기(syntax: 54/68), 커스텀 데코레이터의 순서와 `data` 바꾸기(params-custom: 70/80), 로거가 메시지의 마지막 줄을 빠뜨리게 하기(logs.mjs: 0/4)입니다. 모든 변경은 이후 되돌렸습니다.
+러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60), env 파일이 프로세스를 이기게 하기(config: 72/76), `get`이 프로퍼티 경로를 나누지 않게 하기(config: 64/76), 런타임이 `x-request-id`를 무시하게 하기(observe.mjs: 5/6), 전역 접두사의 조건식 뒤집기(bootstrap-imported: 1/6), 고정 CORS origin의 `Vary` 빼기(cors-fixed: 1/16) 등입니다. M10 앱마다 자기 대조 실험이 있습니다. `return` 뒤의 `finally`를 건너뛰고 `instanceof`가 클래스 자신을 무시하게 하기(exceptions: 48/62), `res.send`가 `304`로 답하지 않게 하기(req-res: 67/72), `plainToInstance`가 DTO 필드를 정의하지 않게 하기(swagger: 24/29), 기본값을 `null`에도 적용하고 `switch`가 다음 절로 넘어가지 않게 하기(syntax: 54/68), 커스텀 데코레이터의 순서와 `data` 바꾸기(params-custom: 70/80), 로거가 메시지의 마지막 줄을 빠뜨리게 하기(logs.mjs: 0/4)입니다. M11 앱도 마찬가지입니다. bearer 스킴을 대소문자 구분으로 비교하고 기본 `handleRequest`에서 `!user`를 빼기(passport: 23/86), 오류의 이름과 메시지를 마지막 `": "`에서 나누기(caught-errors: 70/71), `TokenExpiredError`를 `JsonWebTokenError`로 부르고 분을 초로 읽기(jwt: 당시 49/53), 거부된 문자열이 `instanceof Error`에 true로 답하기(event-emitter: 33/38)입니다. 모든 변경은 이후 되돌렸습니다.
 :::
 
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs`는 런타임의 JavaScript 의미(숫자 포맷, `JSON.parse` 오류, 프로퍼티 순서, `+`, 쿼리·본문 파싱, `console.log` 포맷)를 생성한 수천 개의 입력으로 실제 Node.js 프로세스와 비교합니다.
@@ -139,9 +146,29 @@ node corpus/real/analyze.mjs --write  # the blocker tables of corpus/real/README
 node --test corpus/real/test.mjs      # the harness's own tests, no network (also in CI)
 ```
 
-러너는 앱마다 고정 커밋을 받아 오고, Nest 11 버전 올림을 적용하고, 앱의 패키지 매니저로 라이프사이클 스크립트 없이 설치한 뒤, 앱을 그대로 둔 채 [`nest-ultrafast check --json`](./diagnostics#machine-readable-output)을 실행합니다. 그대로 끼워 넣었을 때의 수치입니다. 그 검사가 TypeScript 오류에서 멈추면, `nest build`가 쓰는 tsconfig로 앱 자체의 `tsc --noEmit`도 실행해, 타입 검사를 통과하지 않는 앱과 자기 TypeScript로는 통과하지만 nest-ultrafast의 것으로는 통과하지 않는 앱을 구별합니다. 검사가 통과하면 엔진·네이티브 모드로 빌드합니다. (컴파일러 옵션을 고치던 이전의 두 번째 패스 ts6-config는 없앴습니다. 이제 프론트엔드가 TypeScript 5용 tsconfig를 직접 TypeScript 5의 규칙으로 읽기 때문입니다.) 모든 결과는 `corpus/real/results.json`에 기록됩니다. 모든 진단을 담되, 앱마다 처음 200개를 넘는 TypeScript 자체 오류는 TS 코드별 개수로만 남깁니다(전체 목록은 gitignore된 캐시에 있음). `544d7df`(M10 뒤, `main`)에서 2026-12-15에 macOS arm64(Apple M5, 32 GB, Node.js 26.13.0)로 다시 측정했고, 설치를 캐시한 상태로 4분 걸렸습니다.
+러너는 앱마다 고정 커밋을 받아 오고, Nest 11 버전 올림을 적용하고, 앱의 패키지 매니저로 라이프사이클 스크립트 없이 설치한 뒤, 앱을 그대로 둔 채 [`nest-ultrafast check --json`](./diagnostics#machine-readable-output)을 실행합니다. 그대로 끼워 넣었을 때의 수치입니다. 그 검사가 TypeScript 오류에서 멈추면, `nest build`가 쓰는 tsconfig로 앱 자체의 `tsc --noEmit`도 실행해, 타입 검사를 통과하지 않는 앱과 자기 TypeScript로는 통과하지만 nest-ultrafast의 것으로는 통과하지 않는 앱을 구별합니다. 검사가 통과하면 엔진·네이티브 모드로 빌드합니다. (컴파일러 옵션을 고치던 이전의 두 번째 패스 ts6-config는 없앴습니다. 이제 프론트엔드가 TypeScript 5용 tsconfig를 직접 TypeScript 5의 규칙으로 읽기 때문입니다.) 모든 결과는 `corpus/real/results.json`에 기록됩니다. 모든 진단을 담되, 앱마다 처음 200개를 넘는 TypeScript 자체 오류는 TS 코드별 개수로만 남깁니다(전체 목록은 gitignore된 캐시에 있음). `db01ad0`(M11 뒤, `main`)에서 2026-12-15에 macOS arm64(Apple M5, 32 GB, Node.js 26.13.0)로 다시 측정했고, 설치를 캐시한 상태로 6분 걸렸습니다.
 
 **현재 상태: 전과 같이 42개 중 0개 빌드.** 측정한 41개는 모두 `check`에서 프론트엔드의 위치가 표시된 진단으로 멈춥니다. 연결 검사나 lowering까지 간 앱은 없으므로, 빌드하거나 실제 Nest와 비교한 앱도 없습니다. 1개는 저장소만으로는 설치할 수 없습니다(`install_error`).
+
+### M11: 인증 뒤의 앱 7개 {#m11-the-7-apps}
+
+M11은 `@nestjs/jwt`와 `@nestjs/passport`, 주입받은 클래스 인스턴스의 메서드를 부르는 팩토리, `any` 타입 값의 `payload.sub`, 잡은 오류 읽기와 출력, 리터럴 값만 읽는 `@nestjs/swagger` 인자를 지원했습니다. `544d7df`의 `results.json`(M10의 측정, 0.4.0으로 배포)에서 `db01ad0`까지, 코드와 메시지와 위치로 센 앱 7개의 진단 수입니다.
+
+| 앱 | 전 | 후 |
+| --- | ---: | ---: |
+| e-invoice-eu | 29 | 29 |
+| pwa-rss-reader | 44 | 44 |
+| veganify-api | 69 | 67 |
+| nestjs-boilerplate | 84 | 69 |
+| canvhq | 160 | 159 |
+| scrape-dojo | 378 | 349 |
+| openclockwork | 331 | 325 |
+| **합계** | **1,095** | **1,042** |
+
+- **사라진 것.** 68곳입니다(범위 보고서는 이번 실행의 조각들에 59~61곳을 추정). `@nestjs/jwt`와 `@nestjs/passport` 37곳(`JwtService` 호출과 주입, `PassportStrategy()`/`AuthGuard()`를 상속하는 클래스, 가드, 동적 모듈), 잡은 오류 23곳(`message` 읽기 18곳, `Logger` 인자 3곳, 그 밖의 사용 2곳), `any` 타입 값의 `payload.sub`, `sort`, `search` 읽기 8곳입니다. 코드별로 `NU0001` 37 → 31, `NU0004` 874 → 846, `NU0005` 42 → 36, `NU0007` 63 → 49입니다.
+- **드러난 것.** 사라진 진단이 가리던 15곳(22%, M10은 27%)이며, 그중 5곳이 "this call is not supported yet"입니다. 추정대로 0이 된 앱은 없습니다.
+- **다음 벽.** "this call is not supported yet"이 1,042개 중 548개(53%)입니다. JavaScript 표준 라이브러리, Prisma, TypeORM이고, 그다음은 패키지나 JavaScript 클래스의 `new` 90개, 배열 콜백이 아닌 함수 84개, `main.ts`의 문장 36개입니다.
+- **나머지 앱 34개.** swagger 인자 수정으로 `NU0010`이 302개에서 39개로(전체 진단은 892 → 629) 줄었습니다. mdm-api 205 → 9, idenplane 93 → 53, multiwa 27 → 11입니다. 처음 멈추는 곳이 바뀐 앱은 없습니다.
 
 ### M10: 모듈까지 읽히는 앱 7개 {#m10-the-7-apps}
 
@@ -183,7 +210,7 @@ M10은 이 7개 앱이 함께 막히는 코어 기능을 고치고 `@nestjs/swag
 - **TypeScript 5는 더 이상 벽이 아닙니다.** 앱 자체의 `tsc`는 통과했지만 `NU0000`에서 멈추던 13개 중 12개가 이제 통과합니다(없앤 패스는 9개). 남은 dyrectorio는 TypeScript 6의 체커는 보고하고 자기 5.9.3은 보고하지 않는 오류 하나가 있으며, 이를 끄는 컴파일러 옵션은 없습니다. `NU0000`에 남은 나머지 12개는 자체 `tsc`도 실패합니다. [`NU0000`](./diagnostics#nu0000)을 참고하세요.
 - **`NU0008`은 사라졌습니다.** Nest 모노레포 프로젝트 하나와 솔루션 형태 tsconfig 두 개를 `nest build`와 같은 방식으로 읽습니다([`NU0008`](./diagnostics#nu0008)).
 - **이제 대부분의 앱은 `main.ts`에서 멈춥니다.** `NU0006` 진단이 있는 앱은 28개(전에는 14개), 모두 301개(68개)입니다. 읽는 쪽이 호출 형태에서 멈추지 않고 모든 문장을 나열하게 된 것도 한 이유입니다. 새로 드러난 주요 차단 요인: `bootstrap()` 안의 다른 코드(21개 앱: Swagger 설정, 헬퍼 호출, 조건문), Express 미들웨어와 설정(9개), 진입 파일의 문장(7개), `rawBody`와 `logger` 생성 옵션(6개), `useStaticAssets`(4개), 시그널 처리(4개), `enableVersioning`(3개). 이제 모듈까지 읽히는 앱 7개는 언어 부분집합에 부딪히며, 앱마다 서로 다른 코어 기능 차단 요인이 15~43개입니다.
-- **패키지가 압도적입니다.** 앱마다 실행 시점에 import하는 패키지 중 nest-ultrafast가 재현하지 않는 것이 중앙값 22개(`@nestjs/*` 5개, 그 밖의 npm 패키지 16개)이고, 모두 합쳐 454개(`@nestjs/*` 21개, 서드파티 Nest 통합 23개, 그 밖의 npm 패키지 410개)입니다. 막는 앱 수로는 `@nestjs/swagger` 41개 중 32개, `@nestjs/schedule` 24개, `@nestjs/jwt` 22개, `@nestjs/throttler` 18개, `@nestjs/passport` 17개입니다. M10부터 `@nestjs/swagger` 데코레이터를 지원하므로 중앙값은 21개이고 `@nestjs/schedule`이 맨 앞입니다.
+- **패키지가 압도적입니다.** 앱마다 실행 시점에 import하는 패키지 중 nest-ultrafast가 재현하지 않는 것이 중앙값 22개(`@nestjs/*` 5개, 그 밖의 npm 패키지 16개)이고, 모두 합쳐 454개(`@nestjs/*` 21개, 서드파티 Nest 통합 23개, 그 밖의 npm 패키지 410개)입니다. 막는 앱 수로는 `@nestjs/swagger` 41개 중 32개, `@nestjs/schedule` 24개, `@nestjs/jwt` 22개, `@nestjs/throttler` 18개, `@nestjs/passport` 17개입니다. M10부터 `@nestjs/swagger` 데코레이터를 지원하므로 중앙값은 21개이고 `@nestjs/schedule`이 맨 앞입니다. `@nestjs/jwt`와 `@nestjs/passport`까지 지원하면(M11, `db01ad0`) 20개입니다.
 - **패키지별 지원과 인터롭, 다시 추정.** 알려진 차단 요인을 막는 앱 수 순서대로 고치면 75번째 수정까지 0이 되는 앱이 없고, 100번째에 1개, 150번째에 3개입니다. 애플리케이션 코드가 **어떤** npm 패키지든 호출할 수 있다면 2번째 수정 뒤에 1개, 12번째 뒤에 2개, 20번째 뒤에 4개, 30번째 뒤에 6개, 50번째 뒤에 10개 앱이 0이 됩니다(전: 11번째 뒤에 1개, 20번째 뒤에 6개). 이는 인터롭의 **상한**입니다. 모든 npm 패키지가 실행된다고 가정하기 때문입니다. [JS 인터롭 스파이크](./roadmap#this-round)는 바이너리에 넣은 엔진이 순수 패키지만 실행한다는 것을 확인했습니다(410개 중 120개는 Node의 I/O가 필요하고 5개는 네이티브 애드온이며, 순수하거나 shim으로 대신할 수 있는 패키지만 호출하는 앱은 41개 중 1개).
 - **버전을 올린 Nest 11 앱**은 모두 설치되지만 22개 중 13개는 대체 방법이 필요했습니다(`--legacy-peer-deps`나 engines 검사 끄기. Nest 12 앱은 20개 중 2개). 20개는 설치된 Nest나 TypeScript를 peer 범위에서 제외하는 의존성이 있고, 10개는 버전을 올린 뒤 자체 `tsc`가 실패합니다. 코퍼스는 올리기 전 상태를 측정하지 않으므로 이는 상한입니다. 그 밖에는 Nest 12 앱과 같은 차단 요인에 부딪힙니다.
 
@@ -195,7 +222,7 @@ M10은 이 7개 앱이 함께 막히는 코어 기능을 고치고 `@nestjs/swag
 
 `.github/workflows/ci.yml`은 `main`에 대한 모든 push와 모든 pull request에서 `ubuntu-latest`, Node.js 22로 실행되며, job은 여섯 개입니다.
 
-1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `node --test corpus/real/test.mjs`([실제 앱 코퍼스](#the-real-app-corpus) 하니스의 테스트, 네트워크 없음), 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`, `node difftest/observe.mjs --native`, `node difftest/startup.mjs --native`, `node difftest/logs.mjs --native`
+1. **tests, rustfmt, clippy, native-mode difftest**: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, `cargo test --workspace --locked`, `node --test corpus/real/test.mjs`([실제 앱 코퍼스](#the-real-app-corpus) 하니스의 테스트, 네트워크 없음), `node --test difftest/jwt.test.mjs`(M11부터, [JWT 비교](#json-web-tokens)), 그다음 `node difftest/run.mjs --native`, `node difftest/wiring.mjs --native`, `node difftest/shutdown.mjs --native`, `node difftest/observe.mjs --native`, `node difftest/startup.mjs --native`, `node difftest/logs.mjs --native`
 2. **difftest (engine mode, the default)**: 릴리스 엔진을 빌드하고, 프로그램 없이 실행한 엔진이 "without an application" 메시지와 함께 상태 코드 1로 끝나는지 확인한 뒤, `node difftest/run.mjs`, `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`, `node difftest/logs.mjs`를 실행합니다.
 3. **corpus parity (matching apps, engine and native mode)**: `corpus/results.json`에 모드별로 `matches`로 커밋된 모든 앱을 새 `results.json`에서 두 모드로 다시 빌드하고, 각 앱이 `matches`로 커밋된 모든 모드에서 모든 케이스가 일치하는 `matches`가 아니면 job이 실패합니다.
 4. **rust-version (1.88)**: 워크스페이스의 `rust-version`인 Rust 1.88에서 `cargo check --workspace --all-targets --locked`
@@ -214,6 +241,6 @@ M10은 이 7개 앱이 함께 막히는 코어 기능을 고치고 `@nestjs/swag
 
 1. 모든 차등 테스트 앱에 `nest-ultrafast check`. `NU0010`이 하나라도 있으면 실패합니다.
 2. 빌드 모드(엔진, 네이티브)마다 `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs`.
-3. `cargo test -p nest-ultrafast-runtime --test serve_static --test config`. 런타임이 옮긴 npm 코드(send의 헬퍼, mime-types 표, dotenv의 파서, es-toolkit의 `toPath`)를 설치된 패키지와 비교합니다.
+3. `cargo test -p nest-ultrafast-runtime --test serve_static --test config --test jwt`. 런타임이 옮긴 npm 코드(send의 헬퍼, mime-types 표, dotenv의 파서, es-toolkit의 `toPath`, M11부터 jsonwebtoken과 ms)를 설치된 패키지와 비교합니다.
 
 실제 Nest와 다른 응답이 하나라도 있거나 어느 단계든 실패하면, 이 저장소에 push가 없어도 릴리스 당일 실패합니다. 정확히 고정한 것(`mime-types`, `mime-db`)에는 override를 두지 않으므로, 새 `mime-db`는 check 단계를 실패시킵니다. 로컬에서는 `node scripts/ci/drift.mjs`가 체크아웃의 임시 복사본에서 같은 일을 합니다(`--mode engine`은 한 모드만, `--pin name@version`은 새 하한 같은 한 버전을 측정). macOS arm64(Apple M5, Node.js 24.21.0, 2026-12-14)에서 약 4.5분 걸렸고, `@nestjs/*` 12.6.3(하한 12.6.2), `dotenv` 18.0.10(하한 18.0.3), `es-toolkit` 1.54.0(하한 1.53.1)을 설치했으며 나머지는 모두 하한 그대로였습니다. `check`는 진단을 보고하지 않았고, 차등 테스트는 모드마다 656/656, 연결 14/14, 종료 3/3, observe 6/6이 두 모드에서 일치했습니다. 범위 위인 `keyv` 6.2.0으로 고정하면 실패했습니다. 앱 하나가 거부됐고 `NU0010`이 11개였습니다.
