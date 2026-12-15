@@ -395,7 +395,27 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
             "missing {message} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(18 errors)"), "{stderr}");
+    // Node's built-ins (M12 slice 5).
+    for (location, message) in [
+        (
+            "10:20",
+            "a callback of `randomBytes()` is not supported yet: call it without one",
+        ),
+        (
+            "15:23",
+            "`path.win32.join()` is not supported: only the POSIX functions of `node:path` are",
+        ),
+        ("20:33", "options of `createHash()` are not supported yet"),
+        ("25:28", "`Buffer.prototype.write()` is not supported yet"),
+    ] {
+        assert!(
+            stderr.contains(&format!(
+                "error[NU0004]: {message}\n  --> src/node.controller.ts:{location}\n"
+            )),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(22 errors)"), "{stderr}");
 }
 
 /// Everyday syntax outside the supported forms (M10): each is a located diagnostic.
