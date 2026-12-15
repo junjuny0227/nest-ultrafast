@@ -444,6 +444,25 @@ impl<'a> Lowering<'a> {
                 )?;
                 self.functions[id as usize] = Some(function);
             }
+            let constructor = if class.constructor().is_empty() {
+                None
+            } else {
+                let function = self.function(
+                    Spec {
+                        name: format!("{}.constructor", class.name()),
+                        source: class.source(),
+                        params: &[],
+                        is_async: false,
+                        this: Some(&this),
+                        module: None,
+                        url: false,
+                        kinds: &[],
+                        entity: None,
+                    },
+                    Body::Statements(class.constructor()),
+                )?;
+                Some(self.add(function))
+            };
             // As the native backend registers them: any method or handler of the
             // hook's name; the shutdown hooks only with `enableShutdownHooks()`.
             let shutdown = !program.bootstrap.shutdown_hooks.is_empty();
@@ -470,7 +489,7 @@ impl<'a> Lowering<'a> {
                 class
                     .methods()
                     .iter()
-                    .filter(|m| m.param_kinds.iter().all(|k| *k == ParamKind::Value))
+                    .filter(|m| !m.getter && m.param_kinds.iter().all(|k| *k == ParamKind::Value))
                     .map(|m| lir::MethodRef {
                         name: m.name.clone(),
                         function: self.method(class.id(), &m.name),
@@ -483,6 +502,7 @@ impl<'a> Lowering<'a> {
                 fields,
                 hooks,
                 dispatch,
+                constructor,
             });
         }
         Ok(out)

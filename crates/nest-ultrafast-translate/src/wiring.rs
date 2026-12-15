@@ -75,6 +75,14 @@ impl<'a> Class<'a> {
             Class::Controller(c) => &c.methods,
         }
     }
+
+    /// The constructor's body (empty: none).
+    pub fn constructor(&self) -> &'a [ir::Stmt] {
+        match self {
+            Class::Provider(p) => &p.constructor,
+            Class::Controller(c) => &c.constructor,
+        }
+    }
 }
 
 /// How a class holds one of its dependencies, from what the plan gives it.

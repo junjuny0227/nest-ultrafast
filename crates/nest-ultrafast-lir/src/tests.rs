@@ -105,6 +105,7 @@ fn program() -> Program {
             fields: vec![],
             hooks: vec![],
             dispatch: None,
+            constructor: None,
         }],
         functions: vec![handler, wait],
         globals: vec![],

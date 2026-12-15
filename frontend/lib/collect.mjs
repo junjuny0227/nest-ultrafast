@@ -4,6 +4,7 @@ import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
 import {
+  compileConstructor,
   compileExpression,
   compileFactory,
   compileFunction,
@@ -16,6 +17,7 @@ import {
   hiddenParameter,
   INHERITED_NAMES,
   isAsync,
+  isStaticMember,
   metadataKeyOf,
   newNestLogger,
   paramDecoratorOf,
@@ -671,8 +673,8 @@ class AppReader {
     }
     const members = this.classMembers(declaration, { routes: false });
     if (members) {
-      const { id, name, source, deps, fields, methods } = members;
-      this.providers.set(declaration, { id, name, source, deps, fields, methods });
+      const { id, name, source, deps, fields, methods, constructorBody } = members;
+      this.providers.set(declaration, { id, name, source, deps, fields, methods, ...(constructorBody?.length ? { constructor: constructorBody } : {}) });
     }
   }
 
@@ -696,8 +698,19 @@ class AppReader {
     const path = readPathArgument(controllerDecorator, bag);
     const members = this.classMembers(declaration, { routes: true, controllerParams: path?.params ?? [], controllerPipes: enhanced.pipes });
     if (members) {
-      const { id, name, source, deps, fields, methods, routes } = members;
-      this.controllers.set(declaration, { id, name, source, path: path?.text ?? null, deps, fields, methods, routes, ...enhanced });
+      const { id, name, source, deps, fields, methods, routes, constructorBody } = members;
+      this.controllers.set(declaration, {
+        id,
+        name,
+        source,
+        path: path?.text ?? null,
+        deps,
+        fields,
+        methods,
+        routes,
+        ...enhanced,
+        ...(constructorBody?.length ? { constructor: constructorBody } : {}),
+      });
     }
   }
 
@@ -722,6 +735,8 @@ class AppReader {
       /** Fields `logger = new Logger(...)` of @nestjs/common: name -> `{ context, timestamp }`. */
       loggers: new Map(),
       methods: new Map(),
+      /** `get name() { ... }` accessors, by name. */
+      getters: new Map(),
       idOf: (target) => this.ids.idOf(target),
     };
     const deps = [];
@@ -729,20 +744,33 @@ class AppReader {
     const fieldMembers = [];
     const loggerMembers = [];
     const methodMembers = [];
+    const getterMembers = [];
+    let constructorMember = null;
+    const constructorParams = [];
     for (const member of declaration.members) {
+      // Static fields and methods belong to the module scope: read when code uses them.
+      if (isStaticMember(member) && !ts.isClassStaticBlockDeclaration(member)) continue;
       if (ts.isConstructorDeclaration(member)) {
         if (!member.body) continue;
-        if (member.body.statements.length) {
-          bag.at(member.body.statements[0], Code.CLASS_MEMBER, 'constructor bodies are not supported yet', {
-            help: 'initialize fields where they are declared, or in `onModuleInit()`',
-          });
-        }
+        if (member.body.statements.length) constructorMember = member;
         for (const parameter of member.parameters) {
           const dep = this.dependency(declaration, parameter);
           if (!dep) continue;
           deps.push(dep.ir);
           if (isParameterProperty(parameter)) this.ownDependency(owner, dep);
+          else if (dep.usage === 'object') {
+            // A plain parameter: the constructor's body calls its methods.
+            owner.deps.set(dep.ir.name, dep.target);
+            if (dep.packageType) owner.packageTypes.set(dep.ir.name, dep.packageType);
+          }
+          constructorParams.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' ? 'dependency' : 'depValue']);
         }
+      } else if (ts.isGetAccessorDeclaration(member)) {
+        if (!member.body || !this.checkMember(member, 'getters')) continue;
+        owner.getters.set(member.name.text, member);
+        getterMembers.push(member);
+      } else if (ts.isSetAccessorDeclaration(member)) {
+        bag.at(member, Code.CLASS_MEMBER, 'setters are not supported yet');
       } else if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
         // `@Inject(TOKEN) private readonly x: T;`: set by Nest after the constructor.
         propertyDeps.push(member);
@@ -762,7 +790,7 @@ class AppReader {
         owner.methods.set(member.name.text, member);
         methodMembers.push(member);
       } else if (!ts.isSemicolonClassElement(member)) {
-        bag.at(member, Code.CLASS_MEMBER, 'only fields, methods and a constructor are supported in classes yet');
+        bag.at(member, Code.CLASS_MEMBER, 'only fields, methods, getters, static fields and methods and a constructor are supported in classes yet');
       }
     }
 
@@ -813,7 +841,13 @@ class AppReader {
       if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
       if (method) methods.push(method);
     }
-    return { id: owner.id, name: owner.name, source: bag.source(declaration.name), deps, fields, methods, routes };
+    for (const member of getterMembers) {
+      for (const decorator of this.decorators(member)) bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported on a getter`);
+      const body = compileFunction(project, member, [], bag, owner);
+      if (body) methods.push({ name: member.name.text, params: [], async: false, body, source: bag.source(member.name), getter: true });
+    }
+    const constructorBody = constructorMember ? compileConstructor(project, constructorMember, constructorParams, bag, owner) : null;
+    return { id: owner.id, name: owner.name, source: bag.source(declaration.name), deps, fields, methods, routes, constructorBody };
   }
 
   /** Static, abstract, private-named, decorated-field and accessor members are not supported. */

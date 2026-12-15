@@ -270,6 +270,30 @@ function isPromiseType(type) {
   return name === 'Promise' || name === 'PromiseLike';
 }
 
+/**
+ * The body of a provider's or controller's constructor (M10): run once the instance has
+ * its dependencies and field initializers. `params` are `[symbol, name, kind]` of its
+ * parameters: `dependency` (a provider whose methods it calls) or `depValue`.
+ */
+export function compileConstructor({ program, checker }, member, params, bag, owner) {
+  const compiler = new Compiler(program, checker, owner, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = assignedSymbols(checker, member.body);
+  for (const [symbol, name, kind] of params) compiler.declare(symbol, name, kind);
+  return compiler.run(bag, () => {
+    const visit = (node) => {
+      if (ts.isReturnStatement(node) && node.expression) throw new Unsupported(node, 'a constructor that returns a value is not supported', CLASS_HELP);
+      if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
+    };
+    member.body.statements.forEach(visit);
+    return compiler.statements(member.body.statements);
+  });
+}
+
+/** `static` member. */
+export function isStaticMember(member) {
+  return (ts.canHaveModifiers(member) ? ts.getModifiers(member) ?? [] : []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+}
+
 /** Reads a field initializer: an expression without `this` and without locals. */
 export function compileInitializer({ program, checker }, expression, bag) {
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
@@ -999,6 +1023,8 @@ class Compiler {
         metadata: '`metadata.type` and `metadata.data`',
         request: 'reading and writing its properties (`request.user`)',
         function: 'calling it',
+        dependency: `calling its methods (\`${node.text}.method()\`): it is an injected provider`,
+        depValue: `nothing yet: a constructor parameter that holds a value can be read as a parameter property (\`private readonly ${node.text}\`, then \`this.${node.text}\`)`,
       };
       if (uses[local.kind]) {
         throw new Unsupported(node, `\`${node.text}\` can only be used for ${uses[local.kind]} here`, ENHANCER_HELP);
@@ -1104,6 +1130,20 @@ class Compiler {
     return typeof value === 'string' ? this.string(node, value) : { kind: 'number', value: String(value) };
   }
 
+  /**
+   * `Cls.member` of a static member of a class of the application (read through `Cls`
+   * or a subclass): `{ owner, declaration }`, else null.
+   */
+  staticMember(node) {
+    if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.name)) return null;
+    const object = unwrap(node.expression);
+    const owner = ts.isIdentifier(object) ? classDeclarationOf(this.checker, object) : null;
+    if (!owner || isFromPackage(owner)) return null;
+    const declaration = resolveSymbol(this.checker, node)?.valueDeclaration;
+    if (!declaration || !ts.isClassDeclaration(declaration.parent) || !isStaticMember(declaration)) return null;
+    return { owner, declaration };
+  }
+
   /** The id of a top-level function of the application `callee` names, or null. */
   helperOf(callee) {
     const symbol = resolveSymbol(this.checker, callee);
@@ -1146,6 +1186,11 @@ class Compiler {
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
     const enumValue = this.enumMember(node);
     if (enumValue) return enumValue;
+    const statik = this.staticMember(node);
+    if (statik) {
+      if (ts.isPropertyDeclaration(statik.declaration)) return this.scopeRead(node, statik.declaration);
+      throw new Unsupported(node, ts.isMethodDeclaration(statik.declaration) ? `\`${node.getText()}\` is a static method: it can only be called here` : 'static accessors are not supported yet', CLASS_HELP);
+    }
     if (isThis(node.expression)) {
       if (this.entity) return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
       return this.thisMember(node, node.name.text);
@@ -1318,6 +1363,8 @@ class Compiler {
     const owner = this.owner;
     if (!owner) throw new Unsupported(node, '`this` is not supported here');
     if (owner.fields.has(name)) return { kind: 'field', name };
+    // `get name() { ... }`: called on each read.
+    if (owner.getters?.has(name)) return { kind: 'methodCall', receiver: { kind: 'this' }, class: owner.id, method: name, args: [] };
     if (owner.loggers?.has(name)) {
       throw new Unsupported(node, `\`this.${name}\` is a \`Logger\` of @nestjs/common: only its lines can be written here (\`this.${name}.log(...)\`)`, LOGGER_HELP);
     }
@@ -1344,6 +1391,7 @@ class Compiler {
     if (ts.isIdentifier(node)) {
       const local = this.locals.get(resolveSymbol(this.checker, node));
       if (!local) throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
+      if (local.kind !== 'value') throw new Unsupported(node, `assigning \`${node.text}\` is not supported here`, SUBSET_HELP);
       if (local.depth < this.depth) {
         throw new Unsupported(node, 'assigning a variable of the enclosing method inside a callback is not supported yet', SUBSET_HELP);
       }
@@ -1355,8 +1403,19 @@ class Compiler {
       }
       if (isThis(node.expression)) {
         const name = node.name.text;
+        if (this.owner?.getters?.has(name)) {
+          throw new Unsupported(node, `\`this.${name}\` has a getter and no setter: assigning it throws a \`TypeError\` in a class`, CLASS_HELP);
+        }
         if (!this.owner?.fields.has(name)) this.thisMember(node, name);
         return { kind: 'field', name };
+      }
+      const statik = this.staticMember(node);
+      if (statik) {
+        if (!ts.isPropertyDeclaration(statik.declaration)) throw new Unsupported(node, 'only static fields can be assigned', CLASS_HELP);
+        if (statik.owner !== statik.declaration.parent) {
+          throw new Unsupported(node, `\`${node.getText()}\` assigns a static field through a subclass, which gives the subclass its own property: assign it on \`${statik.declaration.parent.name?.text}\``, CLASS_HELP);
+        }
+        return this.scopeRead(node, statik.declaration);
       }
       const local = this.localOf(node.expression);
       if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, node.name.text, true);
@@ -1411,9 +1470,15 @@ class Compiler {
     const callee = unwrap(node.expression);
     const special = this.enhancerCall(node, callee);
     if (special) return special;
-    // `toDto(x)`: a top-level function of the application.
+    // `toDto(x)`: a top-level function of the application; `Cls.create(x)`: a static method.
     const helper = ts.isIdentifier(callee) ? this.helperOf(callee) : null;
     if (helper) return { kind: 'functionCall', function: helper, args: node.arguments.map((arg) => this.expression(arg)) };
+    const statik = ts.isPropertyAccessExpression(callee) ? this.staticMember(callee) : null;
+    if (statik && ts.isMethodDeclaration(statik.declaration) && statik.declaration.body) {
+      if (statik.declaration.asteriskToken) throw new Unsupported(callee, 'generator functions are not supported');
+      if (!this.reads.has(statik.declaration)) this.reads.set(statik.declaration, callee);
+      return { kind: 'functionCall', function: helperId(statik.declaration), args: node.arguments.map((arg) => this.expression(arg)) };
+    }
     if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && (!callee.questionDotToken || this.chainLinks.has(callee))) {
       const name = callee.name.text;
       const receiver = unwrap(callee.expression);
@@ -1427,9 +1492,15 @@ class Compiler {
       }
       // `Logger.log(...)`
       if (isNestLogger(this.checker, receiver)) return this.logCall(node, name, null);
-      // `this.dependency.method(...)`
-      if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
-        const dependency = receiver.name.text;
+      // `this.dependency.method(...)`, or `dependency.method(...)` of a constructor's parameter
+      const parameter = ts.isIdentifier(receiver) ? this.localOf(receiver) : null;
+      const dependency =
+        parameter?.kind === 'dependency'
+          ? parameter.name
+          : ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)
+            ? receiver.name.text
+            : null;
+      if (dependency !== null) {
         if (this.owner?.deps.has(dependency)) {
           const target = this.owner.deps.get(dependency);
           const method = target && findMethod(target, name);
@@ -2022,8 +2093,8 @@ function bindingStatement(declaration) {
  * after diagnostics.
  */
 function compileHelper({ program, checker }, declaration, id, bag) {
-  const fn = ts.isFunctionDeclaration(declaration) ? declaration : unwrap(declaration.initializer);
-  const name = declaration.name.text;
+  const fn = ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration) ? declaration : unwrap(declaration.initializer);
+  const name = ts.isMethodDeclaration(declaration) ? `${declaration.parent.name?.text}.${declaration.name.text}` : declaration.name.text;
   const async = isAsync(fn);
   const signature = checker.getSignatureFromDeclaration(fn);
   const returnType = signature && checker.getReturnTypeOfSignature(signature);
@@ -2079,10 +2150,14 @@ function compileScopeValue({ program, checker }, declaration, id, bag) {
     }
     return ok ? { id, name, source, value: { kind: 'object', properties }, declaration, reads: new Map() } : null;
   }
+  if (ts.isPropertyDeclaration(declaration) && !declaration.initializer) {
+    return { id, name: `${declaration.parent.name?.text}.${name}`, source, value: { kind: 'undefined' }, declaration, reads: new Map() };
+  }
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
   compiler.assigned = new Set();
   const value = compiler.run(bag, () => compiler.expression(declaration.initializer));
-  return value ? { id, name, source, value, declaration, reads: compiler.reads } : null;
+  const shown = ts.isPropertyDeclaration(declaration) ? `${declaration.parent.name?.text}.${name}` : name;
+  return value ? { id, name: shown, source, value, declaration, reads: compiler.reads } : null;
 }
 
 /**
@@ -2162,8 +2237,10 @@ function compileEntity(project, declaration, id, bag) {
   };
   for (const member of declaration.members) {
     if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member)) continue;
-    if (isStatic(member) || ts.isClassStaticBlockDeclaration(member)) {
-      fail(member, `static members of \`${name}\` are not supported yet`);
+    // Static fields and methods belong to the module scope: read when code uses them.
+    if (isStatic(member)) continue;
+    if (ts.isClassStaticBlockDeclaration(member)) {
+      fail(member, `static blocks of \`${name}\` are not supported yet`);
       continue;
     }
     if (ts.isConstructorDeclaration(member)) {
@@ -2392,6 +2469,8 @@ const ENTITY_HELP =
 const PARAM_FACTORY_HELP =
   'a parameter decorator made with `createParamDecorator((data, ctx) => ...)` may use `ctx.switchToHttp().getRequest()` (its properties), `data` (also as a key: `user[data]`) and the rest of the method subset; it runs once per request and gets no `this`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
+const CLASS_HELP =
+  'classes may have fields, methods, getters, a constructor body (assignments, calls on injected providers), static fields (`Cls.count`) and static methods (`Cls.create()`), and extend another class of the application';
 const MODULE_HELP =
   'methods may read module-level `const`s (literals, objects, arrays, values computed from other `const`s), `enum`s (also the enums of @nestjs/common such as `HttpStatus`) and call top-level functions (`function f() {}`, `const f = () => ...`) of the application, which are read like methods without `this`';
 

@@ -280,11 +280,15 @@ impl Vm {
             };
             fields.push(Field::new(value));
         }
-        Ok(Arc::new(Instance {
+        let instance = Arc::new(Instance {
             class,
             deps: deps.to_vec(),
             fields,
-        }))
+        });
+        if let Some(constructor) = def.constructor {
+            self.call(constructor, Some(Arc::clone(&instance)), Vec::new())?;
+        }
+        Ok(instance)
     }
 
     /// Runs a block that cannot `await` (the lowering puts no [`Op::Await`] in plain

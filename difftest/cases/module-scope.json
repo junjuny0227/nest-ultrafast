@@ -17,5 +17,11 @@
   {"name": "helper returns", "method": "GET", "path": "/scope/positive/3"},
   {"name": "helper throws an HttpException", "method": "GET", "path": "/scope/positive/0"},
   {"name": "async helpers awaited, one calling the other", "method": "GET", "path": "/scope/async/hey"},
-  {"name": "a provider reads consts, enums and a helper of its own file", "method": "GET", "path": "/scope/fromService"}
+  {"name": "a provider reads consts, enums and a helper of its own file", "method": "GET", "path": "/scope/fromService"},
+  {"name": "constructor bodies: DI order, field initializers before the body, static initializers at load, a provider's call from a constructor", "method": "GET", "path": "/class/report"},
+  {"name": "getters read on each access: first add", "method": "GET", "path": "/class/add/a"},
+  {"name": "getters read on each access: state kept", "method": "GET", "path": "/class/add/b"},
+  {"name": "static fields and methods", "method": "GET", "path": "/class/static"},
+  {"name": "static field assignments, compound and ++, and a static method with a default parameter", "method": "GET", "path": "/class/static-bump"},
+  {"name": "static field state kept across requests", "method": "GET", "path": "/class/static"}
 ]

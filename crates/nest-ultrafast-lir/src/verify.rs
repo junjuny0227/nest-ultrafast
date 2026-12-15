@@ -79,7 +79,17 @@ pub fn verify(program: &Program) -> Result<(), String> {
         function(id, "`after_listen`")?;
     }
     bootstrap(program)?;
-    for class in &program.classes {
+    for (index, class) in program.classes.iter().enumerate() {
+        if let Some(id) = class.constructor {
+            function(id, &format!("the constructor of `{}`", class.name))?;
+            let f = &program.functions[id as usize];
+            if f.class != Some(index as u32) || f.params != 0 || f.is_async {
+                return Err(format!(
+                    "the constructor of `{}` must be a method without parameters",
+                    class.name
+                ));
+            }
+        }
         for field in &class.fields {
             if let FieldInit::Value { function: id } = field.init {
                 function(id, &format!("field `{}.{}`", class.name, field.name))?;

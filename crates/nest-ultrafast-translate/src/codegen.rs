@@ -745,7 +745,19 @@ fn class_code(
         w,
         "    fn __new(deps: &[Injected]) -> Result<Instance, Thrown> {",
     );
-    line(w, &format!("        Ok(Arc::new({ty} {{"));
+    let constructor = match class.constructor {
+        Some(id) => Some(
+            names.methods[id as usize]
+                .as_deref()
+                .ok_or("a constructor that is not a method")?,
+        ),
+        None => None,
+    };
+    if constructor.is_some() {
+        line(w, &format!("        let this = Arc::new({ty} {{"));
+    } else {
+        line(w, &format!("        Ok(Arc::new({ty} {{"));
+    }
     for (d, hold) in names.holds[index as usize].iter().enumerate() {
         match hold {
             Hold::Nothing => {}
@@ -769,7 +781,15 @@ fn class_code(
             &format!("            {}: Field::new({value}),", field(&f.name)),
         );
     }
-    line(w, "        }))");
+    match constructor {
+        // The constructor's body, once the instance has its fields.
+        Some(ident) => {
+            line(w, "        });");
+            line(w, &format!("        this.{ident}()?;"));
+            line(w, "        Ok(this)");
+        }
+        None => line(w, "        }))"),
+    }
     line(w, "    }");
 
     if let Some(dispatch) = &class.dispatch {

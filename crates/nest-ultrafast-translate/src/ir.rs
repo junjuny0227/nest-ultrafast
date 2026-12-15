@@ -591,6 +591,10 @@ pub struct Controller {
     pub pipes: Vec<Enhancer>,
     /// Metadata on the class, top decorator first.
     pub metadata: Vec<MetadataEntry>,
+    /// The constructor's body (M10), run once the instance has its dependencies and
+    /// field initializers; empty when there is none.
+    #[serde(default)]
+    pub constructor: Vec<Stmt>,
 }
 
 /// An `@Injectable()` class.
@@ -603,6 +607,10 @@ pub struct Provider {
     pub deps: Vec<Dep>,
     pub fields: Vec<Field>,
     pub methods: Vec<Method>,
+    /// The constructor's body (M10), run once the instance has its dependencies and
+    /// field initializers; empty when there is none.
+    #[serde(default)]
+    pub constructor: Vec<Stmt>,
 }
 
 /// A dependency: a constructor parameter (`private readonly cats: CatsService`), or a
@@ -696,6 +704,9 @@ pub struct Method {
     /// lists them (bottom to top).
     #[serde(default)]
     pub decorators: Vec<PackageDecorator>,
+    /// `get name() { ... }` (M10): read as `this.name`, never called by name.
+    #[serde(default)]
+    pub getter: bool,
 }
 
 /// A decorator of a supported package on a method, as the frontend's package module

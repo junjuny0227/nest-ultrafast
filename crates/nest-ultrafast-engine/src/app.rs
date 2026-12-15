@@ -796,6 +796,7 @@ mod tests {
             fields: vec![],
             hooks: vec![],
             dispatch: None,
+            constructor: None,
         }
     }
 

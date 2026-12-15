@@ -411,6 +411,10 @@ pub struct Class {
     /// The methods others can call by name (`this.dep.method()` through a token whose
     /// provider may be another class); `None` when nothing calls this class by name.
     pub dispatch: Option<Vec<MethodRef>>,
+    /// The constructor's body: a method without parameters, run once the instance has
+    /// its dependencies and its fields' initial values.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub constructor: Option<FuncId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
