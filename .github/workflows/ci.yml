@@ -63,6 +63,11 @@ jobs:
       - name: real-app corpus harness tests
         run: node --test corpus/real/test.mjs
 
+      # The JWT comparison of difftest/lib.mjs (`compareJwt`: tokens verified with the
+      # case's secret, claims compared without iat/exp) and its negative controls.
+      - name: difftest JWT comparison tests
+        run: node --test difftest/jwt.test.mjs
+
       # Real NestJS (the oracle) against nest-ultrafast; exits non-zero on any mismatch.
       - name: native-mode difftest
         run: node difftest/run.mjs --native

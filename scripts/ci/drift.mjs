@@ -23,8 +23,8 @@
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
 //      NU0010 allowed), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs and
 //      observe.mjs, then `cargo test -p nest-ultrafast-runtime --test serve_static --test
-//      config` (the runtime's ports of send, mime-types, dotenv and es-toolkit against the
-//      installed packages).
+//      config --test jwt` (the runtime's ports of send, mime-types, dotenv, es-toolkit,
+//      jsonwebtoken and ms against the installed packages).
 //
 //   node scripts/ci/drift.mjs [--mode engine|native|both] [--dir <empty dir> | --in-place]
 //                             [--pin <name>@<version>]... [--keep]
@@ -320,7 +320,7 @@ async function main() {
       }
     }
     console.log('\n== the runtime\'s ports of npm code against the installed packages');
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt'];
     steps.push({ label: `cargo ${test.join(' ')}`, ok: sh('cargo', test, work).status === 0 });
   } catch (error) {
     steps.push({ label: `stopped: ${error.message}`, ok: false });
