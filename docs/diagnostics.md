@@ -539,7 +539,7 @@ Other messages:
   (no Rust engine matches V8's syntax and matching rules, so no regex is approximated),
   ``` `==` is supported only against `null` or `undefined` (`x == null`) yet: ... ```
   (also `!=`; other operands go through JavaScript's abstract equality),
-  ``the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here``,
+  ``the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here``,
   ``` `instanceof User` is not supported: another class of this application is named `User` too ```,
   ``optional calls (`f?.()`) are not supported yet``,
   ``` optional chaining on the injected provider `this.users` is not supported yet ```,
@@ -599,7 +599,16 @@ Other messages:
   `isSafeInteger`/`parseFloat`/`parseInt` (radix 10, as `parseInt`), `parseFloat`,
   `isFinite`; `Math.abs`/`ceil`/`floor`/`max`/`min`/`random`/`round`/`sign`/`sqrt`/`trunc`
   and the `Math`/`Number` constants; `encodeURIComponent`, `decodeURIComponent`,
-  `Boolean(x)`, `Array.isArray(x)`. A method runs on what the receiver is when it runs (a
+  `Boolean(x)`, `Array.isArray(x)`; `Date` (M12 slice 2): `new Date()`, `new Date(value)`
+  (a number, a string, another `Date`), `new Date(year, month[, day, hours, minutes,
+  seconds, ms])`, `Date.UTC`, `Date.parse`, `Date.now`, and `Date.prototype` `getTime`,
+  `valueOf`, `toISOString`, `toJSON`, `toUTCString`, the `getUTC*`/`setUTC*` methods,
+  `setTime`, and the local-time `get*`/`set*` methods, `getTimezoneOffset`, `toString`,
+  `toDateString`, `toTimeString` (exact in a UTC time zone, see
+  [Known differences](#known-differences)); a `Date` in arithmetic and comparisons
+  (`a - b`, `a < b`, `+a`, `` `${a}` ``), `a instanceof Date`, in JSON responses and
+  `JSON.stringify` (`toISOString()`, `null` when invalid) and printed by `console`/`Logger`
+  (its ISO form). A method runs on what the receiver is when it runs (a
   field typed `string` can hold a number from JSON), also on receivers typed `any`: a
   string, number or boolean gets the method, `null`/`undefined` and values without it get
   V8's `TypeError`, and a value whose prototype has a method nest-ultrafast does not run
@@ -611,6 +620,11 @@ Other messages:
   ``` `String.prototype.match()` is not supported: it takes a regular expression, ... ``` (also `matchAll`, `search`),
   ``` `Math.sin()` is not supported: V8 computes it with its own port of fdlibm, ... ```
   (every transcendental function: `pow`, `exp`, `log*`, trigonometry, `cbrt`, `hypot`),
+  ``` `Date.prototype.toLocaleString()` is not supported: its result depends on ICU locale data ... ```
+  (also `toLocaleDateString`, `toLocaleTimeString`),
+  ``` `Date.prototype.getTime()` is supported on a `Date` only here; this receiver may be another value ```
+  (a receiver whose type is a union of `Date` with something else),
+  ``` `new Map()` is not supported yet ``` (a built-in constructor other than `new Date`),
   ``` a replacement function of `replace()` is not supported yet ```,
   ``` `String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object ```
   (a receiver whose type is a union with an object or an array), and
@@ -1703,6 +1717,34 @@ the source code does not show it:
   V8's `TypeError` (`x.trim is not a function`, a 500 in both).
   `crates/nest-ultrafast-runtime/tests/builtins.rs` compares the methods with Node on
   generated inputs and `difftest/apps/stdlib-strings` through real requests.
+
+- **`Date` local time outside UTC is refused** (M12). Node computes local time (the
+  getters and setters without `UTC`, `getTimezoneOffset`, `toString`, `toDateString`,
+  `toTimeString`, a `Date` in a template or string concatenation, `new Date(year, month,
+  ...)`, and ISO date-times without an offset such as `2026-01-01T10:00`) in the zone ICU
+  reads from `TZ`, else from `/etc/localtime`, with the tz data of Node's ICU. nest-ultrafast
+  has no tz data: it reproduces local time exactly when that zone is UTC (`TZ` set to
+  `UTC`, `Etc/UTC`, `Universal`, `Etc/Universal`, `Zulu`, `Etc/Zulu`, `UCT`, `:UTC`,
+  `GMT`, `Etc/GMT` or `GMT0`, or `/etc/localtime` linking to `UTC`/`Etc/UTC`); in any
+  other zone such a request answers a 500 and logs
+  ``nest-ultrafast does not support local time of a `Date` in the time zone `Asia/Seoul` (TZ; only UTC is reproduced, e.g. TZ=UTC) yet``.
+  An invalid date needs no zone (`NaN`, `Invalid Date`), and UTC methods, `getTime`,
+  `toISOString`, JSON and ISO strings with `Z` or an offset stay exact in every zone. Run
+  the binary with `TZ=UTC` (as most servers and containers do) to use local time.
+  `crates/nest-ultrafast-runtime/tests/dates.rs` compares it with Node under eleven UTC
+  names and refusals under six other zones.
+
+- **`Date.parse` of a string outside ISO 8601 and IMF-fixdate is refused** (M12). V8 reads
+  `Date.parse(s)` and `new Date(s)` first with its ES5 ISO parser, which nest-ultrafast
+  reproduces exactly (date-only forms are UTC, date-times without an offset local,
+  `T24:00`, `+hh:mm`/`+hhmm` offsets, fractions of any length, day overflow such as
+  `2026-02-31` = March 3, `NaN` for a bad time part); a string that parser hands to V8's
+  legacy parser (`2026-1-1`, `2026-01-01 10:00`, `Jan 1 2026`, `2026-13-01`) is read only in
+  the IMF-fixdate form (`Thu, 01 Jan 1970 00:00:00 GMT`), and otherwise answers a 500 and
+  logs ``nest-ultrafast does not support reading the date "2026-13-01": V8 reads it with its legacy date parser, ... yet``.
+  A string without a digit is `NaN`, as in V8. `crates/nest-ultrafast-runtime/tests/dates.rs`
+  compares 20,000 generated strings with Node; `difftest/apps/stdlib-date` checks the
+  forms through real requests (`TZ=UTC`).
 
 - **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several
   requests on one connection and they arrive in one TCP read, Node starts all their
