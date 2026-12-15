@@ -15,3 +15,4 @@ function later() {
   return LATE.value;
 }
 const LATE = { value: 1 };
+export const SECRET = process.env.SECRET ?? 'dev';

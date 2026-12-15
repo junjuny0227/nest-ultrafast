@@ -595,6 +595,8 @@ class Compiler {
      * that does), for the module-load order check of what runs while files load.
      */
     this.reads = new Map();
+    /** The code reads `process.env` (module-level values: see `checkLoadOrder`). */
+    this.readsEnv = false;
     /** The class whose code is being read (for `super.method()`). */
     this.lexicalClass = null;
     /**
@@ -1534,6 +1536,7 @@ class Compiler {
    * application's packages assigned to it since (`@nestjs/config`'s env files).
    */
   processEnv(node, name) {
+    this.readsEnv = true;
     return { kind: 'call', callee: 'process.env', args: [this.string(node, name)] };
   }
 
@@ -2317,7 +2320,7 @@ function compileHelper({ program, checker }, declaration, id, bag) {
     return [...prologue, { kind: 'return', value: compiler.expression(fn.body) }];
   });
   if (!body) return null;
-  return { id, name, source: bag.source(declaration.name), params: params.map(([local]) => local), async, body, declaration, reads: compiler.reads };
+  return { id, name, source: bag.source(declaration.name), params: params.map(([local]) => local), async, body, declaration, reads: compiler.reads, readsEnv: compiler.readsEnv };
 }
 
 /**
@@ -2354,7 +2357,7 @@ function compileScopeValue({ program, checker }, declaration, id, bag) {
   compiler.assigned = new Set();
   const value = compiler.run(bag, () => compiler.expression(declaration.initializer));
   const shown = ts.isPropertyDeclaration(declaration) ? `${declaration.parent.name?.text}.${name}` : name;
-  return value ? { id, name: shown, source, value, declaration, reads: compiler.reads } : null;
+  return value ? { id, name: shown, source, value, declaration, reads: compiler.reads, readsEnv: compiler.readsEnv } : null;
 }
 
 /**
@@ -2379,8 +2382,14 @@ function checkLoadOrder(project, scope, functions, bag) {
     const start = loads?.bodyStart.get(valueFile);
     return done !== undefined && start !== undefined && start !== null && done < start;
   };
+  // @nestjs/config loads env files when `ConfigModule.forRoot()` runs, partway through
+  // loading the files: what a module-level value reads from `process.env` depends on it.
+  const loadsEnvFiles = project.program
+    .getSourceFiles()
+    .some((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/') && file.statements.some((s) => ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === '@nestjs/config'));
   let ok = true;
   for (const value of scope) {
+    let readsEnv = value.readsEnv;
     const seen = new Set();
     const todo = [...value.reads.keys()];
     while (todo.length > 0) {
@@ -2394,7 +2403,14 @@ function checkLoadOrder(project, scope, functions, bag) {
         ok = false;
       }
       const helper = helpers.get(read);
-      if (helper) todo.push(...helper.reads.keys());
+      if (helper) {
+        readsEnv ||= helper.readsEnv;
+        todo.push(...helper.reads.keys());
+      }
+    }
+    if (readsEnv && loadsEnvFiles) {
+      bag.at(value.declaration.name, Code.HANDLER_BODY, `\`${value.name}\` reads \`process.env\` while its file loads: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet`, { help: MODULE_HELP });
+      ok = false;
     }
   }
   return ok;

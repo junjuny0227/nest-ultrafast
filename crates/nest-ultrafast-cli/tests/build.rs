@@ -506,6 +506,11 @@ fn unsupported_module_scope_and_class_forms_fail_the_build_with_every_location()
             "src/values.ts:13:14",
             "`EARLY` reads `LATE` (through a function it calls) before it is initialized: Node runs a module's top-level code in import order, top to bottom",
         ),
+        (
+            "NU0004",
+            "src/values.ts:18:14",
+            "`SECRET` reads `process.env` while its file loads: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet",
+        ),
     ];
     for (code, location, message) in expected {
         assert!(
@@ -513,7 +518,7 @@ fn unsupported_module_scope_and_class_forms_fail_the_build_with_every_location()
             "missing {message} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(13 errors)"), "{stderr}");
+    assert!(stderr.contains("(14 errors)"), "{stderr}");
 }
 
 #[test]

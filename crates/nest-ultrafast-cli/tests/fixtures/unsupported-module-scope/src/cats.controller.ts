@@ -1,5 +1,5 @@
 import { Controller, Get } from '@nestjs/common';
-import { Computed, EARLY, Flag, a, counter, helper } from './values';
+import { Computed, EARLY, Flag, SECRET, a, counter, helper } from './values';
 
 @Controller('cats')
 export class CatsController {
@@ -32,6 +32,11 @@ export class CatsController {
   @Get('early')
   early() {
     return EARLY;
+  }
+
+  @Get('secret')
+  secret() {
+    return SECRET;
   }
 
   @Get('rest')

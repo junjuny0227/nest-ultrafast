@@ -348,9 +348,11 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   ...`), called by name and read like methods without `this` (defaults, patterns, async,
   recursion). Reported: module-level `let`/`var` and destructuring declarations, a
   function used as a value, a `const enum` object, a computed enum member, rest
-  parameters, and a module-level value that reads a binding before Node initialized it
+  parameters, a module-level value that reads a binding before Node initialized it
   (later in its file, or in a file that is still loading: a circular import), also
-  through a function it calls;
+  through a function it calls, and one that reads `process.env` in an application that
+  uses `@nestjs/config` (whether the env files are loaded by then depends on the files'
+  load order);
 - class shape (M10): a provider's or controller's constructor body (it runs once the
   instance has its injected dependencies and field initializers, in Nest's
   instantiation order; it assigns fields and calls injected providers, also through a
