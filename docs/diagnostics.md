@@ -552,7 +552,7 @@ Other messages:
 - ``` `findAll` is async: its promise must be awaited or returned here ```,
   `this promise must be awaited or returned here`,
   ``` `.then()` is not supported: write `await` instead ``` (also `.catch()`, `.finally()`),
-  ``` `new Promise()` is not supported yet ```, ``` `Promise.race()` is not supported yet ```
+  ``` `new Promise()` is not supported yet ```, ``` `Promise.any()` is not supported yet ```
   (any other `Promise.*` function), ``` `Promise.all()` takes one array here ```,
   ``` `Promise.all()` takes an array here ```, ``only `Promise.resolve(value)` with one argument is supported``,
   ``` `console.table()` is not supported yet ``` (any other `console.*` function)

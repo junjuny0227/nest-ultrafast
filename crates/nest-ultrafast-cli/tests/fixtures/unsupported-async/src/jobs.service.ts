@@ -27,7 +27,7 @@ export class JobsService {
   }
 
   async raced() {
-    return Promise.race([this.work(), this.work()]);
+    return Promise.any([this.work(), this.work()]);
   }
 
   async mapped() {

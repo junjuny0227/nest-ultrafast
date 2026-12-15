@@ -838,7 +838,7 @@ fn unsupported_async_forms_fail_the_build_with_every_location() {
         ),
         (
             "src/jobs.service.ts:30:12",
-            "`Promise.race()` is not supported yet",
+            "`Promise.any()` is not supported yet",
         ),
         (
             "src/jobs.service.ts:34:25",
