@@ -68,7 +68,7 @@ The owner chose the next run on 2026-12-15 from the M10 measurement: authenticat
 20. **[`@nestjs/passport`](./packages#nestjs-passport)** with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate`, `handleRequest`), `req.user` (`passport`).
 21. **Caught errors, exact or refused**: `e.message`, `String(e)` and `logger.error('failed', e)` answer Node's text where the binary knows it and a 500 with a log line where V8 wrote it; printed without V8's stack frames, a documented [difference](./compatibility#behavior-that-is-not-reproduced) (`caught-errors`). `payload.sub` on a value typed `any` reads the property, or is refused where V8 would give a string's method.
 22. **The `@nestjs/swagger` argument over-rejections**: shorthand properties, spreads, array elements, `+` of strings and numbers, spreads of array-literal constants.
-23. **The real-app corpus measured again** at `db01ad0`: the 7 apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39, still 0 of 42 build ([the numbers](./verification#m11-the-7-apps)). The difftest grew to 33 apps, 1340/1340 in both modes; JSON Web Tokens are compared by verifying them, not masked ([how](./verification#json-web-tokens)).
+23. **The real-app corpus measured again** at `db01ad0`: the 7 apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39, still 0 of 42 build ([the numbers](./verification#m11-the-7-apps)). The difftest grew to 33 apps, 1344/1344 in both modes; JSON Web Tokens are compared by verifying them, not masked ([how](./verification#json-web-tokens)).
 
 ## Next
 

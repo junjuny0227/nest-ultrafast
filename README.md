@@ -93,12 +93,12 @@ real-app corpus and `check --json` are new in 0.3.0.
 The
 [differential test](docs/difftest.md) runs **33** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
-**1340/1340** cases, plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
+**1344/1344** cases, plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
-shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **6/6** runs of the
+shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **7/7** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **349** tests (all at `6ddc6c5`, on `main`,
+(`--native`). `cargo test --workspace` runs **349** tests (all at `0754805`, on `main`,
 macOS arm64, Node.js 26.13.0).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
@@ -1063,7 +1063,7 @@ diagnostic):
 |---|---|---|---|
 | `@nestjs/serve-static` `>=12.1.1 <13.0.0` (express `>=5.3.0 <6.0.0`, serve-static `>=2.2.1 <3.0.0`, send `>=1.2.1 <2.0.0`, mime-types 3.0.2 and mime-db 1.54.0 exactly) | `ServeStaticModule.forRoot(...options)` with `rootPath` (also from `__dirname` or `import.meta.url`), `serveRoot`, `useGlobalPrefix`, `exclude` and the `serveStaticOptions` of `express.static`; serve-static and `send` reproduced byte for byte (written against 2.2.1 and 1.2.1) (content types, `ETag`, `Last-Modified`, `Cache-Control`, conditional requests, ranges, `HEAD`, index files, extensions, dotfiles, directory redirects, path traversal, the `index.html` fallback, errors through Nest's filter or Express's 404) | `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude` | `difftest/apps/serve-static` (60 cases), corpus `24-serve-static` (23) |
 | `@nestjs/cache-manager` `>=12.0.5 <13.0.0` (cache-manager `>=7.2.9 <8.0.0`, keyv `>=5.6.0 <6.0.0`) | `CacheModule.register()` with `ttl` (ms) and `isGlobal`; the in-memory cache as `CACHE_MANAGER` or `Cache` (`get`, `set`, `del`, `clear`); `CacheInterceptor` on controllers, handlers or as `APP_INTERCEPTOR`; `@CacheTTL()`, `@CacheKey()`; keys from `request.originalUrl` of `GET`s, Keyv's TTLs and expiry, `X-Cache: HIT`/`MISS` | `registerAsync()`, cache stores | `difftest/apps/cache-manager` (60), corpus `20-cache` (15) |
-| `@nestjs/event-emitter` `>=12.0.3 <13.0.0` (eventemitter2 `>=6.4.9 <7.0.0`) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (38, stdout compared), corpus `30-event-emitter` (17) |
+| `@nestjs/event-emitter` `>=12.0.3 <13.0.0` (eventemitter2 `>=6.4.9 <7.0.0`) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (42, stdout compared), corpus `30-event-emitter` (17) |
 | `@nestjs/config` `>=12.1.1 <13.0.0` (dotenv `>=18.0.3 <19.0.0`, es-toolkit `>=1.53.1 <2.0.0`) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()`, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath` | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
 | `@nestjs/swagger` `>=12.1.3 <13.0.0` (M10, since 0.4.0) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities; nothing reaches the binary. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s; on `main`, M11, also read through shorthand properties, spreads, array elements and `+`) | `SwaggerModule.setup()` and `DocumentBuilder` (`NU0006`: the document is not served), mapped types (`PartialType`, ...), `@ApiLink`, the compiler plugin under the tsc or webpack builder (`NU0010`; the swc builder is fine) | `difftest/apps/swagger` (35) |
 | `@nestjs/jwt` `>=12.0.5 <13.0.0` (M11, on `main`; jsonwebtoken `>=9.0.2 <10.0.0`, ms `>=2.1.3 <3.0.0`) | `JwtModule.register(options)`, `registerAsync({ imports, inject, useFactory, global })` (a factory may call `config.get()`), `JwtModule` imported by itself or re-exported; `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of `JwtService` with HMAC secrets (HS256, HS384, HS512) and jsonwebtoken 9's options, claim order and error messages, ported and compared with jsonwebtoken in Node (`tests/jwt.rs`); `instanceof` its error classes | RSA, EC and PS keys (a PEM or `KeyObject` secret is refused at run time), `secretOrKeyProvider`, `useClass`/`useExisting` | `difftest/apps/jwt` (65), jsonwebtoken 9.0.2 checked with `drift.mjs --pin` |
@@ -1128,8 +1128,10 @@ stack frames either (its first lines and properties are Node's), and neither has
 or printing a caught error whose text V8 (or a package that is not ported) wrote answers a
 logged 500 instead of V8's text; `payload.sub` (or another name of a built-in prototype)
 read on a string or an array, such as the payload of a JWT that is plain text, answers a
-logged 500 where V8 would give the inherited function; and `JwtService` refuses keys it
-does not reproduce (PEM keys, `secretOrKeyProvider`) with a logged 500.
+logged 500 where V8 would give the inherited function; `JwtService` refuses keys it does
+not reproduce (PEM keys, `secretOrKeyProvider`) with a logged 500; and an `@OnEvent`
+listener error whose text V8 wrote gets the binary's own log line instead of Nest's
+`ERROR [Event]` line.
 
 ### Differential test
 
@@ -1149,7 +1151,7 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `bootstrap` | M4 quick wins | 56/56 |
 | `serve-static` | M5 | 60/60 |
 | `cache-manager` | M5 | 60/60 |
-| `event-emitter` | M5 | 38/38 (stdout compared) |
+| `event-emitter` | M5 | 42/42 (stdout compared) |
 | `nest-new` (the `nest new` scaffold, unchanged) | M9 | 18/18 |
 | `observe` (`@nestjs/observe` without `instrument`) | M9 | 15/15 |
 | `config` | M9 | 76/76 |
@@ -1173,7 +1175,7 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `jwt` (`JwtModule`, `JwtService`, factories with `ConfigService`, `payload.sub`) | M11, `main` | 65/65 |
 | `passport` (passport-jwt and passport-local strategies, `AuthGuard` and its subclasses, a JWT login) | M11, `main` | 86/86 |
 | `caught-errors` (caught errors read and printed by `Logger` and `console`) | M11, `main` | 71/71 |
-| **total** | | **1340/1340** |
+| **total** | | **1344/1344** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
@@ -1184,9 +1186,9 @@ scenarios over ten apps (`bootstrap-quiet` has scenarios only): whether the app 
 on which host, the exit status of a failed start, its stdout, its stderr and its `Logger`
 lines against real Nest's, and `node difftest/logs.mjs` (M10) the lines of the
 application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per request on
-**6/6** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
-`caught-errors`). All six give the same results in engine mode, the default, and with
-`--native` (1340/1340, 16/16, 3/3, 6/6, 51/51, 6/6 each, at `6ddc6c5`, macOS arm64,
+**7/7** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
+`caught-errors` and the `@OnEvent` listener errors of `event-emitter`). All six give the same results in engine mode, the default, and with
+`--native` (1344/1344, 16/16, 3/3, 6/6, 51/51, 7/7 each, at `0754805`, macOS arm64,
 Node.js 26.13.0). Each M10 and M11 app came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
@@ -1518,7 +1520,7 @@ first.
     [known difference](docs/diagnostics.md#known-differences): no V8 stack frames),
     `payload.sub` read exactly or refused, and the `@nestjs/swagger` argument forms that
     only read literal values ([the list](#supported-nest-features)). Three new difftest
-    apps: 33 apps, 1340/1340 in both modes; tokens are compared by verifying them
+    apps: 33 apps, 1344/1344 in both modes; tokens are compared by verifying them
     ([docs/difftest.md](docs/difftest.md#json-web-tokens)). On the real-app corpus the 7
     apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39; still
     0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).

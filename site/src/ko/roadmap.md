@@ -68,7 +68,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 20. **[`@nestjs/passport`](./packages#nestjs-passport)**: passport-jwt·passport-local 전략, `AuthGuard('name')`와 이를 상속하는 가드(`canActivate`, `handleRequest`), `req.user`(`passport`).
 21. **잡은 오류, 정확하거나 거부**: `e.message`, `String(e)`, `logger.error('failed', e)`는 바이너리가 아는 경우 Node의 텍스트로 답하고, V8이 쓴 텍스트면 로그 한 줄과 함께 500으로 답합니다. V8의 스택 프레임 없이 출력되며, 문서화한 [차이](./compatibility#behavior-that-is-not-reproduced)입니다(`caught-errors`). `any` 타입 값의 `payload.sub`는 속성을 읽거나, V8이 문자열의 메서드를 줄 경우에는 거부합니다.
 22. **`@nestjs/swagger` 인자의 과잉 거부**: 축약 속성, spread, 배열 요소, 문자열과 숫자의 `+`, 배열 리터럴 상수의 spread.
-23. **실제 앱 코퍼스 재측정**(`db01ad0`): 앱 7개의 진단이 1,095개에서 1,042개로, 나머지 34개의 `NU0010`이 302개에서 39개로 줄었고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m11-the-7-apps)). 차등 테스트는 앱 33개, 두 모드에서 1340/1340이 되었습니다. JSON Web Token은 마스킹하지 않고 검증해서 비교합니다([방법](./verification#json-web-tokens)).
+23. **실제 앱 코퍼스 재측정**(`db01ad0`): 앱 7개의 진단이 1,095개에서 1,042개로, 나머지 34개의 `NU0010`이 302개에서 39개로 줄었고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m11-the-7-apps)). 차등 테스트는 앱 33개, 두 모드에서 1344/1344가 되었습니다. JSON Web Token은 마스킹하지 않고 검증해서 비교합니다([방법](./verification#json-web-tokens)).
 
 ## 다음 {#next}
 

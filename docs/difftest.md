@@ -93,10 +93,10 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 33 apps match in both modes (1340/1340 each, at
-`6ddc6c5`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 33 apps match in both modes (1344/1344 each, at
+`0754805`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
-`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (38/38), the five of
+`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
 0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
@@ -111,7 +111,7 @@ has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode a
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 51/51 and 6/6 in both modes (at `6ddc6c5`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 51/51 and 7/7 in both modes (at `0754805`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -371,7 +371,7 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   module's own cache, injected by the `Cache` class, holding its interceptor's entries
   and not the global ones, and surviving the global `clear`; a 304 on a hit. See
   `difftest/cases/cache-manager.json`.
-- `difftest/apps/event-emitter` (M5): **38/38 matched**, stdout compared on every case.
+- `difftest/apps/event-emitter` (M5): **42/42 matched**, stdout compared on every case.
   `@nestjs/event-emitter` with listeners in two providers of two modules and in a
   controller: one `order.created` runs nine listeners, whose order is the real
   package's (two prepended ones by priority, then priorities 10, 1, 0, 0, -1, -10, -10,
@@ -384,8 +384,11 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   listeners' results with `undefined` for each that threw, `[]` without listeners, and
   rejecting for `'error'`; events emitted in `onModuleInit` and in an application
   provider's `onApplicationBootstrap` reaching nobody; a `ParseIntPipe` 400 and a 404
-  emitting nothing; three concurrent orders. M11 added eight cases for caught errors of
-  the emitter: `emit('error')` without a listener throws eventemitter2's own `Error`, whose
+  emitting nothing; three concurrent orders. M11 added twelve cases. Four emit
+  `order.flagged`, whose listeners throw (an `Error`, a message over two lines, an empty
+  `RangeError`, a `TypeError` the application makes, and V8's `TypeError` without an
+  order): each is logged and stops none of the others (the lines are compared by
+  `logs.mjs`). Eight are caught errors of the emitter: `emit('error')` without a listener throws eventemitter2's own `Error`, whose
   text is read exactly, and `emitAsync('error')` rejects with a plain string, which is no
   `Error` (`instanceof Error` is false) and keeps its kind when caught, narrowed and
   thrown again. See `difftest/cases/event-emitter.json`.
@@ -674,7 +677,7 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
 `passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
 passport-jwt's constructor throw, and the start fails with status 1). **51/51 matched**
-in engine mode and with `--native` (at `6ddc6c5`, macOS arm64).
+in engine mode and with `--native` (at `0754805`, macOS arm64).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -708,11 +711,21 @@ compared. `util.inspect` ends the last frame with the ` {` that opens those prop
 the mask keeps that ` {` at the end of the line before the frames, where the binary
 writes it.
 
-Six scenarios, **6/6 matched** in both modes (at `6ddc6c5`): `logger-providers` with every
+Seven scenarios, **7/7 matched** in both modes (at `0754805`): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
 `>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
 `ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
-`caught-errors` (129 lines in 72 groups: caught errors printed by `Logger` and `console`).
+`caught-errors` (129 lines in 72 groups: caught errors printed by `Logger` and `console`)
+and `event-emitter` (49 lines in 43 groups: the `ERROR [Event]` lines of `@OnEvent`
+listeners that throw, as `@nestjs/event-emitter` logs them).
+
+One more record is masked, and counted: where an `@OnEvent` listener threw an error whose
+text the binary does not reproduce (V8's `TypeError`), the binary writes its own line
+saying so instead of Nest's `ERROR [Event]` record; that line stands for the record, and
+Node's record at the same place is compared as `ERROR [Event] <text not reproduced>`: that
+it is there, where, and at which level and context, not its text
+([known differences](diagnostics.md#known-differences)). The `event-emitter` scenario masks
+21 such records.
 
 ## Observe's log lines
 
