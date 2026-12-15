@@ -77,7 +77,7 @@ export function loadProject(appDir, bag) {
       missingEntry(bag, entry, 'the TypeScript program');
       return null;
     }
-    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file };
+    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest };
   }
 
   // A solution: the first referenced project holding the entry file.
@@ -91,7 +91,7 @@ export function loadProject(appDir, bag) {
     const entry = entryOf(nest, program);
     if (!entry.file) continue;
     if (reportErrors(program, bag, referencePath, help)) return null;
-    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file };
+    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest };
   }
   missingEntry(bag, entryOf(nest, null),
     `the program of any project ${bag.relative(configPath)} references (${tried.join(', ')})`);
@@ -110,11 +110,11 @@ function readNestCli(appDir, bag) {
         bag.inFile(file, Code.PROJECT, `cannot parse ${path.basename(file)}: ${error.message}`);
         return null;
       }
-      if (dir === appDir) return nestCli(dir, config, undefined);
+      if (dir === appDir) return nestCli(dir, config, undefined, file);
       const projects = config.projects ?? {};
       const name = Object.keys(projects)
         .find((key) => typeof projects[key]?.root === 'string' && path.resolve(dir, projects[key].root) === appDir);
-      if (name !== undefined) return nestCli(dir, config, name);
+      if (name !== undefined) return nestCli(dir, config, name, file);
       break;
     }
     if (dir === path.dirname(dir)) break;
@@ -122,11 +122,15 @@ function readNestCli(appDir, bag) {
   return nestCli(appDir, {}, undefined);
 }
 
-/** `cwd`: the Nest CLI's working directory; `get`: `getValueOrDefault` for `project`. */
-function nestCli(cwd, config, project) {
+/**
+ * `cwd`: the Nest CLI's working directory; `file`: the nest-cli.json read (if any); `get`:
+ * `getValueOrDefault` for `project`.
+ */
+function nestCli(cwd, config, project, file = undefined) {
   const at = (object, keys) => keys.reduce((value, key) => (value == null ? undefined : value[key]), object);
   return {
     cwd,
+    file,
     get(...keys) {
       const own = project !== undefined ? at(config.projects?.[project], keys) : undefined;
       return own !== undefined ? own : at(config, keys);

@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":16"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":17"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":16",
+        "\"irVersion\":17",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -1548,4 +1548,154 @@ fn package_versions_take_their_tested_range() {
             located,
         )],
     );
+}
+
+#[test]
+fn unsupported_swagger_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-swagger");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0006",
+            "src/main.ts:9:3",
+            "`const config = new DocumentBuilder().setTitle('Cats').bui...` is not supported yet",
+        ),
+        (
+            "NU0006",
+            "src/main.ts:10:3",
+            "`SwaggerModule.setup('api', app, () => SwaggerModule.creat...` is not supported yet",
+        ),
+        (
+            "NU0010",
+            "nest-cli.json:6:7",
+            "the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce",
+        ),
+        (
+            "NU0010",
+            "src/cat.dto.ts:14:27",
+            "`@ApiProperty()`: `example()` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `const`s and functions (which it does not call) here",
+        ),
+        (
+            "NU0010",
+            "src/cat.dto.ts:18:31",
+            "`@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here",
+        ),
+        (
+            "NU0010",
+            "src/cats.controller.ts:13:10",
+            "`@ApiTags()` takes tag names (strings) here: for an object, @nestjs/swagger reads `name` and warns about `parent` and `kind` when the class is defined",
+        ),
+        (
+            "NU0010",
+            "src/cats.controller.ts:19:16",
+            "`@ApiResponse()` takes an object literal of options here: @nestjs/swagger reads its properties and writes `type`, `isArray` and `description` into it when the class is defined",
+        ),
+        (
+            "NU0010",
+            "src/cats.controller.ts:20:17",
+            "`@ApiExtension()` takes a key that starts with `x-` (a string literal) here: @nestjs/swagger throws when the class is defined otherwise",
+        ),
+        (
+            "NU0010",
+            "src/cats.controller.ts:21:36",
+            "a function `enum` of `@ApiQuery()` is called when the class is defined; pass the enum itself here",
+        ),
+        (
+            "NU0010",
+            "src/cats.controller.ts:37:3",
+            "`@ApiProperty` of @nestjs/swagger applies to a field or a getter or setter, not to a method",
+        ),
+        (
+            "NU0010",
+            "src/cats.controller.ts:22:3",
+            "`@ApiLink` of @nestjs/swagger is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/doc.guard.ts:9:42",
+            "`swagger/apiOperation` is metadata that the decorators of @nestjs/swagger write, which the build leaves out; reading it is not supported",
+        ),
+        (
+            "NU0001",
+            "src/cats.service.ts:4:1",
+            "`@ApiTags` is not supported yet",
+        ),
+        (
+            "NU0003",
+            "src/cat.dto.ts:28:27",
+            "`ValidationPipe` cannot validate `UpdateCatDto` yet: it has class inheritance",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {code} {message} at {location} in:\n{stderr}"
+        );
+    }
+    // The accepted forms (literals, a nested property of an object literal `const`, a lazy
+    // type, a template of a `const`, an enum, a class) are not reported.
+    for line in [
+        "src/cat.dto.ts:23:",
+        "src/cats.controller.ts:29:",
+        "src/cats.controller.ts:30:",
+        "src/cats.controller.ts:31:",
+    ] {
+        assert!(
+            !stderr.contains(&format!("--> {line}")),
+            "{line} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(14 errors)"), "{stderr}");
+}
+
+/// @nestjs/swagger outside its tested range fails once, at the first decorator; the
+/// swc builder runs its CLI plugin read-only (it only writes `metadata.ts`), so the
+/// plugin is accepted there.
+#[test]
+fn swagger_versions_and_the_swc_builder_plugin() {
+    let tsconfig = include_str!("fixtures/unsupported-swagger/tsconfig.json");
+    let main = include_str!("fixtures/unsupported-reqres/src/main.ts");
+    let module = "import { Module } from '@nestjs/common';\nimport { CatsController } from './cats.controller';\n\n@Module({ controllers: [CatsController] })\nexport class AppModule {}\n";
+    let controller = "import { Controller, Get } from '@nestjs/common';\nimport { ApiOperation, ApiTags } from '@nestjs/swagger';\n\n@ApiTags('cats')\n@Controller('cats')\nexport class CatsController {\n  @Get()\n  @ApiOperation({ summary: 'list' })\n  list() {\n    return [];\n  }\n}\n";
+    let old = scratch_app(
+        "swagger-old",
+        &[
+            (
+                "node_modules/@nestjs/swagger/package.json",
+                r#"{ "name": "@nestjs/swagger", "version": "12.1.2", "types": "index.d.ts" }"#,
+            ),
+            (
+                "node_modules/@nestjs/swagger/index.d.ts",
+                "export declare function ApiTags(...tags: string[]): ClassDecorator & MethodDecorator;\nexport declare function ApiOperation(options: object): MethodDecorator;\n",
+            ),
+            ("tsconfig.json", tsconfig),
+            ("src/main.ts", main),
+            ("src/app.module.ts", module),
+            ("src/cats.controller.ts", controller),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", old.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert!(
+        stderr.contains("error[NU0010]: @nestjs/swagger 12.1.2 is installed; nest-ultrafast supports >=12.1.3 <13.0.0\n  --> src/cats.controller.ts:4:1"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("(1 error)"), "{stderr}");
+
+    let swc = scratch_app(
+        "swagger-swc",
+        &[
+            (
+                "nest-cli.json",
+                r#"{ "sourceRoot": "src", "compilerOptions": { "builder": "swc", "typeCheck": true, "plugins": ["@nestjs/swagger"] } }"#,
+            ),
+            ("tsconfig.json", tsconfig),
+            ("src/main.ts", main),
+            ("src/app.module.ts", module),
+            ("src/cats.controller.ts", controller),
+        ],
+    );
+    let (success, _, stderr) = nest_ultrafast(&["check", "--app", swc.to_str().unwrap()]);
+    assert!(success, "{stderr}");
 }

@@ -719,7 +719,7 @@ function bodyStatementProblem(project, statement, appSymbol, context) {
       const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : node.expression;
       const swagger = ts.isIdentifier(callee) && packageExport(checker, callee, ['@nestjs/swagger']);
       if (swagger) {
-        reason = `\`${swagger.name}\` of @nestjs/swagger is not supported yet`;
+        reason = `\`${swagger.name}\` of @nestjs/swagger is not supported: serving the OpenAPI document (\`SwaggerModule.setup()\`) is not reproduced, while the decorators of @nestjs/swagger are accepted`;
         return;
       }
       if (ts.isPropertyAccessExpression(node.expression) && isNodeProcess(checker, project.program, node.expression.expression)) {

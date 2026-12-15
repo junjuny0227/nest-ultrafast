@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 16;
+pub const IR_VERSION: u32 = 17;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -349,7 +349,12 @@ pub struct Dto {
     pub id: String,
     pub name: String,
     pub source: Source,
-    /// Properties with class-validator decorators, in declaration order.
+    /// Whether the class defines its fields (`useDefineForClassFields`): then `new Dto()`
+    /// gives the instance every field, as `undefined`, before class-transformer copies
+    /// the value's properties.
+    pub define_fields: bool,
+    /// The fields, in declaration order, with their class-validator decorators (none for
+    /// a field without them).
     pub properties: Vec<DtoProperty>,
 }
 

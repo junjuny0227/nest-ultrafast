@@ -134,10 +134,14 @@ fn is_length(s: &JsString, min: f64, max: Option<f64>) -> bool {
     len >= min && max.is_none_or(|max| len <= max)
 }
 
-/// A DTO class: its validated properties in class-validator's order.
+/// A DTO class: its fields in declaration order, with their class-validator rules (in
+/// class-validator's order; none for a field without decorators).
 #[derive(Debug)]
 pub struct Dto {
     pub name: &'static str,
+    /// Whether the class defines its fields (`useDefineForClassFields`): `new Dto()` then
+    /// has every field, as `undefined`, before any is assigned.
+    pub define_fields: bool,
     pub properties: Vec<(&'static str, Vec<Rule>)>,
 }
 
@@ -353,13 +357,19 @@ fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
     }
 }
 
-/// class-transformer's `plainToInstance(Dto, value)`: a new instance with the value's
-/// own properties (nested objects and arrays copied); an array becomes an array of
+/// class-transformer's `plainToInstance(Dto, value)`: `new Dto()` (which defines the
+/// class's fields, as `undefined`, when it defines fields) with the value's own
+/// properties assigned (nested objects and arrays copied); an array becomes an array of
 /// instances; a primitive stays as it is.
 fn plain_to_instance(dto: &Dto, value: &Value) -> Value {
     match value {
         Value::Object(object) => {
             let mut instance = Object::instance_of(dto.name);
+            if dto.define_fields {
+                for (name, _) in &dto.properties {
+                    instance.set(JsString::from(*name), Value::Undefined);
+                }
+            }
             for (key, item) in object.borrow().entries() {
                 instance.set(key.clone(), copy(item));
             }
@@ -503,6 +513,7 @@ mod tests {
     fn cat() -> Arc<Dto> {
         Arc::new(Dto {
             name: "CreateCatDto",
+            define_fields: false,
             properties: vec![
                 ("name", vec![Rule::IsNotEmpty, Rule::IsString]),
                 ("age", vec![Rule::Max(30.0), Rule::Min(0.0), Rule::IsInt]),

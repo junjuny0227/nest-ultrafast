@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 10;
+pub const LIR_VERSION: u32 = 11;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -760,6 +760,9 @@ impl Default for ParseOptions {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Dto {
     pub name: String,
+    /// `new Dto()` defines every field (as `undefined`) first.
+    pub define_fields: bool,
+    /// The fields in declaration order; those without rules are only defined.
     pub properties: Vec<DtoProperty>,
 }
 

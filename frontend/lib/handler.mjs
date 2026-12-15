@@ -39,7 +39,8 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { classDeclarationOf, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
+import { isInertPackageDecorator, packageOfMetadataKey } from './packages/index.mjs';
+import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
  * Property names that some value a method can hold inherits (`toString`,
@@ -414,7 +415,7 @@ function constructorOf(declaration) {
 }
 
 /** `useDefineForClassFields`: a field without an initializer is defined as `undefined`. */
-function definesFields(program) {
+export function definesFields(program) {
   const options = program.getCompilerOptions();
   return options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
 }
@@ -2312,6 +2313,8 @@ class Compiler {
     }
     if (key.kind === 'string') {
       if (NEST_METADATA_KEYS.has(key.value)) throw new Unsupported(node, `\`${key.value}\` is one of Nest's own metadata keys; reading it is not supported`, ENHANCER_HELP);
+      const owner = packageOfMetadataKey(key.value);
+      if (owner) throw new Unsupported(node, `\`${key.value}\` is metadata that the decorators of ${owner.specifier} write, which the build leaves out; reading it is not supported`, ENHANCER_HELP);
       reflectedStringKeys.push({ key: key.value, node });
     }
     return key;
@@ -2859,7 +2862,10 @@ function compileEntity(project, declaration, id, bag) {
     ok = false;
   };
   const name = declaration.name?.text ?? 'Anonymous';
-  for (const decorator of ts.getDecorators(declaration) ?? []) {
+  // A package's decorator that only records metadata (`@ApiProperty()`) is checked where
+  // it is (packages/index.mjs `checkInertDecorators`) and changes nothing here.
+  const inert = (decorator) => isInertPackageDecorator(checker, describeDecorator(checker, decorator));
+  for (const decorator of (ts.getDecorators(declaration) ?? []).filter((d) => !inert(d))) {
     fail(decorator, `\`${name}\` is created with \`new\`: class decorators on it are not supported yet`, Code.DECORATOR);
   }
   const chain = classChain(checker, declaration, (node, message) => fail(node, message));
@@ -2940,7 +2946,7 @@ function compileEntity(project, declaration, id, bag) {
       fail(member, `methods of \`${name}\` are not supported yet: it is created with \`new\` in translated code`);
       continue;
     }
-    for (const decorator of ts.getDecorators(member) ?? []) {
+    for (const decorator of (ts.getDecorators(member) ?? []).filter((d) => !inert(d))) {
       const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
       const callee = call ? call.expression : decorator.expression;
       if (packageExport(checker, callee, ['class-validator'])) continue;
@@ -2986,8 +2992,9 @@ function compileInheritedEntity(project, chain, id, bag) {
   };
   const getters = new Map();
   const fields = new Set();
+  const inert = (decorator) => isInertPackageDecorator(checker, describeDecorator(checker, decorator));
   for (const c of chain) {
-    for (const decorator of ts.getDecorators(c) ?? []) fail(decorator, `\`${c.name?.text}\` is extended by \`${name}\`, created with \`new\`: class decorators on it are not supported yet`, Code.DECORATOR);
+    for (const decorator of (ts.getDecorators(c) ?? []).filter((d) => !inert(d))) fail(decorator, `\`${c.name?.text}\` is extended by \`${name}\`, created with \`new\`: class decorators on it are not supported yet`, Code.DECORATOR);
     for (const member of c.members) {
       if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
       if (isStaticMember(member)) continue;
@@ -2995,7 +3002,7 @@ function compileInheritedEntity(project, chain, id, bag) {
         fail(member, `static blocks of \`${c.name?.text}\` are not supported yet`);
         continue;
       }
-      for (const decorator of ts.getDecorators(member) ?? []) {
+      for (const decorator of (ts.getDecorators(member) ?? []).filter((d) => !inert(d))) {
         const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
         if (!packageExport(checker, call ? call.expression : decorator.expression, ['class-validator'])) {
           fail(decorator, `\`@${(call ? call.expression : decorator.expression).getText()}\` is not supported yet on a class created with \`new\` that extends another one`, Code.DECORATOR);

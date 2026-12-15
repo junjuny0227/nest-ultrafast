@@ -48,6 +48,15 @@
 //                  // functions the application may call at the top level of a file
 //                  // (`export default registerAs(...)`); the readers that use what
 //                  // they return check the call
+//     inert: { ApiTags: { on: ['class', 'method'], read } },
+//                  // decorators that only record metadata nothing reads while the
+//                  // application runs (@nestjs/swagger's): left out of the build, wherever
+//                  // they are; `on` lists where they may be (`class`, `method`,
+//                  // `property`, `accessor`), `read(context, args, node)` checks their
+//                  // arguments, which still run when the class is defined
+//                  // (`context.check(arg)`: values.mjs `loadTimeProblem`, with the
+//                  // package's `allowCall(project, call)`); `metadataKeyPrefix` names
+//                  // the keys they write, which a `Reflector` read may not ask for
 //
 // A module method's reader gets `context.provide(provider)` too: an IR provider
 // (`useFactory` with a factory compiled by `compileFactory`, frontend/lib/handler.mjs)
@@ -59,10 +68,12 @@
 // minor), or an exact version where a newer one could answer differently unseen
 // (docs/architecture.md#version-policy). The translator reads the same specs.
 
+import fs from 'node:fs';
 import path from 'node:path';
 
 import { Code } from '../diagnostics.mjs';
 import { resolveSymbol } from '../symbols.mjs';
+import { LoadOrder } from '../loadorder.mjs';
 import { checkVersions, packageDirOf, readVersion } from '../versions.mjs';
 import ts from 'typescript';
 
@@ -71,9 +82,10 @@ import config from './config.mjs';
 import eventEmitter from './event-emitter.mjs';
 import observe from './observe.mjs';
 import serveStatic from './serve-static.mjs';
-import { unwrap } from './values.mjs';
+import swagger from './swagger.mjs';
+import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -223,6 +235,12 @@ export function readPackageDecorator(project, bag, decorator, where) {
   const found = packageOfSymbol(resolveSymbol(project.checker, decorator.callee));
   if (!found) return undefined;
   const { pkg, dir, name } = found;
+  if (Object.hasOwn(pkg.inert ?? {}, name)) {
+    // Read, wherever it is, by `checkInertDecorators`; nothing to record.
+    if (where === 'class' || where === 'route') return { inert: true };
+    bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` of ${pkg.specifier} is supported on controllers, route handlers, DTOs and classes created with \`new\` only`, { help: pkg.help });
+    return null;
+  }
   const spec = Object.hasOwn(pkg.decorators ?? {}, name) ? pkg.decorators[name] : null;
   const kind = spec?.method ? 'method' : spec?.metadata ? 'metadata' : null;
   if (!kind || (kind === 'method' && where !== 'method')) {
@@ -241,6 +259,129 @@ export function readPackageDecorator(project, bag, decorator, where) {
   if (problems.length > 0 || read === null) return null;
   if (kind === 'metadata') return { metadata: read };
   return { method: { specifier: pkg.specifier, name, options: read, source: bag.source(decorator.node) } };
+}
+
+/**
+ * Whether a decorator is a registered package's decorator that only records metadata
+ * (`@ApiProperty()`): the class readers leave it out, `checkInertDecorators` reads it.
+ */
+export function isInertPackageDecorator(checker, decorator) {
+  const found = packageOfSymbol(resolveSymbol(checker, decorator.callee));
+  return Boolean(found && Object.hasOwn(found.pkg.inert ?? {}, found.name));
+}
+
+/**
+ * The registered package whose decorators write metadata under `key`
+ * (`swagger/apiOperation`), or null: the build does not record that metadata.
+ */
+export function packageOfMetadataKey(key) {
+  return PACKAGES.find((pkg) => pkg.metadataKeyPrefix && key.startsWith(pkg.metadataKeyPrefix)) ?? null;
+}
+
+/**
+ * Every decorator of a registered package that only records metadata (`inert`), in every
+ * file of the application that Node loads: where it is, whether it is called, and its
+ * arguments, which run when the class is defined. The class readers then leave these
+ * decorators out wherever they accept them.
+ */
+function checkInertDecorators(project, bag) {
+  const { program, checker } = project;
+  if (!project.entryFile) return;
+  const loads = (project.loads ??= new LoadOrder(project));
+  const versionOk = new Map();
+  const where = (node) => {
+    if (ts.isClassLike(node)) return 'class';
+    if (ts.isMethodDeclaration(node)) return 'method';
+    if (ts.isPropertyDeclaration(node)) return 'property';
+    if (ts.isGetAccessorDeclaration(node) || ts.isSetAccessorDeclaration(node)) return 'accessor';
+    return 'parameter';
+  };
+  const check = (decorator, host) => {
+    const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
+    const callee = call ? call.expression : decorator.expression;
+    const found = packageOfSymbol(resolveSymbol(checker, callee));
+    if (!found || !Object.hasOwn(found.pkg.inert ?? {}, found.name)) return;
+    const { pkg, dir, name } = found;
+    if (!versionOk.has(pkg)) versionOk.set(pkg, supported(bag, decorator, pkg, dir));
+    if (!versionOk.get(pkg)) return;
+    const spec = pkg.inert[name];
+    const text = callee.getText();
+    if (!call) {
+      bag.at(decorator, Code.PACKAGE, `\`@${text}\` must be called: \`@${text}()\``, { help: pkg.help });
+      return;
+    }
+    const at = where(decorator.parent);
+    if (!spec.on.includes(at)) {
+      const places = { class: 'a class', method: 'a method', property: 'a field', accessor: 'a getter or setter' };
+      bag.at(decorator, Code.PACKAGE, `\`@${text}\` of ${pkg.specifier} applies to ${spec.on.map((p) => places[p]).join(' or ')}, not to ${places[at] ?? 'a parameter'}`, { help: pkg.help });
+      return;
+    }
+    const report = (node, message) => bag.at(node, Code.PACKAGE, message, { help: pkg.help });
+    const allowCall = (c) => Boolean(pkg.allowCall?.(project, c));
+    const context = {
+      project,
+      name,
+      report,
+      check: (arg) => {
+        const problem = loadTimeProblem(project, arg, host, { allowCall });
+        if (problem) report(problem.node, `\`@${text}()\`: ${problem.message}`);
+      },
+    };
+    spec.read(context, [...call.arguments], decorator);
+  };
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
+    // A file Node never loads defines no class.
+    if (!loads.bodyStart.has(file)) continue;
+    const visit = (node) => {
+      if (ts.isClassLike(node)) {
+        for (const decorator of ts.getDecorators(node) ?? []) check(decorator, node);
+        for (const member of node.members) {
+          for (const decorator of (ts.canHaveDecorators(member) && ts.getDecorators(member)) || []) check(decorator, node);
+          for (const parameter of member.parameters ?? []) {
+            for (const decorator of ts.getDecorators(parameter) ?? []) check(decorator, node);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+}
+
+/**
+ * The compiler plugin of a package in nest-cli.json (`compilerOptions.plugins`). The
+ * @nestjs/swagger plugin rewrites the JavaScript that `nest build` emits with the tsc
+ * and webpack builders (plugin/visitors/*.js): each DTO class gets a static
+ * `_OPENAPI_METADATA_FACTORY()` that returns every field's initializer as `default` and
+ * its enum as an eager reference (`require("./role.enum").Role`), which `@ApiProperty()`
+ * calls while the class is defined, and each route handler gets an `@ApiResponse()` whose
+ * `type` is `require()`d right away. That runs field initializers and loads files at a
+ * different point than the source says, which the build does not reproduce. With the swc
+ * builder the plugin only writes `metadata.ts` for `SwaggerModule.loadPluginMetadata()`.
+ */
+function checkSwaggerPlugin(project, bag) {
+  const nest = project.nest;
+  if (!nest?.file) return;
+  const plugins = nest.get('compilerOptions', 'plugins');
+  if (!Array.isArray(plugins)) return;
+  const builder = nest.get('compilerOptions', 'webpack') === true ? 'webpack' : (() => {
+    const value = nest.get('compilerOptions', 'builder') ?? 'tsc';
+    return typeof value === 'string' ? value : value?.type;
+  })();
+  if (builder === 'swc') return;
+  const entry = plugins.find((p) => (typeof p === 'string' ? p : p?.name) === swagger.specifier);
+  if (entry === undefined) return;
+  const text = fs.readFileSync(nest.file, 'utf8');
+  const at = text.indexOf(`"${swagger.specifier}"`, Math.max(0, text.indexOf('"plugins"')));
+  const before = at < 0 ? '' : text.slice(0, at);
+  const line = before.split('\n').length;
+  const column = before.length - before.lastIndexOf('\n');
+  bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin of @nestjs/swagger is not supported: with the ${builder} builder it adds code that runs while classes are defined (each DTO field's initializer as \`default\`, \`require()\` of the files that declare enums and response types), which the build does not reproduce`, {
+    line,
+    column,
+    help: 'remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it',
+  });
 }
 
 /**
@@ -316,6 +457,8 @@ export function readPackageInstrument(checker, bag, node) {
  */
 export function checkTopLevelPackageCalls(project, bag) {
   const { program, checker } = project;
+  checkSwaggerPlugin(project, bag);
+  checkInertDecorators(project, bag);
   const factoryCalls = new Map();
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;

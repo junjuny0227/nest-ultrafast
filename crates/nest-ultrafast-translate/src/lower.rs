@@ -200,6 +200,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
             .iter()
             .map(|dto| lir::Dto {
                 name: dto.name.clone(),
+                define_fields: dto.define_fields,
                 properties: dto
                     .properties
                     .iter()

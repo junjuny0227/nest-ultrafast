@@ -128,8 +128,8 @@ fn the_frontend_registries_follow_the_policy() {
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        8,
-        "five packages, Nest core and two Nest classes"
+        9,
+        "six packages, Nest core and two Nest classes"
     );
     let mut pinned = Vec::new();
     for entry in specs {

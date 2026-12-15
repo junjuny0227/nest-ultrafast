@@ -16,6 +16,7 @@ import {
   constantStatus,
   createdDecorator,
   decoratorId,
+  definesFields,
   hiddenParameter,
   INHERITED_NAMES,
   isAsync,
@@ -27,7 +28,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
@@ -1085,6 +1086,8 @@ class AppReader {
     // `@CacheTTL(5000)`: a `SetMetadata` helper of a package.
     const exported = readPackageDecorator(this.project, bag, decorator, where);
     if (exported === null) return null;
+    // `@ApiTags()`: metadata nothing reads while the application runs, checked where it is.
+    if (exported?.inert) return null;
     if (exported) return { key: { kind: 'string', value: exported.metadata.key }, value: literalExpression(exported.metadata.value) };
     const fail = (node, message) => {
       bag.at(node, Code.DECORATOR, message, {
@@ -1351,7 +1354,10 @@ class AppReader {
     };
     const properties = [];
     if (declaration.heritageClauses?.length) flag(declaration.heritageClauses[0], 'class inheritance');
-    if (ts.getDecorators(declaration)?.length) flag(ts.getDecorators(declaration)[0], 'class decorators');
+    // A package's decorator that only records metadata (`@ApiProperty()`) changes nothing
+    // here: it is checked where it is (packages/index.mjs `checkInertDecorators`).
+    const recorded = (node) => (ts.getDecorators(node) ?? []).filter((d) => !isInertPackageDecorator(checker, describeDecorator(checker, d)));
+    if (recorded(declaration).length) flag(recorded(declaration)[0], 'class decorators');
     for (const member of declaration.members) {
       if (ts.isSemicolonClassElement(member)) continue;
       if (!ts.isPropertyDeclaration(member) || !ts.isIdentifier(member.name) || !parameterName(member.name)) {
@@ -1361,16 +1367,19 @@ class AppReader {
       if (member.initializer) flag(member.initializer, 'field initializers');
       if ((ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) flag(member, 'static fields');
       const rules = [];
-      for (const decorator of ts.getDecorators(member) ?? []) {
+      for (const decorator of recorded(member)) {
         const rule = this.validationRule(describeDecorator(checker, decorator));
         if (rule.problem) flag(decorator, rule.problem);
         else rules.push(rule);
       }
-      // Decorators apply bottom up, and class-validator keeps that order.
-      if (rules.length > 0) properties.push({ name: member.name.text, rules: rules.reverse() });
+      // Decorators apply bottom up, and class-validator keeps that order. Every field is
+      // listed: `plainToInstance()` creates the instance with `new`, which defines the
+      // fields (without rules too) when the class defines them (`defineFields`).
+      const declared = !(ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword);
+      if (rules.length > 0 || declared) properties.push({ name: member.name.text, rules: rules.reverse() });
     }
     const dto = {
-      ir: { id: this.ids.idOf(declaration), name: declaration.name?.text ?? 'Anonymous', source: this.bag.source(declaration.name ?? declaration), properties },
+      ir: { id: this.ids.idOf(declaration), name: declaration.name?.text ?? 'Anonymous', source: this.bag.source(declaration.name ?? declaration), defineFields: definesFields(this.project.program), properties },
       problem,
     };
     this.dtos.set(declaration, dto);
