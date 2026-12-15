@@ -20,7 +20,9 @@
 // handler.mjs `newExpression()` consults (M12 slice 2: `Date`; slice 3: `Map`, `Set`).
 // An object prototype's methods take receivers of that lib interface (RECEIVER_OBJECTS).
 // A built-in that takes functions lists where in CALLBACKS: the frontend compiles them
-// as arrow functions (IR `callbacks`), the runtime calls them synchronously.
+// as arrow functions (IR `callbacks`; a top-level function of the application becomes an
+// arrow that passes every argument on), the runtime calls them synchronously (slice 3:
+// Map/Set `forEach`, `Array.from`; slice 4: array methods, `sort`, `JSON.stringify`).
 
 import ts from 'typescript';
 
@@ -75,6 +77,37 @@ export const SUPPORTED = new Set([
   'Math.trunc',
   'Array.isArray',
   'Array.from',
+  'Array.prototype.at',
+  'Array.prototype.concat',
+  'Array.prototype.every',
+  'Array.prototype.fill',
+  'Array.prototype.findLast',
+  'Array.prototype.findLastIndex',
+  'Array.prototype.flat',
+  'Array.prototype.flatMap',
+  'Array.prototype.forEach',
+  'Array.prototype.includes',
+  'Array.prototype.indexOf',
+  'Array.prototype.join',
+  'Array.prototype.lastIndexOf',
+  'Array.prototype.pop',
+  'Array.prototype.reduce',
+  'Array.prototype.reduceRight',
+  'Array.prototype.reverse',
+  'Array.prototype.shift',
+  'Array.prototype.slice',
+  'Array.prototype.sort',
+  'Array.prototype.splice',
+  'Array.prototype.toReversed',
+  'Array.prototype.toSorted',
+  'Array.prototype.unshift',
+  'Object.entries',
+  'Object.fromEntries',
+  'Object.hasOwn',
+  'Object.keys',
+  'Object.values',
+  'JSON.parse',
+  'JSON.stringify',
   'new Map',
   'new Set',
   'Map.prototype.clear',
@@ -163,6 +196,13 @@ export const CALLBACKS = new Map([
   ['Map.prototype.forEach', { index: 0, maxParams: 3 }],
   ['Set.prototype.forEach', { index: 0, maxParams: 3 }],
   ['Array.from', { index: 1, maxParams: 2 }],
+  ...['every', 'findLast', 'findLastIndex', 'flatMap', 'forEach'].map((name) => [`Array.prototype.${name}`, { index: 0, maxParams: 3 }]),
+  ['Array.prototype.reduce', { index: 0, maxParams: 4 }],
+  ['Array.prototype.reduceRight', { index: 0, maxParams: 4 }],
+  // Optional: `sort()` without a comparator, `JSON.stringify(v, null, 2)`, `JSON.stringify(v, ['a'])`.
+  ['Array.prototype.sort', { index: 0, maxParams: 2, optional: true }],
+  ['Array.prototype.toSorted', { index: 0, maxParams: 2, optional: true }],
+  ['JSON.stringify', { index: 1, maxParams: 2, optional: true }],
 ]);
 
 const ICU = 'its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce';
@@ -310,6 +350,12 @@ export function receiverProblem(found, receiverType, program) {
     if (parts.every(isOwner)) return null;
     const what = found.owner === 'Iterator' ? 'an iterator of a `Map` or a `Set`' : `a \`${found.owner}\``;
     return `\`${found.id}()\` is supported on ${what} only here; this receiver may be another value`;
+  }
+  if (found.owner === 'Array') {
+    const checker = program.getTypeChecker();
+    const parts = receiverType.isUnion() ? receiverType.types : [receiverType];
+    if (parts.every((part) => part.flags & ts.TypeFlags.Any || checker.isArrayType(part) || checker.isTupleType(part))) return null;
+    return `\`${found.id}()\` is supported on arrays only here; this receiver may be another value`;
   }
   const kinds = RECEIVER_KINDS.get(found.owner);
   if (!kinds) return `\`${found.id}()\` is not supported yet`;

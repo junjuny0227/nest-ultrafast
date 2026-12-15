@@ -1593,7 +1593,7 @@ class Compiler {
     }
     if (ts.isNewExpression(node)) return this.newExpression(node);
     if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) {
-      throw new Unsupported(node, 'functions are supported only as the callback of `find`, `findIndex`, `filter` and `map`', SUBSET_HELP);
+      throw new Unsupported(node, 'functions are supported only as the callback of an array method (`map`, `forEach`, `reduce`, `sort`, ...) or another built-in that calls them (`Map.prototype.forEach`, `Array.from`, `JSON.stringify`)', SUBSET_HELP);
     }
     throw new Unsupported(node, 'this expression is not supported yet', SUBSET_HELP);
   }
@@ -2425,6 +2425,7 @@ class Compiler {
       ts.isIdentifier(callee.expression) &&
       callee.expression.text === 'JSON' &&
       callee.name.text === 'stringify' &&
+      node.arguments.length <= 1 &&
       this.isGlobal(resolveSymbol(this.checker, callee.expression))
     ) {
       name = 'JSON.stringify';
@@ -2477,7 +2478,10 @@ class Compiler {
         throw new Unsupported(replacement, `a replacement function of \`${found.id.split('.').at(-1)}()\` is not supported yet`, SUBSET_HELP);
       }
     }
-    const iterated = ['new Map', 'new Set', 'Array.from'].includes(found.id) ? node.arguments?.[0] : undefined;
+    if (found.id === 'JSON.parse' && node.arguments.length > 1) {
+      throw new Unsupported(node.arguments[1], 'a reviver of `JSON.parse()` is not supported yet', SUBSET_HELP);
+    }
+    const iterated = ['new Map', 'new Set', 'Array.from', 'Object.fromEntries'].includes(found.id) ? node.arguments?.[0] : undefined;
     if (iterated) this.checkIteratedArgument(iterated);
     const call = { kind: 'builtin', id: found.id, args: [], callee: callee.getText(), prototypes: [] };
     if (found.method) {
@@ -2490,9 +2494,21 @@ class Compiler {
         call.args.push(this.expression(arg));
         return;
       }
-      // A function argument: an arrow function, which the built-in calls synchronously.
+      // A function argument: an arrow function (or a top-level function of the
+      // application), which the built-in calls synchronously.
       const fn = unwrap(arg);
+      const helper = this.callbackHelper(fn);
+      if (helper) {
+        call.callbacks = [this.forwardingArrow(helper, callback.maxParams)];
+        return;
+      }
       if (!ts.isArrowFunction(fn)) {
+        // `sort()`'s comparator and `JSON.stringify()`'s replacer may be another value
+        // (`undefined`, a replacer array), but not another function.
+        if (callback.optional && !ts.isFunctionExpression(fn) && this.checker.getTypeAtLocation(fn).getCallSignatures().length === 0) {
+          call.args.push(this.expression(arg));
+          return;
+        }
         throw new Unsupported(arg, `\`${found.id}()\` takes an arrow function here`, SUBSET_HELP);
       }
       call.callbacks = [this.arrow(fn, false, { maxParams: callback.maxParams })];
@@ -2877,10 +2893,15 @@ class Compiler {
       args = node.arguments.map((arg) => this.expression(arg));
     } else {
       const [callback, ...rest] = node.arguments;
-      if (!callback || rest.length > 0 || !ts.isArrowFunction(unwrap(callback))) {
-        throw new Unsupported(node, `\`${method}()\` takes one arrow function here`, SUBSET_HELP);
+      const helper = callback && rest.length === 0 && !promiseCallback ? this.callbackHelper(unwrap(callback)) : null;
+      if (helper) {
+        args = [this.forwardingArrow(helper, 3)];
+      } else {
+        if (!callback || rest.length > 0 || !ts.isArrowFunction(unwrap(callback))) {
+          throw new Unsupported(node, `\`${method}()\` takes one arrow function here`, SUBSET_HELP);
+        }
+        args = [this.arrow(unwrap(callback), promiseCallback)];
       }
-      args = [this.arrow(unwrap(callback), promiseCallback)];
     }
     return { kind: 'arrayCall', method, object, args, callee: callee.getText() };
   }
@@ -2889,9 +2910,34 @@ class Compiler {
    * `(item, index, array) => expression` or `=> { statements }`. The callback of
    * `Promise.all(array.map(...))` may return a promise.
    */
+  /** The helper id of a top-level function of the application passed as a callback. */
+  callbackHelper(fn) {
+    if (!ts.isIdentifier(fn)) return null;
+    const helper = this.helperOf(fn);
+    if (!helper) return null;
+    const declaration = resolveSymbol(this.checker, fn)?.declarations?.[0];
+    const target = declaration && ts.isVariableDeclaration(declaration) ? unwrap(declaration.initializer) : declaration;
+    if ((ts.getModifiers(target) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
+      throw new Unsupported(fn, 'async callbacks are not supported yet', PROMISE_HELP);
+    }
+    return helper;
+  }
+
+  /**
+   * A top-level function of the application passed as a callback (`list.forEach(log)`):
+   * an arrow of `count` parameters that calls it with all of them, as JavaScript passes
+   * every argument (a parameter with a default then gets the index, as in Node).
+   */
+  forwardingArrow(helper, count) {
+    const params = Array.from({ length: count }, () => this.hidden('a'));
+    return { kind: 'arrow', params, body: [{ kind: 'return', value: { kind: 'functionCall', function: helper, args: params.map((name) => ({ kind: 'local', name })) } }] };
+  }
+
   arrow(node, promiseCallback = false, { stored = false, maxParams = 3 } = {}) {
     if ((ts.getModifiers(node) ?? []).length > 0) throw new Unsupported(node, 'async callbacks are not supported yet', PROMISE_HELP);
-    if (node.parameters.length > maxParams) throw new Unsupported(node.parameters[maxParams], `a callback takes at most ${maxParams === 2 ? 'two' : 'three'} parameters here`);
+    if (node.parameters.length > maxParams) {
+      throw new Unsupported(node.parameters[maxParams], `a callback takes at most ${['two', 'three', 'four'][maxParams - 2] ?? maxParams} parameters here`);
+    }
     const saved = { fn: this.fn, depth: this.depth };
     this.fn = { async: false, route: false, returnsPromise: promiseCallback };
     this.depth += 1;

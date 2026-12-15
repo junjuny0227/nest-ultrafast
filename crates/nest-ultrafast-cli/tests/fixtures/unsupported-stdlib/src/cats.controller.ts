@@ -82,4 +82,23 @@ export class CatsController {
   dynamic(@Body() body: any) {
     return body.cache.get('k');
   }
+
+  @Post('reviver')
+  reviver(@Body() body: { text: string }) {
+    return JSON.parse(body.text, (k, v) => v);
+  }
+
+  @Post('compare')
+  compare(@Body() body: { list: number[] }) {
+    return body.list.sort(this.byValue);
+  }
+
+  private byValue(a: number, b: number) {
+    return a - b;
+  }
+
+  @Post('keys')
+  keys(@Body() body: { list: number[] }) {
+    return body.list.keys();
+  }
 }

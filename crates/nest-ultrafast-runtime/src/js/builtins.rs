@@ -11,7 +11,8 @@
 //! (500 + log) where V8 would find a built-in method that is not reproduced here.
 //!
 //! Adding a built-in: a row in the frontend registry, its id in [`IDS`] and in
-//! `nest_ultrafast_lir::BUILTINS`, and its arm here (or in the module it calls).
+//! `nest_ultrafast_lir::BUILTINS`, and its arm here (or in the module it calls):
+//! arrays in [`super::arrays`], `Object` and `JSON` in [`super::objects`].
 
 use std::cell::Cell;
 use std::hash::{BuildHasher, Hasher};
@@ -20,6 +21,7 @@ use super::collections::{self, Callbacks};
 use super::number_format::{parse_float, to_fixed, to_precision, to_radix_string};
 use super::string_methods::{self as strings, Search, Unit};
 use super::{JsString, Prototype, TypeError, Value, date, number, uri};
+use super::{arrays, objects};
 use crate::exception::Thrown;
 
 /// Every built-in [`call`] runs (`nest_ultrafast_lir::BUILTINS` lists the same).
@@ -73,6 +75,37 @@ pub const IDS: &[&str] = &[
     "Math.trunc",
     "Array.isArray",
     "Array.from",
+    "Array.prototype.at",
+    "Array.prototype.concat",
+    "Array.prototype.every",
+    "Array.prototype.fill",
+    "Array.prototype.findLast",
+    "Array.prototype.findLastIndex",
+    "Array.prototype.flat",
+    "Array.prototype.flatMap",
+    "Array.prototype.forEach",
+    "Array.prototype.includes",
+    "Array.prototype.indexOf",
+    "Array.prototype.join",
+    "Array.prototype.lastIndexOf",
+    "Array.prototype.pop",
+    "Array.prototype.reduce",
+    "Array.prototype.reduceRight",
+    "Array.prototype.reverse",
+    "Array.prototype.shift",
+    "Array.prototype.slice",
+    "Array.prototype.sort",
+    "Array.prototype.splice",
+    "Array.prototype.toReversed",
+    "Array.prototype.toSorted",
+    "Array.prototype.unshift",
+    "Object.entries",
+    "Object.fromEntries",
+    "Object.hasOwn",
+    "Object.keys",
+    "Object.values",
+    "JSON.parse",
+    "JSON.stringify",
     "new Map",
     "new Set",
     "Map.prototype.clear",
@@ -177,10 +210,15 @@ pub fn call_with(
         None => &mut none,
     };
     match this {
-        Some(this) => method(id, this, args, callee, prototypes, callbacks),
+        Some(this) => method(id, this, args, callee, prototypes, mapped, callbacks),
         None => match id {
             "Array.from" => collections::array_from(args, mapped, callbacks),
-            _ => function(id, args),
+            "JSON.stringify" => objects::json_stringify(args, mapped.then_some(callbacks)),
+            "JSON.parse" => objects::json_parse(args),
+            _ => match id.strip_prefix("Object.") {
+                Some(name) => objects::object_function(name, args),
+                None => function(id, args),
+            },
         },
     }
 }
@@ -199,10 +237,12 @@ fn method(
     args: &[Value],
     callee: &str,
     prototypes: &[Prototype],
+    mapped: bool,
     callbacks: &mut Callbacks<'_>,
 ) -> Result<Value, Thrown> {
     let name = id.rsplit('.').next().unwrap_or(id);
     let ported = match this {
+        Value::Array(items) => arrays::method(name, this, items, args, mapped, callbacks)?,
         Value::Object(_) if this.date_value().is_some() => date::method(name, this, args)?,
         Value::Object(object)
             if {

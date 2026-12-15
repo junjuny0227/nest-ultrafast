@@ -13,6 +13,7 @@
 //!
 //! `tests/js_semantics.rs` checks these against a real Node.js process.
 
+pub mod arrays;
 pub mod builtins;
 mod case_table;
 pub mod class;
@@ -23,6 +24,7 @@ pub mod inspect;
 pub mod json;
 pub mod number;
 pub mod number_format;
+pub mod objects;
 pub mod path;
 pub mod promise;
 pub mod rx;
@@ -413,11 +415,16 @@ pub fn push(array: &Value, callee: &str, items: Vec<Value>) -> Result<Value, Typ
 /// Visits `array[0..len]` with `len` read once at the start, as the spec's array
 /// methods do; an element is read again right before its call, so the callback sees
 /// earlier writes. The array is never borrowed while the callback runs.
+///
+/// A callback can shorten the array (`pop`, `splice`): an index past the current end
+/// is a hole then, which `filter`, `map` and `some` skip (`HasProperty`) and
+/// `find`/`findIndex` (`all`) visit as `undefined`.
 fn each<E: From<TypeError>>(
     array: &Value,
     method: &str,
     callee: &str,
-    mut visit: impl FnMut(usize, Value) -> Result<bool, E>,
+    all: bool,
+    mut visit: impl FnMut(usize, Option<Value>) -> Result<bool, E>,
 ) -> Result<(), E> {
     let Value::Array(items) = array else {
         return Err(not_an_array(array, method, callee).into());
@@ -425,9 +432,13 @@ fn each<E: From<TypeError>>(
     let len = items.borrow().len();
     for index in 0..len {
         let item = items.borrow().get(index).cloned();
-        // Only `find`/`findIndex` visit indices past the current end (as `undefined`);
-        // nothing here can shrink an array, so the others never get there.
-        if !visit(index, item.unwrap_or(Value::Undefined))? {
+        if item.is_none() && !all {
+            if !visit(index, None)? {
+                break;
+            }
+            continue;
+        }
+        if !visit(index, Some(item.unwrap_or(Value::Undefined)))? {
             break;
         }
     }
@@ -441,7 +452,8 @@ pub fn find<E: From<TypeError>>(
     mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
 ) -> Result<Value, E> {
     let mut found = Value::Undefined;
-    each::<E>(array, "find", callee, |index, item| {
+    each::<E>(array, "find", callee, true, |index, item| {
+        let item = item.unwrap_or(Value::Undefined);
         if callback(item.clone(), Value::Number(index as f64), array.clone())?.truthy() {
             found = item;
             return Ok(false);
@@ -458,7 +470,8 @@ pub fn find_index<E: From<TypeError>>(
     mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
 ) -> Result<Value, E> {
     let mut found = -1.0;
-    each::<E>(array, "findIndex", callee, |index, item| {
+    each::<E>(array, "findIndex", callee, true, |index, item| {
+        let item = item.unwrap_or(Value::Undefined);
         if callback(item, Value::Number(index as f64), array.clone())?.truthy() {
             found = index as f64;
             return Ok(false);
@@ -475,7 +488,10 @@ pub fn filter<E: From<TypeError>>(
     mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
 ) -> Result<Value, E> {
     let mut kept = Vec::new();
-    each::<E>(array, "filter", callee, |index, item| {
+    each::<E>(array, "filter", callee, false, |index, item| {
+        let Some(item) = item else {
+            return Ok(true);
+        };
         if callback(item.clone(), Value::Number(index as f64), array.clone())?.truthy() {
             kept.push(item);
         }
@@ -491,7 +507,10 @@ pub fn some<E: From<TypeError>>(
     mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
 ) -> Result<Value, E> {
     let mut found = false;
-    each::<E>(array, "some", callee, |index, item| {
+    each::<E>(array, "some", callee, false, |index, item| {
+        let Some(item) = item else {
+            return Ok(true);
+        };
         if callback(item, Value::Number(index as f64), array.clone())?.truthy() {
             found = true;
             return Ok(false);
@@ -557,7 +576,15 @@ pub fn map<E: From<TypeError>>(
     mut callback: impl FnMut(Value, Value, Value) -> Result<Value, E>,
 ) -> Result<Value, E> {
     let mut mapped = Vec::new();
-    each::<E>(array, "map", callee, |index, item| {
+    each::<E>(array, "map", callee, false, |index, item| {
+        let Some(item) = item else {
+            // V8 leaves a hole in the new array; arrays here have none.
+            return Err(TypeError::refusal(&Thrown::unsupported(
+                "`map()` of an array its callback shortened (V8 leaves holes in the result)"
+                    .to_owned(),
+            ))
+            .into());
+        };
         mapped.push(callback(item, Value::Number(index as f64), array.clone())?);
         Ok(true)
     })?;

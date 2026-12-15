@@ -743,13 +743,13 @@ impl<'p> Printer<'p> {
                     return Ok(());
                 }
                 // The receiver and the arguments are computed (owned) before the
-                // callbacks borrow the slots they use; callback `i` gets up to three
-                // arguments (`value, key, collection`; `value, index`).
+                // callbacks borrow the slots they use; callback `i` gets up to four
+                // arguments (`value, key, collection`; `accumulator, value, index, array`).
                 let mut arms = String::new();
                 for (i, closure) in closures.iter().enumerate() {
-                    let callback = self.closure(*closure, 3)?;
+                    let callback = self.closure(*closure, 4)?;
                     arms.push_str(&format!(
-                        "{i} => ({callback})(a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined)), "
+                        "{i} => ({callback})(a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined), a.next().unwrap_or(Value::Undefined)), "
                     ));
                 }
                 let receiver = match &receiver {

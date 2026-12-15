@@ -382,6 +382,10 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
         ("78:20", "iterating a value of type `Iterable<string>` is not supported yet: only arrays, strings, `Map`s, `Set`s and their iterators are".to_owned()),
         // `get` on a receiver typed `any` is not resolved to `Map.prototype.get`.
         ("83:12", "this call is not supported yet".to_owned()),
+        ("88:34", "a reviver of `JSON.parse()` is not supported yet".to_owned()),
+        // A method of the class is no arrow function (its `this` would be unbound).
+        ("93:27", "`Array.prototype.sort()` takes an arrow function here".to_owned()),
+        ("102:22", "`Array.prototype.keys()` is not supported yet".to_owned()),
     ];
     for (location, message) in &expected {
         assert!(
@@ -391,7 +395,7 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
             "missing {message} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(15 errors)"), "{stderr}");
+    assert!(stderr.contains("(18 errors)"), "{stderr}");
 }
 
 /// Everyday syntax outside the supported forms (M10): each is a located diagnostic.

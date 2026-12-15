@@ -88,7 +88,7 @@ fn write_inner(
 }
 
 /// `QuoteJSONString` (well-formed `JSON.stringify`: lone surrogates are escaped).
-fn quote(s: &JsString, out: &mut JsString) {
+pub(crate) fn quote(s: &JsString, out: &mut JsString) {
     out.push_str("\"");
     let units = s.units();
     let mut i = 0;

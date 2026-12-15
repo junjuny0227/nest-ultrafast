@@ -312,6 +312,20 @@ impl Object {
         }
     }
 
+    /// Whether the runtime holds every own property of the object: not for the values it
+    /// keeps by reference (an injected instance, the `@Res()` object, a caught error).
+    pub fn own_properties_known(&self) -> bool {
+        !matches!(
+            self.class,
+            Some(
+                ClassRef::Thrown(_)
+                    | ClassRef::Stack(_)
+                    | ClassRef::Response(_)
+                    | ClassRef::Injected(_)
+            )
+        )
+    }
+
     /// Whether the object's prototype is `Object.prototype` or `null`: it is no instance
     /// of a class, whose prototype could have methods of any name.
     pub fn is_plain(&self) -> bool {
@@ -537,17 +551,7 @@ impl Value {
             Value::String(s) => s.clone(),
             // `Array.prototype.toString` is `join(',')`; null and undefined are empty,
             // and so is an array already being joined (a cycle).
-            Value::Array(items) => {
-                let address = Arc::as_ptr(items) as *const () as usize;
-                if JOINING.with(|joining| joining.borrow().contains(&address)) {
-                    return Ok(JsString::new());
-                }
-                let snapshot: Vec<Value> = items.borrow().clone();
-                JOINING.with(|joining| joining.borrow_mut().push(address));
-                let joined = join(&snapshot);
-                JOINING.with(|joining| joining.borrow_mut().pop());
-                joined?
-            }
+            Value::Array(items) => join_array(items, &JsString::from(","))?,
             Value::Object(object) if object.borrow().null_prototype => {
                 return Err(TypeError(
                     "Cannot convert object to primitive value".to_owned(),
@@ -654,12 +658,28 @@ impl Value {
     }
 }
 
-/// The items of `Array.prototype.join(',')`.
-fn join(items: &[Value]) -> Result<JsString, TypeError> {
+/// `Array.prototype.join(separator)`: null and undefined are empty, and so is an array
+/// already being joined on this thread (V8's join stack: a cycle).
+pub(crate) fn join_array(
+    items: &Arc<Shared<Vec<Value>>>,
+    separator: &JsString,
+) -> Result<JsString, TypeError> {
+    let address = Arc::as_ptr(items) as *const () as usize;
+    if JOINING.with(|joining| joining.borrow().contains(&address)) {
+        return Ok(JsString::new());
+    }
+    let snapshot: Vec<Value> = items.borrow().clone();
+    JOINING.with(|joining| joining.borrow_mut().push(address));
+    let joined = join(&snapshot, separator);
+    JOINING.with(|joining| joining.borrow_mut().pop());
+    joined
+}
+
+fn join(items: &[Value], separator: &JsString) -> Result<JsString, TypeError> {
     let mut out = JsString::new();
     for (i, item) in items.iter().enumerate() {
         if i > 0 {
-            out.push_str(",");
+            out.push_js(separator);
         }
         if !item.is_nullish() {
             out.push_js(&item.to_js_string()?);

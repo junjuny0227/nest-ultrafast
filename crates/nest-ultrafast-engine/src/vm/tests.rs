@@ -692,6 +692,7 @@ fn builtin_lists_agree() {
                 Some("Number") => Value::Number(1.0),
                 Some("Boolean") => Value::Bool(true),
                 Some("Date") => Value::date(0.0),
+                Some("Array") => Value::array(Vec::new()),
                 _ => Value::str("a"),
             });
         let result = js::builtins::call(id, this.as_ref(), &[], "x.f", &[]);
