@@ -42,7 +42,7 @@ M9부터 앱에 `difftest/cases/<app>.env.json`을 둘 수 있습니다. 문자�
 
 ### JSON Web Token {#json-web-tokens}
 
-`JwtService.sign()`이 만드는 토큰에는 서명한 초인 `iat`가 들어 있으므로, 두 서버가 같은 초에 답하지 않으면 서로 다른 텍스트가 나옵니다. M11부터 이런 케이스는 비밀 키를 적고(`"jwt": { "secret": "..." }`) 토큰은 **마스킹하지 않고 검증합니다**. 각 쪽에서 서명이 앞의 두 부분을 그 비밀 키로 계산한 HMAC(HS256, HS384, HS512)이어야 하고 `iat`는 요청과 응답 사이의 초여야 합니다. 양쪽 사이에서는 헤더가 바이트 단위로 같고, `iat`, `exp`, `nbf`를 뺀 클레임이 순서와 값까지 같고, `exp - iat`와 `nbf - iat`가 같아야 합니다. 응답의 나머지는 토큰을 `<jwt #n>`으로 바꾼 뒤 바이트 단위로 비교합니다(`etag`는 자기 본문에 대한 Express의 약한 ETag인지 확인한 뒤 뺍니다). `node --test difftest/jwt.test.mjs`는 클레임이 바뀌거나, 수명이 다르거나, 클레임 순서가 바뀌거나, 비밀 키가 틀리거나, `iat`가 요청 밖이거나, 헤더가 다를 때 각각 보고되는지 확인합니다. 케이스가 보내는 토큰은 고정된 텍스트이고 `difftest/apps/{jwt,passport}/scripts/tokens.mjs --write`로 다시 만듭니다.
+`JwtService.sign()`이 만드는 토큰에는 서명한 초인 `iat`가 들어 있으므로, 두 서버가 같은 초에 답하지 않으면 서로 다른 텍스트가 나옵니다. M11부터 이런 케이스는 비밀 키를 적고(`"jwt": { "secret": "..." }`) 토큰은 **마스킹하지 않고 검증합니다**. 각 쪽에서 서명이 앞의 두 부분을 그 비밀 키로 계산한 HMAC(HS256, HS384, HS512)이어야 하고 `iat`는 요청과 응답 사이의 초여야 합니다. 양쪽 사이에서는 헤더가 바이트 단위로 같고, `iat`, `exp`, `nbf`를 뺀 클레임이 순서와 값까지 같고, `exp - iat`와 `nbf - iat`가 같아야 합니다. 응답의 나머지는 토큰을 `<jwt #n>`으로 바꾼 뒤 바이트 단위로 비교합니다(`etag`는 자기 본문에 대한 Express의 약한 ETag인지 확인한 뒤 뺍니다). `node --test difftest/jwt.test.mjs`(`0754805`에서 9/9)는 클레임이 바뀌거나, 수명이 다르거나, 클레임 순서가 바뀌거나, 비밀 키가 틀리거나, `iat`가 요청 밖이거나, 헤더가 다를 때 각각 보고되는지 확인합니다. 케이스가 보내는 토큰은 고정된 텍스트이고 `difftest/apps/{jwt,passport}/scripts/tokens.mjs --write`로 다시 만듭니다.
 
 ## 현재 결과 {#current-result}
 

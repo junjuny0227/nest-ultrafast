@@ -202,7 +202,7 @@ Then each token is replaced by `<jwt #n>` and the rest of the response is compar
 usual, byte for byte; an `etag` header is checked to be Express's weak ETag of that side's
 own body and left out, since it hashes the token. Nothing else is relaxed: a token whose
 signature does not verify, a claim of another value or order, or a different lifetime is
-a difference. `node --test difftest/jwt.test.mjs` (in CI) checks the comparison and its
+a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `0754805`) checks the comparison and its
 negative controls: a changed claim, another `exp - iat`, claims reordered, a wrong secret,
 an `iat` outside the request, another header, a missing token and a stale ETag are each
 reported.

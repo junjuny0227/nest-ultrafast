@@ -66,7 +66,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 19. **[`@nestjs/jwt`](./packages#nestjs-jwt)**, HMAC 비밀 키(HS256, HS384, HS512): jsonwebtoken 9를 런타임에 이식해 Node의 jsonwebtoken과 비교했고 9.0.2도 확인했습니다. 주입받은 `ConfigService`에 `config.get()`을 부르는 팩토리로 `JwtModule.registerAsync()`를 쓸 수 있고, 애플리케이션의 팩토리도 이제 그렇게 할 수 있습니다(`jwt`).
 20. **[`@nestjs/passport`](./packages#nestjs-passport)**: passport-jwt·passport-local 전략, `AuthGuard('name')`와 이를 상속하는 가드(`canActivate`, `handleRequest`), `req.user`(`passport`).
-21. **잡은 오류, 정확하거나 거부**: `e.message`, `String(e)`, `logger.error('failed', e)`는 바이너리가 아는 경우 Node의 텍스트로 답하고, V8이 쓴 텍스트면 로그 한 줄과 함께 500으로 답합니다. V8의 스택 프레임 없이 출력되며, 문서화한 [차이](./compatibility#behavior-that-is-not-reproduced)입니다(`caught-errors`). `any` 타입 값의 `payload.sub`는 속성을 읽거나, V8이 문자열의 메서드를 줄 경우에는 거부합니다.
+21. **잡은 오류, 정확하거나 거부**: `e.message`, `String(e)`, `logger.error('failed', e)`는 바이너리가 아는 경우 Node의 텍스트로 답하고, V8이 쓴 텍스트면 로그 한 줄과 함께 500으로 답합니다. V8의 스택 프레임 없이 출력되며, 문서화한 [차이](./compatibility#behavior-that-is-not-reproduced)입니다(`caught-errors`). 모듈까지 가는 코퍼스 앱 7개의 `catch` 절 186개 중 129개(69%)가 이제 잡은 오류를 지원하는 방식으로만 씁니다. 이전에는 56개(30%)였습니다(`37af86c`에서 TypeScript 정적 스캔). `any` 타입 값의 `payload.sub`는 속성을 읽거나, V8이 문자열의 메서드를 줄 경우에는 거부합니다.
 22. **`@nestjs/swagger` 인자의 과잉 거부**: 축약 속성, spread, 배열 요소, 문자열과 숫자의 `+`, 배열 리터럴 상수의 spread.
 23. **실제 앱 코퍼스 재측정**(`db01ad0`): 앱 7개의 진단이 1,095개에서 1,042개로, 나머지 34개의 `NU0010`이 302개에서 39개로 줄었고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m11-the-7-apps)). 차등 테스트는 앱 33개, 두 모드에서 1344/1344가 되었습니다. JSON Web Token은 마스킹하지 않고 검증해서 비교합니다([방법](./verification#json-web-tokens)).
 

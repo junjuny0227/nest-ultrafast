@@ -435,6 +435,7 @@ node --test npm/test/launcher.test.mjs                 # = npm run npm:test; the
 npm run corpus                                         # = node corpus/run.mjs: all 39 samples in both modes (network on first run; rewrites corpus/results.json)
 node corpus/run.mjs --app 01-cats-app --mode engine    # one app, one mode (engine, native or both)
 node --test corpus/real/test.mjs                       # the real-app corpus harness's tests (no network)
+node --test difftest/jwt.test.mjs                      # the JWT comparison and its negative controls (9 tests)
 node corpus/real/run.mjs                               # the 42 real GitHub apps (network, ~47 GB of disk; rewrites corpus/real/results.json)
 node corpus/real/analyze.mjs --write                   # the blocker tables of corpus/real/README.md, from results.json
 ```
@@ -1047,7 +1048,9 @@ diagnostic):
   `logger.error(msg, e.stack)`, `console.error(e)`: Node's text where the binary knows it
   (the application's errors, `HttpException`s, jsonwebtoken's and passport's), a 500 with a
   log line where V8 wrote it; printed as `util.inspect` prints them, without V8's stack
-  frames.
+  frames. Of the 186 `catch` clauses in the 7 module-reaching corpus apps, 129 (69%) now
+  use the caught error only in supported ways, up from 56 (30%) (static TypeScript scan
+  at `37af86c`).
 - **`payload.sub`** and other names that a built-in prototype also has, read on a value
   typed `any`: the property of a plain object, as in V8, or a 500 with a log line where V8
   would answer the inherited function.
