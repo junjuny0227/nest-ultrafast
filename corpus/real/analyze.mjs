@@ -29,9 +29,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 1012db9, the file the M10 round started from).
+ * revision (measured at nest-ultrafast 544d7df, the file the M11 auth round started from;
+ * results.json is the same at cbba30b, the 0.4.0 release).
  */
-const BASELINE = '1012db9';
+const BASELINE = 'cbba30b';
 const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
 if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
 const baseline = JSON.parse(shown.stdout);
@@ -43,7 +44,8 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * run time is not a blocker by itself (their unsupported APIs still get diagnostics).
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
-  '@nestjs/observe', '@nestjs/swagger', 'class-validator', 'class-transformer']);
+  '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
+  'jsonwebtoken', 'class-validator', 'class-transformer']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
