@@ -357,6 +357,83 @@ fn unsupported_logger_forms_fail_the_build_with_every_location() {
     assert!(stderr.contains("(10 errors)"), "{stderr}");
 }
 
+/// Everyday syntax outside the supported forms (M10): each is a located diagnostic.
+#[test]
+fn unsupported_syntax_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-syntax");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0004",
+            "src/cats.controller.ts:7:23",
+            "regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `RegExp` yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:12:19",
+            "`==` is supported only against `null` or `undefined` (`x == null`) yet: other operands convert with JavaScript's abstract equality; write `===`",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:17:5",
+            "`labeled` statements are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:28:5",
+            "`for...in` statements are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:34:12",
+            "optional calls (`f?.()`) are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:39:19",
+            "an array pattern inside an object pattern is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:45:25",
+            "iterating a value of type `Map<string, number>` is not supported yet: only arrays and strings are",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:56:28",
+            "`shared` is declared in another clause of this `switch`: wrap that clause's statements in a block",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:64:28",
+            "the right side of `instanceof` must be a class of this application, `Array` or an HttpException class of @nestjs/common here",
+        ),
+        (
+            "NU0003",
+            "src/cats.controller.ts:68:19",
+            "rest parameters are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:73:17",
+            "an empty object pattern is not supported",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:79:15",
+            "holes in array literals are not supported yet",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(12 errors)"), "{stderr}");
+}
+
 #[test]
 fn unsupported_pipeline_forms_fail_the_build_with_every_location() {
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-pipeline");
