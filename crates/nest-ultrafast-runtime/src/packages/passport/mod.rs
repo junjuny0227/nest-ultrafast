@@ -20,6 +20,10 @@
 //! An error a strategy passes to `fail()` (`new Error('No auth token')`, jsonwebtoken's
 //! errors) and one `validate` threw are caught values here
 //! ([`crate::exception::caught`]): `handleRequest` may throw them again or test them.
+//! An error thrown out of a strategy's `authenticate()` (jsonwebtoken's `TypeError` for a
+//! `null` payload, passport-local's `lookup()` on `null`) rejects the promise instead,
+//! as `@nestjs/passport`'s `new Promise(...)` does: `handleRequest` is not called, and the
+//! guard's `canActivate()` throws it (500 and Nest's `ExceptionsHandler` line).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -296,7 +300,13 @@ pub fn authenticate(args: Vec<Value>) -> Outcome {
                 if !token.truthy() {
                     Attempt::Fail(no_auth_token(), Value::Undefined)
                 } else {
-                    match jwt::ported(jwt::verify(&token, secret, verify_options)) {
+                    // `jwt.verify(token, secretOrKey, options, (jwt_err, payload) => ...)`:
+                    // what jsonwebtoken throws instead of passing it on escapes the
+                    // strategy's `authenticate()`, so `@nestjs/passport`'s promise rejects
+                    // with it and `handleRequest` is never called.
+                    let verified = jwt::verify_callback(&token, secret, verify_options)
+                        .map_err(Thrown::exactly)?;
+                    match jwt::ported(verified) {
                         Err(thrown @ Thrown::Unsupported(_)) => return Err(thrown),
                         Err(thrown) => Attempt::Fail(exception::caught(thrown), Value::Undefined),
                         Ok(payload) => {
@@ -317,13 +327,15 @@ pub fn authenticate(args: Vec<Value>) -> Outcome {
             } => {
                 let body = js::get(&request, "body")?;
                 let query = request::request_query(&request)?;
-                let mut username = lookup(&body, username_field)?;
+                // A `TypeError` of `lookup()` (`null[key]` on an `a[b]` path) is thrown
+                // outside passport-local's `try`: the promise rejects with it, as above.
+                let mut username = lookup(&body, username_field).map_err(Thrown::exactly)?;
                 if !username.truthy() {
-                    username = lookup(&query, username_field)?;
+                    username = lookup(&query, username_field).map_err(Thrown::exactly)?;
                 }
-                let mut password = lookup(&body, password_field)?;
+                let mut password = lookup(&body, password_field).map_err(Thrown::exactly)?;
                 if !password.truthy() {
-                    password = lookup(&query, password_field)?;
+                    password = lookup(&query, password_field).map_err(Thrown::exactly)?;
                 }
                 if !username.truthy() || !password.truthy() {
                     // `fail({ message: options.badRequestMessage || 'Missing credentials' }, 400)`

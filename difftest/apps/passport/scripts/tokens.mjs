@@ -7,6 +7,7 @@
 //
 // Each entry names the first case holding its token; `--write` replaces that case's old
 // token everywhere in the file (other cases reuse it), so edit an entry, then run --write.
+import { createHmac } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -43,7 +44,32 @@ const tokens = [
   ['named strategy: algorithms HS256 refuses HS384 (401)', LENIENT, { exp: FUTURE, sub: 'x', iss: 'passport-difftest', iat: IAT }, { algorithm: 'HS384' }],
   ['subclass canActivate + super: valid token', ENV, { exp: FUTURE, sub: 'u1', username: 'ann', iat: IAT }],
   ['extractors: a header', ENV, { exp: FUTURE, sub: 'x1', iat: IAT }],
+  // Payloads and headers that make jsonwebtoken throw past its callback, or not.
+  ["thrown: a JSON null payload (jsonwebtoken throws at payload.nbf: 500)", ENV, 'null', { header: { typ: 'JWT' } }],
+  ["thrown: a JSON null payload, named strategy with ignoreExpiration and issuer (500)", LENIENT, 'null', { header: { typ: 'JWT' } }],
+  ["thrown: a header alg that is no string passes string algorithms, then header.alg.startsWith throws (500)", ENV, null, { raw: { header: { alg: 256, typ: 'JWT' }, payload: '{"sub":"x"}' } }],
+  ["callback: string algorithms find HS2 in HS256, jwa rejects it inside jws.verify's try (401)", ENV, null, { raw: { header: { alg: 'HS2', typ: 'JWT' }, payload: '{"sub":"x"}' } }],
+  ["callback: string algorithms do not find null in HS256 (401)", ENV, null, { raw: { header: { alg: null, typ: 'JWT' }, payload: '{"sub":"x"}' } }],
+  ["callback: string algorithms accept HS256", ENV, { exp: FUTURE, sub: 'str-alg', iat: IAT }, {}],
+  ["callback: string algorithms reject HS384 (401)", ENV, { exp: FUTURE, sub: 'str-alg', iat: IAT }, { algorithm: 'HS384' }],
+  ["callback: a JSON number payload reaches validate", ENV, '5', { header: { typ: 'JWT' } }],
+  ["callback: a JSON 0 payload reaches validate", ENV, '0', { header: { typ: 'JWT' } }],
+  ["callback: a JSON false payload reaches validate", ENV, 'false', { header: { typ: 'JWT' } }],
+  ["callback: a JSON array payload reaches validate", ENV, '[1,"two"]', { header: { typ: 'JWT' } }],
+  ["callback: a JSON string payload reaches validate", ENV, '"str"', { header: { typ: 'JWT' } }],
+  ["callback: a JSON string holding an object is parsed again by decode", ENV, '"{\\"sub\\":\\"inner\\"}"', { header: { typ: 'JWT' } }],
+  ["callback: null without typ JWT stays the text null", ENV, 'null', {}],
 ];
+
+/**
+ * A token jsonwebtoken's `sign()` refuses to write (a header `alg` that is no algorithm),
+ * signed by hand with HS256: `{ header, payload }` (the payload as text).
+ */
+function rawToken({ header, payload }, secret) {
+  const part = (text) => Buffer.from(text).toString('base64url');
+  const input = `${part(JSON.stringify(header))}.${part(payload)}`;
+  return `${input}.${createHmac('sha256', secret).update(input).digest('base64url')}`;
+}
 
 const write = process.argv.includes('--write');
 let text = readFileSync(casesFile, 'utf8');
@@ -53,7 +79,7 @@ for (const [name, secret, payload, options = {}] of tokens) {
   const testCase = cases.find((c) => c.name === name);
   if (!testCase) throw new Error(`no case named ${JSON.stringify(name)} in ${casesFile}`);
   const committed = JSON.stringify(testCase).match(/eyJ[\w-]*\.[\w-]*\.[\w-]*/)?.[0];
-  const signed = jwt.sign(payload, secret, options);
+  const signed = options.raw ? rawToken(options.raw, secret) : jwt.sign(payload, secret, options);
   if (signed === committed) continue;
   if (write && committed) text = text.split(committed).join(signed);
   else {

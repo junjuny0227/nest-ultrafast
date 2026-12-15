@@ -832,8 +832,23 @@ fn complete(header: Value, payload: Value, signature: JsString) -> Value {
 
 const HS_ALGS: [&str; 3] = ["HS256", "HS384", "HS512"];
 
-/// jsonwebtoken's `verify(jwtString, secretOrPublicKey, options)`.
+/// jsonwebtoken's `verify(jwtString, secretOrPublicKey, options)`: what it returns, or
+/// throws (its `done` throws the error it is given).
 pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
+    verify_callback(token, secret, options)?
+}
+
+/// `done(err)`: an error jsonwebtoken passes to the callback.
+fn done(error: Thrown) -> Result<Outcome, Thrown> {
+    Ok(Err(error))
+}
+
+/// jsonwebtoken's `verify(jwtString, secretOrPublicKey, options, callback)`: `Ok` with
+/// what it passes to the callback (`done(err)` or `done(null, payload)`), `Err` with what
+/// it throws past the callback: V8's errors of code outside its `try` blocks (only the
+/// decoding, `validateAsymmetricKey` and `jws.verify` are inside one), such as the
+/// `TypeError` of `payload.nbf` when the payload is JSON `null`.
+pub fn verify_callback(token: &Value, secret: &Value, options: &Value) -> Result<Outcome, Thrown> {
     let options = if options.truthy() {
         options.clone()
     } else {
@@ -842,17 +857,17 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
     let opt = |key: &str| get(&options, key);
     let clock = opt("clockTimestamp")?;
     if clock.truthy() && !matches!(clock, Value::Number(_)) {
-        return Err(jwt_error("clockTimestamp must be a number"));
+        return done(jwt_error("clockTimestamp must be a number"));
     }
     let nonce = opt("nonce")?;
     if !matches!(nonce, Value::Undefined)
         && !matches!(&nonce, Value::String(text) if !trim_is_empty(text))
     {
-        return Err(jwt_error("nonce must be a non-empty string"));
+        return done(jwt_error("nonce must be a non-empty string"));
     }
     let types = opt("allowInvalidAsymmetricKeyTypes")?;
     if !matches!(types, Value::Undefined | Value::Bool(_)) {
-        return Err(jwt_error(
+        return done(jwt_error(
             "allowInvalidAsymmetricKeyTypes must be a boolean",
         ));
     }
@@ -861,36 +876,39 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
         _ => now_seconds(),
     };
     if !token.truthy() {
-        return Err(jwt_error("jwt must be provided"));
+        return done(jwt_error("jwt must be provided"));
     }
     let Value::String(text) = token else {
-        return Err(jwt_error("jwt must be a string"));
+        return done(jwt_error("jwt must be a string"));
     };
     let parts: Vec<&[u16]> = text.units().split(|&u| u == 0x2e).collect();
     if parts.len() != 3 {
-        return Err(jwt_error("jwt malformed"));
+        return done(jwt_error("jwt malformed"));
     }
-    let Some(decoded) = jws_decode(text, false)? else {
-        return Err(jwt_error("invalid token"));
+    // `try { decode(jwtString, { complete: true }) } catch (err) { return done(err) }`
+    let decoded = match jws_decode(text, false) {
+        Ok(Some(decoded)) => decoded,
+        Ok(None) => return done(jwt_error("invalid token")),
+        Err(thrown) => return done(thrown),
     };
     let payload = parse_payload(decoded.payload);
     let has_signature = !trim_is_empty(&JsString::from_units(parts[2].to_vec()));
     if !has_signature && secret.truthy() {
-        return Err(jwt_error("jwt signature is required"));
+        return done(jwt_error("jwt signature is required"));
     }
     if has_signature && !secret.truthy() {
-        return Err(jwt_error("secret or public key must be provided"));
+        return done(jwt_error("secret or public key must be provided"));
     }
     let algorithms = opt("algorithms")?;
     if !has_signature && !algorithms.truthy() {
-        return Err(jwt_error(
+        return done(jwt_error(
             "please specify \"none\" in \"algorithms\" to verify unsigned tokens",
         ));
     }
     let key = match key_material(secret)? {
         Material::None => None,
         Material::Secret(bytes) => Some(bytes),
-        Material::Invalid => return Err(jwt_error("secretOrPublicKey is not valid key material")),
+        Material::Invalid => return done(jwt_error("secretOrPublicKey is not valid key material")),
     };
     let header_alg_value = get(&decoded.header, "alg")?;
     let listed = if algorithms.truthy() {
@@ -913,7 +931,7 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             .any(|alg| header_alg_value.strict_equals(&Value::str(alg)))
     };
     if !listed {
-        return Err(jwt_error("invalid algorithm"));
+        return done(jwt_error("invalid algorithm"));
     }
     let alg = header_alg(&decoded.header)?;
     if alg.starts_with("HS") {
@@ -921,18 +939,22 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             return Err(missing_key_type(secret));
         }
     } else if is_asymmetric(&alg) {
-        return Err(match key {
-            None => missing_key_type(secret),
-            Some(_) => jwt_error(&format!(
+        return match key {
+            None => Err(missing_key_type(secret)),
+            Some(_) => done(jwt_error(&format!(
                 "secretOrPublicKey must be an asymmetric key when using {alg}"
-            )),
-        });
+            ))),
+        };
     }
     // jws.verify(): jwa's verifier compares the base64url text of the HMAC.
     let mut secured: Vec<u8> = parts[0].iter().map(|&u| u as u8).collect();
     secured.push(b'.');
     secured.extend(parts[1].iter().map(|&u| u as u8));
-    let expected = jwa_sign(&alg, key.as_deref(), &secured)?;
+    // `try { valid = jws.verify(...) } catch (e) { return done(e) }`
+    let expected = match jwa_sign(&alg, key.as_deref(), &secured) {
+        Ok(expected) => expected,
+        Err(thrown) => return done(thrown),
+    };
     let signature: Vec<u8> = parts[2].iter().map(|&u| u as u8).collect();
     let valid = if expected.is_empty() {
         signature.is_empty()
@@ -940,7 +962,7 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
         constant_time_equal(&signature, expected.as_bytes())
     };
     if !valid {
-        return Err(jwt_error("invalid signature"));
+        return done(jwt_error("invalid signature"));
     }
     let tolerance = || -> Result<f64, Thrown> {
         match opt("clockTolerance")? {
@@ -952,23 +974,27 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
     let nbf = get(&payload, "nbf")?;
     if !matches!(nbf, Value::Undefined) && !opt("ignoreNotBefore")?.truthy() {
         let Value::Number(nbf) = nbf else {
-            return Err(jwt_error("invalid nbf value"));
+            return done(jwt_error("invalid nbf value"));
         };
         if nbf > clock + tolerance()? {
             // `new NotBeforeError('jwt not active', new Date(payload.nbf * 1000))`
-            return Err(Thrown::exact_error("NotBeforeError: jwt not active")
-                .showing("date", js::date::inspect(nbf * 1000.0)));
+            return done(
+                Thrown::exact_error("NotBeforeError: jwt not active")
+                    .showing("date", js::date::inspect(nbf * 1000.0)),
+            );
         }
     }
     let exp = get(&payload, "exp")?;
     if !matches!(exp, Value::Undefined) && !opt("ignoreExpiration")?.truthy() {
         let Value::Number(exp) = exp else {
-            return Err(jwt_error("invalid exp value"));
+            return done(jwt_error("invalid exp value"));
         };
         if clock >= exp + tolerance()? {
             // `new TokenExpiredError('jwt expired', new Date(payload.exp * 1000))`
-            return Err(Thrown::exact_error("TokenExpiredError: jwt expired")
-                .showing("expiredAt", js::date::inspect(exp * 1000.0)));
+            return done(
+                Thrown::exact_error("TokenExpiredError: jwt expired")
+                    .showing("expiredAt", js::date::inspect(exp * 1000.0)),
+            );
         }
     }
     let audience = opt("audience")?;
@@ -979,7 +1005,7 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             .iter()
             .any(|t| audiences.iter().any(|a| a.strict_equals(t)));
         if !matched {
-            return Err(jwt_error(&format!(
+            return done(jwt_error(&format!(
                 "jwt audience invalid. expected: {}",
                 join(&audiences, " or ")?
             )));
@@ -994,7 +1020,7 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             _ => false,
         };
         if invalid {
-            return Err(jwt_error(&format!(
+            return done(jwt_error(&format!(
                 "jwt issuer invalid. expected: {}",
                 issuer.to_js_string()?
             )));
@@ -1003,7 +1029,7 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
     for (name, claim) in [("subject", "sub"), ("jwtid", "jti"), ("nonce", "nonce")] {
         let wanted = opt(name)?;
         if wanted.truthy() && !get(&payload, claim)?.strict_equals(&wanted) {
-            return Err(jwt_error(&format!(
+            return done(jwt_error(&format!(
                 "jwt {name} invalid. expected: {}",
                 wanted.to_js_string()?
             )));
@@ -1013,23 +1039,25 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
     if max_age.truthy() {
         let iat = get(&payload, "iat")?;
         if !matches!(iat, Value::Number(_)) {
-            return Err(jwt_error("iat required when maxAge is specified"));
+            return done(jwt_error("iat required when maxAge is specified"));
         }
         let Some(limit) = timespan(&max_age, &iat)? else {
-            return Err(jwt_error(
+            return done(jwt_error(
                 "\"maxAge\" should be a number of seconds or string representing a timespan eg: \"1d\", \"20h\", 60",
             ));
         };
         if clock >= limit + tolerance()? {
             // `new TokenExpiredError('maxAge exceeded', new Date(maxAgeTimestamp * 1000))`
-            return Err(Thrown::exact_error("TokenExpiredError: maxAge exceeded")
-                .showing("expiredAt", js::date::inspect(limit * 1000.0)));
+            return done(
+                Thrown::exact_error("TokenExpiredError: maxAge exceeded")
+                    .showing("expiredAt", js::date::inspect(limit * 1000.0)),
+            );
         }
     }
     if opt("complete")?.strict_equals(&Value::Bool(true)) {
-        return Ok(complete(decoded.header, payload, decoded.signature));
+        return Ok(Ok(complete(decoded.header, payload, decoded.signature)));
     }
-    Ok(payload)
+    Ok(Ok(payload))
 }
 
 /// `crypto.timingSafeEqual` after the length check.
