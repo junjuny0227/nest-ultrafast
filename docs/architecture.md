@@ -519,7 +519,24 @@ only known per planned instance: one class can get `CatsService` in one module a
 cost is one string match per call on a dynamic dependency; static ones are unchanged.
 What the code cannot use is a located `NU0005` at build time instead of a runtime
 surprise: a value where the code calls methods (`useValue: mockService` for a class
-type), an instance where it reads a value, or a class instance passed to a factory.
+type), or an instance where it reads a value (also a factory parameter it reads as a
+value).
+
+**Factories that take class instances** (M11, IR 18 / LIR 12). `useFactory: (config:
+ConfigService) => ({ secret: config.get('JWT_SECRET') })` with `inject: [ConfigService]`
+is the commonest way real apps configure a package module, and it is the same rule as a
+constructor's: a factory parameter whose declared type is a class is an injected local
+whose methods are called by name. The frontend compiles `config.get(...)` as a call on a
+local receiver (IR `Receiver::Local`, the function's `objects` list); LIR has
+`Op::CallValue`; at run time the container hands the factory the instance itself
+(`ClassRef::Injected`, where it passed `undefined` before) and `di::call_value` dispatches
+by name, with V8's `TypeError`s for `undefined`, `null` and other values. The wiring check
+compares each `objects` entry with what `inject` gives and keeps `NU0005` both ways (an
+instance for a parameter read as a value, a value for one whose methods are called).
+Application `{ provide, inject, useFactory }` providers and package readers
+(`JwtModule.registerAsync()` uses `context.factoryProvider()`) share the reader in
+`collect.mjs`, so both get it. Rejected: evaluating `config.get()` at build time (the
+value comes from the environment the binary starts in).
 
 ### Dynamic and global modules
 
@@ -544,8 +561,9 @@ module's distance is `Number.MAX_VALUE`, so its lifecycle hooks run first.
 Not supported yet, each with a located diagnostic: `forwardRef()`, `ConfigurableModuleBuilder`,
 dynamic modules of packages without support (`TypeOrmModule.forRoot()`; see
 [Packages](#packages)), async dynamic modules
-(`forRootAsync()` of the application), spread elements in metadata arrays, scopes, and
-factories that take class instances.
+(`forRootAsync()` of the application), spread elements in metadata arrays, and scopes.
+Factories that take class instances are supported since M11
+([above](#how-a-class-holds-a-dependency-static-dynamic-value)).
 
 ### State and concurrency
 
@@ -708,6 +726,42 @@ Rejected: proving that a `try` block cannot raise a V8 error, which nearly every
 read can. An error the runtime raises because it cannot do what Node would is never caught
 and skips `finally`: it must reach the 500 and its log line.
 
+**Caught errors since M11: exact or refused** (IR 21 / LIR 15, on main). The text of a
+caught error is read where the binary knows it is Node's, and refused at run time where it
+is not, instead of being proven at build time. A runtime error carries its text and
+whether that text is exact (`Thrown::Error(JsError { text, exact, shown })`): exact are
+errors the application makes (`new Error(message)` and the six standard classes),
+`HttpException`s, and the errors of packages whose texts are ported and compared with Node
+(jsonwebtoken's, V8's `SyntaxError` of the `JSON.parse` it does, passport's `No auth
+token` and unknown strategy, `ConfigService.getOrThrow()`); not exact are the `TypeError`s
+and `RangeError`s the runtime raises with V8's wording, whose kind is right but whose text
+may not be. The frontend accepts `e.message`, `e.name`, `String(e)`, `` `${e}` ``,
+`e.toString()`, `e?.message` and the binding as a `Logger` or `console` argument on any
+`catch` binding (IR `CaughtRead`); the runtime answers an exact text, and for an inexact
+one the request answers a 500 with a log line saying the text is V8's. Printing follows
+`util.inspect` (`Thrown::printed`, `js/inspect.rs` `format_error`): the stack's first
+lines, then the error's own enumerable properties (an `HttpException`'s `response`,
+`status`, `options`, `cause`; jsonwebtoken's `expiredAt` and `date`), without V8's frames,
+which a binary does not have ([known differences](diagnostics.md#known-differences)). A
+string a package rejects with (eventemitter2's `emitAsync('error')`) stays a string
+(`Thrown::String`): `instanceof Error` is false and `String(e)` is the string. Rejected:
+a static proof that only the application's errors reach a `catch` (undecidable in
+practice: almost every `try` body can raise a V8 error), and accepting only
+`new Error(literal)` sites (it would need to track which throw reaches which catch, and
+would still be wrong for a V8 `TypeError` in the same body).
+
+### Reads of prototype names (M11)
+
+`payload.sub` reads a property that `String.prototype` also has (`sub()`, a legacy HTML
+method), so on a value whose type is `any` the frontend cannot know whether V8 returns
+the payload's claim or a function. Names of `Object.prototype` (`toString`, `constructor`)
+stay `NU0004`; a name that only `String`, `Array`, `Number`, `Boolean` or `Promise`
+prototypes have is read with a checked get (IR `checkedMember`, IR 19; LIR `GetChecked`,
+LIR 13; `js::get_checked`): on a plain object or a null-prototype object it is the own
+property or `undefined`, as in V8, and on a value whose prototype has the name (a string,
+an array, a class instance without that own property) the request is refused with a 500
+and a log line ([known differences](diagnostics.md#known-differences)).
+
 ### The request and the response
 
 `@Req()` is the object guards get from `getRequest()`, plus Express's `path` getter and
@@ -734,7 +788,9 @@ packages go into, and three packages: `@nestjs/serve-static`, `@nestjs/cache-man
 wires ([below](#nestjsobserve)), and `@nestjs/config`, the package real applications
 use most ([below](#nestjsconfig)). M10 adds the decorators of `@nestjs/swagger`, which
 only record metadata and so have no half in the translator or the runtime
-([below](#nestjsswagger)).
+([below](#nestjsswagger)). M11 (on main) adds `@nestjs/jwt` ([below](#nestjsjwt)) and
+`@nestjs/passport` with passport-jwt and passport-local ([below](#nestjspassport)), whose
+strategies and guards are classes of the application that extend a package's mixin.
 
 ### One module per package, in each half
 
@@ -789,6 +845,7 @@ registry:
 | static module (M9) | `imports: [ConfigModule]` | `staticModules`: one IR `package` record with the method `''`, however often it is imported | `module` of that record | |
 | top-level call (M9) | `export default registerAs('database', () => ({ ... }))` | `topLevel`: allowed at the top level of a file; the reader that uses the result checks the call | | |
 | metadata-only decorator (M10) | `@ApiTags()`, `@ApiProperty()`, `@ApiOkResponse()` | `inert`: where each may be (`on`) and a reader of its arguments; checked in every loaded file by `checkInertDecorators`, then left out by the class readers wherever they accept them | | |
+| base class (M11) | `class JwtStrategy extends PassportStrategy(Strategy)`, `class JwtAuthGuard extends AuthGuard('jwt')` | `bases`: `readPackageBase()` ends the class chain at the package's call, and its reader returns what the class gets from it as IR (its `super(...)` call, the methods it inherits, what `super.method()` calls) | | `packages::call(name, args)`, reached by IR `Expr::Package` and LIR `Op::Package` in both backends |
 | start (M9) | `ConfigModule.forRoot()` reading `.env` | | `rust_start` (engine: `start`): what runs before the application's code, from the package's `data` | a function the generated `main()` (or the engine) calls first |
 | factory (M9) | `export const { ObserveModule, ObserveInstrument } = createObserveModule()` | `factories`: a function called once at the top level of a file and destructured; its result's properties are modules (`ObserveModule.forRoot()` is read by `modules.ObserveModule`) or the `instrument` of `NestFactory.create()` (IR `bootstrap.instrument`) | `data` reads `bootstrap.instrument` | a hook of the module's class installs a `log::RequestHook` |
 
@@ -1052,6 +1109,88 @@ documented-only field does to `ValidationPipe`: `plainToInstance()` creates the 
 body's properties are copied; the runtime now does the same (IR `Dto.defineFields`, LIR
 `Dto::define_fields`), which fixes the key order and lets a second pipe with
 `forbidNonWhitelisted` reject the fields the first one defined.
+
+Since M11 the argument check follows literal values further (`valueOf()` in
+`values.mjs`): shorthand properties, spreads of object literals, array elements at a
+literal index, regular expressions' `source` and `flags`, `+` of primitives and spreads
+of array literal `const`s. Each is what Node evaluates without running application code;
+the spreads assume the built-in array iterator is not replaced and the `const` array not
+changed after its definition, which the property reads of object literal `const`s already
+assume ([the forms](diagnostics.md#nu0010-unsupported-package-api-or-version)).
+
+### @nestjs/jwt
+
+`@nestjs/jwt` (`>=12.0.5 <13.0.0`, M11) is a thin service over jsonwebtoken, so the
+package module is small and the work is in the runtime's port of jsonwebtoken 9
+(`crates/nest-ultrafast-runtime/src/packages/jwt/`, `hmac` and `sha2` from RustCrypto).
+`JwtModule.register(options)` becomes a module whose `JWT_MODULE_OPTIONS` is the options
+object as a `useValue` of the application, and `registerAsync()`'s factory a `useFactory`
+provider with the call's `imports` and `inject`, so the core lowers and wires them like
+the application's own (Nest's resolution errors included). `JwtService` reads the options
+on every call, as the package does (`mergeJwtOptions`, the secret's precedence).
+
+The port reproduces jsonwebtoken in its order of checks, because the order decides which
+error wins: the header (`alg, typ, kid`, as latin1), the payload's claims (the
+application's keys, then `iat`, `nbf`, `exp`, `aud`, `iss`, `sub`, `jti`), `expiresIn` and
+`notBefore` strings through a port of `ms` 2.1.3 (a matcher of its regular expression),
+every error message, the `TypeError`s V8 raises on its code paths, and the `SyntaxError`
+of `JSON.parse` for a payload that is not JSON under a `typ: JWT` header.
+`crates/nest-ultrafast-runtime/tests/jwt.rs` compares it with jsonwebtoken and ms in Node:
+68 sign cases, 8,568 verify combinations, decode, 710 `ms` strings. Only HMAC is supported
+(HS256, HS384, HS512): an RS/ES/PS algorithm with a string secret gives jsonwebtoken's own
+error, and a real key (a PEM string, a `KeyObject`), `secretOrKeyProvider`, a non-UTF-8
+`encoding` or an algorithm whose case jwa 1 and jwa 2 read differently is refused at run
+time ([known differences](diagnostics.md#known-differences)). jsonwebtoken 9.0.2 (jws 3,
+jwa 1) is in the range too: its `sign.js`, `verify.js` and `decode.js` are those of 9.0.3,
+and `node scripts/ci/drift.mjs --mode both --pin jsonwebtoken@9.0.2` matched every
+difftest app in both modes (run during the jwt slice; the one difference it found, jwa 1
+reading the algorithm's case loosely, is the refusal above, `1075189`). Rejected: running jsonwebtoken itself in an embedded
+JavaScript engine (the [interop spike](design/js-interop-spike.md): 4 to 19 times slower
+than Node per call, and the binary would carry the engine for one package).
+
+The difftest compares tokens by verifying them, not by masking them
+([difftest.md](difftest.md#json-web-tokens)).
+
+### @nestjs/passport
+
+`@nestjs/passport` (`>=12.0.2 <13.0.0`, M11) with passport 0.7, passport-jwt 4 and
+passport-local 1 is different in kind: the application does not call the package, it
+extends it. `class JwtStrategy extends PassportStrategy(Strategy, 'jwt')` and `class
+JwtAuthGuard extends AuthGuard('jwt')` are classes of the application whose base is a
+mixin the package makes at run time. The frontend reads such a class like any class of
+the application (M10's inheritance) and lets the package's reader (`bases`) supply the
+base's part as IR:
+
+- **Strategy.** The constructor's code before `super(...)` runs as written; `super(options)`
+  becomes `passport.strategy(kind, name, options)`, with `jwtFromRequest` turned into the
+  list of extractors the build read (`ExtractJwt.*`, also inside `fromExtractors`). The
+  runtime checks the options in passport-jwt's order (its constructor `TypeError`s, which
+  fail the start as in Nest) and registers the instance under its name once the container
+  has made it (`di::when_constructed`: Nest's mixin calls `passport.use(name, this)` in its
+  constructor). The last registration of a name wins, as in passport.
+- **Guard.** The build adds hidden methods `#passport:AuthGuard.canActivate` and
+  `#passport:AuthGuard.handleRequest` (the default: `if (err || !user) throw err || new
+  UnauthorizedException()`), plus `canActivate`/`handleRequest` unless the class has its
+  own; `super.canActivate(context)` calls the hidden one. It authenticates with
+  `passport.authenticate(name, request)`: the extractors (the auth-header expression
+  `(\S+)\s+(\S+)` with JavaScript's `\s`, the scheme compared case-insensitively),
+  jsonwebtoken's `verify` from the port above, the application's `validate()` called by
+  name and awaited, passport-local's field lookup (body, then query); then `request.authInfo`,
+  the application's or the default `handleRequest(err, user, info, context, status)` and
+  `request.user`. `@UseGuards(AuthGuard('x'))` is one synthetic guard class per name, as
+  Nest memoizes the mixin.
+
+This needed one new generic node rather than per-package code in each backend: IR
+`Expr::Package { function, args }` (IR 20) lowers to LIR `Op::Package` (LIR 14), which the
+VM and the generated Rust both turn into `packages::call("passport.authenticate", args)`.
+The core still names no package; adding a package that is extended this way adds a
+`bases` reader and runtime functions, no new op. Rejected: copying passport's code path
+into each backend (two implementations of one behaviour to keep equal), and translating
+passport's and passport-jwt's JavaScript as application code (they use the request object,
+callbacks and Node's `url` module far beyond the subset). What stays a diagnostic:
+other strategies (OAuth, API keys), `AuthGuard()` without a name and `AuthGuard([...])`,
+`PassportModule.registerAsync()`, replacing `getRequest()` and friends, and reading
+`handleRequest`'s `context` ([diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version)).
 
 ### Options of `NestFactory.create()`
 
@@ -1354,13 +1493,14 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 11: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 15: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
 custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
 loops, `switch` and the syntax operations, LIR 8 the module scope and top-level functions,
 LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's defined
-fields)
+fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecked`, LIR 14
+`Op::Package` and LIR 15 the reads of caught errors)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -1671,18 +1811,18 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 30 apps match real Nest in engine
-mode (1104/1104 cases at `d09acd1`, the default `nest new` app, the three
-`@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps and, since 0.4.0, the seven M10
-apps included), and so do the 14 wiring errors, the 3 shutdown signals, the 6 checks of
-Observe's log lines, the 49 startup scenarios and the 5 runs of the application's `Logger`
-lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
+Everything the native backend runs: in difftest, all 33 apps match real Nest in engine
+mode (1340/1340 cases at `6ddc6c5`, the default `nest new` app, the three
+`@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
+apps and, on main, the three M11 apps included), and so do the 16 wiring errors, the 3
+shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 6
+runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
 default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, also measured again at `1012db9`
+in the frontend, also measured again at `db01ad0`
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -1974,7 +2114,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-17: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+21: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -1990,7 +2130,9 @@ global call, `useFactory` providers in a package module's `providers`, and the m
 `''` of a package module imported by itself; M10's version 13 the syntax forms (optional
 chains, loops, `switch`, `typeof`, `instanceof`), 14 the module scope (`scope`,
 `functions`), 15 `try`/`catch`/`finally` and caught errors, 16 the request and the
-response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`). On the Rust side it is
+response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`; M11's version 18 factory
+parameters holding class instances (`Receiver::Local`, `Function.objects`), 19
+`checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 

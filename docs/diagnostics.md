@@ -1135,7 +1135,7 @@ checks two things where the package is used:
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
 | `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
-| `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects; one that calls methods of an injected class instance such as `config.get()` is NU0005), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
+| `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects, or, since `d859b70`, calls methods of the class instances it injects: `inject: [ConfigService]`, `useFactory: (config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`, see [NU0005](#nu0005-unsupported-module-metadata-or-provider)), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies: `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`), `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`), each resolved from the application's file that names it | `PassportModule` imported by itself, `PassportModule.register({ defaultStrategy, session, property: 'user' })` (literals; they change nothing for the guards here); strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt and passport-local, with or without a constructor, code before `super(...)`, and `super(options)` an object literal evaluated as written (passport-jwt: `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme(s)`, `fromHeader(n)`, `fromUrlQueryParameter(n)`, `fromBodyField(n)` or `fromExtractors([...])` of them, `secretOrKey` (HMAC), `ignoreExpiration`, `algorithms`, `audience`, `issuer`, `passReqToCallback`; passport-local: `usernameField`, `passwordField`, `passReqToCallback`), and their `validate(...)` (sync or async, a user, a falsy value, `[user, info]`, or a throw); `AuthGuard(name)` in `@UseGuards()`, and classes that extend it: empty, with `canActivate(context)` (calling `super.canActivate(context)`, awaited or not) and with `handleRequest(err, user, info, context, status)` (`err` and `info` may be tested, thrown again — also `throw err \|\| new X()` — compared with `instanceof`, and passed to `super.handleRequest(...)`; `context` only passed on to it); `req.user` and `req.authInfo`. Other strategies (OAuth, API keys, `passport-strategy`'s `Strategy`), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, `property` other than `'user'`, `secretOrKeyProvider`, `jsonWebTokenOptions`, an application function as `jwtFromRequest`, `callbackArity`, and replacing `getRequest`, `getResponse`, `getAuthenticateOptions`, `logIn` or `options` of `AuthGuard()` (NU0007) are NU0010; reading `handleRequest`'s `context` is NU0004 |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
@@ -1160,12 +1160,14 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 ```
 
-and, with another version installed:
+and, with another version installed (a copy of that fixture with the installed
+`@nestjs/serve-static` faked as 12.0.0, at `6ddc6c5`; the same error follows at `15:5`,
+the second call):
 
 ```
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
-  --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0
+  --> src/app.module.ts:9:5
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0
 ```
 
 **@nestjs/swagger (M10).** Its decorators only record metadata, so the build leaves
@@ -1217,6 +1219,48 @@ runs code here ```, ``` `@ApiHeaders()` takes an array literal of header options
 ```, and ``` `@X` of @nestjs/swagger is supported on controllers, route handlers, DTOs
 and classes created with `new` only ``` (on a provider's method). The CLI plugin is
 accepted with the swc builder, which only writes `metadata.ts` from it.
+
+**Since M11 (on main), more argument shapes that only read literal values are
+accepted**, each as Node evaluates it when the class is defined (`valueOf()` in
+`frontend/lib/packages/values.mjs` follows the value and checks that every module-level
+binding on the way is initialized then): a property read through an object literal's
+shorthand (`EXAMPLES = { INDUSTRY }`, then `EXAMPLES.INDUSTRY.CODE`, also through imports
+and `export *` barrels) or through spreads of object literals (`{ ...CORE, ...EXTRA }`,
+the last entry wins); an element of an array literal at a literal index (`RATES[0].code`,
+with no spread or hole at or before it); an initializer that is itself an accepted name
+(`ENUMS = { F: ns.FallbackEnum }`); `source` and `flags` of a regular expression literal
+`const`; `+` of strings, numbers and booleans (`'Lead days. ' + HELP + 30`), each operand
+checked the same way and typed as one of those (or `null`/`undefined`); and spreads of
+array literal `const`s (`enum: [...ROLES, 'x']`, `@ApiProduces(...MIME_TYPES)`). The
+spreads rest on two assumptions the build does not prove: that the built-in array
+iterator is not replaced (no application of the real-app corpus assigns
+`Array.prototype[Symbol.iterator]`), and that such a `const` array is not changed after
+it is defined, which the property reads of object literal `const`s already assume. A
+property counts only where TypeScript's declaration of it is an object literal entry, so
+a declared type (`CONFIG: { docs?: string }`) stays rejected. The fixture
+`crates/nest-ultrafast-cli/tests/fixtures/swagger-values` accepts each form in
+`values.dto.ts`, `values.controller.ts` and `constants.ts` and locates ten neighbours in
+`rejected.dto.ts`; four of them (at `6ddc6c5`; the `help` line, the same on all ten, left
+out):
+
+```
+error[NU0010]: `@ApiProperty()`: `OPTIONS` is not a string, number or boolean: `+` takes only those here (it converts other values by calling their methods, or throws)
+  --> src/rejected.dto.ts:20:45
+error[NU0010]: `@ApiProperty()`: `...ROLE_SET` iterates a value that is not known to be an array when this decorator runs: nest-ultrafast spreads array literal `const`s here
+  --> src/rejected.dto.ts:23:25
+error[NU0010]: `@ApiProperty()`: `REGEX.UK_POSTCODE.global`: nest-ultrafast reads only `source` and `flags` of a regular expression here
+  --> src/rejected.dto.ts:32:27
+error[NU0010]: `@ApiProperty()`: `EXAMPLES.DOM.RATES[1]` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here
+  --> src/rejected.dto.ts:35:27
+```
+
+The other six: the spread of a string `const` (`[...NAME]`) and `+` of a `bigint`
+(`'Big: ' + BIG`, which throws in Node) with the first two messages, and the
+`could be null or undefined` message for an index after a spread (`AFTER_SPREAD[1]`), at
+a hole (`HOLES[0]!`), a property of a spread call result (`DYNAMIC.k`, from
+`{ ...dynamicBase() }`) and a shorthand of a `let` (`HOLDER.current`). Node throws
+`TypeError: Cannot read properties of undefined (reading 'code')` when it defines the
+class with `RATES[1].code`, so that rejection is needed, not only cautious.
 
 **Nest itself.** Nest core is checked the same way, where the application calls
 `NestFactory.create()`: `@nestjs/core` (where `NestFactory` is declared),
@@ -1757,6 +1801,16 @@ the source code does not show it:
   paths and line numbers of the compiled JavaScript that a binary does not have. The
   binary writes the first part and no frames. `difftest/logs.mjs` compares these lines
   and masks exactly that: the `    at ` lines.
+- **A failed start's `ExceptionHandler` entry has no frames either** (M11). When a
+  constructor or factory throws while Nest creates the instances (passport-jwt's
+  `TypeError: JwtStrategy requires a secret or key` for an empty `secretOrKey`), Nest logs
+  `ERROR [ExceptionHandler]` with the error's stack and exits with status 1. The binary
+  exits with status 1 as well and writes its own line instead (`nest-ultrafast: creating
+  JwtStrategy threw TypeError: JwtStrategy requires a secret or key`). `difftest/startup.mjs`
+  leaves Nest's `ExceptionHandler` lines out, as it does all of Nest's startup contexts,
+  and since M11 also drops the `    at ` lines that follow such an entry on stderr; a
+  scenario's `own` field checks the binary's line separately
+  ([difftest.md](difftest.md#startup-maints)).
 - **A caught error printed by the application has no stack frames either** (M11). A
   caught error that a `Logger` line or `console` prints (`this.logger.error('failed',
   e)`, `this.logger.error(e)`, `this.logger.error(message, e.stack)`, `console.error(e)`,

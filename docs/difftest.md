@@ -93,24 +93,25 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 30 apps match in both modes (1104/1104 each, at
-`d09acd1`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 33 apps match in both modes (1340/1340 each, at
+`6ddc6c5`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
-`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (30/30), the five of
+`serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (38/38), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
 0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
 `cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
 `params-custom` (80/80), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
-(31/31), `exceptions` (62/62), `req-res` (72/72) and `swagger` (29/29).
-(`difftest/apps/bootstrap-quiet`
+(31/31), `exceptions` (62/62), `req-res` (72/72) and `swagger` (35/35), and the three of
+M11 (on main, not released), `jwt` (65/65), `passport` (86/86) and `caught-errors`
+(71/71). (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 14/14, 3/3, 6/6, 49/49 and 5/5 in both modes. The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 51/51 and 6/6 in both modes (at `6ddc6c5`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -173,6 +174,46 @@ a masked body. Cases without `mask` are compared as above. `corpus/cases/25-dyna
 is the only user so far. Static files need none: their `Last-Modified` and `ETag` come
 from the files' modification times, and the oracle and the candidate serve the same
 files in the same checkout, so they are compared as they are.
+
+### JSON Web Tokens
+
+A token that `JwtService.sign()` makes holds `iat`, the second it was signed in (and
+`exp`/`nbf` computed from it), so real Nest and the binary sign different text unless both
+answer in the same second. That is a time, not a random value, so it gets no mask (M11,
+owner decision). A case whose answer holds tokens names the secret they are signed with,
+`"jwt": { "secret": "..." }`, and `compareJwt()` in `difftest/lib.mjs` then reads every
+token in each body (the text that matches
+`eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`) and requires, for each side:
+
+- the token **verifies**: its header names HS256, HS384 or HS512 and its signature is the
+  HMAC of its first two parts with the case's secret;
+- its payload is a JSON object, `exp` and `nbf` are numbers where present, and `iat`, if
+  present, is a second between that side's request and its answer;
+
+and, between the two sides:
+
+- as many tokens, each header **byte for byte** (the JSON text as signed, key order
+  included);
+- the claims in the **same order** with the **same values**, except `iat`, `exp` and `nbf`;
+- `exp - iat` and `nbf - iat` equal (a token's lifetime and delay, so `expiresIn: '5
+  minutes'` must give 300 on both sides).
+
+Then each token is replaced by `<jwt #n>` and the rest of the response is compared as
+usual, byte for byte; an `etag` header is checked to be Express's weak ETag of that side's
+own body and left out, since it hashes the token. Nothing else is relaxed: a token whose
+signature does not verify, a claim of another value or order, or a different lifetime is
+a difference. `node --test difftest/jwt.test.mjs` (in CI) checks the comparison and its
+negative controls: a changed claim, another `exp - iat`, claims reordered, a wrong secret,
+an `iat` outside the request, another header, a missing token and a stale ETag are each
+reported.
+
+Tokens that the cases SEND (to `verify()` and to passport-jwt guards) are fixed text with
+fixed `iat`/`exp` claims (valid ones expire in 2100). `difftest/apps/jwt/scripts/tokens.mjs`
+and `difftest/apps/passport/scripts/tokens.mjs` sign them with the jsonwebtoken the app's
+`@nestjs/jwt` loads: run without arguments, they check that every committed token is
+reproduced; with `--write`, they write them into the cases file. Tools that print output
+may shorten JWT-looking text, so move tokens with these scripts, never by copying printed
+text.
 
 ## Current result
 
@@ -330,7 +371,7 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   module's own cache, injected by the `Cache` class, holding its interceptor's entries
   and not the global ones, and surviving the global `clear`; a 304 on a hit. See
   `difftest/cases/cache-manager.json`.
-- `difftest/apps/event-emitter` (M5): **30/30 matched**, stdout compared on every case.
+- `difftest/apps/event-emitter` (M5): **38/38 matched**, stdout compared on every case.
   `@nestjs/event-emitter` with listeners in two providers of two modules and in a
   controller: one `order.created` runs nine listeners, whose order is the real
   package's (two prepended ones by priority, then priorities 10, 1, 0, 0, -1, -10, -10,
@@ -343,7 +384,11 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   listeners' results with `undefined` for each that threw, `[]` without listeners, and
   rejecting for `'error'`; events emitted in `onModuleInit` and in an application
   provider's `onApplicationBootstrap` reaching nobody; a `ParseIntPipe` 400 and a 404
-  emitting nothing; three concurrent orders. See `difftest/cases/event-emitter.json`.
+  emitting nothing; three concurrent orders. M11 added eight cases for caught errors of
+  the emitter: `emit('error')` without a listener throws eventemitter2's own `Error`, whose
+  text is read exactly, and `emitAsync('error')` rejects with a plain string, which is no
+  `Error` (`instanceof Error` is false) and keeps its kind when caught, narrowed and
+  thrown again. See `difftest/cases/event-emitter.json`.
 
 - `difftest/apps/nest-new` (M9): **18/18 matched**. The app `nest new` scaffolds
   (`@nestjs/cli` 12.0.15, an ES module), unchanged but for its `serviceId`: the root
@@ -461,13 +506,62 @@ reach their modules write most, and came with negative controls (below).
   exception keeping the headers; an owned response with `json`, `send` of text, objects,
   numbers, `null` and nothing, `end`, `redirect` negotiated on `Accept` (also `HEAD` and
   `301`), `sendStatus`, `ETag` and `If-None-Match`, a throw before and after sending.
-- `difftest/apps/swagger` (its own `package.json`, `@nestjs/swagger` 12.1.3): **29/29
+- `difftest/apps/swagger` (its own `package.json`, `@nestjs/swagger` 12.1.3): **35/35
   matched**. Controllers, handlers, an entity and DTOs under every kind of decorator, with
   `const`s, enums, `getSchemaPath()`, `refs()` and `Object.values()` in the arguments;
   `ValidationPipe`'s whitelist and a second `forbidNonWhitelisted` pipe over DTOs with
   documented-only fields (which showed that `plainToInstance` must define every declared
   field first, fixed in both backends); excluded endpoints and controllers still served; a
-  404 for `/api` and `/api-json`, since `SwaggerModule.setup()` is not reproduced.
+  404 for `/api` and `/api-json`, since `SwaggerModule.setup()` is not reproduced. M11
+  added `src/values/` (6 cases): a controller and a DTO whose decorator arguments use every
+  argument shape accepted since then (shorthand properties, spreads of object literals,
+  array elements, `+` of strings, spreads of array literal `const`s, a regular
+  expression's `source`), served and validated as before.
+
+The M11 apps (on main, not released): auth and caught errors, each with negative controls
+(below).
+
+- `difftest/apps/jwt` (its own `package.json`: `@nestjs/jwt` 12.0.5, `@nestjs/config`):
+  **65/65 matched**. `JwtModule.register()` with module sign and verify options,
+  `registerAsync()` with a factory over `process.env`, over `ConfigService`
+  (`inject: [ConfigService]`, `config.get()`), async, over an application provider and
+  with two injected instances, `JwtModule` imported by itself, `global` and
+  `exports: [JwtModule]`; `sign` with `expiresIn` as a number and as `ms` strings (`'5
+  minutes'`, `'7d'`, `'1.5h'`), claims, HS384 and HS512 with `keyid`, a secret per call and
+  jsonwebtoken's errors as 500s; `verify` of a valid, expired, not yet active, badly signed
+  and malformed token, a wrong issuer, an audience, `ignoreExpiration`, `complete`,
+  `maxAge`, `algorithms` and a secret per call, a payload that is plain text, and one that
+  is not JSON under a `typ: JWT` header (V8's `SyntaxError`, a 500); `verifyAsync`,
+  `signAsync` round trips, `decode` (also `null` and throwing), a hand-written guard that
+  sets `request.user`, and `payload.sub` and other names of `String.prototype` read on
+  plain objects. Token answers are compared by the [JWT rule](#json-web-tokens).
+- `difftest/apps/passport` (its own `package.json`: `@nestjs/passport` 12.0.2, passport
+  0.7.0, passport-jwt 4.0.1, passport-local 1.0.0, `@nestjs/jwt` 12.0.5): **86/86
+  matched**. passport-jwt strategies with every extractor (bearer, another scheme, a
+  header, a query parameter, a body field, `fromExtractors`), `secretOrKey` from a literal,
+  a `const` and `ConfigService`, `ignoreExpiration`, `issuer`, `audience`, `algorithms` and
+  `passReqToCallback`; passport-local with its default and own field names (missing
+  credentials are a 401, as through Nest's callback); `validate` returning a user, `null`,
+  `false` or `[user, info]` and throwing `HttpException`s; `AuthGuard('name')` directly and
+  as a base class: empty, with `canActivate` reading `@Public()` through the `Reflector` and
+  calling `super.canActivate()` (awaited or not), with `handleRequest` overrides (`throw
+  err`, `user || null`, `instanceof TokenExpiredError`, `throw err || new X()`,
+  `super.handleRequest()`); `req.user`, `req.authInfo`, a custom `@CurrentUser()`; an
+  unknown strategy (Node's 500); a login that issues a JWT, compared by the
+  [JWT rule](#json-web-tokens).
+- `difftest/apps/caught-errors` (its own `package.json`): **71/71 matched**. Reading and
+  printing caught errors: `e.message`, `e.name`, `String(e)`, `` `${e}` ``,
+  `e.toString()`, `e?.message`, `e.message.length`, `e instanceof Error ? e.message :
+  String(e)`, `throw new BadRequestException(e.message)`, `throw new Error(e.message)`, and
+  `Logger`/`console` lines that print one (`this.logger.error('it failed', e)`,
+  `this.logger.error(e)`, `this.logger.error(msg, e.stack)`, the static `Logger`,
+  `console.error(e)`, `console.log(e)`), for errors of the application (empty, several
+  lines, a `: ` in the message, `TypeError`, `RangeError`), eight `HttpException` shapes
+  (options with a `cause`, an object response four levels deep, an empty message) and five
+  jsonwebtoken errors; and a `TypeError` that V8 composes, tested with `instanceof` only:
+  reading its text is refused at run time with a 500 and a log line, so no case reads it
+  ([known differences](diagnostics.md#known-differences)). The lines are compared by
+  `logs.mjs` ([below](#logger-lines)).
 
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
@@ -480,12 +574,14 @@ order is also a unit test (`di::tests::shutdown_hooks_run_in_nests_order_and_sur
 
 `node difftest/wiring.mjs` checks the other half of M2: for each app in
 `crates/nest-ultrafast-cli/tests/fixtures/wiring`, real Nest refuses to start and
-`nest-ultrafast build` refuses to build, with the same message. **14/14 matched**
+`nest-ultrafast build` refuses to build, with the same message. **16/16 matched**
 (missing provider, not exported, interface-typed dependency, provider cycle, module
 cycle, unknown export, provider in `imports`, class used before its declaration; since
 M4 an unknown string token, a token a dynamic module does not export, a factory's
 unknown symbol, an unknown exported token, an unknown `@Inject()` property and an alias
-of an unknown token).
+of an unknown token; since M11 `JwtModule.registerAsync()` injecting `ConfigService`
+without `imports: [ConfigModule]`, and an application factory whose second injected
+class has no provider).
 
 **Negative controls.** To check that the runner can actually fail, route matching in
 the runtime was temporarily made case-sensitive (hello-world), and the `ParseIntPipe`
@@ -518,14 +614,23 @@ native 57/62 (`finally` unable to replace the completion), and `logs.mjs` 0/1 wi
 stack mask; `req-res` 69/72 (`redirect` ignoring `Accept`), 67/72 (`res.send` never `304`),
 native 65/72 (`res.status()` ignored); `swagger` 24/29 (`plainToInstance` defining no
 fields), 25/29 (documented-only fields counted as validated), native 24/29 (code generation
-dropping that). All changes were reverted afterwards.
+dropping that). At M11: `jwt` 49/53 (at the time) with `TokenExpiredError` named
+`JsonWebTokenError` and minutes read as seconds (`jwt #0: exp - iat: nest 300,
+nest-ultrafast 5`), 63/65 with the prototype-name read refusing plain objects, and the app
+failing to start with factories given `undefined` for class instances; `passport` 23/86
+with the bearer scheme compared case-sensitively and the default `handleRequest` without
+`!user`; `caught-errors` 70/71 with an error's name and message split at the last `": "`,
+and `logs.mjs` 0/1 for it without the ` {` that opens an error's properties; the
+`event-emitter` cases 33/38 in each mode on the runtime before `fda1342` (a rejected
+string answered `instanceof Error` true); the `swagger` app failing to build (10
+errors) with the frontend before `2856c65`. All changes were reverted afterwards.
 
 ## Startup: `main.ts`
 
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
 before and right after it listens is checked by `node difftest/startup.mjs` (since
 0.3.0; `--native` for the native build, app names to run some, `--show` to print
-what each scenario wrote). Each of its **49 scenarios** starts real Nest
+what each scenario wrote). Each of its **51 scenarios** starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:
 
@@ -546,7 +651,14 @@ port, with the scenario's variables, and compares:
   order written. Nest's own startup contexts (`NestFactory`, `InstanceLoader`,
   `RoutesResolver`, `RouterExplorer`, `NestApplication`, `ExceptionHandler`), which the
   binary does not print ([known differences](diagnostics.md#known-differences)), are left
-  out.
+  out, and so are the V8 frames (`    at ` lines) that follow such an entry on stderr
+  (since M11: Nest's `ExceptionHandler` entry of a start that fails while the instances
+  are created prints the error's stack; the binary has no JavaScript frames).
+
+A scenario may also name a line of the binary's own in `own`: it is not compared with
+Node, but the run fails unless the binary wrote it (the passport scenario with an empty
+`secretOrKey` checks `nest-ultrafast: creating JwtStrategy threw TypeError: JwtStrategy
+requires a secret or key`).
 
 The scenarios, per app: `bootstrap-config` 10 (variables, `BIND_HOST ::1`,
 `NEST_LOG_LEVEL` set to `warn`, `>=debug` or an invalid value, a hook that throws (the
@@ -559,8 +671,10 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `cors-options` 5 (`process.exitCode = 2` then `process.exit()`, a handler line of a
 `const` of the environment), `bootstrap-logger` 4,
 `bootstrap-quiet` 2 (`logger: false` with `bufferLogs`, `useLogger()` and `flushLogs()`)
-and `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1). **49/49 matched**
-in engine mode and with `--native` (at `64af690`, macOS arm64).
+`cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
+`passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
+passport-jwt's constructor throw, and the start fails with status 1). **51/51 matched**
+in engine mode and with `--native` (at `6ddc6c5`, macOS arm64).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -582,15 +696,23 @@ static `Logger` and of Nest's `ExceptionsHandler`, with the lines that continue 
 sides are reduced to `LEVEL [Context] message` (pid and date dropped), stdout's levels
 before stderr's within a request; Nest's own startup contexts and the binary's own lines
 are left out. A `{ timestamp: true }` logger's ` +<ms>ms` is masked to ` +<n>ms`: whether it
-is there is compared, its number is not. One thing more is masked, explicitly: the V8 stack
-frames (`    at ...`) after an `ExceptionsHandler` line for an error that is no
-`HttpException`, which a binary does not have
-([known differences](diagnostics.md#known-differences)).
+is there is compared, its number is not. One thing more is masked, explicitly: V8's stack
+frames (`    at ...` lines), which a binary does not have
+([known differences](diagnostics.md#known-differences)). At M10 that was only the frames
+after an `ExceptionsHandler` line for an error that is no `HttpException`; since M11 it is
+every run of frame lines in every record, since the application's own `Logger` and
+`console` lines may print a caught error (`logger.error('failed', e)`,
+`logger.error(msg, e.stack)`, `console.error(e)`). The error's first line, any further
+lines of its message and the properties `util.inspect` lists after the frames are still
+compared. `util.inspect` ends the last frame with the ` {` that opens those properties;
+the mask keeps that ` {` at the end of the line before the frames, where the binary
+writes it.
 
-Five scenarios, **5/5 matched** in both modes (at `d09acd1`): `logger-providers` with every
+Six scenarios, **6/6 matched** in both modes (at `6ddc6c5`): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
-`>=debug` and `error,log`, and `exceptions` (errors logged in `catch` blocks, and the
-`ExceptionsHandler` lines of errors that are no `HttpException`).
+`>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
+`ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
+`caught-errors` (129 lines in 72 groups: caught errors printed by `Logger` and `console`).
 
 ## Observe's log lines
 
@@ -636,7 +758,7 @@ gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast 
 --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `544d7df` after M10; 41 stop with located diagnostics, one cannot be
+42, measured again at `db01ad0` after M11; 41 stop with located diagnostics, one cannot be
 installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -658,14 +780,16 @@ tests, in the job that caches each difftest app's generated cargo project:
    negative controls, on copies of `difftest/apps/hello-world`, with no network (the 42
    real apps themselves are not run in CI: they need the network and about 47 GB of
    disk, more than a GitHub runner has).
-6. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
+6. `node --test difftest/jwt.test.mjs`: the [JWT comparison](#json-web-tokens) and its
+   negative controls (since M11).
+7. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
    exits 1 and fails the job.
-7. `node difftest/wiring.mjs --native`
-8. `node difftest/shutdown.mjs --native`
-9. `node difftest/observe.mjs --native`
-10. `node difftest/startup.mjs --native`: the `main.ts` startup scenarios
+8. `node difftest/wiring.mjs --native`
+9. `node difftest/shutdown.mjs --native`
+10. `node difftest/observe.mjs --native`
+11. `node difftest/startup.mjs --native`: the `main.ts` startup scenarios
     ([above](#startup-maints)).
-11. `node difftest/logs.mjs --native`: the application's `Logger` lines
+12. `node difftest/logs.mjs --native`: the application's `Logger` lines
     ([above](#logger-lines)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
@@ -771,7 +895,8 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
 3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
    per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs` and `observe.mjs`, then
-   `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config`.
+   `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
+   jwt` (since M11 also the jsonwebtoken and ms ports).
    A failed step does not stop the others, so the summary is complete; any failure
    exits 1, and on red the summary says what to do (reproduce with `--pin`, then raise
    the floor after re-measuring, fix the reproduction, or lower the ceiling).
@@ -814,6 +939,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `concurrent` | no    | Send n copies at once, each on its own connection, and compare them as a multiset |
 | `stdout`  | no       | `true`: also compare what each server printed to stdout while the case ran ([above](#normalization)) |
 | `mask`    | no       | `{ "body": [[regex, replacement], ...], "headers": { name: [...] } }`, replaced in both responses before comparing; only for values that differ on every run ([above](#masks-for-random-values)) |
+| `jwt`     | no       | `{ "secret": "..." }`: the answer holds JSON Web Tokens signed with this secret, compared by the [JWT rule](#json-web-tokens) instead of byte for byte |
 
 A case does not state the expected response. The oracle produces it on every run.
 
