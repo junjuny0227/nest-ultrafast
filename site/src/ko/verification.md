@@ -79,13 +79,13 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `module-scope`(모듈 `const`, enum, 함수, 생성자 본문, getter, static, 상속) | M10, 0.4.0 | 31/31 |
 | `exceptions`(`try`/`catch`/`finally`, `throw new Error()`, 잡은 오류) | M10, 0.4.0 | 62/62 |
 | `req-res`(`passthrough`가 있고 없는 `@Req()`, `@Res()`) | M10, 0.4.0 | 72/72 |
-| `swagger`(`@nestjs/swagger` 데코레이터, `ValidationPipe` 아래의 DTO, `main`에서는 M11의 인자 형태) | M10, 0.4.0 | 35/35 |
-| `jwt`(`JwtModule`, `JwtService`, `ConfigService`를 쓰는 팩토리, `payload.sub`) | M11, `main` | 65/65 |
-| `passport`(passport-jwt·passport-local 전략, `AuthGuard`와 그 하위 클래스, JWT 로그인) | M11, `main` | 121/121 |
-| `caught-errors`(`Logger`와 `console`로 읽고 출력하는 잡은 오류) | M11, `main` | 71/71 |
+| `swagger`(`@nestjs/swagger` 데코레이터, `ValidationPipe` 아래의 DTO, 0.5.0부터는 M11의 인자 형태) | M10, 0.4.0 | 35/35 |
+| `jwt`(`JwtModule`, `JwtService`, `ConfigService`를 쓰는 팩토리, `payload.sub`) | M11, 0.5.0 | 65/65 |
+| `passport`(passport-jwt·passport-local 전략, `AuthGuard`와 그 하위 클래스, JWT 로그인) | M11, 0.5.0 | 121/121 |
+| `caught-errors`(`Logger`와 `console`로 읽고 출력하는 잡은 오류) | M11, 0.5.0 | 71/71 |
 | **합계** | | **1379/1379** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서 추가됐고, `main` 표시가 있는 앱은 `main`에 있으며 아직 배포 전입니다. 수치는 `7720ce8` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서 추가됐습니다. 수치는 `7720ce8` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.

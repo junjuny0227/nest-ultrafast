@@ -52,7 +52,7 @@ Guards named by class (`@UseGuards(RolesGuard)`, `APP_GUARD` with `useClass`) ar
 
 ## Passport's `AuthGuard` (M11) {#authguard}
 
-Since M11 (on `main`, not released yet), `AuthGuard('name')` of [`@nestjs/passport`](../packages#nestjs-passport) works in `@UseGuards()`, and so do guards that extend it, with passport-jwt and passport-local strategies:
+Since 0.5.0 (M11), `AuthGuard('name')` of [`@nestjs/passport`](../packages#nestjs-passport) works in `@UseGuards()`, and so do guards that extend it, with passport-jwt and passport-local strategies:
 
 ```ts [difftest/apps/passport/src/guards/jwt-auth.guard.ts]
 @Injectable()

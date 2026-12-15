@@ -35,7 +35,7 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.4.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+Version **0.5.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
 packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
 `nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). Since 0.2.1
 every supported package and Nest core accept their tested
@@ -50,7 +50,7 @@ custom parameter decorators, `ParseUUIDPipe`, `Logger` fields of providers, ever
 (`?.`, destructuring, defaults, loops, `switch`), module-level `const`s, enums and
 functions, constructor bodies, getters, static members and inheritance, `try`/`catch`,
 `@Req()`/`@Res()`, and the decorators of `@nestjs/swagger`
-([what M10 changed](#roadmap)). On `main`, not released yet, **M11** adds authentication:
+([what M10 changed](#roadmap)). **0.5.0 (M11)** adds authentication:
 `@nestjs/jwt` with HMAC secrets, `@nestjs/passport` with passport-jwt and passport-local
 strategies and the guards that extend `AuthGuard`, factories that call methods of the
 class instances they inject (`config.get()`), caught errors read and printed exactly or
@@ -83,8 +83,8 @@ their own `tsc` too), no app stops at the project layout (`NU0008`, 3 before), 2
 stop at `main.ts` and 7 get past it into their modules (0 before). M10 worked on those 7:
 re-measured at `544d7df`, their diagnostics went from **1,992 to 1,095** (−45%), and
 still none passes the check; what is left is mostly the JavaScript standard library and
-two ORMs ([Corpus: real NestJS apps](#corpus-real-nestjs-apps-from-github)). M11 (on
-`main`, re-measured at `db01ad0`) took the 7 apps from **1,095 to 1,042**, and, with the
+two ORMs ([Corpus: real NestJS apps](#corpus-real-nestjs-apps-from-github)). M11 (0.5.0,
+re-measured at `db01ad0`) took the 7 apps from **1,095 to 1,042**, and, with the
 `@nestjs/swagger` argument fix, the other 34 from 302 `NU0010` to 39; still 0 of 42 build.
 Behind that, packages dominate: a median of **20** packages per app that nest-ultrafast does
 not reproduce (`@nestjs/schedule` in 24 of the 41 apps, `@nestjs/throttler` in 18). The
@@ -98,7 +98,7 @@ its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, 
 shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **8/8** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **349** tests (all at `7720ce8`, on `main`,
+(`--native`). `cargo test --workspace` runs **349** tests (all at `7720ce8`,
 macOS arm64, Node.js 26.13.0).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
@@ -324,7 +324,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.4.0   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.5.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -769,15 +769,15 @@ listed fails the build with a located diagnostic.
 |---|---|
 | Application shape | `@Module` with `imports`/`exports`/`providers`/`controllers`, re-exports, `@Global()`; `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`; `NestFactory.create(AppModule, options?)` + `app.listen(port, host?)`; the default app of `nest new` as it is scaffolded |
 | Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. Since 0.4.0 (M10): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses |
-| Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. Since 0.4.0 (M10): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers. On `main` (M11): a caught error's `message`, `name`, `String(e)` and printing it with `Logger` or `console`, exact or refused at run time |
+| Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. Since 0.4.0 (M10): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers. Since 0.5.0 (M11): a caught error's `message`, `name`, `String(e)` and printing it with `Logger` or `console`, exact or refused at run time |
 | Classes (M10, since 0.4.0) | Constructor bodies, getters, static fields and methods, inheritance between the application's classes |
-| DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks. On `main` (M11): factories that call methods of the class instances they inject (`(config: ConfigService) => ...`) |
+| DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks. Since 0.5.0 (M11): factories that call methods of the class instances they inject (`(config: ConfigService) => ...`) |
 | Async | `async`/`await`, `Promise.resolve()`, `Promise.all()`, `setTimeout` inside `new Promise`, V8's microtask order |
 | Pipeline | Pipe classes, `ValidationPipe` with class-validator DTOs, guards with `Reflector`, interceptors with RxJS `map`/`tap`, at global, class, method and parameter level, in Nest's order |
 | Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table) |
 | Serialization | `ClassSerializerInterceptor` with `@Exclude()`, `@Expose()`, `@Transform()`; `randomUUID()` of `node:crypto` |
-| OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic). On `main` (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+` |
-| Authentication (M11, on `main`) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
+| OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+` |
+| Authentication (M11, since 0.5.0) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
 
 <details>
 <summary><b>The full list, milestone by milestone</b></summary>
@@ -1027,7 +1027,7 @@ per code in [docs/diagnostics.md](docs/diagnostics.md):
   where they are written and left out of the build, after checking that their arguments
   exist when the class is defined ([supported packages](#supported-packages)).
 
-**M11, on `main` (not released): authentication, caught errors and the swagger
+**M11, since 0.5.0: authentication, caught errors and the swagger
 over-rejections.** Each form below is compared with real Nest 12.6.3 by a difftest app of
 its own, in both modes ([docs/diagnostics.md](docs/diagnostics.md) has what stays a
 diagnostic):
@@ -1069,8 +1069,8 @@ diagnostic):
 | `@nestjs/event-emitter` `>=12.0.3 <13.0.0` (eventemitter2 `>=6.4.9 <7.0.0`) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (42, stdout compared), corpus `30-event-emitter` (17) |
 | `@nestjs/config` `>=12.1.1 <13.0.0` (dotenv `>=18.0.3 <19.0.0`, es-toolkit `>=1.53.1 <2.0.0`) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()`, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath` | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
 | `@nestjs/swagger` `>=12.1.3 <13.0.0` (M10, since 0.4.0) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities; nothing reaches the binary. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s; on `main`, M11, also read through shorthand properties, spreads, array elements and `+`) | `SwaggerModule.setup()` and `DocumentBuilder` (`NU0006`: the document is not served), mapped types (`PartialType`, ...), `@ApiLink`, the compiler plugin under the tsc or webpack builder (`NU0010`; the swc builder is fine) | `difftest/apps/swagger` (35) |
-| `@nestjs/jwt` `>=12.0.5 <13.0.0` (M11, on `main`; jsonwebtoken `>=9.0.2 <10.0.0`, ms `>=2.1.3 <3.0.0`) | `JwtModule.register(options)`, `registerAsync({ imports, inject, useFactory, global })` (a factory may call `config.get()`), `JwtModule` imported by itself or re-exported; `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of `JwtService` with HMAC secrets (HS256, HS384, HS512) and jsonwebtoken 9's options, claim order and error messages, ported and compared with jsonwebtoken in Node (`tests/jwt.rs`); `instanceof` its error classes | RSA, EC and PS keys (a PEM or `KeyObject` secret is refused at run time), `secretOrKeyProvider`, `useClass`/`useExisting` | `difftest/apps/jwt` (65), jsonwebtoken 9.0.2 checked with `drift.mjs --pin` |
-| `@nestjs/passport` `>=12.0.2 <13.0.0` (M11, on `main`; passport `>=0.7.0 <0.8.0`, passport-jwt `>=4.0.1 <5.0.0`, passport-local `>=1.0.0 <2.0.0`) | `PassportModule` and `register({ defaultStrategy, session, property: 'user' })`; strategies `extends PassportStrategy(Strategy, name?)` of passport-jwt (`ExtractJwt` bearer, scheme, header, query parameter, body field, `fromExtractors`; `secretOrKey`, `ignoreExpiration`, `issuer`, `audience`, `algorithms`, `passReqToCallback`) and passport-local (field names, `passReqToCallback`), code before `super()`, `validate()` sync or async; `AuthGuard('name')` and classes extending it, with `canActivate` (`super.canActivate()`, `@Public()` via `Reflector`) and `handleRequest` overrides; `req.user`, `req.authInfo` | other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, replacing `getRequest()` and friends | `difftest/apps/passport` (86), `difftest/startup.mjs` (2) |
+| `@nestjs/jwt` `>=12.0.5 <13.0.0` (M11, since 0.5.0; jsonwebtoken `>=9.0.2 <10.0.0`, ms `>=2.1.3 <3.0.0`) | `JwtModule.register(options)`, `registerAsync({ imports, inject, useFactory, global })` (a factory may call `config.get()`), `JwtModule` imported by itself or re-exported; `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of `JwtService` with HMAC secrets (HS256, HS384, HS512) and jsonwebtoken 9's options, claim order and error messages, ported and compared with jsonwebtoken in Node (`tests/jwt.rs`); `instanceof` its error classes | RSA, EC and PS keys (a PEM or `KeyObject` secret is refused at run time), `secretOrKeyProvider`, `useClass`/`useExisting` | `difftest/apps/jwt` (65), jsonwebtoken 9.0.2 checked with `drift.mjs --pin` |
+| `@nestjs/passport` `>=12.0.2 <13.0.0` (M11, since 0.5.0; passport `>=0.7.0 <0.8.0`, passport-jwt `>=4.0.1 <5.0.0`, passport-local `>=1.0.0 <2.0.0`) | `PassportModule` and `register({ defaultStrategy, session, property: 'user' })`; strategies `extends PassportStrategy(Strategy, name?)` of passport-jwt (`ExtractJwt` bearer, scheme, header, query parameter, body field, `fromExtractors`; `secretOrKey`, `ignoreExpiration`, `issuer`, `audience`, `algorithms`, `passReqToCallback`) and passport-local (field names, `passReqToCallback`), code before `super()`, `validate()` sync or async; `AuthGuard('name')` and classes extending it, with `canActivate` (`super.canActivate()`, `@Public()` via `Reflector`) and `handleRequest` overrides; `req.user`, `req.authInfo` | other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, replacing `getRequest()` and friends | `difftest/apps/passport` (86), `difftest/startup.mjs` (2) |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
 
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
@@ -1174,10 +1174,10 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `module-scope` (module `const`s, enums, functions, constructor bodies, getters, statics, inheritance) | M10, 0.4.0 | 31/31 |
 | `exceptions` (`try`/`catch`/`finally`, `throw new Error()`, caught errors) | M10, 0.4.0 | 62/62 |
 | `req-res` (`@Req()`, `@Res()` with and without `passthrough`) | M10, 0.4.0 | 72/72 |
-| `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`; on `main` the M11 argument forms) | M10, 0.4.0 | 35/35 |
-| `jwt` (`JwtModule`, `JwtService`, factories with `ConfigService`, `payload.sub`) | M11, `main` | 65/65 |
-| `passport` (passport-jwt and passport-local strategies, `AuthGuard` and its subclasses, a JWT login) | M11, `main` | 121/121 |
-| `caught-errors` (caught errors read and printed by `Logger` and `console`) | M11, `main` | 71/71 |
+| `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`; since 0.5.0 the M11 argument forms) | M10, 0.4.0 | 35/35 |
+| `jwt` (`JwtModule`, `JwtService`, factories with `ConfigService`, `payload.sub`) | M11, 0.5.0 | 65/65 |
+| `passport` (passport-jwt and passport-local strategies, `AuthGuard` and its subclasses, a JWT login) | M11, 0.5.0 | 121/121 |
+| `caught-errors` (caught errors read and printed by `Logger` and `console`) | M11, 0.5.0 | 71/71 |
 | **total** | | **1379/1379** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
@@ -1514,8 +1514,8 @@ first. That is M10.
 The owner chose the next run on 2026-12-15 from the M10 measurement: authentication
 first.
 
-14. **M11: authentication, caught errors and the swagger over-rejections.** Done on
-    `main`, not released yet (0.4.0 is the latest release). `@nestjs/jwt` with HMAC
+14. **M11: authentication, caught errors and the swagger over-rejections.** Done and
+    released in 0.5.0. `@nestjs/jwt` with HMAC
     secrets (jsonwebtoken 9 ported and compared with Node; 9.0.2 checked too),
     `@nestjs/passport` with passport-jwt and passport-local strategies and the guards that
     extend `AuthGuard`, factories that call methods of the class instances they inject,

@@ -133,7 +133,7 @@ Since 0.4.0 (M10), each with V8's semantics in both build modes:
 - **Nest's `Logger`:** a field `logger = new Logger(X.name)` of a provider or controller and its `log`/`error`/`warn`/`debug`/`verbose`/`fatal` lines, with arguments typed as strings, numbers, booleans, `null` or `undefined`;
 - **the request and the response** of `@Req()` and `@Res()` (see [`NU0003`](#nu0003)): the response only as the receiver of its methods, called as a statement (`res.status(201).json(value);`).
 
-Since M11 (on `main`, not released yet):
+Since 0.5.0 (M11):
 
 - **caught errors, exact or refused:** on any `catch` binding, `e.message`, `e.name`, `String(e)`, `` `${e}` ``, `e.toString()`, `e?.message`, and the binding as an argument of a `Logger` line (`this.logger.error('failed', e)`, `this.logger.error(e)`, and `e.stack` as the second of two arguments of `error()`) or of `console`. At run time the text is Node's for an `HttpException`, an error the application made and the errors of ported packages (jsonwebtoken's, passport's, `ConfigService.getOrThrow()`'s); for an error whose text V8 composes, the request answers a 500 and the log line says so ([known differences](./compatibility#behavior-that-is-not-reproduced)). Other properties (`e.code`), passing the binding to a function, storing it and `typeof e` are still reported;
 - **names of built-in prototypes** read on a value typed `any` (`payload.sub`, `.at`, `.includes`): the property of a plain object, as in V8, or a 500 with a log line where V8 would give the prototype's function; names of `Object.prototype` (`toString`, `constructor`) are still reported;
@@ -322,7 +322,7 @@ error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nest
 
 Every compiler plugin is diagnosed with the tsc or webpack builder, which runs it into the emitted JavaScript; with the swc builder the plugin only writes `metadata.ts`, and the build accepts it.
 
-Since M11 (on `main`) the swagger arguments may also read literal values through shorthand properties, spreads of object literals, array elements at a literal index, a regular expression's `source` and `flags`, `+` of primitives and spreads of array-literal `const`s ([packages](./packages#nestjs-swagger)). Their neighbours stay located; from the fixture `crates/nest-ultrafast-cli/tests/fixtures/swagger-values` (at `6ddc6c5`, three of its ten, `help` lines left out):
+Since 0.5.0 (M11) the swagger arguments may also read literal values through shorthand properties, spreads of object literals, array elements at a literal index, a regular expression's `source` and `flags`, `+` of primitives and spreads of array-literal `const`s ([packages](./packages#nestjs-swagger)). Their neighbours stay located; from the fixture `crates/nest-ultrafast-cli/tests/fixtures/swagger-values` (at `6ddc6c5`, three of its ten, `help` lines left out):
 
 ```txt
 error[NU0010]: `@ApiProperty()`: `OPTIONS` is not a string, number or boolean: `+` takes only those here (it converts other values by calling their methods, or throws)

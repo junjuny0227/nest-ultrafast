@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Eight are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), and `@nestjs/jwt` and `@nestjs/passport` since M11 (on `main`, not released yet):
+Since M5, official packages are supported one by one, each by a module of its own. Eight are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), and `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0):
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -132,13 +132,13 @@ Their **arguments** run when the class is defined, in every file Node loads, so 
 
 **Not yet:** `SwaggerModule.setup()` and `DocumentBuilder` in `main.ts` ([`NU0006`](./diagnostics#nu0006): the OpenAPI document is not served, so `/api` is Nest's 404), mapped types (`PartialType`, ...), `@ApiLink`, `@ApiDefaultGetter`, and reading `swagger/` metadata with `Reflector`.
 
-**Since M11 (on `main`)** the argument check follows literal values further, as Node evaluates them when the class is defined: a property read through an object literal's shorthand (`EXAMPLES = { INDUSTRY }`, also through imports and `export *` barrels) or through spreads of object literals, an array literal's element at a literal index, `source` and `flags` of a regular expression `const`, `+` of strings, numbers and booleans, and spreads of array-literal `const`s (`enum: [...ROLES]`). The spreads assume that the built-in array iterator is not replaced and that the `const` array is not changed after it is defined. Their neighbours stay [`NU0010`](./diagnostics#nu0010) with a precise message (an object or `bigint` operand of `+`, a spread of a `Set` or a string, other properties of a regular expression, an index after a spread or at a hole).
+**Since 0.5.0 (M11)** the argument check follows literal values further, as Node evaluates them when the class is defined: a property read through an object literal's shorthand (`EXAMPLES = { INDUSTRY }`, also through imports and `export *` barrels) or through spreads of object literals, an array literal's element at a literal index, `source` and `flags` of a regular expression `const`, `+` of strings, numbers and booleans, and spreads of array-literal `const`s (`enum: [...ROLES]`). The spreads assume that the built-in array iterator is not replaced and that the `const` array is not changed after it is defined. Their neighbours stay [`NU0010`](./diagnostics#nu0010) with a precise message (an object or `bigint` operand of `+`, a spread of a `Set` or a string, other properties of a regular expression, an index after a spread or at a hole).
 
 `difftest/apps/swagger` (35 cases, both modes, `@nestjs/swagger` 12.1.3) decorates controllers, handlers, an entity and DTOs, since M11 with every argument shape above. It also found a difference in `ValidationPipe`, fixed in both backends: `plainToInstance` creates the DTO with every declared field already defined (`useDefineForClassFields`), which a documented-only field makes visible.
 
 ## @nestjs/jwt
 
-Since M11, on `main` (not released yet). `JwtService` is a thin layer over jsonwebtoken, so the runtime ports jsonwebtoken 9 with HMAC secrets (HS256, HS384, HS512) in its order of checks, with its error messages, its claim order and `ms` for `expiresIn` strings; `crates/nest-ultrafast-runtime/tests/jwt.rs` compares the port with jsonwebtoken in Node (68 sign cases, 8,568 verify combinations, decode, 710 `ms` strings). jsonwebtoken 9.0.2, which passport-jwt installs in some apps, is in the range and was difftested with `drift.mjs --pin jsonwebtoken@9.0.2`.
+Since 0.5.0 (M11). `JwtService` is a thin layer over jsonwebtoken, so the runtime ports jsonwebtoken 9 with HMAC secrets (HS256, HS384, HS512) in its order of checks, with its error messages, its claim order and `ms` for `expiresIn` strings; `crates/nest-ultrafast-runtime/tests/jwt.rs` compares the port with jsonwebtoken in Node (68 sign cases, 8,568 verify combinations, decode, 710 `ms` strings). jsonwebtoken 9.0.2, which passport-jwt installs in some apps, is in the range and was difftested with `drift.mjs --pin jsonwebtoken@9.0.2`.
 
 - `JwtModule.register(options)`, `JwtModule.registerAsync({ imports, inject, useFactory, global })`, with a factory that reads `process.env` or calls the methods of the class instances it injects (`inject: [ConfigService]`, `(config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`), `JwtModule` imported by itself, and `exports: [JwtModule]`;
 - `sign`, `signAsync`, `verify`, `verifyAsync` and `decode` of an injected `JwtService`, with the module's and the call's options (`expiresIn`, `notBefore`, `audience`, `issuer`, `subject`, `jwtid`, `keyid`, `algorithm`, `header`; `algorithms`, `maxAge`, `clockTolerance`, `ignoreExpiration`, `complete`, ...) and a secret per call;
@@ -150,7 +150,7 @@ Since M11, on `main` (not released yet). `JwtService` is a thin layer over jsonw
 
 ## @nestjs/passport
 
-Since M11, on `main` (not released yet), with passport 0.7, passport-jwt 4 and passport-local 1. A strategy or a guard is a class of the application that extends a mixin of the package, and the build reads it as one: the constructor's code before `super(...)` runs as written, `super(options)` registers the strategy, and the guard gets passport's `authenticate` and the default `handleRequest` unless it overrides them.
+Since 0.5.0 (M11), with passport 0.7, passport-jwt 4 and passport-local 1. A strategy or a guard is a class of the application that extends a mixin of the package, and the build reads it as one: the constructor's code before `super(...)` runs as written, `super(options)` registers the strategy, and the guard gets passport's `authenticate` and the default `handleRequest` unless it overrides them.
 
 - `PassportModule` imported by itself and `PassportModule.register({ defaultStrategy, session, property: 'user' })`;
 - strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt, with `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme()`, `fromHeader()`, `fromUrlQueryParameter()`, `fromBodyField()` or `fromExtractors([...])` of them, an HMAC `secretOrKey` (also from `ConfigService`), `ignoreExpiration`, `issuer`, `audience`, `algorithms` and `passReqToCallback`, and of passport-local, with `usernameField`, `passwordField` and `passReqToCallback`; their `validate()`, sync or async, returning a user, a falsy value or `[user, info]`, or throwing;

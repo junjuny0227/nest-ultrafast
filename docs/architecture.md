@@ -726,7 +726,7 @@ Rejected: proving that a `try` block cannot raise a V8 error, which nearly every
 read can. An error the runtime raises because it cannot do what Node would is never caught
 and skips `finally`: it must reach the 500 and its log line.
 
-**Caught errors since M11: exact or refused** (IR 21 / LIR 15, on main). The text of a
+**Caught errors since M11: exact or refused** (IR 21 / LIR 15, since 0.5.0). The text of a
 caught error is read where the binary knows it is Node's, and refused at run time where it
 is not, instead of being proven at build time. A runtime error carries its text and
 whether that text is exact (`Thrown::Error(JsError { text, exact, shown })`): exact are
@@ -788,7 +788,7 @@ packages go into, and three packages: `@nestjs/serve-static`, `@nestjs/cache-man
 wires ([below](#nestjsobserve)), and `@nestjs/config`, the package real applications
 use most ([below](#nestjsconfig)). M10 adds the decorators of `@nestjs/swagger`, which
 only record metadata and so have no half in the translator or the runtime
-([below](#nestjsswagger)). M11 (on main) adds `@nestjs/jwt` ([below](#nestjsjwt)) and
+([below](#nestjsswagger)). 0.5.0 (M11) adds `@nestjs/jwt` ([below](#nestjsjwt)) and
 `@nestjs/passport` with passport-jwt and passport-local ([below](#nestjspassport)), whose
 strategies and guards are classes of the application that extend a package's mixin.
 
@@ -1814,7 +1814,7 @@ package on each side, and the core never names one:
 Everything the native backend runs: in difftest, all 33 apps match real Nest in engine
 mode (1379/1379 cases at `7720ce8`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
-apps and, on main, the three M11 apps included), and so do the 16 wiring errors, the 3
+apps and, since 0.5.0, the three M11 apps included), and so do the 16 wiring errors, the 3
 shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 8
 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by

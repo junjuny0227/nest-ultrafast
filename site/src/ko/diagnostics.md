@@ -133,7 +133,7 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 - **Nest의 `Logger`:** 프로바이더나 컨트롤러의 필드 `logger = new Logger(X.name)`와 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄. 인자는 문자열, 숫자, 불리언, `null`, `undefined` 타입이어야 합니다.
 - **`@Req()`와 `@Res()`의 요청과 응답**([`NU0003`](#nu0003) 참고): 응답 객체는 문장으로 호출하는 메서드의 수신자로만 씁니다(`res.status(201).json(value);`).
 
-M11부터(`main`, 아직 배포 전):
+0.5.0(M11)부터:
 
 - **잡은 오류, 정확하거나 거부:** 어떤 `catch` 바인딩이든 `e.message`, `e.name`, `String(e)`, `` `${e}` ``, `e.toString()`, `e?.message`, 그리고 `Logger` 줄(`this.logger.error('failed', e)`, `this.logger.error(e)`, 두 인자 중 두 번째인 `error()`의 `e.stack`)이나 `console`의 인자로 쓰는 바인딩. 실행 시점의 텍스트는 `HttpException`, 애플리케이션이 만든 오류, 이식한 패키지의 오류(jsonwebtoken, passport, `ConfigService.getOrThrow()`)에 대해 Node의 것입니다. V8이 텍스트를 만드는 오류면 요청이 500으로 답하고 로그 줄이 그렇게 알립니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)). 다른 속성(`e.code`), 바인딩을 함수에 넘기기, 저장하기, `typeof e`는 여전히 진단합니다.
 - **내장 프로토타입의 이름**을 `any` 타입 값에서 읽기(`payload.sub`, `.at`, `.includes`): V8처럼 평범한 객체의 속성이거나, V8이 프로토타입의 함수를 줄 곳에서는 로그를 남기는 500입니다. `Object.prototype`의 이름(`toString`, `constructor`)은 여전히 진단합니다.
@@ -322,7 +322,7 @@ error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nest
 
 컴파일러 플러그인은 tsc나 webpack 빌더에서 모두 진단합니다. 이 빌더들은 플러그인 코드를 출력 JavaScript에 넣기 때문입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 빌드가 받아들입니다.
 
-M11부터(`main`) swagger 인자는 축약 속성, 객체 리터럴 spread, 리터럴 인덱스의 배열 요소, 정규식의 `source`와 `flags`, 원시값의 `+`, 배열 리터럴 `const`의 spread를 거쳐 리터럴 값을 읽어도 됩니다([패키지](./packages#nestjs-swagger)). 그 이웃 형태는 위치와 함께 남습니다. 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/swagger-values`에서(`6ddc6c5`, 열 개 중 세 개, `help` 줄 생략):
+0.5.0(M11)부터 swagger 인자는 축약 속성, 객체 리터럴 spread, 리터럴 인덱스의 배열 요소, 정규식의 `source`와 `flags`, 원시값의 `+`, 배열 리터럴 `const`의 spread를 거쳐 리터럴 값을 읽어도 됩니다([패키지](./packages#nestjs-swagger)). 그 이웃 형태는 위치와 함께 남습니다. 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/swagger-values`에서(`6ddc6c5`, 열 개 중 세 개, `help` 줄 생략):
 
 ```txt
 error[NU0010]: `@ApiProperty()`: `OPTIONS` is not a string, number or boolean: `+` takes only those here (it converts other values by calling their methods, or throws)

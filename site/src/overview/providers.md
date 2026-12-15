@@ -69,7 +69,7 @@ Services keep state in their fields. Arrays and objects are shared by reference 
 | Wiring Nest rejects at startup: a missing provider, a provider not exported, an interface-typed dependency, provider or module cycles, an unknown export, a provider in `imports` | [NU0009](../diagnostics#nu0009), with Nest's own message |
 | `@Injectable()` options (scopes) | [NU0001](../diagnostics#nu0001) |
 | `forwardRef()` | [NU0005](../diagnostics#nu0005) |
-| A value injected where the code calls methods (`useValue: mockService` for a class type), a class instance a factory reads as a value (since M11, on `main`, a factory parameter typed with a class may call the instance's methods: `(config: ConfigService) => config.get('X')`) | [NU0005](../diagnostics#nu0005) |
+| A value injected where the code calls methods (`useValue: mockService` for a class type), a class instance a factory reads as a value (since 0.5.0, a factory parameter typed with a class may call the instance's methods: `(config: ConfigService) => config.get('X')`) | [NU0005](../diagnostics#nu0005) |
 | Setters, extending a class of a package or a mixin (other than `PassportStrategy()` and `AuthGuard()` of [`@nestjs/passport`](../packages#nestjs-passport), since M11), decorated methods of a base class, default values of constructor parameters (constructor bodies, getters, statics and inheritance between the application's classes translate since 0.4.0) | [NU0007](../diagnostics#nu0007) |
 | Injecting a service of a package that is not supported (`@InjectRepository`, ...; `JwtService` of [`@nestjs/jwt`](../packages#nestjs-jwt) since M11) | [NU0007](../diagnostics#nu0007) |
 

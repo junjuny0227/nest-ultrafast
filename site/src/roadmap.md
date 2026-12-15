@@ -62,7 +62,7 @@ The owner weighed the two inputs of the 0.3.0 round (interop would be an upper b
 
 ## M11: authentication {#m11}
 
-The owner chose the next run on 2026-12-15 from the M10 measurement: authentication first, then reading caught errors and the swagger over-rejections. It is done on `main` and **not released yet** (0.4.0 is the latest release):
+The owner chose the next run on 2026-12-15 from the M10 measurement: authentication first, then reading caught errors and the swagger over-rejections. It is done and released in 0.5.0:
 
 19. **[`@nestjs/jwt`](./packages#nestjs-jwt)** with HMAC secrets (HS256, HS384, HS512): jsonwebtoken 9 ported to the runtime and compared with it in Node, 9.0.2 checked as well; `JwtModule.registerAsync()` with factories that call `config.get()` on the `ConfigService` they inject, which application factories can do too now (`jwt`).
 20. **[`@nestjs/passport`](./packages#nestjs-passport)** with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate`, `handleRequest`), `req.user` (`passport`).

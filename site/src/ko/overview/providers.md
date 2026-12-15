@@ -69,7 +69,7 @@ export class AppModule {}
 | Nest가 시작 시 거부하는 연결: 없는 프로바이더, export되지 않은 프로바이더, 인터페이스 타입 의존성, 프로바이더·모듈 순환, 알 수 없는 export, `imports`에 넣은 프로바이더 | [NU0009](../diagnostics#nu0009), Nest의 메시지 그대로 |
 | `@Injectable()` 옵션(스코프) | [NU0001](../diagnostics#nu0001) |
 | `forwardRef()` | [NU0005](../diagnostics#nu0005) |
-| 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`), 팩토리가 값으로 읽는 클래스 인스턴스(M11부터, `main`에서는 클래스로 타입을 붙인 팩토리 파라미터가 인스턴스의 메서드를 부를 수 있음: `(config: ConfigService) => config.get('X')`) | [NU0005](../diagnostics#nu0005) |
+| 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`), 팩토리가 값으로 읽는 클래스 인스턴스(0.5.0부터는 클래스로 타입을 붙인 팩토리 파라미터가 인스턴스의 메서드를 부를 수 있음: `(config: ConfigService) => config.get('X')`) | [NU0005](../diagnostics#nu0005) |
 | setter, 패키지 클래스나 믹스인 상속(M11부터 [`@nestjs/passport`](../packages#nestjs-passport)의 `PassportStrategy()`와 `AuthGuard()`는 제외), 기반 클래스의 데코레이터가 붙은 메서드, 생성자 파라미터 기본값(생성자 본문, getter, static, 애플리케이션 클래스 사이의 상속은 0.4.0부터 번역) | [NU0007](../diagnostics#nu0007) |
 | 지원하지 않는 패키지의 서비스 주입(`@InjectRepository` 등. [`@nestjs/jwt`](../packages#nestjs-jwt)의 `JwtService`는 M11부터 지원) | [NU0007](../diagnostics#nu0007) |
 

@@ -52,7 +52,7 @@ export const Tags = (...tags: string[]) => SetMetadata('tags', tags);
 
 ## Passport의 `AuthGuard`(M11) {#authguard}
 
-M11부터(`main`, 아직 배포 전) [`@nestjs/passport`](../packages#nestjs-passport)의 `AuthGuard('name')`를 `@UseGuards()`에 쓸 수 있고, 이를 상속하는 가드도 passport-jwt·passport-local 전략과 함께 동작합니다.
+0.5.0(M11)부터 [`@nestjs/passport`](../packages#nestjs-passport)의 `AuthGuard('name')`를 `@UseGuards()`에 쓸 수 있고, 이를 상속하는 가드도 passport-jwt·passport-local 전략과 함께 동작합니다.
 
 ```ts [difftest/apps/passport/src/guards/jwt-auth.guard.ts]
 @Injectable()

@@ -62,7 +62,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## M11: 인증 {#m11}
 
-소유자는 2026-12-15에 M10 측정을 보고 다음 실행을 정했습니다. 인증이 먼저이고, 그다음 잡은 오류 읽기와 swagger 과잉 거부입니다. `main`에서 완료했고 **아직 배포하지 않았습니다**(최신 배포는 0.4.0).
+소유자는 2026-12-15에 M10 측정을 보고 다음 실행을 정했습니다. 인증이 먼저이고, 그다음 잡은 오류 읽기와 swagger 과잉 거부입니다. 완료해 0.5.0으로 배포했습니다.
 
 19. **[`@nestjs/jwt`](./packages#nestjs-jwt)**, HMAC 비밀 키(HS256, HS384, HS512): jsonwebtoken 9를 런타임에 이식해 Node의 jsonwebtoken과 비교했고 9.0.2도 확인했습니다. 주입받은 `ConfigService`에 `config.get()`을 부르는 팩토리로 `JwtModule.registerAsync()`를 쓸 수 있고, 애플리케이션의 팩토리도 이제 그렇게 할 수 있습니다(`jwt`).
 20. **[`@nestjs/passport`](./packages#nestjs-passport)**: passport-jwt·passport-local 전략, `AuthGuard('name')`와 이를 상속하는 가드(`canActivate`, `handleRequest`), `req.user`(`passport`).

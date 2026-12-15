@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 여덟 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(`main`, 아직 배포 전) 추가했습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 여덟 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터) 추가했습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -132,13 +132,13 @@ export class AppModule {}
 
 **아직 지원하지 않는 것:** `main.ts`의 `SwaggerModule.setup()`과 `DocumentBuilder`([`NU0006`](./diagnostics#nu0006): OpenAPI 문서를 제공하지 않으므로 `/api`는 Nest의 404), 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것.
 
-**M11부터(`main`)** 인자 검사는 Node가 클래스를 정의할 때 평가하는 그대로 리터럴 값을 더 멀리 따라갑니다. 객체 리터럴의 축약 속성을 거친 읽기(`EXAMPLES = { INDUSTRY }`, import와 `export *` 배럴을 거쳐도 됨)나 객체 리터럴 spread를 거친 읽기, 리터럴 인덱스로 고른 배열 리터럴의 요소, 정규식 `const`의 `source`와 `flags`, 문자열·숫자·불리언의 `+`, 배열 리터럴 `const`의 spread(`enum: [...ROLES]`)입니다. spread는 내장 배열 이터레이터가 바뀌지 않았고 그 `const` 배열이 정의 뒤에 바뀌지 않는다고 가정합니다. 그 이웃 형태는 정확한 메시지와 함께 여전히 [`NU0010`](./diagnostics#nu0010)입니다(`+`의 객체나 `bigint` 피연산자, `Set`이나 문자열의 spread, 정규식의 다른 속성, spread 뒤나 빈 자리의 인덱스).
+**0.5.0(M11)부터** 인자 검사는 Node가 클래스를 정의할 때 평가하는 그대로 리터럴 값을 더 멀리 따라갑니다. 객체 리터럴의 축약 속성을 거친 읽기(`EXAMPLES = { INDUSTRY }`, import와 `export *` 배럴을 거쳐도 됨)나 객체 리터럴 spread를 거친 읽기, 리터럴 인덱스로 고른 배열 리터럴의 요소, 정규식 `const`의 `source`와 `flags`, 문자열·숫자·불리언의 `+`, 배열 리터럴 `const`의 spread(`enum: [...ROLES]`)입니다. spread는 내장 배열 이터레이터가 바뀌지 않았고 그 `const` 배열이 정의 뒤에 바뀌지 않는다고 가정합니다. 그 이웃 형태는 정확한 메시지와 함께 여전히 [`NU0010`](./diagnostics#nu0010)입니다(`+`의 객체나 `bigint` 피연산자, `Set`이나 문자열의 spread, 정규식의 다른 속성, spread 뒤나 빈 자리의 인덱스).
 
 `difftest/apps/swagger`(케이스 35개, 두 모드, `@nestjs/swagger` 12.1.3)는 컨트롤러, 핸들러, 엔티티, DTO를 데코레이트하며, M11부터는 위의 모든 인자 형태를 씁니다. 여기서 `ValidationPipe`의 차이도 하나 찾아 두 백엔드에서 고쳤습니다. `plainToInstance`는 선언된 모든 필드가 이미 정의된 DTO를 만들며(`useDefineForClassFields`), 문서용으로만 선언한 필드가 이를 드러냅니다.
 
 ## @nestjs/jwt {#nestjs-jwt}
 
-M11부터, `main`에 있고 아직 배포 전입니다. `JwtService`는 jsonwebtoken 위의 얇은 계층이므로, 런타임은 HMAC 비밀 키(HS256, HS384, HS512)의 jsonwebtoken 9를 검사 순서, 오류 메시지, 클레임 순서, `expiresIn` 문자열을 읽는 `ms`까지 그대로 이식합니다. `crates/nest-ultrafast-runtime/tests/jwt.rs`가 이 이식을 Node의 jsonwebtoken과 비교합니다(서명 68케이스, 검증 조합 8,568개, decode, `ms` 문자열 710개). 일부 앱에서 passport-jwt가 설치하는 jsonwebtoken 9.0.2도 범위 안이며 `drift.mjs --pin jsonwebtoken@9.0.2`로 차등 테스트했습니다.
+0.5.0(M11)부터. `JwtService`는 jsonwebtoken 위의 얇은 계층이므로, 런타임은 HMAC 비밀 키(HS256, HS384, HS512)의 jsonwebtoken 9를 검사 순서, 오류 메시지, 클레임 순서, `expiresIn` 문자열을 읽는 `ms`까지 그대로 이식합니다. `crates/nest-ultrafast-runtime/tests/jwt.rs`가 이 이식을 Node의 jsonwebtoken과 비교합니다(서명 68케이스, 검증 조합 8,568개, decode, `ms` 문자열 710개). 일부 앱에서 passport-jwt가 설치하는 jsonwebtoken 9.0.2도 범위 안이며 `drift.mjs --pin jsonwebtoken@9.0.2`로 차등 테스트했습니다.
 
 - `JwtModule.register(options)`, `JwtModule.registerAsync({ imports, inject, useFactory, global })`. 팩토리는 `process.env`를 읽거나, 주입받은 클래스 인스턴스의 메서드를 부를 수 있습니다(`inject: [ConfigService]`, `(config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`). `JwtModule`을 그대로 import하는 것과 `exports: [JwtModule]`도 됩니다.
 - 주입받은 `JwtService`의 `sign`, `signAsync`, `verify`, `verifyAsync`, `decode`. 모듈과 호출의 옵션(`expiresIn`, `notBefore`, `audience`, `issuer`, `subject`, `jwtid`, `keyid`, `algorithm`, `header`; `algorithms`, `maxAge`, `clockTolerance`, `ignoreExpiration`, `complete` 등)과 호출마다의 비밀 키를 받습니다.
@@ -150,7 +150,7 @@ M11부터, `main`에 있고 아직 배포 전입니다. `JwtService`는 jsonwebt
 
 ## @nestjs/passport {#nestjs-passport}
 
-M11부터, `main`에 있고 아직 배포 전입니다. passport 0.7, passport-jwt 4, passport-local 1과 함께입니다. 전략과 가드는 패키지의 믹스인을 상속하는 애플리케이션의 클래스이고, 빌드는 이를 하나의 클래스로 읽습니다. 생성자에서 `super(...)` 앞의 코드는 쓰인 그대로 실행되고, `super(options)`가 전략을 등록하며, 가드는 직접 바꾸지 않는 한 passport의 `authenticate`와 기본 `handleRequest`를 받습니다.
+0.5.0(M11)부터. passport 0.7, passport-jwt 4, passport-local 1과 함께입니다. 전략과 가드는 패키지의 믹스인을 상속하는 애플리케이션의 클래스이고, 빌드는 이를 하나의 클래스로 읽습니다. 생성자에서 `super(...)` 앞의 코드는 쓰인 그대로 실행되고, `super(options)`가 전략을 등록하며, 가드는 직접 바꾸지 않는 한 passport의 `authenticate`와 기본 `handleRequest`를 받습니다.
 
 - `PassportModule`을 그대로 import하는 것과 `PassportModule.register({ defaultStrategy, session, property: 'user' })`
 - passport-jwt의 `class X extends PassportStrategy(Strategy, name?)` 전략. `jwtFromRequest`는 `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme()`, `fromHeader()`, `fromUrlQueryParameter()`, `fromBodyField()` 중 하나나 이들의 `fromExtractors([...])`이고, HMAC `secretOrKey`(`ConfigService`에서 읽어도 됨), `ignoreExpiration`, `issuer`, `audience`, `algorithms`, `passReqToCallback`을 받습니다. passport-local 전략은 `usernameField`, `passwordField`, `passReqToCallback`을 받습니다. 동기나 비동기 `validate()`는 사용자, falsy 값, `[user, info]`를 반환하거나 throw할 수 있습니다.

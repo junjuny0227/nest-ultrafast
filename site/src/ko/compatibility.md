@@ -68,7 +68,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **`@Res()`의 응답은 핸들러가 끝날 때 나갑니다.** Node는 `res.json()`을 부를 때 씁니다. 시간만 다릅니다. 보낸 뒤에 헤더를 설정하거나 두 번째 응답을 보내면 Node는 `ERR_HTTP_HEADERS_SENT`를 throw하고 Nest는 로그만 남깁니다. 클라이언트는 양쪽 모두 첫 응답을 받으며, 바이너리의 로그 줄은 고유한 형태입니다.
 - **출력 가능한 ASCII가 아닌 헤더 값과 요청 대상.** 핸들러가 다른 문자로 설정한 헤더 값, 그리고 Express가 Node의 옛 `url.parse()`로 읽는 요청 대상의 `req.path`는 로그를 남기는 500으로 응답합니다. `redirect('')`는 `express deprecated` 경고를 쓰지 않습니다.
 
-M11부터(`main`, 아직 배포 전):
+0.5.0(M11)부터:
 
 - **애플리케이션이 출력하는 잡은 오류에도 스택 프레임이 없습니다.** `this.logger.error('failed', e)`, `this.logger.error(msg, e.stack)`, `console.error(e)`는 V8 프레임 앞까지 Node가 쓰는 것을 씁니다. 스택의 첫 줄들(`Error: boom`, `TokenExpiredError: jwt expired`), 그다음 `util.inspect`가 나열하는 오류 자신의 속성(`HttpException`의 `response`, `status`, `options`, jsonwebtoken의 `expiredAt`)입니다. Node는 그 둘 사이에 프레임을 쓰고 바이너리는 쓰지 않으며, 속성을 여는 ` {`를 첫 부분 끝에 씁니다. `difftest/logs.mjs`는 프레임만 가립니다. 잡은 오류를 출력하는 `%` 포맷 문자열의 `console` 호출은 거부합니다(500과 로그 한 줄).
 - **시작 실패 때 `ExceptionHandler` 항목에도 프레임이 없습니다.** Nest가 인스턴스를 만드는 동안 생성자가 throw하면(passport-jwt의 `JwtStrategy requires a secret or key`) 둘 다 상태 코드 1로 끝납니다. Nest는 오류를 스택과 함께 기록하고, 바이너리는 자신의 줄(`nest-ultrafast: creating JwtStrategy threw TypeError: JwtStrategy requires a secret or key`)을 씁니다. `difftest/startup.mjs`는 그 프레임을 뺍니다.

@@ -1220,7 +1220,7 @@ runs code here ```, ``` `@ApiHeaders()` takes an array literal of header options
 and classes created with `new` only ``` (on a provider's method). The CLI plugin is
 accepted with the swc builder, which only writes `metadata.ts` from it.
 
-**Since M11 (on main), more argument shapes that only read literal values are
+**Since 0.5.0 (M11), more argument shapes that only read literal values are
 accepted**, each as Node evaluates it when the class is defined (`valueOf()` in
 `frontend/lib/packages/values.mjs` follows the value and checks that every module-level
 binding on the way is initialized then): a property read through an object literal's

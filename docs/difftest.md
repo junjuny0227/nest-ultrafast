@@ -104,7 +104,7 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
 `params-custom` (80/80), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
 (31/31), `exceptions` (62/62), `req-res` (72/72) and `swagger` (35/35), and the three of
-M11 (on main, not released), `jwt` (65/65), `passport` (121/121) and `caught-errors`
+M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71). (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
@@ -521,7 +521,7 @@ reach their modules write most, and came with negative controls (below).
   array elements, `+` of strings, spreads of array literal `const`s, a regular
   expression's `source`), served and validated as before.
 
-The M11 apps (on main, not released): auth and caught errors, each with negative controls
+The M11 apps (since 0.5.0): auth and caught errors, each with negative controls
 (below).
 
 - `difftest/apps/jwt` (its own `package.json`: `@nestjs/jwt` 12.0.5, `@nestjs/config`):
