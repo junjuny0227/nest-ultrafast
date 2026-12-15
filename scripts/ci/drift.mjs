@@ -85,9 +85,18 @@ function rows() {
   return out;
 }
 
-/** The npm overrides: every name whose spec is one range, plus `--pin`s. */
+/**
+ * Optional peers no app installs, given the range their strictest dependant accepts. Without
+ * a lockfile npm 11.19 (the drift job's Node 24) resolves `ioredis: "*"`, an optional peer of
+ * @nestjs/microservices, to the newest major (6.x) and then fails with ERESOLVE against
+ * typeorm's optional `ioredis: "^5.0.4"`; npm 11.20 does not. The override only settles that
+ * resolution: ioredis is still not installed (measured, run 49651127234).
+ */
+const OPTIONAL_PEERS = { ioredis: '^5.0.4' };
+
+/** The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s. */
 function overridesOf(all, pins) {
-  const overrides = {};
+  const overrides = { ...OPTIONAL_PEERS };
   for (const row of all) {
     if (row.specs.length !== 1 || !isRange(row.specs[0])) continue;
     if (overrides[row.name] !== undefined && overrides[row.name] !== row.specs[0]) {
