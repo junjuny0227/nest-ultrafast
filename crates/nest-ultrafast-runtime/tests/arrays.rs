@@ -174,8 +174,8 @@ impl Rng {
     }
 }
 
-fn s(text: &str) -> Json {
-    json!(format!("s:{}", units(&JsString::from(text))))
+fn s(text: impl AsRef<str>) -> Json {
+    json!(format!("s:{}", units(&JsString::from(text.as_ref()))))
 }
 
 fn d(n: f64) -> Json {
@@ -333,7 +333,7 @@ fn sort_matches_v8_timsort_comparator_calls() {
                 Value::Array(items) => items.borrow().len(),
                 _ => unreachable!(),
             };
-            if mutate == "pop" && i % 3 == 0 {
+            if mutate == "pop" && i.is_multiple_of(3) {
                 call("Array.prototype.pop", &array, &[]);
             }
             if mutate == "push" && len < source.len() + 20 {
@@ -835,7 +835,7 @@ fn object_key_order_matches_v8() {
     let mut differ = 0;
     for (p, expected) in programs.iter().zip(expected.as_array().unwrap()) {
         let object = objects::object_function("fromEntries", &[dec(&p["entries"])]).unwrap();
-        let f = |name: &str| objects::object_function(name, &[object.clone()]).unwrap();
+        let f = |name: &str| objects::object_function(name, std::slice::from_ref(&object)).unwrap();
         let has = objects::object_function("hasOwn", &[object.clone(), dec(&p["probe"])]).unwrap();
         let actual = json!({ "keys": enc(&f("keys")), "values": enc(&f("values")), "entries": enc(&f("entries")), "has": has.truthy() });
         if &actual != expected {
