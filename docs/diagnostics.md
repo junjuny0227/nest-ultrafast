@@ -1796,6 +1796,20 @@ the source code does not show it:
   answered ... with a 500: nest-ultrafast does not support printing a caught string
   (...)` (or `reading a caught string (...) as an HttpException or by its stack`), where
   Node would print the string, pass `undefined` or throw V8's `is not a function`.
+- **An `@OnEvent` listener error whose text is not reproduced is not logged as Nest's
+  line** (M11). `@nestjs/event-emitter` catches what a listener throws and logs it with
+  `logger.error(error.message, error.stack)` of `Logger('Event')`: `ERROR [Event] order
+  #1 failed`, then the stack (`BadRequestException: order #1 failed` and V8's frames).
+  The binary writes these lines the same way, without the frames (as above), for an
+  HttpException, an error the application makes and the errors of ported packages. For
+  an error whose text V8 composes (a `TypeError` of a property read of `undefined`) it
+  does not guess the text: it writes no `ERROR [Event]` line and writes instead
+  ``nest-ultrafast: the @OnEvent listener `price` threw an error whose text
+  nest-ultrafast does not reproduce, so Nest's `ERROR [Event]` line of it is not
+  written (the runtime's own wording: `TypeError: ...`)``. The listener's other
+  effects are Node's (the error stops neither the other listeners nor the emitting
+  code). `difftest/logs.mjs` compares that such a record is there, where, and at which
+  level and context, and masks (and counts) only its text.
 - **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.**
   Nest makes `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself
   wait until `forRoot()`'s `load` factories are merged; the binary merges each module's
