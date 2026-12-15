@@ -29,10 +29,9 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 1ed7322, before the TypeScript 5, project layout and
- * bootstrap work). It still has the retired `ts6-config` pass (`ts6Config`).
+ * revision (measured at nest-ultrafast 1012db9, the file the M10 round started from).
  */
-const BASELINE = '5858dd0';
+const BASELINE = '1012db9';
 const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
 if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
 const baseline = JSON.parse(shown.stdout);
@@ -44,7 +43,7 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * run time is not a blocker by itself (their unsupported APIs still get diagnostics).
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
-  '@nestjs/observe', 'class-validator', 'class-transformer']);
+  '@nestjs/observe', '@nestjs/swagger', 'class-validator', 'class-transformer']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
@@ -218,15 +217,14 @@ function tables() {
   push(`| Nest 11, upgraded | ${n11.length} | ${count(n11, (a) => a.status)} |`);
   push(`| all | ${apps.length} | ${count(apps, (a) => a.status)} |`, '');
 
-  // Before -> after: the previous measurement (with its ts6-config pass) against this one.
+  // Before -> after: the previous measurement against this one, the drop-in check of both.
   const before = baseline.apps;
   const beforeByName = new Map(before.map((a) => [a.name, a]));
-  const ts6Pass = (a) => (a.ts6Config && !a.ts6Config.sameAsAsIs && a.ts6Config.status ? a.ts6Config : a.asIs);
-  const columns = [[before, (a) => a.asIs], [before, ts6Pass], [apps, (a) => a.asIs]];
+  const columns = [[before, (a) => a.asIs], [apps, (a) => a.asIs]];
   push(`#### Before → after`, '');
-  push(`Before: \`results.json\` at ${BASELINE} (measured ${baseline.run.date} at nest-ultrafast \`${baseline.run.nestUltrafast.slice(0, 7)}\`, with the retired pass ts6-config). `
-    + `After: this measurement (\`${results.run.nestUltrafast.slice(0, 7)}\`), the drop-in check only. Apps counted; NU0006 diagnostics counted.`, '');
-  push(`| | before, drop-in | before, pass ts6-config | after, drop-in |`, '| --- | --- | --- | --- |');
+  push(`Before: \`results.json\` at ${BASELINE} (measured ${baseline.run.date} at nest-ultrafast \`${baseline.run.nestUltrafast.slice(0, 7)}\`). `
+    + `After: this measurement (\`${results.run.nestUltrafast.slice(0, 7)}\`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.`, '');
+  push(`| | before | after |`, '| --- | --- | --- |');
   const stops = [...new Set(columns.flatMap(([list, pass]) => list.map((a) => stopOf(a, pass(a)))))].sort();
   for (const stop of stops) push(`| where it stops: ${stopName(stop)} | ${columns.map(([list, pass]) => list.filter((a) => stopOf(a, pass(a)) === stop).length).join(' | ')} |`);
   const has = (pass, code) => (pass?.diagnostics ?? []).some((d) => d.code === code);
@@ -254,7 +252,7 @@ function tables() {
   };
   const revealed = changed('after');
   push(`#### Blockers diagnosed now that the drop-in check did not report before: ${revealed.length}${revealed.length > 40 ? ', the 40 in the most apps' : ''}`, '');
-  push('What the fixes uncovered (behind NU0000, NU0008 and main.ts), and new or more precise messages for the same code.', '');
+  push('What the fixes uncovered (behind diagnostics that hid the rest of a method, route or file), and new or more precise messages for the same code.', '');
   push('| Blocker | apps | which |', '| --- | --- | --- |');
   for (const [key, names] of revealed.slice(0, 40)) push(`| ${cell(key)} | ${names.size} | ${[...names].join(', ')} |`);
   push('');
