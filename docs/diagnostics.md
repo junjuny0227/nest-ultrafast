@@ -587,6 +587,35 @@ Other messages:
   ``` `Object.assign()` needs a target ```
 - `this call is not supported yet`, `spread arguments are not supported yet`,
   ``only `String(value)` with one argument is supported``, `optional calls are not supported`
+- JavaScript standard library calls (M12, `frontend/lib/builtins.mjs`): a call is matched
+  by the declaration TypeScript gives its callee, never by its text. Supported:
+  `String.prototype` `trim`/`trimStart`/`trimEnd`, `toLowerCase`/`toUpperCase` (Node 26's
+  Unicode 18.0 mappings and final sigma), `slice`, `substring`, `substr`, `at`, `charAt`,
+  `charCodeAt`, `codePointAt`, `includes`, `startsWith`, `endsWith`, `indexOf`,
+  `lastIndexOf`, `padStart`/`padEnd`, `repeat`, `concat`, `split` and `replace`/`replaceAll`
+  with string arguments (`$&`, `` $` ``, `$'`, `$$`), `toString`, `valueOf`;
+  `Number.prototype` `toFixed`, `toPrecision`, `toString(radix)`, `valueOf`;
+  `Boolean.prototype.toString`/`valueOf`; `Number.isFinite`/`isNaN`/`isInteger`/
+  `isSafeInteger`/`parseFloat`/`parseInt` (radix 10, as `parseInt`), `parseFloat`,
+  `isFinite`; `Math.abs`/`ceil`/`floor`/`max`/`min`/`random`/`round`/`sign`/`sqrt`/`trunc`
+  and the `Math`/`Number` constants; `encodeURIComponent`, `decodeURIComponent`,
+  `Boolean(x)`, `Array.isArray(x)`. A method runs on what the receiver is when it runs (a
+  field typed `string` can hold a number from JSON), also on receivers typed `any`: a
+  string, number or boolean gets the method, `null`/`undefined` and values without it get
+  V8's `TypeError`, and a value whose prototype has a method nest-ultrafast does not run
+  is refused (see [Known differences](#known-differences)). Their `RangeError`s and
+  `URIError`s have V8's text and can be caught and read. Diagnostics:
+  ``` `String.prototype.localeCompare()` is not supported: its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce ```
+  (also `toLocaleLowerCase`, `toLocaleUpperCase`, `toLocaleString`),
+  ``` `String.prototype.normalize()` is not supported: it needs the Unicode normalization data of Node's ICU, ... ```,
+  ``` `String.prototype.match()` is not supported: it takes a regular expression, ... ``` (also `matchAll`, `search`),
+  ``` `Math.sin()` is not supported: V8 computes it with its own port of fdlibm, ... ```
+  (every transcendental function: `pow`, `exp`, `log*`, trigonometry, `cbrt`, `hypot`),
+  ``` a replacement function of `replace()` is not supported yet ```,
+  ``` `String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object ```
+  (a receiver whose type is a union with an object or an array), and
+  ``` `Array.prototype.toString()` is not supported yet ``` for any other built-in
+  (`Math.fround`, the array, `Date`, `Map`, `Object` and `JSON` methods not listed)
 - ``` the `-=` operator is not supported yet ``` (any other operator),
   `this expression is not supported yet` (`void`, tagged templates, ...),
   ``only constant keys are supported in `object[key]` yet``,
@@ -1663,6 +1692,17 @@ the source code does not show it:
   prototype has a `sub` (V8 answers the inherited function) yet`. Node would go on with a
   function value (`JSON.stringify` drops it). `crates/nest-ultrafast-runtime/tests/js_semantics.rs`
   compares the reads with Node.
+
+- **A built-in method nest-ultrafast does not run, reached through `any`** (M12). A
+  standard-library method call whose receiver is typed `any` (or typed `string` but holding
+  another value at run time) runs the method of what the value is, as V8 does. Where that
+  value's prototype has the method but nest-ultrafast does not run it for that kind (an
+  array's `includes`, a plain object's `toString`, a method of a class instance), the
+  request answers a 500 and logs ``nest-ultrafast does not support `Array.prototype.includes()` yet``
+  instead of the value Node computes. Values without the method get
+  V8's `TypeError` (`x.trim is not a function`, a 500 in both).
+  `crates/nest-ultrafast-runtime/tests/builtins.rs` compares the methods with Node on
+  generated inputs and `difftest/apps/stdlib-strings` through real requests.
 
 - **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several
   requests on one connection and they arrive in one TCP read, Node starts all their
