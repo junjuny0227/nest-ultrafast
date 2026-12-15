@@ -5,9 +5,9 @@ not produce a binary. It prints one rustc-style diagnostic per problem and exits
 status 1:
 
 ```
-error[NU0003]: `@Req` is not supported yet
+error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
 error: could not translate /path/to/app (10 errors)
 ```
 
@@ -210,8 +210,17 @@ controller and handler paths), and
 ## NU0003: unsupported handler parameter
 
 Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or
-`@Headers()` from `@nestjs/common`, with or without a property name (`@Param('id')`), or
-a decorator of the application made with `createParamDecorator()` (below).
+`@Headers()` from `@nestjs/common`, with or without a property name (`@Param('id')`),
+`@Req()`/`@Request()` or `@Res()`/`@Response()` (below), or a decorator of the
+application made with `createParamDecorator()` (below).
+
+**`@Req()` and `@Res()`** (M10): `@Req()` gives the handler the request object guards
+get from `getRequest()` (what NU0004 lists it may read). `@Res({ passthrough: true })`
+gives the response object for setting the status, headers and cookies, and Nest then
+sends what the handler returns; a plain `@Res()` (or `{ passthrough: false }`) makes the
+handler send the response itself, and Nest ignores what it returns. Their parameter is a
+plain name, `@Req()` takes no arguments, and a handler has at most one `@Res()`. What
+the handler may call on them is in NU0004.
 `@Param`, `@Query` and `@Body` may also take pipes: `ParseIntPipe`, `ParseFloatPipe`,
 `ParseBoolPipe` or `ParseUUIDPipe` (as a class, or `new ParseIntPipe({ ... })` with the
 literal options `errorHttpStatusCode` (a status of Nest's `HttpErrorByCode`, as a number
@@ -246,9 +255,9 @@ that does not fit.
 error[NU0003]: `ParseArrayPipe` is not supported yet
   --> src/cats.controller.ts:14:24
    = help: guards, interceptors and pipes are classes of the application (`@UseGuards(RolesGuard)`, `new RolesGuard()` without arguments), Nest's `ValidationPipe` (`new ValidationPipe({ ... })` with boolean options) or its parse pipes
-error[NU0003]: `@Req` is not supported yet
+error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
 error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
   --> src/cats.dto.ts:7:3
    = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
@@ -266,7 +275,11 @@ or a destructuring pattern, bound as in the method body, see NU0004),
 `non-ASCII parameter names are not supported yet`,
 ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```,
 `header names must be ASCII here`, ``` `@Headers()` takes a header name as a string literal ```,
-``` `@Headers()` takes no pipes ```; for parse pipes, ``` `ParseIntPipe` options must be one object literal ```,
+``` `@Headers()` takes no pipes ```; for `@Req()`/`@Res()`,
+``` the parameter of `@Res()` must be a plain name here (no default, rest or destructuring) ```,
+``` `@Req()` takes no arguments ```, ``` `@Res()` takes one options object ```,
+``` `@Res()` takes `{ passthrough: true }` or `{ passthrough: false }` here ```,
+`a handler may have only one `@Res()` parameter here`; for parse pipes, ``` `ParseIntPipe` options must be one object literal ```,
 ``` `errorHttpStatusCode` must be a status of Nest's `HttpErrorByCode` here (a number or an `HttpStatus` member) ```,
 ``` `optional` must be `true` or `false` here ```, ``` `version` must be `'1'` to `'8'` (or the number) or `'all'` here ```,
 ``` `exceptionFactory` of `ParseUUIDPipe` is not supported yet (supported: ...) ```,
@@ -375,7 +388,10 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   (later in its file, or in a file that is still loading: a circular import), also
   through a function it calls, and one that reads `process.env` in an application that
   uses `@nestjs/config` (whether the env files are loaded by then depends on the files'
-  load order);
+  load order). The same check covers what runs where a class is defined: the values of
+  `@SetMetadata()` and metadata decorators, a module's `useValue` and a dynamic module's
+  arguments may read module-level `const`s, but not one declared below the class (Node
+  throws a `ReferenceError` there) or one of a file still loading (`undefined`);
 - class shape (M10): a provider's or controller's constructor body (it runs once the
   instance has its injected dependencies and field initializers, in Nest's
   instantiation order; it assigns fields and calls injected providers, also through a
@@ -432,6 +448,32 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   `rxjs/operators`, `Date.now()`, `parseInt(s, 10)` and `isNaN(x)`, and arrays' `some`.
   The Observable is RxJS's single-value case as Nest produces it (one `next`, then
   `complete`); it may not be stored, printed or returned anywhere else.
+- the request and the response (M10): the request object of `@Req()` and of
+  `getRequest()` has `method`, `url`, `originalUrl`, `path` (Express's getter),
+  `headers`, `params`, `query`, `body`, `get(name)`/`header(name)` with a string literal
+  (`req.headers[name]`, `referer` and `referrer` both ways, as Express) and the
+  properties the application sets (`req.user`). The response object of `@Res()` may
+  only be the receiver of its methods, called as a statement (also chained:
+  `res.status(201).json(value);`): `status(code)` (Express's `TypeError`/`RangeError`
+  for a code that is not an integer from 100 to 999), `setHeader(name, value)`,
+  `set(name, value)`, `header(name, value)` (a literal name; a string or number value;
+  `Content-Type` only as a literal, which `set()` passes through `mime.contentType()` of
+  the application's own `mime-types`), `type(type)`/`contentType(type)` (a literal),
+  `cookie(name, value, options)` and `clearCookie(name, options)` (a literal name and
+  an object literal of literals: `maxAge`, `domain`, `path`, `httpOnly`, `secure`,
+  `partitioned`, `priority`, `sameSite`; written as `cookie` 0.7 serializes them, an
+  object value as `j:` and its JSON). Without `passthrough` the handler also sends the
+  response, as the last call of its statement or `return res.json(...)`: `json(value)`,
+  `send(value)` (a string as HTML unless a `Content-Type` is set, which gets
+  `charset=utf-8`; objects, numbers and booleans as JSON; `null`/nothing empty), each
+  with Express's `ETag`, `If-None-Match` freshness (`304`), `HEAD` and `204`/`205`/`304`
+  handling, `end()`/`end(text)` (Node's `ServerResponse.end`, no `ETag`),
+  `redirect(url)`/`redirect(status, url)` (a literal status; the `Location` encoded as
+  `encodeurl` does, a text or HTML body chosen from `Accept` as Express's
+  `res.format()` chooses it, `Vary: Accept`) and `sendStatus(status)` (a literal; the
+  status text of the application's `statuses`). With `passthrough`, Nest sends the
+  returned value on the response the handler changed (a `Content-Type` it set is kept,
+  with Nest's warning and `application/json` for an error body that is not JSON).
 
 ```
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)
@@ -534,6 +576,30 @@ Other messages:
 - `BigInt values cannot be serialized by Nest`, `strings with lone surrogates are not supported`,
   `invalid escape sequence in a template literal`, `non-ASCII identifiers are not supported yet`
 - `generator methods are not supported`
+- request and response (M10): ``` `request.ip` is not supported yet ``` (any Express
+  name besides the ones above), ``` `request.get()` takes a header name as a string literal here ```,
+  ``` `res` can only be used for calling its methods as a statement (`res.status(201).json(value);`) here ```,
+  ``` the methods of `res` can only be called as a statement here (...) ```,
+  ``` `res.sendFile()` is not supported yet ``` (also `render`, `download`, `attachment`,
+  `format`, `jsonp`, `append`, `location`, `vary`, `get`, `write`, ...),
+  ``` `res.json()` sends the response, which `@Res({ passthrough: true })` leaves to Nest: return the value instead ```,
+  ``` `res.json()` sends the response: nothing can be chained after it ```,
+  ``` `res.status()` takes 1 argument here ```, ``` the header name of `res.set()` must be a string literal here ```,
+  ``` `X Y` is not a valid header name ```,
+  ``setting `Content-Length` is not supported: it changes how the body is framed`` (also
+  `Transfer-Encoding`), `header values must be strings or numbers here`,
+  ``` `Content-Type` must be set to a string literal here ```, ``` `res.type()` takes a string literal here ```,
+  `the cookie name must be a valid string literal here`, `cookie options must be an object literal here`,
+  ``cookie options must be `key: literal` entries here``, ``` the cookie option `maxAge` must be a literal here ```,
+  ``` the cookie option `expires` is not supported yet ``` (also `encode`),
+  ``signed cookies need `cookie-parser`'s secret, which is not supported yet``,
+  ``` the cookie option `domain` is invalid ``` (also `path`, `priority`, `sameSite`),
+  ``` `maxAge` must be a finite number here ```,
+  ``` `res.send()` of binary data is not supported yet ```, ``` `res.end()` takes a string here ```,
+  `the status must be an integer literal between 100 and 999 here`, `the redirect URL must be a string here`
+- module-level values read where a class is defined (M10):
+  ``` `ROLES` is read by a decorator or module metadata before it is initialized: Node evaluates them where the class is defined, ... ```
+  (also ``(through a function it calls)``)
 - Nest's `Logger` (M10): ``printing an object or an error with Nest's logger is not supported yet: ...``
   (an argument whose type is an object, an array, a function or an `Error`),
   ``a `Logger` argument typed `any` or `unknown` is not supported: ...`` (such as a caught
@@ -1576,3 +1642,23 @@ the source code does not show it:
   missing; handlers and lifecycle hooks always see all of it. `cache: true` is accepted
   and changes nothing: it caches what `process.env` held, which nothing changes after
   startup here.
+- **A handler with `@Res()` that does not send** (M10). When a handler that owns the
+  response (`@Res()` without `passthrough`) returns without calling `json()`, `send()`,
+  `end()`, `redirect()` or `sendStatus()`, Node leaves the request open until the
+  client or a server timeout gives up; the binary answers a 500 and logs
+  `nest-ultrafast: answered GET /path with a 500: nest-ultrafast does not support a
+  handler with `@Res()` that returns without sending a response ...`.
+- **The response of `@Res()` goes out when the handler settles** (M10). Node writes it
+  at the `res.json()` call, the binary once the handler's promise settles (only the
+  timing differs: a handler that keeps awaiting after sending delays the binary's
+  response). A header set or a second response sent after the response was sent makes
+  Node throw `ERR_HTTP_HEADERS_SENT`, which Nest's filter only logs; the client gets the
+  first response in both, and the binary's log line is its own
+  (`nest-ultrafast: ... does not support setting a header after the response was sent`).
+- **Response header values and request targets outside printable ASCII** (M10). A
+  header value a handler sets with other characters answers a 500 with the runtime's
+  log line, where Node writes characters up to U+00FF as Latin-1 bytes and throws
+  `ERR_INVALID_CHAR` for control characters. `req.path` of a request target that
+  Express reads with Node's legacy `url.parse()` (one containing `#` or a space, or one
+  not starting with `/`) answers a 500 the same way. A `redirect('')` writes no
+  `express deprecated` warning to stderr.
