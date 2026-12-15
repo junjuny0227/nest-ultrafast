@@ -47,6 +47,8 @@ const apps = path.join(root, 'difftest', 'apps');
  * the exit).
  */
 const SCENARIOS = [
+  { name: 'passport: strategies register at startup', app: 'passport', env: { JWT_SECRET: 'startup-secret' } },
+  { name: 'passport: an empty secretOrKey is passport-jwt\'s TypeError, the start fails', app: 'passport', env: { JWT_SECRET: '' }, fails: true },
   { name: 'exported const arrow bootstrap: hooks, then the lines after listen', app: 'bootstrap-forms' },
   { name: 'consts of process.env in the entry file and the bootstrap', app: 'bootstrap-forms', env: { GREETING_SUFFIX: 'from-env', LOUD: 'yes' } },
   { name: 'LOUD set to another value', app: 'bootstrap-forms', env: { LOUD: 'no', GREETING_SUFFIX: '' } },
@@ -198,7 +200,20 @@ function lines(text) {
  * (from the throw site, `<file>:<line>` or `node:net:<line>`, to `Node.js v<version>`).
  */
 function stderrLines(text, binary) {
-  let all = text.split('\n').filter((line) => line !== '' && !NEST_LINE.test(line) && !BINARY_LINE.test(line));
+  let all = [];
+  let entry = false;
+  for (const line of text.split('\n')) {
+    if (line === '') continue;
+    if (NEST_LINE.test(line) || BINARY_LINE.test(line)) {
+      entry = true;
+      continue;
+    }
+    // The V8 frames of an error a logger line printed belong to that line (Nest's
+    // `ExceptionHandler` entry of a failed start: the binary prints no JavaScript frames).
+    if (entry && /^ {4}at /.test(line)) continue;
+    entry = false;
+    all.push(line);
+  }
   if (binary) return all.filter((line) => !line.startsWith('nest-ultrafast: '));
   const end = all.findLastIndex((line) => /^Node\.js v\d/.test(line));
   if (end >= 0) {
