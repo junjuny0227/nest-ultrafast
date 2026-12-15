@@ -69,16 +69,16 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `cors-fixed`(고정 origin 하나, `optionsSuccessStatus`) | M9, 0.3.0 | 16/16 |
 | `bootstrap-config`(`ConfigService`에서 읽는 포트와 호스트, 프로바이더의 `app.get()`, `Logger`) | M9, 0.3.0 | 7/7 |
 | `bootstrap-logger`(`logger` 레벨, `useLogger()`, 정적 `Logger`) | M9, 0.3.0 | 4/4 |
-| `params-custom`(`createParamDecorator()`, `ParseUUIDPipe`, 파싱 파이프 옵션) | M10 | 80/80 |
-| `logger-providers`(프로바이더와 컨트롤러의 `Logger` 필드) | M10 | 10/10 |
-| `syntax`(`?.`, 구조 분해, 기본값, spread, 반복문, `switch`, `typeof`, `instanceof`) | M10 | 68/68 |
-| `module-scope`(모듈 `const`, enum, 함수, 생성자 본문, getter, static, 상속) | M10 | 31/31 |
-| `exceptions`(`try`/`catch`/`finally`, `throw new Error()`, 잡은 오류) | M10 | 62/62 |
-| `req-res`(`passthrough`가 있고 없는 `@Req()`, `@Res()`) | M10 | 72/72 |
-| `swagger`(`@nestjs/swagger` 데코레이터, `ValidationPipe` 아래의 DTO) | M10 | 29/29 |
+| `params-custom`(`createParamDecorator()`, `ParseUUIDPipe`, 파싱 파이프 옵션) | M10, 0.4.0 | 80/80 |
+| `logger-providers`(프로바이더와 컨트롤러의 `Logger` 필드) | M10, 0.4.0 | 10/10 |
+| `syntax`(`?.`, 구조 분해, 기본값, spread, 반복문, `switch`, `typeof`, `instanceof`) | M10, 0.4.0 | 68/68 |
+| `module-scope`(모듈 `const`, enum, 함수, 생성자 본문, getter, static, 상속) | M10, 0.4.0 | 31/31 |
+| `exceptions`(`try`/`catch`/`finally`, `throw new Error()`, 잡은 오류) | M10, 0.4.0 | 62/62 |
+| `req-res`(`passthrough`가 있고 없는 `@Req()`, `@Res()`) | M10, 0.4.0 | 72/72 |
+| `swagger`(`@nestjs/swagger` 데코레이터, `ValidationPipe` 아래의 DTO) | M10, 0.4.0 | 29/29 |
 | **합계** | | **1104/1104** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서 추가됐고, M10 표시가 있는 앱은 `main`에 있으며 아직 배포하지 않았습니다. 수치는 `d09acd1` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서 추가됐습니다. 수치는 `d09acd1` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 14/14 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.

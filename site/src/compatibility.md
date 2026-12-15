@@ -60,7 +60,7 @@ A few kinds of request need parsing that nest-ultrafast does not implement yet. 
 Nest's own logger lines (`[Nest] ... LOG`) are not compared by the difftest's `run.mjs`; stdout is compared only for cases that ask for it (`"stdout": true`), and stderr never. `difftest/observe.mjs` compares the lines `@nestjs/observe` adds.
 :::
 
-Since M10 (on `main`, not released yet):
+Since 0.4.0 (M10):
 
 - **The text of a `TypeError` V8 composes from the source.** Destructuring `null` or `undefined`, or iterating a value that is not iterable, answers the same 500 as Nest; the `ExceptionsHandler` line carries V8's message, which names the expression as V8 prints it. nest-ultrafast prints names, `this`, property chains, calls and `await` as V8 does; for other expressions its text can differ.
 - **An error that is no `HttpException`: the 500 is Nest's, the log line has no stack.** Nest logs `ERROR [ExceptionsHandler] Error: boom` and then V8's stack frames, paths and line numbers of the compiled JavaScript that a binary does not have; the binary writes the first part and no frames. `difftest/logs.mjs` masks exactly those frames.

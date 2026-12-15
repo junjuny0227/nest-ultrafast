@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Six are supported today, two of them since M9 (released in 0.2.0) and `@nestjs/swagger`'s decorators since M10 (on `main`, not released yet):
+Since M5, official packages are supported one by one, each by a module of its own. Six are supported today, two of them since M9 (released in 0.2.0) and `@nestjs/swagger`'s decorators since M10 (released in 0.4.0):
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ The default app of `nest new` wires Nest's APM agent, and `main.ts` passes `inst
 
 ## @nestjs/swagger
 
-Since M10 (on `main`, not released yet). Its decorators only record OpenAPI metadata (`Reflect.defineMetadata()` under `swagger/` keys, read in its `dist/decorators` source: they register no route, replace no class or method and write no key of Nest, class-validator or class-transformer), so the build accepts them where they are written and leaves them out:
+Since 0.4.0 (M10). Its decorators only record OpenAPI metadata (`Reflect.defineMetadata()` under `swagger/` keys, read in its `dist/decorators` source: they register no route, replace no class or method and write no key of Nest, class-validator or class-transformer), so the build accepts them where they are written and leaves them out:
 
 - `@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`, and `getSchemaPath()` and `refs()`;
 - on controllers, route handlers, DTOs and classes created with `new` (entities); on a provider or a module they stay [`NU0001`](./diagnostics#nu0001).

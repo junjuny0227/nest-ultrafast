@@ -60,7 +60,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 비교하지 않습니다. stdout은 이를 요청한 케이스(`"stdout": true`)에서만 비교하고, stderr는 비교하지 않습니다. `@nestjs/observe`가 더하는 줄은 `difftest/observe.mjs`가 비교합니다.
 :::
 
-M10부터(`main`, 아직 배포 전):
+0.4.0(M10)부터:
 
 - **V8이 소스에서 만드는 `TypeError` 텍스트.** `null`이나 `undefined`를 구조 분해하거나 iterable이 아닌 값을 순회하면 Nest와 같은 500으로 응답합니다. `ExceptionsHandler` 줄에는 V8의 메시지가 들어가며, V8이 출력하는 방식으로 식을 표기합니다. nest-ultrafast는 이름, `this`, 프로퍼티 체인, 호출, `await`를 V8처럼 출력하지만, 다른 식에서는 텍스트가 다를 수 있습니다.
 - **`HttpException`이 아닌 오류: 500은 Nest와 같고 로그 줄에 스택이 없습니다.** Nest는 `ERROR [ExceptionsHandler] Error: boom` 다음에 V8 스택 프레임(컴파일된 JavaScript의 경로와 줄 번호, 바이너리에는 없는 것)을 씁니다. 바이너리는 앞부분만 쓰고 프레임은 쓰지 않습니다. `difftest/logs.mjs`는 정확히 그 프레임만 가립니다.

@@ -650,8 +650,8 @@ M10 widened what a method body, a parameter, a class and a module may hold, from
 real apps that reach their modules write most. Each form keeps JavaScript's and Nest's
 semantics in both backends and has a difftest app of its own
 ([difftest.md](difftest.md#current-result)); what it cannot reproduce exactly stays a
-located diagnostic ([diagnostics.md](diagnostics.md#nu0004-unsupported-method-body)). On
-`main`, not released yet.
+located diagnostic ([diagnostics.md](diagnostics.md#nu0004-unsupported-method-body)).
+Released in 0.4.0.
 
 ### Syntax as desugaring
 
@@ -1673,7 +1673,7 @@ package on each side, and the core never names one:
 
 Everything the native backend runs: in difftest, all 30 apps match real Nest in engine
 mode (1104/1104 cases at `d09acd1`, the default `nest new` app, the three
-`@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps and, on `main`, the seven M10
+`@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps and, since 0.4.0, the seven M10
 apps included), and so do the 14 wiring errors, the 3 shutdown signals, the 6 checks of
 Observe's log lines, the 49 startup scenarios and the 5 runs of the application's `Logger`
 lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,

@@ -419,7 +419,7 @@ the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
   and `false`, the port from `app.get(ConfigService).get('PORT')`; its lines are
   compared by `startup.mjs`.
 
-The M10 apps (on `main`, not released yet): each one covers the forms the 7 real apps that
+The M10 apps (since 0.4.0): each one covers the forms the 7 real apps that
 reach their modules write most, and came with negative controls (below).
 
 - `difftest/apps/params-custom`: **80/80 matched**. Decorators of the application made

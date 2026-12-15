@@ -72,7 +72,7 @@ export class ParseIdPipe implements PipeTransform<string> {
 
 | Construct | Code |
 | --- | --- |
-| Other built-in pipes (`ParseArrayPipe`, ...); parse-pipe options other than `errorHttpStatusCode`, `optional` and `ParseUUIDPipe`'s `version` (since M10, on `main`), such as `exceptionFactory` | [NU0003](../diagnostics#nu0003) |
+| Other built-in pipes (`ParseArrayPipe`, ...); parse-pipe options other than `errorHttpStatusCode`, `optional` and `ParseUUIDPipe`'s `version` (since 0.4.0), such as `exceptionFactory` | [NU0003](../diagnostics#nu0003) |
 | Other class-validator decorators (`@IsEmail`, ...), validation options, DTO inheritance, field initializers | [NU0003](../diagnostics#nu0003) |
 | `ValidationPipe` options other than the ones above, or not one object literal of booleans | [NU0001](../diagnostics#nu0001) |
 | A pipe class with constructor arguments created with `new` | [NU0001](../diagnostics#nu0001) |

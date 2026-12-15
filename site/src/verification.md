@@ -69,16 +69,16 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `cors-fixed` (one fixed origin, `optionsSuccessStatus`) | M9, 0.3.0 | 16/16 |
 | `bootstrap-config` (port and host from `ConfigService`, `app.get()` of a provider, `Logger`) | M9, 0.3.0 | 7/7 |
 | `bootstrap-logger` (`logger` levels, `useLogger()`, the static `Logger`) | M9, 0.3.0 | 4/4 |
-| `params-custom` (`createParamDecorator()`, `ParseUUIDPipe`, parse-pipe options) | M10 | 80/80 |
-| `logger-providers` (`Logger` fields of providers and controllers) | M10 | 10/10 |
-| `syntax` (`?.`, destructuring, defaults, spreads, loops, `switch`, `typeof`, `instanceof`) | M10 | 68/68 |
-| `module-scope` (module `const`s, enums, functions, constructor bodies, getters, statics, inheritance) | M10 | 31/31 |
-| `exceptions` (`try`/`catch`/`finally`, `throw new Error()`, caught errors) | M10 | 62/62 |
-| `req-res` (`@Req()`, `@Res()` with and without `passthrough`) | M10 | 72/72 |
-| `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`) | M10 | 29/29 |
+| `params-custom` (`createParamDecorator()`, `ParseUUIDPipe`, parse-pipe options) | M10, 0.4.0 | 80/80 |
+| `logger-providers` (`Logger` fields of providers and controllers) | M10, 0.4.0 | 10/10 |
+| `syntax` (`?.`, destructuring, defaults, spreads, loops, `switch`, `typeof`, `instanceof`) | M10, 0.4.0 | 68/68 |
+| `module-scope` (module `const`s, enums, functions, constructor bodies, getters, statics, inheritance) | M10, 0.4.0 | 31/31 |
+| `exceptions` (`try`/`catch`/`finally`, `throw new Error()`, caught errors) | M10, 0.4.0 | 62/62 |
+| `req-res` (`@Req()`, `@Res()` with and without `passthrough`) | M10, 0.4.0 | 72/72 |
+| `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`) | M10, 0.4.0 | 29/29 |
 | **total** | | **1104/1104** |
 
-The apps marked 0.3.0 are new in 0.3.0; those marked M10 are on `main` and not released yet. The numbers are at `d09acd1` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0. The numbers are at `d09acd1` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 14/14 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.

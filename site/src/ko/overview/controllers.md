@@ -44,7 +44,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 | `@Res()` / `@Response()`(M10) | 응답 객체 | `{ passthrough: true }`면 상태 코드, 헤더, 쿠키를 정하고, 없으면 핸들러가 Express 5의 의미대로 직접 보냄(`json`, `send`, `end`, `redirect`, `sendStatus`) |
 | `createParamDecorator()`로 만든 데코레이터(M10) | 팩토리가 반환하는 값 | 요청마다 가드와 인터셉터 다음에 실행, 파이프 가능 |
 
-`@Param`, `@Query`, `@Body`에는 `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe`(M10), `ValidationPipe` 또는 애플리케이션의 파이프 클래스를 붙일 수 있고, 파라미터에 기본값이나 구조 분해 패턴을 쓸 수 있습니다(M10). M10의 형태는 `main`에 있고 아직 배포하지 않았습니다. [파이프](./pipes)를 참고하세요.
+`@Param`, `@Query`, `@Body`에는 `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe`(M10), `ValidationPipe` 또는 애플리케이션의 파이프 클래스를 붙일 수 있고, 파라미터에 기본값이나 구조 분해 패턴을 쓸 수 있습니다(M10). M10의 형태는 0.4.0부터 지원합니다. [파이프](./pipes)를 참고하세요.
 
 ## 상태 코드와 헤더 {#status-code-and-headers}
 
@@ -54,7 +54,7 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 
 ## 핸들러 본문 {#handler-bodies}
 
-핸들러 본문은 JavaScript의 의미를 그대로 지키는 런타임 값 타입 위의 Rust 코드로 컴파일됩니다. 지원하는 부분집합은 `const`/`let`, `if`/`else`, `return`, `throw new NotFoundException(...)`(그리고 `HttpException`과 다른 내장 하위 클래스), 리터럴과 템플릿 리터럴, 프로퍼티 읽기와 대입, 산술과 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 객체 스프레드, `this.field`, `this.method()`, `this.provider.method()`, `async`/`await`, 화살표 함수를 쓰는 `push`/`find`/`findIndex`/`filter`/`map`, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()`이고, M10부터(`main`) 옵셔널 체이닝, 구조 분해, 반복문, `switch`, `typeof`/`instanceof`, `try`/`catch`/`finally`, `throw new Error()`, 모듈 수준 `const`·enum·함수, `this.logger` 줄도 됩니다. 전체 목록은 [NU0004](../diagnostics#nu0004)에 있습니다.
+핸들러 본문은 JavaScript의 의미를 그대로 지키는 런타임 값 타입 위의 Rust 코드로 컴파일됩니다. 지원하는 부분집합은 `const`/`let`, `if`/`else`, `return`, `throw new NotFoundException(...)`(그리고 `HttpException`과 다른 내장 하위 클래스), 리터럴과 템플릿 리터럴, 프로퍼티 읽기와 대입, 산술과 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 객체 스프레드, `this.field`, `this.method()`, `this.provider.method()`, `async`/`await`, 화살표 함수를 쓰는 `push`/`find`/`findIndex`/`filter`/`map`, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()`이고, 0.4.0(M10)부터 옵셔널 체이닝, 구조 분해, 반복문, `switch`, `typeof`/`instanceof`, `try`/`catch`/`finally`, `throw new Error()`, 모듈 수준 `const`·enum·함수, `this.logger` 줄도 됩니다. 전체 목록은 [NU0004](../diagnostics#nu0004)에 있습니다.
 
 ## 빌드를 실패시키는 것 {#what-fails-the-build}
 

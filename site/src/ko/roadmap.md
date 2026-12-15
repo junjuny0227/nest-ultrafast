@@ -54,7 +54,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## M10: 실제 앱의 핵심 블로커 {#m10}
 
-소유자는 0.3.0 라운드의 두 근거(인터롭은 바이너리에 넣은 엔진이 닿지 못하는 상한이라는 것)를 따져 보고 2026-12-15에 정했습니다. 먼저 모듈까지 읽히는 실제 앱 7개가 모두 필요로 하는 코어 기능, 그다음 공식 패키지를 하나씩, `@nestjs/swagger` 데코레이터부터. **`main`에서 완료했고 아직 배포하지 않았습니다**(npm에는 0.3.0).
+소유자는 0.3.0 라운드의 두 근거(인터롭은 바이너리에 넣은 엔진이 닿지 못하는 상한이라는 것)를 따져 보고 2026-12-15에 정했습니다. 먼저 모듈까지 읽히는 실제 앱 7개가 모두 필요로 하는 코어 기능, 그다음 공식 패키지를 하나씩, `@nestjs/swagger` 데코레이터부터. 완료해 0.4.0으로 배포했습니다.
 
 16. **핵심 블로커.** 각각 자기 차등 테스트 앱이 있고 두 모드에서 실제 Nest와 비교합니다. 라우트 파라미터(`createParamDecorator()`, `ParseUUIDPipe`, 파싱 파이프 옵션; `params-custom`), 프로바이더와 컨트롤러의 `Logger` 필드(`logger-providers`, 그 줄은 `difftest/logs.mjs`), 일상 문법(`?.`, 구조 분해, 기본값, spread, 반복문, `switch`, `typeof`, `instanceof`; `syntax`), 모듈 스코프와 클래스 모양(모듈 `const`, enum, 함수, 생성자 본문, getter, static, 상속; `module-scope`), `try`/`catch`/`finally`와 `HttpException`이 아닌 오류(`exceptions`), Express 5의 응답을 재현하는 `@Req()`/`@Res()`(`req-res`). 범위 밖의 형태는 위치가 표시된 진단입니다([`NU0003`](./diagnostics#nu0003), [`NU0004`](./diagnostics#nu0004), [`NU0007`](./diagnostics#nu0007)).
 17. **[`@nestjs/swagger`](./packages#nestjs-swagger) 데코레이터**, 메타데이터만, 버전 정책을 따라(`>=12.1.3 <13.0.0`; `swagger`). `SwaggerModule.setup()`은 여전히 [`NU0006`](./diagnostics#nu0006)입니다.

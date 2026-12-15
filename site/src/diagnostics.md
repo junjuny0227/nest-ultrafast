@@ -70,7 +70,7 @@ On the [real-app corpus](./verification#the-real-app-corpus), 12 of the 13 apps 
 
 ## NU0001: unsupported decorator {#nu0001}
 
-A decorator that nest-ultrafast does not translate, a decorator that is used but not called, a controller listed in a module without `@Controller()`, or more than one route decorator on a handler. Translated: `@Module`, `@Injectable()` (without options), `@Controller`, the route decorators, `@HttpCode`, `@Header`, the parameter decorators of NU0003, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, metadata decorators, `ClassSerializerInterceptor` and class-transformer's `@Exclude`/`@Expose`/`@Transform` on entities, and (M10, on `main`) the decorators of [`@nestjs/swagger`](./packages#nestjs-swagger) on controllers, route handlers, DTOs and entities; on a provider or a module they stay `NU0001`.
+A decorator that nest-ultrafast does not translate, a decorator that is used but not called, a controller listed in a module without `@Controller()`, or more than one route decorator on a handler. Translated: `@Module`, `@Injectable()` (without options), `@Controller`, the route decorators, `@HttpCode`, `@Header`, the parameter decorators of NU0003, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, metadata decorators, `ClassSerializerInterceptor` and class-transformer's `@Exclude`/`@Expose`/`@Transform` on entities, and (M10, since 0.4.0) the decorators of [`@nestjs/swagger`](./packages#nestjs-swagger) on controllers, route handlers, DTOs and entities; on a provider or a module they stay `NU0001`.
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet
@@ -94,7 +94,7 @@ error[NU0002]: wildcards, optional parts and parameters inside a segment are not
 
 ## NU0003: unsupported handler parameter {#nu0003}
 
-Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or `@Headers()`, optionally with pipes (`ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe`, a pipe class of the application, and since M10 `ParseUUIDPipe` and the options `errorHttpStatusCode` and `optional`). Since M10 (on `main`, not released yet) also:
+Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or `@Headers()`, optionally with pipes (`ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe`, a pipe class of the application, and since M10 `ParseUUIDPipe` and the options `errorHttpStatusCode` and `optional`). Since 0.4.0 (M10) also:
 
 - **`@Req()` / `@Request()`**: the request object guards get from `getRequest()`, with `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `get(name)`/`header(name)` with a literal and what the application set (`req.user`).
 - **`@Res()` / `@Response()`**: with `{ passthrough: true }` the handler sets the status, headers and cookies and Nest sends what it returns; without it the handler sends the response itself with `json`, `send`, `end`, `redirect` or `sendStatus`, with Express 5's `ETag`, freshness, `HEAD` and content negotiation. What it may call is listed under [`NU0004`](#nu0004).
@@ -124,7 +124,7 @@ Route handlers, provider and controller methods, lifecycle hooks and field initi
 - **async:** `async` methods and `await`. A promise may only be awaited, returned, or passed to `Promise.resolve()`/`Promise.all()`; anywhere else it could be dropped while rejected, which crashes Node and which nest-ultrafast does not reproduce;
 - **guards, interceptors and pipes:** also `context.switchToHttp().getRequest()`, `Reflector` lookups, `next.handle()` with `map`/`tap`, `Date.now()`, `parseInt(s, 10)`, `isNaN(x)` and arrays' `some`.
 
-Since M10 (on `main`, not released yet), each with V8's semantics in both build modes:
+Since 0.4.0 (M10), each with V8's semantics in both build modes:
 
 - **everyday syntax:** optional chaining (`a?.b`, `a?.[k]`, `a?.m()`), destructuring in `const`/`let`, `for...of` and parameters (with defaults and rest), parameter defaults, array spreads, `for`, `while`, `do...while`, `for...of` over arrays and strings with `break`/`continue`, `switch`, `typeof`, `instanceof`, `== null`;
 - **errors:** `try`/`catch`/`finally` with JavaScript's order across `await`, and `throw new Error(message)` (and `TypeError`, `RangeError`, ...), answered with Nest's 500. A caught error can be thrown again, tested with `instanceof`, and read (`getStatus()`, `getResponse()`, `message`, `name`) where TypeScript knows it is an `HttpException`; any other read of it is reported, because its text comes from V8 or a package;
@@ -221,7 +221,7 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
 
 ## NU0007: unsupported class member {#nu0007}
 
-A provider or controller may contain fields, methods, `@Inject()` properties and a constructor whose parameters are injected; since M10 (on `main`) also a constructor body, getters, static fields and methods, and it may extend classes of the application. A module class may only have static methods (its dynamic modules).
+A provider or controller may contain fields, methods, `@Inject()` properties and a constructor whose parameters are injected; since 0.4.0 (M10) also a constructor body, getters, static fields and methods, and it may extend classes of the application. A module class may only have static methods (its dynamic modules).
 
 ```txt
 error[NU0007]: setters are not supported yet
@@ -294,7 +294,7 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
   --> src/app.module.ts:35:48
 ```
 
-For `@nestjs/swagger` (M10, on `main`), whose decorators run their arguments when the class is defined, and for the compiler plugins in `nest-cli.json`; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` (at `d09acd1`, four of its fourteen, `help` lines left out):
+For `@nestjs/swagger` (M10, since 0.4.0), whose decorators run their arguments when the class is defined, and for the compiler plugins in `nest-cli.json`; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` (at `d09acd1`, four of its fourteen, `help` lines left out):
 
 ```txt
 error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce

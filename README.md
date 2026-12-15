@@ -35,7 +35,7 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.3.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+Version **0.4.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
 packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
 `nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). Since 0.2.1
 every supported package and Nest core accept their tested
@@ -44,8 +44,8 @@ newest ones ([version policy](#supported-packages)). 0.3.0 adds
 `check --json`, the [real-app corpus](#corpus-real-nestjs-apps-from-github), tsconfigs
 written for TypeScript 5 read with TypeScript 5's rules, the tsconfig and entry file chosen
 the way `nest build` chooses them, and the `main.ts` forms real apps use (CORS, the port
-and host from `ConfigService`, Nest's `Logger`, `bootstrap().catch()`). **M10, on `main`
-and not released yet**, translates what the real apps that reach their modules write most:
+and host from `ConfigService`, Nest's `Logger`, `bootstrap().catch()`). **0.4.0 (M10)**
+translates what the real apps that reach their modules write most:
 custom parameter decorators, `ParseUUIDPipe`, `Logger` fields of providers, everyday syntax
 (`?.`, destructuring, defaults, loops, `switch`), module-level `const`s, enums and
 functions, constructor bodies, getters, static members and inheritance, `try`/`catch`,
@@ -316,7 +316,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.3.0   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.4.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -759,15 +759,15 @@ listed fails the build with a located diagnostic.
 | Area | Supported |
 |---|---|
 | Application shape | `@Module` with `imports`/`exports`/`providers`/`controllers`, re-exports, `@Global()`; `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`; `NestFactory.create(AppModule, options?)` + `app.listen(port, host?)`; the default app of `nest new` as it is scaffolded |
-| Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. M10 (on `main`): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses |
-| Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. M10 (on `main`): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers |
-| Classes (M10, on `main`) | Constructor bodies, getters, static fields and methods, inheritance between the application's classes |
+| Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. Since 0.4.0 (M10): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses |
+| Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. Since 0.4.0 (M10): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers |
+| Classes (M10, since 0.4.0) | Constructor bodies, getters, static fields and methods, inheritance between the application's classes |
 | DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks |
 | Async | `async`/`await`, `Promise.resolve()`, `Promise.all()`, `setTimeout` inside `new Promise`, V8's microtask order |
 | Pipeline | Pipe classes, `ValidationPipe` with class-validator DTOs, guards with `Reflector`, interceptors with RxJS `map`/`tap`, at global, class, method and parameter level, in Nest's order |
 | Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table) |
 | Serialization | `ClassSerializerInterceptor` with `@Exclude()`, `@Expose()`, `@Transform()`; `randomUUID()` of `node:crypto` |
-| OpenAPI (M10, on `main`) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic) |
+| OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic) |
 
 <details>
 <summary><b>The full list, milestone by milestone</b></summary>
@@ -982,7 +982,7 @@ what is still diagnosed):
   TypeScript 5 has its tsconfig read with TypeScript 5's defaults and rules
   ([NU0000](docs/diagnostics.md#nu0000-typescript-error)).
 
-**M10, on `main` and not released yet: the core blockers of the 7 real apps that reach
+**M10, since 0.4.0: the core blockers of the 7 real apps that reach
 their modules, and `@nestjs/swagger`'s decorators.** Each form below is compared with real
 Nest 12.6.3 by a difftest app of its own, in both modes; what stays a diagnostic is listed
 per code in [docs/diagnostics.md](docs/diagnostics.md):
@@ -1027,7 +1027,7 @@ per code in [docs/diagnostics.md](docs/diagnostics.md):
 | `@nestjs/cache-manager` `>=12.0.5 <13.0.0` (cache-manager `>=7.2.9 <8.0.0`, keyv `>=5.6.0 <6.0.0`) | `CacheModule.register()` with `ttl` (ms) and `isGlobal`; the in-memory cache as `CACHE_MANAGER` or `Cache` (`get`, `set`, `del`, `clear`); `CacheInterceptor` on controllers, handlers or as `APP_INTERCEPTOR`; `@CacheTTL()`, `@CacheKey()`; keys from `request.originalUrl` of `GET`s, Keyv's TTLs and expiry, `X-Cache: HIT`/`MISS` | `registerAsync()`, cache stores | `difftest/apps/cache-manager` (60), corpus `20-cache` (15) |
 | `@nestjs/event-emitter` `>=12.0.3 <13.0.0` (eventemitter2 `>=6.4.9 <7.0.0`) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (30, stdout compared), corpus `30-event-emitter` (17) |
 | `@nestjs/config` `>=12.1.1 <13.0.0` (dotenv `>=18.0.3 <19.0.0`, es-toolkit `>=1.53.1 <2.0.0`) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()`, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath` | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
-| `@nestjs/swagger` `>=12.1.3 <13.0.0` (M10, on `main`) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities; nothing reaches the binary. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s) | `SwaggerModule.setup()` and `DocumentBuilder` (`NU0006`: the document is not served), mapped types (`PartialType`, ...), `@ApiLink`, the compiler plugin under the tsc or webpack builder (`NU0010`; the swc builder is fine) | `difftest/apps/swagger` (29) |
+| `@nestjs/swagger` `>=12.1.3 <13.0.0` (M10, since 0.4.0) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities; nothing reaches the binary. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s) | `SwaggerModule.setup()` and `DocumentBuilder` (`NU0006`: the document is not served), mapped types (`PartialType`, ...), `@ApiLink`, the compiler plugin under the tsc or webpack builder (`NU0010`; the swc builder is fine) | `difftest/apps/swagger` (29) |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
 
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
@@ -1107,21 +1107,21 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `config` | M9 | 76/76 |
 | `config-override` | M9 | 10/10 |
 | `config-ignore` | M9 | 6/6 |
-| `bootstrap-forms` (`const` arrow bootstrap, `const`s, `Number(PORT)`, computed prefix) | M9, `main` | 12/12 |
-| `bootstrap-imported` (the bootstrap imported from another file) | M9, `main` | 6/6 |
-| `cors-default` (`app.enableCors()`, host from the environment, `.catch()`) | M9, `main` | 16/16 |
-| `cors-options` (the `cors` option: origins, methods, headers, credentials, max age) | M9, `main` | 19/19 |
-| `cors-continue` (`origin: true`, `preflightContinue`) | M9, `main` | 16/16 |
-| `cors-fixed` (one fixed origin, `optionsSuccessStatus`) | M9, `main` | 16/16 |
-| `bootstrap-config` (port and host from `ConfigService`, `app.get()` of a provider, `Logger`) | M9, `main` | 7/7 |
-| `bootstrap-logger` (`logger` levels, `useLogger()`, the static `Logger`) | M9, `main` | 4/4 |
-| `params-custom` (`createParamDecorator()`, `ParseUUIDPipe`, parse-pipe options) | M10 | 80/80 |
-| `logger-providers` (`Logger` fields of providers and controllers) | M10 | 10/10 |
-| `syntax` (`?.`, destructuring, defaults, spreads, loops, `switch`, `typeof`, `instanceof`) | M10 | 68/68 |
-| `module-scope` (module `const`s, enums, functions, constructor bodies, getters, statics, inheritance) | M10 | 31/31 |
-| `exceptions` (`try`/`catch`/`finally`, `throw new Error()`, caught errors) | M10 | 62/62 |
-| `req-res` (`@Req()`, `@Res()` with and without `passthrough`) | M10 | 72/72 |
-| `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`) | M10 | 29/29 |
+| `bootstrap-forms` (`const` arrow bootstrap, `const`s, `Number(PORT)`, computed prefix) | M9, 0.3.0 | 12/12 |
+| `bootstrap-imported` (the bootstrap imported from another file) | M9, 0.3.0 | 6/6 |
+| `cors-default` (`app.enableCors()`, host from the environment, `.catch()`) | M9, 0.3.0 | 16/16 |
+| `cors-options` (the `cors` option: origins, methods, headers, credentials, max age) | M9, 0.3.0 | 19/19 |
+| `cors-continue` (`origin: true`, `preflightContinue`) | M9, 0.3.0 | 16/16 |
+| `cors-fixed` (one fixed origin, `optionsSuccessStatus`) | M9, 0.3.0 | 16/16 |
+| `bootstrap-config` (port and host from `ConfigService`, `app.get()` of a provider, `Logger`) | M9, 0.3.0 | 7/7 |
+| `bootstrap-logger` (`logger` levels, `useLogger()`, the static `Logger`) | M9, 0.3.0 | 4/4 |
+| `params-custom` (`createParamDecorator()`, `ParseUUIDPipe`, parse-pipe options) | M10, 0.4.0 | 80/80 |
+| `logger-providers` (`Logger` fields of providers and controllers) | M10, 0.4.0 | 10/10 |
+| `syntax` (`?.`, destructuring, defaults, spreads, loops, `switch`, `typeof`, `instanceof`) | M10, 0.4.0 | 68/68 |
+| `module-scope` (module `const`s, enums, functions, constructor bodies, getters, statics, inheritance) | M10, 0.4.0 | 31/31 |
+| `exceptions` (`try`/`catch`/`finally`, `throw new Error()`, caught errors) | M10, 0.4.0 | 62/62 |
+| `req-res` (`@Req()`, `@Res()` with and without `passthrough`) | M10, 0.4.0 | 72/72 |
+| `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`) | M10, 0.4.0 | 29/29 |
 | **total** | | **1104/1104** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **14/14** wiring fixtures,
@@ -1406,9 +1406,9 @@ module-reaching apps share first, then the official packages one by one, `@nestj
 first. That is M10.
 
 13. **M10: the core blockers of the 7 real apps that reach their modules, and
-    `@nestjs/swagger`'s decorators.** Done on `main`, **not released yet** (npm still has
-    0.3.0). Route parameters (custom decorators, `ParseUUIDPipe`, parse-pipe options),
-    `Logger` fields of providers, everyday syntax, module scope and class shape (constants,
+    `@nestjs/swagger`'s decorators.** Done and released in 0.4.0. Route parameters
+    (custom decorators, `ParseUUIDPipe`, parse-pipe options), `Logger` fields of providers,
+    everyday syntax, module scope and class shape (constants,
     enums, functions, constructor bodies, getters, statics, inheritance), `try`/`catch` and
     errors that are no `HttpException`, `@Req()`/`@Res()`, and the `@nestjs/swagger`
     decorators as metadata only ([the list](#supported-nest-features)). Seven new difftest

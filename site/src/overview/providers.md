@@ -70,7 +70,7 @@ Services keep state in their fields. Arrays and objects are shared by reference 
 | `@Injectable()` options (scopes) | [NU0001](../diagnostics#nu0001) |
 | `forwardRef()` | [NU0005](../diagnostics#nu0005) |
 | A value injected where the code calls methods (`useValue: mockService` for a class type), factories that take class instances | [NU0005](../diagnostics#nu0005) |
-| Setters, extending a class of a package or a mixin (`extends AuthGuard('jwt')`), decorated methods of a base class, default values of constructor parameters (constructor bodies, getters, statics and inheritance between the application's classes translate since M10, on `main`) | [NU0007](../diagnostics#nu0007) |
+| Setters, extending a class of a package or a mixin (`extends AuthGuard('jwt')`), decorated methods of a base class, default values of constructor parameters (constructor bodies, getters, statics and inheritance between the application's classes translate since 0.4.0) | [NU0007](../diagnostics#nu0007) |
 | Injecting a service of a package that is not supported (`@InjectRepository`, `JwtService`, ...) | [NU0007](../diagnostics#nu0007) |
 
 ::: tip

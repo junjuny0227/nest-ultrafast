@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 여섯 개를 지원하며, 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(`main`, 아직 배포 전) 추가했습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 여섯 개를 지원하며, 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터) 추가했습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ export class AppModule {}
 
 ## @nestjs/swagger {#nestjs-swagger}
 
-M10부터(`main`, 아직 배포 전). 데코레이터는 OpenAPI 메타데이터만 기록합니다(`dist/decorators` 소스를 읽어 보면 `swagger/` 키로 `Reflect.defineMetadata()`를 부를 뿐, 라우트를 등록하거나 클래스나 메서드를 바꾸지 않고 Nest, class-validator, class-transformer의 키도 쓰지 않습니다). 그래서 빌드는 쓰인 자리에서 받아들이고 결과물에서는 뺍니다.
+0.4.0(M10)부터. 데코레이터는 OpenAPI 메타데이터만 기록합니다(`dist/decorators` 소스를 읽어 보면 `swagger/` 키로 `Reflect.defineMetadata()`를 부를 뿐, 라우트를 등록하거나 클래스나 메서드를 바꾸지 않고 Nest, class-validator, class-transformer의 키도 쓰지 않습니다). 그래서 빌드는 쓰인 자리에서 받아들이고 결과물에서는 뺍니다.
 
 - `@ApiTags`, `@ApiOperation`, `@ApiResponse`와 그 `@Api*Response`, `@ApiDefaultResponse` 단축형, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`, 그리고 `getSchemaPath()`와 `refs()`
 - 컨트롤러, 라우트 핸들러, DTO, `new`로 만드는 클래스(엔티티)에 붙은 것. 프로바이더나 모듈에 붙으면 여전히 [`NU0001`](./diagnostics#nu0001)입니다.

@@ -72,7 +72,7 @@ export class ParseIdPipe implements PipeTransform<string> {
 
 | 구문 | 코드 |
 | --- | --- |
-| 다른 내장 파이프(`ParseArrayPipe` 등), `errorHttpStatusCode`, `optional`, `ParseUUIDPipe`의 `version`(M10부터, `main`) 외의 파싱 파이프 옵션(`exceptionFactory` 등) | [NU0003](../diagnostics#nu0003) |
+| 다른 내장 파이프(`ParseArrayPipe` 등), `errorHttpStatusCode`, `optional`, `ParseUUIDPipe`의 `version`(0.4.0부터) 외의 파싱 파이프 옵션(`exceptionFactory` 등) | [NU0003](../diagnostics#nu0003) |
 | 다른 class-validator 데코레이터(`@IsEmail` 등), 검증 옵션, DTO 상속, 필드 초기화식 | [NU0003](../diagnostics#nu0003) |
 | 위에 없는 `ValidationPipe` 옵션, 또는 불리언으로 된 객체 리터럴 하나가 아닌 옵션 | [NU0001](../diagnostics#nu0001) |
 | 생성자 인자가 있는 파이프 클래스를 `new`로 만든 경우 | [NU0001](../diagnostics#nu0001) |

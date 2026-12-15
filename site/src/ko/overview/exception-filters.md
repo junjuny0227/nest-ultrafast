@@ -5,7 +5,7 @@ description: nest-ultrafast가 Nest의 내장 예외 계층처럼 예외에 응�
 
 # 예외 필터
 
-Nest의 **내장 예외 계층**은 재현됩니다. 핸들러, 가드, 인터셉터, 파이프에서 빠져나온 모든 예외에 `BaseExceptionFilter`와 똑같이 응답합니다. **커스텀 예외 필터는 아직 번역하지 않으며**, [로드맵](../roadmap#next)에서 다음 실행 이후의 항목입니다. M10부터(`main`) 애플리케이션 코드가 `try`/`catch`/`finally`로 오류를 직접 잡을 수 있습니다.
+Nest의 **내장 예외 계층**은 재현됩니다. 핸들러, 가드, 인터셉터, 파이프에서 빠져나온 모든 예외에 `BaseExceptionFilter`와 똑같이 응답합니다. **커스텀 예외 필터는 아직 번역하지 않으며**, [로드맵](../roadmap#next)에서 다음 실행 이후의 항목입니다. 0.4.0(M10)부터 애플리케이션 코드가 `try`/`catch`/`finally`로 오류를 직접 잡을 수 있습니다.
 
 ## 내장 예외 계층 {#the-built-in-exception-layer}
 

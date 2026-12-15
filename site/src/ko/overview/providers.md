@@ -70,7 +70,7 @@ export class AppModule {}
 | `@Injectable()` 옵션(스코프) | [NU0001](../diagnostics#nu0001) |
 | `forwardRef()` | [NU0005](../diagnostics#nu0005) |
 | 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`), 클래스 인스턴스를 받는 팩토리 | [NU0005](../diagnostics#nu0005) |
-| setter, 패키지 클래스나 믹스인 상속(`extends AuthGuard('jwt')`), 기반 클래스의 데코레이터가 붙은 메서드, 생성자 파라미터 기본값(생성자 본문, getter, static, 애플리케이션 클래스 사이의 상속은 M10부터 번역, `main`) | [NU0007](../diagnostics#nu0007) |
+| setter, 패키지 클래스나 믹스인 상속(`extends AuthGuard('jwt')`), 기반 클래스의 데코레이터가 붙은 메서드, 생성자 파라미터 기본값(생성자 본문, getter, static, 애플리케이션 클래스 사이의 상속은 0.4.0부터 번역) | [NU0007](../diagnostics#nu0007) |
 | 지원하지 않는 패키지의 서비스 주입(`@InjectRepository`, `JwtService` 등) | [NU0007](../diagnostics#nu0007) |
 
 ::: tip 힌트

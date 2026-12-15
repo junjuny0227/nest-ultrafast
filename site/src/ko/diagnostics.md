@@ -70,7 +70,7 @@ error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
 
 ## NU0001: 지원하지 않는 데코레이터 {#nu0001}
 
-nest-ultrafast가 번역하지 않는 데코레이터, 사용했지만 호출하지 않은 데코레이터, `@Controller()` 없이 모듈에 등록한 컨트롤러, 또는 한 핸들러에 붙은 둘 이상의 라우트 데코레이터입니다. 번역하는 것은 `@Module`, 옵션 없는 `@Injectable()`, `@Controller`, 라우트 데코레이터, `@HttpCode`, `@Header`, NU0003의 파라미터 데코레이터, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, 메타데이터 데코레이터, `ClassSerializerInterceptor`, 엔티티의 class-transformer `@Exclude`/`@Expose`/`@Transform`, 그리고 (M10, `main`) 컨트롤러, 라우트 핸들러, DTO, 엔티티에 붙은 [`@nestjs/swagger`](./packages#nestjs-swagger) 데코레이터입니다. 프로바이더나 모듈에 붙으면 여전히 `NU0001`입니다.
+nest-ultrafast가 번역하지 않는 데코레이터, 사용했지만 호출하지 않은 데코레이터, `@Controller()` 없이 모듈에 등록한 컨트롤러, 또는 한 핸들러에 붙은 둘 이상의 라우트 데코레이터입니다. 번역하는 것은 `@Module`, 옵션 없는 `@Injectable()`, `@Controller`, 라우트 데코레이터, `@HttpCode`, `@Header`, NU0003의 파라미터 데코레이터, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, 메타데이터 데코레이터, `ClassSerializerInterceptor`, 엔티티의 class-transformer `@Exclude`/`@Expose`/`@Transform`, 그리고 (M10, 0.4.0부터) 컨트롤러, 라우트 핸들러, DTO, 엔티티에 붙은 [`@nestjs/swagger`](./packages#nestjs-swagger) 데코레이터입니다. 프로바이더나 모듈에 붙으면 여전히 `NU0001`입니다.
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet
@@ -94,7 +94,7 @@ error[NU0002]: wildcards, optional parts and parameters inside a segment are not
 
 ## NU0003: 지원하지 않는 핸들러 파라미터 {#nu0003}
 
-모든 핸들러 파라미터에는 `@Param()`, `@Query()`, `@Body()`, `@Headers()` 중 정확히 하나가 필요하며 파이프(`ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe`, 애플리케이션의 파이프 클래스, 그리고 M10부터 `ParseUUIDPipe`와 `errorHttpStatusCode`, `optional` 옵션)를 붙일 수 있습니다. M10부터(`main`, 아직 배포 전) 다음도 됩니다.
+모든 핸들러 파라미터에는 `@Param()`, `@Query()`, `@Body()`, `@Headers()` 중 정확히 하나가 필요하며 파이프(`ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe`, 애플리케이션의 파이프 클래스, 그리고 M10부터 `ParseUUIDPipe`와 `errorHttpStatusCode`, `optional` 옵션)를 붙일 수 있습니다. 0.4.0(M10)부터 다음도 됩니다.
 
 - **`@Req()` / `@Request()`**: 가드가 `getRequest()`로 받는 요청 객체. `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, 리터럴 이름의 `get(name)`/`header(name)`, 그리고 애플리케이션이 설정한 값(`req.user`)을 읽습니다.
 - **`@Res()` / `@Response()`**: `{ passthrough: true }`이면 핸들러가 상태 코드, 헤더, 쿠키를 정하고 Nest가 반환값을 보냅니다. 없으면 핸들러가 `json`, `send`, `end`, `redirect`, `sendStatus`로 직접 응답을 보내며, Express 5의 `ETag`, freshness, `HEAD`, 콘텐츠 협상이 그대로입니다. 호출할 수 있는 것은 [`NU0004`](#nu0004)에 있습니다.
@@ -124,7 +124,7 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 - **비동기:** `async` 메서드와 `await`. promise는 await하거나, 반환하거나, `Promise.resolve()`/`Promise.all()`에 넘기는 것만 가능합니다. 다른 곳에서는 reject된 채 버려질 수 있는데, 이는 Node를 크래시시키고 nest-ultrafast는 이를 재현하지 않습니다.
 - **가드, 인터셉터, 파이프:** 추가로 `context.switchToHttp().getRequest()`, `Reflector` 조회, `map`/`tap`을 쓰는 `next.handle()`, `Date.now()`, `parseInt(s, 10)`, `isNaN(x)`, 배열의 `some`
 
-M10부터(`main`, 아직 배포 전) 다음도 됩니다. 모두 두 빌드 모드에서 V8의 의미 그대로입니다.
+0.4.0(M10)부터 다음도 됩니다. 모두 두 빌드 모드에서 V8의 의미 그대로입니다.
 
 - **일상 문법:** 옵셔널 체이닝(`a?.b`, `a?.[k]`, `a?.m()`), `const`/`let`, `for...of`, 파라미터의 구조 분해(기본값과 rest 포함), 파라미터 기본값, 배열 spread, `for`, `while`, `do...while`, 배열과 문자열에 대한 `for...of`와 `break`/`continue`, `switch`, `typeof`, `instanceof`, `== null`
 - **오류:** `await`를 지나도 JavaScript 순서를 지키는 `try`/`catch`/`finally`, 그리고 Nest의 500으로 응답하는 `throw new Error(message)`(`TypeError`, `RangeError` 등도). 잡은 오류는 다시 throw하고, `instanceof`로 검사하고, TypeScript가 `HttpException`이라고 아는 곳에서 읽을(`getStatus()`, `getResponse()`, `message`, `name`) 수 있습니다. 그 밖에 읽는 것은 진단합니다. 그 텍스트는 V8이나 패키지가 만들기 때문입니다.
@@ -221,7 +221,7 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
 
 ## NU0007: 지원하지 않는 클래스 멤버 {#nu0007}
 
-프로바이더나 컨트롤러에는 필드, 메서드, `@Inject()` 프로퍼티, 그리고 파라미터를 주입받는 생성자가 올 수 있습니다. M10부터(`main`) 생성자 본문, getter, static 필드와 메서드도 되고, 애플리케이션의 클래스를 상속할 수 있습니다. 모듈 클래스에는 static 메서드(동적 모듈)만 올 수 있습니다.
+프로바이더나 컨트롤러에는 필드, 메서드, `@Inject()` 프로퍼티, 그리고 파라미터를 주입받는 생성자가 올 수 있습니다. 0.4.0(M10)부터 생성자 본문, getter, static 필드와 메서드도 되고, 애플리케이션의 클래스를 상속할 수 있습니다. 모듈 클래스에는 static 메서드(동적 모듈)만 올 수 있습니다.
 
 ```txt
 error[NU0007]: setters are not supported yet
@@ -294,7 +294,7 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
   --> src/app.module.ts:35:48
 ```
 
-`@nestjs/swagger`(M10, `main`)의 데코레이터는 클래스를 정의할 때 인자를 실행하므로 그 인자를 확인하고, `nest-cli.json`의 컴파일러 플러그인도 확인합니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger`의 결과입니다(`d09acd1` 기준, 14개 중 4개, `help` 줄은 생략).
+`@nestjs/swagger`(M10, 0.4.0부터)의 데코레이터는 클래스를 정의할 때 인자를 실행하므로 그 인자를 확인하고, `nest-cli.json`의 컴파일러 플러그인도 확인합니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger`의 결과입니다(`d09acd1` 기준, 14개 중 4개, `help` 줄은 생략).
 
 ```txt
 error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce

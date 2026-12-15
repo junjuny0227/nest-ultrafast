@@ -44,7 +44,7 @@ A route path is a single string literal. Each `/`-separated segment is literal t
 | `@Res()` / `@Response()` (M10) | the response object | with `{ passthrough: true }` for the status, headers and cookies; without it the handler sends (`json`, `send`, `end`, `redirect`, `sendStatus`) with Express 5's semantics |
 | a decorator made with `createParamDecorator()` (M10) | what its factory returns | run per request after the guards and interceptors, with pipes |
 
-`@Param`, `@Query` and `@Body` may take pipes: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe` (M10), `ValidationPipe` or a pipe class of the application; a parameter may have a default value or a destructuring pattern (M10). The M10 forms are on `main`, not released yet. See [Pipes](./pipes).
+`@Param`, `@Query` and `@Body` may take pipes: `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe` (M10), `ValidationPipe` or a pipe class of the application; a parameter may have a default value or a destructuring pattern (M10). The M10 forms are supported since 0.4.0. See [Pipes](./pipes).
 
 ## Status code and headers
 
@@ -54,7 +54,7 @@ A route path is a single string literal. Each `/`-separated segment is literal t
 
 ## Handler bodies
 
-Handler bodies are compiled to Rust over a runtime value type that keeps JavaScript's semantics. The supported subset covers `const`/`let`, `if`/`else`, `return`, `throw new NotFoundException(...)` (and `HttpException` and its other built-in subclasses), literals and template literals, property reads and assignments, arithmetic and comparisons, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, object spread, `this.field`, `this.method()`, `this.provider.method()`, `async`/`await`, `push`/`find`/`findIndex`/`filter`/`map` with arrow functions, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()` and `console.log()`; since M10 (on `main`) also optional chaining, destructuring, loops, `switch`, `typeof`/`instanceof`, `try`/`catch`/`finally`, `throw new Error()`, module-level `const`s, enums and functions, and `this.logger` lines. The full list is under [NU0004](../diagnostics#nu0004).
+Handler bodies are compiled to Rust over a runtime value type that keeps JavaScript's semantics. The supported subset covers `const`/`let`, `if`/`else`, `return`, `throw new NotFoundException(...)` (and `HttpException` and its other built-in subclasses), literals and template literals, property reads and assignments, arithmetic and comparisons, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, object spread, `this.field`, `this.method()`, `this.provider.method()`, `async`/`await`, `push`/`find`/`findIndex`/`filter`/`map` with arrow functions, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()` and `console.log()`; since 0.4.0 (M10) also optional chaining, destructuring, loops, `switch`, `typeof`/`instanceof`, `try`/`catch`/`finally`, `throw new Error()`, module-level `const`s, enums and functions, and `this.logger` lines. The full list is under [NU0004](../diagnostics#nu0004).
 
 ## What fails the build
 
