@@ -68,17 +68,30 @@ The owner chose the next run on 2026-12-15 from the M10 measurement: authenticat
 22. **The `@nestjs/swagger` argument over-rejections**: shorthand properties, spreads, array elements, `+` of strings and numbers, spreads of array-literal constants.
 23. **The real-app corpus measured again** at `db01ad0`: the 7 apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39, still 0 of 42 build ([the numbers](./verification#m11-the-7-apps)). The difftest grew to 33 apps, 1379/1379 in both modes; JSON Web Tokens are compared by verifying them, not masked ([how](./verification#json-web-tokens)).
 
+## M12: the JavaScript standard library {#m12}
+
+The owner decided on 2026-12-15 the next five runs, in order, each released on its own once verified: the JavaScript standard library, Prisma and TypeORM, the core bootstrap calls in `main.ts`, e-invoice-eu end to end, and `@nestjs/schedule` and `@nestjs/throttler`. M12 is done on `main` and not released yet:
+
+24. **One registry of standard library calls**, matched by the declaration TypeScript gives the callee (never by its name), with one IR node (IR 22) and one LIR op (LIR 16) for all of them and the semantics in the runtime both backends link ([how it works](./how-it-works)).
+25. **Strings, numbers and `Math`** (`stdlib-strings`): the string methods that need no locale data or regular expression, `toFixed`/`toPrecision`/`toString(radix)` digit for digit, `Math.round` and its neighbours, `Number.*`, the URI functions.
+26. **`Date`** (`stdlib-date`): exact in UTC, V8's ISO parser ported; local time only where the zone is UTC, else a logged 500 ([why](./compatibility#behavior-that-is-not-reproduced)).
+27. **`Map`, `Set` and iteration** (`stdlib-collections`): iteration that stays live while the collection changes, as in V8.
+28. **Arrays, `Object` and `JSON`** (`stdlib-arrays`): array methods with callbacks, a port of V8's TimSort, `Object.*`, `JSON.stringify` with a replacer and an indent.
+29. **Node's built-ins** (`stdlib-node`): `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`, `Promise.allSettled`/`race`.
+30. **The real-app corpus measured again** at `74bf5e1`: the 7 apps went from 1,042 to 905 diagnostics; 265 sites cleared against an estimate of 266, and the bodies they stopped now reach Prisma, TypeORM and regular expressions; still 0 of 42 build ([the numbers](./verification#m12-the-7-apps)). The difftest grew to 38 apps, 3900/3900 in both modes.
+
+Regular expressions, the scope's sixth part, were not built: they keep a precise refusal. [What is supported and refused](./compatibility#standard-library).
+
 ## Next
 
-The owner decides the next run. The goal M9 opened, real applications that build unchanged (0 of 42 so far), ranks its candidates, from the M11 measurement:
+In the owner's order, from the M12 measurement, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far).
 
-- **The JavaScript standard library and the ORMs.** "This call is not supported yet" is 548 of the 7 apps' 1,042 diagnostics (methods of strings, arrays, `Map`/`Set` and `Date`, Prisma and TypeORM); then `new` of classes of packages or of JavaScript (90) and functions other than the `find`/`filter`/`map` callbacks (84).
-- **The core bootstrap calls** that stop most apps at `main.ts`: other code in `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements (10).
-- **Packages by apps blocked**: `@nestjs/schedule` (24) and `@nestjs/throttler` (18).
-- **Cheap auth leftovers**: passport-anonymous, `AuthGuard([...])` with several strategies (2 apps), a caught error passed to an application helper or stored.
-- **A version floor for e-invoice-eu**, the closest app (29 diagnostics, no services): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the floors 12.6.2 and 12.1.3. A lower floor needs a difftest at that version first.
-- **What M5 left out**: `forRootAsync()`/`registerAsync()` of its three packages, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners.
-- **`SwaggerModule.setup()`**: whether to serve the OpenAPI document, which means reproducing what `SwaggerModule` builds from the metadata.
+- **M13: Prisma and TypeORM**, as wide as possible. They lead the 7 apps' 905 diagnostics: Prisma 285 (canvhq 87, openclockwork 198) and TypeORM 125 (scrape-dojo 100, pwa-rss-reader 25), 270 of the 397 "this call is not supported yet" and 79 of the 103 rejected callbacks (`$transaction(async (tx) => ...)`).
+- **M14: the core bootstrap calls** that stop most apps at `main.ts`: other code in `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements (10).
+- **e-invoice-eu end to end**, the closest app (29 diagnostics, no services, no standard library call): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the floors 12.6.2 and 12.1.3; a floor may be lowered only if the difftest and the drift check pass at those versions in both modes.
+- **`@nestjs/schedule` and `@nestjs/throttler`**, the packages that block the most apps (24 and 18).
+
+Also open: **regular expressions** (34 sites in 4 of the 7 apps) and Node I/O (29: `node:fs`, `fetch`); **cheap auth leftovers** (passport-anonymous, `AuthGuard([...])` with several strategies, a caught error passed to an application helper or stored); **what M5 left out** (`forRootAsync()`/`registerAsync()` of its three packages, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners); **`SwaggerModule.setup()`** (serving the OpenAPI document means reproducing what `SwaggerModule` builds from the metadata).
 
 Later: **exception filters** and the core bootstrap calls the corpus now shows (`app.use()` middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on `bootstrap()`, other HTTP adapters), server-sent events and standalone application contexts; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 

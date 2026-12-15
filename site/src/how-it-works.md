@@ -24,7 +24,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 21), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 22), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 15), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 16), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -60,7 +60,7 @@ Each layer owns one kind of knowledge, so when a behavior is wrong there is one 
 
 ## The IR boundary
 
-The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 21; M10 added versions 13 to 17, M11 versions 18 to 21), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
+The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 22; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.
@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
 - **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
-- **What it runs today.** All 33 difftest apps match real Nest in engine mode (1379/1379 cases at `7720ce8`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10 and, since 0.5.0, the three of M11 included), and so do the 16 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 51 startup scenarios and the 8 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
+- **What it runs today.** All 38 difftest apps match real Nest in engine mode (3900/3900 cases at `74bf5e1`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10 since 0.5.0 the three of M11 and, on `main`, the five of M12 included), and so do the 16 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 51 startup scenarios and the 8 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
 - **What it costs.** An engine build takes about as long as the TypeScript frontend (0.51 to 0.57 s for the four apps of the [benchmark](./benchmarks)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches. It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the benchmark, the most on the route with the most application code per request.
 
 ::: info Opt-in in M6, the default since M7

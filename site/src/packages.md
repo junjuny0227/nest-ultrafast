@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Eight are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), and `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0):
+Since M5, official packages are supported one by one, each by a module of its own. Eight are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), and `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |

@@ -762,6 +762,82 @@ property or `undefined`, as in V8, and on a value whose prototype has the name (
 an array, a class instance without that own property) the request is refused with a 500
 and a log line ([known differences](diagnostics.md#known-differences)).
 
+### Standard library calls (M12)
+
+Before M12 every built-in call the subset knew (`parseInt`, `Promise.all`, `push`, `find`,
+...) had its own IR node, LIR op, VM arm and code generator arm: six edits in four crates
+per call, and two backends to keep equal each time. The real apps call a few hundred
+different built-ins (strings, arrays, `Date`, `Map`/`Set`, `JSON`, Node's modules), so M12
+adds one path that every standard library call takes and keeps the semantics in one place,
+the runtime that both backends link.
+
+1. **The registry** (`frontend/lib/builtins.mjs`). A call is matched by the declaration
+   TypeScript resolves for its callee, never by its text: a method declared on
+   `interface String` in a `lib.*.d.ts` file is `String.prototype.trim`, a member of
+   `DateConstructor` is `Date.parse`, a call signature is `Boolean`, a construct signature
+   `new Date`, a member of the `Math` or `JSON` object `Math.max`, a global function its
+   name, and a function of `@types/node`'s `crypto` module `crypto.createHash`. An alias or
+   an import under another name resolves to the same declaration, and an application's
+   own `trim()` never matches. The registry holds `SUPPORTED` (the ids the runtime runs),
+   `REFUSED` (an id with its precise reason: `localeCompare` and `toLocale*` need ICU's
+   locale data, `match`/`search` a regular expression engine, `Math.pow` V8's fdlibm port),
+   `CONSTANTS` (`Math.PI`, `Number.MAX_SAFE_INTEGER`, folded to number literals),
+   `CALLBACKS` (which argument is a callback and how many parameters it may take) and the
+   receiver types each method accepts. `handler.mjs` consults it right before the generic
+   "this call is not supported yet", and `newExpression()` for every class that is not the
+   application's; an id that resolves but is not supported gets its own message
+   (`` `Array.prototype.keys()` is not supported yet ``).
+2. **One IR node and one LIR op.** IR 22 `{ kind: 'builtin', id, this?, args, callee,
+   prototypes, callbacks? }`; LIR 16 `Op::Builtin { builtin, this, argc, callee,
+   prototypes, closures }`. `verify()` checks that the id is in `lir::BUILTINS` and that a
+   `.prototype.` id has a receiver.
+3. **One runtime entry.** `js::builtins::call_with(id, this, args, callee, prototypes,
+   callbacks)` dispatches to the `js/` modules (string methods and the case table, number
+   formatting, `Math`, `date.rs`, `collections.rs`, `arrays.rs`, `objects.rs`, `node.rs`).
+   The VM has one `Op::Builtin` arm (a callback wraps `call_closure`), the native code
+   generator one arm that emits the call with a closure matching on the callback index.
+   Adding a built-in is a row in `SUPPORTED`, `lir::BUILTINS` and the runtime's `IDS` and a
+   match arm; the engine test `builtin_lists_agree` keeps the three lists equal and runs
+   every id.
+4. **The value decides at run time.** A prototype method dispatches on the value, as V8
+   does: a field typed `string` can hold a number from a JSON body, and a receiver typed
+   `any` gets the method of what it holds. A value whose V8 prototype has the method but
+   whose kind nest-ultrafast does not run it for (an array's `keys`) answers a logged 500;
+   a value without it gets V8's `x.trim is not a function`. Methods whose names other
+   objects have too (`get`, `set`, `has`, `next`; `Buffer`'s and `URL`'s) need a receiver
+   typed as that class.
+5. **Objects with internal slots.** `Date`, `Map`, `Set`, their iterators and Node's
+   objects (`Buffer`, `URL`, `URLSearchParams`, `Hash`) are an `Object` with a `ClassRef`
+   variant (`Date(f64)`, `Collection`, `Iterator`, `Node`), as the specification gives them
+   internal slots: identity, `typeof` `'object'` and no own properties come for free, and
+   only the places that read the slot (ToPrimitive, JSON, `util.inspect`, the serializer,
+   `instanceof`, iteration) changed. A `Map`'s table is the specification's list with
+   holes, so an iterator is a position and iteration stays live as in V8.
+
+Exactness is shown by generated inputs compared with Node in
+`runtime/tests/{builtins,dates,collections,arrays,node}.rs` and by the five `stdlib-*`
+difftest apps. Where V8 or Node changed between versions, Node 26 is the reference: `sort`
+follows V8 14.6, which sorts fewer than 8 elements in place by binary insertion (Node 22
+and 24 run TimSort's runs there and call the comparator with other pairs), and the case
+mappings are Unicode 18.0's; the tests and cases CI runs on Node 22 avoid those inputs.
+
+Rejected:
+
+- **One IR node and LIR op per built-in**, the pattern before M12: six edits in four crates
+  for every call, and the two backends to keep equal each time.
+- **An embedded JavaScript engine for the standard library.** The
+  [interop spike](design/js-interop-spike.md) measured QuickJS at 4 to 19 times slower than
+  Node per call (V8 would add 44 MB), and its results would be QuickJS's, not V8's.
+- **Rust's standard library and crates used directly for the semantics.** Each differs
+  from V8 somewhere: `f64::round(-0.5)` is `-1` where `Math.round` gives `-0`,
+  `format!("{:.1}", 1.25)` rounds half to even where `toFixed` rounds the tie up,
+  `char::to_uppercase` has no final sigma rule, and `slice::sort_by` calls the comparator
+  with other pairs than V8's TimSort. The runtime ports V8's and Node's own code
+  (`array-sort.tq`, `DoubleToRadixCString`, `ParseES5DateTime`, nbytes' decoders) and
+  checks it against Node.
+- **Matching calls by name** (`x.trim()` on anything): an application's or a package's
+  method of the same name would run the built-in.
+
 ### The request and the response
 
 `@Req()` is the object guards get from `getRequest()`, plus Express's `path` getter and
@@ -1493,14 +1569,15 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 15: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 16: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
 custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
 loops, `switch` and the syntax operations, LIR 8 the module scope and top-level functions,
 LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's defined
 fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecked`, LIR 14
-`Op::Package` and LIR 15 the reads of caught errors)
+`Op::Package` and LIR 15 the reads of caught errors; M12 LIR 16 `Op::Builtin`, one op
+for every standard library call)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -1811,10 +1888,10 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 33 apps match real Nest in engine
-mode (1379/1379 cases at `7720ce8`, the default `nest new` app, the three
+Everything the native backend runs: in difftest, all 38 apps match real Nest in engine
+mode (3900/3900 cases at `74bf5e1`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
-apps and, since 0.5.0, the three M11 apps included), and so do the 16 wiring errors, the 3
+apps, since 0.5.0 the three M11 apps and, on `main`, the five M12 apps included), and so do the 16 wiring errors, the 3
 shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 8
 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
@@ -1822,7 +1899,7 @@ default; `--native` runs the same checks on the native build). In the corpus, th
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, also measured again at `db01ad0`
+in the frontend, also measured again at `74bf5e1` (after M12)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -2114,7 +2191,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-21: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+22: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -2132,7 +2209,8 @@ chains, loops, `switch`, `typeof`, `instanceof`), 14 the module scope (`scope`,
 `functions`), 15 `try`/`catch`/`finally` and caught errors, 16 the request and the
 response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`; M11's version 18 factory
 parameters holding class instances (`Receiver::Local`, `Function.objects`), 19
-`checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`). On the Rust side it is
+`checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`; M12's version 22 `Expr::Builtin`, one node for
+every standard library call). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
