@@ -171,7 +171,8 @@ pub fn class_of(value: &Value) -> Option<String> {
 }
 
 /// A find operator (`In([...])`, `IsNull()`, ...): a `FindOperator` with TypeORM's own
-/// fields, so that `JSON.stringify` writes what Node writes.
+/// fields, so that `JSON.stringify` writes what Node writes (its `"@instanceof"` field
+/// holds a Symbol, which JSON leaves out).
 #[derive(Debug, Clone)]
 pub struct Operator {
     pub kind: String,
@@ -180,8 +181,10 @@ pub struct Operator {
     pub multiple: bool,
 }
 
-const FIND_OPERATOR: &str = "FindOperator";
-const EQUAL_OPERATOR: &str = "EqualOperator";
+/// The classes of operators (`\0`: printing them is refused, `js::node::unprintable`,
+/// as their `"@instanceof"` field holds a Symbol).
+const FIND_OPERATOR: &str = "\u{0}FindOperator";
+const EQUAL_OPERATOR: &str = "\u{0}EqualOperator";
 
 fn operator_value(kind: &str, value: Value, use_parameter: bool, multiple: bool) -> Value {
     let class = if kind == "equal" {
@@ -360,4 +363,49 @@ pub fn hydrate(
         }
     }
     Ok(entities)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operators_serialize_like_typeorm_and_are_not_printed() {
+        let _realm = crate::realm::enter();
+        let operator = call("In", vec![Value::array(vec![Value::Number(1.0)])]).unwrap();
+        let json = js::json::stringify(&operator).unwrap().unwrap();
+        assert_eq!(
+            json.to_string_lossy(),
+            r#"{"_type":"in","_value":[1],"_useParameter":true,"_multipleParameters":true}"#
+        );
+        let not = call("Not", vec![operator.clone()]).unwrap();
+        let parsed = operator_of(&not).unwrap();
+        assert_eq!(parsed.child().unwrap().kind, "in");
+        assert!(parsed.final_multiple() && parsed.final_use_parameter());
+        let holder = Value::object(vec![("where", Value::object(vec![("id", not)]))]);
+        assert!(js::node::unprintable(&holder).is_some());
+        assert!(js::node::unprintable(&class_value("User")).is_some());
+        assert_eq!(class_of(&class_value("User")).as_deref(), Some("User"));
+    }
+
+    #[test]
+    fn date_columns_hydrate_like_date_utils() {
+        assert_eq!(zeroless(1843, 4), "1843");
+        assert_eq!(zeroless(12345, 4), "2345");
+        assert_eq!(zeroless(7, 2), "07");
+        let column = Column {
+            property: "d".into(),
+            database: "d".into(),
+            kind: "date".into(),
+            primary: false,
+            uuid: false,
+            virtual_column: false,
+        };
+        let _realm = crate::realm::enter();
+        let value = hydrated(Value::date(-4_102_444_800_000.0), &column);
+        let Value::String(text) = value else {
+            panic!("no string")
+        };
+        assert_eq!(text.to_string_lossy(), "1840-01-01");
+    }
 }

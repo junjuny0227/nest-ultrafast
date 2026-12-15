@@ -38,7 +38,9 @@ const OPTIONS_TOKEN = { kind: 'string', value: 'TYPEORM_MODULE_OPTIONS' };
 // results of difftest/apps/orm-typeorm-* are the same with 0.3.31 and 1.1.3 (the Node
 // oracle's statement log and responses compared line by line at M13 T1).
 const TYPEORM_RANGES = ['>=0.3.31 <0.4.0', '>=1.1.3 <2.0.0'];
-const PG_RANGE = '>=8.23.1 <9.0.0';
+// pg 8.21.0 (scrape-dojo's) sends and parses the same for these forms: difftest/apps/
+// orm-typeorm-basic and orm-typeorm-read with pg 8.21.0 matched their Node oracles (M13 T2).
+const PG_RANGE = '>=8.21.0 <9.0.0';
 
 /** The find methods of `Repository` the runtime reproduces. */
 const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail', 'count', 'countBy', 'exists', 'existsBy'];

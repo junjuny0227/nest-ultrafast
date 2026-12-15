@@ -567,6 +567,15 @@ pub fn unprintable(value: &Value) -> Option<String> {
                     if object.thrown().is_some() && depth > 0 {
                         return Some("printing a caught error inside another value".to_owned());
                     }
+                    // An object a package keeps for the application (a TypeORM find
+                    // operator, an entity class where `entities` lists it): Node prints
+                    // fields of it (Symbol values, the class itself) it does not have.
+                    if object
+                        .class_name()
+                        .is_some_and(|name| name.starts_with('\u{0}'))
+                    {
+                        return Some("printing a value a package holds for the application (TypeORM's find operators and entity classes): its Symbol-valued and function fields are not reproduced".to_owned());
+                    }
                     if let Some(node) = object.node()
                         && !matches!(node, NodeObject::Buffer(_))
                     {
