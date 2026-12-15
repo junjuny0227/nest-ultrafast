@@ -23,6 +23,11 @@ pub enum Thrown {
     /// Any other error, a `TypeError` for example. Nest answers
     /// `{"statusCode":500,"message":"Internal server error"}` and logs it.
     Error(JsError),
+    /// A string thrown or rejected with instead of an `Error`: eventemitter2's
+    /// `emitAsync('error')` without an `'error'` listener rejects with
+    /// `"Uncaught, unspecified 'error' event."`. It is no instance of any class,
+    /// `String(e)` is the string itself and its `message`, `name` are `undefined`.
+    String(JsString),
     /// Request input that nest-ultrafast cannot handle the way Node would. It answers a
     /// 500 and logs why, instead of answering something different from Nest.
     Unsupported(String),
@@ -262,7 +267,7 @@ impl Thrown {
                     || (name == "JsonWebTokenError"
                         && matches!(class, "TokenExpiredError" | "NotBeforeError"))
             }
-            Thrown::Unsupported(_) => false,
+            Thrown::String(_) | Thrown::Unsupported(_) => false,
         }
     }
 
@@ -301,6 +306,18 @@ impl Thrown {
                     _ => Value::from_object(Object::caught_stack(Arc::clone(self))),
                 })
             }
+            Thrown::String(text) => match read {
+                // `String.prototype` has neither property.
+                CaughtRead::Message | CaughtRead::Name => Ok(Value::Undefined),
+                CaughtRead::String => Ok(Value::String(text.clone())),
+                // Node: `e.getStatus is not a function` (V8's text); the stack only a
+                // `Logger` line prints.
+                CaughtRead::Status | CaughtRead::Response | CaughtRead::Stack => {
+                    Err(Thrown::Unsupported(format!(
+                        "reading a caught string (`{text}`) as an HttpException or by its stack"
+                    )))
+                }
+            },
             Thrown::Unsupported(_) => Err(Thrown::Unsupported(
                 "reading a value that is not a caught error".to_owned(),
             )),
@@ -326,7 +343,8 @@ impl Thrown {
                 })
             }
             Thrown::Error(error) if error.exact => Some(error.text.clone()),
-            Thrown::Error(_) | Thrown::Unsupported(_) => None,
+            // A string's own text is read by [`Thrown::read`]: this is an error's.
+            Thrown::Error(_) | Thrown::String(_) | Thrown::Unsupported(_) => None,
         }
     }
 
@@ -368,7 +386,7 @@ impl Thrown {
                 .iter()
                 .map(|(key, inspected)| (*key, Shown::Inspected(inspected.clone())))
                 .collect(),
-            Thrown::Unsupported(_) => return None,
+            Thrown::String(_) | Thrown::Unsupported(_) => return None,
         };
         Some(Printed { header, entries })
     }
@@ -384,6 +402,7 @@ impl Thrown {
                 "{} (nest-ultrafast's wording: Node's text may differ)",
                 error.text
             ),
+            Thrown::String(text) => format!("{text} (a string thrown instead of an Error)"),
             Thrown::Unsupported(what) => format!("nest-ultrafast does not support {what} yet"),
         }
     }
@@ -392,7 +411,7 @@ impl Thrown {
     pub fn reply(&self) -> (u16, Value) {
         match self {
             Thrown::Http { status, body, .. } => (*status, body.clone()),
-            Thrown::Error(_) | Thrown::Unsupported(_) => (
+            Thrown::Error(_) | Thrown::String(_) | Thrown::Unsupported(_) => (
                 500,
                 Value::object(vec![
                     ("statusCode", Value::Number(500.0)),
@@ -678,6 +697,44 @@ mod tests {
         let made = Thrown::new_error("Error", Some(&Value::str(""))).ok();
         assert!(
             matches!(made, Some(Thrown::Error(text)) if text.text() == "Error" && text.is_exact())
+        );
+    }
+
+    #[test]
+    fn a_caught_string_keeps_its_kind() {
+        let _realm = crate::realm::enter();
+        let text = "Uncaught, unspecified 'error' event.";
+        let thrown = Arc::new(Thrown::String(JsString::from(text)));
+        // No class of any prototype chain: `e instanceof Error` is false in Node.
+        for class in ["Error", "TypeError", "HttpException", "IntrinsicException"] {
+            assert!(!thrown.is_instance_of(class), "{class}");
+        }
+        assert!(thrown.catchable());
+        // `String(e)` is the string; `e.message`, `e.name` are `undefined`.
+        assert!(
+            thrown
+                .read(CaughtRead::String)
+                .unwrap()
+                .strict_equals(&Value::str(text))
+        );
+        for read in [CaughtRead::Message, CaughtRead::Name] {
+            assert!(matches!(thrown.read(read), Ok(Value::Undefined)));
+        }
+        for read in [CaughtRead::Status, CaughtRead::Response, CaughtRead::Stack] {
+            assert!(matches!(thrown.read(read), Err(Thrown::Unsupported(_))));
+        }
+        // Printing it is refused, `typeof` is `'string'`, Nest answers a 500.
+        assert!(thrown.printed().is_none() && thrown.text().is_none());
+        let value = caught((*thrown).clone());
+        assert!(crate::js::syntax::type_of(&value).strict_equals(&Value::str("string")));
+        assert!(
+            crate::js::syntax::instance_of_error(&value, "Error")
+                .strict_equals(&Value::Bool(false))
+        );
+        assert!(matches!(rethrown(&value), Thrown::String(_)));
+        assert_eq!(
+            thrown.describe(),
+            r#"500 {"statusCode":500,"message":"Internal server error"}"#
         );
     }
 

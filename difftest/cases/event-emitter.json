@@ -28,5 +28,13 @@
   {"name": "GET /orders has no route: no event", "method": "GET", "path": "/orders", "stdout": true},
   {"name": "three orders at once: each emits its listeners in order (responses compared as a set)", "method": "POST", "path": "/orders", "headers": {"content-type": "application/json"}, "body": "{\"item\":\"same\",\"total\":1}", "stdout": true, "concurrent": 3},
   {"name": "journal after them", "method": "GET", "path": "/audit/journal", "stdout": true},
-  {"name": "the next order is #7: nothing was lost", "method": "POST", "path": "/orders", "headers": {"content-type": "application/json"}, "body": "{\"item\":\"last\",\"total\":7}", "stdout": true}
+  {"name": "the next order is #7: nothing was lost", "method": "POST", "path": "/orders", "headers": {"content-type": "application/json"}, "body": "{\"item\":\"last\",\"total\":7}", "stdout": true},
+  {"name": "emit('error') caught: eventemitter2's Error, its text read exactly", "method": "POST", "path": "/audit/emit/caught", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"error\"}", "stdout": true},
+  {"name": "emit('error', 'a string') caught: the same Error, not the payload", "method": "POST", "path": "/audit/emit/caught", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"error\",\"payload\":\"boom\"}", "stdout": true},
+  {"name": "emit of an event nobody listens to, in a try: false, nothing caught", "method": "POST", "path": "/audit/emit/caught", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"nothing\"}", "stdout": true},
+  {"name": "emitAsync('error') caught: a plain string, no Error (instanceof false, message/name undefined, String(e) the string)", "method": "POST", "path": "/audit/emit-async/caught", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"error\"}", "stdout": true},
+  {"name": "emitAsync without listeners in a try resolves to []", "method": "POST", "path": "/audit/emit-async/caught", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"nothing\"}", "stdout": true},
+  {"name": "emitAsync('error') caught, only instanceof: the string is no Error", "method": "POST", "path": "/audit/emit-async/kind", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"error\"}", "stdout": true},
+  {"name": "emitAsync('error') caught, narrowed: the string is no Error and no HttpException", "method": "POST", "path": "/audit/emit-async/narrowed", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"error\"}", "stdout": true},
+  {"name": "emitAsync('error') caught and thrown again: a 500", "method": "POST", "path": "/audit/emit-async/rethrown", "headers": {"content-type": "application/json"}, "body": "{\"event\":\"error\"}", "stdout": true}
 ]

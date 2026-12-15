@@ -19,6 +19,15 @@ pub fn type_of(value: &Value) -> Value {
         Value::Bool(_) => "boolean",
         Value::Number(_) => "number",
         Value::String(_) => "string",
+        // A caught string is held by an object that stands for it.
+        Value::Object(object)
+            if matches!(
+                object.borrow().thrown().map(|thrown| &**thrown),
+                Some(crate::exception::Thrown::String(_))
+            ) =>
+        {
+            "string"
+        }
         Value::Null
         | Value::Array(_)
         | Value::Object(_)

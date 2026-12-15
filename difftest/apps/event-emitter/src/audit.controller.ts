@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, Post } from '@nestjs/common';
 import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
 import { JournalService } from './journal/journal.service';
 import type { Order } from './orders/order';
@@ -33,5 +33,73 @@ export class AuditController {
   async emitAsync(@Body('event') event: string) {
     const results = await this.events.emitAsync(event);
     return { event, results };
+  }
+
+  // What emit() throws and emitAsync() rejects with, caught: emit('error') without a
+  // listener throws an Error, emitAsync('error') rejects with a plain string.
+  @Post('emit/caught')
+  emitCaught(@Body('event') event: string, @Body('payload') payload: unknown) {
+    try {
+      return { delivered: this.events.emit(event, payload) };
+    } catch (e: any) {
+      return {
+        error: e instanceof Error,
+        http: e instanceof HttpException,
+        string: String(e),
+        message: e.message,
+        name: e.name,
+        either: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
+  @Post('emit-async/caught')
+  async emitAsyncCaught(@Body('event') event: string) {
+    try {
+      return { results: await this.events.emitAsync(event) };
+    } catch (e: any) {
+      return {
+        error: e instanceof Error,
+        http: e instanceof HttpException,
+        typeError: e instanceof TypeError,
+        string: String(e),
+        template: `${e}`,
+        toString: e.toString(),
+        message: e.message,
+        name: e.name,
+        optional: e?.message,
+        either: e instanceof Error ? e.message : String(e),
+      };
+    }
+  }
+
+  // Only what kind of value it is: no text read.
+  @Post('emit-async/kind')
+  async emitAsyncKind(@Body('event') event: string) {
+    try {
+      return { results: await this.events.emitAsync(event) };
+    } catch (e) {
+      return { error: e instanceof Error, http: e instanceof HttpException };
+    }
+  }
+
+  @Post('emit-async/narrowed')
+  async emitAsyncNarrowed(@Body('event') event: string) {
+    try {
+      return { results: await this.events.emitAsync(event) };
+    } catch (e) {
+      const text = e instanceof Error ? e.message : String(e);
+      if (e instanceof HttpException) return { status: e.getStatus(), text };
+      return { text };
+    }
+  }
+
+  @Post('emit-async/rethrown')
+  async emitAsyncRethrown(@Body('event') event: string) {
+    try {
+      return { results: await this.events.emitAsync(event) };
+    } catch (e) {
+      throw e;
+    }
   }
 }

@@ -79,6 +79,11 @@ fn caught(value: &Value) -> Option<std::sync::Arc<Thrown>> {
 pub fn not_printed(thrown: &Thrown) -> String {
     let text = match thrown {
         Thrown::Error(error) => error.text().to_owned(),
+        Thrown::String(text) => {
+            return format!(
+                "printing a caught string (`{text}`) that was thrown instead of an Error"
+            );
+        }
         other => other.describe(),
     };
     format!(

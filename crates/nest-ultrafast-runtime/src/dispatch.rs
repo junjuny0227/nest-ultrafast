@@ -309,6 +309,10 @@ pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
         Thrown::Error(error) => {
             log::nest(Level::Error, "ExceptionsHandler", error.text());
         }
+        // `logger.error(exception)` of a string prints the string.
+        Thrown::String(text) => {
+            log::nest(Level::Error, "ExceptionsHandler", &text.to_string_lossy());
+        }
         Thrown::Unsupported(what) => {
             eprintln!(
                 "nest-ultrafast: answered {} {} with a 500: nest-ultrafast does not support {what} yet",

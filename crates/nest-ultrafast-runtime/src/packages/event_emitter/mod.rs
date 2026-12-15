@@ -6,7 +6,8 @@
 //! event name, in the order they were added (`prependListener` puts one first).
 //! `emit(event, ...args)` calls each listener of the event synchronously with `args`,
 //! in that order (on a copy of the list), and returns whether there was one; with
-//! none for `'error'` it throws eventemitter2's `Uncaught, unspecified 'error' event.`.
+//! none for `'error'` it throws eventemitter2's `Error: Uncaught, unspecified 'error'
+//! event.` (`emitAsync` rejects with that message as a plain string instead).
 //! `emitAsync(event, ...args)` calls them the same way and returns
 //! `Promise.all` of what they returned.
 //!
@@ -127,9 +128,8 @@ impl EventEmitter {
         };
         let listeners = self.listeners(&event)?;
         if listeners.is_empty() && event.strict_equals(&Value::str("error")) {
-            // `Promise.reject(...)` of what `emit` throws.
             return Ok(Value::Promise(js::promise::Promise::settled(Err(
-                unhandled_error(&args)?,
+                unhandled_rejection(&args)?,
             ))));
         }
         let results = listeners
@@ -152,18 +152,32 @@ impl EventEmitter {
 }
 
 /// What eventemitter2 throws for an `'error'` event nobody listens to: the payload if
-/// it is an `Error`, else `new Error("Uncaught, unspecified 'error' event.")` (from
-/// `emitAsync` a rejection with that string). Nest answers both with a 500. An object
-/// payload (which could be an `HttpException`) is not reproduced.
+/// it is an `Error`, else `new Error("Uncaught, unspecified 'error' event.")` (its
+/// source's message, so exact). Nest answers both with a 500. An object payload (which
+/// could be an `HttpException`) is not reproduced.
 fn unhandled_error(args: &[Value]) -> Result<Thrown, Thrown> {
+    check_payload(args)?;
+    Ok(Thrown::exact_error(format!("Error: {UNHANDLED}")))
+}
+
+/// What `emitAsync` rejects with for an `'error'` event nobody listens to: the payload
+/// if it is an `Error`, else `Promise.reject("Uncaught, unspecified 'error' event.")`,
+/// a plain string and no `Error`.
+fn unhandled_rejection(args: &[Value]) -> Result<Thrown, Thrown> {
+    check_payload(args)?;
+    Ok(Thrown::String(JsString::from(UNHANDLED)))
+}
+
+/// eventemitter2's message for an unhandled `'error'` event.
+const UNHANDLED: &str = "Uncaught, unspecified 'error' event.";
+
+fn check_payload(args: &[Value]) -> Result<(), Thrown> {
     if args.first().is_some_and(Value::is_object) {
         return Err(Thrown::unsupported(
             "`emit('error', object)` without an 'error' listener".to_owned(),
         ));
     }
-    Ok(Thrown::error(
-        "Uncaught, unspecified 'error' event.".to_owned(),
-    ))
+    Ok(())
 }
 
 /// Nest's listener: `(...args) => this.wrapFunctionInTryCatchBlocks(instance, method,
@@ -189,6 +203,8 @@ fn call(listener: Listener, args: Vec<Value>) -> Value {
 fn describe(thrown: &Thrown) -> String {
     match thrown {
         Thrown::Error(error) => error.text().to_owned(),
+        // `error.message` of a string: `logger.error(undefined, undefined)`.
+        Thrown::String(_) => "undefined".to_owned(),
         Thrown::Unsupported(message) => message.clone(),
         other => other.describe(),
     }
@@ -333,6 +349,22 @@ mod tests {
             json::stringify(&log).unwrap().unwrap().to_string_lossy(),
             r#"["first.on(2)","a.on(2)","c.on(2)"]"#
         );
+    }
+
+    #[test]
+    fn an_unhandled_error_event_throws_an_error_and_rejects_with_a_string() {
+        let _realm = crate::realm::enter();
+        let e = emitter();
+        let thrown = e.emit(vec![Value::str("error"), Value::str("boom")]);
+        assert!(
+            matches!(&thrown, Err(Thrown::Error(error)) if error.is_exact()
+                && error.text() == "Error: Uncaught, unspecified 'error' event.")
+        );
+        let Value::Promise(rejected) = e.emit_async(vec![Value::str("error")]).unwrap() else {
+            panic!()
+        };
+        assert!(matches!(rejected.result(), Some(Err(Thrown::String(text)))
+                if text.to_string_lossy() == "Uncaught, unspecified 'error' event."));
     }
 
     #[test]
