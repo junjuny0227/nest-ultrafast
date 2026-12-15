@@ -41,7 +41,7 @@ The difftest covers every kind of exception body: no message, a message, a descr
 | `@UseFilters(...)` on a controller or handler | [NU0001](../diagnostics#nu0001) |
 | `APP_FILTER` providers | [NU0005](../diagnostics#nu0005) |
 | `app.useGlobalFilters(...)` and the other bootstrap calls not listed under NU0006 | [NU0006](../diagnostics#nu0006) |
-| `throw` of anything but `new <HttpException class>(...)`, `new Error(message)` and its six standard subclasses, or a caught error (`throw 'text'`, an application class that `extends Error`); reading the text of a caught error that TypeScript does not know to be an `HttpException` (`err.message`, `err.stack`, passing it to a `Logger`) | [NU0004](../diagnostics#nu0004) |
+| `throw` of anything but `new <HttpException class>(...)`, `new Error(message)` and its six standard subclasses, or a caught error (`throw 'text'`, an application class that `extends Error`); other properties of a caught error (`err.code`), passing it to a function or storing it (since M11, on `main`, `err.message`, `err.name`, `String(err)` and printing it with a `Logger` or `console` are read exactly or refused at run time) | [NU0004](../diagnostics#nu0004) |
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet

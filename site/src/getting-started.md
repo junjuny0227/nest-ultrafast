@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.4.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. 0.4.0 adds M10: the core blockers of the real apps that reach their modules, and `@nestjs/swagger`'s decorators. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.4.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. 0.4.0 adds M10: the core blockers of the real apps that reach their modules, and `@nestjs/swagger`'s decorators. M11 (authentication with `@nestjs/jwt` and `@nestjs/passport`, caught errors) is on `main` and not released yet. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -139,7 +139,7 @@ An installed CLI finds the frontend in the `nest-ultrafast` package and the engi
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-The result is the same `<app>/dist/app`, run the same way, and answers the same: all 30 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
+The result is the same `<app>/dist/app`, run the same way, and answers the same: all 33 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
 
 **When to use it.** On the [benchmark](./benchmarks), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build.
 

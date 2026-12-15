@@ -127,11 +127,24 @@ Route handlers, provider and controller methods, lifecycle hooks and field initi
 Since 0.4.0 (M10), each with V8's semantics in both build modes:
 
 - **everyday syntax:** optional chaining (`a?.b`, `a?.[k]`, `a?.m()`), destructuring in `const`/`let`, `for...of` and parameters (with defaults and rest), parameter defaults, array spreads, `for`, `while`, `do...while`, `for...of` over arrays and strings with `break`/`continue`, `switch`, `typeof`, `instanceof`, `== null`;
-- **errors:** `try`/`catch`/`finally` with JavaScript's order across `await`, and `throw new Error(message)` (and `TypeError`, `RangeError`, ...), answered with Nest's 500. A caught error can be thrown again, tested with `instanceof`, and read (`getStatus()`, `getResponse()`, `message`, `name`) where TypeScript knows it is an `HttpException`; any other read of it is reported, because its text comes from V8 or a package;
+- **errors:** `try`/`catch`/`finally` with JavaScript's order across `await`, and `throw new Error(message)` (and `TypeError`, `RangeError`, ...), answered with Nest's 500. A caught error can be thrown again, tested with `instanceof`, and read (`getStatus()`, `getResponse()`, `message`, `name`) where TypeScript knows it is an `HttpException`;
 - **the module scope:** module-level `const`s (evaluated once at startup in Node's load order), `enum`s, the enums of `@nestjs/common`, and top-level functions;
 - **class shape:** constructor bodies of providers and controllers, getters, static fields and methods, and inheritance between the application's classes (`super(...)`, `super.method()`);
 - **Nest's `Logger`:** a field `logger = new Logger(X.name)` of a provider or controller and its `log`/`error`/`warn`/`debug`/`verbose`/`fatal` lines, with arguments typed as strings, numbers, booleans, `null` or `undefined`;
 - **the request and the response** of `@Req()` and `@Res()` (see [`NU0003`](#nu0003)): the response only as the receiver of its methods, called as a statement (`res.status(201).json(value);`).
+
+Since M11 (on `main`, not released yet):
+
+- **caught errors, exact or refused:** on any `catch` binding, `e.message`, `e.name`, `String(e)`, `` `${e}` ``, `e.toString()`, `e?.message`, and the binding as an argument of a `Logger` line (`this.logger.error('failed', e)`, `this.logger.error(e)`, and `e.stack` as the second of two arguments of `error()`) or of `console`. At run time the text is Node's for an `HttpException`, an error the application made and the errors of ported packages (jsonwebtoken's, passport's, `ConfigService.getOrThrow()`'s); for an error whose text V8 composes, the request answers a 500 and the log line says so ([known differences](./compatibility#behavior-that-is-not-reproduced)). Other properties (`e.code`), passing the binding to a function, storing it and `typeof e` are still reported;
+- **names of built-in prototypes** read on a value typed `any` (`payload.sub`, `.at`, `.includes`): the property of a plain object, as in V8, or a 500 with a log line where V8 would give the prototype's function; names of `Object.prototype` (`toString`, `constructor`) are still reported;
+- **factory parameters holding class instances:** `useFactory: (config: ConfigService) => ...` calls the methods of what `inject` gives it ([`NU0005`](#nu0005)).
+
+```txt
+error[NU0004]: `e.code` of a caught error is not supported: it can be thrown again (`throw e`), tested with `instanceof`, read with `message`, `name`, `String(e)`, `` `${e}` `` and `toString()` (and `getStatus()`, `getResponse()` where it is an HttpException), and printed by `console` and `Logger`; other uses (other properties, passing it to a function or storing it) are not supported yet
+  --> src/errors.controller.ts:17:14
+```
+
+(From the test fixture `unsupported-exceptions`, at `6ddc6c5`.)
 
 ```txt
 error[NU0004]: the `**` operator is not supported yet
@@ -154,7 +167,7 @@ error[NU0005]: `durable` in a custom provider is not supported yet
   --> src/app.module.ts:7:62
 ```
 
-After resolving the modules, the build also reports what only the resolution can say, for example a value injected where the code calls methods (`useValue: mockService` for a class type).
+After resolving the modules, the build also reports what only the resolution can say, for example a value injected where the code calls methods (`useValue: mockService` for a class type). Since M11 a factory may take class instances: a parameter typed with a class (`(config: ConfigService) => ...`) gets the instance `inject` names and may call its methods; an instance given to a parameter the factory reads as a value, or a value given to one whose methods it calls, is reported here.
 
 ## NU0006: unsupported bootstrap {#nu0006}
 
@@ -228,7 +241,7 @@ error[NU0007]: setters are not supported yet
   --> src/cats.service.ts:12:3
 ```
 
-Also: extending a class of a package or a mixin (`extends AuthGuard('jwt')`: `only a class of this application can be extended here`), decorated methods of a base class, injection decorators of packages (`@InjectRepository`), and services of packages without support (`JwtService`).
+Also: extending a class of a package or a mixin other than `PassportStrategy()` and `AuthGuard()` of [`@nestjs/passport`](./packages#nestjs-passport) (`only a class of this application can be extended here`), replacing `getRequest()`, `getResponse()`, `getAuthenticateOptions()`, `logIn()` or `options` of `AuthGuard()`, decorated methods of a base class, injection decorators of packages (`@InjectRepository`), and services of packages without support.
 
 ## NU0008: project setup {#nu0008}
 
@@ -308,6 +321,30 @@ error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nest
 ```
 
 Every compiler plugin is diagnosed with the tsc or webpack builder, which runs it into the emitted JavaScript; with the swc builder the plugin only writes `metadata.ts`, and the build accepts it.
+
+Since M11 (on `main`) the swagger arguments may also read literal values through shorthand properties, spreads of object literals, array elements at a literal index, a regular expression's `source` and `flags`, `+` of primitives and spreads of array-literal `const`s ([packages](./packages#nestjs-swagger)). Their neighbours stay located; from the fixture `crates/nest-ultrafast-cli/tests/fixtures/swagger-values` (at `6ddc6c5`, three of its ten, `help` lines left out):
+
+```txt
+error[NU0010]: `@ApiProperty()`: `OPTIONS` is not a string, number or boolean: `+` takes only those here (it converts other values by calling their methods, or throws)
+  --> src/rejected.dto.ts:20:45
+error[NU0010]: `@ApiProperty()`: `...ROLE_SET` iterates a value that is not known to be an array when this decorator runs: nest-ultrafast spreads array literal `const`s here
+  --> src/rejected.dto.ts:23:25
+error[NU0010]: `@ApiProperty()`: `REGEX.UK_POSTCODE.global`: nest-ultrafast reads only `source` and `flags` of a regular expression here
+  --> src/rejected.dto.ts:32:27
+```
+
+For [`@nestjs/passport`](./packages#nestjs-passport) (M11), from the fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-passport` (at `6ddc6c5`, four of its eight, `help` lines left out):
+
+```txt
+error[NU0010]: `AuthGuard()` without a strategy name is not supported yet: name the strategy (`AuthGuard('jwt')`); the default strategy of `PassportModule.register()` is read per module when the guard is created
+  --> src/app.module.ts:54:14
+error[NU0010]: `AuthGuard([...])` with several strategies is not supported yet
+  --> src/app.module.ts:60:24
+error[NU0010]: `BaseStrategy` is not a strategy nest-ultrafast supports: it reads `Strategy` of passport-jwt and passport-local (other strategies, such as OAuth ones, are not supported yet)
+  --> src/app.module.ts:7:54
+error[NU0010]: `secretOrKeyProvider` is not supported yet: nest-ultrafast verifies tokens with `secretOrKey` (HMAC: HS256, HS384, HS512)
+  --> src/app.module.ts:18:7
+```
 
 For `@nestjs/config` and `@nestjs/observe` (M9), among others:
 

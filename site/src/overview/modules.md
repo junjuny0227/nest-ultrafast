@@ -56,7 +56,7 @@ error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerServ
            - If CatsService is exported from a separate @Module, is that module imported within AppModule?
 ```
 
-`node difftest/wiring.mjs` starts real Nest on each wiring fixture and checks that the build reports the same text: 14/14 match. See [Verification](../verification).
+`node difftest/wiring.mjs` starts real Nest on each wiring fixture and checks that the build reports the same text: 16/16 match. See [Verification](../verification).
 
 ## What fails the build
 

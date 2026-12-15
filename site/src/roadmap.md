@@ -60,17 +60,26 @@ The owner weighed the two inputs of the 0.3.0 round (interop would be an upper b
 17. **[`@nestjs/swagger`](./packages#nestjs-swagger)'s decorators**, metadata only, under the version policy (`>=12.1.3 <13.0.0`; `swagger`). `SwaggerModule.setup()` stays [`NU0006`](./diagnostics#nu0006).
 18. **The real-app corpus measured again** at `544d7df`: the 7 apps went from 1,992 to 1,095 diagnostics, still 0 of 42 build, and 344 `NU0004` that the removed ones hid surfaced ([the numbers](./verification#m10-the-7-apps)). The difftest grew to 30 apps, 1104/1104 in both modes.
 
+## M11: authentication {#m11}
+
+The owner chose the next run on 2026-12-15 from the M10 measurement: authentication first, then reading caught errors and the swagger over-rejections. It is done on `main` and **not released yet** (0.4.0 is the latest release):
+
+19. **[`@nestjs/jwt`](./packages#nestjs-jwt)** with HMAC secrets (HS256, HS384, HS512): jsonwebtoken 9 ported to the runtime and compared with it in Node, 9.0.2 checked as well; `JwtModule.registerAsync()` with factories that call `config.get()` on the `ConfigService` they inject, which application factories can do too now (`jwt`).
+20. **[`@nestjs/passport`](./packages#nestjs-passport)** with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate`, `handleRequest`), `req.user` (`passport`).
+21. **Caught errors, exact or refused**: `e.message`, `String(e)` and `logger.error('failed', e)` answer Node's text where the binary knows it and a 500 with a log line where V8 wrote it; printed without V8's stack frames, a documented [difference](./compatibility#behavior-that-is-not-reproduced) (`caught-errors`). `payload.sub` on a value typed `any` reads the property, or is refused where V8 would give a string's method.
+22. **The `@nestjs/swagger` argument over-rejections**: shorthand properties, spreads, array elements, `+` of strings and numbers, spreads of array-literal constants.
+23. **The real-app corpus measured again** at `db01ad0`: the 7 apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39, still 0 of 42 build ([the numbers](./verification#m11-the-7-apps)). The difftest grew to 33 apps, 1340/1340 in both modes; JSON Web Tokens are compared by verifying them, not masked ([how](./verification#json-web-tokens)).
+
 ## Next
 
-The owner decides the next run. Its candidates, from the M10 measurement:
+The owner decides the next run. Its candidates, from the M11 measurement:
 
-- **`@nestjs/jwt` and `@nestjs/passport`.** Passport needs `extends AuthGuard('jwt')`, now 10 `NU0007` in 3 of the 7 apps.
+- **The JavaScript standard library and the ORMs.** "This call is not supported yet" is 548 of the 7 apps' 1,042 diagnostics (methods of strings, arrays, `Map`/`Set` and `Date`, Prisma and TypeORM); then `new` of classes of packages or of JavaScript (90) and functions other than the `find`/`filter`/`map` callbacks (84).
+- **The core bootstrap calls** that stop most apps at `main.ts`: other code in `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements (10).
+- **Packages by apps blocked**: `@nestjs/schedule` (24) and `@nestjs/throttler` (18).
+- **Cheap auth leftovers**: passport-anonymous, `AuthGuard([...])` with several strategies (2 apps), a caught error passed to an application helper or stored.
 - **A version floor for e-invoice-eu**, the closest app (29 diagnostics, no services): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the floors 12.6.2 and 12.1.3. A lower floor needs a difftest at that version first.
 - **`SwaggerModule.setup()`**: whether to serve the OpenAPI document, which means reproducing what `SwaggerModule` builds from the metadata.
-- **Reading caught errors**: `e.message` of an error that is not an `HttpException` (83 sites in the 7 apps' sources) and passing it to a `Logger` (59) are the commonest forms still rejected; their text is V8's or a package's.
-- **The likely over-rejections** of the `@nestjs/swagger` argument check (string concatenations in a `description`, reads through an `export *` barrel).
-
-Then **M11**: the JavaScript standard library (`Date`, `Map`/`Set`, string and array methods) and the ORMs the apps call most (Prisma 133 and TypeORM 92 of the 554 "this call is not supported yet" diagnostics).
 
 Later: **exception filters** and the core bootstrap calls the corpus now shows (`app.use()` middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on `bootstrap()`, other HTTP adapters), server-sent events and standalone application contexts; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 

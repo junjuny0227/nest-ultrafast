@@ -60,7 +60,7 @@ Each layer owns one kind of knowledge, so when a behavior is wrong there is one 
 
 ## The IR boundary
 
-The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 17; M10 added versions 13 to 17), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
+The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 21; M10 added versions 13 to 17, M11 versions 18 to 21), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.
@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
 - **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
-- **What it runs today.** All 30 difftest apps match real Nest in engine mode (1104/1104 cases, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps and, since 0.4.0, the seven apps of M10 included), and so do the 14 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 49 startup scenarios and the 5 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
+- **What it runs today.** All 33 difftest apps match real Nest in engine mode (1340/1340 cases at `6ddc6c5`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10 and, on `main`, the three of M11 included), and so do the 16 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 51 startup scenarios and the 6 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
 - **What it costs.** An engine build takes about as long as the TypeScript frontend (0.51 to 0.57 s for the four apps of the [benchmark](./benchmarks)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches. It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the benchmark, the most on the route with the most application code per request.
 
 ::: info Opt-in in M6, the default since M7
@@ -145,13 +145,13 @@ M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; th
 | `router.rs`, `path_pattern.rs` | Express 5 matching; path-to-regexp 8 syntax for `setGlobalPrefix()` exclusions |
 | `querystring.rs`, `body.rs`, `request.rs` | `req.query`, Nest's default JSON and urlencoded parsers, what `@Param`/`@Query`/`@Body`/`@Headers` read |
 | `pipes.rs`, `pipeline.rs`, `validation.rs` | parse pipes, the router execution context (guards, interceptors, pipes), `ValidationPipe` |
-| `exception.rs`, `dispatch.rs`, `express.rs` | `BaseExceptionFilter`, route dispatch and 404s, `res.send` (content types, `ETag`, freshness, `HEAD`); since M10 caught errors and `try`/`catch`/`finally` completions |
+| `exception.rs`, `dispatch.rs`, `express.rs` | `BaseExceptionFilter`, route dispatch and 404s, `res.send` (content types, `ETag`, freshness, `HEAD`); since M10 caught errors and `try`/`catch`/`finally` completions, since M11 their text, exact or refused, and how `util.inspect` prints them |
 | `response.rs` | the response object of `@Res()` (M10): Express 5's `status`, headers, `cookie`, `json`, `send`, `end`, `redirect` (with `Accept` negotiation) and `sendStatus` |
 | `scope.rs` | module-level values (M10): `const`s, enums and static fields, evaluated once at startup in Node's load order |
 | `di.rs`, `realm.rs` | Nest's DI container; the realm lock |
 | `js/` | JavaScript values, promises and the microtask queue, `console.log` (`util.inspect`), `JSON`, timers, `randomUUID()` |
 | `serializer.rs` | `ClassSerializerInterceptor` (class-transformer's `instanceToPlain`) |
-| `middleware.rs`, `packages/` | Express's layer stack after the routes; the supported packages |
+| `middleware.rs`, `packages/` | Express's layer stack after the routes; the supported packages (since M11 jsonwebtoken's HMAC port and passport's strategies, reached through `packages::call`) |
 | `signal.rs` | `app.enableShutdownHooks()` |
 
 ### Why JavaScript semantics live in the runtime

@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Six are supported today, two of them since M9 (released in 0.2.0) and `@nestjs/swagger`'s decorators since M10 (released in 0.4.0):
+Since M5, official packages are supported one by one, each by a module of its own. Eight are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), and `@nestjs/jwt` and `@nestjs/passport` since M11 (on `main`, not released yet):
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -15,6 +15,8 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected |
 | `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out |
+| `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) |
+| `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`) and `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used.
 
@@ -24,9 +26,11 @@ Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where 
 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
-  --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0
+  --> src/app.module.ts:9:5
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0
 ```
+
+(The test fixture `unsupported-packages` with the installed `@nestjs/serve-static` faked as 12.0.0, at `6ddc6c5`.)
 
 **Newer versions inside a range are difftested every day.** The [drift workflow](./verification#the-drift-workflow) installs the newest version inside every range, with no lockfile, and runs the difftest in both build modes; a release that answers differently turns it red the day it is published. The fix is then support for the new behavior, or a ceiling below that release.
 
@@ -128,7 +132,34 @@ Their **arguments** run when the class is defined, in every file Node loads, so 
 
 **Not yet:** `SwaggerModule.setup()` and `DocumentBuilder` in `main.ts` ([`NU0006`](./diagnostics#nu0006): the OpenAPI document is not served, so `/api` is Nest's 404), mapped types (`PartialType`, ...), `@ApiLink`, `@ApiDefaultGetter`, and reading `swagger/` metadata with `Reflector`.
 
-`difftest/apps/swagger` (29 cases, both modes, `@nestjs/swagger` 12.1.3) decorates controllers, handlers, an entity and DTOs. It also found a difference in `ValidationPipe`, fixed in both backends: `plainToInstance` creates the DTO with every declared field already defined (`useDefineForClassFields`), which a documented-only field makes visible.
+**Since M11 (on `main`)** the argument check follows literal values further, as Node evaluates them when the class is defined: a property read through an object literal's shorthand (`EXAMPLES = { INDUSTRY }`, also through imports and `export *` barrels) or through spreads of object literals, an array literal's element at a literal index, `source` and `flags` of a regular expression `const`, `+` of strings, numbers and booleans, and spreads of array-literal `const`s (`enum: [...ROLES]`). The spreads assume that the built-in array iterator is not replaced and that the `const` array is not changed after it is defined. Their neighbours stay [`NU0010`](./diagnostics#nu0010) with a precise message (an object or `bigint` operand of `+`, a spread of a `Set` or a string, other properties of a regular expression, an index after a spread or at a hole).
+
+`difftest/apps/swagger` (35 cases, both modes, `@nestjs/swagger` 12.1.3) decorates controllers, handlers, an entity and DTOs, since M11 with every argument shape above. It also found a difference in `ValidationPipe`, fixed in both backends: `plainToInstance` creates the DTO with every declared field already defined (`useDefineForClassFields`), which a documented-only field makes visible.
+
+## @nestjs/jwt
+
+Since M11, on `main` (not released yet). `JwtService` is a thin layer over jsonwebtoken, so the runtime ports jsonwebtoken 9 with HMAC secrets (HS256, HS384, HS512) in its order of checks, with its error messages, its claim order and `ms` for `expiresIn` strings; `crates/nest-ultrafast-runtime/tests/jwt.rs` compares the port with jsonwebtoken in Node (68 sign cases, 8,568 verify combinations, decode, 710 `ms` strings). jsonwebtoken 9.0.2, which passport-jwt installs in some apps, is in the range and was difftested with `drift.mjs --pin jsonwebtoken@9.0.2`.
+
+- `JwtModule.register(options)`, `JwtModule.registerAsync({ imports, inject, useFactory, global })`, with a factory that reads `process.env` or calls the methods of the class instances it injects (`inject: [ConfigService]`, `(config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`), `JwtModule` imported by itself, and `exports: [JwtModule]`;
+- `sign`, `signAsync`, `verify`, `verifyAsync` and `decode` of an injected `JwtService`, with the module's and the call's options (`expiresIn`, `notBefore`, `audience`, `issuer`, `subject`, `jwtid`, `keyid`, `algorithm`, `header`; `algorithms`, `maxAge`, `clockTolerance`, `ignoreExpiration`, `complete`, ...) and a secret per call;
+- `instanceof JsonWebTokenError`, `TokenExpiredError` and `NotBeforeError` on a caught error, whose `message` and `name` read exactly.
+
+**Not yet:** RSA, EC and PS keys: an asymmetric algorithm with a string secret gives jsonwebtoken's own error, but a PEM or `KeyObject` secret, `secretOrKeyProvider` and the deprecated `secretOrPrivateKey` are refused at run time with a logged 500 ([known differences](./compatibility#behavior-that-is-not-reproduced)), and `useClass`, `useExisting` and `extraProviders` in `registerAsync()` are [`NU0010`](./diagnostics#nu0010).
+
+`difftest/apps/jwt` (65 cases, both modes) compares tokens by verifying them, not by masking them: see [Verification](./verification#json-web-tokens).
+
+## @nestjs/passport
+
+Since M11, on `main` (not released yet), with passport 0.7, passport-jwt 4 and passport-local 1. A strategy or a guard is a class of the application that extends a mixin of the package, and the build reads it as one: the constructor's code before `super(...)` runs as written, `super(options)` registers the strategy, and the guard gets passport's `authenticate` and the default `handleRequest` unless it overrides them.
+
+- `PassportModule` imported by itself and `PassportModule.register({ defaultStrategy, session, property: 'user' })`;
+- strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt, with `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme()`, `fromHeader()`, `fromUrlQueryParameter()`, `fromBodyField()` or `fromExtractors([...])` of them, an HMAC `secretOrKey` (also from `ConfigService`), `ignoreExpiration`, `issuer`, `audience`, `algorithms` and `passReqToCallback`, and of passport-local, with `usernameField`, `passwordField` and `passReqToCallback`; their `validate()`, sync or async, returning a user, a falsy value or `[user, info]`, or throwing;
+- `@UseGuards(AuthGuard('jwt'))`, and classes that extend `AuthGuard('jwt')`: empty, with `canActivate` (calling `super.canActivate(context)`, the `@Public()` pattern with `Reflector`) and with `handleRequest(err, user, info)` (testing and rethrowing `err`, `instanceof TokenExpiredError`, `super.handleRequest(...)`);
+- `req.user` and `req.authInfo`, Nest's 401 bodies, passport-local's missing credentials as 401, an unknown strategy as Node's 500, and passport-jwt's constructor errors failing the start with status 1 as in Nest.
+
+**Not yet:** other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])` with several strategies, `PassportModule.registerAsync()`, a `property` other than `'user'`, an application function as `jwtFromRequest`, replacing `getRequest()`, `getResponse()` or `getAuthenticateOptions()`, and reading `handleRequest`'s `context` ([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport's own `session` strategy is refused at run time.
+
+`difftest/apps/passport` (86 cases, both modes) and two `difftest/startup.mjs` scenarios check it.
 
 ## One module per package, in each half
 
