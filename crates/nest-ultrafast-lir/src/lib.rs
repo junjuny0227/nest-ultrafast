@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 9;
+pub const LIR_VERSION: u32 = 10;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -501,6 +501,69 @@ pub struct Route {
     /// In the order of Nest's `ROUTE_ARGS_METADATA` keys: the last parameter first.
     pub params: Vec<Param>,
     pub arity: u32,
+    /// Whether the handler has `@Res()`, and how.
+    pub response: ResponseMode,
+}
+
+/// How a route treats Express's response object.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResponseMode {
+    /// No `@Res()`: Nest sends what the handler returns.
+    Nest,
+    /// `@Res({ passthrough: true })`: the handler may set the status, headers and
+    /// cookies; Nest sends what it returns.
+    Passthrough,
+    /// `@Res()`: the handler sends the response; Nest ignores what it returns.
+    Owned,
+}
+
+/// A method of `@Res()`'s response object ([`Op::Response`]). Values that come from
+/// `mime-types` and `statuses` are worked out by the frontend.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "method", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ResponseCall {
+    /// `res.status(code)`: pops the code.
+    Status,
+    /// `res.setHeader(name, value)`, `res.set(name, value)`, `res.header(name, value)`
+    /// for a name other than `Content-Type`: pops the value.
+    SetHeader { name: String },
+    /// `res.type(type)`, `res.set('Content-Type', type)`: `value` is the header.
+    ContentType { value: String },
+    /// `res.cookie(name, value, options)`: pops the value. `ms` is `options.maxAge`;
+    /// `before` the attributes up to `Path`, `after` those after `Expires`.
+    Cookie {
+        name: String,
+        ms: Option<f64>,
+        before: String,
+        after: String,
+    },
+    /// `res.clearCookie(name, options)`: the whole `Set-Cookie` line.
+    AppendCookie { line: String },
+    /// `res.json(value)`: pops the value.
+    Json,
+    /// `res.send(value)` (`arg`) or `res.send()`.
+    Send { arg: bool },
+    /// `res.end(text)` (`arg`) or `res.end()`.
+    End { arg: bool },
+    /// `res.redirect(url)` or `res.redirect(status, url)`: pops the URL. `text` is
+    /// `statuses.message[status]`.
+    Redirect { status: u16, text: String },
+    /// `res.sendStatus(status)`: `text` is the body.
+    SendStatus { status: u16, text: String },
+}
+
+impl ResponseCall {
+    /// How many arguments the call pops (after the response object).
+    pub fn arity(&self) -> usize {
+        match self {
+            ResponseCall::ContentType { .. }
+            | ResponseCall::AppendCookie { .. }
+            | ResponseCall::SendStatus { .. } => 0,
+            ResponseCall::Send { arg } | ResponseCall::End { arg } => usize::from(*arg),
+            _ => 1,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -546,6 +609,10 @@ pub enum Extract {
     Header { name: String },
     /// `req.headers`
     Headers,
+    /// `@Req()`: the request object (the one `getRequest()` gives guards).
+    Request,
+    /// `@Res()`: the response object.
+    Response,
     /// `factory(data, ctx)` of a decorator made with `createParamDecorator()`: a plain
     /// function of two parameters, a value (`data`, which [`Param::data`] holds) and a
     /// [`ParamKind::Context`].
@@ -984,6 +1051,13 @@ pub enum Op {
     },
     /// `request.query` (Express's getter): pops the request.
     RequestQuery,
+    /// `request.path` (Express's getter): pops the request.
+    RequestPath,
+    /// A method of `@Res()`'s response object: pops the object, then the call's
+    /// arguments ([`ResponseCall::arity`]); pushes what it returns.
+    Response {
+        call: ResponseCall,
+    },
     /// `next.handle()` of the `CallHandler` parameter in slot `param`.
     Handle {
         param: u32,

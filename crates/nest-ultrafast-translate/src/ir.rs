@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 15;
+pub const IR_VERSION: u32 = 16;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -750,6 +750,16 @@ pub struct Route {
     pub pipes: Vec<Enhancer>,
     /// Metadata on the handler, top decorator first.
     pub metadata: Vec<MetadataEntry>,
+    /// `@Res()` (`owned`) or `@Res({ passthrough: true })` (`passthrough`), if any.
+    #[serde(default)]
+    pub response: Option<ResponseUse>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ResponseUse {
+    Passthrough,
+    Owned,
 }
 
 /// A method parameter that the pipeline passes and translated code may only use in
@@ -819,6 +829,10 @@ pub enum ParamDecorator {
     Headers,
     /// A decorator made with `createParamDecorator()`.
     Custom,
+    /// `@Req()` / `@Request()`
+    Req,
+    /// `@Res()` / `@Response()`
+    Res,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1077,6 +1091,16 @@ pub enum Expr {
     /// `request.query` on the object of `getRequest()` (Express's getter).
     RequestQuery {
         object: Box<Expr>,
+    },
+    /// `request.path` (Express's getter).
+    RequestPath {
+        object: Box<Expr>,
+    },
+    /// `res.status(201)`, `res.json(value)`, ...: a method of `@Res()`'s response object.
+    ResponseCall {
+        object: Box<Expr>,
+        call: nest_ultrafast_lir::ResponseCall,
+        args: Vec<Expr>,
     },
     /// `next.handle()` in an interceptor.
     Handle {

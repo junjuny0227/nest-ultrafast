@@ -131,6 +131,7 @@ fn program() -> Program {
             handler_metadata: vec![],
             guards: vec![],
             interceptors: vec![],
+            response: ResponseMode::Nest,
             params: vec![Param {
                 index: 0,
                 extract: Extract::Param {

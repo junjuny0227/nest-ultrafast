@@ -841,6 +841,18 @@ impl Vm {
                     let request = pop(&mut stack)?;
                     stack.push(pipeline::request_query(&request)?);
                 }
+                Op::RequestPath => {
+                    let request = pop(&mut stack)?;
+                    stack.push(pipeline::request_path(&request)?);
+                }
+                Op::Response { call } => {
+                    let args =
+                        stack.split_off(stack.len().checked_sub(call.arity()).ok_or_else(
+                            || Thrown::unsupported("a broken response call".to_owned()),
+                        )?);
+                    let res = pop(&mut stack)?;
+                    stack.push(response_call(call, &res, &args)?);
+                }
                 Op::Handle { .. } => {
                     let next = frame
                         .call
@@ -1009,3 +1021,28 @@ pub fn level(level: lir::LogLevel) -> log::Level {
 
 #[cfg(test)]
 mod tests;
+
+/// A method of `@Res()`'s response object.
+fn response_call(call: &lir::ResponseCall, res: &Value, args: &[Value]) -> Result<Value, Thrown> {
+    use nest_ultrafast_runtime::response;
+    let arg = |i: usize| args.get(i).cloned().unwrap_or(Value::Undefined);
+    match call {
+        lir::ResponseCall::Status => response::status(res, &arg(0)),
+        lir::ResponseCall::SetHeader { name } => response::set_header(res, name, &arg(0)),
+        lir::ResponseCall::ContentType { value } => response::content_type(res, value),
+        lir::ResponseCall::Cookie {
+            name,
+            ms,
+            before,
+            after,
+        } => response::cookie(res, name, &arg(0), *ms, before, after),
+        lir::ResponseCall::AppendCookie { line } => response::append_cookie(res, line),
+        lir::ResponseCall::Json => response::json(res, &arg(0)),
+        lir::ResponseCall::Send { .. } => response::send_body(res, &arg(0)),
+        lir::ResponseCall::End { .. } => response::end_body(res, args.first()),
+        lir::ResponseCall::Redirect { status, text } => {
+            response::redirect(res, *status, text, &arg(0))
+        }
+        lir::ResponseCall::SendStatus { status, text } => response::send_status(res, *status, text),
+    }
+}

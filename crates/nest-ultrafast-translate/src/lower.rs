@@ -24,7 +24,8 @@ use crate::{
         ArrayItem, ArrayMethod, AssignOp, BinaryOp, CaughtRead, DepKind, Enhancer, EnhancerKind,
         Entity, Expr, Fallback, Global, HttpMethod, InstanceTarget, LogicalOp, MetadataEntry,
         Metatype, ParamDecorator, ParamKind, Pipe, PortExpr, Program, Property, Receiver,
-        ReflectMethod, ReflectTarget, RxOperatorKind, Source, Stmt, Target, UnaryOp, UpdateOp,
+        ReflectMethod, ReflectTarget, ResponseUse, RxOperatorKind, Source, Stmt, Target, UnaryOp,
+        UpdateOp,
     },
     nest::{builtin_exception, mapped_routes, meta_key, normalize_prefix, shutdown_signals},
     wiring::{Class, Diagnostic, Shape, Wiring},
@@ -895,8 +896,11 @@ impl<'a> Lowering<'a> {
             // `Object.keys(ROUTE_ARGS_METADATA)`: the last parameter first.
             for (index, param) in r.params.iter().enumerate().rev() {
                 // Global, controller and handler pipes, then the parameter's own;
-                // none for `@Headers()`, which Nest does not pipe.
-                let pipes = if param.decorator == ParamDecorator::Headers {
+                // none for `@Headers()`, `@Req()` and `@Res()`, which Nest does not pipe.
+                let pipes = if matches!(
+                    param.decorator,
+                    ParamDecorator::Headers | ParamDecorator::Req | ParamDecorator::Res
+                ) {
                     Vec::new()
                 } else {
                     list(
@@ -929,6 +933,10 @@ impl<'a> Lowering<'a> {
                         },
                         lir::ParamType::Headers,
                     ),
+                    // `metadata.type` is `custom` for both (`ParamsTokenFactory`); no
+                    // pipe reads it.
+                    ParamDecorator::Req => (lir::Extract::Request, lir::ParamType::Custom),
+                    ParamDecorator::Res => (lir::Extract::Response, lir::ParamType::Custom),
                     ParamDecorator::Custom => (
                         lir::Extract::Custom {
                             function: factories[index]
@@ -987,6 +995,11 @@ impl<'a> Lowering<'a> {
                 interceptors,
                 params,
                 arity: r.params.len() as u32,
+                response: match r.response {
+                    None => lir::ResponseMode::Nest,
+                    Some(ResponseUse::Passthrough) => lir::ResponseMode::Passthrough,
+                    Some(ResponseUse::Owned) => lir::ResponseMode::Owned,
+                },
             });
         }
         Ok(out)
@@ -2153,6 +2166,20 @@ impl Builder<'_, '_> {
             Expr::RequestQuery { object } => {
                 self.expr(object, code)?;
                 code.push(Op::RequestQuery);
+            }
+            Expr::RequestPath { object } => {
+                self.expr(object, code)?;
+                code.push(Op::RequestPath);
+            }
+            Expr::ResponseCall { object, call, args } => {
+                if args.len() != call.arity() {
+                    return Err(format!("a response call with {} arguments", args.len()));
+                }
+                self.expr(object, code)?;
+                for arg in args {
+                    self.expr(arg, code)?;
+                }
+                code.push(Op::Response { call: call.clone() });
             }
             Expr::Handle { next } => match self.lookup(next) {
                 Some(Binding::Next(param)) => code.push(Op::Handle { param }),

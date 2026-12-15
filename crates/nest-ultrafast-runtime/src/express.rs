@@ -124,7 +124,7 @@ pub struct Payload {
 }
 
 /// The response, ready to write.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outgoing {
     pub status: u16,
     pub headers: Vec<(String, String)>,

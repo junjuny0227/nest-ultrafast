@@ -89,6 +89,8 @@ pub enum ClassRef {
     /// it with `instanceof` and read an HttpException's status, response, message
     /// and name.
     Thrown(Arc<crate::exception::Thrown>),
+    /// The response object of `@Res()` ([`crate::response`]).
+    Response(crate::request::ResponseRef),
 }
 
 impl Object {
@@ -126,7 +128,7 @@ impl Object {
         match &self.class {
             Some(ClassRef::Named(name)) => Some(name),
             Some(ClassRef::Class(class)) => Some(class.name),
-            Some(ClassRef::Thrown(_)) | None => None,
+            Some(ClassRef::Thrown(_) | ClassRef::Response(_)) | None => None,
         }
     }
 
@@ -136,6 +138,23 @@ impl Object {
             properties: Vec::new(),
             null_prototype: false,
             class: Some(ClassRef::Thrown(thrown)),
+        }
+    }
+
+    /// The response object of `@Res()` for `request`.
+    pub fn response(request: Arc<crate::request::Request>) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Response(crate::request::ResponseRef(request))),
+        }
+    }
+
+    /// The request whose response the object is, if it is one.
+    pub fn response_request(&self) -> Option<Arc<crate::request::Request>> {
+        match &self.class {
+            Some(ClassRef::Response(response)) => Some(Arc::clone(&response.0)),
+            _ => None,
         }
     }
 

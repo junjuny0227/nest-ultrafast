@@ -52,6 +52,8 @@ pub struct Route {
     /// `@Header(name, value)` calls, in the order Nest applies them.
     pub(crate) headers: Vec<(String, String)>,
     pub(crate) handler: Handler,
+    /// Whether the handler has `@Res()`, and how ([`crate::response`]).
+    pub(crate) response: crate::response::Mode,
 }
 
 impl Route {
@@ -70,7 +72,14 @@ impl Route {
             status,
             headers: Vec::new(),
             handler: Box::new(handler),
+            response: crate::response::Mode::Nest,
         }
+    }
+
+    /// The handler has `@Res()` (`Owned`) or `@Res({ passthrough: true })`.
+    pub fn response(mut self, mode: crate::response::Mode) -> Self {
+        self.response = mode;
+        self
     }
 
     /// A route whose handler runs in Nest's pipeline: guards, interceptors, pipes

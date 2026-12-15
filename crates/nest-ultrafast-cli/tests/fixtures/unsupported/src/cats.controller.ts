@@ -1,4 +1,4 @@
-import { Controller, Get, HttpCode, Param, Query, Redirect, Req, ParseArrayPipe } from '@nestjs/common';
+import { Controller, Get, HttpCode, Param, Query, Redirect, Next, ParseArrayPipe } from '@nestjs/common';
 import { CatsService } from './cats.service';
 
 @Controller('cats')
@@ -17,7 +17,7 @@ export class CatsController {
 
   @Get('greeting')
   @Redirect('/')
-  greet(@Req() req: unknown) {
+  greet(@Next() next: unknown) {
     return 'hello';
   }
 

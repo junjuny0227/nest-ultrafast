@@ -27,7 +27,7 @@ use std::collections::BTreeSet;
 
 use nest_ultrafast_lir::{
     self as lir, ArrayMethod, BinaryOp, GlobalFunction, ObjectEntry, Op, ParamKind, ReflectMethod,
-    ReflectTarget, RxOperatorKind,
+    ReflectTarget, ResponseCall, RxOperatorKind,
 };
 
 /// What a body refers to besides itself.
@@ -988,6 +988,60 @@ impl<'p> Printer<'p> {
                 b.stack.push(Operand::expr(format!(
                     "pipeline::request_query({})?",
                     request.by_ref()
+                )));
+            }
+            Op::RequestPath => {
+                let request = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "pipeline::request_path({})?",
+                    request.by_ref()
+                )));
+            }
+            Op::Response { call } => {
+                let mut args = Vec::new();
+                for _ in 0..call.arity() {
+                    args.push(Self::pop(b)?);
+                }
+                args.reverse();
+                let res = Self::pop(b)?;
+                let r = res.by_ref();
+                let args: Vec<String> = args.iter().map(|a| a.by_ref()).collect();
+                let call = match call {
+                    ResponseCall::Status => format!("status({r}, {})", args[0]),
+                    ResponseCall::SetHeader { name } => {
+                        format!("set_header({r}, {name:?}, {})", args[0])
+                    }
+                    ResponseCall::ContentType { value } => format!("content_type({r}, {value:?})"),
+                    ResponseCall::Cookie {
+                        name,
+                        ms,
+                        before,
+                        after,
+                    } => format!(
+                        "cookie({r}, {name:?}, {}, {}, {before:?}, {after:?})",
+                        args[0],
+                        match ms {
+                            Some(ms) => format!("Some({})", number(*ms)),
+                            None => "None".to_owned(),
+                        }
+                    ),
+                    ResponseCall::AppendCookie { line } => format!("append_cookie({r}, {line:?})"),
+                    ResponseCall::Json => format!("json({r}, {})", args[0]),
+                    ResponseCall::Send { arg: true } => format!("send_body({r}, {})", args[0]),
+                    ResponseCall::Send { arg: false } => {
+                        format!("send_body({r}, &Value::Undefined)")
+                    }
+                    ResponseCall::End { arg: true } => format!("end_body({r}, Some({}))", args[0]),
+                    ResponseCall::End { arg: false } => format!("end_body({r}, None)"),
+                    ResponseCall::Redirect { status, text } => {
+                        format!("redirect({r}, {status}, {text:?}, {})", args[0])
+                    }
+                    ResponseCall::SendStatus { status, text } => {
+                        format!("send_status({r}, {status}, {text:?})")
+                    }
+                };
+                b.stack.push(Operand::expr(format!(
+                    "nest_ultrafast_runtime::response::{call}?"
                 )));
             }
             Op::Handle { param } => b.stack.push(Operand::expr(format!("s{param}.handle()"))),

@@ -6,10 +6,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use std::sync::Arc;
+
 use crate::{
-    express::{HeaderValue, RequestHead},
+    express::{HeaderValue, Outgoing, RequestHead},
     js::{JsString, Object, Value},
-    querystring,
+    querystring, response,
 };
 
 /// The key under which the request object keeps its query string. Express's
@@ -31,8 +33,24 @@ pub struct Request {
     /// after the guards ran, so an exception from a guard goes out without them.
     route_headers: AtomicBool,
     /// Headers set on the response while the pipeline runs (`res.setHeader()` through
-    /// the HTTP adapter), in order. They stay on whatever reply goes out.
-    set_headers: Mutex<Vec<(String, String)>>,
+    /// the HTTP adapter, or a handler's `@Res()`), in order, each with its lines. They
+    /// stay on whatever reply goes out.
+    set_headers: Mutex<Vec<(String, Vec<String>)>>,
+    /// The route's status and `@Header()` headers, which Nest sets on `res` after the
+    /// guards (for a handler that has `@Res()`).
+    route: OnceLock<(u16, Vec<(String, String)>)>,
+    /// What a handler did with `@Res()`.
+    response: Mutex<response::State>,
+}
+
+/// The request behind the response object of `@Res()`.
+#[derive(Clone)]
+pub struct ResponseRef(pub Arc<Request>);
+
+impl std::fmt::Debug for ResponseRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ServerResponse")
+    }
 }
 
 impl Request {
@@ -46,7 +64,78 @@ impl Request {
             js_object: OnceLock::new(),
             route_headers: AtomicBool::new(true),
             set_headers: Mutex::new(Vec::new()),
+            route: OnceLock::new(),
+            response: Mutex::new(response::State::default()),
         }
+    }
+
+    /// The route's status and `@Header()` headers (see [`Request::out`]).
+    pub(crate) fn with_route(self, status: u16, headers: &[(String, String)]) -> Self {
+        let _ = self.route.set((status, headers.to_vec()));
+        self
+    }
+
+    pub(crate) fn head(&self) -> &RequestHead {
+        &self.head
+    }
+
+    /// The response's status and headers now: `X-Powered-By` (Express sets it before
+    /// any route), the route's status and headers once the guards passed, then what
+    /// the handler and the pipeline set.
+    pub(crate) fn out(&self) -> response::Out {
+        let (status, route) = self.route.get().cloned().unwrap_or((200, Vec::new()));
+        let state = self.response.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut out = response::Out {
+            status: state.status.unwrap_or(status),
+            headers: vec![("X-Powered-By".to_owned(), vec!["Express".to_owned()])],
+        };
+        drop(state);
+        if self.has_route_headers() {
+            for (name, value) in route {
+                out.set(&name, vec![value]);
+            }
+        }
+        for (name, values) in self
+            .set_headers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+        {
+            out.set(name, values.clone());
+        }
+        out
+    }
+
+    /// Keeps the headers of `out` (after a handler set one).
+    pub(crate) fn keep(&self, out: response::Out) {
+        *self
+            .set_headers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = out.headers;
+    }
+
+    /// `res.status(code)` of the handler.
+    pub(crate) fn set_status(&self, status: u16) {
+        self.response
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .status = Some(status);
+    }
+
+    /// The response the handler sent, if it did.
+    pub(crate) fn ended(&self) -> Option<Outgoing> {
+        self.response
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ended
+            .clone()
+    }
+
+    pub(crate) fn end(&self, outgoing: Outgoing) {
+        self.response
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ended = Some(outgoing);
     }
 
     /// `res.setHeader(name, value)` while the pipeline runs: it replaces a header of
@@ -57,7 +146,7 @@ impl Request {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
-        headers.push((name.to_owned(), value.to_owned()));
+        headers.push((name.to_owned(), vec![value.to_owned()]));
     }
 
     /// The headers a reply carries: the route's `@Header()` headers (when Nest set
@@ -68,14 +157,14 @@ impl Request {
         } else {
             Vec::new()
         };
-        for (name, value) in self
+        for (name, values) in self
             .set_headers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .iter()
         {
             headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
-            headers.push((name.clone(), value.clone()));
+            headers.extend(values.iter().map(|value| (name.clone(), value.clone())));
         }
         headers
     }
@@ -213,4 +302,23 @@ pub fn request_query(request: &Value) -> Result<Value, crate::js::TypeError> {
         _ => JsString::default(),
     };
     Ok(Value::from_object(querystring::parse(&qs)))
+}
+
+/// `request.path` on the object of [`Request::js_object`]: Express's getter,
+/// `parseurl(req).pathname`. A target `parseurl` hands to Node's legacy `url.parse()`
+/// (one with `#`, spaces or not starting with `/`) is not reproduced.
+pub fn request_path(request: &Value) -> Result<Value, crate::Thrown> {
+    let url = match crate::js::get(request, "url")? {
+        Value::String(url) => url.to_string_lossy(),
+        _ => String::new(),
+    };
+    let legacy = ['\t', '\n', '\u{c}', '\r', ' ', '#', '\u{a0}', '\u{feff}'];
+    if !url.starts_with('/') || url.contains(legacy) {
+        return Err(crate::Thrown::unsupported(
+            "`req.path` of a request target that Express reads with `url.parse()`".to_owned(),
+        ));
+    }
+    Ok(Value::str(
+        url.split_once('?').map_or(url.as_str(), |(path, _)| path),
+    ))
 }

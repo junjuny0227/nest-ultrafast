@@ -40,9 +40,18 @@ const ROUTE_DECORATORS = new Map([
 ]);
 
 const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers']);
+/** `@Req()`/`@Request()` and `@Res()`/`@Response()` of @nestjs/common. */
+const REQUEST_DECORATORS = new Map([
+  ['Req', 'Req'],
+  ['Request', 'Req'],
+  ['Res', 'Res'],
+  ['Response', 'Res'],
+]);
+const RESPONSE_PARAM_HELP =
+  '`@Req()` gives the request object (its `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `get(name)` and properties the application sets); `@Res()` gives the response object: with `{ passthrough: true }` the handler may call `status()`, `setHeader()`, `set()`, `header()`, `type()`, `cookie()` and `clearCookie()` and Nest sends what it returns; without it the handler sends the response itself';
 const PIPES = new Set(['ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe', 'ParseUUIDPipe']);
 const PARAM_HELP =
-  'nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application';
+  'nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application';
 const CUSTOM_PARAM_HELP =
   'a decorator made with `createParamDecorator()` takes an optional string literal (its `data`) and pipes: `@CurrentUser()`, `@CurrentUser(\'email\')`, `@CurrentUser(\'id\', ParseIntPipe)`';
 /** The statuses of Nest's `HttpErrorByCode`: what `errorHttpStatusCode` of a parse pipe may be. */
@@ -1684,8 +1693,9 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
   }
   const params = readParams(reader, method, owner.declaration, [...controllerPipes, ...enhanced.pipes]);
   if (!params) return null;
-  const locals = params.map((param) => [param.symbol, param.ir.name, 'value', param.pattern]);
-  const body = compileFunction(project, method, locals, bag, owner, { route: true });
+  const locals = params.map((param) => [param.symbol, param.ir.name, param.kind ?? 'value', param.pattern]);
+  const response = params.find((param) => param.response)?.response ?? null;
+  const body = compileFunction(project, method, locals, bag, owner, { route: true, response });
   if (!body) return null;
   return {
     handler: method.name.text,
@@ -1698,6 +1708,7 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
     async: isAsync(method),
     body,
     ...enhanced,
+    ...(response ? { response } : {}),
   };
 }
 
@@ -1759,6 +1770,7 @@ function readParam(reader, parameter, host, routePipes) {
   if (decorators.length === 0) return fail(parameter, 'handler parameters without a decorator are not supported');
   if (decorators.length > 1) return fail(decorators[1].node, 'a parameter may have only one decorator');
   const [decorator] = decorators;
+  if (REQUEST_DECORATORS.has(decorator.nest?.name)) return readRequestParam(reader, parameter, decorator);
   const custom = decorator.nest ? null : paramDecoratorOf(checker, decorator.callee);
   const kind = custom ? 'Custom' : decorator.nest?.name;
   if (!PARAM_DECORATORS.has(kind) && !custom) return fail(decorator.node, `\`@${decorator.text}\` is not supported yet`);
@@ -1810,6 +1822,51 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
     reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes] });
   }
   return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype } };
+}
+
+/**
+ * `@Req()` (`@Request()`) or `@Res()` (`@Response()`, `@Res({ passthrough: true })`):
+ * the handler gets Express's request or response object. Nest runs no pipes on them.
+ */
+function readRequestParam(reader, parameter, decorator) {
+  const { checker, bag } = reader;
+  const fail = (node, message) => {
+    bag.at(node, Code.HANDLER_PARAMETERS, message, { help: RESPONSE_PARAM_HELP });
+    return null;
+  };
+  const kind = REQUEST_DECORATORS.get(decorator.nest.name);
+  if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
+  if (parameter.dotDotDotToken || parameter.initializer || !ts.isIdentifier(parameter.name)) {
+    return fail(parameter.name, `the parameter of \`@${decorator.text}()\` must be a plain name here (no default, rest or destructuring)`);
+  }
+  const name = parameterName(parameter.name);
+  if (!name) return fail(parameter.name, 'non-ASCII parameter names are not supported yet');
+  let response = null;
+  if (kind === 'Req') {
+    if (decorator.args.length > 0) return fail(decorator.args[0], `\`@${decorator.text}()\` takes no arguments`);
+  } else {
+    response = 'owned';
+    if (decorator.args.length > 1) return fail(decorator.args[1], `\`@${decorator.text}()\` takes one options object`);
+    if (decorator.args.length === 1) {
+      const options = unwrapExpression(decorator.args[0]);
+      const only = ts.isObjectLiteralExpression(options) && options.properties.length === 1 ? options.properties[0] : null;
+      const flag = only && ts.isPropertyAssignment(only) && ts.isIdentifier(only.name) && only.name.text === 'passthrough' ? unwrapExpression(only.initializer) : null;
+      if (!flag || (flag.kind !== ts.SyntaxKind.TrueKeyword && flag.kind !== ts.SyntaxKind.FalseKeyword)) {
+        return fail(decorator.args[0], `\`@${decorator.text}()\` takes \`{ passthrough: true }\` or \`{ passthrough: false }\` here`);
+      }
+      if (flag.kind === ts.SyntaxKind.TrueKeyword) response = 'passthrough';
+    }
+    const others = parameter.parent.parameters.filter((p) => p !== parameter && (ts.getDecorators(p) ?? []).some((d) => REQUEST_DECORATORS.get(describeDecorator(checker, d).nest?.name) === 'Res'));
+    if (others.length > 0 && parameter.parent.parameters.indexOf(others[0]) < parameter.parent.parameters.indexOf(parameter)) {
+      return fail(decorator.node, 'a handler may have only one `@Res()` parameter here');
+    }
+  }
+  return {
+    symbol: resolveSymbol(checker, parameter.name),
+    kind: kind === 'Req' ? 'request' : 'response',
+    response,
+    ir: { name, decorator: kind, key: null, pipes: [], metatype: { kind: 'undefined' } },
+  };
 }
 
 /**

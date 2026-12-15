@@ -15,6 +15,7 @@ use crate::{
     path_pattern::PathPattern,
     realm,
     request::Request,
+    response,
     router::Match,
 };
 
@@ -106,7 +107,9 @@ pub(crate) fn start(
         if !route.method.handles(&request.method) {
             continue;
         }
-        let input = Arc::new(Request::new(request.clone(), params, body));
+        let input = Arc::new(
+            Request::new(request.clone(), params, body).with_route(route.status, &route.headers),
+        );
         // From the guards to `res.json`, and through every microtask the handler
         // causes, Node runs the request without another request's code in between.
         let _realm = realm::enter();
@@ -119,13 +122,18 @@ pub(crate) fn start(
         let answer = {
             let (request, status, route_headers) =
                 (request.clone(), route.status, route.headers.clone());
-            let (request_log, path) = (request_log.clone(), route.path.clone());
+            let (request_log, path, mode) =
+                (request_log.clone(), route.path.clone(), route.response);
             move |settled: Settled| {
                 let _scope = log::scope(request_log.clone());
-                let headers = input.reply_headers(&route_headers);
-                let outgoing = match settled {
-                    Ok(value) => reply(&request, status, &headers, &value),
-                    Err(thrown) => reply_thrown(&request, &headers, &thrown),
+                let outgoing = if mode == response::Mode::Nest {
+                    let headers = input.reply_headers(&route_headers);
+                    match settled {
+                        Ok(value) => reply(&request, status, &headers, &value),
+                        Err(thrown) => reply_thrown(&request, &headers, &thrown),
+                    }
+                } else {
+                    response::finish(&request, &input, mode, settled)
                 };
                 if let Some(request_log) = &request_log {
                     request_log.routed(&request.method, &path);
@@ -288,6 +296,13 @@ fn reply(
 
 /// `BaseExceptionFilter.catch(exception)`
 fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Thrown) -> Outgoing {
+    log_thrown(request, thrown);
+    let (status, body) = thrown.reply();
+    reply(request, status, headers, &body)
+}
+
+/// What `BaseExceptionFilter` logs about `thrown`.
+pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
     match thrown {
         Thrown::Http { .. } => {}
         Thrown::Error(message) => {
@@ -300,8 +315,6 @@ fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Th
             );
         }
     }
-    let (status, body) = thrown.reply();
-    reply(request, status, headers, &body)
 }
 
 #[cfg(test)]

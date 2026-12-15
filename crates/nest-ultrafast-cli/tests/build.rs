@@ -36,7 +36,7 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
         ("NU0002", "src/cats.controller.ts:13:8"),  // '*rest'
         ("NU0003", "src/cats.controller.ts:14:24"), // ParseArrayPipe
         ("NU0001", "src/cats.controller.ts:19:3"),  // @Redirect
-        ("NU0003", "src/cats.controller.ts:20:9"),  // @Req()
+        ("NU0003", "src/cats.controller.ts:20:9"),  // @Next()
         ("NU0001", "src/cats.controller.ts:25:13"), // @HttpCode(42)
         ("NU0004", "src/cats.controller.ts:27:21"), // n.length ** 2
     ];
@@ -51,7 +51,7 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
     assert!(stderr.contains("(9 errors)"), "{stderr}");
     assert!(
         stderr.contains(
-            "error[NU0003]: `@Req` is not supported yet\n  \
+            "error[NU0003]: `@Next` is not supported yet\n  \
              --> src/cats.controller.ts:20:9\n   = help: "
         ),
         "{stderr}"
@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":15"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":16"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":15",
+        "\"irVersion\":16",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -581,6 +581,92 @@ fn unsupported_module_scope_and_class_forms_fail_the_build_with_every_location()
             "NU0004",
             "src/values.ts:18:14",
             "`SECRET` reads `process.env` while its file loads: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(14 errors)"), "{stderr}");
+}
+
+#[test]
+fn unsupported_request_and_response_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-reqres");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0004",
+            "src/files.controller.ts:10:9",
+            "`res.sendFile()` is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:15:5",
+            "`res.json()` sends the response, which `@Res({ passthrough: true })` leaves to Nest: return the value instead",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:20:15",
+            "the methods of `res` can only be called as a statement here (`res.status(201).json(value);`, or `return res.json(value);`)",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:26:12",
+            "`request.ip` is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:31:22",
+            "`res` can only be used for calling its methods as a statement (`res.status(201).json(value);`) here",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:36:29",
+            "`Content-Type` must be set to a string literal here",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:42:18",
+            "the status must be an integer literal between 100 and 999 here",
+        ),
+        (
+            "NU0003",
+            "src/files.controller.ts:46:16",
+            "`@Res()` takes `{ passthrough: true }` or `{ passthrough: false }` here",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:52:26",
+            "signed cookies need `cookie-parser`'s secret, which is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:57:14",
+            "`res.send()` of binary data is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:62:5",
+            "`res.json()` sends the response: nothing can be chained after it",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:67:19",
+            "setting `Content-Length` is not supported: it changes how the body is framed",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:74:12",
+            "`request.get()` takes a header name as a string literal here",
+        ),
+        (
+            "NU0004",
+            "src/files.controller.ts:79:12",
+            "the methods of `res` can only be called as a statement here (`res.status(201).json(value);`)",
         ),
     ];
     for (code, location, message) in expected {

@@ -93,6 +93,11 @@ impl ExecutionContext {
         self.request.js_object()
     }
 
+    /// `context.switchToHttp().getResponse()`: the object of `@Res()`.
+    pub fn response(&self) -> Value {
+        crate::response::object(Arc::clone(&self.request))
+    }
+
     /// The request, as the route params factory reads it.
     pub fn http_request(&self) -> &Request {
         &self.request
@@ -278,6 +283,8 @@ pub type ParamFactory = Box<dyn Fn(&Arc<ExecutionContext>) -> Outcome + Send + S
 pub enum Extract {
     Request(RequestRead),
     Custom(ParamFactory),
+    /// `@Res()`: the response object ([`crate::response`]).
+    Response,
 }
 
 /// A handler parameter: how to read it, and its pipes.
@@ -489,6 +496,7 @@ fn call_handler(handler: &Arc<Handler>, context: &Arc<ExecutionContext>) -> Valu
                         continue;
                     }
                 },
+                Extract::Response => context.response(),
             };
             if param.pipes.is_empty() {
                 lock(&args)[param.index] = value;
@@ -549,7 +557,7 @@ fn apply_pipes(handler: &Arc<Handler>, position: usize, value: Value) -> Value {
 
 /// `request.user`, `request.headers`, ... are plain property reads; `request.query`
 /// is Express's getter.
-pub use crate::request::request_query;
+pub use crate::request::{request_path, request_query};
 
 /// `Date.now()`
 pub fn date_now() -> Value {

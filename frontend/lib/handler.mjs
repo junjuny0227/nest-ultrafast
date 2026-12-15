@@ -33,6 +33,9 @@
 // only for `metadata.type` and `metadata.data`. The factory of `createParamDecorator()`
 // is read like a guard's method, with its `data` parameter a constant of each use.
 
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
@@ -112,7 +115,97 @@ const EXPRESS_REQUEST_NAMES = new Set([
   'subdomains', 'take', 'toArray', 'trailers', 'trailersDistinct', 'unpipe', 'unshift', 'upgrade', 'url',
   'wrap', 'xhr',
 ]);
-const MODELED_REQUEST_NAMES = new Set(['method', 'url', 'originalUrl', 'headers', 'params', 'query', 'body']);
+const MODELED_REQUEST_NAMES = new Set(['method', 'url', 'originalUrl', 'headers', 'params', 'query', 'body', 'path']);
+
+const REQUEST_HELP =
+  'nest-ultrafast models `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body` and `get(name)`/`header(name)` of the request, and properties the application sets itself';
+
+const RESPONSE_HELP =
+  'a handler may call `status(code)`, `setHeader(name, value)`, `set(name, value)`, `header(name, value)`, `type(type)`, `cookie(name, value, options)` and `clearCookie(name, options)` on its `@Res()` object, and without `passthrough` send the response with `json(value)`, `send(value)`, `end(text)`, `redirect([status,] url)` or `sendStatus(status)`; the other methods (`sendFile`, `render`, `download`, streams, ...) are not supported yet';
+
+/** The `mime-types` and `statuses` packages of the application's Express, by file. */
+const expressCache = new Map();
+
+function expressPackages(fileName) {
+  const dir = path.dirname(fileName);
+  if (!expressCache.has(dir)) {
+    const platform = createRequire(fileName).resolve('@nestjs/platform-express/package.json');
+    const express = createRequire(platform).resolve('express/package.json');
+    const load = createRequire(express);
+    expressCache.set(dir, { mime: load('mime-types'), statuses: load('statuses') });
+  }
+  return expressCache.get(dir);
+}
+
+/** A number literal (possibly negative), or null. */
+function numberValue(node) {
+  node = unwrap(node);
+  if (ts.isNumericLiteral(node)) return Number(node.text);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(node.operand)) return -Number(node.operand.text);
+  return null;
+}
+
+/** A string or number literal, or null. */
+function literalScalar(node) {
+  const text = stringLiteral(unwrap(node));
+  return text !== null ? text : numberValue(node);
+}
+
+/** The options object of `res.cookie()`: its keys with literal values. */
+function cookieOptions(node, fail) {
+  const object = unwrap(node);
+  if (!ts.isObjectLiteralExpression(object)) fail(node, 'cookie options must be an object literal here');
+  const options = {};
+  for (const property of object.properties) {
+    if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) {
+      fail(property, 'cookie options must be `key: literal` entries here');
+    }
+    const key = property.name.text;
+    const value = unwrap(property.initializer);
+    let literal;
+    if (value.kind === ts.SyntaxKind.TrueKeyword) literal = true;
+    else if (value.kind === ts.SyntaxKind.FalseKeyword) literal = false;
+    else if (stringLiteral(value) !== null) literal = stringLiteral(value);
+    else if (numberValue(value) !== null) literal = numberValue(value);
+    else fail(property.initializer, `the cookie option \`${key}\` must be a literal here`);
+    if (['expires', 'encode'].includes(key)) fail(property, `the cookie option \`${key}\` is not supported yet`);
+    options[key] = literal;
+  }
+  return options;
+}
+
+/**
+ * The attributes `cookie.serialize()` (0.7) writes for `opts`: `before` (Domain, Path)
+ * and `after` (HttpOnly, Secure, Partitioned, Priority, SameSite) the Expires date.
+ */
+function cookieAttributes(opts, node, fail) {
+  let before = '';
+  let after = '';
+  if (opts.domain) {
+    if (!/^([.]?[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)([.][a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/i.test(String(opts.domain))) fail(node, 'the cookie option `domain` is invalid');
+    before += `; Domain=${opts.domain}`;
+  }
+  if (opts.path) {
+    if (!/^[\u0020-\u003A\u003D-\u007E]*$/.test(String(opts.path))) fail(node, 'the cookie option `path` is invalid');
+    before += `; Path=${opts.path}`;
+  }
+  if (opts.httpOnly) after += '; HttpOnly';
+  if (opts.secure) after += '; Secure';
+  if (opts.partitioned) after += '; Partitioned';
+  if (opts.priority) {
+    const priority = typeof opts.priority === 'string' ? opts.priority.toLowerCase() : opts.priority;
+    const names = { low: 'Low', medium: 'Medium', high: 'High' };
+    if (!names[priority] || !Object.hasOwn(names, priority)) fail(node, 'the cookie option `priority` is invalid');
+    after += `; Priority=${names[priority]}`;
+  }
+  if (opts.sameSite) {
+    const sameSite = typeof opts.sameSite === 'string' ? opts.sameSite.toLowerCase() : opts.sameSite;
+    const names = new Map([[true, 'Strict'], ['lax', 'Lax'], ['strict', 'Strict'], ['none', 'None']]);
+    if (!names.has(sameSite)) fail(node, 'the cookie option `sameSite` is invalid');
+    after += `; SameSite=${names.get(sameSite)}`;
+  }
+  return { before, after };
+}
 
 /** Keys of Nest's own metadata, which `Reflector` would read back. */
 const NEST_METADATA_KEYS = new Set([
@@ -143,7 +236,7 @@ class Unsupported extends Error {
  * Nest calls the method as a route handler (it awaits what the handler returns).
  * Returns the IR statements, or null after reporting diagnostics.
  */
-export function compileFunction({ program, checker }, method, params, bag, owner, { route = false } = {}) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
@@ -155,7 +248,7 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const returnsPromise = async || route || Boolean(returnType && isPromiseType(returnType));
   // `intercept(context, next)` returns an Observable (or a promise of one).
   const returnsObservable = params.some(([, , kind]) => kind === 'callHandler');
-  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable });
+  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response });
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
@@ -614,6 +707,8 @@ class Compiler {
      * that does), for the module-load order check of what runs while files load.
      */
     this.reads = new Map();
+    /** Calls of `@Res()`'s methods in a place they may be: a statement, a return. */
+    this.responseStatements = new Set();
     /** The code reads `process.env` (module-level values: see `checkLoadOrder`). */
     this.readsEnv = false;
     /** The class whose code is being read (for `super.method()`). */
@@ -654,6 +749,11 @@ class Compiler {
       // method (or calls a method typed to return a promise): they may return a promise.
       this.promiseOk = this.fn.returnsPromise;
       this.observableOk = Boolean(this.fn.returnsObservable);
+      // `return res.json(value)`: Nest ignores what a handler with `@Res()` returns.
+      const call = unwrap(node.expression);
+      if (this.fn.response === 'owned' && this.depth === 0 && ts.isCallExpression(call) && this.responseRoot(call)) {
+        this.responseStatements.add(call);
+      }
       return [{ kind: 'return', value: this.expression(node.expression) }];
     }
     if (ts.isIfStatement(node)) {
@@ -683,7 +783,11 @@ class Compiler {
     }
     if (ts.isThrowStatement(node)) return [this.throwStatement(node)];
     if (ts.isTryStatement(node)) return [this.tryStatement(node)];
-    if (ts.isExpressionStatement(node)) return [{ kind: 'expression', value: this.expression(node.expression) }];
+    if (ts.isExpressionStatement(node)) {
+      const call = unwrap(node.expression);
+      if (ts.isCallExpression(call) && this.responseRoot(call)) this.responseStatements.add(call);
+      return [{ kind: 'expression', value: this.expression(node.expression) }];
+    }
     throw new Unsupported(node, `${describeStatement(node)} statements are not supported yet`, SUBSET_HELP);
   }
 
@@ -1320,6 +1424,7 @@ class Compiler {
         callHandler: '`next.handle()`',
         metadata: '`metadata.type` and `metadata.data`',
         request: 'reading and writing its properties (`request.user`)',
+        response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
         function: 'calling it',
         dependency: `calling its methods (\`${node.text}.method()\`): it is an injected provider`,
         depValue: `nothing yet: a constructor parameter that holds a value can be read as a parameter property (\`private readonly ${node.text}\`, then \`this.${node.text}\`)`,
@@ -1563,12 +1668,192 @@ class Compiler {
         throw new Unsupported(
           node,
           write ? `assigning \`request.${property}\` is not supported` : `\`request.${property}\` is not supported yet`,
-          'nest-ultrafast models `method`, `url`, `originalUrl`, `headers`, `params`, `query` and `body` of the request, and properties the application sets itself',
+          REQUEST_HELP,
         );
       }
       if (property === 'query') return { kind: 'requestQuery', object: request };
+      if (property === 'path') return { kind: 'requestPath', object: request };
     }
     return { kind: 'member', object: request, property };
+  }
+
+  /** `request.get(name)` / `request.header(name)` (Express): `request.headers[name]`. */
+  requestCall(node, callee) {
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return null;
+    const object = unwrap(callee.expression);
+    const local = this.localOf(object);
+    if (local?.kind !== 'request' && !this.isGetRequest(object)) return null;
+    const name = callee.name.text;
+    if (name !== 'get' && name !== 'header') return null;
+    const key = node.arguments.length === 1 ? stringLiteral(unwrap(node.arguments[0])) : null;
+    if (!key) {
+      throw new Unsupported(node, `\`request.${name}()\` takes a header name as a string literal here`, REQUEST_HELP);
+    }
+    const lower = key.toLowerCase();
+    if (INHERITED_NAMES.has(lower) || lower === '__proto__' || lower.startsWith('\0')) {
+      throw new Unsupported(node.arguments[0], `\`${key}\` is inherited from a JavaScript prototype; reading it is not supported`, REQUEST_HELP);
+    }
+    const request = local ? { kind: 'local', name: this.useLocal(object, resolveSymbol(this.checker, object)).name } : this.expression(object);
+    const headers = { kind: 'member', object: request, property: 'headers' };
+    const read = (property) => ({ kind: 'member', object: headers, property });
+    // `this.headers.referrer || this.headers.referer`
+    if (lower === 'referer' || lower === 'referrer') return { kind: 'logical', op: '||', left: read('referrer'), right: read('referer') };
+    return read(lower);
+  }
+
+  /** The `@Res()` local that `node`, a call of its methods (`res.status(201).json()`), starts from. */
+  responseRoot(node) {
+    let current = unwrap(node);
+    while (ts.isCallExpression(current)) {
+      const callee = unwrap(current.expression);
+      if (!ts.isPropertyAccessExpression(callee)) return null;
+      current = unwrap(callee.expression);
+    }
+    const local = this.localOf(current);
+    return local?.kind === 'response' ? { node: current, local } : null;
+  }
+
+  /**
+   * A call of `@Res()`'s methods, possibly chained (`res.status(201).json(value)`), as a
+   * statement or (without `passthrough`) a returned value: IR `responseCall`.
+   */
+  responseCall(node, root) {
+    const name = root.node.text;
+    if (!this.responseStatements.has(node)) {
+      throw new Unsupported(node, `the methods of \`${name}\` can only be called as a statement here (\`${name}.status(201).json(value);\`${this.fn.response === 'owned' ? `, or \`return ${name}.json(value);\`` : ''})`, RESPONSE_HELP);
+    }
+    return this.responseMethod(node, root, true);
+  }
+
+  responseMethod(node, root, outermost) {
+    const name = root.node.text;
+    if (node.questionDotToken) throw new Unsupported(node, 'optional calls are not supported', RESPONSE_HELP);
+    const callee = unwrap(node.expression);
+    if (callee.questionDotToken || !ts.isIdentifier(callee.name)) throw new Unsupported(callee, 'optional calls are not supported', RESPONSE_HELP);
+    const receiver = unwrap(callee.expression);
+    const object = ts.isCallExpression(receiver)
+      ? this.responseMethod(receiver, root, false)
+      : { kind: 'local', name: this.useLocal(receiver, resolveSymbol(this.checker, receiver)).name };
+    const method = callee.name.text;
+    const args = node.arguments;
+    const fail = (at, message) => {
+      throw new Unsupported(at, message, RESPONSE_HELP);
+    };
+    const arity = (min, max) => {
+      if (args.length < min || args.length > max) {
+        fail(node, `\`${name}.${method}()\` takes ${min === max ? min : `${min} to ${max}`} argument${max === 1 ? '' : 's'} here`);
+      }
+    };
+    const call = (call, values = []) => ({ kind: 'responseCall', object, call, args: values });
+    const sending = ['json', 'send', 'end', 'redirect', 'sendStatus'];
+    if (sending.includes(method)) {
+      if (this.fn.response === 'passthrough') {
+        fail(node, `\`${name}.${method}()\` sends the response, which \`@Res({ passthrough: true })\` leaves to Nest: return the value instead`);
+      }
+      if (!outermost) fail(node, `\`${name}.${method}()\` sends the response: nothing can be chained after it`);
+    }
+    const packages = expressPackages(node.getSourceFile().fileName);
+    const statusLiteral = (arg) => {
+      const value = numberValue(arg);
+      if (value === null || !Number.isInteger(value) || value < 100 || value > 999) {
+        fail(arg, 'the status must be an integer literal between 100 and 999 here');
+      }
+      return value;
+    };
+    switch (method) {
+      case 'status':
+        arity(1, 1);
+        return call({ method: 'status' }, [this.expression(args[0])]);
+      case 'setHeader':
+      case 'set':
+      case 'header': {
+        arity(2, 2);
+        const header = stringLiteral(unwrap(args[0]));
+        if (header === null) fail(args[0], `the header name of \`${name}.${method}()\` must be a string literal here`);
+        if (!/^[!#$%&'*+.^_\`|~0-9A-Za-z-]+$/.test(header)) fail(args[0], `\`${header}\` is not a valid header name`);
+        if (['content-length', 'transfer-encoding'].includes(header.toLowerCase())) {
+          fail(args[0], `setting \`${header}\` is not supported: it changes how the body is framed`);
+        }
+        const type = this.checker.getTypeAtLocation(args[1]);
+        const scalar = (t) => Boolean(t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike));
+        if (!(type.isUnion() ? type.types.every(scalar) : scalar(type))) {
+          fail(args[1], 'header values must be strings or numbers here');
+        }
+        if (header.toLowerCase() === 'content-type') {
+          const value = literalScalar(args[1]);
+          if (value === null) fail(args[1], `\`Content-Type\` must be set to a string literal here`);
+          // `res.set()` passes it through `mime.contentType()`; `setHeader()` does not.
+          return call({ method: 'contentType', value: method === 'setHeader' ? String(value) : String(packages.mime.contentType(String(value))) });
+        }
+        return call({ method: 'setHeader', name: header }, [this.expression(args[1])]);
+      }
+      case 'type':
+      case 'contentType': {
+        arity(1, 1);
+        const type = stringLiteral(unwrap(args[0]));
+        if (type === null) fail(args[0], `\`${name}.${method}()\` takes a string literal here`);
+        const ct = type.indexOf('/') === -1 ? packages.mime.contentType(type) || 'application/octet-stream' : type;
+        return call({ method: 'contentType', value: String(packages.mime.contentType(ct)) });
+      }
+      case 'cookie':
+      case 'clearCookie': {
+        arity(method === 'cookie' ? 2 : 1, method === 'cookie' ? 3 : 2);
+        const cookie = stringLiteral(unwrap(args[0]));
+        if (cookie === null || !/^[!#$%&'*+\-.^_\`|~0-9A-Za-z]+$/.test(cookie)) fail(args[0], 'the cookie name must be a valid string literal here');
+        const optionsNode = args[method === 'cookie' ? 2 : 1];
+        const options = optionsNode ? cookieOptions(optionsNode, fail) : {};
+        if (options.signed) fail(optionsNode, 'signed cookies need `cookie-parser`\'s secret, which is not supported yet');
+        if (method === 'clearCookie') {
+          const opts = { path: '/', ...options, expires: true };
+          delete opts.maxAge;
+          const line = `${cookie}=${cookieAttributes(opts, optionsNode, fail).before}; Expires=Thu, 01 Jan 1970 00:00:00 GMT${cookieAttributes(opts, optionsNode, fail).after}`;
+          return call({ method: 'appendCookie', line });
+        }
+        const opts = { ...options };
+        let ms = null;
+        if (opts.maxAge != null) {
+          ms = opts.maxAge;
+          if (!Number.isFinite(Math.floor(ms / 1000))) fail(optionsNode, '`maxAge` must be a finite number here');
+        }
+        if (opts.path == null) opts.path = '/';
+        const { before, after } = cookieAttributes(opts, optionsNode, fail);
+        return call({ method: 'cookie', name: cookie, ms, before, after }, [this.expression(args[1])]);
+      }
+      case 'json':
+        arity(0, 1);
+        return call({ method: 'json' }, [args[0] ? this.expression(args[0]) : { kind: 'undefined' }]);
+      case 'send': {
+        arity(0, 1);
+        if (args[0]) {
+          const text = this.checker.typeToString(this.checker.getTypeAtLocation(args[0]));
+          if (/Buffer|(Ui|I)nt\d+Array|Float\d+Array|Uint8ClampedArray|BigU?Int64Array|DataView|ArrayBuffer/.test(text)) {
+            fail(args[0], `\`${name}.send()\` of binary data is not supported yet`);
+          }
+        }
+        return call({ method: 'send', arg: args.length === 1 }, args.map((arg) => this.expression(arg)));
+      }
+      case 'end': {
+        arity(0, 1);
+        if (args[0] && !(this.checker.getTypeAtLocation(args[0]).flags & ts.TypeFlags.StringLike)) {
+          fail(args[0], `\`${name}.end()\` takes a string here`);
+        }
+        return call({ method: 'end', arg: args.length === 1 }, args.map((arg) => this.expression(arg)));
+      }
+      case 'redirect': {
+        arity(1, 2);
+        const status = args.length === 2 ? statusLiteral(args[0]) : 302;
+        const url = args[args.length - 1];
+        if (!(this.checker.getTypeAtLocation(url).flags & ts.TypeFlags.StringLike)) fail(url, 'the redirect URL must be a string here');
+        return call({ method: 'redirect', status, text: String(packages.statuses.message[status]) }, [this.expression(url)]);
+      }
+      case 'sendStatus': {
+        arity(1, 1);
+        const status = statusLiteral(args[0]);
+        return call({ method: 'sendStatus', status, text: packages.statuses.message[status] || String(status) });
+      }
+      default:
+        return fail(callee.name, `\`${name}.${method}()\` is not supported yet`);
+    }
   }
 
   /** `context.switchToHttp().getRequest()` (with or without a type argument). */
@@ -1782,6 +2067,10 @@ class Compiler {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
     const callee = unwrap(node.expression);
+    const response = this.responseRoot(node);
+    if (response) return this.responseCall(node, response);
+    const requestCall = this.requestCall(node, callee);
+    if (requestCall) return requestCall;
     const special = this.enhancerCall(node, callee);
     if (special) return special;
     // `toDto(x)`: a top-level function of the application; `Cls.create(x)`: a static method.

@@ -15,7 +15,7 @@ use nest_ultrafast_runtime::{
     pipeline::{
         self, ArgumentMetadata, Handler, Metadata, Metatype, ParamSpec, ParamType, RouteInfo,
     },
-    pipes, serializer,
+    pipes, response, serializer,
     validation::{self, Dto, Rule},
 };
 
@@ -195,6 +195,11 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         for header in &route.headers {
             mapped = mapped.header(&header.name, &header.value);
         }
+        mapped = mapped.response(match route.response {
+            lir::ResponseMode::Nest => response::Mode::Nest,
+            lir::ResponseMode::Passthrough => response::Mode::Passthrough,
+            lir::ResponseMode::Owned => response::Mode::Owned,
+        });
         app = app.route(mapped);
     }
     // What package modules mount in `onModuleInit`: after the routes, in hook order.
@@ -317,6 +322,8 @@ fn extract(
         lir::Extract::Body { name: None } => Box::new(|req: &Request| req.body()),
         lir::Extract::Header { name } => Box::new(move |req: &Request| req.header(name)),
         lir::Extract::Headers => Box::new(|req: &Request| req.headers()),
+        lir::Extract::Request => Box::new(|req: &Request| req.js_object()),
+        lir::Extract::Response => return pipeline::Extract::Response,
         // `factory(data, ctx)`: the context is no value, the frame holds it.
         lir::Extract::Custom { function } => {
             let function = *function;

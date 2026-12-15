@@ -1317,7 +1317,10 @@ fn route_code<'a>(
             lir::Extract::Body { name: None } => "req.body()".to_owned(),
             lir::Extract::Header { name } => format!("req.header({name:?})"),
             lir::Extract::Headers => "req.headers()".to_owned(),
-            lir::Extract::Custom { .. } => unreachable!("a custom decorator's value is no read"),
+            lir::Extract::Request => "req.js_object()".to_owned(),
+            lir::Extract::Custom { .. } | lir::Extract::Response => {
+                unreachable!("a custom decorator's or `@Res()`'s value is no read")
+            }
         };
         let extract = match &param.extract {
             // `factory(data, ctx)`: slot 0 holds `data`, slot 1 the context.
@@ -1334,6 +1337,7 @@ fn route_code<'a>(
                     functions.body(*function, 0)?.join(" ")
                 )
             }
+            lir::Extract::Response => "Extract::Response".to_owned(),
             other => format!(
                 "Extract::Request(Box::new(|req: &Request| {}))",
                 read(other)
@@ -1367,11 +1371,20 @@ fn route_code<'a>(
     let args: Vec<String> = (0..functions.function(route.handler).params)
         .map(|i| format!("args[{i}].clone()"))
         .collect();
-    let headers: String = route
+    let mut headers: String = route
         .headers
         .iter()
         .map(|h| format!(".header({:?}, {:?})", h.name, h.value))
         .collect();
+    match route.response {
+        lir::ResponseMode::Nest => {}
+        lir::ResponseMode::Passthrough => {
+            headers.push_str(".response(nest_ultrafast_runtime::response::Mode::Passthrough)")
+        }
+        lir::ResponseMode::Owned => {
+            headers.push_str(".response(nest_ultrafast_runtime::response::Mode::Owned)")
+        }
+    }
     Ok(format!(
         "Route::pipeline(Method::{}, {:?}, {}, Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {guards}, interceptors: {interceptors}, params: vec![{}], arity: {}, call: Box::new({{ let c = Arc::clone(&{controller}); move |args: Vec<Value>| c.{ident}({}) }}) }}){headers}",
         method_name(route.method),

@@ -115,7 +115,7 @@ fn an_unsupported_application_gets_the_diagnostics_build_prints() {
     let (_, _, stderr) = nest_ultrafast(&["check", "--app", &fixture("unsupported")], None);
     assert!(
         stderr.contains(
-            "error[NU0003]: `@Req` is not supported yet\n  --> src/cats.controller.ts:20:9\n"
+            "error[NU0003]: `@Next` is not supported yet\n  --> src/cats.controller.ts:20:9\n"
         ),
         "{stderr}"
     );
@@ -194,8 +194,8 @@ fn json_output_has_the_outcome_the_text_has() {
         .unwrap()
         .iter()
         .find(|d| d["code"] == "NU0003" && d["line"] == 20)
-        .expect("the @Req diagnostic");
-    assert_eq!(req["message"], "`@Req` is not supported yet");
+        .expect("the @Next diagnostic");
+    assert_eq!(req["message"], "`@Next` is not supported yet");
     assert_eq!(req["file"], "src/cats.controller.ts");
     assert_eq!(req["column"], 9);
 

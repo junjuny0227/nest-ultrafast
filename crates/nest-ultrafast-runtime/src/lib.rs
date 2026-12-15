@@ -42,6 +42,7 @@ pub mod pipes;
 pub mod querystring;
 pub mod realm;
 pub mod request;
+pub mod response;
 pub mod router;
 pub mod scope;
 pub mod serializer;
