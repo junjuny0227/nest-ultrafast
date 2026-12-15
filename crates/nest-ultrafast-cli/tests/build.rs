@@ -1427,6 +1427,63 @@ const VERSION_MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport 
 const NEST_CORE_TYPES: &str =
     "export declare class NestFactory { static create(module: unknown): Promise<any>; }\n";
 
+/// @nestjs/passport with passport-jwt and passport-local is supported in the forms
+/// docs/diagnostics.md lists; other strategies, options and overrides are located
+/// diagnostics, every one of them.
+#[test]
+fn unsupported_passport_forms_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-passport");
+    let (success, _, stderr) = nest_ultrafast(&["check", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    assert_diagnostics(
+        &stderr,
+        "NU0010",
+        &[
+            (
+                "`property` other than `'user'` is not supported yet",
+                "src/app.module.ts:74:49",
+            ),
+            (
+                "`AuthGuard()` without a strategy name is not supported yet",
+                "src/app.module.ts:54:14",
+            ),
+            (
+                "`AuthGuard([...])` with several strategies is not supported yet",
+                "src/app.module.ts:60:24",
+            ),
+            (
+                "`BaseStrategy` is not a strategy nest-ultrafast supports",
+                "src/app.module.ts:7:54",
+            ),
+            (
+                "`secretOrKeyProvider` is not supported yet",
+                "src/app.module.ts:18:7",
+            ),
+            (
+                "`jwtFromRequest` must be one of `ExtractJwt`'s extractors of passport-jwt here",
+                "src/app.module.ts:30:29",
+            ),
+        ],
+    );
+    assert_diagnostics(
+        &stderr,
+        "NU0007",
+        &[(
+            "`getAuthenticateOptions` of `AuthGuard('jwt')` cannot be replaced here",
+            "src/app.module.ts:40:3",
+        )],
+    );
+    assert_diagnostics(
+        &stderr,
+        "NU0004",
+        &[(
+            "`context` is not supported here: the `ExecutionContext` that `AuthGuard('jwt')` passes `handleRequest()` is not passed on yet",
+            "src/app.module.ts:47:49",
+        )],
+    );
+    assert!(stderr.contains("(8 errors)"), "{stderr}");
+}
+
 fn package_json(name: &str, version: &str) -> String {
     format!(r#"{{ "name": "{name}", "version": "{version}", "types": "index.d.ts" }}"#)
 }

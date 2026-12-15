@@ -1219,7 +1219,7 @@ class Compiler {
       expression: (node) => this.expression(node),
       localOf: (node) => this.localOf(node),
       fail: (node, message) => {
-        throw new Unsupported(node, message, this.owner?.chain?.base?.help);
+        throw new Unsupported(node, message, this.owner?.chain?.base?.help, Code.PACKAGE);
       },
     };
   }

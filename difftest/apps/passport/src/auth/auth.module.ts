@@ -3,6 +3,8 @@ import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
 import { AuthController } from './auth.controller';
+import { ExtractController } from './extract.controller';
+import { ExtractStrategy } from './extract.strategy';
 import { JwtStrategy } from './jwt.strategy';
 import { LenientStrategy } from './lenient.strategy';
 import { LocalStrategy } from './local.strategy';
@@ -21,7 +23,7 @@ import { UsersService } from './users.service';
       }),
     }),
   ],
-  controllers: [ProfileController, AuthController],
-  providers: [UsersService, JwtStrategy, LenientStrategy, LocalStrategy, PlainLocalStrategy],
+  controllers: [ProfileController, AuthController, ExtractController],
+  providers: [UsersService, JwtStrategy, LenientStrategy, LocalStrategy, PlainLocalStrategy, ExtractStrategy],
 })
 export class AuthModule {}
