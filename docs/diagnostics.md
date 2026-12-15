@@ -329,11 +329,48 @@ type (`crates/nest-ultrafast-runtime/src/js`):
 - `new X(...)` of a class of the application that is not a provider (an entity or a
   DTO): its fields, constructor (assignments and `Object.assign(this, ...)`) and getters
   are translated, and its instances keep their class for `ClassSerializerInterceptor`.
-  Setters, other methods, `static` members, `extends` and class decorators on such a
-  class are reported (NU0007, NU0001);
+  It may extend other classes of the application (M10): fields are set base first, each
+  class's after its `super(...)` returned, and a subclass's getter overrides its base's.
+  Setters, other methods and class decorators on such a class are reported (NU0007,
+  NU0001), and on a class that extends another one also the class-transformer
+  decorators and a field named like a getter of the chain;
 - classes: `this.field` (a class field), `this.method(...)` (a method of the same
   class) and `this.provider.method(...)` (a method of an injected provider); missing
   arguments are `undefined` and extra ones are evaluated and dropped, as in JavaScript;
+- the module scope (M10): module-level `const`s of the application, in the same file or
+  imported (a literal is its value; an object, an array or a value computed from other
+  `const`s and functions is evaluated once at startup, in the order Node runs the files'
+  top-level code: import order, top to bottom, so it keeps its identity and its
+  mutations), `enum`s (an object: string members, numeric members with TypeScript's
+  reverse mappings, in V8's key order; `E.A` and `E['A']` read the member, a `const enum`
+  only by member), the enums of `@nestjs/common` by member (`HttpStatus.OK`,
+  `RequestMethod.GET`), and top-level functions (`function f() {}`, `const f = (...) =>
+  ...`), called by name and read like methods without `this` (defaults, patterns, async,
+  recursion). Reported: module-level `let`/`var` and destructuring declarations, a
+  function used as a value, a `const enum` object, a computed enum member, rest
+  parameters, and a module-level value that reads a binding before Node initialized it
+  (later in its file, or in a file that is still loading: a circular import), also
+  through a function it calls;
+- class shape (M10): a provider's or controller's constructor body (it runs once the
+  instance has its injected dependencies and field initializers, in Nest's
+  instantiation order; it assigns fields and calls injected providers, also through a
+  plain constructor parameter, `config.get('PORT')`), getters (`get total()`, called on
+  each `this.total`), static fields (module-level values set when the class is defined:
+  `Cls.count`, `Cls.count++`) and static methods (`Cls.create()`, functions without
+  `this`), and inheritance between classes of the application: one class whose
+  construction runs each base class's field initializers and constructor body at its
+  `super(...)` (whose arguments bind the base constructor's parameters; an injected
+  provider is passed on under its parameter-property name), methods and getters of the
+  whole chain (a subclass's override wins, also when a base method calls it),
+  `super.method(...)`, and a class without a constructor injected with what its base's
+  constructor declares. `instanceof X` is true for an instance of `X` or of any class of
+  the application that extends it. Reported: setters, assigning a getter, a constructor
+  that returns a value, a static field assigned through a subclass (that gives the
+  subclass its own property), a base constructor (or field initializer) that calls a
+  method or getter a subclass overrides (it would run before the subclass's
+  constructor), a constructor parameter that holds a value read by its name, `super(...)`
+  that is not the first statement, decorated methods of a base class, and extending a
+  class of a package, a mixin or another expression;
 - Nest's `Logger` (`@nestjs/common`, M10): a field `logger = new Logger(context)` of a
   provider or controller, the context `X.name` of a class of the application, a string
   literal, a `const` or nothing (`new Logger()`), with the options `{ timestamp: true }`
@@ -787,20 +824,24 @@ Other messages: ``` `app.listen()` takes exactly a port here ```,
 ## NU0007: unsupported class member
 
 A provider or controller may contain fields (with or without an initializer), methods,
-`@Inject()` properties (M4) and a constructor whose parameters are injected by type or
-with `@Inject(token)`, optionally `@Optional()`, and whose body is empty. A module class
+getters, static fields and methods, `@Inject()` properties (M4) and a constructor whose
+parameters are injected by type or with `@Inject(token)`, optionally `@Optional()`, with
+a body (M10, see NU0004); it may extend classes of the application (M10). A module class
 may only have static methods (its dynamic modules).
 
 ```
-error[NU0007]: `static` fields are not supported yet
-  --> src/cats.controller.ts:29:3
+error[NU0007]: setters are not supported yet
+  --> src/cats.service.ts:12:3
 ```
 
-Other messages: `class inheritance is not supported yet` (`implements` is fine),
+Other messages: ``extending `Logger` of a package is not supported yet``,
+`only a class of this application can be extended here: a mixin or another expression cannot`
+(`implements` is fine), ``` `PlainChild` uses the constructor of `Plain`, which has no
+decorator: TypeScript records no parameter types for it, so Nest would inject nothing; add
+`@Injectable()` to `Plain` ```, `decorated methods of a base class (route handlers, package listeners) are not supported yet`,
 `module inheritance is not supported yet`, `module classes with members other than static methods are not supported yet`,
-`only fields, methods and a constructor are supported in classes yet`,
-`constructor bodies are not supported yet` (help: initialize fields where they are
-declared, or in `onModuleInit()`), ``` `@InjectRepository` on constructor parameters is not supported yet ```
+`only fields, methods, getters, static fields and methods and a constructor are supported in classes yet`,
+``` `@InjectRepository` on constructor parameters is not supported yet ```
 (any decorator but `@Inject` and `@Optional`; `on properties` for a property),
 ``` `@Inject` must be called: `@Inject()` ```, `` `@Inject()` takes one token ``,
 `` `@Optional()` takes no arguments ``, ``` `@Optional()` on a property needs `@Inject()` ```,
@@ -813,8 +854,7 @@ declared, or in `onModuleInit()`), ``` `@InjectRepository` on constructor parame
 `fields need a plain ASCII identifier name here`, `route handlers need a plain identifier name`.
 
 On a class that translated code creates with `new` (M4 quick wins, see NU0004):
-``` `User` is created with `new`: `extends` is not supported yet ```,
-``static members of `User` are not supported yet``, ``setters of `User` are not supported yet``,
+``static blocks of `User` are not supported yet``, ``setters of `User` are not supported yet``,
 ``methods of `User` are not supported yet: it is created with `new` in translated code``,
 `computed and private member names are not supported yet`,
 `constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here`.
@@ -1233,7 +1273,7 @@ $ nest-ultrafast check --json --app difftest/apps/bootstrap
 $ nest-ultrafast check --json --app difftest/apps/nest-new
 {"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":21,"file":"src/cats.controller.ts","help":"...","line":27,"message":"the `**` operator is not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```
@@ -1371,8 +1411,18 @@ the source code does not show it:
   (`Promise.all`) and each one waits for its dependencies, so the order in which
   constructors and factories run depends on its microtask hops; nest-ultrafast creates
   them one after another, each after its dependencies. The order is observable only
-  through side effects of factories (a factory that mutates an injected object or
-  logs), and difftest apps avoid relying on it. Lifecycle hooks keep Nest's order.
+  through side effects of factories, constructor bodies and field initializers (M10: one
+  that mutates an injected object or a module-level value, or logs);
+  `difftest/apps/module-scope` checks the order of one module's five providers and three
+  controllers, which matches. Lifecycle hooks keep Nest's order.
+- **Module-level code runs only where translated code needs it (M10).** Node runs every
+  top-level statement of every file it loads; nest-ultrafast evaluates the module-level
+  values that translated code reads (`const`s, `enum`s, static fields), in Node's order,
+  before anything else, and nothing else of the module scope. A top-level statement or
+  an unread `const` with a side effect (a `console.log`, a mutation of another value) is
+  not reproduced. A module-level value whose evaluation throws stops the start with
+  `nest-ultrafast: module-level code threw <error>` and status 1, where Node prints the
+  error's stack and exits with status 1.
 - **Nested dynamic modules.** A dynamic module's own `imports` are added to Nest's
   container concurrently (`Promise.allSettled`); nest-ultrafast adds them level by level,
   which is the same order for the shapes tested (one level). Arguments of a dynamic
