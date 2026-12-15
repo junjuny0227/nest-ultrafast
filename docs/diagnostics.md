@@ -360,7 +360,11 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   `Unknown authentication strategy`, `ConfigService.getOrThrow()`'s). Reading the text
   of any other error, such as a `TypeError` V8 raises for `undefined.name`, answers a
   500 and logs why (see [Known differences](#known-differences)), never a text that
-  could differ. A caught error is also printed: `this.logger.error('failed', e)`,
+  could differ. A caught value that is no error keeps its kind: `emitAsync('error')` of
+  `@nestjs/event-emitter` without an `'error'` listener rejects with eventemitter2's
+  plain string `Uncaught, unspecified 'error' event.`, which is no `Error` (`instanceof`
+  is false), whose `String(e)` is the string and whose `message` and `name` are
+  `undefined`. A caught error is also printed: `this.logger.error('failed', e)`,
   `this.logger.error(e)`, `this.logger.error(message, e.stack)` (`e.stack` only as the
   second of two arguments of `error()`, where Nest prints it as a stack),
   `Logger.error(e)`, `console.log(e)`, `console.error('failed', e)` write what Node
@@ -1785,6 +1789,13 @@ the source code does not show it:
   `ExceptionHandler` line does (`nest-ultrafast: creating JwtStrategy threw TypeError:
   JwtStrategy requires a secret or key`) and adds `(nest-ultrafast's wording: Node's
   text may differ)` for an error it does not reproduce.
+- **A caught string is not printed** (M11). `emitAsync('error')` without an `'error'`
+  listener rejects with a plain string (see [NU0004](#nu0004-unsupported-method-body)).
+  Printing it with a `Logger` line or `console`, reading its `e.stack`, or calling
+  `e.getStatus()`/`e.getResponse()` on it answers `500` and logs `nest-ultrafast:
+  answered ... with a 500: nest-ultrafast does not support printing a caught string
+  (...)` (or `reading a caught string (...) as an HttpException or by its stack`), where
+  Node would print the string, pass `undefined` or throw V8's `is not a function`.
 - **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.**
   Nest makes `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself
   wait until `forRoot()`'s `load` factories are merged; the binary merges each module's
