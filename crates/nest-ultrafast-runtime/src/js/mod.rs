@@ -13,16 +13,20 @@
 //!
 //! `tests/js_semantics.rs` checks these against a real Node.js process.
 
+pub mod builtins;
+mod case_table;
 pub mod class;
 pub mod crypto;
 pub mod date;
 pub mod inspect;
 pub mod json;
 pub mod number;
+pub mod number_format;
 pub mod path;
 pub mod promise;
 pub mod rx;
 mod string;
+pub mod string_methods;
 pub mod syntax;
 pub mod timers;
 pub mod uri;
@@ -110,6 +114,8 @@ pub enum Prototype {
     Number,
     Boolean,
     Promise,
+    /// `Object.prototype`: only built-in calls name it ([`builtins::call`]).
+    Object,
 }
 
 /// `object.key` where `key` is also the name of a property of the built-in
@@ -153,6 +159,7 @@ pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Resul
             Prototype::Number => "a number",
             Prototype::Boolean => "a boolean",
             Prototype::Promise => "a promise",
+            Prototype::Object => "an object",
         };
         return refuse(what);
     }

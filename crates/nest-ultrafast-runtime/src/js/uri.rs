@@ -45,6 +45,25 @@ pub fn decode_uri_component(s: &JsString) -> Option<JsString> {
     Some(JsString::from_units(out))
 }
 
+/// `encodeURIComponent(s)`; `None` where JavaScript throws `URIError` (a lone
+/// surrogate). Everything but `A-Z a-z 0-9 - _ . ! ~ * ' ( )` becomes `%XX` escapes of
+/// its UTF-8 bytes, upper-case.
+pub fn encode_uri_component(s: &JsString) -> Option<JsString> {
+    let mut out = String::with_capacity(s.len());
+    for c in char::decode_utf16(s.units().iter().copied()) {
+        let c = c.ok()?;
+        if c.is_ascii_alphanumeric() || "-_.!~*'()".contains(c) {
+            out.push(c);
+        } else {
+            let mut buf = [0u8; 4];
+            for byte in c.encode_utf8(&mut buf).bytes() {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+    }
+    Some(JsString::from(out))
+}
+
 /// The byte of `%XX` at `i`, if both digits are hexadecimal.
 fn hex_byte(units: &[u16], i: usize) -> Option<u8> {
     let hi = hex_digit(*units.get(i + 1)?)?;

@@ -661,3 +661,40 @@ fn entities_are_objects_of_their_class() {
         Err(Thrown::Error(message)) if message.text() == "TypeError: Cannot set property fullName of #<User> which has only a getter"
     ));
 }
+
+/// The three lists of built-ins agree: the frontend's registry (`SUPPORTED` in
+/// frontend/lib/builtins.mjs), the LIR's `BUILTINS` (what `verify` accepts) and the
+/// runtime's `IDS` (what `builtins::call` runs).
+#[test]
+fn builtin_lists_agree() {
+    assert_eq!(lir::BUILTINS, js::builtins::IDS);
+    let registry = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../frontend/lib/builtins.mjs"
+    ))
+    .unwrap();
+    let start = registry.find("SUPPORTED = new Set([").unwrap();
+    let end = start + registry[start..].find("]);").unwrap();
+    let frontend: Vec<&str> = registry[start..end]
+        .lines()
+        .skip(1)
+        .map(|line| line.trim().trim_end_matches(',').trim_matches('\''))
+        .filter(|id| !id.is_empty())
+        .collect();
+    assert_eq!(frontend, lir::BUILTINS);
+    // Each runs: a refusal names an id the runtime lacks.
+    for id in lir::BUILTINS {
+        let this = id
+            .contains(".prototype.")
+            .then(|| match id.split('.').next() {
+                Some("Number") => Value::Number(1.0),
+                Some("Boolean") => Value::Bool(true),
+                _ => Value::str("a"),
+            });
+        let result = js::builtins::call(id, this.as_ref(), &[], "x.f", &[]);
+        assert!(
+            !matches!(result, Err(Thrown::Unsupported(_))),
+            "{id}: {result:?}"
+        );
+    }
+}

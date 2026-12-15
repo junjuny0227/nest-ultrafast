@@ -11,7 +11,9 @@
 // property access with a constant key, assignment (`=`, `+=`, `-=`) and `++`/`--`,
 // `+ - * / %`, `< <= > >=`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-`/`+`, `?:`,
 // array literals, object literals with spread, the array methods `push`, `find`,
-// `findIndex`, `filter` and `map` (with an arrow function), and the calls `String(x)`,
+// `findIndex`, `filter` and `map` (with an arrow function), the standard library calls
+// of the built-in registry (frontend/lib/builtins.mjs: string, number and `Math` methods,
+// M12), and the calls `String(x)`,
 // `Number(x)`, `JSON.stringify(x)`, `Promise.resolve(x)`, `Promise.all(array)` and
 // `console.log(...)` (and `info`, `debug`, `error`, `warn`), and reads of
 // `process.env.NAME`. The lines of `@nestjs/common`'s `Logger`: `this.logger.log(...)`
@@ -38,6 +40,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
+import { builtinOf, constantOf, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageOfMetadataKey } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -1773,6 +1776,9 @@ class Compiler {
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
     if (this.isProcessEnv(node.expression)) return this.processEnv(node.name, node.name.text);
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
+    // `Math.PI`, `Number.MAX_SAFE_INTEGER`: constants of the standard library.
+    const constant = constantOf(this.checker, this.program, node);
+    if (constant !== undefined) return { kind: 'number', value: String(constant) };
     const enumValue = this.enumMember(node);
     if (enumValue) return enumValue;
     const statik = this.staticMember(node);
@@ -2370,16 +2376,7 @@ class Compiler {
     }
     let name = null;
     if (ts.isIdentifier(callee) && ['parseInt', 'isNaN'].includes(callee.text) && this.isGlobal(resolveSymbol(this.checker, callee))) {
-      const args = [...node.arguments];
-      if (callee.text === 'parseInt' && args.length === 2) {
-        const radix = unwrap(args[1]);
-        if (!ts.isNumericLiteral(radix) || Number(radix.text) !== 10) {
-          throw new Unsupported(args[1], '`parseInt()` is supported with no radix or the radix `10` here');
-        }
-      } else if (args.length > 1) {
-        throw new Unsupported(node, `only \`${callee.text}(value)\` with one argument is supported`);
-      }
-      return { kind: 'call', callee: callee.text, args: args.map((arg) => this.expression(arg)) };
+      return this.parseIntOrIsNaN(node, callee.text);
     }
     // `randomUUID()` imported from `node:crypto` (or `crypto`)
     const builtin = ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) ? nodeBuiltinExport(this.checker, callee) : null;
@@ -2412,11 +2409,61 @@ class Compiler {
     ) {
       name = 'JSON.stringify';
     }
-    if (!name) throw new Unsupported(node, 'this call is not supported yet', SUBSET_HELP);
+    if (!name) {
+      const builtin = this.builtinCall(node, callee);
+      if (builtin) return builtin;
+      throw new Unsupported(node, 'this call is not supported yet', SUBSET_HELP);
+    }
     if (node.arguments.length > 1) {
       throw new Unsupported(node, `only \`${name}(value)\` with one argument is supported`);
     }
     return { kind: 'call', callee: name, args: node.arguments.map((arg) => this.expression(arg)) };
+  }
+
+  /** `parseInt(x)`, `parseInt(x, 10)` (also as `Number.parseInt`) and `isNaN(x)`. */
+  parseIntOrIsNaN(node, name) {
+    const args = [...node.arguments];
+    if (name === 'parseInt' && args.length === 2) {
+      const radix = unwrap(args[1]);
+      if (!ts.isNumericLiteral(radix) || Number(radix.text) !== 10) {
+        throw new Unsupported(args[1], '`parseInt()` is supported with no radix or the radix `10` here');
+      }
+    } else if (args.length > 1) {
+      throw new Unsupported(node, `only \`${name}(value)\` with one argument is supported`);
+    }
+    return { kind: 'call', callee: name, args: args.map((arg) => this.expression(arg)) };
+  }
+
+  /**
+   * A call of a JavaScript built-in of the registry (frontend/lib/builtins.mjs), resolved
+   * by the declaration of its callee: an IR `builtin`, a located refusal for one that is
+   * not reproduced, or null for a call that is no built-in.
+   */
+  builtinCall(node, callee) {
+    const receiver = ts.isPropertyAccessExpression(callee) ? unwrap(callee.expression) : null;
+    const found = builtinOf(this.checker, this.program, node, receiver !== null && this.isAny(receiver));
+    if (!found || (found.method && !receiver)) return null;
+    if (found.id === 'Number.parseInt') return this.parseIntOrIsNaN(node, 'parseInt');
+    const where = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+    if (REFUSED.has(found.id)) throw new Unsupported(where, `\`${found.id}()\` is not supported: ${REFUSED.get(found.id)}`, SUBSET_HELP);
+    if (!SUPPORTED.has(found.id)) throw new Unsupported(where, `\`${found.id}()\` is not supported yet`, SUBSET_HELP);
+    if (found.method && !found.dynamic) {
+      const problem = receiverProblem(found, this.checker.getNonNullableType(this.checker.getTypeAtLocation(receiver)));
+      if (problem) throw new Unsupported(where, problem, SUBSET_HELP);
+    }
+    if (found.id === 'String.prototype.replace' || found.id === 'String.prototype.replaceAll') {
+      const replacement = node.arguments[1] && unwrap(node.arguments[1]);
+      if (replacement && (ts.isArrowFunction(replacement) || ts.isFunctionExpression(replacement) || this.checker.getTypeAtLocation(replacement).getCallSignatures().length > 0)) {
+        throw new Unsupported(replacement, `a replacement function of \`${found.id.split('.').at(-1)}()\` is not supported yet`, SUBSET_HELP);
+      }
+    }
+    const call = { kind: 'builtin', id: found.id, args: [], callee: callee.getText(), prototypes: [] };
+    if (found.method) {
+      call.this = this.expression(callee.expression);
+      call.prototypes = prototypesWith(callee.name.text);
+    }
+    call.args = node.arguments.map((arg) => this.expression(arg));
+    return call;
   }
 
   /**

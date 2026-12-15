@@ -612,6 +612,25 @@ impl Vm {
                     let args = pop_n(&mut stack, *argc as usize)?;
                     stack.push(nest_ultrafast_runtime::packages::call(function, args)?);
                 }
+                Op::Builtin {
+                    builtin,
+                    this,
+                    argc,
+                    callee,
+                    prototypes,
+                } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    let receiver = if *this { Some(pop(&mut stack)?) } else { None };
+                    let prototypes: Vec<js::Prototype> =
+                        prototypes.iter().map(|p| prototype(*p)).collect();
+                    stack.push(js::builtins::call(
+                        builtin,
+                        receiver.as_ref(),
+                        &args,
+                        callee,
+                        &prototypes,
+                    )?);
+                }
                 Op::MethodOf { method } => {
                     let object = stack.last().ok_or_else(|| invalid("empty stack"))?;
                     js::method_of(object, method)?;
@@ -931,6 +950,7 @@ fn prototype(prototype: lir::Prototype) -> js::Prototype {
         lir::Prototype::Number => js::Prototype::Number,
         lir::Prototype::Boolean => js::Prototype::Boolean,
         lir::Prototype::Promise => js::Prototype::Promise,
+        lir::Prototype::Object => js::Prototype::Object,
     }
 }
 

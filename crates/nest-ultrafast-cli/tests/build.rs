@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":21"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":22"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":21",
+        "\"irVersion\":22",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -355,6 +355,36 @@ fn unsupported_logger_forms_fail_the_build_with_every_location() {
         );
     }
     assert!(stderr.contains("(10 errors)"), "{stderr}");
+}
+
+/// Standard library calls that are not reproduced (M12): each is a located diagnostic
+/// naming the built-in and why.
+#[test]
+fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
+    let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-stdlib");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let icu = "its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce";
+    let expected = [
+        ("8:19", format!("`String.prototype.localeCompare()` is not supported: {icu}")),
+        ("13:19", "`String.prototype.normalize()` is not supported: it needs the Unicode normalization data of Node's ICU, which nest-ultrafast does not have yet".to_owned()),
+        ("18:17", "`Math.sin()` is not supported: V8 computes it with its own port of fdlibm, which nest-ultrafast has not ported (the platform's math library can differ in the last bit)".to_owned()),
+        ("23:32", "a replacement function of `replace()` is not supported yet".to_owned()),
+        ("28:17", "`Math.fround()` is not supported yet".to_owned()),
+        ("33:19", format!("`String.prototype.toLocaleUpperCase()` is not supported: {icu}")),
+        ("38:19", "`String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object".to_owned()),
+        ("43:22", "`Array.prototype.toString()` is not supported yet".to_owned()),
+        ("48:19", "`String.prototype.match()` is not supported: it takes a regular expression, and nest-ultrafast has no engine with V8's `RegExp` semantics yet".to_owned()),
+    ];
+    for (location, message) in &expected {
+        assert!(
+            stderr.contains(&format!(
+                "error[NU0004]: {message}\n  --> src/cats.controller.ts:{location}\n"
+            )),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(9 errors)"), "{stderr}");
 }
 
 /// Everyday syntax outside the supported forms (M10): each is a located diagnostic.

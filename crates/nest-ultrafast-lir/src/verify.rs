@@ -463,6 +463,16 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
                 }
             }
             Op::CallByName { dep, .. } => scope.dep(*dep)?,
+            Op::Builtin { builtin, this, .. } => {
+                if !crate::BUILTINS.contains(&builtin.as_str()) {
+                    return Err(format!("unknown built-in `{builtin}`"));
+                }
+                if builtin.contains(".prototype.") != *this {
+                    return Err(format!(
+                        "built-in `{builtin}` called with the wrong receiver"
+                    ));
+                }
+            }
             Op::CallProvider { provider, .. }
                 if *provider as usize >= scope.program.bootstrap.providers.len() =>
             {

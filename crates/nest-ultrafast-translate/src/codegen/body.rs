@@ -715,6 +715,29 @@ impl<'p> Printer<'p> {
                     Self::values(&args)
                 )));
             }
+            Op::Builtin {
+                builtin,
+                this,
+                argc,
+                callee,
+                prototypes,
+            } => {
+                let args = Self::pop_n(b, *argc as usize)?;
+                let receiver = if *this {
+                    format!("Some({})", Self::pop(b)?.by_ref())
+                } else {
+                    "None".to_owned()
+                };
+                let prototypes: Vec<String> = prototypes
+                    .iter()
+                    .map(|p| format!("js::Prototype::{p:?}"))
+                    .collect();
+                b.stack.push(Operand::expr(format!(
+                    "js::builtins::call({builtin:?}, {receiver}, &[{}], {callee:?}, &[{}])?",
+                    Self::values(&args),
+                    prototypes.join(", ")
+                )));
+            }
             Op::MethodOf { method } => {
                 // Reading `array.method` throws for `null` and `undefined` before the
                 // arguments are computed.

@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 15;
+pub const LIR_VERSION: u32 = 16;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -974,6 +974,19 @@ pub enum Op {
         function: String,
         argc: u32,
     },
+    /// A JavaScript built-in ([`BUILTINS`]: `String.prototype.trim`, `Math.max`), run by
+    /// `nest_ultrafast_runtime::js::builtins::call` in both backends: pops `argc`
+    /// arguments, then the receiver when `this` (a prototype method, whose receiver an
+    /// [`Op::MethodOf`] checked before the arguments ran). `prototypes` are the built-in
+    /// prototypes with a property of the method's name, `callee` the source text (V8's
+    /// `x is not a function`).
+    Builtin {
+        builtin: String,
+        this: bool,
+        argc: u32,
+        callee: String,
+        prototypes: Vec<Prototype>,
+    },
     /// Reads `array.method` before the arguments run: `null` and `undefined` throw.
     /// Leaves the array.
     MethodOf {
@@ -1342,7 +1355,67 @@ pub enum Prototype {
     Number,
     Boolean,
     Promise,
+    Object,
 }
+
+/// Every JavaScript built-in [`Op::Builtin`] can name: the ids of the frontend's registry
+/// (`frontend/lib/builtins.mjs`) that the runtime implements. A prototype method's id
+/// has `.prototype.` in it and takes a receiver; every other id takes none.
+pub const BUILTINS: &[&str] = &[
+    "String.prototype.at",
+    "String.prototype.charAt",
+    "String.prototype.charCodeAt",
+    "String.prototype.codePointAt",
+    "String.prototype.concat",
+    "String.prototype.endsWith",
+    "String.prototype.includes",
+    "String.prototype.indexOf",
+    "String.prototype.lastIndexOf",
+    "String.prototype.padEnd",
+    "String.prototype.padStart",
+    "String.prototype.repeat",
+    "String.prototype.replace",
+    "String.prototype.replaceAll",
+    "String.prototype.slice",
+    "String.prototype.split",
+    "String.prototype.startsWith",
+    "String.prototype.substr",
+    "String.prototype.substring",
+    "String.prototype.toLowerCase",
+    "String.prototype.toString",
+    "String.prototype.toUpperCase",
+    "String.prototype.trim",
+    "String.prototype.trimEnd",
+    "String.prototype.trimStart",
+    "String.prototype.valueOf",
+    "Number.prototype.toFixed",
+    "Number.prototype.toPrecision",
+    "Number.prototype.toString",
+    "Number.prototype.valueOf",
+    "Boolean.prototype.toString",
+    "Boolean.prototype.valueOf",
+    "Number.isFinite",
+    "Number.isInteger",
+    "Number.isNaN",
+    "Number.isSafeInteger",
+    "Number.parseFloat",
+    "Math.abs",
+    "Math.ceil",
+    "Math.floor",
+    "Math.max",
+    "Math.min",
+    "Math.random",
+    "Math.round",
+    "Math.sign",
+    "Math.sqrt",
+    "Math.trunc",
+    "Array.isArray",
+    "Boolean",
+    "decodeURIComponent",
+    "encodeURIComponent",
+    "isFinite",
+    "parseFloat",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

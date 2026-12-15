@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 21;
+pub const IR_VERSION: u32 = 22;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1225,6 +1225,19 @@ pub enum Expr {
         function: String,
         args: Vec<Expr>,
     },
+    /// A call of a JavaScript built-in that the frontend's registry
+    /// (`frontend/lib/builtins.mjs`) resolved by its declaration: `id` names it
+    /// (`String.prototype.trim`, `Math.max`), `this` is a prototype method's receiver,
+    /// `prototypes` the built-in prototypes with a property of the method's name and
+    /// `callee` the source text, for V8's messages.
+    Builtin {
+        id: String,
+        this: Option<Box<Expr>>,
+        args: Vec<Expr>,
+        callee: String,
+        #[serde(default)]
+        prototypes: Vec<Prototype>,
+    },
 }
 
 /// What [`Expr::Caught`] reads.
@@ -1306,6 +1319,7 @@ pub enum Prototype {
     Number,
     Boolean,
     Promise,
+    Object,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

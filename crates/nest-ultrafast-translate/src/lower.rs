@@ -1919,16 +1919,7 @@ impl Builder<'_, '_> {
                 self.expr(object, code)?;
                 code.push(Op::GetChecked {
                     key: property.clone(),
-                    prototypes: prototypes
-                        .iter()
-                        .map(|p| match p {
-                            crate::ir::Prototype::String => lir::Prototype::String,
-                            crate::ir::Prototype::Array => lir::Prototype::Array,
-                            crate::ir::Prototype::Number => lir::Prototype::Number,
-                            crate::ir::Prototype::Boolean => lir::Prototype::Boolean,
-                            crate::ir::Prototype::Promise => lir::Prototype::Promise,
-                        })
-                        .collect(),
+                    prototypes: prototypes.iter().map(|p| lir_prototype(*p)).collect(),
                 });
             }
             Expr::Template { quasis, values } => {
@@ -2003,6 +1994,31 @@ impl Builder<'_, '_> {
                 code.push(Op::Object { entries });
             }
             Expr::Call { callee, args } => self.global(*callee, args, code)?,
+            Expr::Builtin {
+                id,
+                this,
+                args,
+                callee,
+                prototypes,
+            } => {
+                if let Some(this) = this {
+                    self.expr(this, code)?;
+                    // V8 reads the method off the receiver before the arguments run:
+                    // `null` and `undefined` throw there.
+                    let method = id.rsplit('.').next().unwrap_or(id);
+                    code.push(Op::MethodOf {
+                        method: method.to_owned(),
+                    });
+                }
+                self.exprs(args, code)?;
+                code.push(Op::Builtin {
+                    builtin: id.clone(),
+                    this: this.is_some(),
+                    argc: args.len() as u32,
+                    callee: callee.clone(),
+                    prototypes: prototypes.iter().map(|p| lir_prototype(*p)).collect(),
+                });
+            }
             Expr::Package { function, args } => {
                 self.exprs(args, code)?;
                 code.push(Op::Package {
@@ -2875,5 +2891,16 @@ fn graph(graph: &di::Graph) -> lir::Graph {
             })
             .collect(),
         symbols: graph.symbols.clone(),
+    }
+}
+
+fn lir_prototype(prototype: crate::ir::Prototype) -> lir::Prototype {
+    match prototype {
+        crate::ir::Prototype::String => lir::Prototype::String,
+        crate::ir::Prototype::Array => lir::Prototype::Array,
+        crate::ir::Prototype::Number => lir::Prototype::Number,
+        crate::ir::Prototype::Boolean => lir::Prototype::Boolean,
+        crate::ir::Prototype::Promise => lir::Prototype::Promise,
+        crate::ir::Prototype::Object => lir::Prototype::Object,
     }
 }
