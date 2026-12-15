@@ -270,7 +270,14 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
-    if (!parameter) compiler.declare(symbol, name, kind);
+    if (parameter) continue;
+    if (kind === 'passportCaught') {
+      // `err` and `info` of `handleRequest()` in a class that extends `AuthGuard()`.
+      compiler.declare(symbol, name, 'caught');
+      compiler.locals.get(symbol).testable = true;
+    } else {
+      compiler.declare(symbol, name, kind === 'unused' ? 'value' : kind);
+    }
   }
   return compiler.run(bag, () => {
     // A parameter with a default or a pattern arrives as a hidden local (`#p0`); the
@@ -406,12 +413,22 @@ export function compileConstructor({ program, checker }, member, params, bag, ow
  * The classes of the application `declaration` extends, base first, ending with it; null
  * after a diagnostic (`fail(node, message)`): a package's class, a mixin.
  */
-export function classChain(checker, declaration, fail) {
+export function classChain(checker, declaration, fail, readBase = null) {
   const chain = [declaration];
   for (let current = declaration; ; ) {
     const clause = current.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword);
     if (!clause) return chain;
     const expression = unwrap(clause.types[0].expression);
+    // A base class a registered package makes (`AuthGuard('jwt')`): the chain's end,
+    // as `chain.base` (packages/index.mjs `readPackageBase`).
+    if (readBase && ts.isCallExpression(expression)) {
+      const base = readBase(expression);
+      if (base === null) return null;
+      if (base) {
+        chain.base = base;
+        return chain;
+      }
+    }
     const base = ts.isIdentifier(expression) ? classDeclarationOf(checker, expression) : null;
     if (!base) {
       fail(clause, 'only a class of this application can be extended here: a mixin or another expression cannot');
@@ -429,6 +446,13 @@ export function classChain(checker, declaration, fail) {
 
 function constructorOf(declaration) {
   return declaration.members.find((m) => ts.isConstructorDeclaration(m) && m.body) ?? null;
+}
+
+/** `super(...);` */
+function isSuperCallStatement(statement) {
+  if (!ts.isExpressionStatement(statement)) return false;
+  const call = unwrap(statement.expression);
+  return ts.isCallExpression(call) && call.expression.kind === ts.SyntaxKind.SuperKeyword;
 }
 
 /** `useDefineForClassFields`: a field without an initializer is defined as `undefined`. */
@@ -482,7 +506,30 @@ function constructionStatements(compiler, chain, { defineFields, fieldStatement,
       });
     }
     let rest = ctor ? [...ctor.body.statements] : [];
-    if (i > 0 && !ctor) {
+    if (i === 0 && chain.base) {
+      // A package's base class (`PassportStrategy(Strategy)`): the code before
+      // `super(...)` (TypeScript lets it not touch `this`), then what the package's
+      // constructor does with the arguments.
+      compiler.lexicalClass = declaration;
+      if (ctor) {
+        const at = rest.findIndex((statement) => isSuperCallStatement(statement));
+        if (at < 0) throw new Unsupported(ctor, `the constructor of a class that extends \`${chain.base.text}\` must call \`super(...)\` as a statement of its own body here`, chain.base.help);
+        const call = unwrap(rest[at].expression);
+        for (const arg of call.arguments) {
+          if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+        }
+        out.push(...compiler.statements(rest.slice(0, at)));
+        out.push(...chain.base.superStatements(compiler.baseApi(), [...call.arguments], call));
+        rest = rest.slice(at + 1);
+      } else {
+        if (incoming?.length) {
+          throw new Unsupported(declaration.name ?? declaration, `\`${declaration.name?.text}\` passes the arguments of \`super()\` on to \`${chain.base.text}\` without a constructor of its own: not supported yet`, chain.base.help);
+        }
+        // Nest injects nothing into the inherited constructor of the package's class
+        // (no `design:paramtypes` of the application's), which then gets no arguments.
+        out.push(...chain.base.superStatements(compiler.baseApi(), [], declaration));
+      }
+    } else if (i > 0 && !ctor) {
       out.push(...phase(i - 1, incoming));
     } else if (i > 0) {
       const [first] = rest;
@@ -792,7 +839,7 @@ class Compiler {
       return [
         {
           kind: 'if',
-          test: this.expression(node.expression),
+          test: this.test(node.expression),
           then: this.branch(node.thenStatement),
           otherwise: node.elseStatement ? this.branch(node.elseStatement) : [],
         },
@@ -1154,7 +1201,48 @@ class Compiler {
         return { kind: 'methodCall', receiver: { kind: 'this' }, class: this.owner.id, method: this.owner.superMethod(method), args: node.arguments.map((arg) => this.expression(arg)) };
       }
     }
+    // A method of a package's base class (`super.canActivate(context)` of `AuthGuard()`).
+    const base = chain?.base;
+    const hidden = base?.superMethod(name);
+    if (hidden) {
+      for (const arg of node.arguments) {
+        if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+      }
+      return { kind: 'methodCall', receiver: { kind: 'this' }, class: this.owner.id, method: hidden, args: base.superArgs(this.baseApi(), name, [...node.arguments]) };
+    }
     throw new Unsupported(callee, `\`super.${name}()\` is supported for a method of a base class of this application here`, CLASS_HELP);
+  }
+
+  /** What a package's base class (`chain.base`) compiles the code it reads with. */
+  baseApi() {
+    return {
+      expression: (node) => this.expression(node),
+      localOf: (node) => this.localOf(node),
+      fail: (node, message) => {
+        throw new Unsupported(node, message, this.owner?.chain?.base?.help);
+      },
+    };
+  }
+
+  /**
+   * An expression whose value is only tested (`if (err || !user)`): there, a caught value
+   * that passport hands `handleRequest` (`err`, `info`) may be read, since an object is
+   * always truthy and nothing reads its text.
+   */
+  test(node) {
+    const inner = unwrap(node);
+    if (ts.isIdentifier(inner)) {
+      const local = this.localOf(inner);
+      if (local?.kind === 'caught' && local.testable) return { kind: 'local', name: local.name };
+    }
+    if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken) {
+      return { kind: 'unary', op: '!', operand: this.test(inner.operand) };
+    }
+    if (ts.isBinaryExpression(inner) && [ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken].includes(inner.operatorToken.kind)) {
+      const op = inner.operatorToken.kind === ts.SyntaxKind.BarBarToken ? '||' : '&&';
+      return { kind: 'logical', op, left: this.test(inner.left), right: this.test(inner.right) };
+    }
+    return this.expression(node);
   }
 
   /** `x == null`, `x != undefined`: the one abstract equality that is supported. */
@@ -1271,6 +1359,16 @@ class Compiler {
 
   throwStatement(node) {
     const thrown = unwrap(node.expression);
+    // `throw err || new UnauthorizedException()` with what passport hands
+    // `handleRequest`: `err` again when it is set, else the exception.
+    if (ts.isBinaryExpression(thrown) && thrown.operatorToken.kind === ts.SyntaxKind.BarBarToken) {
+      const left = unwrap(thrown.left);
+      const local = ts.isIdentifier(left) ? this.localOf(left) : null;
+      if (local?.kind === 'caught' && local.testable) {
+        const value = { kind: 'local', name: local.name };
+        return { kind: 'if', test: value, then: [{ kind: 'rethrow', value }], otherwise: [this.throwStatement({ expression: thrown.right })] };
+      }
+    }
     // `throw e` of a caught error: the same error again.
     const caught = ts.isIdentifier(thrown) ? this.localOf(thrown) : null;
     if (caught?.kind === 'caught') return { kind: 'rethrow', value: { kind: 'local', name: caught.name } };
@@ -1386,12 +1484,12 @@ class Compiler {
       }
       const op = ts.isPrefixUnaryExpression(node) ? UNARY.get(node.operator) : null;
       if (!op) throw new Unsupported(node, `the \`${ts.tokenToString(node.operator)}\` operator is not supported yet`, SUBSET_HELP);
-      return { kind: 'unary', op, operand: this.expression(node.operand) };
+      return { kind: 'unary', op, operand: op === '!' ? this.test(node.operand) : this.expression(node.operand) };
     }
     if (ts.isConditionalExpression(node)) {
       return {
         kind: 'conditional',
-        test: this.expression(node.condition),
+        test: this.test(node.condition),
         then: this.expression(node.whenTrue),
         otherwise: this.expression(node.whenFalse),
       };

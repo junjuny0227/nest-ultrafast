@@ -28,7 +28,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
@@ -769,7 +769,7 @@ class AppReader {
    */
   classMembers(declaration, { routes: withRoutes, controllerParams = [], controllerPipes = [] }) {
     const { bag, project } = this;
-    const chain = classChain(this.checker, declaration, (node, message) => bag.at(node, Code.CLASS_MEMBER, message));
+    const chain = classChain(this.checker, declaration, (node, message) => bag.at(node, Code.CLASS_MEMBER, message), (expression) => readPackageBase(project, bag, expression));
     if (!chain) return null;
     const owner = {
       id: this.ids.idOf(declaration),
@@ -785,8 +785,10 @@ class AppReader {
       /** `get name() { ... }` accessors, by name. */
       getters: new Map(),
       idOf: (target) => this.ids.idOf(target),
+      /** A package's class the chain ends with (`AuthGuard('jwt')`), if any. */
+      base: chain.base ?? null,
     };
-    if (chain.length > 1) return this.inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes });
+    if (chain.length > 1 || chain.base) return this.inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes });
     const deps = [];
     const propertyDeps = [];
     const fieldMembers = [];
@@ -991,6 +993,22 @@ class AppReader {
       deps.push(dep.ir);
       this.ownDependency(owner, dep);
     }
+    const base = owner.base;
+    if (base) {
+      // Members of the package's class that its code calls or reads in ways not
+      // reproduced here, and the methods it calls on the class.
+      for (const c of chain) {
+        for (const member of c.members) {
+          const name = member.name && ts.isIdentifier(member.name) ? member.name.text : null;
+          if (name && !isStaticMember(member) && base.members.has(name)) {
+            bag.at(member.name, Code.CLASS_MEMBER, `\`${name}\` of \`${base.text}\` cannot be replaced here${base.memberReasons?.[name] ? `: ${base.memberReasons[name]}` : ''}`, { help: base.help });
+          }
+        }
+      }
+      for (const name of base.requires) {
+        if (!owner.methods.has(name)) bag.at(declaration.name, Code.CLASS_MEMBER, `\`${owner.name}\` extends \`${base.text}\` and needs a \`${name}()\` method: passport calls it`, { help: base.help });
+      }
+    }
     for (const member of loggerMembers) {
       const logger = compileLogger(project, newNestLogger(this.checker, member.initializer), bag);
       owner.loggers.set(member.name.text, logger ?? { context: { kind: 'undefined' }, timestamp: false });
@@ -1026,6 +1044,11 @@ class AppReader {
       const method = this.method(member, owner);
       if (method) methods.push({ ...method, name });
     }
+    // The methods the class inherits from the package's class (`AuthGuard('jwt')`'s
+    // `canActivate` and `handleRequest`, unless the class has its own).
+    if (base) {
+      for (const method of base.methods(owner.id, new Set(owner.methods.keys()))) methods.push({ ...method, source: bag.source(declaration.name) });
+    }
     return {
       id: owner.id,
       name: owner.name,
@@ -1036,6 +1059,18 @@ class AppReader {
       routes,
       constructorBody,
     };
+  }
+
+  /** Whether code under `node` reads `symbol`. */
+  references(node, symbol) {
+    let found = false;
+    const visit = (n) => {
+      if (found) return;
+      if (ts.isIdentifier(n) && resolveSymbol(this.checker, n) === symbol) found = true;
+      else ts.forEachChild(n, visit);
+    };
+    visit(node);
+    return found;
   }
 
   /** Static, abstract, private-named, decorated-field and accessor members are not supported. */
@@ -1079,9 +1114,16 @@ class AppReader {
         this.bag.at(parameter, Code.HANDLER_BODY, 'method parameters must be plain ASCII names (no rest parameters) here');
         return null;
       }
-      const kind = parameterKind(this.checker, parameter);
-      kinds.push(kind === 'metadata' ? 'value' : kind);
-      params.push([resolveSymbol(this.checker, parameter.name), parameter.name.text, kind]);
+      // What a package's base class passes this method (`handleRequest()` of `AuthGuard()`).
+      const given = owner?.base?.paramKinds?.[member.name.text]?.[params.length];
+      const symbol = resolveSymbol(this.checker, parameter.name);
+      if (given === 'unused' && member.body && this.references(member.body, symbol)) {
+        this.bag.at(parameter, Code.HANDLER_BODY, `\`${parameter.name.text}\` is not supported here: the \`ExecutionContext\` that \`${owner.base.text}\` passes \`${member.name.text}()\` is not passed on yet`, { help: owner.base.help });
+        return null;
+      }
+      const kind = given ?? parameterKind(this.checker, parameter);
+      kinds.push(['metadata', 'passportCaught', 'unused'].includes(kind) ? 'value' : kind);
+      params.push([symbol, parameter.name.text, kind]);
     }
     const body = compileFunction(this.project, member, params, this.bag, owner);
     if (!body) return null;
@@ -1180,6 +1222,23 @@ class AppReader {
     const isNew = ts.isNewExpression(node);
     const reference = isNew ? node.expression : node;
     const args = isNew ? [...(node.arguments ?? [])] : [];
+    // A guard class a package makes (`@UseGuards(AuthGuard('jwt'))`): Nest creates it as
+    // the class it is, one per name (`AuthGuard()` memoizes it).
+    if (ts.isCallExpression(node)) {
+      const base = readPackageBase(this.project, bag, node);
+      if (base === null) return null;
+      if (base) {
+        if (base.kind !== 'guard' || kind !== 'guard') return fail(node, `\`${base.text}\` is not ${kind === 'interceptor' ? 'an' : 'a'} ${kind}`);
+        if (instanceOnly) return fail(node, `a global guard must be an instance here: \`${base.text}\` is a class (provide it with \`{ provide: APP_GUARD, useClass: JwtAuthGuard }\` and a class that extends it)`);
+        const key = `${base.specifier}:${base.key}`;
+        if (!this.providers.has(key)) {
+          const id = this.ids.idFor(key, base.className);
+          const source = bag.source(node);
+          this.providers.set(key, { id, name: base.className, source, deps: [], fields: [], methods: base.methods(id, new Set()).map((method) => ({ ...method, source })) });
+        }
+        return { kind: 'class', class: this.providers.get(key).id };
+      }
+    }
     if (!ts.isIdentifier(reference)) return fail(node, `this ${kind} is not supported yet`);
     if (instanceOnly && !isNew) return fail(node, `a global ${kind} must be an instance (\`new ${reference.text}()\`)`);
     const nest = packageExport(checker, reference, ['@nestjs/common']);

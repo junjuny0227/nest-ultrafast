@@ -17,6 +17,7 @@ mod config;
 mod event_emitter;
 mod jwt;
 mod observe;
+mod passport;
 mod serve_static;
 
 use nest_ultrafast_lir as lir;
@@ -94,6 +95,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &observe::Observe,
     &config::Config,
     &jwt::Jwt,
+    &passport::Passport,
 ];
 
 /// The engine's support for package `index` of the program.

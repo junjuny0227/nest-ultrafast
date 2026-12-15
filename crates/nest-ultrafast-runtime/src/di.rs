@@ -1459,10 +1459,19 @@ impl Container {
             let (what, made) = match &planned.make {
                 Make::Class(class) => {
                     let factory = &code.classes[*class];
+                    take_constructed();
                     let made = (factory.construct)(&args).map(|instance| Injected::Object {
                         instance,
                         dispatch: factory.dispatch.clone(),
                     });
+                    // What the constructor's code asked to do with the instance once it
+                    // exists (`passport.use(name, this)` of a strategy's `super()`).
+                    let pending = take_constructed();
+                    if let Ok(made) = &made {
+                        for then in pending {
+                            then(made);
+                        }
+                    }
                     (graph.classes[*class].name.clone(), made)
                 }
                 Make::Value(value) => (
@@ -1696,6 +1705,32 @@ impl Container {
 /// provider creates it under its own name.
 pub fn token_only(_: &[Injected]) -> Result<Instance, Thrown> {
     unreachable!("the container never creates a class that is only a token")
+}
+
+/// What code running in a class's constructor does with the instance once the
+/// container has it ([`when_constructed`]).
+type Constructed = Box<dyn FnOnce(&Injected) + Send>;
+
+static CONSTRUCTED: std::sync::Mutex<Vec<Constructed>> = std::sync::Mutex::new(Vec::new());
+
+/// Runs `then` with the instance whose constructor is running, as the container hands
+/// it out (with its methods by name), right after the constructor returns; never when
+/// it throws. A package's base class that keeps `this` (passport's `passport.use(name,
+/// this)` in a strategy's `super()`) does its work through this. Constructors run one
+/// at a time: the container creates the dependencies first.
+pub fn when_constructed(then: impl FnOnce(&Injected) + Send + 'static) {
+    CONSTRUCTED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .push(Box::new(then));
+}
+
+fn take_constructed() -> Vec<Constructed> {
+    std::mem::take(
+        &mut *CONSTRUCTED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 static DISCOVERED: std::sync::Mutex<Vec<(usize, Injected)>> = std::sync::Mutex::new(Vec::new());

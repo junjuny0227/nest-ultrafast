@@ -122,14 +122,14 @@ fn the_frontend_registries_follow_the_policy() {
         .canonicalize()
         .expect("frontend/lib/packages/index.mjs");
     let specs = frontend(&format!(
-        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); return [...PACKAGES, v.NEST_CORE, v.VALIDATION_PIPE, v.CLASS_SERIALIZER].map((p) => [p.specifier, p.versions ?? null, (p.runtime ?? []).map(([name, spec]) => [name, spec])]) }}",
+        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); return [...PACKAGES, ...PACKAGES.flatMap((p) => Object.values(p.strategies ?? {{}})), v.NEST_CORE, v.VALIDATION_PIPE, v.CLASS_SERIALIZER].map((p) => [p.specifier, p.versions ?? null, (p.runtime ?? []).map(([name, spec]) => [name, spec])]) }}",
         format!("file://{}", packages.display())
     ));
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        10,
-        "seven packages, Nest core and two Nest classes"
+        13,
+        "eight packages, two passport strategies, Nest core and two Nest classes"
     );
     let mut pinned = Vec::new();
     for entry in specs {

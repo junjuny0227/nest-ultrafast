@@ -257,6 +257,10 @@ pub mod config {
 }
 
 /// `@nestjs/jwt`
+pub mod passport {
+    pub const SPECIFIER: &str = "@nestjs/passport";
+}
+
 pub mod jwt {
     pub const SPECIFIER: &str = "@nestjs/jwt";
 

@@ -21,6 +21,9 @@
 //!   `forFeature()`, `registerAs()` and `ConfigService`'s `get`/`getOrThrow`).
 //! - [`jwt`]: `@nestjs/jwt` 12.0.5 on jsonwebtoken 9.0.3 (`JwtService`'s `sign`,
 //!   `signAsync`, `verify`, `verifyAsync` and `decode` with HMAC secrets).
+//! - [`passport`]: `@nestjs/passport` 12.0.2 on passport 0.7.0 with passport-jwt 4.0.1
+//!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
+//!   reached through [`call`].
 //!
 //! Besides middleware, a package's classes are classes of the container: generated code
 //! gives the container a `di::Factory` for each (with its methods by name, for calls
@@ -33,9 +36,23 @@ pub mod config;
 pub mod event_emitter;
 pub mod jwt;
 pub mod observe;
+pub mod passport;
 pub mod serve_static;
 
-use crate::js::path;
+use crate::{Outcome, Thrown, Value, js::path};
+
+/// A function of a package that the application's translated code calls
+/// (`Op::Package`): code the frontend wrote where a package's base class runs
+/// (`super(options)` of a passport strategy, `AuthGuard`'s `canActivate`), by name.
+pub fn call(function: &str, args: Vec<Value>) -> Outcome {
+    match function {
+        "passport.strategy" => passport::strategy(args),
+        "passport.authenticate" => passport::authenticate(args),
+        other => Err(Thrown::unsupported(format!(
+            "the package function `{other}`"
+        ))),
+    }
+}
 
 /// A file system path an application computed while it started, and what it is
 /// relative to. Nest resolves these against the running process; so does the binary.

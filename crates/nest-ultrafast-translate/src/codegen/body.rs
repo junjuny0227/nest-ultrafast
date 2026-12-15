@@ -708,6 +708,13 @@ impl<'p> Printer<'p> {
                     Self::values(&args)
                 )));
             }
+            Op::Package { function, argc } => {
+                let args = Self::pop_n(b, *argc as usize)?;
+                b.stack.push(Operand::expr(format!(
+                    "packages::call({function:?}, vec![{}])?",
+                    Self::values(&args)
+                )));
+            }
             Op::MethodOf { method } => {
                 // Reading `array.method` throws for `null` and `undefined` before the
                 // arguments are computed.

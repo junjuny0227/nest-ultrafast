@@ -44,6 +44,7 @@ mod config;
 mod event_emitter;
 mod jwt;
 mod observe;
+mod passport;
 mod serve_static;
 
 use crate::{
@@ -212,6 +213,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &observe::Observe,
     &config::Config,
     &jwt::Jwt,
+    &passport::Passport,
 ];
 
 /// The packages the program uses (a module call, a token, an enhancer or a

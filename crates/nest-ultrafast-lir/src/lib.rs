@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 13;
+pub const LIR_VERSION: u32 = 14;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -965,6 +965,13 @@ pub enum Op {
     CallValue {
         method: String,
         callee: String,
+        argc: u32,
+    },
+    /// A function of a package's runtime support (`passport.authenticate`), which code
+    /// the frontend wrote for a package's base class calls: pops `argc` arguments
+    /// (`nest_ultrafast_runtime::packages::call`).
+    Package {
+        function: String,
         argc: u32,
     },
     /// Reads `array.method` before the arguments run: `null` and `undefined` throw.

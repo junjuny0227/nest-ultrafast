@@ -2003,6 +2003,13 @@ impl Builder<'_, '_> {
                 code.push(Op::Object { entries });
             }
             Expr::Call { callee, args } => self.global(*callee, args, code)?,
+            Expr::Package { function, args } => {
+                self.exprs(args, code)?;
+                code.push(Op::Package {
+                    function: function.clone(),
+                    argc: args.len() as u32,
+                });
+            }
             Expr::Scope { id } => {
                 let index = self.scope_index(id)?;
                 code.push(Op::LoadScope { index });

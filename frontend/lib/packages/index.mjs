@@ -48,6 +48,12 @@
 //                  // functions the application may call at the top level of a file
 //                  // (`export default registerAs(...)`); the readers that use what
 //                  // they return check the call
+//     bases: { AuthGuard: read },
+//                  // functions of the package whose result an application class
+//                  // extends (`class JwtAuthGuard extends AuthGuard('jwt')`, read by
+//                  // `readPackageBase()`): `read(context, call)` returns what the class
+//                  // gets from it (its `super(...)` statements, the methods it inherits,
+//                  // what `super.method()` calls) as IR the class's own code joins
 //     inert: { ApiTags: { on: ['class', 'method'], read } },
 //                  // decorators that only record metadata nothing reads while the
 //                  // application runs (@nestjs/swagger's): left out of the build, wherever
@@ -85,11 +91,12 @@ import config from './config.mjs';
 import eventEmitter from './event-emitter.mjs';
 import jwt from './jwt.mjs';
 import observe from './observe.mjs';
+import passport from './passport.mjs';
 import serveStatic from './serve-static.mjs';
 import swagger from './swagger.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -163,6 +170,26 @@ export function readPackageStaticModule(bag, node, owner) {
   }
   if (!supported(bag, node, pkg, dir)) return null;
   return { specifier: pkg.specifier, version: readVersion(dir), export: name, method: '', options: {}, providers: [] };
+}
+
+/**
+ * `X(...)` in `class A extends X(...)` where `X` is a base of a registered package
+ * (`PassportStrategy(Strategy)`, `AuthGuard('jwt')`): what the class gets from it (the
+ * package's reader, with `specifier`), null after a diagnostic, or undefined when `node`
+ * is no such call.
+ */
+export function readPackageBase(project, bag, node) {
+  node = unwrap(node);
+  if (!ts.isCallExpression(node)) return undefined;
+  const found = packageOfSymbol(resolveSymbol(project.checker, unwrap(node.expression)));
+  if (!found || !Object.hasOwn(found.pkg.bases ?? {}, found.name)) return undefined;
+  const { pkg, dir, name } = found;
+  if (!supported(bag, node, pkg, dir)) return null;
+  const problems = [];
+  const base = pkg.bases[name]({ project, report: (at, message) => problems.push({ node: at, message }) }, node);
+  for (const { node: at, message } of problems) bag.at(at, Code.PACKAGE, message, { help: pkg.help });
+  if (problems.length > 0 || !base) return null;
+  return { ...base, specifier: pkg.specifier, help: pkg.help };
 }
 
 /** Whether `declaration` is a module class of a registered package (`JwtModule`, `ConfigModule`). */

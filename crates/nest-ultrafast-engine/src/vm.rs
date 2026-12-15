@@ -608,6 +608,10 @@ impl Vm {
                     let target = pop(&mut stack)?;
                     stack.push(di::call_value(&target, method, callee, args)?);
                 }
+                Op::Package { function, argc } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    stack.push(nest_ultrafast_runtime::packages::call(function, args)?);
+                }
                 Op::MethodOf { method } => {
                     let object = stack.last().ok_or_else(|| invalid("empty stack"))?;
                     js::method_of(object, method)?;

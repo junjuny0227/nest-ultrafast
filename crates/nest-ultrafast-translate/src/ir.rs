@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 19;
+pub const IR_VERSION: u32 = 20;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1216,6 +1216,13 @@ pub enum Expr {
     Caught {
         read: CaughtRead,
         value: Box<Expr>,
+    },
+    /// A function of a package's runtime support that the frontend calls in code it
+    /// wrote for a package's base class (`super(options)` of a passport strategy,
+    /// `AuthGuard`'s `canActivate`): `function` names it (`passport.authenticate`).
+    Package {
+        function: String,
+        args: Vec<Expr>,
     },
 }
 
