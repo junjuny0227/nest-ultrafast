@@ -533,13 +533,14 @@ Other messages:
   ``a parameter pattern that starts with `...rest` is not supported``,
   `an array pattern inside an object pattern is not supported yet`,
   `computed keys in patterns are not supported yet`,
-  ``` iterating a value of type `Map<string, number>` is not supported yet: only arrays and strings are ```
-  (also for `for...of` and spreads: Maps, Sets and their iterators)
+  ``` iterating a value of type `Iterable<number>` is not supported yet: only arrays, strings, `Map`s, `Set`s and their iterators are ```
+  (also for `for...of`, spreads and the argument of `new Map`/`new Set`/`Array.from`:
+  an iterable of the application's own, a generator, a `WeakMap`)
 - ``regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `RegExp` yet``
   (no Rust engine matches V8's syntax and matching rules, so no regex is approximated),
   ``` `==` is supported only against `null` or `undefined` (`x == null`) yet: ... ```
   (also `!=`; other operands go through JavaScript's abstract equality),
-  ``the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here``,
+  ``the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here``,
   ``` `instanceof User` is not supported: another class of this application is named `User` too ```,
   ``optional calls (`f?.()`) are not supported yet``,
   ``` optional chaining on the injected provider `this.users` is not supported yet ```,
@@ -608,7 +609,22 @@ Other messages:
   [Known differences](#known-differences)); a `Date` in arithmetic and comparisons
   (`a - b`, `a < b`, `+a`, `` `${a}` ``), `a instanceof Date`, in JSON responses and
   `JSON.stringify` (`toISOString()`, `null` when invalid) and printed by `console`/`Logger`
-  (its ISO form). A method runs on what the receiver is when it runs (a
+  (its ISO form); `Map` and `Set` (M12 slice 3): `new Map(entries?)`, `new Set(values?)`
+  (any iterable below; V8's `TypeError`s for a value that is not iterable and for an entry
+  that is no object), `get`, `set`, `has`, `delete`, `clear`, `add`, `size`, `keys`,
+  `values`, `entries`, `forEach(arrow)`, and `next()` of their iterators, with
+  SameValueZero keys (`NaN` is one key, `-0` is stored as `+0`, objects and arrays by
+  identity) and insertion order; `for...of`, spreads (`[...set]`) and array patterns over a
+  `Map`, a `Set` or one of their iterators, live as in V8 (an entry added during the loop
+  is visited, one deleted before it is reached is not, a finished iterator stays done,
+  `map.values()` iterates once); `Array.from(items)` and `Array.from(items, arrow)` over
+  arrays, strings, `Map`s, `Set`s, their iterators and array-likes (`{ length: n }`);
+  `x instanceof Map`/`Set`; a `Map` or `Set` is `{}` in JSON and prints as
+  `Map(1) { 'a' => 1 }` / `Set(1) { 1 }` (iterators as `[Map Iterator] { 1 }`) with
+  `console`/`Logger`. Their methods need a receiver typed `Map`/`ReadonlyMap`/`Set`/
+  `ReadonlySet` (or `MapIterator`/`SetIterator` for `next()`): on a receiver typed `any`,
+  `x.get()` stays `this call is not supported yet`, since `get`, `set`, `has` and `next`
+  are as often other objects' methods. A method runs on what the receiver is when it runs (a
   field typed `string` can hold a number from JSON), also on receivers typed `any`: a
   string, number or boolean gets the method, `null`/`undefined` and values without it get
   V8's `TypeError`, and a value whose prototype has a method nest-ultrafast does not run
@@ -624,12 +640,16 @@ Other messages:
   (also `toLocaleDateString`, `toLocaleTimeString`),
   ``` `Date.prototype.getTime()` is supported on a `Date` only here; this receiver may be another value ```
   (a receiver whose type is a union of `Date` with something else),
-  ``` `new Map()` is not supported yet ``` (a built-in constructor other than `new Date`),
+  ``` `new WeakMap()` is not supported yet ``` (a built-in constructor other than `new Date`,
+  `new Map` and `new Set`),
+  ``` `Set.prototype.forEach()` takes an arrow function here ``` (also `Map.prototype.forEach`
+  and the map function of `Array.from`: a method or a function passed by name),
   ``` a replacement function of `replace()` is not supported yet ```,
   ``` `String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object ```
   (a receiver whose type is a union with an object or an array), and
   ``` `Array.prototype.toString()` is not supported yet ``` for any other built-in
-  (`Math.fround`, the array, `Date`, `Map`, `Object` and `JSON` methods not listed)
+  (`Math.fround`, the array, `Date`, `Map`, `Set`, `Object` and `JSON` methods not listed,
+  such as `Map.prototype.getOrInsert` or `Set.prototype.union`)
 - ``` the `-=` operator is not supported yet ``` (any other operator),
   `this expression is not supported yet` (`void`, tagged templates, ...),
   ``only constant keys are supported in `object[key]` yet``,
@@ -1717,6 +1737,24 @@ the source code does not show it:
   V8's `TypeError` (`x.trim is not a function`, a 500 in both).
   `crates/nest-ultrafast-runtime/tests/builtins.rs` compares the methods with Node on
   generated inputs and `difftest/apps/stdlib-strings` through real requests.
+
+- **A `Map` or `Set` that `ClassSerializerInterceptor` transforms is refused** (M12).
+  class-transformer's `classToPlain` turns a `Set` into an array of its transformed values
+  and walks a `Map`'s keys as properties of a plain object; nest-ultrafast does not
+  reproduce that, so a response that holds a `Map`, a `Set` or one of their iterators
+  under `ClassSerializerInterceptor` answers a 500 and logs
+  ``nest-ultrafast does not support a `Map`, `Set` or iterator in a response that `ClassSerializerInterceptor` transforms yet``.
+  Without the interceptor they are `{}` in JSON, as in Node. Reading a method of a `Map`,
+  `Set` or iterator as a value (`const get = map.get`, `if (map.has)`) answers a 500 and
+  logs ``... reading `get` of a `Map` as a value (V8 answers the built-in function) ...``,
+  since nest-ultrafast has no function values. `Array.from({ length: n })` with `n` above
+  10,000,000 (where Node builds the array, slowly) answers a 500 and logs
+  ``nest-ultrafast does not support `Array.from()` of an array-like with a `length` of ... yet``;
+  above 2³²−1 it throws V8's `RangeError: Invalid array length`.
+  `crates/nest-ultrafast-runtime/tests/collections.rs` compares 3,000 generated programs
+  (operations with live `for...of` and `forEach` iteration) and the printed form of 1,508
+  generated values with Node; `difftest/apps/stdlib-collections` checks them through real
+  requests.
 
 - **`Date` local time outside UTC is refused** (M12). Node computes local time (the
   getters and setters without `UTC`, `getTimezoneOffset`, `toString`, `toDateString`,
