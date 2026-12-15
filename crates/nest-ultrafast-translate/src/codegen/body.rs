@@ -168,6 +168,11 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
     }
 }
 
+/// The Rust function of a function without `this` ([`Op::CallFunction`]).
+pub(super) fn function_name(id: u32) -> String {
+    format!("function_{id}")
+}
+
 /// `v` as a Rust `f64` expression that reads back as the same number.
 pub(super) fn number(v: f64) -> String {
     if v.is_nan() {
@@ -466,6 +471,17 @@ impl<'p> Printer<'p> {
                 self.effect(b, format!("s{slot} = {};", value.value()));
             }
             Op::LoadGlobal { index } => b.stack.push(Operand::place(format!("g{index}"))),
+            Op::LoadScope { index } => b.stack.push(Operand::expr(format!("SCOPE.load({index})?"))),
+            Op::StoreScope { index } => {
+                let value = Self::pop(b)?;
+                self.effect(b, format!("SCOPE.store({index}, {})?;", value.value()));
+            }
+            Op::CallFunction { function, argc } => {
+                let args = Self::pop_n(b, *argc as usize)?;
+                let arity = cx.program.functions[*function as usize].params as usize;
+                let code = self.call(&function_name(*function), arity, args, false);
+                b.stack.push(Operand::expr(code));
+            }
             Op::GetField { field } => {
                 let field = self.field(*field)?;
                 b.stack.push(Operand::expr(format!("this.{field}.get()")));
@@ -1269,6 +1285,7 @@ mod tests {
             classes: vec![],
             functions: vec![],
             globals: vec![],
+            scope: vec![],
             values: vec![],
             factories: vec![],
             dtos: vec![],

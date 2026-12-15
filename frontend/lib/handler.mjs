@@ -35,7 +35,7 @@
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
-import { classDeclarationOf, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol } from './symbols.mjs';
+import { classDeclarationOf, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
  * Property names that some value a method can hold inherits (`toString`,
@@ -422,6 +422,11 @@ class Compiler {
     this.substitutes = new Map();
     /** The links of that chain, read as plain accesses of the hidden local. */
     this.chainLinks = new Set();
+    /**
+     * The module-level bindings the code reads or calls (declaration -> the first node
+     * that does), for the module-load order check of what runs while files load.
+     */
+    this.reads = new Map();
   }
 
   run(bag, read) {
@@ -1006,9 +1011,118 @@ class Compiler {
       if (node.text === 'Infinity') return { kind: 'number', value: 'Infinity' };
     }
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return { kind: 'undefined' };
+    const binding = this.moduleBinding(node, symbol);
+    if (binding) return binding;
     const constant = this.constants ? constantLiteral(symbol) : null;
     if (constant) return this.expression(constant);
     throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
+  }
+
+  /**
+   * A module-level binding of the application read as a value: a `const` of a literal
+   * (its value), another `const` or an `enum` (a scope value, `{ kind: 'scope' }`).
+   * Null for anything else.
+   */
+  moduleBinding(node, symbol) {
+    const declaration = symbol?.declarations?.[0];
+    if (!declaration || isFromPackage(declaration) || isAmbient(declaration)) return null;
+    if (ts.isEnumDeclaration(declaration)) {
+      this.checkEnum(node, symbol);
+      return this.scopeRead(node, declaration);
+    }
+    if (ts.isFunctionDeclaration(declaration) && ts.isSourceFile(declaration.parent)) {
+      throw new Unsupported(node, `\`${node.text}\` is a function of this module: it can only be called here (\`${node.text}(...)\`)`, MODULE_HELP);
+    }
+    if (!isModuleVariable(declaration)) return null;
+    const flags = declaration.parent.flags;
+    if (!(flags & ts.NodeFlags.Const)) {
+      throw new Unsupported(node, `\`${node.text}\` is a module-level \`${flags & ts.NodeFlags.Let ? 'let' : 'var'}\`: only module-level \`const\`s are supported yet`, MODULE_HELP);
+    }
+    if (!ts.isIdentifier(declaration.name)) {
+      throw new Unsupported(node, `\`${node.text}\` comes from a destructuring module-level \`const\`, which is not supported yet`, MODULE_HELP);
+    }
+    if (!declaration.initializer) return null;
+    const init = unwrap(declaration.initializer);
+    if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) {
+      throw new Unsupported(node, `\`${node.text}\` is a function of this module: it can only be called here (\`${node.text}(...)\`)`, MODULE_HELP);
+    }
+    if (!this.reads.has(declaration)) this.reads.set(declaration, node);
+    const literal = constantLiteral(symbol);
+    if (literal) return this.expression(literal);
+    return this.scopeRead(node, declaration);
+  }
+
+  scopeRead(node, declaration) {
+    if (!this.reads.has(declaration)) this.reads.set(declaration, node);
+    return { kind: 'scope', id: scopeId(declaration) };
+  }
+
+  /** An `enum` of the application whose object can be read: one declaration, not `const`. */
+  checkEnum(node, symbol) {
+    const declarations = symbol.declarations.filter(ts.isEnumDeclaration);
+    if (declarations.length > 1) {
+      throw new Unsupported(node, `\`${node.text}\` is declared by more than one \`enum\` block, which is not supported yet`, MODULE_HELP);
+    }
+    if ((ts.getModifiers(declarations[0]) ?? []).some((m) => m.kind === ts.SyntaxKind.ConstKeyword)) {
+      throw new Unsupported(node, `\`${node.text}\` is a \`const enum\`: only its members can be read (\`${node.text}.Member\`)`, MODULE_HELP);
+    }
+  }
+
+  /**
+   * `E.A` or `E['A']` of an `enum`: the member's value (TypeScript knows it; the
+   * enum's members cannot be assigned), or null when `node` reads no enum member.
+   * Package enums: those of @nestjs/common only (`HttpStatus.OK`).
+   */
+  enumMember(node) {
+    const object = unwrap(node.expression);
+    if (!ts.isIdentifier(object) && !ts.isPropertyAccessExpression(object)) return null;
+    const target = resolveSymbol(this.checker, object);
+    if (!target || !(target.flags & ts.SymbolFlags.Enum)) return null;
+    const declaration = target.declarations?.find(ts.isEnumDeclaration);
+    if (!declaration) return null;
+    const key = ts.isPropertyAccessExpression(node) ? node.name.text : stringLiteral(unwrap(node.argumentExpression));
+    const member = target.declarations
+      .filter(ts.isEnumDeclaration)
+      .flatMap((d) => d.members)
+      .find((m) => (ts.isIdentifier(m.name) || ts.isStringLiteral(m.name)) && m.name.text === key);
+    const value = member ? this.checker.getConstantValue(member) : undefined;
+    if (isFromPackage(declaration)) {
+      if (!declaration.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/common/')) {
+        throw new Unsupported(node, `\`${object.getText()}\` is an enum of a package: only the enums of @nestjs/common are supported yet`, MODULE_HELP);
+      }
+      if (value === undefined) throw new Unsupported(node, `only the members of \`${object.getText()}\` can be read here`, MODULE_HELP);
+    } else {
+      if (!this.reads.has(declaration)) this.reads.set(declaration, node);
+      if (value === undefined) {
+        if (ts.isElementAccessExpression(node)) {
+          this.checkEnum(object, target);
+          return null;
+        }
+        throw new Unsupported(node, `\`${node.getText()}\` is not a constant member of \`${object.getText()}\`: computed enum members are not supported yet`, MODULE_HELP);
+      }
+    }
+    return typeof value === 'string' ? this.string(node, value) : { kind: 'number', value: String(value) };
+  }
+
+  /** The id of a top-level function of the application `callee` names, or null. */
+  helperOf(callee) {
+    const symbol = resolveSymbol(this.checker, callee);
+    if (!symbol || this.locals.has(symbol)) return null;
+    const declarations = symbol.declarations ?? [];
+    const fn = declarations.find((d) => ts.isFunctionDeclaration(d) && d.body);
+    if (fn) {
+      if (!ts.isSourceFile(fn.parent) || isFromPackage(fn)) return null;
+      if (fn.asteriskToken) throw new Unsupported(callee, 'generator functions are not supported');
+      if (!this.reads.has(fn)) this.reads.set(fn, callee);
+      return helperId(fn);
+    }
+    const declaration = declarations[0];
+    if (!declaration || isFromPackage(declaration) || !isModuleVariable(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return null;
+    const init = declaration.initializer && unwrap(declaration.initializer);
+    if (!init || !(ts.isArrowFunction(init) || ts.isFunctionExpression(init)) || !ts.isIdentifier(declaration.name)) return null;
+    if (init.asteriskToken) throw new Unsupported(callee, 'generator functions are not supported');
+    if (!this.reads.has(declaration)) this.reads.set(declaration, callee);
+    return helperId(declaration);
   }
 
   /** A global of Node (`console`, `setTimeout`): declared by @types/node, or by the default library. */
@@ -1030,6 +1144,8 @@ class Compiler {
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
     if (this.isProcessEnv(node.expression)) return this.processEnv(node.name, node.name.text);
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
+    const enumValue = this.enumMember(node);
+    if (enumValue) return enumValue;
     if (isThis(node.expression)) {
       if (this.entity) return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
       return this.thisMember(node, node.name.text);
@@ -1156,6 +1272,8 @@ class Compiler {
       return this.processEnv(key, key.text);
     }
     if (isThis(node.expression) && !this.entity) throw new Unsupported(node, THIS_USE, THIS_HELP);
+    const enumValue = this.enumMember(node);
+    if (enumValue) return enumValue;
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
@@ -1293,6 +1411,9 @@ class Compiler {
     const callee = unwrap(node.expression);
     const special = this.enhancerCall(node, callee);
     if (special) return special;
+    // `toDto(x)`: a top-level function of the application.
+    const helper = ts.isIdentifier(callee) ? this.helperOf(callee) : null;
+    if (helper) return { kind: 'functionCall', function: helper, args: node.arguments.map((arg) => this.expression(arg)) };
     if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && (!callee.questionDotToken || this.chainLinks.has(callee))) {
       const name = callee.name.text;
       const receiver = unwrap(callee.expression);
@@ -1689,7 +1810,10 @@ class Compiler {
   calledAsyncMethod(node) {
     if (!ts.isCallExpression(node)) return null;
     const declaration = this.checker.getResolvedSignature(node)?.getDeclaration();
-    return declaration && ts.isMethodDeclaration(declaration) && isAsync(declaration) ? declaration.name.getText() : null;
+    if (!declaration || !isAsync(declaration)) return null;
+    if (ts.isMethodDeclaration(declaration) || ts.isFunctionDeclaration(declaration)) return declaration.name?.getText() ?? null;
+    if ((ts.isArrowFunction(declaration) || ts.isFunctionExpression(declaration)) && ts.isVariableDeclaration(declaration.parent)) return declaration.parent.name.getText();
+    return null;
   }
 
   /** A call of a method of the application. */
@@ -1800,7 +1924,11 @@ const TRANSFORM_FIELDS = new Set(['value', 'key', 'obj', 'type']);
 export function compileEntities(project, bag) {
   const entities = [];
   const done = new Set();
+  const scope = [];
+  const functions = [];
   let ok = true;
+  // Entities, scope values and helpers can each use the others: read until nothing new
+  // turns up.
   for (let progress = true; progress; ) {
     progress = false;
     for (const [declaration, id] of entityIds) {
@@ -1811,8 +1939,193 @@ export function compileEntities(project, bag) {
       if (entity) entities.push(entity);
       else ok = false;
     }
+    for (const [declaration, id] of helperIds) {
+      if (done.has(declaration)) continue;
+      done.add(declaration);
+      progress = true;
+      const helper = compileHelper(project, declaration, id, bag);
+      if (helper) functions.push(helper);
+      else ok = false;
+    }
+    for (const [declaration, id] of scopeIds) {
+      if (done.has(declaration)) continue;
+      done.add(declaration);
+      progress = true;
+      const value = compileScopeValue(project, declaration, id, bag);
+      if (value) scope.push(value);
+      else ok = false;
+    }
   }
+  if (ok && !checkLoadOrder(project, scope, functions, bag)) ok = false;
+  compiledScope.scope = scope.map(({ id, name, source, value }) => ({ id, name, source, value }));
+  compiledScope.functions = functions.map(({ id, name, source, params, async, body }) => ({ id, name, source, params, async, body }));
   return ok ? entities : null;
+}
+
+/**
+ * The module scope that translated code uses (M10): every module-level value it reads
+ * (`scope`, in the order Node evaluates them while the files load) and every top-level
+ * function it calls (`functions`). Empty lists are left out of the IR.
+ */
+export function moduleScope() {
+  return {
+    ...(compiledScope.scope.length > 0 ? { scope: compiledScope.scope } : {}),
+    ...(compiledScope.functions.length > 0 ? { functions: compiledScope.functions } : {}),
+  };
+}
+
+const compiledScope = { scope: [], functions: [] };
+
+/** Module-level values read by translated code: declaration -> IR id, in first-use order. */
+const scopeIds = new Map();
+const usedScopeIds = new Set();
+/** Top-level functions called by translated code: declaration -> IR id. */
+const helperIds = new Map();
+const usedHelperIds = new Set();
+
+function scopeId(declaration) {
+  return uniqueId(scopeIds, usedScopeIds, declaration, declaration.name?.text ?? 'value');
+}
+
+function helperId(declaration) {
+  return uniqueId(helperIds, usedHelperIds, declaration, declaration.name?.text ?? 'function');
+}
+
+function uniqueId(ids, used, declaration, base) {
+  if (!ids.has(declaration)) {
+    let id = base;
+    for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
+    used.add(id);
+    ids.set(declaration, id);
+  }
+  return ids.get(declaration);
+}
+
+/** `const x = ...` (or `let`/`var`) directly in a file. */
+function isModuleVariable(declaration) {
+  return (
+    ts.isVariableDeclaration(declaration) &&
+    ts.isVariableDeclarationList(declaration.parent) &&
+    ts.isVariableStatement(declaration.parent.parent) &&
+    ts.isSourceFile(declaration.parent.parent.parent)
+  );
+}
+
+/** The statement that initializes a module-level binding when its file runs. */
+function bindingStatement(declaration) {
+  return ts.isVariableDeclaration(declaration) ? declaration.parent.parent : declaration;
+}
+
+/**
+ * A top-level function (`function f() {}` or `const f = (...) => ...`): compiled like a
+ * method without `this`. `{ id, name, source, params, async, body, reads }`, or null
+ * after diagnostics.
+ */
+function compileHelper({ program, checker }, declaration, id, bag) {
+  const fn = ts.isFunctionDeclaration(declaration) ? declaration : unwrap(declaration.initializer);
+  const name = declaration.name.text;
+  const async = isAsync(fn);
+  const signature = checker.getSignatureFromDeclaration(fn);
+  const returnType = signature && checker.getReturnTypeOfSignature(signature);
+  const returnsPromise = async || Boolean(returnType && isPromiseType(returnType));
+  const compiler = new Compiler(program, checker, null, { async, route: false, returnsPromise, returnsObservable: false });
+  compiler.assigned = assignedSymbols(checker, fn.body);
+  const params = [];
+  const body = compiler.run(bag, () => {
+    fn.parameters.forEach((parameter, index) => {
+      if (parameter.dotDotDotToken) throw new Unsupported(parameter, 'rest parameters are not supported yet', MODULE_HELP);
+      const hidden = hiddenParameter(parameter, index);
+      if (hidden) {
+        params.push([hidden, parameter]);
+      } else {
+        const local = asciiName(parameter.name);
+        compiler.declare(resolveSymbol(checker, parameter.name), local);
+        params.push([local, null]);
+      }
+    });
+    const prologue = params.flatMap(([hidden, parameter]) => (parameter ? compiler.parameter(parameter, hidden) : []));
+    if (ts.isBlock(fn.body)) return [...prologue, ...compiler.statements(fn.body.statements)];
+    compiler.promiseOk = returnsPromise;
+    return [...prologue, { kind: 'return', value: compiler.expression(fn.body) }];
+  });
+  if (!body) return null;
+  return { id, name, source: bag.source(declaration.name), params: params.map(([local]) => local), async, body, declaration, reads: compiler.reads };
+}
+
+/**
+ * A module-level value: a `const`'s initializer, or an `enum`'s object (TypeScript's
+ * `E[E["A"] = 0] = "A"` for a numeric member: the name, then the reverse mapping).
+ */
+function compileScopeValue({ program, checker }, declaration, id, bag) {
+  const name = declaration.name.text;
+  const source = bag.source(declaration.name);
+  if (ts.isEnumDeclaration(declaration)) {
+    const properties = [];
+    let ok = true;
+    for (const member of declaration.members) {
+      const key = ts.isIdentifier(member.name) || ts.isStringLiteral(member.name) ? member.name.text : null;
+      const value = checker.getConstantValue(member);
+      if (key === null || key === '__proto__' || value === undefined) {
+        bag.at(member, Code.HANDLER_BODY, key === null ? 'computed enum member names are not supported' : `\`${name}.${key}\` is not a constant: computed enum members are not supported yet`, { help: MODULE_HELP });
+        ok = false;
+        continue;
+      }
+      if (typeof value === 'string') {
+        properties.push({ kind: 'property', key, value: { kind: 'string', value } });
+      } else {
+        properties.push({ kind: 'property', key, value: { kind: 'number', value: String(value) } });
+        properties.push({ kind: 'property', key: String(value), value: { kind: 'string', value: key } });
+      }
+    }
+    return ok ? { id, name, source, value: { kind: 'object', properties }, declaration, reads: new Map() } : null;
+  }
+  const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = new Set();
+  const value = compiler.run(bag, () => compiler.expression(declaration.initializer));
+  return value ? { id, name, source, value, declaration, reads: compiler.reads } : null;
+}
+
+/**
+ * Sorts the scope values into the order Node evaluates them (files in load order, each
+ * top to bottom) and checks that each one reads only bindings that exist by then, also
+ * through the functions it calls: anything else is a `ReferenceError` (or `undefined`
+ * from a file still loading) in Node.
+ */
+function checkLoadOrder(project, scope, functions, bag) {
+  const loads = project.loads;
+  const fileOrder = (file) => loads?.bodyStart.get(file) ?? Number.MAX_SAFE_INTEGER;
+  const key = (declaration) => [fileOrder(declaration.getSourceFile()), bindingStatement(declaration).getStart()];
+  scope.sort((a, b) => {
+    const [x, y] = [key(a.declaration), key(b.declaration)];
+    return x[0] - y[0] || x[1] - y[1];
+  });
+  const helpers = new Map(functions.map((f) => [f.declaration, f]));
+  const before = (read, value) => {
+    const [readFile, valueFile] = [read.getSourceFile(), value.getSourceFile()];
+    if (readFile === valueFile) return ts.isFunctionDeclaration(read) || bindingStatement(read).end <= bindingStatement(value).getStart();
+    const done = loads?.done.get(readFile);
+    const start = loads?.bodyStart.get(valueFile);
+    return done !== undefined && start !== undefined && start !== null && done < start;
+  };
+  let ok = true;
+  for (const value of scope) {
+    const seen = new Set();
+    const todo = [...value.reads.keys()];
+    while (todo.length > 0) {
+      const read = todo.pop();
+      if (seen.has(read)) continue;
+      seen.add(read);
+      if (!before(read, value.declaration)) {
+        const via = value.reads.has(read) ? '' : ' (through a function it calls)';
+        const at = value.reads.get(read) ?? value.declaration.name;
+        bag.at(at, Code.HANDLER_BODY, `\`${value.name}\` reads \`${read.name?.text}\`${via} before it is initialized: Node runs a module's top-level code in import order, top to bottom`, { help: MODULE_HELP });
+        ok = false;
+      }
+      const helper = helpers.get(read);
+      if (helper) todo.push(...helper.reads.keys());
+    }
+  }
+  return ok;
 }
 
 function compileEntity(project, declaration, id, bag) {
@@ -2079,6 +2392,8 @@ const ENTITY_HELP =
 const PARAM_FACTORY_HELP =
   'a parameter decorator made with `createParamDecorator((data, ctx) => ...)` may use `ctx.switchToHttp().getRequest()` (its properties), `data` (also as a key: `user[data]`) and the rest of the method subset; it runs once per request and gets no `this`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
+const MODULE_HELP =
+  'methods may read module-level `const`s (literals, objects, arrays, values computed from other `const`s), `enum`s (also the enums of @nestjs/common such as `HttpStatus`) and call top-level functions (`function f() {}`, `const f = () => ...`) of the application, which are read like methods without `this`';
 
 /** The initializer of a module-level `const` holding a literal, for `symbol`. */
 function constantLiteral(symbol) {

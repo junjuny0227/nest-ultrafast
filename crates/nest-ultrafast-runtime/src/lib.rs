@@ -43,6 +43,7 @@ pub mod querystring;
 pub mod realm;
 pub mod request;
 pub mod router;
+pub mod scope;
 pub mod serializer;
 mod server;
 mod signal;
@@ -70,7 +71,7 @@ pub mod prelude {
             self, ArgumentMetadata, CallHandler, ExecutionContext, Extract, Handler, Metadata,
             Metatype, ParamSpec, ParamType, Reflect, RouteInfo, Target,
         },
-        pipes, serializer,
+        pipes, scope, serializer,
         validation::{self, Dto, Rule},
     };
 }

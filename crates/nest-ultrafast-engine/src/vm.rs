@@ -48,6 +48,8 @@ pub struct Instance {
 pub struct Vm {
     pub program: &'static lir::Program,
     globals: std::sync::OnceLock<Vec<Value>>,
+    /// The module-level values ([`lir::Program::scope`]).
+    scope: nest_ultrafast_runtime::scope::Scope,
     /// The runtime's class of each entity ([`lir::Program::entities`]).
     entities: std::sync::OnceLock<Vec<&'static js::Class>>,
     /// What `app.get()` returned in `bootstrap()` ([`lir::Bootstrap::providers`]).
@@ -116,6 +118,7 @@ impl Vm {
         Vm {
             program,
             globals: std::sync::OnceLock::new(),
+            scope: nest_ultrafast_runtime::scope::Scope::new(),
             entities: std::sync::OnceLock::new(),
             providers: std::sync::OnceLock::new(),
         }
@@ -183,6 +186,15 @@ impl Vm {
         self.entities
             .set(classes)
             .map_err(|_| invalid("entities set twice"))
+    }
+
+    /// Evaluates the module-level values, in order (each may read the ones before it).
+    pub fn init_scope(&'static self) -> Result<(), Thrown> {
+        for &function in &self.program.scope {
+            let value = self.call(function, None, Vec::new())?;
+            self.scope.define(value);
+        }
+        Ok(())
     }
 
     /// Evaluates the arguments of the dynamic modules, in order.
@@ -412,6 +424,15 @@ impl Vm {
                 Op::Load { slot } => stack.push(frame.slots[*slot as usize].clone()),
                 Op::Store { slot } => frame.slots[*slot as usize] = pop(&mut stack)?,
                 Op::LoadGlobal { index } => stack.push(self.global(*index)?),
+                Op::LoadScope { index } => stack.push(self.scope.load(*index)?),
+                Op::StoreScope { index } => {
+                    let value = pop(&mut stack)?;
+                    self.scope.store(*index, value)?;
+                }
+                Op::CallFunction { function, argc } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    stack.push(self.call(*function, None, args)?);
+                }
                 Op::GetField { field } => {
                     let this = this(frame)?;
                     stack.push(this.fields[*field as usize].get());

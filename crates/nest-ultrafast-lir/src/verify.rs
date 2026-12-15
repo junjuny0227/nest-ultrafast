@@ -57,6 +57,16 @@ pub fn verify(program: &Program) -> Result<(), String> {
             }
         }
     }
+    for &id in &program.scope {
+        function(id, "a module-level value")?;
+        let f = &program.functions[id as usize];
+        if f.params != 0 || f.is_async || f.class.is_some() || f.entity.is_some() {
+            return Err(format!(
+                "`{}`: a module-level value must be a plain function without parameters",
+                f.name
+            ));
+        }
+    }
     for &id in program
         .globals
         .iter()
@@ -391,6 +401,24 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
             Op::Load { slot } | Op::Store { slot } => scope.slot(*slot)?,
             Op::LoadGlobal { index } if *index as usize >= scope.program.globals.len() => {
                 return Err(format!("global {index} does not exist"));
+            }
+            Op::LoadScope { index } | Op::StoreScope { index }
+                if *index as usize >= scope.program.scope.len() =>
+            {
+                return Err(format!("module-level value {index} does not exist"));
+            }
+            Op::CallFunction { function, .. } => {
+                let callee = scope
+                    .program
+                    .functions
+                    .get(*function as usize)
+                    .ok_or_else(|| format!("function {function} does not exist"))?;
+                if callee.class.is_some()
+                    || callee.entity.is_some()
+                    || !callee.param_kinds.is_empty()
+                {
+                    return Err(format!("`{}` is not a plain function", callee.name));
+                }
             }
             Op::GetField { field } | Op::SetField { field } => {
                 let (_, class) = scope.class()?;

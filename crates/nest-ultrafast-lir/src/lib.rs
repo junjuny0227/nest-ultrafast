@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 7;
+pub const LIR_VERSION: u32 = 8;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -44,6 +44,12 @@ pub struct Program {
     /// The arguments of dynamic modules (`X.forRoot(value)`): zero-parameter functions
     /// evaluated once at startup, in order; [`Op::LoadGlobal`] reads them.
     pub globals: Vec<FuncId>,
+    /// The module-level values the code reads (`const`s, `enum`s, static fields):
+    /// zero-parameter functions evaluated once at startup, in the order Node evaluates
+    /// them while the files load, before any other code; [`Op::LoadScope`] reads one and
+    /// [`Op::StoreScope`] assigns it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope: Vec<FuncId>,
     /// `useValue` providers by [`Provide::Value`] index: zero-parameter functions.
     pub values: Vec<FuncId>,
     /// `useFactory` functions by [`Provide::Factory`] index.
@@ -799,6 +805,14 @@ pub enum Op {
     LoadGlobal {
         index: u32,
     },
+    /// Pushes [`Program::scope`]`[index]`'s value.
+    LoadScope {
+        index: u32,
+    },
+    /// Pops a value into [`Program::scope`]`[index]` (a static field's assignment).
+    StoreScope {
+        index: u32,
+    },
     /// `this.field`
     GetField {
         field: u32,
@@ -848,6 +862,12 @@ pub enum Op {
     Call {
         function: FuncId,
         receiver: Receiver,
+        argc: u32,
+    },
+    /// A function without `this` (a top-level function of the application): `argc`
+    /// arguments, padded or cut like [`Op::Call`]'s.
+    CallFunction {
+        function: FuncId,
         argc: u32,
     },
     /// `this.dep.method(args)` by name, whatever the dependency turned out to be.

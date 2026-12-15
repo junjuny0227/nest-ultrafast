@@ -79,12 +79,30 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         methods: HashMap::new(),
         functions: Vec::new(),
         globals: HashMap::new(),
+        scope: program
+            .scope
+            .iter()
+            .enumerate()
+            .map(|(i, value)| (value.id.clone(), i as u32))
+            .collect(),
+        helpers: HashMap::new(),
         instances: new_instances(program),
         packages: packages.iter().map(|p| p.specifier()).collect(),
         diagnostics: Vec::new(),
     };
     lowering.declare_methods();
+    lowering.declare_helpers();
     let classes = lowering.classes()?;
+    lowering.helper_bodies()?;
+    let mut scope = Vec::new();
+    for value in &program.scope {
+        scope.push(lowering.value_function(
+            value.name.clone(),
+            &value.source,
+            &value.value,
+            None,
+        )?);
+    }
     let entities = lowering.entities()?;
     let mut globals = Vec::new();
     for (m, module) in program.modules.iter().enumerate() {
@@ -160,6 +178,7 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
         classes,
         functions,
         globals,
+        scope,
         values,
         factories,
         entities,
@@ -263,6 +282,10 @@ struct Lowering<'a> {
     functions: Vec<Option<lir::Function>>,
     /// `(module, argument name)` of a dynamic module's argument.
     globals: HashMap<(usize, String), u32>,
+    /// The index of each module-level value ([`lir::Program::scope`]), by IR id.
+    scope: HashMap<String, u32>,
+    /// The function of each top-level function of the application, by IR id.
+    helpers: HashMap<String, lir::FuncId>,
     /// The `new X()` enhancers ([`lir::Program::instances`]), by IR node.
     instances: Vec<(usize, String)>,
     /// The specifiers of the packages used ([`lir::Program::packages`]).
@@ -297,6 +320,40 @@ impl<'a> Lowering<'a> {
                 self.functions.push(None);
             }
         }
+    }
+
+    /// Reserves the top-level functions' ids, so that any body can call them.
+    fn declare_helpers(&mut self) {
+        for helper in &self.program.functions {
+            self.helpers
+                .insert(helper.id.clone(), self.functions.len() as u32);
+            self.functions.push(None);
+        }
+    }
+
+    /// The top-level functions: code without `this`.
+    fn helper_bodies(&mut self) -> Result<(), String> {
+        let program = self.program;
+        for helper in &program.functions {
+            let id = self.helpers[&helper.id];
+            let params: Vec<&str> = helper.params.iter().map(String::as_str).collect();
+            let function = self.function(
+                Spec {
+                    name: helper.name.clone(),
+                    source: &helper.source,
+                    params: &params,
+                    is_async: helper.is_async,
+                    this: None,
+                    module: None,
+                    url: false,
+                    kinds: &[],
+                    entity: None,
+                },
+                Body::Statements(&helper.body),
+            )?;
+            self.functions[id as usize] = Some(function);
+        }
+        Ok(())
     }
 
     fn method(&self, class: &str, name: &str) -> lir::FuncId {
@@ -1835,6 +1892,22 @@ impl Builder<'_, '_> {
                 code.push(Op::Object { entries });
             }
             Expr::Call { callee, args } => self.global(*callee, args, code)?,
+            Expr::Scope { id } => {
+                let index = self.scope_index(id)?;
+                code.push(Op::LoadScope { index });
+            }
+            Expr::FunctionCall { function, args } => {
+                let id = *self
+                    .lowering
+                    .helpers
+                    .get(function)
+                    .ok_or_else(|| format!("unknown function `{function}`"))?;
+                self.exprs(args, code)?;
+                code.push(Op::CallFunction {
+                    function: id,
+                    argc: args.len() as u32,
+                });
+            }
             Expr::MethodCall {
                 receiver,
                 class,
@@ -1921,6 +1994,10 @@ impl Builder<'_, '_> {
                     Target::Field { name } => {
                         let field = self.field(name)?;
                         code.extend([Op::GetField { field }, update, Op::SetField { field }]);
+                    }
+                    Target::Scope { id } => {
+                        let index = self.scope_index(id)?;
+                        code.extend([Op::LoadScope { index }, update, Op::StoreScope { index }]);
                     }
                     Target::Member { object, property } => {
                         self.expr(object, code)?;
@@ -2184,6 +2261,15 @@ impl Builder<'_, '_> {
         Ok(())
     }
 
+    /// The index of module-level value `id` ([`lir::Program::scope`]).
+    fn scope_index(&self, id: &str) -> Result<u32, String> {
+        self.lowering
+            .scope
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("unknown module-level value `{id}`"))
+    }
+
     /// The slot of the `ExecutionContext` parameter `name`.
     fn context(&self, name: &str) -> Result<u32, String> {
         match self.lookup(name) {
@@ -2236,6 +2322,17 @@ impl Builder<'_, '_> {
                     code.push(Op::Binary { operator });
                 }
                 code.extend([Op::Dup, Op::SetField { field }]);
+            }
+            Target::Scope { id } => {
+                let index = self.scope_index(id)?;
+                if combine.is_some() {
+                    code.push(Op::LoadScope { index });
+                }
+                self.expr(value, code)?;
+                if let Some(operator) = combine {
+                    code.push(Op::Binary { operator });
+                }
+                code.extend([Op::Dup, Op::StoreScope { index }]);
             }
             Target::Member { object, property } => {
                 self.expr(object, code)?;

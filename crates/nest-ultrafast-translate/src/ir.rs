@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 13;
+pub const IR_VERSION: u32 = 14;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -24,6 +24,40 @@ pub struct Program {
     pub dtos: Vec<Dto>,
     /// Classes that translated code creates with `new`.
     pub entities: Vec<Entity>,
+    /// The module-level values translated code reads (M10), in the order Node evaluates
+    /// them while the application's files load.
+    #[serde(default)]
+    pub scope: Vec<ScopeValue>,
+    /// The top-level functions translated code calls (M10).
+    #[serde(default)]
+    pub functions: Vec<Helper>,
+}
+
+/// A module-level value: a `const`'s initializer, an `enum`'s object, a static field.
+/// Evaluated once, at startup, before any other code of the application runs.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScopeValue {
+    /// Unique among the scope values; what [`Expr::Scope`] names.
+    pub id: String,
+    pub name: String,
+    pub source: Source,
+    pub value: Expr,
+}
+
+/// A top-level function of the application (`function f() {}`, `const f = () => ...`),
+/// or a static method: code without `this`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Helper {
+    /// Unique among the helpers; what [`Expr::FunctionCall`] names.
+    pub id: String,
+    pub name: String,
+    pub source: Source,
+    pub params: Vec<String>,
+    #[serde(rename = "async")]
+    pub is_async: bool,
+    pub body: Vec<Stmt>,
 }
 
 /// A plain class of the application that translated code creates with `new`: its
@@ -943,6 +977,15 @@ pub enum Expr {
         callee: Global,
         args: Vec<Expr>,
     },
+    /// A module-level value ([`Program::scope`]).
+    Scope {
+        id: String,
+    },
+    /// A call of a top-level function ([`Program::functions`]).
+    FunctionCall {
+        function: String,
+        args: Vec<Expr>,
+    },
     /// `this.method(args)` or `this.dependency.method(args)`. `class` is the id of the
     /// class that declares the method, `None` when the dependency's type is not a class
     /// of the application (the method is called by name).
@@ -1179,6 +1222,8 @@ pub enum Target {
     Field { name: String },
     /// `object.property` or `object['property']`
     Member { object: Box<Expr>, property: String },
+    /// A module-level value ([`Program::scope`]): a static field.
+    Scope { id: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

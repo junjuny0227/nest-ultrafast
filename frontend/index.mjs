@@ -16,12 +16,12 @@ import { parseArgs } from 'node:util';
 
 import { appGetProviders, readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
-import { compileEntities } from './lib/handler.mjs';
+import { compileEntities, moduleScope } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 13;
+export const IR_VERSION = 14;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -65,6 +65,7 @@ function main() {
             providers,
             dtos,
             entities,
+            ...moduleScope(),
           },
         });
         return;

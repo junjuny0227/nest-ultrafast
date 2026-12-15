@@ -267,6 +267,12 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, "use std::{process::ExitCode, sync::Arc};");
     line(w, "");
     line(w, "use nest_ultrafast_runtime::prelude::*;");
+    if !program.scope.is_empty() {
+        line(w, "");
+        line(w, "/// The module-level values of the application.");
+        line(w, "static SCOPE: scope::Scope = scope::Scope::new();");
+    }
+    helpers_code(w, program, &functions)?;
 
     for index in 0..program.classes.len() {
         class_code(w, program, &names, &functions, index as u32)?;
@@ -312,6 +318,17 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
                 ),
             );
         }
+    }
+    // The module-level values, as the application's files load.
+    for &id in &program.scope {
+        line(w, &format!("    // {}", functions.doc(id)));
+        line(
+            w,
+            &format!(
+                "    match {} {{ Ok(value) => SCOPE.define(value), Err(thrown) => {{ eprintln!(\"nest-ultrafast: module-level code threw {{}}\", thrown.describe()); return {failure}; }} }}",
+                functions.thunk(id)?
+            ),
+        );
     }
     graph_code(w, &program.graph);
     line(w, "    let classes = vec![");
@@ -836,6 +853,56 @@ fn class_code(
         line(w, "    }");
     }
     line(w, "}");
+    Ok(())
+}
+
+/// The functions without `this` that code calls ([`lir::Op::CallFunction`]): the
+/// application's top-level functions, as `function_<id>`.
+fn helpers_code(
+    w: &mut String,
+    program: &lir::Program,
+    functions: &Functions<'_>,
+) -> Result<(), String> {
+    let mut called = std::collections::BTreeSet::new();
+    for function in &program.functions {
+        let mut each = |op: &lir::Op| {
+            if let lir::Op::CallFunction { function, .. } = op {
+                called.insert(*function);
+            }
+        };
+        visit(&function.code, &mut each);
+        for closure in &function.closures {
+            visit(&closure.code, &mut each);
+        }
+    }
+    for id in called {
+        let function = functions.function(id);
+        line(w, "");
+        line(
+            w,
+            &format!(
+                "/// `{}()` ({}:{})",
+                function.name, function.source.file, function.source.line
+            ),
+        );
+        let params = Printer::new(&functions.cx, function).params();
+        line(
+            w,
+            &format!("fn {}({params}) -> Outcome {{", body::function_name(id)),
+        );
+        if function.is_async {
+            line(w, "    Ok(js::async_fn(async move {");
+            for body_line in functions.body(id, 8)? {
+                line(w, &body_line);
+            }
+            line(w, "    }))");
+        } else {
+            for body_line in functions.body(id, 4)? {
+                line(w, &body_line);
+            }
+        }
+        line(w, "}");
+    }
     Ok(())
 }
 

@@ -1,0 +1,21 @@
+[
+  {"name": "module consts: literal, object and array tables, computed from other consts and by a function at load", "method": "GET", "path": "/scope/tables"},
+  {"name": "enums: string and numeric objects with reverse mappings, collisions, odd numbers; members, const enum", "method": "GET", "path": "/scope/enums"},
+  {"name": "@nestjs/common enums: HttpStatus and RequestMethod members, HttpStatus in @HttpCode", "method": "GET", "path": "/scope/status"},
+  {"name": "helper: clamps below the table's min", "method": "GET", "path": "/scope/clamp/-4"},
+  {"name": "helper: clamps above the table's max", "method": "GET", "path": "/scope/clamp/40"},
+  {"name": "helper: in range, and an arrow const of the same file", "method": "GET", "path": "/scope/clamp/3"},
+  {"name": "arrow helper: a default parameter read from an enum", "method": "GET", "path": "/scope/label?name=x"},
+  {"name": "arrow helper: the parameter given", "method": "GET", "path": "/scope/label?name=y&level=6"},
+  {"name": "recursive helper", "method": "GET", "path": "/scope/fib/15"},
+  {"name": "helper mutating a module-level object: first request", "method": "GET", "path": "/scope/bump"},
+  {"name": "helper mutating a module-level object: state kept across requests", "method": "GET", "path": "/scope/bump"},
+  {"name": "module consts keep their identity", "method": "GET", "path": "/scope/identity"},
+  {"name": "helper with a destructured parameter and a default", "method": "POST", "path": "/scope/describe", "headers": {"content-type": "application/json"}, "body": "{\"id\":7}"},
+  {"name": "helper with a destructured parameter, tags given", "method": "POST", "path": "/scope/describe", "headers": {"content-type": "application/json"}, "body": "{\"id\":8,\"tags\":[\"a\",\"b\"]}"},
+  {"name": "helper with a destructured parameter: null takes no default and throws", "method": "POST", "path": "/scope/describe", "headers": {"content-type": "application/json"}, "body": "{\"id\":1,\"tags\":null}"},
+  {"name": "helper returns", "method": "GET", "path": "/scope/positive/3"},
+  {"name": "helper throws an HttpException", "method": "GET", "path": "/scope/positive/0"},
+  {"name": "async helpers awaited, one calling the other", "method": "GET", "path": "/scope/async/hey"},
+  {"name": "a provider reads consts, enums and a helper of its own file", "method": "GET", "path": "/scope/fromService"}
+]

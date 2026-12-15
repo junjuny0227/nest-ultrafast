@@ -87,6 +87,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
         }],
         functions,
         globals: vec![],
+        scope: vec![],
         values: vec![],
         factories: vec![],
         dtos: vec![],

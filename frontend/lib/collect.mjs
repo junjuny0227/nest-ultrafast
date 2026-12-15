@@ -133,7 +133,8 @@ class AppReader {
     this.project = project;
     this.checker = project.checker;
     this.bag = bag;
-    this.loads = new LoadOrder(project);
+    // Shared with the module scope's load-order check (handler.mjs).
+    this.loads = project.loads ??= new LoadOrder(project);
     this.ids = new IdAllocator();
     /** declaration -> IR (null while being read or when it failed) */
     this.modules = new Map();

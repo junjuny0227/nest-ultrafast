@@ -53,6 +53,9 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
     }
     vm.init_entities()
         .map_err(|thrown| format!("the entities are invalid: {}", thrown.describe()))?;
+    // The application's module-level values, as its files load.
+    vm.init_scope()
+        .map_err(|thrown| format!("module-level code threw {}", thrown.describe()))?;
     // `new X()` enhancers, created when their decorator runs: before the dynamic
     // modules' arguments, as in the native `main()`.
     let mut instances = Vec::new();
@@ -850,6 +853,7 @@ mod tests {
             classes: vec![class("AppController"), class("CatsService")],
             functions: vec![],
             globals: vec![],
+            scope: vec![],
             values: vec![],
             factories: vec![],
             dtos: vec![],

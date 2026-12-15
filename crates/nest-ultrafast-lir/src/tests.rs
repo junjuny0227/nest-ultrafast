@@ -108,6 +108,7 @@ fn program() -> Program {
         }],
         functions: vec![handler, wait],
         globals: vec![],
+        scope: vec![],
         values: vec![],
         factories: vec![],
         dtos: vec![],
