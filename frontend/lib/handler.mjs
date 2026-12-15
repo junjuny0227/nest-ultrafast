@@ -2,8 +2,10 @@
 // expressions (crates/nest-ultrafast-translate/src/ir.rs). Anything outside the subset is
 // an NU0004 diagnostic at its location, never an approximation.
 //
-// The subset: `const`, `let`, `if`/`else`, blocks, `return`, expression statements,
-// `throw new <Nest HttpException>(...)`; literals, template literals, parameters and
+// The subset: `const`, `let` (with object and array patterns), `if`/`else`, blocks,
+// `for`/`for...of`/`while`/`do...while` loops and `switch` (M10), `return`, expression
+// statements, `throw new <Nest HttpException>(...)`; optional chaining, `typeof`,
+// `instanceof`, `== null`, array spreads, parameter defaults and patterns; literals, template literals, parameters and
 // locals, `this.field`, `this.method(...)`, `this.dependency.method(...)`, `await`,
 // property access with a constant key, assignment (`=`, `+=`, `-=`) and `++`/`--`,
 // `+ - * / %`, `< <= > >=`, `===`, `!==`, `&&`, `||`, `??`, `!`, unary `-`/`+`, `?:`,
@@ -2062,7 +2064,7 @@ export function findMethod(classDeclaration, name) {
 }
 
 const SUBSET_HELP =
-  'nest-ultrafast translates `const`/`let`, `if`/`else`, `return`, `throw new <HttpException>()`, literals, templates, property reads and assignments, arithmetic and comparisons, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`';
+  'nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `return`, `throw new <HttpException>()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`';
 const PROMISE_HELP =
   'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';

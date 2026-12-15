@@ -261,8 +261,9 @@ The DTO message ends in what was found: ``` `@IsEmail` ```, ``options of `@IsStr
 
 Other messages: `handler parameters without a decorator are not supported`,
 `a parameter may have only one decorator`, ``` `@Query` must be called: `@Query()` ```,
-`destructured and rest parameters are not supported yet`,
-`default parameter values are not supported yet`, `non-ASCII parameter names are not supported yet`,
+`rest parameters are not supported yet` (since M10 a parameter may have a default value
+or a destructuring pattern, bound as in the method body, see NU0004),
+`non-ASCII parameter names are not supported yet`,
 ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```,
 `header names must be ASCII here`, ``` `@Headers()` takes a header name as a string literal ```,
 ``` `@Headers()` takes no pipes ```; for parse pipes, ``` `ParseIntPipe` options must be one object literal ```,
@@ -283,8 +284,8 @@ Route handlers, provider and controller methods, lifecycle hooks and field initi
 may use this subset of JavaScript, compiled to Rust over the runtime's JavaScript value
 type (`crates/nest-ultrafast-runtime/src/js`):
 
-- statements: `const` (with an initializer) and `let`, without destructuring;
-  `if`/`else`, blocks, `return`, expression statements, and `throw new X(...)` where `X`
+- statements: `const` (with an initializer) and `let`; `if`/`else`, blocks, `return`,
+  expression statements, loops and `switch` (below), and `throw new X(...)` where `X`
   is `HttpException` or one of its built-in subclasses in `@nestjs/common`
   (`BadRequestException`, `NotFoundException`, ...). `HttpException`'s status must be a
   number between 200 and 599 or an `HttpStatus` member;
@@ -299,6 +300,27 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   `console.error` and `console.warn`) of the global objects, `Object.assign(target,
   ...sources)`, and `randomUUID()` (no options) imported from `node:crypto` or
   `crypto`, a version-4 UUID from the operating system's random source;
+- everyday syntax (M10), with V8's semantics in both backends (`difftest/apps/syntax`):
+  - optional chaining `a?.b`, `a?.[k]` and `a?.method()` (array methods): the receiver
+    is evaluated once and the whole chain is `undefined` when it is `null` or
+    `undefined`;
+  - destructuring in `const`/`let`, `for...of` and parameters: object patterns
+    (`{ a, b: c, 'd-e': f, 0: g, h = 1, ...rest }`, nested) and array patterns
+    (`[a, , b = 2, ...rest]`, nested in array patterns) of arrays and strings (an array
+    is read as its iterator reads it; a string by code points). A default applies when
+    the value is `undefined`, not `null`, and is evaluated then;
+  - parameter defaults and patterns of methods, route handlers (`@Query('page') page =
+    '1'`, `@Body() { title }: Dto`) and arrow callbacks (`items.map(({ id }) => id)`),
+    evaluated on each call after the earlier parameters;
+  - array spreads `[a, ...b]` of arrays and strings, copied when reached;
+  - `for`, `while`, `do...while` and `for...of` over arrays and strings, with `break`,
+    `continue`, `return` and `await` inside; `switch` (strict equality, tests in order
+    until one matches, `default` anywhere, fall through, `break`);
+  - `typeof`, `instanceof` with a class of the application (by its name, which no other
+    class of the application may have: an entity created with `new` or a DTO that
+    `ValidationPipe` built), `Array`, or an `HttpException` class of `@nestjs/common`
+    (always `false` for now: no value of the subset is an exception object), and `==`
+    / `!=` against `null` or `undefined`;
 - `process.env.NAME` and `process.env['NAME']` (M9): one variable, a string or
   `undefined`, read from the environment the binary started with plus what
   `@nestjs/config` assigned from env files when the application loaded (see
@@ -376,10 +398,29 @@ Other messages:
   ``only `metadata.type` and `metadata.data` can be read here``,
   `assigning to `metadata` is not supported`,
   ``` `helper` is a local function: an operator callback cannot call it yet ```
-- ``` `for` statements are not supported yet ``` (also `while`, `switch`, `try`,
-  `for await...of`, ...)
-- ``only `const` and `let` declarations are supported``, `destructuring is not supported yet`,
-  ``a `const` needs an initializer``
+- ``` `try` statements are not supported yet ``` (also `for...in`, `labeled`, `for await...of`,
+  ...), ``labeled `break` and `continue` are not supported yet``,
+  ``` `for...of` must declare its variable here: `for (const x of items)` ```,
+  ``` `x` is declared in another clause of this `switch`: wrap that clause's statements in a block ```
+  (a `const`/`let` of one clause read in another, which can throw V8's temporal-dead-zone
+  `ReferenceError`)
+- ``only `const` and `let` declarations are supported``, ``a `const` needs an initializer``,
+  patterns (M10): `an empty object pattern is not supported`,
+  ``a nested object pattern that starts with `...rest` is not supported``,
+  ``a parameter pattern that starts with `...rest` is not supported``,
+  `an array pattern inside an object pattern is not supported yet`,
+  `computed keys in patterns are not supported yet`,
+  ``` iterating a value of type `Map<string, number>` is not supported yet: only arrays and strings are ```
+  (also for `for...of` and spreads: Maps, Sets and their iterators)
+- ``regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `RegExp` yet``
+  (no Rust engine matches V8's syntax and matching rules, so no regex is approximated),
+  ``` `==` is supported only against `null` or `undefined` (`x == null`) yet: ... ```
+  (also `!=`; other operands go through JavaScript's abstract equality),
+  ``the right side of `instanceof` must be a class of this application, `Array` or an HttpException class of @nestjs/common here``,
+  ``` `instanceof User` is not supported: another class of this application is named `User` too ```,
+  ``optional calls (`f?.()`) are not supported yet``,
+  ``` optional chaining on the injected provider `this.users` is not supported yet ```,
+  `holes in array literals are not supported yet`
 - ``` `this` can only be used as `this.field`, `this.method()` or `this.provider.method()` ```,
   ``` `x` is not a field of `CatsService` ```, ``` `this.find` can only be called ```,
   ``` `remove` is not a method of `CatsService` that can be called here ```,
@@ -392,11 +433,11 @@ Other messages:
   ``` `Promise.all()` takes an array here ```, ``only `Promise.resolve(value)` with one argument is supported``,
   ``` `console.table()` is not supported yet ``` (any other `console.*` function)
 - ``` `find()` takes one arrow function here ```, `async callbacks are not supported yet`,
-  `callback parameters must be plain names here`, `a callback takes at most three parameters here`,
+  `rest parameters of callbacks are not supported yet`, `a callback takes at most three parameters here`,
   ``functions are supported only as the callback of `find`, `findIndex`, `filter` and `map` ``,
   `assigning a variable of the enclosing method inside a callback is not supported yet`,
   ``only variables, `this.field` and `object.property` can be assigned``
-- `method parameters must be plain ASCII names (no defaults, rest or destructuring) here`
+- `method parameters must be plain ASCII names (no rest parameters) here`
 - ``only `throw new <HttpException class>(...)` is supported yet``,
   ``` `Error` is not an HttpException of @nestjs/common ```,
   ``the status of `new HttpException()` must be a number between 200 and 599 or an `HttpStatus` member``,
@@ -411,8 +452,8 @@ Other messages:
 - `this call is not supported yet`, `spread arguments are not supported yet`,
   ``only `String(value)` with one argument is supported``, `optional calls are not supported`
 - ``` the `-=` operator is not supported yet ``` (any other operator),
-  `this expression is not supported yet`,
-  `optional chaining is not supported yet`, ``only constant keys are supported in `object[key]` yet``,
+  `this expression is not supported yet` (`void`, tagged templates, ...),
+  ``only constant keys are supported in `object[key]` yet``,
   `private names are not supported`
 - ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```
 - `BigInt values cannot be serialized by Nest`, `strings with lone surrogates are not supported`,
@@ -432,8 +473,7 @@ Other messages:
   (``` `providers` entries must be classes declared in this application ```,
   ``` injecting `Logger` from a package is not supported yet ```): write a field
   `new Logger(X.name)` instead
-- `spread elements and holes in arrays are not supported yet`,
-  ``only `key: value`, shorthand and spread properties are supported in object literals yet``,
+- ``only `key: value`, shorthand and spread properties are supported in object literals yet``,
   `computed and private property names are not supported yet`,
   ``` `__proto__` keys are not supported ```, `this property is not supported`
 
@@ -1422,6 +1462,14 @@ the source code does not show it:
   handlers) sees the same `process.env` in both. The binary's `process.env` is its own
   view: the environment it started with plus the files' variables; it is never
   written to the operating system's environment, which nothing it runs reads.
+- **The text of a `TypeError` that V8 composes from the source** (M10). Destructuring
+  `null` or `undefined`, or iterating a value that is not iterable, answers the same 500
+  as Nest; the `ExceptionsHandler` line carries V8's message
+  (``Cannot destructure property 'a' of 'body.user' as it is undefined.``,
+  ``x is not iterable``, ``number 5 is not iterable (cannot read property
+  Symbol(Symbol.iterator))``), which names the expression as V8's call printer prints
+  it. nest-ultrafast prints names, `this`, property chains, calls and `await` as V8
+  does; for other expressions (a conditional, a template, ...) its text can differ.
 - **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.**
   Nest makes `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself
   wait until `forRoot()`'s `load` factories are merged; the binary merges each module's
