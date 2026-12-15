@@ -241,8 +241,8 @@ pub fn remainder(a: &Value, b: &Value) -> Result<Value, TypeError> {
 /// `IsLessThan(a, b)`: `None` when either side is `NaN` (every comparison is false).
 /// Two strings compare by UTF-16 code units; anything else as numbers.
 fn less_than(a: &Value, b: &Value) -> Result<Option<bool>, TypeError> {
-    let a = a.to_primitive()?;
-    let b = b.to_primitive()?;
+    let a = a.to_primitive_number()?;
+    let b = b.to_primitive_number()?;
     if let (Value::String(a), Value::String(b)) = (&a, &b) {
         return Ok(Some(a.units() < b.units()));
     }
@@ -261,13 +261,13 @@ pub fn lt(a: &Value, b: &Value) -> Result<Value, TypeError> {
 
 /// `a > b`
 pub fn gt(a: &Value, b: &Value) -> Result<Value, TypeError> {
-    let a = a.to_primitive()?;
+    let a = a.to_primitive_number()?;
     Ok(Value::Bool(less_than(b, &a)? == Some(true)))
 }
 
 /// `a <= b`
 pub fn le(a: &Value, b: &Value) -> Result<Value, TypeError> {
-    let a = a.to_primitive()?;
+    let a = a.to_primitive_number()?;
     Ok(Value::Bool(less_than(b, &a)? == Some(false)))
 }
 

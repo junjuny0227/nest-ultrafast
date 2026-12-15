@@ -959,6 +959,8 @@ pub enum InstanceTarget {
     /// An HttpException class of `@nestjs/common`, or `Error`, `TypeError`,
     /// `RangeError`: only a caught error can be one.
     Exception { name: String },
+    /// A built-in class with an internal slot: `Date`.
+    Builtin { name: String },
 }
 
 /// An expression of the supported JavaScript subset.

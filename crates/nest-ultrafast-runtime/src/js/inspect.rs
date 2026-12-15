@@ -364,6 +364,11 @@ impl Ctx {
         let Some(address) = value.address() else {
             return self.format_primitive(value);
         };
+        // `formatRaw` of a `Date` without own properties: `toISOString()`, or
+        // `Invalid Date`, at any depth.
+        if let Some(time) = value.date_value() {
+            return JsString::from(super::date::inspect(time).as_str());
+        }
         if let Some(thrown) = caught(value) {
             return self.format_error(&thrown, address, recurse_times);
         }

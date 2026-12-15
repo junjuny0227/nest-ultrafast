@@ -772,6 +772,10 @@ impl Vm {
                             stack.push(js::syntax::instance_of_error(&value, name));
                             continue;
                         }
+                        lir::InstanceClass::Builtin { name } => {
+                            stack.push(js::syntax::instance_of_builtin(&value, name));
+                            continue;
+                        }
                     };
                     stack.push(js::syntax::instance_of(&value, names.as_deref()));
                 }

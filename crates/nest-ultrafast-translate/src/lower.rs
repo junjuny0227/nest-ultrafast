@@ -2343,6 +2343,9 @@ impl Builder<'_, '_> {
                     InstanceTarget::Exception { name } => code.push(Op::InstanceOf {
                         class: lir::InstanceClass::Error { name: name.clone() },
                     }),
+                    InstanceTarget::Builtin { name } => code.push(Op::InstanceOf {
+                        class: lir::InstanceClass::Builtin { name: name.clone() },
+                    }),
                 }
             }
             Expr::Iterable { value, message } => {

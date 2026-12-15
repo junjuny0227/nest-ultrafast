@@ -16,7 +16,9 @@
 // RECEIVER_KINDS when a method takes another kind of receiver (Date, Map, arrays), and
 // give REFUSED a precise message for a form that stays a diagnostic. Objects such as
 // Date or Map are runtime values with an internal slot; their constructors resolve to
-// `new Date` the same way (a construct signature of `DateConstructor`).
+// `new Date` the same way (a construct signature of `DateConstructor`), which
+// handler.mjs `newExpression()` consults (M12 slice 2: `Date`). An object prototype's
+// methods take receivers of that lib interface (RECEIVER_OBJECTS).
 
 import ts from 'typescript';
 
@@ -70,6 +72,49 @@ export const SUPPORTED = new Set([
   'Math.sqrt',
   'Math.trunc',
   'Array.isArray',
+  'new Date',
+  'Date.UTC',
+  'Date.parse',
+  'Date.prototype.getDate',
+  'Date.prototype.getDay',
+  'Date.prototype.getFullYear',
+  'Date.prototype.getHours',
+  'Date.prototype.getMilliseconds',
+  'Date.prototype.getMinutes',
+  'Date.prototype.getMonth',
+  'Date.prototype.getSeconds',
+  'Date.prototype.getTime',
+  'Date.prototype.getTimezoneOffset',
+  'Date.prototype.getUTCDate',
+  'Date.prototype.getUTCDay',
+  'Date.prototype.getUTCFullYear',
+  'Date.prototype.getUTCHours',
+  'Date.prototype.getUTCMilliseconds',
+  'Date.prototype.getUTCMinutes',
+  'Date.prototype.getUTCMonth',
+  'Date.prototype.getUTCSeconds',
+  'Date.prototype.setDate',
+  'Date.prototype.setFullYear',
+  'Date.prototype.setHours',
+  'Date.prototype.setMilliseconds',
+  'Date.prototype.setMinutes',
+  'Date.prototype.setMonth',
+  'Date.prototype.setSeconds',
+  'Date.prototype.setTime',
+  'Date.prototype.setUTCDate',
+  'Date.prototype.setUTCFullYear',
+  'Date.prototype.setUTCHours',
+  'Date.prototype.setUTCMilliseconds',
+  'Date.prototype.setUTCMinutes',
+  'Date.prototype.setUTCMonth',
+  'Date.prototype.setUTCSeconds',
+  'Date.prototype.toDateString',
+  'Date.prototype.toISOString',
+  'Date.prototype.toJSON',
+  'Date.prototype.toString',
+  'Date.prototype.toTimeString',
+  'Date.prototype.toUTCString',
+  'Date.prototype.valueOf',
   'Boolean',
   'decodeURIComponent',
   'encodeURIComponent',
@@ -94,6 +139,9 @@ export const REFUSED = new Map([
   ['String.prototype.toLocaleUpperCase', ICU],
   ['String.prototype.toLocaleString', ICU],
   ['Number.prototype.toLocaleString', ICU],
+  ['Date.prototype.toLocaleString', ICU],
+  ['Date.prototype.toLocaleDateString', ICU],
+  ['Date.prototype.toLocaleTimeString', ICU],
   ['String.prototype.normalize', "it needs the Unicode normalization data of Node's ICU, which nest-ultrafast does not have yet"],
   ['String.prototype.match', REGEXP],
   ['String.prototype.matchAll', REGEXP],
@@ -125,6 +173,8 @@ const RECEIVER_KINDS = new Map([
   ['Boolean', ts.TypeFlags.BooleanLike],
 ]);
 const PRIMITIVE = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike;
+/** Prototypes of objects with an internal slot: the receiver's type must be that lib interface (or `any`). */
+const RECEIVER_OBJECTS = new Set(['Date']);
 
 /** The built-in prototypes (`ir::Prototype`) that have a property `name`. */
 const PROTOTYPES = [
@@ -186,7 +236,14 @@ export function builtinOf(checker, program, node, receiverIsAny) {
  * Why `found` cannot be called on `receiverType` (the receiver's type without `null` and
  * `undefined`): null when every part of it is a kind the method's prototype takes.
  */
-export function receiverProblem(found, receiverType) {
+export function receiverProblem(found, receiverType, program) {
+  if (RECEIVER_OBJECTS.has(found.owner)) {
+    const parts = receiverType.isUnion() ? receiverType.types : [receiverType];
+    const isOwner = (part) =>
+      part.flags & ts.TypeFlags.Any || (part.symbol?.getName() === found.owner && part.symbol.declarations?.some((d) => isDefaultLibrary(program, d)));
+    if (parts.every(isOwner)) return null;
+    return `\`${found.id}()\` is supported on a \`${found.owner}\` only here; this receiver may be another value`;
+  }
   const kinds = RECEIVER_KINDS.get(found.owner);
   if (!kinds) return `\`${found.id}()\` is not supported yet`;
   const parts = receiverType.isUnion() ? receiverType.types : [receiverType];

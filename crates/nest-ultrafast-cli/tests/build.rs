@@ -375,6 +375,9 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
         ("38:19", "`String.prototype.includes()` is supported on strings, numbers and booleans only yet; this receiver may be an object".to_owned()),
         ("43:22", "`Array.prototype.toString()` is not supported yet".to_owned()),
         ("48:19", "`String.prototype.match()` is not supported: it takes a regular expression, and nest-ultrafast has no engine with V8's `RegExp` semantics yet".to_owned()),
+        ("53:29", format!("`Date.prototype.toLocaleDateString()` is not supported: {icu}")),
+        ("58:19", "`Date.prototype.getTime()` is supported on a `Date` only here; this receiver may be another value".to_owned()),
+        ("63:16", "`new Map()` is not supported yet".to_owned()),
     ];
     for (location, message) in &expected {
         assert!(
@@ -384,7 +387,7 @@ fn unsupported_standard_library_calls_fail_the_build_with_every_location() {
             "missing {message} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(9 errors)"), "{stderr}");
+    assert!(stderr.contains("(12 errors)"), "{stderr}");
 }
 
 /// Everyday syntax outside the supported forms (M10): each is a located diagnostic.
@@ -437,7 +440,7 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.controller.ts:64:28",
-            "the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here",
+            "the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here",
         ),
         (
             "NU0003",

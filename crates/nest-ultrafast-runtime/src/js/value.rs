@@ -12,6 +12,26 @@ use super::{JsString, class::Class, number, promise::Promise, rx::Observable};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TypeError(pub String);
 
+/// Marks a [`TypeError`] that stands for a refusal ([`Thrown::Unsupported`](crate::exception::Thrown)):
+/// the conversions (`ToString`, `ToPrimitive`) return `TypeError`, and one of them, a
+/// `Date`'s local-time `toString()`, can need a refusal instead.
+const REFUSAL: &str = "\u{0}refusal:";
+
+impl TypeError {
+    /// A refusal carried through a conversion; `Thrown::from` turns it back.
+    pub fn refusal(thrown: &crate::exception::Thrown) -> TypeError {
+        match thrown {
+            crate::exception::Thrown::Unsupported(what) => TypeError(format!("{REFUSAL}{what}")),
+            other => TypeError(format!("{REFUSAL}{other:?}")),
+        }
+    }
+
+    /// What a refusal carried by [`TypeError::refusal`] does not support.
+    pub fn refused(&self) -> Option<&str> {
+        self.0.strip_prefix(REFUSAL)
+    }
+}
+
 impl fmt::Display for TypeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "TypeError: {}", self.0)
@@ -97,6 +117,9 @@ pub enum ClassRef {
     /// A class instance a factory's `inject` gave it (`useFactory: (config:
     /// ConfigService) => ...`): the frontend lets code only call its methods by name.
     Injected(crate::di::Injected),
+    /// A `Date`, with its time value (`[[DateValue]]`: milliseconds since the epoch,
+    /// `NaN` for an invalid date). It has no own properties.
+    Date(f64),
 }
 
 impl Object {
@@ -138,7 +161,8 @@ impl Object {
                 ClassRef::Thrown(_)
                 | ClassRef::Stack(_)
                 | ClassRef::Response(_)
-                | ClassRef::Injected(_),
+                | ClassRef::Injected(_)
+                | ClassRef::Date(_),
             )
             | None => None,
         }
@@ -159,6 +183,30 @@ impl Object {
             properties: Vec::new(),
             null_prototype: false,
             class: Some(ClassRef::Stack(thrown)),
+        }
+    }
+
+    /// A `Date` with time value `time` (already `TimeClip`ped).
+    pub fn date(time: f64) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Date(time)),
+        }
+    }
+
+    /// The time value of a `Date`, if the object is one.
+    pub fn date_value(&self) -> Option<f64> {
+        match self.class {
+            Some(ClassRef::Date(time)) => Some(time),
+            _ => None,
+        }
+    }
+
+    /// Sets the time value of a `Date` (`setTime()` and the other setters).
+    pub fn set_date_value(&mut self, time: f64) {
+        if let Some(ClassRef::Date(value)) = &mut self.class {
+            *value = time;
         }
     }
 
@@ -311,6 +359,19 @@ impl Value {
         Value::Object(Arc::new(Shared::new(object)))
     }
 
+    /// A new `Date` with time value `time`.
+    pub fn date(time: f64) -> Value {
+        Value::from_object(Object::date(time))
+    }
+
+    /// The time value of a `Date`, if the value is one.
+    pub fn date_value(&self) -> Option<f64> {
+        match self {
+            Value::Object(object) => object.borrow().date_value(),
+            _ => None,
+        }
+    }
+
     /// Identity of an array or object (`===` and cycle checks).
     pub(crate) fn address(&self) -> Option<usize> {
         match self {
@@ -360,8 +421,18 @@ impl Value {
         }
     }
 
+    /// `ToPrimitive(value, number)` (`<`, `>`, ...): a `Date`'s `valueOf` gives its
+    /// time value; anything else as [`Value::to_primitive`].
+    pub fn to_primitive_number(&self) -> Result<Value, TypeError> {
+        match self.date_value() {
+            Some(time) => Ok(Value::Number(time)),
+            None => self.to_primitive(),
+        }
+    }
+
     /// `ToPrimitive(value)` with no hint, for plain objects and arrays: `valueOf` returns
-    /// the object itself, so `toString` decides.
+    /// the object itself, so `toString` decides (a `Date` too: its default hint is
+    /// `string`).
     pub fn to_primitive(&self) -> Result<Value, TypeError> {
         match self {
             Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
@@ -397,7 +468,15 @@ impl Value {
                     "Cannot convert object to primitive value".to_owned(),
                 ));
             }
-            Value::Object(_) => JsString::from("[object Object]"),
+            Value::Object(object) => match object.borrow().date_value() {
+                // `Date.prototype.toString`: local time, reproduced in UTC only.
+                Some(time) => JsString::from(
+                    super::date::local_string(time, true, true)
+                        .map_err(|thrown| TypeError::refusal(&thrown))?
+                        .as_str(),
+                ),
+                None => JsString::from("[object Object]"),
+            },
             Value::Promise(_) => JsString::from("[object Promise]"),
             Value::Observable(_) => JsString::from("[object Object]"),
         })
@@ -411,6 +490,9 @@ impl Value {
             Value::Bool(b) => f64::from(u8::from(*b)),
             Value::Number(n) => *n,
             Value::String(s) => number::from_js_string(s),
+            Value::Object(object) if object.borrow().date_value().is_some() => {
+                object.borrow().date_value().unwrap_or(f64::NAN)
+            }
             Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
                 number::from_js_string(&self.to_js_string()?)
             }

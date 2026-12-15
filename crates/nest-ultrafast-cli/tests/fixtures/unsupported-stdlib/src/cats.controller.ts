@@ -47,4 +47,19 @@ export class CatsController {
   match(@Body() body: { a: string }) {
     return body.a.match('a');
   }
+
+  @Post('locale-date')
+  localeDate(@Body() body: { t: number }) {
+    return new Date(body.t).toLocaleDateString('de-DE');
+  }
+
+  @Post('date-union')
+  dateUnion(@Body() body: { d: Date & { zone: string } }) {
+    return body.d.getTime();
+  }
+
+  @Post('map')
+  map() {
+    return new Map();
+  }
 }

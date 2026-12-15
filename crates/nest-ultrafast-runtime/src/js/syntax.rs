@@ -40,6 +40,14 @@ pub fn type_of(value: &Value) -> Value {
 /// application that extends it (the prototype chain an instance can have; the frontend
 /// makes sure no other class has one of these names): an entity created with `new`, a
 /// DTO that `ValidationPipe` built. `None` is `Array`.
+/// `value instanceof Date` (and later the other built-in classes, by name).
+pub fn instance_of_builtin(value: &Value, class: &str) -> Value {
+    Value::Bool(match class {
+        "Date" => value.date_value().is_some(),
+        _ => false,
+    })
+}
+
 pub fn instance_of(value: &Value, classes: Option<&[&str]>) -> Value {
     Value::Bool(match (value, classes) {
         (Value::Array(_), None) => true,

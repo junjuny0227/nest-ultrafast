@@ -18,7 +18,7 @@ use std::hash::{BuildHasher, Hasher};
 
 use super::number_format::{parse_float, to_fixed, to_precision, to_radix_string};
 use super::string_methods::{self as strings, Search, Unit};
-use super::{JsString, Prototype, TypeError, Value, number, uri};
+use super::{JsString, Prototype, TypeError, Value, date, number, uri};
 use crate::exception::Thrown;
 
 /// Every built-in [`call`] runs (`nest_ultrafast_lir::BUILTINS` lists the same).
@@ -71,6 +71,49 @@ pub const IDS: &[&str] = &[
     "Math.sqrt",
     "Math.trunc",
     "Array.isArray",
+    "new Date",
+    "Date.UTC",
+    "Date.parse",
+    "Date.prototype.getDate",
+    "Date.prototype.getDay",
+    "Date.prototype.getFullYear",
+    "Date.prototype.getHours",
+    "Date.prototype.getMilliseconds",
+    "Date.prototype.getMinutes",
+    "Date.prototype.getMonth",
+    "Date.prototype.getSeconds",
+    "Date.prototype.getTime",
+    "Date.prototype.getTimezoneOffset",
+    "Date.prototype.getUTCDate",
+    "Date.prototype.getUTCDay",
+    "Date.prototype.getUTCFullYear",
+    "Date.prototype.getUTCHours",
+    "Date.prototype.getUTCMilliseconds",
+    "Date.prototype.getUTCMinutes",
+    "Date.prototype.getUTCMonth",
+    "Date.prototype.getUTCSeconds",
+    "Date.prototype.setDate",
+    "Date.prototype.setFullYear",
+    "Date.prototype.setHours",
+    "Date.prototype.setMilliseconds",
+    "Date.prototype.setMinutes",
+    "Date.prototype.setMonth",
+    "Date.prototype.setSeconds",
+    "Date.prototype.setTime",
+    "Date.prototype.setUTCDate",
+    "Date.prototype.setUTCFullYear",
+    "Date.prototype.setUTCHours",
+    "Date.prototype.setUTCMilliseconds",
+    "Date.prototype.setUTCMinutes",
+    "Date.prototype.setUTCMonth",
+    "Date.prototype.setUTCSeconds",
+    "Date.prototype.toDateString",
+    "Date.prototype.toISOString",
+    "Date.prototype.toJSON",
+    "Date.prototype.toString",
+    "Date.prototype.toTimeString",
+    "Date.prototype.toUTCString",
+    "Date.prototype.valueOf",
     "Boolean",
     "decodeURIComponent",
     "encodeURIComponent",
@@ -111,6 +154,7 @@ fn method(
 ) -> Result<Value, Thrown> {
     let name = id.rsplit('.').next().unwrap_or(id);
     let ported = match this {
+        Value::Object(_) if this.date_value().is_some() => date::method(name, this, args)?,
         Value::String(s) => string_method(name, s, args)?,
         Value::Number(n) => number_method(name, *n, args)?,
         Value::Bool(b) => match name {
@@ -146,11 +190,12 @@ fn method(
             )));
         }
         Value::Object(object) => {
+            // A `Date` reaches here for a name `Date.prototype` lacks: as a plain object.
             let (own, plain, null_prototype) = {
                 let object = object.borrow();
                 (
                     object.get(&JsString::from(name)).is_some(),
-                    object.is_plain(),
+                    object.is_plain() || object.date_value().is_some(),
                     object.has_null_prototype(),
                 )
             };
@@ -371,6 +416,11 @@ fn function(id: &str, args: &[Value]) -> Result<Value, Thrown> {
         "Math.min" => extremum(args, false),
         "Math.random" => Ok(Value::Number(random())),
         "Array.isArray" => Ok(Value::Bool(matches!(arg(args, 0), Value::Array(_)))),
+        "new Date" => date::construct(args),
+        "Date.UTC" => date::utc(args),
+        "Date.parse" => Ok(Value::Number(date::parse_value(
+            &arg(args, 0).to_js_string()?.to_string_lossy(),
+        )?)),
         "Boolean" => Ok(Value::Bool(arg(args, 0).truthy())),
         "encodeURIComponent" => uri::encode_uri_component(&arg(args, 0).to_js_string()?)
             .map(Value::String)

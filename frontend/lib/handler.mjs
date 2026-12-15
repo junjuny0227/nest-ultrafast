@@ -1148,10 +1148,11 @@ class Compiler {
     const value = caught?.kind === 'caught' ? { kind: 'local', name: caught.name } : this.expression(node.left);
     const right = unwrap(node.right);
     const fail = () => {
-      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
+      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
     };
     if (!ts.isIdentifier(right)) fail();
     if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
+    if (right.text === 'Date' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'builtin', name: 'Date' } };
     if (this.isErrorClass(right)) return { kind: 'instanceOf', value, target: { kind: 'exception', name: right.text } };
     // jsonwebtoken's errors, also as @nestjs/jwt re-exports them: what `JwtService` throws.
     const jwtError = packageExport(this.checker, right, ['@nestjs/jwt', 'jsonwebtoken', '@types/jsonwebtoken']);
@@ -2448,7 +2449,7 @@ class Compiler {
     if (REFUSED.has(found.id)) throw new Unsupported(where, `\`${found.id}()\` is not supported: ${REFUSED.get(found.id)}`, SUBSET_HELP);
     if (!SUPPORTED.has(found.id)) throw new Unsupported(where, `\`${found.id}()\` is not supported yet`, SUBSET_HELP);
     if (found.method && !found.dynamic) {
-      const problem = receiverProblem(found, this.checker.getNonNullableType(this.checker.getTypeAtLocation(receiver)));
+      const problem = receiverProblem(found, this.checker.getNonNullableType(this.checker.getTypeAtLocation(receiver)), this.program);
       if (problem) throw new Unsupported(where, problem, SUBSET_HELP);
     }
     if (found.id === 'String.prototype.replace' || found.id === 'String.prototype.replaceAll') {
@@ -2462,7 +2463,7 @@ class Compiler {
       call.this = this.expression(callee.expression);
       call.prototypes = prototypesWith(callee.name.text);
     }
-    call.args = node.arguments.map((arg) => this.expression(arg));
+    call.args = (node.arguments ?? []).map((arg) => this.expression(arg));
     return call;
   }
 
@@ -2748,11 +2749,14 @@ class Compiler {
   newExpression(node) {
     const callee = unwrap(node.expression);
     const declaration = ts.isIdentifier(callee) ? classDeclarationOf(this.checker, callee) : null;
-    if (!declaration || isFromPackage(declaration)) {
-      throw new Unsupported(node, '`new` is supported for classes of this application only', ENTITY_HELP);
-    }
     for (const arg of node.arguments ?? []) {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+    }
+    if (!declaration || isFromPackage(declaration)) {
+      // A built-in constructor of the registry (`new Date(...)`), by its construct signature.
+      const builtin = this.builtinCall(node, node.expression);
+      if (builtin) return builtin;
+      throw new Unsupported(node, '`new` is supported for classes of this application only', ENTITY_HELP);
     }
     return { kind: 'new', class: entityId(declaration), args: (node.arguments ?? []).map((arg) => this.expression(arg)) };
   }

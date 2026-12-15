@@ -35,7 +35,10 @@ pub enum Thrown {
 
 impl From<TypeError> for Thrown {
     fn from(error: TypeError) -> Self {
-        Thrown::error(error.to_string())
+        match error.refused() {
+            Some(what) => Thrown::Unsupported(what.to_owned()),
+            None => Thrown::error(error.to_string()),
+        }
     }
 }
 

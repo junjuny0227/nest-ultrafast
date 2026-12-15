@@ -682,13 +682,16 @@ fn builtin_lists_agree() {
         .filter(|id| !id.is_empty())
         .collect();
     assert_eq!(frontend, lir::BUILTINS);
-    // Each runs: a refusal names an id the runtime lacks.
+    // Each runs: a refusal names an id the runtime lacks. Local time is reproduced in
+    // UTC only (this machine's zone may be another).
+    nest_ultrafast_runtime::env::set("TZ", "UTC");
     for id in lir::BUILTINS {
         let this = id
             .contains(".prototype.")
             .then(|| match id.split('.').next() {
                 Some("Number") => Value::Number(1.0),
                 Some("Boolean") => Value::Bool(true),
+                Some("Date") => Value::date(0.0),
                 _ => Value::str("a"),
             });
         let result = js::builtins::call(id, this.as_ref(), &[], "x.f", &[]);

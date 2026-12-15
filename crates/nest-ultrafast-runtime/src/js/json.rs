@@ -16,6 +16,15 @@ fn write_value(
     out: &mut JsString,
     stack: &mut Vec<usize>,
 ) -> Result<bool, TypeError> {
+    // `toJSON()` of a `Date`: `toISOString()`, `null` for an invalid date.
+    if let Some(time) = value.date_value() {
+        if time.is_finite() {
+            quote(&JsString::from(super::date::iso_string(time).as_str()), out);
+        } else {
+            out.push_str("null");
+        }
+        return Ok(true);
+    }
     if let Some(address) = value.address() {
         if stack.contains(&address) {
             return Err(TypeError(

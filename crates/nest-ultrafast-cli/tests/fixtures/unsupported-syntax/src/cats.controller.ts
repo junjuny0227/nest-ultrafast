@@ -61,7 +61,7 @@ export class CatsController {
 
   @Post('instance')
   instance(@Body() body: any) {
-    return body instanceof Date;
+    return body instanceof WeakMap;
   }
 
   @Post('rest')

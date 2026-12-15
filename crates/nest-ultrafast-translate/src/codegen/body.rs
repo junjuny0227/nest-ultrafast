@@ -1229,6 +1229,13 @@ impl<'p> Printer<'p> {
                         )));
                         return Ok(());
                     }
+                    lir::InstanceClass::Builtin { name } => {
+                        b.stack.push(Operand::expr(format!(
+                            "js::syntax::instance_of_builtin({}, {name:?})",
+                            value.by_ref()
+                        )));
+                        return Ok(());
+                    }
                 };
                 b.stack.push(Operand::expr(format!(
                     "js::syntax::instance_of({}, {class})",

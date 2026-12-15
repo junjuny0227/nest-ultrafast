@@ -108,6 +108,10 @@ fn transform_value(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, T
                 .collect::<Result<Vec<_>, _>>()?;
             Ok(Value::array(plain))
         }
+        // `value instanceof Date`: `new Date(value.valueOf())`.
+        Value::Object(_) if value.date_value().is_some() => {
+            Ok(Value::date(value.date_value().unwrap_or(f64::NAN)))
+        }
         Value::Object(object) => {
             // `targetType = value.constructor` when it is not `Object`: an own
             // `constructor` property that is truthy (no function can be one here) is taken
