@@ -130,6 +130,20 @@ pub(super) struct Printer<'p> {
     /// number of their Rust labels (`'l<n>`/`'c<n>`, `'b<n>`).
     labels: Vec<(usize, bool)>,
     next_label: usize,
+    /// The [`Op::Try`]s around the code being printed, innermost last (each of its
+    /// blocks is a Rust closure or `async` block, so `return`, `break` and `continue`
+    /// out of it become a [`Completion`]).
+    tries: Vec<TryFrame>,
+    /// How many closures deep the code being printed is (a closure never awaits).
+    in_closure: usize,
+}
+
+/// An [`Op::Try`] being printed: how many labels were around it, and the jumps out of
+/// it its blocks make (`(index in labels, jump id)`).
+#[derive(Default)]
+struct TryFrame {
+    base: usize,
+    jumps: BTreeSet<(usize, u32)>,
 }
 
 /// The slots and closures one piece of code names directly (not inside its closures).
@@ -163,6 +177,20 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
                 scan(next, slots, closures);
             }
             Op::Block { body } => scan(body, slots, closures),
+            Op::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                scan(body, slots, closures);
+                if let Some(catch) = catch {
+                    slots.extend(catch.slot);
+                    scan(&catch.body, slots, closures);
+                }
+                if let Some(finally) = finally {
+                    scan(finally, slots, closures);
+                }
+            }
             _ => {}
         }
     }
@@ -261,6 +289,41 @@ impl<'p> Printer<'p> {
             temps: 0,
             labels: Vec::new(),
             next_label: 0,
+            tries: Vec::new(),
+            in_closure: 0,
+        }
+    }
+
+    /// `return value` where the code is: from the function, or out of the [`Op::Try`]
+    /// block it is in.
+    fn return_line(&self, value: &str) -> String {
+        if self.tries.is_empty() {
+            format!("return Ok({value});")
+        } else {
+            format!("return Ok(Completion::Return({value}));")
+        }
+    }
+
+    /// A `break`/`continue` to the label at `at` in `labels` (`direct` is its Rust
+    /// statement there): out of the innermost [`Op::Try`] block when the label is
+    /// outside it, as jump `id`.
+    fn jump_line(&mut self, at: usize, id: u32, direct: String) -> String {
+        match self.tries.last_mut() {
+            Some(frame) if at < frame.base => {
+                frame.jumps.insert((at, id));
+                format!("return Ok(Completion::Jump({id}));")
+            }
+            _ => direct,
+        }
+    }
+
+    /// One block of an [`Op::Try`] as a Rust expression of its [`Completion`].
+    fn completion(&self, lines: Vec<String>) -> String {
+        let body = one_line(&lines);
+        if self.function.is_async && self.in_closure == 0 {
+            format!("async {{ {body} Ok::<Completion, Thrown>(Completion::Normal) }}.await")
+        } else {
+            format!("(|| -> Result<Completion, Thrown> {{ {body} Ok(Completion::Normal) }})()")
         }
     }
 
@@ -728,8 +791,107 @@ impl<'p> Printer<'p> {
             }
             Op::Return => {
                 let value = Self::pop(b)?;
-                self.effect(b, format!("return Ok({});", value.value()));
+                let line = self.return_line(&value.value());
+                self.effect(b, line);
                 b.ended = true;
+            }
+            Op::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                self.flush(b);
+                self.tries.push(TryFrame {
+                    base: self.labels.len(),
+                    ..TryFrame::default()
+                });
+                let blocks = self.block(body).and_then(|body| {
+                    let catch = match catch {
+                        Some(catch) => Some((catch.slot, self.block(&catch.body)?)),
+                        None => None,
+                    };
+                    let finally = match finally {
+                        Some(finally) => Some(self.block(finally)?),
+                        None => None,
+                    };
+                    Ok((body, catch, finally))
+                });
+                let frame = self.tries.pop().expect("pushed above");
+                let (body, catch, finally) = blocks?;
+                let r = self.temp();
+                b.lines.push(format!(
+                    "let {r}: Result<Completion, Thrown> = {};",
+                    self.completion(body.lines)
+                ));
+                if let Some((slot, handler)) = catch {
+                    let bind = slot.map_or(String::new(), |slot| {
+                        format!("s{slot} = exception::caught(thrown); ")
+                    });
+                    // A refusal of the runtime is no JavaScript error: `catch` never
+                    // gets it (and `finally` does not run before it is answered).
+                    b.lines.push(format!(
+                        "let {r} = match {r} {{ Err(thrown) if thrown.catchable() => {{ let _ = &thrown; {bind}{} }} other => other }};",
+                        self.completion(handler.lines)
+                    ));
+                }
+                if let Some(finally) = finally {
+                    b.lines.push(format!(
+                        "let {r} = if matches!(&{r}, Err(thrown) if !thrown.catchable()) {{ {r} }} else {{ match {} {{ Ok(Completion::Normal) => {r}, own => own }} }};",
+                        self.completion(finally.lines)
+                    ));
+                }
+                let mut arms = vec![
+                    "Completion::Normal => {}".to_owned(),
+                    format!(
+                        "Completion::Return(value) => {{ {} }}",
+                        self.return_line("value")
+                    ),
+                ];
+                for (at, id) in frame.jumps {
+                    let (label, _) = self.labels[at];
+                    let direct = match id % 3 {
+                        0 => format!("break 'l{label};"),
+                        1 => format!("break 'b{label};"),
+                        _ => format!("break 'c{label};"),
+                    };
+                    let line = self.jump_line(at, id, direct);
+                    arms.push(format!("Completion::Jump({id}) => {{ {line} }}"));
+                }
+                arms.push("Completion::Jump(_) => {}".to_owned());
+                b.lines.push(format!("match {r}? {{ {} }}", arms.join(" ")));
+            }
+            Op::Throw => {
+                let value = Self::pop(b)?;
+                self.effect(
+                    b,
+                    format!("return Err(exception::rethrown({}));", value.by_ref()),
+                );
+                b.ended = true;
+            }
+            Op::ThrowNew { class, message } => {
+                let message = if *message {
+                    format!("Some({})", Self::pop(b)?.by_ref())
+                } else {
+                    "None".to_owned()
+                };
+                self.effect(
+                    b,
+                    format!("return Err(Thrown::new_error({class:?}, {message})?);"),
+                );
+                b.ended = true;
+            }
+            Op::Caught { read } => {
+                let value = Self::pop(b)?;
+                let read = match read {
+                    lir::CaughtRead::Status => "Status",
+                    lir::CaughtRead::Response => "Response",
+                    lir::CaughtRead::Message => "Message",
+                    lir::CaughtRead::Name => "Name",
+                };
+                b.stack.push(Operand::expr(format!(
+                    "exception::caught_error({}).ok_or_else(|| Thrown::Unsupported(\"reading a value that is not a caught error\".to_owned()))?.read(exception::CaughtRead::{read})?",
+                    value.by_ref()
+                )));
             }
             Op::ThrowError { message } => {
                 self.effect(
@@ -922,12 +1084,14 @@ impl<'p> Printer<'p> {
                     .checked_sub(*depth as usize + 1)
                     .ok_or("`break` outside its block")?;
                 let (label, is_loop) = self.labels[at];
-                let line = match (op, is_loop) {
-                    (Op::Break { .. }, true) => format!("break 'l{label};"),
-                    (Op::Break { .. }, false) => format!("break 'b{label};"),
-                    (_, true) => format!("break 'c{label};"),
+                // The jump's id: its label, and which of the label's three statements.
+                let (line, kind) = match (op, is_loop) {
+                    (Op::Break { .. }, true) => (format!("break 'l{label};"), 0),
+                    (Op::Break { .. }, false) => (format!("break 'b{label};"), 1),
+                    (_, true) => (format!("break 'c{label};"), 2),
                     (_, false) => return Err("`continue` outside a loop".to_owned()),
                 };
+                let line = self.jump_line(at, label as u32 * 3 + kind, line);
                 self.effect(b, line);
                 b.ended = true;
             }
@@ -950,6 +1114,13 @@ impl<'p> Printer<'p> {
                 let class = match class {
                     lir::InstanceClass::Named { names } => format!("Some(&{names:?})"),
                     lir::InstanceClass::Array => "None".to_owned(),
+                    lir::InstanceClass::Error { name } => {
+                        b.stack.push(Operand::expr(format!(
+                            "js::syntax::instance_of_error({}, {name:?})",
+                            value.by_ref()
+                        )));
+                        return Ok(());
+                    }
                 };
                 b.stack.push(Operand::expr(format!(
                     "js::syntax::instance_of({}, {class})",
@@ -1107,7 +1278,13 @@ impl<'p> Printer<'p> {
             .collect();
         let bound = &closure.params[..arity.min(closure.params.len())];
         let mut lines = self.declarations(Some(index), bound);
-        let block = self.block(&closure.code)?;
+        // A `return` in the closure is its own, whatever `try` it is in.
+        let tries = std::mem::take(&mut self.tries);
+        self.in_closure += 1;
+        let block = self.block(&closure.code);
+        self.in_closure -= 1;
+        self.tries = tries;
+        let block = block?;
         lines.extend(self.finish(block));
         Ok((params.join(", "), lines))
     }

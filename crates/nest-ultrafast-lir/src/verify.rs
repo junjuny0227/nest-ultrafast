@@ -492,6 +492,22 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
                 breakables.pop();
                 result?;
             }
+            Op::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                block(scope, body, breakables)?;
+                if let Some(catch) = catch {
+                    if let Some(slot) = catch.slot {
+                        scope.slot(slot)?;
+                    }
+                    block(scope, &catch.body, breakables)?;
+                }
+                if let Some(finally) = finally {
+                    block(scope, finally, breakables)?;
+                }
+            }
             Op::Break { depth } if *depth as usize >= breakables.len() => {
                 return Err(format!(
                     "`break` {depth} levels out of {}",

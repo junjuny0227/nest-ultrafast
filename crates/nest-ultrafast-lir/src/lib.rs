@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 8;
+pub const LIR_VERSION: u32 = 9;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -1070,6 +1070,52 @@ pub enum Op {
         property: Option<String>,
         text: Option<String>,
     },
+    /// `try { body } catch (binding) { handler } finally { finalizer }`. An error `body`
+    /// throws (one the application could catch in Node: not a refusal of the runtime)
+    /// goes to `catch` with the caught value in `catch.slot`; `finally` then runs
+    /// whatever ended the blocks before it (their end, a `return`, a jump out of them
+    /// or an error), and a `return`, a jump or an error of its own replaces that.
+    /// [`Op::Break`] and [`Op::Continue`] in these blocks count the blocks outside the
+    /// `try` as if it were not there.
+    Try {
+        body: Vec<Op>,
+        catch: Option<Catch>,
+        finally: Option<Vec<Op>>,
+    },
+    /// `throw value` of a caught error: pops it and throws it again.
+    Throw,
+    /// `throw new Error(message)` (or `TypeError`, `RangeError`): pops the message if
+    /// `message`.
+    ThrowNew {
+        class: String,
+        message: bool,
+    },
+    /// A read of a caught HttpException: pops it.
+    Caught {
+        read: CaughtRead,
+    },
+}
+
+/// The `catch` block of [`Op::Try`]: `slot` holds the caught value (`None`: `catch {`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Catch {
+    pub slot: Option<u32>,
+    pub body: Vec<Op>,
+}
+
+/// What [`Op::Caught`] reads of an HttpException.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaughtRead {
+    /// `e.getStatus()`
+    Status,
+    /// `e.getResponse()`
+    Response,
+    /// `e.message`
+    Message,
+    /// `e.name`
+    Name,
 }
 
 /// What `instanceof` checks against.
@@ -1083,6 +1129,9 @@ pub enum InstanceClass {
     Named { names: Vec<String> },
     /// `Array`
     Array,
+    /// `Error`, `TypeError`, `RangeError` or an HttpException class of `@nestjs/common`:
+    /// true for a caught error of that class or a subclass.
+    Error { name: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

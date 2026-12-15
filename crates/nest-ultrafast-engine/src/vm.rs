@@ -77,6 +77,65 @@ enum Resume {
 enum Flow {
     Return(Value),
     End,
+    /// A [`Op::Break`] or [`Op::Continue`] (`continues`) to a block `levels` levels
+    /// outside the [`Op::Try`] block that ran this code.
+    Jump {
+        continues: bool,
+        levels: u32,
+    },
+}
+
+/// Where a [`Op::Break`] or [`Op::Continue`] goes on.
+enum Jump {
+    /// In this run of the interpreter: the block and the instruction.
+    At(&'static [Op], usize),
+    /// Outside it, `levels` levels further out ([`Flow::Jump`]).
+    Out(u32),
+}
+
+/// Leaves the blocks up to the target of a `break` or a `continue` (`continues`)
+/// `levels` loops and breakable blocks out.
+fn jump(blocks: &mut Vec<Resume>, continues: bool, levels: u32) -> Result<Jump, Thrown> {
+    let mut levels = levels;
+    let target = loop {
+        match blocks.pop() {
+            None => return Ok(Jump::Out(levels)),
+            Some(Resume::Plain(..)) => {}
+            Some(target) if levels == 0 => break target,
+            Some(_) => levels -= 1,
+        }
+    };
+    match (continues, target) {
+        (false, Resume::Breakable(outer, at))
+        | (
+            false,
+            Resume::Loop {
+                code: outer,
+                pc: at,
+                ..
+            },
+        ) => Ok(Jump::At(outer, at)),
+        (
+            true,
+            Resume::Loop {
+                code: outer,
+                pc: at,
+                body,
+                next,
+                ..
+            },
+        ) => {
+            blocks.push(Resume::Loop {
+                code: outer,
+                pc: at,
+                body,
+                next,
+                in_next: true,
+            });
+            Ok(Jump::At(next, 0))
+        }
+        _ => Err(invalid("`continue` outside a loop")),
+    }
 }
 
 /// What a call gets besides its arguments.
@@ -590,48 +649,71 @@ impl Vm {
                     (code, pc) = (body, 0);
                 }
                 Op::Break { depth } | Op::Continue { depth } => {
-                    let mut levels = *depth;
-                    let target = loop {
-                        match blocks.pop() {
-                            None => return Err(invalid("`break` outside its block")),
-                            Some(Resume::Plain(..)) => {}
-                            Some(target) if levels == 0 => break target,
-                            Some(_) => levels -= 1,
-                        }
-                    };
-                    match (op, target) {
-                        (Op::Break { .. }, Resume::Breakable(outer, at))
-                        | (
-                            Op::Break { .. },
-                            Resume::Loop {
-                                code: outer,
-                                pc: at,
-                                ..
-                            },
-                        ) => {
-                            (code, pc) = (outer, at);
-                        }
-                        (
-                            Op::Continue { .. },
-                            Resume::Loop {
-                                code: outer,
-                                pc: at,
-                                body,
-                                next,
-                                ..
-                            },
-                        ) => {
-                            blocks.push(Resume::Loop {
-                                code: outer,
-                                pc: at,
-                                body,
-                                next,
-                                in_next: true,
-                            });
-                            (code, pc) = (next, 0);
-                        }
-                        _ => return Err(invalid("`continue` outside a loop")),
+                    let continues = matches!(op, Op::Continue { .. });
+                    match jump(&mut blocks, continues, *depth)? {
+                        Jump::At(outer, at) => (code, pc) = (outer, at),
+                        Jump::Out(levels) => return Ok(Flow::Jump { continues, levels }),
                     }
+                }
+                Op::Try {
+                    body,
+                    catch,
+                    finally,
+                } => {
+                    // Each block runs in an interpreter of its own (on the same frame),
+                    // which says how it ended.
+                    let mut ended = Box::pin(self.run(frame, body, closures)).await;
+                    if let (Some(catch), Err(thrown)) = (catch, &ended)
+                        && thrown.catchable()
+                    {
+                        if let Some(slot) = catch.slot {
+                            let thrown = thrown.clone();
+                            frame.slots[slot as usize] =
+                                nest_ultrafast_runtime::exception::caught(thrown);
+                        }
+                        ended = Box::pin(self.run(frame, &catch.body, closures)).await;
+                    }
+                    let refused = matches!(&ended, Err(thrown) if !thrown.catchable());
+                    if let Some(finally) = finally
+                        && !refused
+                    {
+                        match Box::pin(self.run(frame, finally, closures)).await {
+                            Ok(Flow::End) => {}
+                            own => ended = own,
+                        }
+                    }
+                    match ended? {
+                        Flow::End => {}
+                        Flow::Return(value) => return Ok(Flow::Return(value)),
+                        Flow::Jump { continues, levels } => {
+                            match jump(&mut blocks, continues, levels)? {
+                                Jump::At(outer, at) => (code, pc) = (outer, at),
+                                Jump::Out(levels) => return Ok(Flow::Jump { continues, levels }),
+                            }
+                        }
+                    }
+                }
+                Op::Throw => {
+                    let value = pop(&mut stack)?;
+                    return Err(nest_ultrafast_runtime::exception::rethrown(&value));
+                }
+                Op::ThrowNew { class, message } => {
+                    let message = if *message {
+                        Some(pop(&mut stack)?)
+                    } else {
+                        None
+                    };
+                    return Err(Thrown::new_error(class, message.as_ref())?);
+                }
+                Op::Caught { read } => {
+                    let value = pop(&mut stack)?;
+                    let thrown = nest_ultrafast_runtime::exception::caught_error(&value)
+                        .ok_or_else(|| {
+                            Thrown::Unsupported(
+                                "reading a value that is not a caught error".to_owned(),
+                            )
+                        })?;
+                    stack.push(thrown.read(caught_read(*read))?);
                 }
                 Op::IsNullish => {
                     let value = pop(&mut stack)?;
@@ -648,6 +730,10 @@ impl Vm {
                             Some(names.iter().map(String::as_str).collect())
                         }
                         lir::InstanceClass::Array => None,
+                        lir::InstanceClass::Error { name } => {
+                            stack.push(js::syntax::instance_of_error(&value, name));
+                            continue;
+                        }
                     };
                     stack.push(js::syntax::instance_of(&value, names.as_deref()));
                 }
@@ -801,7 +887,19 @@ impl Vm {
 fn flow_value(flow: Flow) -> Value {
     match flow {
         Flow::Return(value) => value,
-        Flow::End => Value::Undefined,
+        // A jump never leaves its function: `verify` checks every depth against the
+        // blocks around it.
+        Flow::End | Flow::Jump { .. } => Value::Undefined,
+    }
+}
+
+fn caught_read(read: lir::CaughtRead) -> nest_ultrafast_runtime::exception::CaughtRead {
+    use nest_ultrafast_runtime::exception::CaughtRead;
+    match read {
+        lir::CaughtRead::Status => CaughtRead::Status,
+        lir::CaughtRead::Response => CaughtRead::Response,
+        lir::CaughtRead::Message => CaughtRead::Message,
+        lir::CaughtRead::Name => CaughtRead::Name,
     }
 }
 

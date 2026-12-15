@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":14"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":15"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":14",
+        "\"irVersion\":15",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -407,7 +407,7 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.controller.ts:64:28",
-            "the right side of `instanceof` must be a class of this application, `Array` or an HttpException class of @nestjs/common here",
+            "the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class) or an HttpException class of @nestjs/common here",
         ),
         (
             "NU0003",
@@ -432,6 +432,77 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         );
     }
     assert!(stderr.contains("(12 errors)"), "{stderr}");
+}
+#[test]
+fn unsupported_exception_forms_fail_the_build_with_every_location() {
+    let app =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-exceptions");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0004",
+            "src/errors.controller.ts:17:14",
+            "`e.message` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): another error's message can be text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:26:38",
+            "`e.message` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): another error's message can be text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:36:35",
+            "a `Logger` argument typed `any` or `unknown` is not supported: it may hold an error or an object, which Nest's `ConsoleLogger` prints with its stack or with `util.inspect`, and nest-ultrafast does not reproduce those",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:46:23",
+            "`e` holds a caught error: it can be thrown again (`throw e`), tested with `instanceof`, and read with `getStatus()`, `getResponse()`, `message` and `name` where it is an HttpException; other uses (its `message` or `stack` as an `Error`, passing or printing it) depend on text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:55:46",
+            "`e.stack` of a caught error is not supported: it can be thrown again (`throw e`), tested with `instanceof`, and read with `getStatus()`, `getResponse()`, `message` and `name` where it is an HttpException; other uses (its `message` or `stack` as an `Error`, passing or printing it) depend on text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:65:14",
+            "`e.getStatus()` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): on another error it throws V8's `TypeError` (`e.getStatus is not a function`)",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:73:14",
+            "a pattern in `catch (...)` is not supported: it reads properties of the caught error, whose text may be V8's or a package's",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:80:32",
+            "the options of `new Error(message, options)` (`cause`) are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:85:11",
+            "only `throw new <HttpException class>(...)`, `throw new Error(message)` and `throw e` of a caught error are supported yet",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:90:15",
+            "`AppError` is not an HttpException of @nestjs/common",
+        ),
+        (
+            "NU0004",
+            "src/errors.controller.ts:98:7",
+            "assigning `e` is not supported here",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(11 errors)"), "{stderr}");
 }
 
 #[test]

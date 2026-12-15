@@ -73,6 +73,19 @@ fn visit(code: &[lir::Op], f: &mut impl FnMut(&lir::Op)) {
                 visit(next, f);
             }
             lir::Op::Block { body } => visit(body, f),
+            lir::Op::Try {
+                body,
+                catch,
+                finally,
+            } => {
+                visit(body, f);
+                if let Some(catch) = catch {
+                    visit(&catch.body, f);
+                }
+                if let Some(finally) = finally {
+                    visit(finally, f);
+                }
+            }
             _ => {}
         }
     }

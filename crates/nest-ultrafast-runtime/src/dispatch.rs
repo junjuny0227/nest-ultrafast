@@ -228,12 +228,15 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
             } else {
                 status_text(error.status).unwrap_or("Internal server error")
             };
+            let body = Value::object(vec![
+                ("statusCode", Value::Number(f64::from(error.status))),
+                ("message", Value::str(message)),
+            ]);
             Thrown::Http {
                 status: error.status,
-                body: Value::object(vec![
-                    ("statusCode", Value::Number(f64::from(error.status))),
-                    ("message", Value::str(message)),
-                ]),
+                response: body.clone(),
+                body,
+                class: "HttpException",
             }
         }
     };

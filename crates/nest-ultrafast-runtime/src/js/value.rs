@@ -85,6 +85,10 @@ pub enum ClassRef {
     Named(Arc<str>),
     /// An entity created with `new`, with its getters and serializer metadata.
     Class(&'static Class),
+    /// A caught error (`catch (e)`): the frontend lets code only throw it again, test
+    /// it with `instanceof` and read an HttpException's status, response, message
+    /// and name.
+    Thrown(Arc<crate::exception::Thrown>),
 }
 
 impl Object {
@@ -122,7 +126,24 @@ impl Object {
         match &self.class {
             Some(ClassRef::Named(name)) => Some(name),
             Some(ClassRef::Class(class)) => Some(class.name),
-            None => None,
+            Some(ClassRef::Thrown(_)) | None => None,
+        }
+    }
+
+    /// The object a `catch (e)` binding holds for `thrown`.
+    pub fn caught(thrown: Arc<crate::exception::Thrown>) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Thrown(thrown)),
+        }
+    }
+
+    /// The error the object is, if it is a caught one.
+    pub fn thrown(&self) -> Option<&Arc<crate::exception::Thrown>> {
+        match &self.class {
+            Some(ClassRef::Thrown(thrown)) => Some(thrown),
+            _ => None,
         }
     }
 

@@ -21,10 +21,10 @@ use nest_ultrafast_runtime::di::{self, Entry};
 
 use crate::{
     ir::{
-        ArrayItem, ArrayMethod, AssignOp, BinaryOp, DepKind, Enhancer, EnhancerKind, Entity, Expr,
-        Fallback, Global, HttpMethod, InstanceTarget, LogicalOp, MetadataEntry, Metatype,
-        ParamDecorator, ParamKind, Pipe, PortExpr, Program, Property, Receiver, ReflectMethod,
-        ReflectTarget, RxOperatorKind, Source, Stmt, Target, UnaryOp, UpdateOp,
+        ArrayItem, ArrayMethod, AssignOp, BinaryOp, CaughtRead, DepKind, Enhancer, EnhancerKind,
+        Entity, Expr, Fallback, Global, HttpMethod, InstanceTarget, LogicalOp, MetadataEntry,
+        Metatype, ParamDecorator, ParamKind, Pipe, PortExpr, Program, Property, Receiver,
+        ReflectMethod, ReflectTarget, RxOperatorKind, Source, Stmt, Target, UnaryOp, UpdateOp,
     },
     nest::{builtin_exception, mapped_routes, meta_key, normalize_prefix, shutdown_signals},
     wiring::{Class, Diagnostic, Shape, Wiring},
@@ -1596,6 +1596,63 @@ impl Builder<'_, '_> {
                     }
                     code.push(Op::Break { depth: 0 });
                 }
+                Stmt::Try {
+                    body,
+                    binding,
+                    handler,
+                    finalizer,
+                } => {
+                    let mut body_code = Vec::new();
+                    self.scoped(body, &mut body_code)?;
+                    let catch = match handler {
+                        Some(handler) => {
+                            self.scopes.push(Vec::new());
+                            let slot = match binding {
+                                Some(name) => {
+                                    let slot = self.slot();
+                                    self.bind(name, Binding::Slot(slot));
+                                    Some(slot)
+                                }
+                                None => None,
+                            };
+                            let mut handler_code = Vec::new();
+                            let result = self.statements(handler, &mut handler_code);
+                            self.scopes.pop();
+                            result?;
+                            Some(lir::Catch {
+                                slot,
+                                body: handler_code,
+                            })
+                        }
+                        None => None,
+                    };
+                    let finally = match finalizer {
+                        Some(finalizer) => {
+                            let mut finally_code = Vec::new();
+                            self.scoped(finalizer, &mut finally_code)?;
+                            Some(finally_code)
+                        }
+                        None => None,
+                    };
+                    code.push(Op::Try {
+                        body: body_code,
+                        catch,
+                        finally,
+                    });
+                }
+                Stmt::Rethrow { value } => {
+                    self.expr(value, code)?;
+                    code.push(Op::Throw);
+                }
+                Stmt::ThrowNew { class, message } => {
+                    if let Some(message) = message {
+                        self.expr(message, code)?;
+                    }
+                    code.push(Op::ThrowNew {
+                        class: class.clone(),
+                        message: message.is_some(),
+                    });
+                }
                 Stmt::Continue => {
                     let depth = self
                         .breakables
@@ -2212,11 +2269,9 @@ impl Builder<'_, '_> {
                     InstanceTarget::Array => code.push(Op::InstanceOf {
                         class: lir::InstanceClass::Array,
                     }),
-                    // No value of the subset is an exception object (exceptions are
-                    // only thrown, never held).
-                    InstanceTarget::Exception { .. } => {
-                        code.extend([Op::Pop, Op::Bool { value: false }]);
-                    }
+                    InstanceTarget::Exception { name } => code.push(Op::InstanceOf {
+                        class: lir::InstanceClass::Error { name: name.clone() },
+                    }),
                 }
             }
             Expr::Iterable { value, message } => {
@@ -2242,6 +2297,17 @@ impl Builder<'_, '_> {
                 self.expr(value, code)?;
                 code.push(Op::ObjectRest {
                     excluded: excluded.clone(),
+                });
+            }
+            Expr::Caught { read, value } => {
+                self.expr(value, code)?;
+                code.push(Op::Caught {
+                    read: match read {
+                        CaughtRead::Status => lir::CaughtRead::Status,
+                        CaughtRead::Response => lir::CaughtRead::Response,
+                        CaughtRead::Message => lir::CaughtRead::Message,
+                        CaughtRead::Name => lir::CaughtRead::Name,
+                    },
                 });
             }
             Expr::Coercible {

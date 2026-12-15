@@ -4,7 +4,8 @@
 //
 // The subset: `const`, `let` (with object and array patterns), `if`/`else`, blocks,
 // `for`/`for...of`/`while`/`do...while` loops and `switch` (M10), `return`, expression
-// statements, `throw new <Nest HttpException>(...)`; optional chaining, `typeof`,
+// statements, `throw new <Nest HttpException>(...)`, `throw new Error(message)`,
+// `try`/`catch`/`finally` with `throw e` of a caught error (M10); optional chaining, `typeof`,
 // `instanceof`, `== null`, array spreads, parameter defaults and patterns; literals, template literals, parameters and
 // locals, `this.field`, `this.method(...)`, `this.dependency.method(...)`, `await`,
 // property access with a constant key, assignment (`=`, `+=`, `-=`) and `++`/`--`,
@@ -663,6 +664,7 @@ class Compiler {
       return [{ kind: ts.isBreakStatement(node) ? 'break' : 'continue' }];
     }
     if (ts.isThrowStatement(node)) return [this.throwStatement(node)];
+    if (ts.isTryStatement(node)) return [this.tryStatement(node)];
     if (ts.isExpressionStatement(node)) return [{ kind: 'expression', value: this.expression(node.expression) }];
     throw new Unsupported(node, `${describeStatement(node)} statements are not supported yet`, SUBSET_HELP);
   }
@@ -934,13 +936,15 @@ class Compiler {
 
   /** `value instanceof X` for a class of the application, `Array` or an HttpException class. */
   instanceOf(node) {
-    const value = this.expression(node.left);
+    const caught = ts.isIdentifier(unwrap(node.left)) ? this.localOf(unwrap(node.left)) : null;
+    const value = caught?.kind === 'caught' ? { kind: 'local', name: caught.name } : this.expression(node.left);
     const right = unwrap(node.right);
     const fail = () => {
-      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array` or an HttpException class of @nestjs/common here', SUBSET_HELP);
+      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class) or an HttpException class of @nestjs/common here', SUBSET_HELP);
     };
     if (!ts.isIdentifier(right)) fail();
     if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
+    if (this.isErrorClass(right)) return { kind: 'instanceOf', value, target: { kind: 'exception', name: right.text } };
     const declaration = classDeclarationOf(this.checker, right);
     if (!declaration) fail();
     if (isFromPackage(declaration)) {
@@ -1019,10 +1023,103 @@ class Compiler {
     return negate ? { kind: 'unary', op: '!', operand: test } : test;
   }
 
+  /**
+   * `try { } catch (e) { } finally { }`: `e` (a local of kind `caught`) holds whatever
+   * the `try` block threw; what code may do with it is in `caughtRead()`.
+   */
+  tryStatement(node) {
+    const body = this.statements(node.tryBlock.statements);
+    let binding = null;
+    let handler = null;
+    if (node.catchClause) {
+      const declaration = node.catchClause.variableDeclaration;
+      if (declaration) {
+        if (!ts.isIdentifier(declaration.name)) {
+          throw new Unsupported(declaration.name, 'a pattern in `catch (...)` is not supported: it reads properties of the caught error, whose text may be V8\'s or a package\'s', CATCH_HELP);
+        }
+        binding = asciiName(declaration.name);
+        this.declare(resolveSymbol(this.checker, declaration.name), binding, 'caught');
+      }
+      handler = this.statements(node.catchClause.block.statements);
+    }
+    const finalizer = node.finallyBlock ? this.statements(node.finallyBlock.statements) : null;
+    return { kind: 'try', body, binding, handler, finalizer };
+  }
+
+  /** `throw new Error(message)` (or another standard error class of JavaScript). */
+  throwNew(created) {
+    const name = created.expression.text;
+    const args = [...(created.arguments ?? [])];
+    for (const arg of args) {
+      if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported');
+    }
+    if (args.length > 1) {
+      throw new Unsupported(args[1], `the options of \`new ${name}(message, options)\` (\`cause\`) are not supported yet`, THROW_HELP);
+    }
+    let message = null;
+    if (args.length === 1) {
+      const type = this.checker.getTypeAtLocation(args[0]);
+      const parts = type.isUnion() ? type.types : [type];
+      if (!parts.every((t) => t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined))) {
+        throw new Unsupported(args[0], `the message of \`new ${name}()\` must be a string here`, THROW_HELP);
+      }
+      message = this.expression(args[0]);
+    }
+    return { kind: 'throwNew', class: name, message };
+  }
+
+  /** `X` names one of JavaScript's standard error classes (`Error`, `TypeError`, ...). */
+  isErrorClass(identifier) {
+    return ERROR_CLASSES.has(identifier.text) && this.isGlobal(resolveSymbol(this.checker, identifier));
+  }
+
+  /**
+   * `e.getStatus()`, `e.getResponse()`, `e.message` or `e.name` of a caught error `e`
+   * (`property`; `call` for a method call): only where TypeScript knows `e` is an
+   * HttpException of @nestjs/common (after `e instanceof NotFoundException`), whose
+   * message and name come from the arguments of its constructor, never from V8.
+   */
+  caughtRead(node, object, local, property, call) {
+    const reads = call ? { getStatus: 'status', getResponse: 'response' } : { message: 'message', name: 'name' };
+    const text = `${object.text}.${property}${call ? '()' : ''}`;
+    if (!Object.hasOwn(reads, property)) {
+      throw new Unsupported(node, `\`${text}\` of a caught error is not supported: ${CAUGHT_USES}`, CATCH_HELP);
+    }
+    if (call && node.arguments.length > 0) throw new Unsupported(node, `\`${object.text}.${property}()\` takes no arguments`, CATCH_HELP);
+    if (!this.isHttpExceptionType(this.checker.getTypeAtLocation(object))) {
+      const why = call
+        ? `on another error it throws V8's \`TypeError\` (\`${object.text}.${property} is not a function\`)`
+        : `another error's ${property} can be text that V8 or a package wrote, which nest-ultrafast does not reproduce`;
+      throw new Unsupported(
+        node,
+        `\`${text}\` of a caught error is supported only where TypeScript knows it is an HttpException (inside \`if (${object.text} instanceof HttpException)\` or one of its subclasses): ${why}`,
+        CATCH_HELP,
+      );
+    }
+    return { kind: 'caught', read: reads[property], value: { kind: 'local', name: local.name } };
+  }
+
+  /** Every part of `type` is HttpException of @nestjs/common or a subclass of it. */
+  isHttpExceptionType(type) {
+    const parts = type.isUnion() ? type.types : [type];
+    return parts.every((part) => {
+      for (let t = part; t; ) {
+        const symbol = t.getSymbol();
+        if (symbol?.name === 'HttpException' && symbol.declarations?.[0]?.getSourceFile().fileName.includes('/@nestjs/common/')) return true;
+        t = t.isClassOrInterface() ? this.checker.getBaseTypes(t)[0] : undefined;
+      }
+      return false;
+    });
+  }
+
   throwStatement(node) {
     const thrown = unwrap(node.expression);
+    // `throw e` of a caught error: the same error again.
+    const caught = ts.isIdentifier(thrown) ? this.localOf(thrown) : null;
+    if (caught?.kind === 'caught') return { kind: 'rethrow', value: { kind: 'local', name: caught.name } };
+    if (ts.isNewExpression(thrown) && ts.isIdentifier(thrown.expression) && this.isErrorClass(thrown.expression)) return this.throwNew(thrown);
     if (!ts.isNewExpression(thrown) || !ts.isIdentifier(thrown.expression)) {
-      throw new Unsupported(node.expression, 'only `throw new <HttpException class>(...)` is supported yet', THROW_HELP);
+      throw new Unsupported(node.expression, 'only `throw new <HttpException class>(...)`, `throw new Error(message)` and `throw e` of a caught error are supported yet', THROW_HELP);
     }
     const exported = packageExport(this.checker, thrown.expression, ['@nestjs/common']);
     if (!exported || !this.isHttpException(thrown.expression)) {
@@ -1209,6 +1306,9 @@ class Compiler {
         dependency: `calling its methods (\`${node.text}.method()\`): it is an injected provider`,
         depValue: `nothing yet: a constructor parameter that holds a value can be read as a parameter property (\`private readonly ${node.text}\`, then \`this.${node.text}\`)`,
       };
+      if (local.kind === 'caught') {
+        throw new Unsupported(node, `\`${node.text}\` holds a caught error: ${CAUGHT_USES}`, CATCH_HELP);
+      }
       if (uses[local.kind]) {
         throw new Unsupported(node, `\`${node.text}\` can only be used for ${uses[local.kind]} here`, ENHANCER_HELP);
       }
@@ -1420,6 +1520,7 @@ class Compiler {
   specialMember(node, objectNode, property) {
     const object = unwrap(objectNode);
     const local = this.localOf(object);
+    if (local?.kind === 'caught') return this.caughtRead(node, object, local, property, false);
     if (local?.kind === 'metadata') {
       if (!['type', 'data'].includes(property)) {
         throw new Unsupported(node, `only \`${object.text}.type\` and \`${object.text}.data\` can be read here`, ENHANCER_HELP);
@@ -1677,6 +1778,9 @@ class Compiler {
     if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && (!callee.questionDotToken || this.chainLinks.has(callee))) {
       const name = callee.name.text;
       const receiver = unwrap(callee.expression);
+      // `e.getStatus()` of a caught HttpException
+      const caught = ts.isIdentifier(receiver) ? this.localOf(receiver) : null;
+      if (caught?.kind === 'caught') return this.caughtRead(node, receiver, caught, name, true);
       // `super.method(...)`: the base class's method, with this instance.
       if (receiver.kind === ts.SyntaxKind.SuperKeyword) return this.superCall(node, callee);
       // `this.method(...)`
@@ -2762,14 +2866,20 @@ export function findMethod(classDeclaration, name, checker = null) {
 }
 
 const SUBSET_HELP =
-  'nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `return`, `throw new <HttpException>()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`';
+  'nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`';
 const PROMISE_HELP =
   'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
 const LOGGER_HELP =
   'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, not objects or errors';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
-const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common, for example `throw new NotFoundException()`';
+const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common (`throw new NotFoundException()`), `new Error(message)` with a string message, or a caught error again (`throw e`)';
+const CATCH_HELP =
+  'a caught error can be thrown again (`throw e`), tested with `instanceof` (an HttpException class, `Error`, `TypeError`, ...), and, where it is an HttpException, read with `e.getStatus()`, `e.getResponse()`, `e.message` and `e.name`; to log it, log a message of your own or those reads';
+const CAUGHT_USES =
+  'it can be thrown again (`throw e`), tested with `instanceof`, and read with `getStatus()`, `getResponse()`, `message` and `name` where it is an HttpException; other uses (its `message` or `stack` as an `Error`, passing or printing it) depend on text that V8 or a package wrote, which nest-ultrafast does not reproduce';
+/** JavaScript's standard error classes, which `throw new` and `instanceof` support. */
+const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError']);
 const ENHANCER_HELP =
   'guards and interceptors may use `context.switchToHttp().getRequest()` (its properties), `context.getHandler()`/`context.getClass()` with `Reflector` `get`/`getAllAndOverride`/`getAllAndMerge` or `.name`; pipes `metadata.type` and `metadata.data`';
 const ENTITY_HELP =

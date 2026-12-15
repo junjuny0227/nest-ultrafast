@@ -42,6 +42,14 @@ pub fn instance_of(value: &Value, classes: Option<&[&str]>) -> Value {
     })
 }
 
+/// `value instanceof <name>` of `Error`, `TypeError`, `RangeError` or an HttpException
+/// class: only a caught error is one.
+pub fn instance_of_error(value: &Value, name: &str) -> Value {
+    Value::Bool(
+        crate::exception::caught_error(value).is_some_and(|thrown| thrown.is_instance_of(name)),
+    )
+}
+
 /// The elements an iterator of `value` yields: an array is iterated live (the array
 /// itself: each step reads its length and the element again), a string by code points.
 /// Anything else throws: `message`, or V8's message that names the value's type when

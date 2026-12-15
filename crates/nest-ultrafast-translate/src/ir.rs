@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 14;
+pub const IR_VERSION: u32 = 15;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -886,6 +886,21 @@ pub enum Stmt {
     Break,
     /// `continue;` (of the innermost loop)
     Continue,
+    /// `try { body } catch (binding) { handler } finally { finalizer }` (`catch {` has
+    /// no binding).
+    Try {
+        body: Vec<Stmt>,
+        binding: Option<String>,
+        handler: Option<Vec<Stmt>>,
+        finalizer: Option<Vec<Stmt>>,
+    },
+    /// `throw e` of a caught error.
+    Rethrow { value: Expr },
+    /// `throw new Error(message)`, `TypeError` or `RangeError` (`class`).
+    ThrowNew {
+        class: String,
+        message: Option<Expr>,
+    },
 }
 
 /// A clause of a `switch`: `case test:` (or `default:` without a test) and its statements.
@@ -919,8 +934,8 @@ pub enum InstanceTarget {
     Named { names: Vec<String> },
     /// `Array`
     Array,
-    /// An exception class of `@nestjs/common`: no value of the subset is one yet (they
-    /// are only thrown), so the answer is `false`.
+    /// An HttpException class of `@nestjs/common`, or `Error`, `TypeError`,
+    /// `RangeError`: only a caught error can be one.
     Exception { name: String },
 }
 
@@ -1157,6 +1172,22 @@ pub enum Expr {
     SpreadArray {
         items: Vec<ArrayItem>,
     },
+    /// `e.getStatus()`, `e.getResponse()`, `e.message` or `e.name` of a caught error
+    /// that is an HttpException where it is read.
+    Caught {
+        read: CaughtRead,
+        value: Box<Expr>,
+    },
+}
+
+/// What [`Expr::Caught`] reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CaughtRead {
+    Status,
+    Response,
+    Message,
+    Name,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

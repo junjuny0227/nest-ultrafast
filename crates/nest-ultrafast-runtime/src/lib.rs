@@ -65,6 +65,7 @@ pub mod prelude {
             self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Field, Graph, Injected,
             Instance, ModuleDef, Provide, ProviderDef, Token,
         },
+        exception::{self, Completion},
         js::{self, Object},
         packages::{self, FsPath},
         pipeline::{
