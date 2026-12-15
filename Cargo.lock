@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "nest-ultrafast-cli"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -361,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "nest-ultrafast-engine"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "nest-ultrafast-lir",
  "nest-ultrafast-runtime",
@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "nest-ultrafast-lir"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -378,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "nest-ultrafast-runtime"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "base64",
  "bytes",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "nest-ultrafast-translate"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "nest-ultrafast-lir",
  "nest-ultrafast-runtime",
