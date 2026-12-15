@@ -1,5 +1,5 @@
 [
-  {"name":"jwt: a valid token sets req.user","method":"GET","path":"/profile","headers":{"authorization":"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjQxMDI0NDQ4MDAsInN1YiI6InUxIiwidXNlcm5hbWUiOiJhbm4iLCJyb2xlcyI6WyJhZG1pbiJdLCJpYXQiOjE3OTczMTkyMDB9.ZLJbrIph98P7BoznJxS3c8MSbRtZxlR201QxIvqTmqQ"}},
+  {"name":"jwt: a valid token sets req.user","note":"the JWTs in these cases are signed by difftest/apps/passport/scripts/tokens.mjs: run it to check them, with --write to regenerate","method":"GET","path":"/profile","headers":{"authorization":"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjQxMDI0NDQ4MDAsInN1YiI6InUxIiwidXNlcm5hbWUiOiJhbm4iLCJyb2xlcyI6WyJhZG1pbiJdLCJpYXQiOjE3OTczMTkyMDB9.ZLJbrIph98P7BoznJxS3c8MSbRtZxlR201QxIvqTmqQ"}},
   {"name":"jwt: no Authorization header (401)","method":"GET","path":"/profile"},
   {"name":"jwt: an expired token (401)","method":"GET","path":"/profile","headers":{"authorization":"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1MSIsImlhdCI6MTYwMDAwMDAwMCwiZXhwIjoxNjAwMDAwNjAwfQ.kAyp2QJpplC_xz5lQRIBI3zeT8jN1HYiRIrc9oQ-2IY"}},
   {"name":"jwt: a token of another secret (401)","method":"GET","path":"/profile","headers":{"authorization":"Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJleHAiOjQxMDI0NDQ4MDAsInN1YiI6InUxIiwiaWF0IjoxNzk3MzE5MjAwfQ.kOxq30OVMuij8T308YR32KQFeZ31ibmEZqVM9UObrow"}},

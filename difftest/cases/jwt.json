@@ -1,5 +1,5 @@
 [
-  {"name":"sign with the module options (expiresIn 1h, issuer)","method":"GET","path":"/tokens/sign","jwt":{"secret":"difftest-tokens-secret"}},
+  {"name":"sign with the module options (expiresIn 1h, issuer)","note":"the JWTs in these cases are signed by difftest/apps/jwt/scripts/tokens.mjs: run it to check them, with --write to regenerate","method":"GET","path":"/tokens/sign","jwt":{"secret":"difftest-tokens-secret"}},
   {"name":"sign: seconds","method":"GET","path":"/tokens/sign/seconds","jwt":{"secret":"difftest-tokens-secret"}},
   {"name":"sign: minutes","method":"GET","path":"/tokens/sign/minutes","jwt":{"secret":"difftest-tokens-secret"}},
   {"name":"sign: days","method":"GET","path":"/tokens/sign/days","jwt":{"secret":"difftest-tokens-secret"}},
