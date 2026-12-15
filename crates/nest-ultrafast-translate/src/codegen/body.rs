@@ -126,6 +126,10 @@ pub(super) struct Printer<'p> {
     /// The closures each closure's code can run, itself included.
     reach: Vec<BTreeSet<u32>>,
     temps: usize,
+    /// The enclosing [`Op::Loop`]s (`true`) and [`Op::Block`]s, innermost last, by the
+    /// number of their Rust labels (`'l<n>`/`'c<n>`, `'b<n>`).
+    labels: Vec<(usize, bool)>,
+    next_label: usize,
 }
 
 /// The slots and closures one piece of code names directly (not inside its closures).
@@ -154,6 +158,11 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
             Op::And { right } | Op::Or { right } | Op::Nullish { right } => {
                 scan(right, slots, closures);
             }
+            Op::Loop { body, next } => {
+                scan(body, slots, closures);
+                scan(next, slots, closures);
+            }
+            Op::Block { body } => scan(body, slots, closures),
             _ => {}
         }
     }
@@ -245,6 +254,8 @@ impl<'p> Printer<'p> {
             reach_slots,
             reach,
             temps: 0,
+            labels: Vec::new(),
+            next_label: 0,
         }
     }
 
@@ -859,6 +870,125 @@ impl<'p> Printer<'p> {
             Op::FlushLogs => b.stack.push(Operand::expr(
                 "{ nest_ultrafast_runtime::log::flush(); Value::Undefined }".to_owned(),
             )),
+            // `'l<n>: loop { 'c<n>: { body } next }`: `continue` leaves the body's block.
+            Op::Loop { body, next } => {
+                self.flush(b);
+                let label = self.next_label;
+                self.next_label += 1;
+                self.labels.push((label, true));
+                let body = self
+                    .block(body)
+                    .and_then(|body| Ok((body, self.block(next)?)));
+                self.labels.pop();
+                let (body, next) = body?;
+                b.lines.push(format!("'l{label}: loop {{"));
+                b.lines.push(format!("    'c{label}: {{"));
+                b.lines.extend(indent(indent(body.lines).collect()));
+                b.lines.push("    }".to_owned());
+                b.lines.extend(indent(next.lines));
+                b.lines.push("}".to_owned());
+            }
+            Op::Block { body } => {
+                self.flush(b);
+                let label = self.next_label;
+                self.next_label += 1;
+                self.labels.push((label, false));
+                let body = self.block(body);
+                self.labels.pop();
+                b.lines.push(format!("'b{label}: {{"));
+                b.lines.extend(indent(body?.lines));
+                b.lines.push("}".to_owned());
+            }
+            Op::Break { depth } | Op::Continue { depth } => {
+                let at = self
+                    .labels
+                    .len()
+                    .checked_sub(*depth as usize + 1)
+                    .ok_or("`break` outside its block")?;
+                let (label, is_loop) = self.labels[at];
+                let line = match (op, is_loop) {
+                    (Op::Break { .. }, true) => format!("break 'l{label};"),
+                    (Op::Break { .. }, false) => format!("break 'b{label};"),
+                    (_, true) => format!("break 'c{label};"),
+                    (_, false) => return Err("`continue` outside a loop".to_owned()),
+                };
+                self.effect(b, line);
+                b.ended = true;
+            }
+            Op::IsNullish => {
+                let value = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::is_nullish({})",
+                    value.by_ref()
+                )));
+            }
+            Op::TypeOf => {
+                let value = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::type_of({})",
+                    value.by_ref()
+                )));
+            }
+            Op::InstanceOf { class } => {
+                let value = Self::pop(b)?;
+                let class = match class {
+                    lir::InstanceClass::Named { name } => format!("Some({name:?})"),
+                    lir::InstanceClass::Array => "None".to_owned(),
+                };
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::instance_of({}, {class})",
+                    value.by_ref()
+                )));
+            }
+            Op::Iterable { message } => {
+                let value = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::iterable({}, {message:?})?",
+                    value.by_ref()
+                )));
+            }
+            Op::Element => {
+                let index = Self::pop(b)?;
+                let array = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::element({}, {})?",
+                    array.by_ref(),
+                    index.by_ref()
+                )));
+            }
+            Op::RestFrom { start } => {
+                let array = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::rest_from({}, {start})",
+                    array.by_ref()
+                )));
+            }
+            Op::Concat { count } => {
+                let arrays = Self::pop_n(b, *count as usize)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::concat(&[{}])",
+                    Self::values(&arrays)
+                )));
+            }
+            Op::ObjectRest { excluded } => {
+                let value = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::syntax::object_rest({}, &{excluded:?})",
+                    value.by_ref()
+                )));
+            }
+            Op::Coercible { property, text } => {
+                // Like `MethodOf`: the check runs before anything after it.
+                self.flush(b);
+                let value = b.stack.last().ok_or("`Coercible` on an empty stack")?;
+                let line = format!(
+                    "js::syntax::coercible({}, {:?}, {:?})?;",
+                    value.by_ref(),
+                    property.as_deref(),
+                    text.as_deref()
+                );
+                b.lines.push(line);
+            }
         }
         Ok(())
     }

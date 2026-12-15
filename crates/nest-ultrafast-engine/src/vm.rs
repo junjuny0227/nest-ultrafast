@@ -54,6 +54,23 @@ pub struct Vm {
     providers: std::sync::OnceLock<Vec<Injected>>,
 }
 
+/// Where to go on when a nested block ends: the block holding it (`code`, at `pc`),
+/// and for a loop or a breakable block what [`Op::Break`] and [`Op::Continue`] need.
+enum Resume {
+    /// The blocks of [`Op::If`] and the short-circuit operators.
+    Plain(&'static [Op], usize),
+    /// [`Op::Block`]
+    Breakable(&'static [Op], usize),
+    /// [`Op::Loop`]: `in_next` says which of its two blocks runs.
+    Loop {
+        code: &'static [Op],
+        pc: usize,
+        body: &'static [Op],
+        next: &'static [Op],
+        in_next: bool,
+    },
+}
+
 /// How a block ended.
 enum Flow {
     Return(Value),
@@ -356,17 +373,34 @@ impl Vm {
         closures: &'static [lir::Closure],
     ) -> Result<Flow, Thrown> {
         let mut stack: Vec<Value> = Vec::new();
-        let mut blocks: Vec<(&'static [Op], usize)> = Vec::new();
+        let mut blocks: Vec<Resume> = Vec::new();
         let (mut code, mut pc) = (code, 0);
         loop {
             let Some(op) = code.get(pc) else {
                 match blocks.pop() {
-                    Some((outer, next)) => {
-                        (code, pc) = (outer, next);
-                        continue;
+                    Some(Resume::Plain(outer, at) | Resume::Breakable(outer, at)) => {
+                        (code, pc) = (outer, at);
+                    }
+                    // The body ran to its end: `next`, then the body again.
+                    Some(Resume::Loop {
+                        code: outer,
+                        pc: at,
+                        body,
+                        next,
+                        in_next,
+                    }) => {
+                        blocks.push(Resume::Loop {
+                            code: outer,
+                            pc: at,
+                            body,
+                            next,
+                            in_next: !in_next,
+                        });
+                        (code, pc) = (if in_next { body } else { next }, 0);
                     }
                     None => return Ok(Flow::End),
                 }
+                continue;
             };
             pc += 1;
             match op {
@@ -513,8 +547,108 @@ impl Vm {
                 }
                 Op::If { then, otherwise } => {
                     let test = pop(&mut stack)?;
-                    blocks.push((code, pc));
+                    blocks.push(Resume::Plain(code, pc));
                     (code, pc) = (if test.truthy() { then } else { otherwise }, 0);
+                }
+                Op::Loop { body, next } => {
+                    blocks.push(Resume::Loop {
+                        code,
+                        pc,
+                        body,
+                        next,
+                        in_next: false,
+                    });
+                    (code, pc) = (body, 0);
+                }
+                Op::Block { body } => {
+                    blocks.push(Resume::Breakable(code, pc));
+                    (code, pc) = (body, 0);
+                }
+                Op::Break { depth } | Op::Continue { depth } => {
+                    let mut levels = *depth;
+                    let target = loop {
+                        match blocks.pop() {
+                            None => return Err(invalid("`break` outside its block")),
+                            Some(Resume::Plain(..)) => {}
+                            Some(target) if levels == 0 => break target,
+                            Some(_) => levels -= 1,
+                        }
+                    };
+                    match (op, target) {
+                        (Op::Break { .. }, Resume::Breakable(outer, at))
+                        | (
+                            Op::Break { .. },
+                            Resume::Loop {
+                                code: outer,
+                                pc: at,
+                                ..
+                            },
+                        ) => {
+                            (code, pc) = (outer, at);
+                        }
+                        (
+                            Op::Continue { .. },
+                            Resume::Loop {
+                                code: outer,
+                                pc: at,
+                                body,
+                                next,
+                                ..
+                            },
+                        ) => {
+                            blocks.push(Resume::Loop {
+                                code: outer,
+                                pc: at,
+                                body,
+                                next,
+                                in_next: true,
+                            });
+                            (code, pc) = (next, 0);
+                        }
+                        _ => return Err(invalid("`continue` outside a loop")),
+                    }
+                }
+                Op::IsNullish => {
+                    let value = pop(&mut stack)?;
+                    stack.push(js::syntax::is_nullish(&value));
+                }
+                Op::TypeOf => {
+                    let value = pop(&mut stack)?;
+                    stack.push(js::syntax::type_of(&value));
+                }
+                Op::InstanceOf { class } => {
+                    let value = pop(&mut stack)?;
+                    let name = match class {
+                        lir::InstanceClass::Named { name } => Some(name.as_str()),
+                        lir::InstanceClass::Array => None,
+                    };
+                    stack.push(js::syntax::instance_of(&value, name));
+                }
+                Op::Iterable { message } => {
+                    let value = pop(&mut stack)?;
+                    stack.push(js::syntax::iterable(&value, message.as_deref())?);
+                }
+                Op::Element => {
+                    let index = pop(&mut stack)?;
+                    let array = pop(&mut stack)?;
+                    stack.push(js::syntax::element(&array, &index)?);
+                }
+                Op::RestFrom { start } => {
+                    let array = pop(&mut stack)?;
+                    stack.push(js::syntax::rest_from(&array, *start));
+                }
+                Op::Concat { count } => {
+                    let arrays = pop_n(&mut stack, *count as usize)?;
+                    stack.push(js::syntax::concat(&arrays));
+                }
+                Op::ObjectRest { excluded } => {
+                    let value = pop(&mut stack)?;
+                    let excluded: Vec<&str> = excluded.iter().map(String::as_str).collect();
+                    stack.push(js::syntax::object_rest(&value, &excluded));
+                }
+                Op::Coercible { property, text } => {
+                    let value = stack.last().ok_or_else(|| invalid("empty stack"))?;
+                    js::syntax::coercible(value, property.as_deref(), text.as_deref())?;
                 }
                 Op::And { right } | Op::Or { right } | Op::Nullish { right } => {
                     let left = stack.last().ok_or_else(|| invalid("empty stack"))?;
@@ -525,7 +659,7 @@ impl Vm {
                     };
                     if take_right {
                         stack.pop();
-                        blocks.push((code, pc));
+                        blocks.push(Resume::Plain(code, pc));
                         (code, pc) = (right, 0);
                     }
                 }

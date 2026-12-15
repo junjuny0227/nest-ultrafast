@@ -154,8 +154,25 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const returnsObservable = params.some(([, , kind]) => kind === 'callHandler');
   const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable });
   compiler.assigned = assignedSymbols(checker, method.body);
-  for (const [symbol, name, kind = 'value'] of params) compiler.declare(symbol, name, kind);
-  return compiler.run(bag, () => compiler.statements(method.body?.statements ?? []));
+  for (const [symbol, name, kind = 'value', parameter] of params) {
+    if (!parameter) compiler.declare(symbol, name, kind);
+  }
+  return compiler.run(bag, () => {
+    // A parameter with a default or a pattern arrives as a hidden local (`#p0`); the
+    // prologue binds its name(s), in parameter order, before the body.
+    const prologue = params.flatMap(([, name, , parameter]) => (parameter ? compiler.parameter(parameter, name) : []));
+    return [...prologue, ...compiler.statements(method.body?.statements ?? [])];
+  });
+}
+
+/**
+ * The hidden local a method parameter with a default value or a destructuring pattern
+ * arrives in (its body binds the names, `Compiler.parameter`), or null for a plain
+ * name. Rest parameters stay unsupported.
+ */
+export function hiddenParameter(parameter, index) {
+  if (parameter.dotDotDotToken) return null;
+  return ts.isIdentifier(parameter.name) && !parameter.initializer ? null : `#p${index}`;
 }
 
 /** The kind of a method parameter, from its declared type. */
@@ -399,6 +416,10 @@ class Compiler {
     this.reflectedKeys = [];
     /** Module-level `const`s of literals are read as their value (provider code). */
     this.constants = false;
+    /** The receiver of the optional chain being read -> the hidden local holding it. */
+    this.substitutes = new Map();
+    /** The links of that chain, read as plain accesses of the hidden local. */
+    this.chainLinks = new Set();
   }
 
   run(bag, read) {
@@ -442,6 +463,20 @@ class Compiler {
       ];
     }
     if (ts.isVariableStatement(node)) return this.variables(node);
+    if (ts.isForStatement(node)) return this.forStatement(node);
+    if (ts.isForOfStatement(node)) return this.forOfStatement(node);
+    if (ts.isWhileStatement(node)) {
+      return [{ kind: 'loop', test: this.expression(node.expression), update: null, body: this.branch(node.statement), post: false }];
+    }
+    if (ts.isDoStatement(node)) {
+      const body = this.branch(node.statement);
+      return [{ kind: 'loop', test: this.expression(node.expression), update: null, body, post: true }];
+    }
+    if (ts.isSwitchStatement(node)) return this.switchStatement(node);
+    if (ts.isBreakStatement(node) || ts.isContinueStatement(node)) {
+      if (node.label) throw new Unsupported(node, 'labeled `break` and `continue` are not supported yet', SUBSET_HELP);
+      return [{ kind: ts.isBreakStatement(node) ? 'break' : 'continue' }];
+    }
     if (ts.isThrowStatement(node)) return [this.throwStatement(node)];
     if (ts.isExpressionStatement(node)) return [{ kind: 'expression', value: this.expression(node.expression) }];
     throw new Unsupported(node, `${describeStatement(node)} statements are not supported yet`, SUBSET_HELP);
@@ -452,12 +487,19 @@ class Compiler {
   }
 
   variables(node) {
-    const flags = node.declarationList.flags;
+    return this.declarationList(node.declarationList, node);
+  }
+
+  /** `const`/`let` declarations (of a statement or a `for` initializer). */
+  declarationList(list, node) {
+    const flags = list.flags;
     const kind = flags & ts.NodeFlags.Const ? 'const' : flags & ts.NodeFlags.Let ? 'let' : null;
     if (!kind) throw new Unsupported(node, 'only `const` and `let` declarations are supported', SUBSET_HELP);
-    return node.declarationList.declarations.map((declaration) => {
+    return list.declarations.flatMap((declaration) => {
       if (!ts.isIdentifier(declaration.name)) {
-        throw new Unsupported(declaration.name, 'destructuring is not supported yet');
+        // `const { a, b: [c] } = value` (TypeScript requires the initializer).
+        const value = this.expression(declaration.initializer);
+        return this.bindPattern(declaration.name, value, kind, { site: 'declaration', source: declaration.initializer });
       }
       if (kind === 'const' && !declaration.initializer) {
         throw new Unsupported(declaration, 'a `const` needs an initializer');
@@ -469,18 +511,298 @@ class Compiler {
       if (kind === 'const' && initializer && ts.isArrowFunction(initializer)) {
         const value = this.arrow(initializer, false, { stored: true }).arrow;
         this.declare(symbol, name, 'function');
-        return { kind, name, value };
+        return [{ kind, name, value }];
       }
       // `const request = context.switchToHttp().getRequest()`
       if (kind === 'const' && initializer && this.isGetRequest(initializer)) {
         const value = this.expression(initializer);
         this.declare(symbol, name, 'request');
-        return { kind, name, value };
+        return [{ kind, name, value }];
       }
       const value = declaration.initializer ? this.expression(declaration.initializer) : null;
       this.declare(symbol, name);
-      return { kind, name, value };
+      return [{ kind, name, value }];
     });
+  }
+
+  /** A name no identifier can have, for a value the desugared code keeps. */
+  hidden(prefix) {
+    this.hiddenCount = (this.hiddenCount ?? 0) + 1;
+    return `#${prefix}${this.hiddenCount}`;
+  }
+
+  /**
+   * The statements of a parameter's default value and pattern: `parameter` arrived in
+   * the hidden local `hidden`. A default applies when the argument is `undefined`
+   * (not `null`) and is evaluated then, after the earlier parameters are bound.
+   */
+  parameter(parameter, hidden) {
+    let value = { kind: 'local', name: hidden };
+    if (parameter.initializer) value = this.defaulted(value, parameter.initializer);
+    return this.bindPattern(parameter.name, value, 'let', { site: 'parameter' });
+  }
+
+  /** `value === undefined ? initializer : value`, for a `value` that is a local (read twice). */
+  defaulted(value, initializer) {
+    return {
+      kind: 'conditional',
+      test: { kind: 'binary', op: '===', left: value, right: { kind: 'undefined' } },
+      then: this.expression(initializer),
+      otherwise: value,
+    };
+  }
+
+  /**
+   * Binds a name or a pattern to the IR `value`, as `const`/`let` statements. `site`
+   * says where the pattern is, which decides V8's `TypeError` when the value cannot be
+   * destructured: `declaration` (with the `source` expression), `parameter`, `forOf`
+   * (an element of `for...of`), `object` or `array` (nested in such a pattern).
+   */
+  bindPattern(name, value, kind, { site, source = null }) {
+    if (ts.isIdentifier(name)) {
+      const local = asciiName(name);
+      this.declare(resolveSymbol(this.checker, name), local);
+      return [{ kind, name: local, value }];
+    }
+    const out = [];
+    const temp = (prefix, init) => {
+      const hidden = this.hidden(prefix);
+      out.push({ kind: 'const', name: hidden, value: init });
+      return { kind: 'local', name: hidden };
+    };
+    // A default reads the element once: `#t === undefined ? default : #t`.
+    const withDefault = (element, read) => (element.initializer ? this.defaulted(temp('t', read), element.initializer) : read);
+    if (ts.isObjectBindingPattern(name)) {
+      const [first] = name.elements;
+      if (!first) throw new Unsupported(name, 'an empty object pattern is not supported', PATTERN_HELP);
+      const firstKey = first.dotDotDotToken ? null : this.patternKey(first);
+      let object;
+      if (site === 'object' || site === 'array') {
+        // Nested: V8 reads the first property, whose `TypeError` is the one of a read.
+        if (firstKey === null) throw new Unsupported(name, 'a nested object pattern that starts with `...rest` is not supported', PATTERN_HELP);
+        object = temp('d', value);
+      } else {
+        const text = site === 'declaration' ? v8Text(source) : site === 'forOf' ? '.for' : null;
+        if (firstKey === null && text === null) {
+          throw new Unsupported(name, 'a parameter pattern that starts with `...rest` is not supported', PATTERN_HELP);
+        }
+        object = temp('d', { kind: 'coercible', value, property: firstKey, text });
+      }
+      const keys = [];
+      for (const element of name.elements) {
+        if (element.dotDotDotToken) {
+          out.push(...this.bindPattern(element.name, { kind: 'objectRest', value: object, excluded: keys }, kind, { site: 'object' }));
+          continue;
+        }
+        const key = this.patternKey(element);
+        keys.push(key);
+        const read = { kind: 'member', object, property: this.propertyName(element.propertyName ?? element.name, key) };
+        out.push(...this.bindPattern(element.name, withDefault(element, read), kind, { site: 'object' }));
+      }
+      return out;
+    }
+    // An array pattern: the iterator protocol over an array (live) or a string.
+    if (site === 'object') {
+      throw new Unsupported(name, 'an array pattern inside an object pattern is not supported yet', PATTERN_HELP);
+    }
+    this.checkIterable(site === 'declaration' ? source : name);
+    let message = null;
+    if (site === 'declaration') message = arrayPatternMessage(source);
+    else if (site === 'forOf') message = '.for is not iterable';
+    const array = temp('a', { kind: 'iterable', value, message });
+    name.elements.forEach((element, index) => {
+      if (ts.isOmittedExpression(element)) return;
+      if (element.dotDotDotToken) {
+        out.push(...this.bindPattern(element.name, { kind: 'restFrom', array, start: index }, kind, { site: 'array' }));
+        return;
+      }
+      const read = { kind: 'element', array, index };
+      out.push(...this.bindPattern(element.name, withDefault(element, read), kind, { site: 'array' }));
+    });
+    return out;
+  }
+
+  /** The property name an object pattern's element reads. */
+  patternKey(element) {
+    const key = element.propertyName ?? element.name;
+    if (ts.isIdentifier(key) || ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) return this.objectKey(key, key.text);
+    if (ts.isNumericLiteral(key)) return String(Number(key.text));
+    throw new Unsupported(key, 'computed keys in patterns are not supported yet', PATTERN_HELP);
+  }
+
+  /** What `for...of`, a spread or an array pattern iterates must be an array or a string. */
+  checkIterable(node) {
+    if (isIterableType(this.checker, this.checker.getTypeAtLocation(node))) return;
+    throw new Unsupported(
+      node,
+      `iterating a value of type \`${this.checker.typeToString(this.checker.getTypeAtLocation(node))}\` is not supported yet: only arrays and strings are`,
+      PATTERN_HELP,
+    );
+  }
+
+  /** `for (init; test; update) body` */
+  forStatement(node) {
+    const init = [];
+    if (node.initializer) {
+      if (ts.isVariableDeclarationList(node.initializer)) init.push(...this.declarationList(node.initializer, node.initializer));
+      else init.push({ kind: 'expression', value: this.expression(node.initializer) });
+    }
+    const test = node.condition ? this.expression(node.condition) : null;
+    const update = node.incrementor ? this.expression(node.incrementor) : null;
+    const loop = { kind: 'loop', test, update, body: this.branch(node.statement), post: false };
+    return [{ kind: 'block', body: [...init, loop] }];
+  }
+
+  /** `for (const x of iterable) body` over an array (read live) or a string. */
+  forOfStatement(node) {
+    if (node.awaitModifier) throw new Unsupported(node, '`for await...of` statements are not supported yet', SUBSET_HELP);
+    const list = node.initializer;
+    if (!ts.isVariableDeclarationList(list) || list.declarations.length !== 1) {
+      throw new Unsupported(node.initializer, '`for...of` must declare its variable here: `for (const x of items)`', SUBSET_HELP);
+    }
+    const kind = list.flags & ts.NodeFlags.Const ? 'const' : list.flags & ts.NodeFlags.Let ? 'let' : null;
+    if (!kind) throw new Unsupported(list, 'only `const` and `let` declarations are supported', SUBSET_HELP);
+    this.checkIterable(node.expression);
+    const iterable = this.expression(node.expression);
+    const message = iterableMessage(node.expression);
+    const [declaration] = list.declarations;
+    let name;
+    let prologue = [];
+    if (ts.isIdentifier(declaration.name)) {
+      name = asciiName(declaration.name);
+      this.declare(resolveSymbol(this.checker, declaration.name), name);
+    } else {
+      name = this.hidden('e');
+      prologue = this.bindPattern(declaration.name, { kind: 'local', name }, kind, { site: 'forOf' });
+    }
+    return [{ kind: 'forOf', name, iterable, message, body: [...prologue, ...this.branch(node.statement)] }];
+  }
+
+  /** `switch`: strict equality, fall through, `default` anywhere. */
+  switchStatement(node) {
+    const clauses = node.caseBlock.clauses;
+    // A `const`/`let` of one clause read in another is in its temporal dead zone when
+    // that clause was jumped to, which throws a `ReferenceError`: not reproduced.
+    clauses.forEach((clause, i) => {
+      const declared = new Set();
+      for (const statement of clause.statements) {
+        if (!ts.isVariableStatement(statement)) continue;
+        for (const declaration of statement.declarationList.declarations) {
+          const names = [];
+          const collect = (n) => (ts.isIdentifier(n) ? names.push(n) : n.elements?.forEach((e) => !ts.isOmittedExpression(e) && collect(e.name)));
+          collect(declaration.name);
+          for (const n of names) declared.add(resolveSymbol(this.checker, n));
+        }
+      }
+      if (declared.size === 0) return;
+      clauses.forEach((other, j) => {
+        if (i === j) return;
+        const visit = (n) => {
+          if (ts.isIdentifier(n) && declared.has(resolveSymbol(this.checker, n))) {
+            throw new Unsupported(n, `\`${n.text}\` is declared in another clause of this \`switch\`: wrap that clause's statements in a block`, SUBSET_HELP);
+          }
+          ts.forEachChild(n, visit);
+        };
+        other.statements.forEach(visit);
+      });
+    });
+    const discriminant = this.expression(node.expression);
+    const cases = clauses.map((clause) => ({
+      test: ts.isCaseClause(clause) ? this.expression(clause.expression) : null,
+      body: this.statements(clause.statements),
+    }));
+    return [{ kind: 'switch', discriminant, cases }];
+  }
+
+  /**
+   * `a?.b.c`, `a?.[k]`, `a?.m()`: the receiver once, then the rest of the chain, the
+   * whole chain `undefined` when the receiver is `null` or `undefined`. `root` is the
+   * outermost node of the chain; a later `?.` in it is a chain of its own around this.
+   */
+  optionalChain(root) {
+    const links = [];
+    let link = root;
+    for (;;) {
+      links.push(link);
+      if (link.questionDotToken) break;
+      link = unwrap(link.expression);
+    }
+    if (ts.isCallExpression(link)) throw new Unsupported(link, 'optional calls (`f?.()`) are not supported yet', SUBSET_HELP);
+    const receiver = unwrap(link.expression);
+    if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
+      const field = receiver.name.text;
+      if (this.owner?.deps.has(field) || this.owner?.loggers?.has(field)) {
+        throw new Unsupported(receiver, `optional chaining on the injected provider \`this.${field}\` is not supported yet`, SUBSET_HELP);
+      }
+    }
+    const value = this.expression(receiver);
+    const name = this.hidden('o');
+    this.substitutes.set(receiver, name);
+    for (const node of links) this.chainLinks.add(node);
+    try {
+      return { kind: 'optional', value, name, then: this.expression(root) };
+    } finally {
+      this.substitutes.delete(receiver);
+      for (const node of links) this.chainLinks.delete(node);
+    }
+  }
+
+  /** `value instanceof X` for a class of the application, `Array` or an HttpException class. */
+  instanceOf(node) {
+    const value = this.expression(node.left);
+    const right = unwrap(node.right);
+    const fail = () => {
+      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array` or an HttpException class of @nestjs/common here', SUBSET_HELP);
+    };
+    if (!ts.isIdentifier(right)) fail();
+    if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
+    const declaration = classDeclarationOf(this.checker, right);
+    if (!declaration) fail();
+    if (isFromPackage(declaration)) {
+      if (!packageExport(this.checker, right, ['@nestjs/common']) || !this.isHttpException(right)) fail();
+      return { kind: 'instanceOf', value, target: { kind: 'exception', name: right.text } };
+    }
+    const name = declaration.name?.text;
+    if (!name) fail();
+    const same = this.program
+      .getSourceFiles()
+      .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
+      .flatMap((file) => {
+        const found = [];
+        const visit = (n) => {
+          if (ts.isClassLike(n) && n.name?.text === name) found.push(n);
+          ts.forEachChild(n, visit);
+        };
+        visit(file);
+        return found;
+      });
+    if (same.length > 1) {
+      throw new Unsupported(node.right, `\`instanceof ${name}\` is not supported: another class of this application is named \`${name}\` too`, SUBSET_HELP);
+    }
+    return { kind: 'instanceOf', value, target: { kind: 'named', name } };
+  }
+
+  /** `x == null`, `x != undefined`: the one abstract equality that is supported. */
+  looseNull(node, negate) {
+    const isNullish = (n) => {
+      n = unwrap(n);
+      if (n.kind === ts.SyntaxKind.NullKeyword) return true;
+      if (!ts.isIdentifier(n) || n.text !== 'undefined') return false;
+      const symbol = resolveSymbol(this.checker, n);
+      return this.isGlobal(symbol) || !symbol?.declarations?.length;
+    };
+    let operand;
+    if (isNullish(node.right)) operand = node.left;
+    else if (isNullish(node.left)) operand = node.right;
+    else {
+      throw new Unsupported(
+        node.operatorToken,
+        `\`${node.operatorToken.getText()}\` is supported only against \`null\` or \`undefined\` (\`x == null\`) yet: other operands convert with JavaScript's abstract equality; write \`${negate ? '!==' : '==='}\``,
+        SUBSET_HELP,
+      );
+    }
+    const test = { kind: 'isNullish', value: this.expression(operand) };
+    return negate ? { kind: 'unary', op: '!', operand: test } : test;
   }
 
   throwStatement(node) {
@@ -530,6 +852,10 @@ class Compiler {
 
   expression(node) {
     node = unwrap(node);
+    if (this.substitutes.has(node)) return { kind: 'local', name: this.substitutes.get(node) };
+    if (node.flags & ts.NodeFlags.OptionalChain && !this.chainLinks.has(node) && (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node) || ts.isCallExpression(node))) {
+      return this.optionalChain(node);
+    }
     const promiseOk = this.promiseOk;
     this.promiseOk = false;
     const observableOk = this.observableOk;
@@ -575,6 +901,9 @@ class Compiler {
       if (assignment) {
         return { kind: 'assign', target: this.target(node.left), op: assignment, value: this.expression(node.right) };
       }
+      if (node.operatorToken.kind === ts.SyntaxKind.InstanceOfKeyword) return this.instanceOf(node);
+      if (node.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken) return this.looseNull(node, false);
+      if (node.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsToken) return this.looseNull(node, true);
       const operator = BINARY.get(node.operatorToken.kind);
       if (!operator) {
         throw new Unsupported(node.operatorToken, `the \`${node.operatorToken.getText()}\` operator is not supported yet`, SUBSET_HELP);
@@ -600,15 +929,25 @@ class Compiler {
       };
     }
     if (ts.isArrayLiteralExpression(node)) {
-      return {
-        kind: 'array',
-        items: node.elements.map((element) => {
-          if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) {
-            throw new Unsupported(element, 'spread elements and holes in arrays are not supported yet');
-          }
-          return this.expression(element);
-        }),
-      };
+      for (const element of node.elements) {
+        if (ts.isOmittedExpression(element)) throw new Unsupported(element, 'holes in array literals are not supported yet');
+      }
+      if (node.elements.some(ts.isSpreadElement)) {
+        // `[a, ...b]`: each spread iterates its array (or string) when it is reached.
+        return {
+          kind: 'spreadArray',
+          items: node.elements.map((element) => {
+            if (!ts.isSpreadElement(element)) return { kind: 'item', value: this.expression(element) };
+            this.checkIterable(element.expression);
+            return { kind: 'spread', value: this.expression(element.expression), message: iterableMessage(element.expression) };
+          }),
+        };
+      }
+      return { kind: 'array', items: node.elements.map((element) => this.expression(element)) };
+    }
+    if (ts.isTypeOfExpression(node)) return { kind: 'typeOf', value: this.expression(node.expression) };
+    if (ts.isRegularExpressionLiteral(node)) {
+      throw new Unsupported(node, "regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `RegExp` yet", SUBSET_HELP);
     }
     if (ts.isObjectLiteralExpression(node)) return this.object(node);
     if (ts.isCallExpression(node)) return this.call(node);
@@ -685,7 +1024,7 @@ class Compiler {
   }
 
   member(node) {
-    if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
+    if (node.questionDotToken && !this.chainLinks.has(node)) throw new Unsupported(node, 'optional chaining is not supported here', SUBSET_HELP);
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
     if (this.isProcessEnv(node.expression)) return this.processEnv(node.name, node.name.text);
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
@@ -808,7 +1147,7 @@ class Compiler {
   }
 
   element(node) {
-    if (node.questionDotToken) throw new Unsupported(node, 'optional chaining is not supported yet', SUBSET_HELP);
+    if (node.questionDotToken && !this.chainLinks.has(node)) throw new Unsupported(node, 'optional chaining is not supported here', SUBSET_HELP);
     if (this.isProcessEnv(node.expression)) {
       const key = unwrap(node.argumentExpression);
       if (!ts.isStringLiteral(key) && !ts.isNoSubstitutionTemplateLiteral(key)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
@@ -952,7 +1291,7 @@ class Compiler {
     const callee = unwrap(node.expression);
     const special = this.enhancerCall(node, callee);
     if (special) return special;
-    if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && !callee.questionDotToken) {
+    if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && (!callee.questionDotToken || this.chainLinks.has(callee))) {
       const name = callee.name.text;
       const receiver = unwrap(callee.expression);
       // `this.method(...)`
@@ -1363,7 +1702,8 @@ class Compiler {
   }
 
   isArray(expression) {
-    const type = this.checker.getTypeAtLocation(expression);
+    // `items?.map(...)`: the optional chain has already left out `null` and `undefined`.
+    const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(expression));
     return this.checker.isArrayType(type) || this.checker.isTupleType(type);
   }
 
@@ -1395,20 +1735,26 @@ class Compiler {
     const frame = { depth: this.depth, names: new Set(), stored };
     this.captures.push(frame);
     try {
+      const patterns = [];
       const params = node.parameters.map((parameter) => {
-        if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
-          throw new Unsupported(parameter, 'callback parameters must be plain names here');
+        if (parameter.dotDotDotToken) throw new Unsupported(parameter, 'rest parameters of callbacks are not supported yet');
+        // `({ id }) => id`, `(x = 1) => x`: bound in the body from a hidden parameter.
+        if (!ts.isIdentifier(parameter.name) || parameter.initializer) {
+          const hidden = this.hidden('p');
+          patterns.push([parameter, hidden]);
+          return hidden;
         }
         const name = asciiName(parameter.name);
         this.declare(resolveSymbol(this.checker, parameter.name), name);
         return name;
       });
+      const prologue = patterns.flatMap(([parameter, hidden]) => this.parameter(parameter, hidden));
       let body;
       if (ts.isBlock(node.body)) {
-        body = this.statements(node.body.statements);
+        body = [...prologue, ...this.statements(node.body.statements)];
       } else {
         this.promiseOk = promiseCallback;
-        body = [{ kind: 'return', value: this.expression(node.body) }];
+        body = [...prologue, { kind: 'return', value: this.expression(node.body) }];
       }
       const arrow = { kind: 'arrow', params, body };
       return stored ? { arrow, captures: [...frame.names] } : arrow;
@@ -1751,6 +2097,80 @@ function constantLiteral(symbol) {
 
 function isThis(node) {
   return unwrap(node).kind === ts.SyntaxKind.ThisKeyword;
+}
+
+const PATTERN_HELP =
+  'nest-ultrafast translates object patterns (`{ a, b: c, d = 1, ...rest }`, nested) and array patterns (`[a, , b = 2, ...rest]`) of arrays and strings in `const`/`let`, `for...of` and parameters; a default applies when the value is `undefined`';
+
+/** Arrays, tuples and strings (or `any`/`unknown`, which can only hold such iterables here). */
+function isIterableType(checker, type) {
+  type = checker.getNonNullableType(type);
+  const parts = type.isUnion() ? type.types : [type];
+  return parts.every(
+    (t) =>
+      t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.StringLike | ts.TypeFlags.Never) ||
+      checker.isArrayType(t) ||
+      checker.isTupleType(t),
+  );
+}
+
+/**
+ * How V8 prints the source of an expression in a `TypeError` (its call printer), for
+ * the forms methods write: names, `this`, property chains (`o['a']` prints as `o.a`),
+ * calls (`f(...)`), parenthesized binary operators; anything else is
+ * `(intermediate value)`.
+ */
+function v8Text(node) {
+  node = unwrap(node);
+  if (node.flags & ts.NodeFlags.OptionalChain) return '(intermediate value)';
+  if (ts.isIdentifier(node)) return node.text;
+  switch (node.kind) {
+    case ts.SyntaxKind.ThisKeyword:
+      return 'this';
+    case ts.SyntaxKind.NullKeyword:
+      return 'null';
+    case ts.SyntaxKind.TrueKeyword:
+      return 'true';
+    case ts.SyntaxKind.FalseKeyword:
+      return 'false';
+  }
+  if (ts.isNumericLiteral(node)) return String(Number(node.text));
+  if (ts.isPropertyAccessExpression(node)) return `${v8Text(node.expression)}.${node.name.text}`;
+  if (ts.isElementAccessExpression(node)) {
+    const key = unwrap(node.argumentExpression);
+    if (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key)) return `${v8Text(node.expression)}.${key.text}`;
+    return `${v8Text(node.expression)}[${v8Text(key)}]`;
+  }
+  if (ts.isCallExpression(node)) return `${v8Text(node.expression)}(...)`;
+  if (ts.isBinaryExpression(node) && BINARY.has(node.operatorToken.kind)) {
+    return `(${v8Text(node.left)} ${node.operatorToken.getText()} ${v8Text(node.right)})`;
+  }
+  if (ts.isConditionalExpression(node)) return '(intermediate value)(intermediate value)(intermediate value)';
+  return '(intermediate value)';
+}
+
+/** V8's `TypeError` when `for...of` or a spread gets a value that is not iterable. */
+function iterableMessage(node) {
+  node = unwrap(node);
+  if (ts.isCallExpression(node) && !(node.flags & ts.NodeFlags.OptionalChain)) {
+    return `${v8Text(node.expression)} is not a function or its return value is not iterable`;
+  }
+  return `${v8Text(node)} is not iterable`;
+}
+
+/**
+ * V8's `TypeError` when `const [a] = source` gets a value that is not iterable: the
+ * source's text for a name, a literal, a call or `await`; null (V8 names the value's
+ * type) for a property read and anything else.
+ */
+function arrayPatternMessage(node) {
+  node = unwrap(node);
+  if (ts.isCallExpression(node) && !(node.flags & ts.NodeFlags.OptionalChain)) return iterableMessage(node);
+  if (ts.isAwaitExpression(node)) return '(intermediate value) is not iterable';
+  if (ts.isIdentifier(node) || ts.isNumericLiteral(node) || [ts.SyntaxKind.NullKeyword, ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword].includes(node.kind)) {
+    return `${v8Text(node)} is not iterable`;
+  }
+  return null;
 }
 
 /** An ASCII identifier, as the generated Rust names it after it. */

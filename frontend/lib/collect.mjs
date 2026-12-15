@@ -13,6 +13,7 @@ import {
   constantStatus,
   createdDecorator,
   decoratorId,
+  hiddenParameter,
   INHERITED_NAMES,
   isAsync,
   metadataKeyOf,
@@ -844,8 +845,15 @@ class AppReader {
         this.bag.at(ts.getDecorators(parameter)[0], Code.DECORATOR, 'parameter decorators are supported on route handlers only');
         return null;
       }
-      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer || !parameterName(parameter.name)) {
-        this.bag.at(parameter, Code.HANDLER_BODY, 'method parameters must be plain ASCII names (no defaults, rest or destructuring) here');
+      // A default value or a pattern: a hidden parameter that the body's prologue binds.
+      const hidden = hiddenParameter(parameter, params.length);
+      if (hidden) {
+        kinds.push('value');
+        params.push([null, hidden, 'value', parameter]);
+        continue;
+      }
+      if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || !parameterName(parameter.name)) {
+        this.bag.at(parameter, Code.HANDLER_BODY, 'method parameters must be plain ASCII names (no rest parameters) here');
         return null;
       }
       const kind = parameterKind(this.checker, parameter);
@@ -1500,7 +1508,7 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
   }
   const params = readParams(reader, method, owner.declaration, [...controllerPipes, ...enhanced.pipes]);
   if (!params) return null;
-  const locals = params.map((param) => [param.symbol, param.ir.name]);
+  const locals = params.map((param) => [param.symbol, param.ir.name, 'value', param.pattern]);
   const body = compileFunction(project, method, locals, bag, owner, { route: true });
   if (!body) return null;
   return {
@@ -1579,12 +1587,26 @@ function readParam(reader, parameter, host, routePipes) {
   const kind = custom ? 'Custom' : decorator.nest?.name;
   if (!PARAM_DECORATORS.has(kind) && !custom) return fail(decorator.node, `\`@${decorator.text}\` is not supported yet`);
   if (decorator.args === null) return fail(decorator.node, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``);
-  if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken) {
-    return fail(parameter.name, 'destructured and rest parameters are not supported yet');
-  }
-  if (parameter.initializer) return fail(parameter.initializer, 'default parameter values are not supported yet');
-  const name = parameterName(parameter.name);
+  if (parameter.dotDotDotToken) return fail(parameter.name, 'rest parameters are not supported yet');
+  // A default value or a pattern (`@Query('page') page = 1`, `@Body() { name }: Dto`):
+  // the handler gets the value as a hidden parameter that its body's prologue binds.
+  const hidden = hiddenParameter(parameter, parameter.parent.parameters.indexOf(parameter));
+  const name = hidden ?? parameterName(parameter.name);
   if (!name) return fail(parameter.name, 'non-ASCII parameter names are not supported yet');
+  if (hidden) {
+    const param = readParamAs(reader, parameter, decorator, custom, name, host, routePipes);
+    return param && { ...param, symbol: null, pattern: parameter };
+  }
+  return readParamAs(reader, parameter, decorator, custom, name, host, routePipes);
+}
+
+function readParamAs(reader, parameter, decorator, custom, name, host, routePipes) {
+  const { checker, bag } = reader;
+  const fail = (node, message, help = PARAM_HELP) => {
+    bag.at(node, Code.HANDLER_PARAMETERS, message, { help });
+    return null;
+  };
+  const kind = custom ? 'Custom' : decorator.nest?.name;
 
   if (custom) return readCustomParam(reader, parameter, decorator, custom, name, host, routePipes);
   const args = [...decorator.args];

@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 12;
+pub const IR_VERSION: u32 = 13;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -815,6 +815,67 @@ pub enum Stmt {
         args: Vec<Expr>,
         status: Option<u16>,
     },
+    /// `while (test) body`, `for (; test; update) body` (its initializer is a statement
+    /// before it), or with `post` `do body while (test)`. No `test`: forever.
+    Loop {
+        test: Option<Expr>,
+        body: Vec<Stmt>,
+        update: Option<Expr>,
+        #[serde(default)]
+        post: bool,
+    },
+    /// `for (const name of iterable) body`: `message` is V8's `TypeError` when the value
+    /// is not iterable (`None`: V8 names the value's type).
+    ForOf {
+        name: String,
+        iterable: Expr,
+        message: Option<String>,
+        body: Vec<Stmt>,
+    },
+    /// `switch (discriminant) { case test: body ... default: body }`, in source order.
+    Switch {
+        discriminant: Expr,
+        cases: Vec<Case>,
+    },
+    /// `break;` (of the innermost loop or `switch`)
+    Break,
+    /// `continue;` (of the innermost loop)
+    Continue,
+}
+
+/// A clause of a `switch`: `case test:` (or `default:` without a test) and its statements.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Case {
+    pub test: Option<Expr>,
+    pub body: Vec<Stmt>,
+}
+
+/// An entry of an array literal with spreads.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum ArrayItem {
+    Item {
+        value: Expr,
+    },
+    /// `...value`: `message` as in [`Stmt::ForOf`].
+    Spread {
+        value: Expr,
+        message: Option<String>,
+    },
+}
+
+/// The right side of `instanceof`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum InstanceTarget {
+    /// A class of the application, by its (unique) name.
+    Named { name: String },
+    /// `Array`
+    Array,
+    /// An exception class of `@nestjs/common`: no value of the subset is one yet (they
+    /// are only thrown), so the answer is `false`.
+    Exception { name: String },
 }
 
 /// An expression of the supported JavaScript subset.
@@ -990,6 +1051,57 @@ pub enum Expr {
     },
     /// `app.flushLogs()`
     FlushLogs,
+    /// `value?.rest`: `then` (the rest of the chain, which reads `value` as the local
+    /// `name`) unless `value` is `null` or `undefined`, which makes it `undefined`.
+    Optional {
+        value: Box<Expr>,
+        name: String,
+        then: Box<Expr>,
+    },
+    /// `value == null`
+    IsNullish {
+        value: Box<Expr>,
+    },
+    /// `typeof value`
+    TypeOf {
+        value: Box<Expr>,
+    },
+    /// `value instanceof target`
+    InstanceOf {
+        value: Box<Expr>,
+        target: InstanceTarget,
+    },
+    /// The elements an iterator of `value` yields ([`Stmt::ForOf`]'s `message`).
+    Iterable {
+        value: Box<Expr>,
+        message: Option<String>,
+    },
+    /// `array[index]` of an [`Expr::Iterable`]'s array.
+    Element {
+        array: Box<Expr>,
+        index: u32,
+    },
+    /// The elements of an [`Expr::Iterable`]'s array from `start` on (`...rest`).
+    RestFrom {
+        array: Box<Expr>,
+        start: u32,
+    },
+    /// An object pattern's `...rest`: `value` without the properties `excluded`.
+    ObjectRest {
+        value: Box<Expr>,
+        excluded: Vec<String>,
+    },
+    /// `value`, checked not to be `null` or `undefined` before an object pattern reads
+    /// it (V8's message names `property` and the source `text`, a parameter none).
+    Coercible {
+        value: Box<Expr>,
+        property: Option<String>,
+        text: Option<String>,
+    },
+    /// An array literal with spreads.
+    SpreadArray {
+        items: Vec<ArrayItem>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

@@ -23,6 +23,7 @@ pub mod path;
 pub mod promise;
 pub mod rx;
 mod string;
+pub mod syntax;
 pub mod timers;
 pub mod uri;
 mod value;

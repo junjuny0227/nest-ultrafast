@@ -21,10 +21,10 @@ use nest_ultrafast_runtime::di::{self, Entry};
 
 use crate::{
     ir::{
-        ArrayMethod, AssignOp, BinaryOp, DepKind, Enhancer, EnhancerKind, Entity, Expr, Fallback,
-        Global, HttpMethod, LogicalOp, MetadataEntry, Metatype, ParamDecorator, ParamKind, Pipe,
-        PortExpr, Program, Property, Receiver, ReflectMethod, ReflectTarget, RxOperatorKind,
-        Source, Stmt, Target, UnaryOp, UpdateOp,
+        ArrayItem, ArrayMethod, AssignOp, BinaryOp, DepKind, Enhancer, EnhancerKind, Entity, Expr,
+        Fallback, Global, HttpMethod, InstanceTarget, LogicalOp, MetadataEntry, Metatype,
+        ParamDecorator, ParamKind, Pipe, PortExpr, Program, Property, Receiver, ReflectMethod,
+        ReflectTarget, RxOperatorKind, Source, Stmt, Target, UnaryOp, UpdateOp,
     },
     nest::{builtin_exception, mapped_routes, meta_key, normalize_prefix, shutdown_signals},
     wiring::{Class, Diagnostic, Shape, Wiring},
@@ -1143,6 +1143,7 @@ impl<'a> Lowering<'a> {
             scopes: vec![Vec::new()],
             closures: Vec::new(),
             url: None,
+            breakables: Vec::new(),
         };
         for (i, param) in spec.params.iter().enumerate() {
             let slot = builder.slot();
@@ -1308,6 +1309,9 @@ struct Builder<'l, 'a> {
     closures: Vec<lir::Closure>,
     /// The slot of `after_listen`'s URL.
     url: Option<u32>,
+    /// The loops (`true`) and `switch` blocks around the code being lowered, innermost
+    /// last ([`lir::Op::Break`]'s depth).
+    breakables: Vec<bool>,
 }
 
 impl Builder<'_, '_> {
@@ -1438,8 +1442,220 @@ impl Builder<'_, '_> {
                         });
                     }
                 }
+                Stmt::Loop {
+                    test,
+                    body,
+                    update,
+                    post,
+                } => {
+                    self.breakables.push(true);
+                    let result = self.lower_loop(test.as_ref(), body, update.as_ref(), *post);
+                    self.breakables.pop();
+                    code.push(result?);
+                }
+                Stmt::ForOf {
+                    name,
+                    iterable,
+                    message,
+                    body,
+                } => {
+                    // The array (an array is read live, as its iterator reads it) and
+                    // the next index; each run reads the length again.
+                    self.expr(iterable, code)?;
+                    let (array, index) = (self.slot(), self.slot());
+                    code.extend([
+                        Op::Iterable {
+                            message: message.clone(),
+                        },
+                        Op::Store { slot: array },
+                        Op::Number { value: 0.0 },
+                        Op::Store { slot: index },
+                    ]);
+                    self.breakables.push(true);
+                    self.scopes.push(Vec::new());
+                    let element = self.slot();
+                    self.bind(name, Binding::Slot(element));
+                    let mut run = vec![
+                        Op::Load { slot: index },
+                        Op::Load { slot: array },
+                        Op::Get {
+                            key: "length".to_owned(),
+                        },
+                        Op::Binary {
+                            operator: lir::BinaryOp::Less,
+                        },
+                        Op::If {
+                            then: Vec::new(),
+                            otherwise: vec![Op::Break { depth: 0 }],
+                        },
+                        Op::Load { slot: array },
+                        Op::Load { slot: index },
+                        Op::Element,
+                        Op::Store { slot: element },
+                        Op::Load { slot: index },
+                        Op::Update {
+                            delta: 1.0,
+                            prefix: false,
+                        },
+                        Op::Store { slot: index },
+                        Op::Pop,
+                    ];
+                    let result = self.scoped(body, &mut run);
+                    self.scopes.pop();
+                    self.breakables.pop();
+                    result?;
+                    code.push(Op::Loop {
+                        body: run,
+                        next: Vec::new(),
+                    });
+                }
+                Stmt::Switch {
+                    discriminant,
+                    cases,
+                } => self.switch(discriminant, cases, code)?,
+                Stmt::Break => {
+                    if self.breakables.is_empty() {
+                        return Err("`break` outside a loop or a `switch`".to_owned());
+                    }
+                    code.push(Op::Break { depth: 0 });
+                }
+                Stmt::Continue => {
+                    let depth = self
+                        .breakables
+                        .iter()
+                        .rev()
+                        .position(|is_loop| *is_loop)
+                        .ok_or("`continue` outside a loop")?;
+                    code.push(Op::Continue {
+                        depth: depth as u32,
+                    });
+                }
             }
         }
+        Ok(())
+    }
+
+    /// A loop: the test (`while`, `for`) at the start of each run of the body, or after
+    /// it (`do...while`), then the update.
+    fn lower_loop(
+        &mut self,
+        test: Option<&Expr>,
+        body: &[Stmt],
+        update: Option<&Expr>,
+        post: bool,
+    ) -> Result<lir::Op, String> {
+        use lir::Op;
+        let mut check = Vec::new();
+        if let Some(test) = test {
+            self.expr(test, &mut check)?;
+            check.push(Op::If {
+                then: Vec::new(),
+                otherwise: vec![Op::Break { depth: 0 }],
+            });
+        }
+        let mut run = Vec::new();
+        let mut next = Vec::new();
+        if post {
+            self.scoped(body, &mut run)?;
+            next.extend(check);
+        } else {
+            run.extend(check);
+            self.scoped(body, &mut run)?;
+        }
+        if let Some(update) = update {
+            self.expr(update, &mut next)?;
+            next.push(Op::Pop);
+        }
+        Ok(Op::Loop { body: run, next })
+    }
+
+    /// `switch`: the discriminant once, the tests in source order until one is `===`
+    /// to it (or the `default` clause's index), then every clause from that one on in a
+    /// block that `break` leaves (fall through).
+    fn switch(
+        &mut self,
+        discriminant: &Expr,
+        cases: &[crate::ir::Case],
+        code: &mut Vec<lir::Op>,
+    ) -> Result<(), String> {
+        use lir::Op;
+        let none = cases.len() as f64;
+        self.expr(discriminant, code)?;
+        let (value, matched) = (self.slot(), self.slot());
+        code.extend([
+            Op::Store { slot: value },
+            Op::Number { value: none },
+            Op::Store { slot: matched },
+        ]);
+        let unmatched = [
+            Op::Load { slot: matched },
+            Op::Number { value: none },
+            Op::Binary {
+                operator: lir::BinaryOp::StrictEquals,
+            },
+        ];
+        for (index, case) in cases.iter().enumerate() {
+            let Some(test) = &case.test else { continue };
+            let mut compare = vec![Op::Load { slot: value }];
+            self.expr(test, &mut compare)?;
+            compare.push(Op::Binary {
+                operator: lir::BinaryOp::StrictEquals,
+            });
+            code.extend(unmatched.clone());
+            code.extend([
+                Op::And { right: compare },
+                Op::If {
+                    then: vec![
+                        Op::Number {
+                            value: index as f64,
+                        },
+                        Op::Store { slot: matched },
+                    ],
+                    otherwise: Vec::new(),
+                },
+            ]);
+        }
+        if let Some(default) = cases.iter().position(|case| case.test.is_none()) {
+            code.extend(unmatched.clone());
+            code.push(Op::If {
+                then: vec![
+                    Op::Number {
+                        value: default as f64,
+                    },
+                    Op::Store { slot: matched },
+                ],
+                otherwise: Vec::new(),
+            });
+        }
+        // The clauses share one scope, as in JavaScript.
+        self.breakables.push(false);
+        self.scopes.push(Vec::new());
+        let mut body = Vec::new();
+        let mut result = Ok(());
+        for (index, case) in cases.iter().enumerate() {
+            let mut run = Vec::new();
+            result = self.statements(&case.body, &mut run);
+            if result.is_err() {
+                break;
+            }
+            body.extend([
+                Op::Load { slot: matched },
+                Op::Number {
+                    value: index as f64,
+                },
+                Op::Binary {
+                    operator: lir::BinaryOp::LessOrEqual,
+                },
+                Op::If {
+                    then: run,
+                    otherwise: Vec::new(),
+                },
+            ]);
+        }
+        self.scopes.pop();
+        self.breakables.pop();
+        result?;
+        code.push(Op::Block { body });
         Ok(())
     }
 
@@ -1455,9 +1671,11 @@ impl Builder<'_, '_> {
             })
             .collect();
         let was_in_closure = std::mem::replace(&mut self.in_closure, true);
+        let breakables = std::mem::take(&mut self.breakables);
         let mut code = Vec::new();
         let result = self.statements(body, &mut code);
         self.in_closure = was_in_closure;
+        self.breakables = breakables;
         self.scopes.pop();
         result?;
         self.closures.push(lir::Closure {
@@ -1864,6 +2082,104 @@ impl Builder<'_, '_> {
                 });
             }
             Expr::FlushLogs => code.push(Op::FlushLogs),
+            Expr::Optional { value, name, then } => {
+                self.expr(value, code)?;
+                let slot = self.slot();
+                code.extend([Op::Store { slot }, Op::Load { slot }, Op::IsNullish]);
+                self.scopes.push(vec![(name.clone(), Binding::Slot(slot))]);
+                let mut rest = Vec::new();
+                let result = self.expr(then, &mut rest);
+                self.scopes.pop();
+                result?;
+                code.push(Op::If {
+                    then: vec![Op::Undefined],
+                    otherwise: rest,
+                });
+            }
+            Expr::IsNullish { value } => {
+                self.expr(value, code)?;
+                code.push(Op::IsNullish);
+            }
+            Expr::TypeOf { value } => {
+                self.expr(value, code)?;
+                code.push(Op::TypeOf);
+            }
+            Expr::InstanceOf { value, target } => {
+                self.expr(value, code)?;
+                match target {
+                    InstanceTarget::Named { name } => code.push(Op::InstanceOf {
+                        class: lir::InstanceClass::Named { name: name.clone() },
+                    }),
+                    InstanceTarget::Array => code.push(Op::InstanceOf {
+                        class: lir::InstanceClass::Array,
+                    }),
+                    // No value of the subset is an exception object (exceptions are
+                    // only thrown, never held).
+                    InstanceTarget::Exception { .. } => {
+                        code.extend([Op::Pop, Op::Bool { value: false }]);
+                    }
+                }
+            }
+            Expr::Iterable { value, message } => {
+                self.expr(value, code)?;
+                code.push(Op::Iterable {
+                    message: message.clone(),
+                });
+            }
+            Expr::Element { array, index } => {
+                self.expr(array, code)?;
+                code.extend([
+                    Op::Number {
+                        value: f64::from(*index),
+                    },
+                    Op::Element,
+                ]);
+            }
+            Expr::RestFrom { array, start } => {
+                self.expr(array, code)?;
+                code.push(Op::RestFrom { start: *start });
+            }
+            Expr::ObjectRest { value, excluded } => {
+                self.expr(value, code)?;
+                code.push(Op::ObjectRest {
+                    excluded: excluded.clone(),
+                });
+            }
+            Expr::Coercible {
+                value,
+                property,
+                text,
+            } => {
+                self.expr(value, code)?;
+                code.push(Op::Coercible {
+                    property: property.clone(),
+                    text: text.clone(),
+                });
+            }
+            Expr::SpreadArray { items } => {
+                // Each spread is copied when it is reached, as JavaScript iterates it
+                // then.
+                for item in items {
+                    match item {
+                        ArrayItem::Item { value } => {
+                            self.expr(value, code)?;
+                            code.push(Op::Array { count: 1 });
+                        }
+                        ArrayItem::Spread { value, message } => {
+                            self.expr(value, code)?;
+                            code.extend([
+                                Op::Iterable {
+                                    message: message.clone(),
+                                },
+                                Op::RestFrom { start: 0 },
+                            ]);
+                        }
+                    }
+                }
+                code.push(Op::Concat {
+                    count: items.len() as u32,
+                });
+            }
         }
         Ok(())
     }

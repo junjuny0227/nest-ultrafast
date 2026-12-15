@@ -333,7 +333,7 @@ fn function_body(program: &Program, f: &Function) -> Result<(), String> {
         class,
         awaits: f.is_async,
     };
-    block(&scope, &f.code)?;
+    block(&scope, &f.code, &mut Vec::new())?;
     let closures = Scope {
         awaits: false,
         ..scope
@@ -342,7 +342,7 @@ fn function_body(program: &Program, f: &Function) -> Result<(), String> {
         for &slot in &closure.params {
             closures.slot(slot)?;
         }
-        block(&closures, &closure.code)?;
+        block(&closures, &closure.code, &mut Vec::new())?;
     }
     Ok(())
 }
@@ -383,7 +383,9 @@ impl Scope<'_> {
     }
 }
 
-fn block(scope: &Scope<'_>, code: &[Op]) -> Result<(), String> {
+/// `breakables`: whether each enclosing [`Op::Loop`] (`true`) or [`Op::Block`] is a loop,
+/// innermost last.
+fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(), String> {
     for op in code {
         match op {
             Op::Load { slot } | Op::Store { slot } => scope.slot(*slot)?,
@@ -434,10 +436,36 @@ fn block(scope: &Scope<'_>, code: &[Op]) -> Result<(), String> {
                 return Err(format!("closure {closure} does not exist"));
             }
             Op::If { then, otherwise } => {
-                block(scope, then)?;
-                block(scope, otherwise)?;
+                block(scope, then, breakables)?;
+                block(scope, otherwise, breakables)?;
             }
-            Op::And { right } | Op::Or { right } | Op::Nullish { right } => block(scope, right)?,
+            Op::And { right } | Op::Or { right } | Op::Nullish { right } => {
+                block(scope, right, breakables)?
+            }
+            Op::Loop { body, next } => {
+                breakables.push(true);
+                let result = block(scope, body, breakables).and(block(scope, next, breakables));
+                breakables.pop();
+                result?;
+            }
+            Op::Block { body } => {
+                breakables.push(false);
+                let result = block(scope, body, breakables);
+                breakables.pop();
+                result?;
+            }
+            Op::Break { depth } if *depth as usize >= breakables.len() => {
+                return Err(format!(
+                    "`break` {depth} levels out of {}",
+                    breakables.len()
+                ));
+            }
+            Op::Continue { depth } => {
+                let target = breakables.len().checked_sub(*depth as usize + 1);
+                if target.is_none_or(|i| !breakables[i]) {
+                    return Err(format!("`continue` {depth} levels out is no loop"));
+                }
+            }
             Op::Await if !scope.awaits => {
                 return Err("`await` outside an async function".to_owned());
             }

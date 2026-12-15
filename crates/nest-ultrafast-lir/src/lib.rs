@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 6;
+pub const LIR_VERSION: u32 = 7;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -986,6 +986,78 @@ pub enum Op {
     },
     /// `app.flushLogs()`: the buffered lines.
     FlushLogs,
+    /// Runs `body` again and again, then `next` after each run of it (a `for` loop's
+    /// update, a `do...while` loop's test). [`Op::Break`] leaves it, [`Op::Continue`]
+    /// ends the current run of `body` and goes on with `next`.
+    Loop {
+        body: Vec<Op>,
+        next: Vec<Op>,
+    },
+    /// A block that [`Op::Break`] can leave (a `switch`).
+    Block {
+        body: Vec<Op>,
+    },
+    /// Leaves the enclosing [`Op::Loop`] or [`Op::Block`] `depth` levels out (0: the
+    /// innermost; other blocks do not count).
+    Break {
+        depth: u32,
+    },
+    /// Ends the current run of the body of the [`Op::Loop`] `depth` levels out (counted
+    /// like [`Op::Break`]'s), which goes on with its `next`.
+    Continue {
+        depth: u32,
+    },
+    /// `value == null`: pops the value.
+    IsNullish,
+    /// `typeof value`: pops the value.
+    TypeOf,
+    /// `value instanceof X`: pops the value.
+    InstanceOf {
+        class: InstanceClass,
+    },
+    /// What `for...of`, a spread or an array pattern iterates: pops the value and pushes
+    /// an array of its elements (the array itself, read live as its iterator reads it;
+    /// a string's code points). Anything else throws a `TypeError`: `message`, or
+    /// V8's message naming the value's type when `None`.
+    Iterable {
+        message: Option<String>,
+    },
+    /// `array[index]`: pops the index (a number), then the array.
+    Element,
+    /// `array.slice(start)`: pops the array, pushes a new one (a rest element, or the
+    /// copy a spread makes when it is reached).
+    RestFrom {
+        start: u32,
+    },
+    /// Pops `count` arrays and pushes one with all their elements, in order.
+    Concat {
+        count: u32,
+    },
+    /// An object pattern's `...rest`: pops the value and pushes a new object with its
+    /// own enumerable properties except `excluded`.
+    ObjectRest {
+        excluded: Vec<String>,
+    },
+    /// An object pattern's check before it reads anything: the value on the top of the
+    /// stack (left there) must not be `null` or `undefined`. V8's `TypeError` names
+    /// `property` (the pattern's first one) and the value as `text` (the source of the
+    /// destructured expression; `None`: a parameter, named by its value).
+    Coercible {
+        property: Option<String>,
+        text: Option<String>,
+    },
+}
+
+/// What `instanceof` checks against.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum InstanceClass {
+    /// A class of the application, by its name (the frontend makes sure no other class
+    /// of the application has it): an entity created with `new` or a DTO that
+    /// `ValidationPipe` built.
+    Named { name: String },
+    /// `Array`
+    Array,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

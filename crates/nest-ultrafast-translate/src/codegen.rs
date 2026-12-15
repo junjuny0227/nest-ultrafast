@@ -68,6 +68,11 @@ fn visit(code: &[lir::Op], f: &mut impl FnMut(&lir::Op)) {
             lir::Op::And { right } | lir::Op::Or { right } | lir::Op::Nullish { right } => {
                 visit(right, f)
             }
+            lir::Op::Loop { body, next } => {
+                visit(body, f);
+                visit(next, f);
+            }
+            lir::Op::Block { body } => visit(body, f),
             _ => {}
         }
     }
@@ -256,7 +261,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     // unused or assigned without being read, and methods unused.
     line(
         w,
-        "#![allow(unreachable_code, unused_variables, unused_mut, unused_assignments, non_snake_case, non_upper_case_globals, dead_code)]",
+        "#![allow(unreachable_code, unused_labels, unused_variables, unused_mut, unused_assignments, non_snake_case, non_upper_case_globals, dead_code)]",
     );
     line(w, "");
     line(w, "use std::{process::ExitCode, sync::Arc};");
