@@ -24,7 +24,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 12), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 17), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 5), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 11), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -55,12 +55,12 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 - 데코레이터와 `NestFactory`를 **심볼 해석**으로, 즉 로컬 이름이 아니라 심볼이 선언된 곳(`@nestjs/common`, `@nestjs/core`)으로 식별합니다. `import { Get as Read }`도 동작하고, `Get`이라는 이름의 로컬 함수를 Nest의 것으로 착각하지 않습니다.
 - 각 의존성의 **토큰**을 TypeScript가 `design:paramtypes`에 쓰는 방식 그대로, 또는 `@Inject(token)`이 가리키는 값으로 기록합니다.
 - **데코레이터가 실행되는 동안 클래스 참조가 무엇으로 평가되는지** 기록합니다. Node가 로드하는 순서대로 엔트리 파일부터 파일을 따라가며, 아직 로드 중인 파일의 클래스 참조를 `undefined`(CommonJS) 또는 `ReferenceError`(ES 모듈)로 표시합니다. 순환 import가 Nest 앱을 깨뜨리는 방식이 바로 이것이고, Nest의 오류도 이를 보고합니다.
-- 각 메서드 본문을 IR 문장으로 읽습니다. JavaScript 부분집합을 충실히 옮겨 적는 것이지 평가하는 것이 아닙니다.
+- 각 메서드 본문을 IR 문장으로 읽습니다. JavaScript 부분집합을 충실히 옮겨 적는 것이지 평가하는 것이 아닙니다. M10부터는 구조 분해, 파라미터 기본값, `?.`를 숨은 지역 변수의 평범한 읽기로 바꾸고(평가 순서는 그대로), 애플리케이션의 다른 클래스를 상속한 클래스를 하나의 클래스로 읽으며(각 기반 클래스의 필드와 생성자 본문은 그 `super(...)` 자리에서), 데코레이터와 모듈 수준 값이 읽는 것이 Node가 그것을 실행할 때 이미 있는지 확인합니다.
 - 이 사실들을 **해석하지 않습니다**. `@Controller('/items/')`와 `@Put('/one/')`을 결합하지 않고, 어느 `@Header`가 이기는지도 정하지 않습니다. 원래의 사실이 그대로 IR에 들어갑니다.
 
 ## IR 경계 {#the-ir-boundary}
 
-프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 12)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
+프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 17. M10이 13부터 17까지를 더했습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
 
 - **각 절반을 교체할 수 있습니다.** TypeScript 리더를 다른 TypeScript 구현으로 옮겨도 Rust 쪽은 건드리지 않습니다.
 - **각 절반을 따로 테스트할 수 있습니다.** `tests/codegen.rs`는 손으로 쓴 IR 문서를 코드 생성기에 넣습니다. Node는 관여하지 않습니다.
@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
-- **지금 실행하는 것.** 차등 테스트 앱 23개 모두가 엔진 모드에서 실제 Nest와 일치하고(752/752 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 그리고 0.3.0부터는 `main.ts` 앱 여덟 개 포함), 연결 오류 14개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 49개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
+- **지금 실행하는 것.** 차등 테스트 앱 30개 모두가 엔진 모드에서 실제 Nest와 일치하고(1104/1104 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 그리고 `main`에 있는 M10 앱 일곱 개 포함), 연결 오류 14개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 49개, 애플리케이션 `Logger` 줄 비교 5개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
 - **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
@@ -145,7 +145,9 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 | `router.rs`, `path_pattern.rs` | Express 5 매칭, `setGlobalPrefix()` 제외 규칙용 path-to-regexp 8 문법 |
 | `querystring.rs`, `body.rs`, `request.rs` | `req.query`, Nest 기본 JSON·urlencoded 파서, `@Param`/`@Query`/`@Body`/`@Headers`가 읽는 값 |
 | `pipes.rs`, `pipeline.rs`, `validation.rs` | 파싱 파이프, router execution context(가드, 인터셉터, 파이프), `ValidationPipe` |
-| `exception.rs`, `dispatch.rs`, `express.rs` | `BaseExceptionFilter`, 라우트 디스패치와 404, `res.send`(content type, `ETag`, freshness, `HEAD`) |
+| `exception.rs`, `dispatch.rs`, `express.rs` | `BaseExceptionFilter`, 라우트 디스패치와 404, `res.send`(content type, `ETag`, freshness, `HEAD`), M10부터 잡은 오류와 `try`/`catch`/`finally`의 완료 처리 |
+| `response.rs` | `@Res()`의 응답 객체(M10): Express 5의 `status`, 헤더, `cookie`, `json`, `send`, `end`, `redirect`(`Accept` 협상 포함), `sendStatus` |
+| `scope.rs` | 모듈 수준 값(M10): `const`, enum, static 필드를 시작할 때 Node의 로드 순서대로 한 번 평가 |
 | `di.rs`, `realm.rs` | Nest의 DI 컨테이너, realm lock |
 | `js/` | JavaScript 값, promise와 마이크로태스크 큐, `console.log`(`util.inspect`), `JSON`, 타이머, `randomUUID()` |
 | `serializer.rs` | `ClassSerializerInterceptor`(class-transformer의 `instanceToPlain`) |

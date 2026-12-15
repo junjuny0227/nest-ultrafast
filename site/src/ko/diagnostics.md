@@ -8,10 +8,10 @@ description: nest-ultrafast의 NUxxxx 진단 코드, 각 코드의 의미, 그�
 애플리케이션이 nest-ultrafast가 번역할 수 없는 것을 사용하면 `nest-ultrafast build`는 바이너리를 만들지 않습니다. 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다.
 
 ```txt
-error[NU0003]: `@Req` is not supported yet
+error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
-error: could not translate /path/to/app (10 errors)
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
+error: could not translate /path/to/app (9 errors)
 ```
 
 - 위치는 애플리케이션 루트(`--app`) 기준의 상대 경로이며, 1부터 세는 `file:line:column`입니다.
@@ -70,7 +70,7 @@ error[NU0000]: TS2339: Property 'toUpperCase' does not exist on type 'never'.
 
 ## NU0001: 지원하지 않는 데코레이터 {#nu0001}
 
-nest-ultrafast가 번역하지 않는 데코레이터, 사용했지만 호출하지 않은 데코레이터, `@Controller()` 없이 모듈에 등록한 컨트롤러, 또는 한 핸들러에 붙은 둘 이상의 라우트 데코레이터입니다. 번역하는 것은 `@Module`, 옵션 없는 `@Injectable()`, `@Controller`, 라우트 데코레이터, `@HttpCode`, `@Header`, NU0003의 파라미터 데코레이터, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, 메타데이터 데코레이터, `ClassSerializerInterceptor`, 엔티티의 class-transformer `@Exclude`/`@Expose`/`@Transform`입니다.
+nest-ultrafast가 번역하지 않는 데코레이터, 사용했지만 호출하지 않은 데코레이터, `@Controller()` 없이 모듈에 등록한 컨트롤러, 또는 한 핸들러에 붙은 둘 이상의 라우트 데코레이터입니다. 번역하는 것은 `@Module`, 옵션 없는 `@Injectable()`, `@Controller`, 라우트 데코레이터, `@HttpCode`, `@Header`, NU0003의 파라미터 데코레이터, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, 메타데이터 데코레이터, `ClassSerializerInterceptor`, 엔티티의 class-transformer `@Exclude`/`@Expose`/`@Transform`, 그리고 (M10, `main`) 컨트롤러, 라우트 핸들러, DTO, 엔티티에 붙은 [`@nestjs/swagger`](./packages#nestjs-swagger) 데코레이터입니다. 프로바이더나 모듈에 붙으면 여전히 `NU0001`입니다.
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet
@@ -94,11 +94,20 @@ error[NU0002]: wildcards, optional parts and parameters inside a segment are not
 
 ## NU0003: 지원하지 않는 핸들러 파라미터 {#nu0003}
 
-모든 핸들러 파라미터에는 `@Param()`, `@Query()`, `@Body()`, `@Headers()` 중 정확히 하나가 필요하며 파이프를 붙일 수 있습니다. `ValidationPipe`가 적용되는 DTO는 지원하는 class-validator 규칙만 사용해야 합니다.
+모든 핸들러 파라미터에는 `@Param()`, `@Query()`, `@Body()`, `@Headers()` 중 정확히 하나가 필요하며 파이프(`ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe`, 애플리케이션의 파이프 클래스, 그리고 M10부터 `ParseUUIDPipe`와 `errorHttpStatusCode`, `optional` 옵션)를 붙일 수 있습니다. M10부터(`main`, 아직 배포 전) 다음도 됩니다.
+
+- **`@Req()` / `@Request()`**: 가드가 `getRequest()`로 받는 요청 객체. `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, 리터럴 이름의 `get(name)`/`header(name)`, 그리고 애플리케이션이 설정한 값(`req.user`)을 읽습니다.
+- **`@Res()` / `@Response()`**: `{ passthrough: true }`이면 핸들러가 상태 코드, 헤더, 쿠키를 정하고 Nest가 반환값을 보냅니다. 없으면 핸들러가 `json`, `send`, `end`, `redirect`, `sendStatus`로 직접 응답을 보내며, Express 5의 `ETag`, freshness, `HEAD`, 콘텐츠 협상이 그대로입니다. 호출할 수 있는 것은 [`NU0004`](#nu0004)에 있습니다.
+- **`createParamDecorator()`로 만든 애플리케이션의 데코레이터**: 선택적인 문자열 `data`와 파이프를 받습니다. 팩토리는 가드의 메서드처럼 읽고, 요청마다 가드와 인터셉터 다음에 실행합니다.
+- 핸들러 파라미터의 **기본값과 구조 분해**(`@Query('page') page = '1'`, `@Body() { title }: Dto`).
+
+`ValidationPipe`가 적용되는 DTO는 지원하는 class-validator 규칙만 사용해야 합니다.
 
 ```txt
-error[NU0003]: `ParseUUIDPipe` is not supported yet
+error[NU0003]: `ParseArrayPipe` is not supported yet
   --> src/cats.controller.ts:14:24
+error[NU0003]: `@Next` is not supported yet
+  --> src/cats.controller.ts:20:9
 error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
   --> src/cats.dto.ts:7:3
    = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
@@ -108,12 +117,21 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 
 라우트 핸들러, 프로바이더와 컨트롤러의 메서드, 라이프사이클 훅, 필드 초기화식은 정해진 JavaScript 부분집합을 쓸 수 있으며, 런타임의 JavaScript 값 타입 위의 Rust 코드로 컴파일됩니다.
 
-- **문장:** 초기화식이 있는 `const`와 구조 분해 없는 `let`, `if`/`else`, 블록, `return`, 표현식 문장, `X`가 `HttpException`이나 그 내장 하위 클래스인 `throw new X(...)`
+- **문장:** 초기화식이 있는 `const`와 `let`, `if`/`else`, 블록, `return`, 표현식 문장, `X`가 `HttpException`이나 그 내장 하위 클래스인 `throw new X(...)`
 - **표현식:** 리터럴, `undefined`, `NaN`, `Infinity`, 템플릿 리터럴, 파라미터와 지역 변수, `process.env.NAME`(M9부터: 바이너리가 시작할 때의 환경과 [`@nestjs/config`](./packages#nestjs-config)가 할당한 값. 쓰기와 계산된 이름은 보고됨), 상수 키로 읽는 프로퍼티, 대입(`=`, `+=`, `-=`), `++`/`--`, 산술, 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 배열·객체 리터럴(스프레드 포함), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `node:crypto`의 `randomUUID()`
 - **클래스:** `this.field`, `this.method()`, `this.provider.method()`, 그리고 애플리케이션 자신의 프로바이더가 아닌 클래스(엔티티, DTO)의 `new X(...)`
 - **배열:** `push`, 그리고 화살표 함수를 받는 `find`, `findIndex`, `filter`, `map`
 - **비동기:** `async` 메서드와 `await`. promise는 await하거나, 반환하거나, `Promise.resolve()`/`Promise.all()`에 넘기는 것만 가능합니다. 다른 곳에서는 reject된 채 버려질 수 있는데, 이는 Node를 크래시시키고 nest-ultrafast는 이를 재현하지 않습니다.
 - **가드, 인터셉터, 파이프:** 추가로 `context.switchToHttp().getRequest()`, `Reflector` 조회, `map`/`tap`을 쓰는 `next.handle()`, `Date.now()`, `parseInt(s, 10)`, `isNaN(x)`, 배열의 `some`
+
+M10부터(`main`, 아직 배포 전) 다음도 됩니다. 모두 두 빌드 모드에서 V8의 의미 그대로입니다.
+
+- **일상 문법:** 옵셔널 체이닝(`a?.b`, `a?.[k]`, `a?.m()`), `const`/`let`, `for...of`, 파라미터의 구조 분해(기본값과 rest 포함), 파라미터 기본값, 배열 spread, `for`, `while`, `do...while`, 배열과 문자열에 대한 `for...of`와 `break`/`continue`, `switch`, `typeof`, `instanceof`, `== null`
+- **오류:** `await`를 지나도 JavaScript 순서를 지키는 `try`/`catch`/`finally`, 그리고 Nest의 500으로 응답하는 `throw new Error(message)`(`TypeError`, `RangeError` 등도). 잡은 오류는 다시 throw하고, `instanceof`로 검사하고, TypeScript가 `HttpException`이라고 아는 곳에서 읽을(`getStatus()`, `getResponse()`, `message`, `name`) 수 있습니다. 그 밖에 읽는 것은 진단합니다. 그 텍스트는 V8이나 패키지가 만들기 때문입니다.
+- **모듈 스코프:** 모듈 수준 `const`(시작할 때 Node의 로드 순서대로 한 번 평가), `enum`, `@nestjs/common`의 enum, 최상위 함수
+- **클래스 모양:** 프로바이더와 컨트롤러의 생성자 본문, getter, static 필드와 메서드, 애플리케이션 클래스 사이의 상속(`super(...)`, `super.method()`)
+- **Nest의 `Logger`:** 프로바이더나 컨트롤러의 필드 `logger = new Logger(X.name)`와 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄. 인자는 문자열, 숫자, 불리언, `null`, `undefined` 타입이어야 합니다.
+- **`@Req()`와 `@Res()`의 요청과 응답**([`NU0003`](#nu0003) 참고): 응답 객체는 문장으로 호출하는 메서드의 수신자로만 씁니다(`res.status(201).json(value);`).
 
 ```txt
 error[NU0004]: the `**` operator is not supported yet
@@ -186,7 +204,7 @@ error[NU0006]: a callback of `app.listen()` is not supported yet: write its stat
   --> src/main.ts:13:48
 ```
 
-그 밖에도 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, `process.on()`, `let`/`var`, 헬퍼 함수로 계산한 `const`, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지나 앱의 로거(`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, RegExp나 함수 `origin`, `process.env`에서 읽은 CORS 옵션, `httpsOptions`(바이너리는 HTTP만 제공), Swagger 설정, 두 번째 인자로 준 HTTP 어댑터(`new FastifyAdapter()`).
+그 밖에도 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, `process.on()`, `let`/`var`, 헬퍼 함수로 계산한 `const`, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지나 앱의 로거(`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, RegExp나 함수 `origin`, `process.env`에서 읽은 CORS 옵션, `httpsOptions`(바이너리는 HTTP만 제공), Swagger 설정(`SwaggerModule.setup()`, `DocumentBuilder`: 문서를 제공하지 않습니다. `@nestjs/swagger`의 데코레이터는 M10부터 지원), 두 번째 인자로 준 HTTP 어댑터(`new FastifyAdapter()`).
 
 `NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다.
 
@@ -203,14 +221,14 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
 
 ## NU0007: 지원하지 않는 클래스 멤버 {#nu0007}
 
-프로바이더나 컨트롤러에는 필드, 메서드, `@Inject()` 프로퍼티, 그리고 파라미터를 주입받고 본문이 비어 있는 생성자가 올 수 있습니다. 모듈 클래스에는 static 메서드(동적 모듈)만 올 수 있습니다.
+프로바이더나 컨트롤러에는 필드, 메서드, `@Inject()` 프로퍼티, 그리고 파라미터를 주입받는 생성자가 올 수 있습니다. M10부터(`main`) 생성자 본문, getter, static 필드와 메서드도 되고, 애플리케이션의 클래스를 상속할 수 있습니다. 모듈 클래스에는 static 메서드(동적 모듈)만 올 수 있습니다.
 
 ```txt
-error[NU0007]: `static` fields are not supported yet
-  --> src/cats.controller.ts:29:3
+error[NU0007]: setters are not supported yet
+  --> src/cats.service.ts:12:3
 ```
 
-그 밖에 클래스 상속(`implements`는 가능), 생성자 본문, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스(`JwtService`)도 해당합니다.
+그 밖에 패키지의 클래스나 믹스인 상속(`extends AuthGuard('jwt')`: `only a class of this application can be extended here`), 기반 클래스의 데코레이터가 붙은 메서드, 패키지의 주입 데코레이터(`@InjectRepository`), 지원하지 않는 패키지의 서비스(`JwtService`)도 해당합니다.
 
 ## NU0008: 프로젝트 설정 {#nu0008}
 
@@ -276,6 +294,21 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
   --> src/app.module.ts:35:48
 ```
 
+`@nestjs/swagger`(M10, `main`)의 데코레이터는 클래스를 정의할 때 인자를 실행하므로 그 인자를 확인하고, `nest-cli.json`의 컴파일러 플러그인도 확인합니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger`의 결과입니다(`d09acd1` 기준, 14개 중 4개, `help` 줄은 생략).
+
+```txt
+error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
+  --> nest-cli.json:6:7
+error[NU0010]: the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce
+  --> nest-cli.json:7:17
+error[NU0010]: `@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here
+  --> src/cat.dto.ts:18:31
+error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nestjs/swagger reads `name` and warns about `parent` and `kind` when the class is defined
+  --> src/cats.controller.ts:13:10
+```
+
+컴파일러 플러그인은 tsc나 webpack 빌더에서 모두 진단합니다. 이 빌더들은 플러그인 코드를 출력 JavaScript에 넣기 때문입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 빌드가 받아들입니다.
+
 `@nestjs/config`와 `@nestjs/observe`(M9)의 예입니다.
 
 ```txt
@@ -333,13 +366,13 @@ cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Ru
 
 ## 기계가 읽는 출력: `check --json` {#machine-readable-output}
 
-0.3.0부터 `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `f2f7bd3`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 10개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
+0.3.0부터 `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `d09acd1`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 9개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```

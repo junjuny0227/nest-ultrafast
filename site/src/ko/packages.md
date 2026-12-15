@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 다섯 개를 지원하며, 그중 두 개는 M9에서 추가했습니다(0.2.0부터).
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 여섯 개를 지원하며, 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(`main`, 아직 배포 전) 추가했습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | 보내는 것 없음: 연결되지 않은 상태로 재현 |
+| `@nestjs/swagger` | `>=12.1.3 <13.0.0` | 없음: 데코레이터는 메타데이터만 기록하고, 빌드는 이를 빼고 만듭니다 |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다.
 
@@ -24,7 +25,7 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0
 ```
 
 **범위 안의 새 버전은 매일 차등 테스트합니다.** [drift 워크플로](./verification#the-drift-workflow)가 lockfile 없이 모든 범위의 최신 버전을 설치하고 두 빌드 모드로 차등 테스트를 실행합니다. 다르게 응답하는 릴리스가 나오면 그날 워크플로가 실패합니다. 그러면 새 동작을 지원하거나, 그 릴리스 아래로 상한을 낮춥니다.
@@ -113,6 +114,21 @@ export class AppModule {}
 - `instrument` 옵션이 없으면, 라우트가 처리한 요청마다 그 작업이 "produced no spans"라는 `OperationTraceRegistry` 오류.
 
 **텔레메트리는 절대 보내지 않습니다.** Observe의 라이선스(0.3.21부터 source-available)는 텔레메트리가 가는 곳을 바꾸는 2차 저작물을 금지하므로, 전송 코드는 옮기지도 흉내 내지도 않고, 전송을 일으킬 것은 모두 실패시킵니다. 자리표시자가 아닌 키, 자리표시자 대체값 없는 `appKey: process.env.X`(`npx @nestjs/observe link`가 쓰는 형태), 내보내기 옵션(`endpoint`, `otlp`, `openTelemetry`, `forwardLogs`, `runtimeMetrics`, `serviceVersion` 등), 그 밖의 옵션, `forRootAsync()`, 옵션을 준 `createObserveModule()`, `TracerService`, `@Objective()`는 빌드에서 [`NU0010`](./diagnostics#nu0010)입니다. 시작할 때는 `enabled: false`가 아니면 바이너리가 에이전트처럼 키를 해석하고, `OBSERVE_APP_KEY`나 `OBSERVE_APP_SECRET`에 키가 있거나 `OBSERVE_ENDPOINT`가 설정되어 있으면 변수 이름만 밝히고(값은 출력하지 않음) 종료 상태 1로 멈춥니다.
+
+## @nestjs/swagger {#nestjs-swagger}
+
+M10부터(`main`, 아직 배포 전). 데코레이터는 OpenAPI 메타데이터만 기록합니다(`dist/decorators` 소스를 읽어 보면 `swagger/` 키로 `Reflect.defineMetadata()`를 부를 뿐, 라우트를 등록하거나 클래스나 메서드를 바꾸지 않고 Nest, class-validator, class-transformer의 키도 쓰지 않습니다). 그래서 빌드는 쓰인 자리에서 받아들이고 결과물에서는 뺍니다.
+
+- `@ApiTags`, `@ApiOperation`, `@ApiResponse`와 그 `@Api*Response`, `@ApiDefaultResponse` 단축형, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`, 그리고 `getSchemaPath()`와 `refs()`
+- 컨트롤러, 라우트 핸들러, DTO, `new`로 만드는 클래스(엔티티)에 붙은 것. 프로바이더나 모듈에 붙으면 여전히 [`NU0001`](./diagnostics#nu0001)입니다.
+
+**인자**는 Node가 로드하는 모든 파일에서 클래스를 정의할 때 실행되므로 빌드가 그 자리에서 확인합니다. 리터럴, 객체와 배열 리터럴, 원시값의 템플릿, 함수(호출하지 않음), 그때 이미 있는 모듈 수준 값, enum·클래스·namespace import·객체 리터럴 `const`의 프로퍼티, `getSchemaPath()`, `refs()`, `Object.values()`/`Object.keys()`를 받아들입니다. 그 밖의 것, 나중에 선언되거나 순환 import 뒤에 있는 값, 그리고 `@nestjs/swagger`가 throw하거나 경고하는 형태(객체를 받은 `@ApiTags()`, `x-`로 시작하지 않는 `@ApiExtension()` 키, 객체 리터럴이 아닌 `@ApiResponse()` 옵션, 함수 `enum`)는 [`NU0010`](./diagnostics#nu0010)입니다.
+
+**컴파일러 플러그인.** tsc나 webpack 빌더에서 `nest-cli.json`의 `@nestjs/swagger` 플러그인은 클래스를 정의하는 동안 실행되는 코드를 더합니다(각 DTO 필드의 초기화식을 `default`로, enum과 응답 타입을 선언한 파일의 `require()`). 빌드는 이를 재현하지 않으므로 플러그인 항목에서 `NU0010`입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 받아들입니다. 다른 플러그인도 tsc와 webpack에서는 모두 `NU0010`입니다.
+
+**아직 지원하지 않는 것:** `main.ts`의 `SwaggerModule.setup()`과 `DocumentBuilder`([`NU0006`](./diagnostics#nu0006): OpenAPI 문서를 제공하지 않으므로 `/api`는 Nest의 404), 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것.
+
+`difftest/apps/swagger`(케이스 29개, 두 모드, `@nestjs/swagger` 12.1.3)는 컨트롤러, 핸들러, 엔티티, DTO를 데코레이트합니다. 여기서 `ValidationPipe`의 차이도 하나 찾아 두 백엔드에서 고쳤습니다. `plainToInstance`는 선언된 모든 필드가 이미 정의된 DTO를 만들며(`useDefineForClassFields`), 문서용으로만 선언한 필드가 이를 드러냅니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

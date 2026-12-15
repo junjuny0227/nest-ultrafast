@@ -40,8 +40,11 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 | `@Query()` / `@Query('page')` | 쿼리 문자열 | Express 5(`querystring`)처럼 파싱: 반복된 키는 배열, `+`는 공백 |
 | `@Body()` / `@Body('name')` | 요청 본문 | Nest 기본 JSON·urlencoded 파서, 잘못된 JSON의 400과 100kb 제한 포함 |
 | `@Headers()` / `@Headers('x-token')` | 요청 헤더 | 대소문자 무시, 반복 헤더는 Node의 규칙대로 |
+| `@Req()` / `@Request()`(M10) | 요청 객체 | `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `get(name)`, 그리고 가드가 설정한 값(`req.user`) |
+| `@Res()` / `@Response()`(M10) | 응답 객체 | `{ passthrough: true }`면 상태 코드, 헤더, 쿠키를 정하고, 없으면 핸들러가 Express 5의 의미대로 직접 보냄(`json`, `send`, `end`, `redirect`, `sendStatus`) |
+| `createParamDecorator()`로 만든 데코레이터(M10) | 팩토리가 반환하는 값 | 요청마다 가드와 인터셉터 다음에 실행, 파이프 가능 |
 
-`@Param`, `@Query`, `@Body`에는 `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe` 또는 애플리케이션의 파이프 클래스를 붙일 수 있습니다. [파이프](./pipes)를 참고하세요.
+`@Param`, `@Query`, `@Body`에는 `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ParseUUIDPipe`(M10), `ValidationPipe` 또는 애플리케이션의 파이프 클래스를 붙일 수 있고, 파라미터에 기본값이나 구조 분해 패턴을 쓸 수 있습니다(M10). M10의 형태는 `main`에 있고 아직 배포하지 않았습니다. [파이프](./pipes)를 참고하세요.
 
 ## 상태 코드와 헤더 {#status-code-and-headers}
 
@@ -51,18 +54,17 @@ remove(@Param('id', new ParseIntPipe()) id: number) {
 
 ## 핸들러 본문 {#handler-bodies}
 
-핸들러 본문은 JavaScript의 의미를 그대로 지키는 런타임 값 타입 위의 Rust 코드로 컴파일됩니다. 지원하는 부분집합은 `const`/`let`, `if`/`else`, `return`, `throw new NotFoundException(...)`(그리고 `HttpException`과 다른 내장 하위 클래스), 리터럴과 템플릿 리터럴, 프로퍼티 읽기와 대입, 산술과 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 객체 스프레드, `this.field`, `this.method()`, `this.provider.method()`, `async`/`await`, 화살표 함수를 쓰는 `push`/`find`/`findIndex`/`filter`/`map`, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()`입니다. 전체 목록은 [NU0004](../diagnostics#nu0004)에 있습니다.
+핸들러 본문은 JavaScript의 의미를 그대로 지키는 런타임 값 타입 위의 Rust 코드로 컴파일됩니다. 지원하는 부분집합은 `const`/`let`, `if`/`else`, `return`, `throw new NotFoundException(...)`(그리고 `HttpException`과 다른 내장 하위 클래스), 리터럴과 템플릿 리터럴, 프로퍼티 읽기와 대입, 산술과 비교, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, 객체 스프레드, `this.field`, `this.method()`, `this.provider.method()`, `async`/`await`, 화살표 함수를 쓰는 `push`/`find`/`findIndex`/`filter`/`map`, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()`이고, M10부터(`main`) 옵셔널 체이닝, 구조 분해, 반복문, `switch`, `typeof`/`instanceof`, `try`/`catch`/`finally`, `throw new Error()`, 모듈 수준 `const`·enum·함수, `this.logger` 줄도 됩니다. 전체 목록은 [NU0004](../diagnostics#nu0004)에 있습니다.
 
 ## 빌드를 실패시키는 것 {#what-fails-the-build}
 
 | 구문 | 코드 |
 | --- | --- |
-| `@Req()`, `@Res()`, 데코레이터가 없는 핸들러 파라미터 | [NU0003](../diagnostics#nu0003) |
+| `@Next()`, 데코레이터가 없는 핸들러 파라미터, rest 파라미터 | [NU0003](../diagnostics#nu0003) |
 | `@Redirect()` 등 위에 없는 데코레이터, 한 핸들러에 라우트 데코레이터 둘 이상 | [NU0001](../diagnostics#nu0001) |
 | `@Header('Content-Type', ...)` 등 Express가 직접 설정하는 헤더 | [NU0001](../diagnostics#nu0001) |
 | 와일드카드(`*rest`), 선택적 부분(`{/:id}`), 세그먼트 안의 파라미터(`:id.json`), 경로 배열 | [NU0002](../diagnostics#nu0002) |
-| 구조 분해, rest, 기본값이 있는 파라미터 | [NU0003](../diagnostics#nu0003) |
-| `for`/`while`/`switch`/`try`, `.then()`, `new Promise()`(`setTimeout` 지연 제외), 옵셔널 체이닝 | [NU0004](../diagnostics#nu0004) |
+| `.then()`, `new Promise()`(`setTimeout` 지연 제외), `for...in`, 레이블, 정규식 리터럴, 문자열·배열(`push`/`find`/`findIndex`/`filter`/`map` 외)·`Map`/`Set`·`Date`의 메서드, `res.sendFile()`/`render()`와 값으로 쓴 응답 객체 | [NU0004](../diagnostics#nu0004) |
 
 ::: warning 빌드가 볼 수 없는 요청
 몇 가지 *요청*은 아직 파싱하지 않습니다. 대괄호 키가 있는 urlencoded 본문(`a[b]=c`), 압축된 요청 본문(`Content-Encoding: gzip` 등), UTF-16이나 UTF-32 charset의 JSON입니다. 바이너리는 추측하지 않고 `500`으로 응답하며 이유를 stderr에 씁니다. 실제 Nest는 이런 요청에 정상 응답합니다. [알려진 차이](../compatibility)를 참고하세요.

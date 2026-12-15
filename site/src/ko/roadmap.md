@@ -34,7 +34,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
     0.3.0으로 배포: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개, 이를 위한 `nest-ultrafast check --json`, 그리고 [이번 라운드](#this-round). **42개 중 아직 빌드되는 앱은 없습니다.**
 
-## 이번 라운드 {#this-round}
+## 0.3.0 라운드 {#this-round}
 
 2026-12-14, 실제 앱 코퍼스를 보고 소유자가 이번 라운드를 정했습니다. 완료해 0.3.0으로 배포했습니다.
 
@@ -50,11 +50,27 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
     - Node 자체를 파일 하나로 만든 것(Node single executable application)은 148 MB이고, 118 ms 만에 준비되며, 유휴 시 96 MiB이고, 무엇이든 실행합니다.
 
     권고: **JS 인터롭을 다음 마일스톤으로 삼지 말 것**. 그래도 원한다면 효과가 있는 가장 작은 마일스톤은 순수 패키지만 다루는 QuickJS이며, 그 밖의 import는 모두 위치가 표시된 `NU0010`입니다.
-15. **이번 라운드가 아닌 것: 패키지별 지원**(Swagger부터). `@nestjs/swagger`가 가장 많은 앱(41개 중 32개)을 막지만, 그것만 지원해서는 빌드되는 앱이 하나도 생기지 않습니다.
+15. **그 라운드가 아닌 것: 패키지별 지원**(Swagger부터). `@nestjs/swagger`가 가장 많은 앱(41개 중 32개)을 막지만, 그것만 지원해서는 빌드되는 앱이 하나도 생기지 않습니다.
+
+## M10: 실제 앱의 핵심 블로커 {#m10}
+
+소유자는 0.3.0 라운드의 두 근거(인터롭은 바이너리에 넣은 엔진이 닿지 못하는 상한이라는 것)를 따져 보고 2026-12-15에 정했습니다. 먼저 모듈까지 읽히는 실제 앱 7개가 모두 필요로 하는 코어 기능, 그다음 공식 패키지를 하나씩, `@nestjs/swagger` 데코레이터부터. **`main`에서 완료했고 아직 배포하지 않았습니다**(npm에는 0.3.0).
+
+16. **핵심 블로커.** 각각 자기 차등 테스트 앱이 있고 두 모드에서 실제 Nest와 비교합니다. 라우트 파라미터(`createParamDecorator()`, `ParseUUIDPipe`, 파싱 파이프 옵션; `params-custom`), 프로바이더와 컨트롤러의 `Logger` 필드(`logger-providers`, 그 줄은 `difftest/logs.mjs`), 일상 문법(`?.`, 구조 분해, 기본값, spread, 반복문, `switch`, `typeof`, `instanceof`; `syntax`), 모듈 스코프와 클래스 모양(모듈 `const`, enum, 함수, 생성자 본문, getter, static, 상속; `module-scope`), `try`/`catch`/`finally`와 `HttpException`이 아닌 오류(`exceptions`), Express 5의 응답을 재현하는 `@Req()`/`@Res()`(`req-res`). 범위 밖의 형태는 위치가 표시된 진단입니다([`NU0003`](./diagnostics#nu0003), [`NU0004`](./diagnostics#nu0004), [`NU0007`](./diagnostics#nu0007)).
+17. **[`@nestjs/swagger`](./packages#nestjs-swagger) 데코레이터**, 메타데이터만, 버전 정책을 따라(`>=12.1.3 <13.0.0`; `swagger`). `SwaggerModule.setup()`은 여전히 [`NU0006`](./diagnostics#nu0006)입니다.
+18. **실제 앱 코퍼스 재측정**(`544d7df`): 앱 7개의 진단이 1,992개에서 1,095개로 줄었고, 여전히 42개 중 0개가 빌드되며, 사라진 진단이 가리던 `NU0004` 344개가 드러났습니다([수치](./verification#m10-the-7-apps)). 차등 테스트는 앱 30개, 두 모드에서 1104/1104가 되었습니다.
 
 ## 다음 {#next}
 
-이번 라운드가 끝나면 소유자가 정합니다. 근거는 서로 다른 방향을 가리키는 두 가지이며, 함께 봐야 합니다. 다시 측정한 코퍼스는, 애플리케이션 코드가 어떤 npm 패키지든 호출할 수 있다면 2번째 수정 뒤에 1개, 30번째 뒤에 6개 앱이 알려진 차단 요인 0이 되지만, 패키지를 하나씩 지원하면 첫 앱까지 약 100번의 수정이 걸린다고 말합니다. 스파이크는 바이너리에 넣은 엔진이 순수 패키지만 실행한다고 말합니다. 그래서 그 추정은 인터롭이 닿지 못하는 상한이고(순수하거나 shim으로 대신할 수 있는 npm 패키지만 쓰는 앱은 41개 중 1개), 스파이크는 인터롭 마일스톤에 반대하는 권고를 냅니다.
+다음 실행은 소유자가 정합니다. M10 측정에서 나온 후보입니다.
+
+- **`@nestjs/jwt`와 `@nestjs/passport`.** passport에는 `extends AuthGuard('jwt')`가 필요하며, 지금 앱 7개 중 3개에 `NU0007` 10개입니다.
+- **e-invoice-eu의 버전 하한.** 가장 가까운 앱(진단 29개, 외부 서비스 없음)은 `@nestjs/core` 12.5.0과 `@nestjs/swagger` 12.1.2를 설치해 하한 12.6.2와 12.1.3보다 낮습니다. 하한을 낮추려면 먼저 그 버전에서 차등 테스트가 필요합니다.
+- **`SwaggerModule.setup()`**: OpenAPI 문서를 제공할지. 그러려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다.
+- **잡은 오류 읽기**: `HttpException`이 아닌 오류의 `e.message`(앱 7개의 소스에 83곳)와 그것을 `Logger`에 넘기기(59곳)가 아직 거부되는 가장 흔한 형태입니다. 그 텍스트는 V8이나 패키지가 만듭니다.
+- **`@nestjs/swagger` 인자 검사의 과잉 거부로 보이는 것**(`description` 안의 문자열 연결, `export *` 배럴을 거친 읽기).
+
+그다음 **M11**: JavaScript 표준 라이브러리(`Date`, `Map`/`Set`, 문자열과 배열 메서드)와 앱들이 가장 많이 부르는 ORM("this call is not supported yet" 진단 554개 중 Prisma 133개, TypeORM 92개).
 
 그 뒤: **예외 필터**와 코퍼스가 이제 보여 주는 코어 부트스트랩 호출(`app.use()` 미들웨어, `enableVersioning`, `rawBody`, `useStaticAssets`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), server-sent events, 독립 실행 애플리케이션 컨텍스트, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 

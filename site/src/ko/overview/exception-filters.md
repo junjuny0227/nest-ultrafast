@@ -5,7 +5,7 @@ description: nest-ultrafast가 Nest의 내장 예외 계층처럼 예외에 응�
 
 # 예외 필터
 
-Nest의 **내장 예외 계층**은 재현됩니다. 핸들러, 가드, 인터셉터, 파이프에서 빠져나온 모든 예외에 `BaseExceptionFilter`와 똑같이 응답합니다. **커스텀 예외 필터는 아직 번역하지 않으며**, [로드맵](../roadmap)의 다음 항목입니다.
+Nest의 **내장 예외 계층**은 재현됩니다. 핸들러, 가드, 인터셉터, 파이프에서 빠져나온 모든 예외에 `BaseExceptionFilter`와 똑같이 응답합니다. **커스텀 예외 필터는 아직 번역하지 않으며**, [로드맵](../roadmap#next)에서 다음 실행 이후의 항목입니다. M10부터(`main`) 애플리케이션 코드가 `try`/`catch`/`finally`로 오류를 직접 잡을 수 있습니다.
 
 ## 내장 예외 계층 {#the-built-in-exception-layer}
 
@@ -41,7 +41,7 @@ DELETE /users/0  →  404
 | 컨트롤러나 핸들러의 `@UseFilters(...)` | [NU0001](../diagnostics#nu0001) |
 | `APP_FILTER` 프로바이더 | [NU0005](../diagnostics#nu0005) |
 | `app.useGlobalFilters(...)` 등 NU0006에 없는 부트스트랩 호출 | [NU0006](../diagnostics#nu0006) |
-| `new <HttpException 클래스>(...)`가 아닌 `throw`(`throw new Error()`, 변수 다시 던지기) | [NU0004](../diagnostics#nu0004) |
+| `new <HttpException 클래스>(...)`, `new Error(message)`와 그 표준 하위 클래스 여섯 개, 잡은 오류가 아닌 것의 `throw`(`throw 'text'`, `extends Error`인 애플리케이션 클래스). TypeScript가 `HttpException`이라고 알지 못하는 잡은 오류의 텍스트 읽기(`err.message`, `err.stack`, `Logger`에 넘기기) | [NU0004](../diagnostics#nu0004) |
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet

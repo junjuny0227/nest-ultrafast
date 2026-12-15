@@ -31,6 +31,7 @@ difftest/wiring.mjs               NU0009 diagnostics against Nest's startup erro
 difftest/shutdown.mjs             enableShutdownHooks() hook order and exit against Nest
 difftest/observe.mjs              @nestjs/observe's log lines against Nest
 difftest/startup.mjs              what main.ts does at startup against Nest (stdout, Logger lines, exit status)
+difftest/logs.mjs                 the application's Logger lines at startup and per request against Nest
 difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
@@ -63,11 +64,13 @@ node difftest/wiring.mjs                                    # NU0009 against Nes
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
 node difftest/observe.mjs                                   # @nestjs/observe's log lines against Nest's
 node difftest/startup.mjs                                   # main.ts at startup: stdout, Logger lines, exit status, hosts
-node difftest/run.mjs --native                              # the same five with build --native
+node difftest/logs.mjs                                      # the application's Logger lines against Nest's
+node difftest/run.mjs --native                              # the same six with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
 node difftest/observe.mjs --native
 node difftest/startup.mjs --native
+node difftest/logs.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
 node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions, both modes (the drift workflow)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
