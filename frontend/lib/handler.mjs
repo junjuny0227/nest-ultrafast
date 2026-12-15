@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageOfMetadataKey } from './packages/index.mjs';
+import { isInertPackageDecorator, packageFunctionOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
@@ -1641,6 +1641,9 @@ class Compiler {
       if (node.text === 'Infinity') return { kind: 'number', value: 'Infinity' };
     }
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return { kind: 'undefined' };
+    // A value a package reads as its own (typeorm's entity class in `entities: [...]`).
+    const packaged = packageValueOf(this.checker, node);
+    if (packaged) return packaged;
     const binding = this.moduleBinding(node, symbol);
     if (binding) return binding;
     const constant = this.constants ? constantLiteral(symbol) : null;
@@ -2434,6 +2437,10 @@ class Compiler {
     if (!name) {
       const builtin = this.builtinCall(node, callee);
       if (builtin) return builtin;
+      // A function of a registered package (typeorm's `In([...])`).
+      const packaged = packageFunctionOf(this.checker, callee);
+      if (packaged?.problem) throw new Unsupported(node, packaged.problem, packaged.help, Code.PACKAGE);
+      if (packaged) return { kind: 'package', function: packaged.function, args: node.arguments.map((arg) => this.expression(arg)) };
       throw new Unsupported(node, 'this call is not supported yet', SUBSET_HELP);
     }
     if (node.arguments.length > 1) {

@@ -25,8 +25,9 @@
 //!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
 //!   reached through [`call`].
 //! - [`typeorm`]: `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 or 0.3.31 and node-pg 8.23.1
-//!   (`TypeOrmModule.forRoot()`/`forRootAsync()` on Postgres, `DataSource.query()`),
-//!   over the runtime's Postgres client ([`crate::pg`]).
+//!   (`TypeOrmModule.forRoot()`/`forRootAsync()` on Postgres, `DataSource.query()`,
+//!   entities, `forFeature()` repositories and their find methods, the find operators
+//!   through [`call`]), over the runtime's Postgres client ([`crate::pg`]).
 //!
 //! Besides middleware, a package's classes are classes of the container: generated code
 //! gives the container a `di::Factory` for each (with its methods by name, for calls
@@ -52,6 +53,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
     match function {
         "passport.strategy" => passport::strategy(args),
         "passport.authenticate" => passport::authenticate(args),
+        other if other.starts_with("typeorm.") => typeorm::call(&other["typeorm.".len()..], args),
         other => Err(Thrown::unsupported(format!(
             "the package function `{other}`"
         ))),

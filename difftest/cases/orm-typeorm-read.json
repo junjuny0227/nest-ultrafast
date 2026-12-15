@@ -1,0 +1,237 @@
+[
+ {
+  "name": "every author: entity columns in declaration order",
+  "method": "GET",
+  "path": "/authors"
+ },
+ {
+  "name": "order by two columns",
+  "method": "GET",
+  "path": "/authors/ordered"
+ },
+ {
+  "name": "skip and take: OFFSET/LIMIT",
+  "method": "GET",
+  "path": "/authors/page?skip=1&take=2"
+ },
+ {
+  "name": "take only",
+  "method": "GET",
+  "path": "/authors/page?skip=0&take=3"
+ },
+ {
+  "name": "select some columns, where, order DESC",
+  "method": "GET",
+  "path": "/authors/names"
+ },
+ {
+  "name": "findBy a boolean",
+  "method": "GET",
+  "path": "/authors/active"
+ },
+ {
+  "name": "where array: OR of MoreThanOrEqual and Like",
+  "method": "GET",
+  "path": "/authors/either"
+ },
+ {
+  "name": "ILike with a template and LessThan",
+  "method": "GET",
+  "path": "/authors/search?q=R"
+ },
+ {
+  "name": "ILike that matches nothing",
+  "method": "GET",
+  "path": "/authors/search?q=zz"
+ },
+ {
+  "name": "count, countBy, count with where",
+  "method": "GET",
+  "path": "/authors/count"
+ },
+ {
+  "name": "existsBy and exists: found",
+  "method": "GET",
+  "path": "/authors/exists/Ada"
+ },
+ {
+  "name": "existsBy and exists: inactive",
+  "method": "GET",
+  "path": "/authors/exists/carol"
+ },
+ {
+  "name": "existsBy and exists: missing",
+  "method": "GET",
+  "path": "/authors/exists/Nobody"
+ },
+ {
+  "name": "findOneBy by id",
+  "method": "GET",
+  "path": "/authors/3"
+ },
+ {
+  "name": "findOneBy null: a 404 of the app",
+  "method": "GET",
+  "path": "/authors/42"
+ },
+ {
+  "name": "findOneByOrFail found",
+  "method": "GET",
+  "path": "/authors/2/strict"
+ },
+ {
+  "name": "findOneByOrFail missing: EntityNotFoundError answers 500",
+  "method": "GET",
+  "path": "/authors/42/strict"
+ },
+ {
+  "name": "findOne with select of two columns",
+  "method": "GET",
+  "path": "/authors/1/first"
+ },
+ {
+  "name": "findOne with select and no row: null body",
+  "method": "GET",
+  "path": "/authors/77/first"
+ },
+ {
+  "name": "books: numeric and bigint as strings, jsonb, date as string, double",
+  "method": "GET",
+  "path": "/books"
+ },
+ {
+  "name": "books of an author ordered by a nullable date",
+  "method": "GET",
+  "path": "/books/by-author/1"
+ },
+ {
+  "name": "Between on numeric",
+  "method": "GET",
+  "path": "/books/cheap"
+ },
+ {
+  "name": "In with numbers on a named column",
+  "method": "GET",
+  "path": "/books/pick"
+ },
+ {
+  "name": "findOne with where and order: fields read",
+  "method": "GET",
+  "path": "/books/first"
+ },
+ {
+  "name": "tags: a relation's join column is selected, not set",
+  "method": "GET",
+  "path": "/tags"
+ },
+ {
+  "name": "In with strings, order DESC",
+  "method": "GET",
+  "path": "/tags/some?codes=os,cs,nope"
+ },
+ {
+  "name": "IsNull on a relation",
+  "method": "GET",
+  "path": "/tags/unowned"
+ },
+ {
+  "name": "Not(IsNull()) with two orders",
+  "method": "GET",
+  "path": "/tags/weighted"
+ },
+ {
+  "name": "findOneBy a primary column",
+  "method": "GET",
+  "path": "/tags/math"
+ },
+ {
+  "name": "findOneBy missing: null in an object",
+  "method": "GET",
+  "path": "/tags/none"
+ },
+ {
+  "name": "Not of a value is !=, Equal is =",
+  "method": "GET",
+  "path": "/edge/not-equal"
+ },
+ {
+  "name": "In([]) is 0=1, Not(In([])) is NOT(0=1)",
+  "method": "GET",
+  "path": "/edge/empty-in"
+ },
+ {
+  "name": "And/Or of operators, order with direction 'desc' and nulls 'last', order 1",
+  "method": "GET",
+  "path": "/edge/ranges"
+ },
+ {
+  "name": "a Date parameter (local time with offset), order -1",
+  "method": "GET",
+  "path": "/edge/older"
+ },
+ {
+  "name": "skip without take: OFFSET only",
+  "method": "GET",
+  "path": "/edge/offset/3"
+ },
+ {
+  "name": "take 0: LIMIT 0",
+  "method": "GET",
+  "path": "/edge/none"
+ },
+ {
+  "name": "In on a relation without a column of its own: its virtual join column",
+  "method": "GET",
+  "path": "/edge/owner/1"
+ },
+ {
+  "name": "In on a relation with an explicit join column, select with an undefined entry",
+  "method": "GET",
+  "path": "/edge/by-authors"
+ },
+ {
+  "name": "all selected columns null: no entity",
+  "method": "GET",
+  "path": "/edge/nulls"
+ },
+ {
+  "name": "count and exists drop order, skip and take",
+  "method": "GET",
+  "path": "/edge/counted"
+ },
+ {
+  "name": "undefined in where: TypeORMError (1.x)",
+  "method": "GET",
+  "path": "/edge/fail?kind=undefined"
+ },
+ {
+  "name": "null in where: TypeORMError (1.x)",
+  "method": "GET",
+  "path": "/edge/fail?kind=null"
+ },
+ {
+  "name": "unknown where property: EntityPropertyNotFoundError",
+  "method": "GET",
+  "path": "/edge/fail?kind=property"
+ },
+ {
+  "name": "unknown order property: EntityPropertyNotFoundError",
+  "method": "GET",
+  "path": "/edge/fail?kind=order"
+ },
+ {
+  "name": "findOne without where",
+  "method": "GET",
+  "path": "/edge/fail?kind=one"
+ },
+ {
+  "name": "take NaN",
+  "method": "GET",
+  "path": "/edge/fail?kind=take"
+ },
+ {
+  "name": "findOneOrFail: EntityNotFoundError's message with the criteria and an operator",
+  "method": "GET",
+  "path": "/edge/fail?kind=orfail"
+ }
+]

@@ -13,10 +13,22 @@
 // `logging` other than `false`, entities, TLS, pool and naming options. TypeORM's
 // `DataSource` is declared in `typeorm`, whose registry entry below names the
 // @nestjs/typeorm module that provides it.
+//
+// Entities (M13 T2): the classes decorated with typeorm's `@Entity()` are read here,
+// as TypeORM's `EntityMetadataBuilder` builds them from the decorators' metadata
+// (`DefaultNamingStrategy` names, columns in declaration order followed by the join
+// columns relations add, relations), and handed to the runtime as JSON with the
+// data source (`forRoot`'s IR options `metadata`). Where the application lists them
+// (`entities: [User]`) an entity class is a value standing for the class.
+// `TypeOrmModule.forFeature([User])` provides `UserRepository`
+// (`@InjectRepository(User)`), whose find methods run with the find operators
+// (`In`, `IsNull`, ...) as package functions.
 
 import ts from 'typescript';
 
 import { compileExpression } from '../handler.mjs';
+import { resolveSymbol } from '../symbols.mjs';
+import { packageDirOf, readVersion } from '../versions.mjs';
 import { Problem, literal, objectEntries, unwrap } from './values.mjs';
 
 const SPECIFIER = '@nestjs/typeorm';
@@ -28,6 +40,11 @@ const OPTIONS_TOKEN = { kind: 'string', value: 'TYPEORM_MODULE_OPTIONS' };
 const TYPEORM_RANGES = ['>=0.3.31 <0.4.0', '>=1.1.3 <2.0.0'];
 const PG_RANGE = '>=8.23.1 <9.0.0';
 
+/** The find methods of `Repository` the runtime reproduces. */
+const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail', 'count', 'countBy', 'exists', 'existsBy'];
+/** The find operators of typeorm the runtime reproduces (`packages::typeorm::call`). */
+const OPERATORS = Object.fromEntries(['In', 'Not', 'IsNull', 'LessThan', 'LessThanOrEqual', 'MoreThan', 'MoreThanOrEqual', 'Like', 'ILike', 'Between', 'Equal', 'And', 'Or'].map((n) => [n, `typeorm.${n}`]));
+
 /** Options of the data source the runtime reproduces (`type` must be `'postgres'`). */
 const SUPPORTED = new Set(['type', 'url', 'host', 'port', 'username', 'password', 'database', 'synchronize', 'migrationsRun', 'logging', 'entities', 'autoLoadEntities', 'retryAttempts', 'retryDelay']);
 /** Options that must be `false` (or absent), with why. */
@@ -35,17 +52,16 @@ const FALSE_ONLY = {
   synchronize: '`synchronize: true` is not supported: TypeORM would create and alter tables from the entities (its schema builder is not reproduced)',
   migrationsRun: '`migrationsRun` is not supported yet',
   logging: '`logging` is not supported yet: TypeORM would print every query',
-  autoLoadEntities: '`autoLoadEntities` is not supported yet: entities come with a later slice',
+  autoLoadEntities: '`autoLoadEntities` is not supported yet: list the entity classes in `entities`',
 };
 /** Options refused with a reason of their own. */
 const REFUSED = {
   ssl: 'TLS (`ssl`) is not supported: nest-ultrafast connects to Postgres without TLS',
   extra: '`extra` (node-pg pool options) is not supported',
   name: 'named data sources (`name`) are not supported yet',
-  entities: 'entities are not supported yet',
 };
 
-const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
+const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (\`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` yet); typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
 
 export default {
   specifier: SPECIFIER,
@@ -54,10 +70,11 @@ export default {
   runtime: [['typeorm', TYPEORM_RANGES], ['pg', PG_RANGE]],
   help: HELP,
   modules: {
-    TypeOrmModule: { forRoot: readForRoot, forRootAsync: readForRootAsync },
+    TypeOrmModule: { forRoot: readForRoot, forRootAsync: readForRootAsync, forFeature: readForFeature },
   },
-  // `@InjectDataSource()` = `@Inject(getDataSourceToken())`: the `DataSource` class.
-  injectors: { InjectDataSource: readInjectDataSource },
+  // `@InjectDataSource()` = `@Inject(getDataSourceToken())`: the `DataSource` class;
+  // `@InjectRepository(User)` = `@Inject(getRepositoryToken(User))`: `'UserRepository'`.
+  injectors: { InjectDataSource: readInjectDataSource, InjectRepository: readInjectRepository },
 };
 
 /** typeorm itself: the `DataSource` the module provides is declared there. */
@@ -71,7 +88,12 @@ export const typeorm = {
   modules: {},
   injectables: {
     DataSource: { methods: ['query'] },
+    Repository: { methods: REPOSITORY_METHODS },
   },
+  // Calls of these functions are `{ kind: 'package', function }` expressions.
+  functions: OPERATORS,
+  // An entity class where the data source's options list it.
+  value: entityClassValue,
 };
 
 /** `@InjectDataSource()` (the default data source): its token. */
@@ -88,8 +110,17 @@ function checkOptions(project, node, report, where) {
   const entries = objectEntries(project, node);
   if (entries instanceof Problem) return;
   for (const { key, keyNode, node: value } of entries) {
-    if (Object.hasOwn(REFUSED, key) && !(key === 'entities' && isEmptyArray(value))) {
+    if (Object.hasOwn(REFUSED, key)) {
       report(keyNode, REFUSED[key]);
+    } else if (key === 'entities') {
+      const list = unwrap(value);
+      if (!ts.isArrayLiteralExpression(list)) {
+        report(value, '`entities` must be an array literal of entity classes here');
+      } else {
+        for (const element of list.elements) {
+          if (!entityDeclaration(project, element)) report(element, '`entities` entries must be entity classes (`@Entity()` classes of the application): glob paths and entity schemas are not supported yet');
+        }
+      }
     } else if (!SUPPORTED.has(key)) {
       report(keyNode, `\`${key}\` is not an option of ${where} that nest-ultrafast supports`);
     } else if (key === 'type') {
@@ -102,10 +133,6 @@ function checkOptions(project, node, report, where) {
   }
 }
 
-function isEmptyArray(node) {
-  node = unwrap(node);
-  return ts.isArrayLiteralExpression(node) && node.elements.length === 0;
-}
 
 /** Whether the application imports @nestjs/config, which loads env files partway through loading the files. */
 function loadsEnvFiles(project) {
@@ -144,7 +171,7 @@ function readForRoot(context, call) {
   const value = compileExpression(project, arg, context.bag, [], arg);
   if (!value) return null;
   context.provide({ kind: 'useValue', token: OPTIONS_TOKEN, value, source: context.bag.source(arg) });
-  return {};
+  return { metadata: entityMetadata(project, report) };
 }
 
 /** `TypeOrmModule.forRootAsync({ imports, inject, useFactory })` */
@@ -210,5 +237,399 @@ function readForRootAsync(context, call) {
   const provider = context.factoryProvider(OPTIONS_TOKEN, useFactory, inject);
   if (!provider) return null;
   context.provide(provider);
-  return {};
+  return { metadata: entityMetadata(project, report) };
+}
+
+/** `TypeOrmModule.forFeature([User, ...])`: the entity classes' names. */
+function readForFeature(context, call) {
+  const { project, report } = context;
+  const [arg, ...extra] = call.arguments;
+  for (const node of extra) report(node, 'named data sources (`TypeOrmModule.forFeature(entities, dataSource)`) are not supported yet');
+  const list = arg && unwrap(arg);
+  if (!list || !ts.isArrayLiteralExpression(list)) {
+    report(arg ?? call, '`TypeOrmModule.forFeature()` takes an array literal of entity classes here');
+    return null;
+  }
+  const entities = [];
+  for (const element of list.elements) {
+    const declaration = entityDeclaration(project, element);
+    if (!declaration) {
+      report(element, '`TypeOrmModule.forFeature()` entries must be entity classes (`@Entity()` classes of the application): custom repositories and entity schemas are not supported yet');
+      continue;
+    }
+    if (readEntity(project, declaration, report)) entities.push(declaration.name.text);
+  }
+  return { entities };
+}
+
+/** `@InjectRepository(User)`: `getRepositoryToken(User)`, the string `'UserRepository'`. */
+function readInjectRepository({ project, report }, args, node) {
+  const [entity, ...extra] = args;
+  for (const arg of extra) report(arg, 'named data sources (`@InjectRepository(entity, dataSource)`) are not supported yet');
+  const declaration = entity && entityDeclaration(project, entity);
+  if (!declaration) {
+    report(entity ?? node, '`@InjectRepository()` takes an entity class (an `@Entity()` class of the application) here');
+    return null;
+  }
+  // The decorator runs where the class is defined: the entity must be initialized.
+  const host = ts.findAncestor(node, ts.isClassLike);
+  if (host && project.loads && project.loads.valueAt(host, declaration) !== 'class') {
+    report(entity, `\`${declaration.name.text}\` is not initialized yet where this class is defined (a circular import): \`getRepositoryToken()\` would throw`);
+    return null;
+  }
+  return { kind: 'string', value: `${declaration.name.text}Repository` };
+}
+
+/** An entity class where the data source's options list it (`entities: [User]`), as a value. */
+function entityClassValue(project, node) {
+  const list = node.parent;
+  if (!list || !ts.isArrayLiteralExpression(list) || !list.parent || !ts.isPropertyAssignment(list.parent)) return undefined;
+  const key = list.parent.name;
+  if (!(ts.isIdentifier(key) || ts.isStringLiteral(key)) || key.text !== 'entities') return undefined;
+  const declaration = entityDeclaration(project, node);
+  if (!declaration) return undefined;
+  return { kind: 'package', function: 'typeorm.entity', args: [{ kind: 'string', value: declaration.name.text }] };
+}
+
+// ---------------------------------------------------------------------------------
+// Entities
+// ---------------------------------------------------------------------------------
+
+/** The typeorm export a decorator (or call) names: its name, or null. */
+function typeormExport(checker, callee) {
+  const symbol = resolveSymbol(checker, unwrap(callee));
+  const declaration = symbol?.declarations?.[0];
+  if (!declaration || !packageDirOf(declaration.getSourceFile().fileName, 'typeorm')) return null;
+  return symbol.name;
+}
+
+/** The decorators of a node, as `{ node, callee, args, name (typeorm's export or null) }`. */
+function decoratorsOf(checker, node) {
+  return (ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []).map((decorator) => {
+    const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
+    const callee = call ? call.expression : decorator.expression;
+    return { node: decorator, callee, args: call ? [...call.arguments] : null, name: typeormExport(checker, callee) };
+  });
+}
+
+/** The class declaration an expression names when it is an `@Entity()` class of the application. */
+function entityDeclaration(project, node) {
+  node = unwrap(node);
+  if (!ts.isIdentifier(node)) return null;
+  const declaration = resolveSymbol(project.checker, node)?.declarations?.find(ts.isClassDeclaration);
+  if (!declaration || declaration.getSourceFile().isDeclarationFile || !declaration.name) return null;
+  return decoratorsOf(project.checker, declaration).some((d) => d.name === 'Entity') ? declaration : null;
+}
+
+/** TypeORM's `snakeCase()` (util/StringUtils), for table names. */
+function snakeCase(text) {
+  return text.replaceAll(/([A-Z])([A-Z])([a-z])/g, '$1_$2$3').replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
+}
+
+/** TypeORM's `camelCase()`, for join column names (`joinColumnName`). */
+function camelCase(text) {
+  return text.replaceAll(/^([A-Z])|[\s-_](\w)/g, (match, p1, p2) => (p2 ? p2.toUpperCase() : p1.toLowerCase()));
+}
+
+/**
+ * Postgres column types the runtime hydrates as TypeORM does (node-pg's parsers, then
+ * `prepareHydratedValue`: only `date` changes), by the names TypeORM accepts.
+ */
+const COLUMN_TYPES = new Set(['int', 'int2', 'int4', 'int8', 'integer', 'smallint', 'bigint', 'numeric', 'decimal', 'real', 'float4', 'float8', 'double precision', 'varchar', 'character varying', 'char', 'character', 'text', 'uuid', 'boolean', 'bool', 'timestamp', 'timestamptz', 'timestamp with time zone', 'timestamp without time zone', 'date', 'json', 'jsonb']);
+/** Column options that change nothing a read sees (schema and DDL details). */
+const COLUMN_OPTIONS = new Set(['type', 'name', 'nullable', 'default', 'unique', 'length', 'precision', 'scale', 'comment', 'charset', 'collation', 'primaryKeyConstraintName', 'foreignKeyConstraintName']);
+const COLUMN_DECORATORS = new Set(['Column', 'PrimaryColumn', 'PrimaryGeneratedColumn', 'CreateDateColumn', 'UpdateDateColumn']);
+const RELATION_DECORATORS = { ManyToOne: 'many-to-one', OneToMany: 'one-to-many', OneToOne: 'one-to-one' };
+/** Relation options that change nothing a read without joins sees. */
+const RELATION_OPTIONS = new Set(['nullable', 'onDelete', 'onUpdate', 'cascade', 'orphanedRowAction', 'deferrable', 'createForeignKeyConstraints']);
+const ENTITY_HELP = `nest-ultrafast reads entity classes with \`@Entity()\`/\`@Entity(name)\`, \`@Column\`, \`@PrimaryColumn\`, \`@PrimaryGeneratedColumn()\`/\`('increment')\`/\`('uuid')\`, \`@CreateDateColumn\`, \`@UpdateDateColumn\` of the postgres types ${[...COLUMN_TYPES].join(', ')}, \`@ManyToOne\`/\`@OneToMany\`/\`@OneToOne\` with \`@JoinColumn({ name })\`, and \`@Index\`/\`@Unique\`/\`@Check\`; fields only (no methods, accessors, constructor or base class)`;
+
+const entityCache = new WeakMap();
+
+/** The type TypeScript writes as `design:type` for a property, as TypeORM maps it, or null. */
+function designType(checker, member) {
+  const type = member.type;
+  if (!type) return null;
+  if (type.kind === ts.SyntaxKind.StringKeyword) return 'varchar';
+  if (type.kind === ts.SyntaxKind.NumberKeyword) return 'integer';
+  if (type.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
+  if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === 'Date' && !type.typeArguments) {
+    const declaration = resolveSymbol(checker, type.typeName)?.declarations?.[0];
+    if (declaration && declaration.getSourceFile().isDeclarationFile && /lib\.[^/]*\.d\.ts$/.test(declaration.getSourceFile().fileName)) return 'timestamp';
+  }
+  return null;
+}
+
+/**
+ * The metadata of an entity class, as `EntityMetadataBuilder` would build its own part
+ * (columns, relations as declared; join columns come with `entityMetadata()`), or null
+ * after reporting what is not supported.
+ */
+function readEntity(project, declaration, report) {
+  if (entityCache.has(declaration)) return entityCache.get(declaration);
+  const { checker } = project;
+  const problems = [];
+  const fail = (node, message) => problems.push({ node, message: `${message} (entity \`${declaration.name.text}\`)` });
+  const name = declaration.name.text;
+  let table = snakeCase(name);
+  for (const decorator of decoratorsOf(checker, declaration)) {
+    if (decorator.name === 'Entity') {
+      if (decorator.args === null) {
+        fail(decorator.node, '`@Entity` must be called: `@Entity()`');
+        continue;
+      }
+      const [first, ...rest] = decorator.args;
+      if (rest.length > 0) fail(rest[0], '`@Entity(name, options)` options are not supported yet');
+      if (first) {
+        const value = literal(project, first);
+        if (typeof value === 'string') table = value;
+        else if (value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Problem)) {
+          for (const key of Object.keys(value)) {
+            if (key !== 'name') fail(first, `the \`@Entity()\` option \`${key}\` is not supported yet`);
+          }
+          if (typeof value.name === 'string') table = value.name;
+        } else fail(first, '`@Entity()` takes a table name or `{ name }` here');
+      }
+    } else if (decorator.name === 'Index' || decorator.name === 'Unique' || decorator.name === 'Check') {
+      // Schema metadata only (no `synchronize`); its arguments run when the class is defined.
+      for (const arg of decorator.args ?? []) {
+        if (literal(project, arg) instanceof Problem && !ts.isArrowFunction(unwrap(arg))) fail(arg, `\`@${decorator.name}()\` takes literals here`);
+      }
+    } else if (!isSwagger(checker, decorator)) {
+      fail(decorator.node, `\`@${decorator.callee.getText()}\` on an entity class is not supported yet`);
+    }
+  }
+  if (declaration.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)) fail(declaration.heritageClauses[0], 'entity classes that extend another class are not supported yet');
+  const columns = [];
+  const relations = [];
+  const joins = new Map();
+  for (const member of declaration.members) {
+    const decorators = decoratorsOf(checker, member);
+    if (!ts.isPropertyDeclaration(member)) {
+      if (!ts.isSemicolonClassElement(member)) fail(member, 'methods, accessors and constructors of entity classes are not supported yet: TypeORM creates entities with `Object.create(prototype)`');
+      continue;
+    }
+    if ((ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) {
+      fail(member, 'static members of entity classes are not supported yet');
+      continue;
+    }
+    const property = ts.isIdentifier(member.name) ? member.name.text : null;
+    for (const decorator of decorators) {
+      if (decorator.name === null) {
+        if (!isSwagger(checker, decorator)) fail(decorator.node, `\`@${decorator.callee.getText()}\` on an entity field is not supported yet`);
+        continue;
+      }
+      if (property === null) {
+        fail(member.name, 'entity fields need plain names');
+        break;
+      }
+      if (decorator.args === null) {
+        fail(decorator.node, `\`@${decorator.name}\` must be called`);
+        continue;
+      }
+      if (COLUMN_DECORATORS.has(decorator.name)) {
+        const column = readColumn(project, member, property, decorator, fail);
+        if (column) columns.push(column);
+      } else if (Object.hasOwn(RELATION_DECORATORS, decorator.name)) {
+        const relation = readRelation(project, member, property, decorator, fail);
+        if (relation) relations.push(relation);
+      } else if (decorator.name === 'JoinColumn') {
+        const [options, ...rest] = decorator.args;
+        const value = options ? literal(project, options) : {};
+        if (rest.length > 0 || value instanceof Problem || Array.isArray(value) || typeof value !== 'object' || value === null) {
+          fail(decorator.node, '`@JoinColumn()` takes `{ name }` here');
+          continue;
+        }
+        for (const key of Object.keys(value)) {
+          if (key !== 'name' && key !== 'foreignKeyConstraintName') fail(options, `the \`@JoinColumn()\` option \`${key}\` is not supported yet`);
+        }
+        joins.set(property, typeof value.name === 'string' ? value.name : null);
+      } else if (decorator.name !== 'Index') {
+        fail(decorator.node, `\`@${decorator.name}()\` is not supported yet`);
+      }
+    }
+  }
+  for (const relation of relations) {
+    if (joins.has(relation.property)) {
+      if (relation.kind === 'one-to-many') fail(declaration, `\`@JoinColumn()\` on the one-to-many relation \`${relation.property}\``);
+      relation.owner = true;
+      relation.joinName = joins.get(relation.property);
+    } else relation.owner = relation.kind === 'many-to-one';
+  }
+  for (const property of joins.keys()) {
+    if (!relations.some((r) => r.property === property)) fail(declaration, `\`@JoinColumn()\` on \`${property}\`, which is no relation`);
+  }
+  if (!columns.some((c) => c.primary)) fail(declaration.name, 'an entity without a primary column (TypeORM refuses it)');
+  for (const { node, message } of problems) report(node, message);
+  const entity = problems.length > 0 ? null : { name, table, columns, relations };
+  entityCache.set(declaration, entity);
+  return entity;
+}
+
+
+function isSwagger(checker, decorator) {
+  const symbol = resolveSymbol(checker, unwrap(decorator.callee));
+  const file = symbol?.declarations?.[0]?.getSourceFile().fileName;
+  return Boolean(file && packageDirOf(file, '@nestjs/swagger'));
+}
+
+/** One `@Column`-like decorator. */
+function readColumn(project, member, property, decorator, fail) {
+  const { checker } = project;
+  let options = {};
+  let type = null;
+  let generation = null;
+  const args = decorator.args;
+  let at = 0;
+  if (decorator.name === 'PrimaryGeneratedColumn') {
+    const first = args[0] && literal(project, args[0]);
+    if (typeof first === 'string') {
+      at = 1;
+      if (first === 'increment' || first === 'uuid') generation = first;
+      else {
+        fail(args[0], `\`@PrimaryGeneratedColumn('${first}')\` is not supported yet`);
+        return null;
+      }
+    } else generation = 'increment';
+  } else if (args[0] && typeof literal(project, args[0]) === 'string') {
+    if (decorator.name === 'CreateDateColumn' || decorator.name === 'UpdateDateColumn') {
+      fail(args[0], `\`@${decorator.name}()\` takes options only`);
+      return null;
+    }
+    type = literal(project, args[0]);
+    at = 1;
+  }
+  if (args.length > at + 1) {
+    fail(args[at + 1], `\`@${decorator.name}()\` takes at most a type and options`);
+    return null;
+  }
+  if (args[at]) {
+    const entries = objectEntries(project, args[at]);
+    if (entries instanceof Problem) {
+      fail(args[at], `the options of \`@${decorator.name}()\` must be an object literal here`);
+      return null;
+    }
+    for (const { key, keyNode, node } of entries) {
+      if (!COLUMN_OPTIONS.has(key)) {
+        fail(keyNode, `the column option \`${key}\` is not supported yet`);
+        continue;
+      }
+      if (key === 'default') {
+        // Used by inserts and the schema only; a function is not called while reading.
+        const value = unwrap(node);
+        if (!(ts.isArrowFunction(value) || ts.isFunctionExpression(value)) && literal(project, node) instanceof Problem) fail(node, 'a column `default` must be a literal or a function here');
+        continue;
+      }
+      const value = literal(project, node);
+      if (value instanceof Problem) fail(node, `the column option \`${key}\` must be a literal here`);
+      else options[key] = value;
+    }
+  }
+  if (options.type !== undefined) type = options.type;
+  if (generation === 'uuid') type = type ?? 'uuid';
+  else if (generation === 'increment') type = type ?? 'int';
+  if ((decorator.name === 'CreateDateColumn' || decorator.name === 'UpdateDateColumn') && type === null) type = 'timestamp';
+  if (type === null) type = designType(checker, member);
+  if (type === null) {
+    fail(member, `give the column \`${property}\` a \`type\`: TypeORM cannot guess it from \`design:type\` (\`${member.type ? member.type.getText() : 'no type'}\`)`);
+    return null;
+  }
+  if (typeof type !== 'string' || !COLUMN_TYPES.has(type)) {
+    fail(member, `the column type \`${String(type)}\` is not supported yet`);
+    return null;
+  }
+  return {
+    property,
+    database: typeof options.name === 'string' ? options.name : property,
+    type,
+    primary: decorator.name === 'PrimaryColumn' || decorator.name === 'PrimaryGeneratedColumn',
+    uuid: generation === 'uuid',
+    virtual: false,
+  };
+}
+
+/** One relation decorator: `@ManyToOne(() => Target, inverse?, options?)`. */
+function readRelation(project, member, property, decorator, fail) {
+  const [target, second, third, ...rest] = decorator.args;
+  const kind = RELATION_DECORATORS[decorator.name];
+  const fn = target && unwrap(target);
+  const returned = fn && ts.isArrowFunction(fn) && !ts.isBlock(fn.body) ? fn.body : null;
+  const declaration = returned && entityDeclaration(project, returned);
+  if (!declaration) {
+    fail(target ?? decorator.node, `\`@${decorator.name}()\` takes \`() => EntityClass\` here`);
+    return null;
+  }
+  if (rest.length > 0) fail(rest[0], `\`@${decorator.name}()\` takes a type, an inverse side and options`);
+  let options = null;
+  for (const arg of [second, third]) {
+    if (!arg) continue;
+    const node = unwrap(arg);
+    if (ts.isArrowFunction(node) || ts.isStringLiteral(node)) continue;
+    if (options !== null || !ts.isObjectLiteralExpression(node)) {
+      fail(arg, `\`@${decorator.name}()\` takes an inverse side and options here`);
+      continue;
+    }
+    options = node;
+  }
+  if (kind === 'one-to-many' && !(second && (ts.isArrowFunction(unwrap(second)) || ts.isStringLiteral(unwrap(second))))) fail(decorator.node, '`@OneToMany()` needs its inverse side');
+  if (options) {
+    const entries = objectEntries(project, options);
+    for (const { key, keyNode, node } of entries instanceof Problem ? [] : entries) {
+      if (!RELATION_OPTIONS.has(key)) fail(keyNode, `the relation option \`${key}\` is not supported yet`);
+      else if (literal(project, node) instanceof Problem) fail(node, `the relation option \`${key}\` must be a literal here`);
+    }
+  }
+  if (member.type && ts.isTypeReferenceNode(member.type) && ts.isIdentifier(member.type.typeName) && member.type.typeName.text === 'Promise') {
+    fail(member.type, 'lazy relations (`Promise<...>`) are not supported yet');
+  }
+  return { property, kind, target: declaration.name.text, targetDeclaration: declaration };
+}
+
+/**
+ * The JSON of every entity class of the application that Node loads, with the join
+ * columns their owning relations add (`RelationJoinColumnBuilder`): the existing column
+ * whose database name is the join column's, else a virtual column after the own ones.
+ */
+function entityMetadata(project, report) {
+  const loads = project.loads;
+  const entities = [];
+  let legacy = false;
+  for (const file of project.program.getSourceFiles()) {
+    if (file.isDeclarationFile || file.fileName.includes('/node_modules/')) continue;
+    if (loads && !loads.bodyStart.has(file)) continue;
+    const visit = (node) => {
+      if (ts.isClassDeclaration(node) && node.name && decoratorsOf(project.checker, node).some((d) => d.name === 'Entity')) {
+        const entity = readEntity(project, node, report);
+        if (entity) entities.push(entity);
+        const dir = decoratorsOf(project.checker, node).map((d) => resolveSymbol(project.checker, unwrap(d.callee))?.declarations?.[0]?.getSourceFile().fileName).map((f) => f && packageDirOf(f, 'typeorm')).find(Boolean);
+        if (dir && readVersion(dir)?.startsWith('0.')) legacy = true;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  const byName = new Map(entities.map((e) => [e.name, e]));
+  const out = [];
+  for (const entity of entities) {
+    const columns = entity.columns.map((c) => ({ ...c }));
+    const relations = [];
+    for (const relation of entity.relations) {
+      const target = byName.get(relation.target);
+      let joinColumn = null;
+      if (relation.owner && target) {
+        const primary = target.columns.filter((c) => c.primary);
+        if (primary.length !== 1) {
+          report(relation.targetDeclaration.name, `relations to \`${target.name}\`, whose primary key has several columns, are not supported yet`);
+          continue;
+        }
+        joinColumn = relation.joinName ?? camelCase(`${relation.property}_${primary[0].property}`);
+        if (!columns.some((c) => c.database === joinColumn)) {
+          columns.push({ property: relation.property, database: joinColumn, type: primary[0].type, primary: false, uuid: false, virtual: true });
+        }
+      }
+      relations.push({ property: relation.property, kind: relation.kind, target: relation.target, joinColumn });
+    }
+    out.push({ name: entity.name, table: entity.table, columns, relations });
+  }
+  return JSON.stringify({ legacy, entities: out });
 }

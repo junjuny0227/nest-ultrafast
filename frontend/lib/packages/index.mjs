@@ -62,6 +62,12 @@
 //                  // the package whose support provides this package's injectables
 //                  // (typeorm's `DataSource` comes from @nestjs/typeorm's module); its
 //                  // calls at the top level of a file Node never loads are not read
+//     functions: { In: 'typeorm.In' },
+//                  // functions the application's code may call: an IR `package` call
+//                  // of that name (runtime `packages::call`)
+//     value: (project, node) => IR | undefined,
+//                  // expressions the package reads as values of its own (typeorm's
+//                  // entity classes in `entities: [...]`)
 //     inert: { ApiTags: { on: ['class', 'method'], read } },
 //                  // decorators that only record metadata nothing reads while the
 //                  // application runs (@nestjs/swagger's): left out of the build, wherever
@@ -294,6 +300,30 @@ export function readPackageEnhancer(checker, bag, node, reference, kind, { isNew
   }
   if (!supported(bag, node, pkg, dir)) return null;
   return { kind: 'package', specifier: pkg.specifier, name };
+}
+
+/**
+ * A call of a registered package's function (typeorm's `In([...])`): `{ function }` (the
+ * IR `package` expression's name), `{ problem, help }` when the installed version is not
+ * supported, or undefined when no registered package declares it as one (`functions`).
+ */
+export function packageFunctionOf(checker, callee) {
+  const found = packageOfSymbol(resolveSymbol(checker, unwrap(callee)));
+  if (!found || !Object.hasOwn(found.pkg.functions ?? {}, found.name)) return undefined;
+  const problem = checkVersions(found.pkg, found.dir);
+  return problem ? { problem, help: HELP } : { function: found.pkg.functions[found.name] };
+}
+
+/**
+ * An expression a registered package reads as a value of its own (`value(project, node)`:
+ * typeorm's entity classes in `entities: [...]`), or undefined.
+ */
+export function packageValueOf(checker, node) {
+  for (const pkg of PACKAGES) {
+    const value = pkg.value?.({ checker }, node);
+    if (value) return value;
+  }
+  return undefined;
 }
 
 /** Whether a decorator is a registered package's method decorator (`@OnEvent()`). */

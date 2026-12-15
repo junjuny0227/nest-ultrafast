@@ -6,11 +6,17 @@
 //! whose one dependency is the options provider the frontend wrote into the module
 //! (`forRoot()`'s object as a `useValue`, `forRootAsync()`'s factory as a
 //! `useFactory`, with its `imports`), as for `@nestjs/jwt`. The data source reads the
-//! options when it is created (`nest_ultrafast_runtime::packages::typeorm`).
+//! options when it is created (`nest_ultrafast_runtime::packages::typeorm`), with the
+//! metadata of the application's entity classes the frontend read from their
+//! decorators (factory data `metadata`).
+//!
+//! `TypeOrmModule.forFeature([User, ...])` is a `TypeOrmModule` providing and exporting
+//! `getRepositoryToken(User)` = `'UserRepository'` for each entity, made from the
+//! `DataSource` (`dataSource.getRepository(User)`).
 
 use serde::Deserialize;
 
-use nest_ultrafast_lir::packages::{self as lir, typeorm as engine};
+use nest_ultrafast_lir::packages::typeorm as engine;
 
 use super::{ModuleShape, Package, PackageClass, PackageDep, PackageToken, Provided};
 use crate::ir::{PackageModule, Program};
@@ -20,21 +26,30 @@ pub struct TypeOrm;
 const RUNTIME: &str = "packages::typeorm";
 
 /// `forRoot()` and `forRootAsync()` as `frontend/lib/packages/typeorm.mjs` writes them:
-/// nothing besides the options provider.
+/// the JSON of the entity classes' metadata (besides the options provider);
+/// `forFeature()`: the entity classes' names.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Options {}
+struct Options {
+    #[serde(default)]
+    metadata: Option<String>,
+    #[serde(default)]
+    entities: Option<Vec<String>>,
+}
+
+fn is_root(module: &PackageModule) -> bool {
+    matches!(module.method.as_str(), "forRoot" | "forRootAsync")
+}
 
 fn parse(module: &PackageModule) -> Result<Options, String> {
     match module.method.as_str() {
-        "forRoot" | "forRootAsync" => {
-            serde_json::from_value(module.options.clone()).map_err(|error| {
+        "forRoot" | "forRootAsync" | "forFeature" => serde_json::from_value(module.options.clone())
+            .map_err(|error| {
                 format!(
                     "the IR's options of `TypeOrmModule.{}()` are invalid: {error}",
                     module.method
                 )
-            })
-        }
+            }),
         other => Err(format!("`{}.{other}()` is not supported", module.export)),
     }
 }
@@ -57,9 +72,9 @@ impl Package for TypeOrm {
             .modules
             .iter()
             .filter_map(|m| m.package.as_ref())
-            .filter(|call| call.specifier == engine::SPECIFIER)
+            .filter(|call| call.specifier == engine::SPECIFIER && is_root(call))
             .collect();
-        if calls.len() > 1 && !std::ptr::eq(calls[0], module) {
+        if is_root(module) && calls.len() > 1 && !std::ptr::eq(calls[0], module) {
             problems.push(format!(
                 "a second `TypeOrmModule.{}()` is not supported yet: nest-ultrafast reproduces one data source per application",
                 module.method
@@ -80,7 +95,33 @@ impl Package for TypeOrm {
     /// DataSource]`, `exports: [DataSource]`; the options provider is the module's own
     /// (from the IR).
     fn module(&self, module: &PackageModule, id: &str) -> Result<ModuleShape, String> {
-        parse(module)?;
+        let options = parse(module)?;
+        if !is_root(module) {
+            // `forFeature()`: `{ provide: 'UserRepository', useFactory: (dataSource) =>
+            // dataSource.getRepository(User), inject: [DataSource] }` for each entity.
+            let mut shape = ModuleShape::default();
+            for entity in options.entities.unwrap_or_default() {
+                let name = format!("{entity}{}", engine::REPOSITORY);
+                let key = format!("{id}:{name}");
+                if shape.exports.contains(&PackageToken::Name(name.clone())) {
+                    continue;
+                }
+                shape.classes.push(PackageClass {
+                    key: key.clone(),
+                    name: name.clone(),
+                    deps: vec![PackageDep {
+                        token: PackageToken::Class(engine::DATA_SOURCE.to_owned()),
+                        optional: false,
+                    }],
+                    factory: Some(serde_json::json!({ "entity": entity })),
+                });
+                shape
+                    .providers
+                    .push((PackageToken::Name(name.clone()), Provided::Class(key)));
+                shape.exports.push(PackageToken::Name(name));
+            }
+            return Ok(shape);
+        }
         let key = format!("{id}:{}", engine::DATA_SOURCE);
         let data_source = PackageToken::Class(engine::DATA_SOURCE.to_owned());
         Ok(ModuleShape {
@@ -92,7 +133,9 @@ impl Package for TypeOrm {
                     token: PackageToken::Name(engine::OPTIONS.to_owned()),
                     optional: false,
                 }],
-                factory: Some(lir::no_data()),
+                factory: Some(serde_json::json!({
+                    "metadata": options.metadata.unwrap_or_else(|| "{\"entities\":[]}".to_owned())
+                })),
             }],
             providers: vec![(data_source.clone(), Provided::Class(key))],
             exports: vec![data_source],
@@ -112,16 +155,27 @@ impl Package for TypeOrm {
     fn rust_factory(
         &self,
         name: &str,
-        _factory: &serde_json::Value,
+        factory: &serde_json::Value,
         _data: &serde_json::Value,
     ) -> Result<String, String> {
-        if name != engine::DATA_SOURCE {
-            return Err(format!(
+        let text = |key: &str| {
+            factory[key].as_str().map(str::to_owned).ok_or_else(|| {
+                format!(
+                    "{}: the factory of `{name}` has no `{key}`",
+                    engine::SPECIFIER
+                )
+            })
+        };
+        if name == engine::DATA_SOURCE {
+            Ok(format!("{RUNTIME}::data_source({:?})", text("metadata")?))
+        } else if name.ends_with(engine::REPOSITORY) {
+            Ok(format!("{RUNTIME}::repository({:?})", text("entity")?))
+        } else {
+            Err(format!(
                 "{} has no class `{name}` to create",
                 engine::SPECIFIER
-            ));
+            ))
         }
-        Ok(format!("{RUNTIME}::data_source()"))
     }
 }
 
@@ -155,16 +209,57 @@ mod tests {
             [PackageToken::Class("DataSource".to_owned())]
         );
         assert!(
-            parse(&call("forFeature", serde_json::json!({})))
+            parse(&call("forRootAsync", serde_json::json!({ "other": 1 })))
                 .err()
                 .unwrap()
-                .contains("`TypeOrmModule.forFeature()` is not supported")
+                .contains("are invalid")
         );
         assert_eq!(
             TypeOrm
-                .rust_factory("DataSource", &lir::no_data(), &serde_json::Value::Null)
+                .rust_factory(
+                    "DataSource",
+                    &serde_json::json!({ "metadata": "{\"entities\":[]}" }),
+                    &serde_json::Value::Null
+                )
                 .unwrap(),
-            "packages::typeorm::data_source()"
+            r#"packages::typeorm::data_source("{\"entities\":[]}")"#
+        );
+    }
+
+    #[test]
+    fn for_feature_provides_a_repository_per_entity() {
+        let shape = TypeOrm
+            .module(
+                &call(
+                    "forFeature",
+                    serde_json::json!({ "entities": ["User", "Post", "User"] }),
+                ),
+                "m4",
+            )
+            .unwrap();
+        assert!(!shape.global);
+        assert_eq!(shape.classes.len(), 2);
+        assert_eq!(shape.classes[0].key, "m4:UserRepository");
+        assert_eq!(
+            shape.classes[0].deps[0].token,
+            PackageToken::Class("DataSource".to_owned())
+        );
+        assert_eq!(
+            shape.exports,
+            [
+                PackageToken::Name("UserRepository".to_owned()),
+                PackageToken::Name("PostRepository".to_owned())
+            ]
+        );
+        assert_eq!(
+            TypeOrm
+                .rust_factory(
+                    "UserRepository",
+                    &serde_json::json!({ "entity": "User" }),
+                    &serde_json::Value::Null
+                )
+                .unwrap(),
+            r#"packages::typeorm::repository("User")"#
         );
     }
 }

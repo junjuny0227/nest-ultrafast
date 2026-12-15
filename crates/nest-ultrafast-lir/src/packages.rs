@@ -264,12 +264,17 @@ pub mod passport {
 pub mod typeorm {
     pub const SPECIFIER: &str = "@nestjs/typeorm";
 
-    /// The `DataSource` provider of one `TypeOrmModule.forRoot[Async]()` (no factory
-    /// data: it reads the module's options when it is created).
+    /// The `DataSource` provider of one `TypeOrmModule.forRoot[Async]()`: its factory
+    /// data is `{ "metadata": "<JSON of the entity classes>" }`; it reads the module's
+    /// options when it is created. A repository's factory data is `{ "entity": "User" }`.
     pub const DATA_SOURCE: &str = "DataSource";
 
     /// The token of the module's options.
     pub const OPTIONS: &str = "TYPEORM_MODULE_OPTIONS";
+
+    /// The suffix of a repository's token and class (`UserRepository`, from
+    /// `getRepositoryToken(User)`) in `TypeOrmModule.forFeature([User])`.
+    pub const REPOSITORY: &str = "Repository";
 }
 
 pub mod jwt {

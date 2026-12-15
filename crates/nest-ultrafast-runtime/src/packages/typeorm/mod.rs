@@ -27,8 +27,22 @@
 //!
 //! **Shutdown**: `TypeOrmCoreModule.onApplicationShutdown()` destroys the data source:
 //! `pool.end()` closes every idle connection with `Terminate`.
+//!
+//! **Entities and repositories** (M13 T2): the data source registers the entity classes
+//! its `entities` option lists ([`entity::Metadata`], read by the frontend from the
+//! decorators); with a uuid-generated column `afterConnect()` runs `CREATE EXTENSION IF
+//! NOT EXISTS "uuid-ossp"`. `TypeOrmModule.forFeature([E])` provides `ERepository`
+//! ([`repository`]), whose find methods write the SQL of [`find`] and hydrate the rows
+//! into entities ([`entity::hydrate`]).
+
+mod entity;
+mod find;
 
 use std::sync::Arc;
+
+pub use entity::call;
+use entity::{Entity, Metadata};
+use find::Execute;
 
 use crate::{
     Outcome,
@@ -63,14 +77,15 @@ fn refuse(what: impl Into<String>) -> Thrown {
 }
 
 /// The `DataSource` provider of a `TypeOrmModule.forRoot[Async]()`: dependency 0 is the
-/// module's options.
-pub fn data_source() -> Factory {
-    Factory::new(|deps: &[Injected]| {
+/// module's options; `metadata` is the JSON of the application's entity classes.
+pub fn data_source(metadata: &'static str) -> Factory {
+    Factory::new(move |deps: &[Injected]| {
         let options = match deps.first() {
             Some(Injected::Value(value)) => value.clone(),
             _ => return Err(refuse("TypeORM options that are no object")),
         };
-        let source = DataSource::initialize(&options)?;
+        let metadata = Metadata::parse(metadata)?;
+        let source = DataSource::initialize(&options, &metadata)?;
         Ok(Arc::new(source) as Instance)
     })
     .dispatch(DataSource::dispatch)
@@ -80,16 +95,19 @@ pub fn data_source() -> Factory {
     })
 }
 
-/// An initialized data source on its pool.
+/// An initialized data source on its pool, with the entities it registered.
 pub struct DataSource {
     pool: Arc<Pool>,
+    entities: Vec<Arc<Entity>>,
+    legacy: bool,
 }
 
-/// The connection settings TypeORM's postgres driver hands node-pg, and whether it knows
-/// the database's name without asking the server.
+/// The connection settings TypeORM's postgres driver hands node-pg, whether it knows
+/// the database's name without asking the server, and the entity classes listed.
 struct Settings {
     config: Config,
     database_known: bool,
+    entities: Vec<String>,
 }
 
 /// An option's value, `None` for absent or `undefined`.
@@ -164,11 +182,25 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
             }
         }
     }
-    match option(options, "entities")? {
-        None => {}
-        Some(Value::Array(items)) if items.borrow().is_empty() => {}
-        Some(_) => return Err(refuse("TypeORM entities (not supported yet)")),
-    }
+    let entities = match option(options, "entities")? {
+        None => Vec::new(),
+        Some(Value::Array(items)) => {
+            let items = items.borrow().clone();
+            let mut names = Vec::new();
+            for item in &items {
+                match entity::class_of(item) {
+                    Some(name) => names.push(name),
+                    None => {
+                        return Err(refuse(
+                            "a TypeORM `entities` entry that is no entity class (glob paths and schemas are not supported yet)",
+                        ));
+                    }
+                }
+            }
+            names
+        }
+        Some(_) => return Err(refuse("TypeORM `entities` that are no array")),
+    };
     // Environment variables node-pg reads besides the connection's address.
     for name in [
         "PGSSLMODE",
@@ -241,6 +273,7 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
             database,
         },
         database_known,
+        entities,
     })
 }
 
@@ -325,11 +358,35 @@ fn unreachable_message(error: &QueryError) -> Thrown {
 
 impl DataSource {
     /// `new DataSource(options).initialize()` with the postgres driver.
-    fn initialize(options: &Value) -> Result<DataSource, Thrown> {
+    fn initialize(options: &Value, metadata: &Metadata) -> Result<DataSource, Thrown> {
         let Settings {
             config,
             database_known,
+            entities: names,
         } = settings(options)?;
+        // `buildMetadatas()`: each listed class once, in the order listed.
+        let mut entities: Vec<Arc<Entity>> = Vec::new();
+        for name in &names {
+            let Some(entity) = metadata.find(name) else {
+                return Err(refuse(format!(
+                    "the entity class `{name}`, which the build did not read"
+                )));
+            };
+            if !entities.iter().any(|e| e.name == entity.name) {
+                entities.push(Arc::clone(entity));
+            }
+        }
+        for entity in &entities {
+            for relation in &entity.relations {
+                if !entities.iter().any(|e| e.name == relation.target) {
+                    return Err(refuse(format!(
+                        "the relation `{}.{}` to `{}`, which `entities` does not list (TypeORM fails to build its metadata)",
+                        entity.name, relation.property, relation.target
+                    )));
+                }
+            }
+        }
+        let uuid = entities.iter().any(|e| e.columns.iter().any(|c| c.uuid));
         let pool = Pool::new(config);
         let startup = {
             let pool = Arc::clone(&pool);
@@ -352,14 +409,27 @@ impl DataSource {
                     }
                 }
                 pool.release(connection, false);
-                // `afterConnect()`: no extension to create without entities.
-                let connection = pool.connect().await?;
+                // `afterConnect()`: the extensions the entities' columns need (a failure
+                // is a warning TypeORM's logger prints only with `logging`).
+                let mut connection = pool.connect().await?;
+                if uuid
+                    && let Err(QueryError::Io(message)) = connection
+                        .simple("CREATE EXTENSION IF NOT EXISTS \"uuid-ossp\"")
+                        .await
+                {
+                    pool.release(connection, true);
+                    return Err(QueryError::Io(message));
+                }
                 pool.release(connection, false);
                 Ok::<(), QueryError>(())
             }
         };
         io::block_on(startup).map_err(|error| unreachable_message(&error))?;
-        Ok(DataSource { pool })
+        Ok(DataSource {
+            pool,
+            entities,
+            legacy: metadata.legacy,
+        })
     }
 
     /// Calls by name from translated code.
@@ -415,8 +485,185 @@ impl DataSource {
     }
 }
 
+/// The `<Entity>Repository` provider of `TypeOrmModule.forFeature([Entity])`
+/// (`dataSource.getRepository(Entity)`): dependency 0 is the data source.
+pub fn repository(entity: &'static str) -> Factory {
+    Factory::new(move |deps: &[Injected]| {
+        let source = match deps.first() {
+            Some(Injected::Object { instance, .. }) => {
+                Arc::clone(instance).downcast::<DataSource>().map_err(|_| {
+                    refuse("a TypeORM repository whose data source is not TypeORM's")
+                })?
+            }
+            _ => return Err(refuse("a TypeORM repository without its data source")),
+        };
+        let Some(metadata) = source.entities.iter().find(|e| e.name == entity) else {
+            return Err(refuse(format!(
+                "a repository of `{entity}`, which the data source's `entities` does not list (TypeORM throws `EntityMetadataNotFoundError`)"
+            )));
+        };
+        Ok(Arc::new(Repository {
+            pool: Arc::clone(&source.pool),
+            entity: Arc::clone(metadata),
+            legacy: source.legacy,
+        }) as Instance)
+    })
+    .dispatch(Repository::dispatch)
+}
+
+/// `Repository<Entity>`: its find methods.
+pub struct Repository {
+    pool: Arc<Pool>,
+    entity: Arc<Entity>,
+    legacy: bool,
+}
+
+/// What a find method resolves to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    Many,
+    One,
+    /// `findOneOrFail`/`findOneByOrFail`: an `EntityNotFoundError` instead of `null`.
+    OneOrFail,
+}
+
+/// A promise rejected with `thrown` (every method is `async` in TypeORM).
+fn rejected(thrown: Thrown) -> Value {
+    js::async_fn(async move { Err(thrown) })
+}
+
+impl Repository {
+    /// Calls by name from translated code.
+    pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
+        let this = di::cast::<Repository>(instance);
+        let first = di::arg(&args, 0);
+        let by = |where_: Value| Value::object(vec![("where", where_)]);
+        Some(Ok(match method {
+            "find" => this.find(first, Execute::Entities, Shape::Many),
+            "findBy" => this.find(by(first), Execute::Entities, Shape::Many),
+            "findOne" => this.find_one(first.clone(), first, Shape::One),
+            "findOneBy" => this.find(by(first.clone()), Execute::Entities, Shape::One),
+            "findOneOrFail" => this.find_one(first.clone(), first, Shape::OneOrFail),
+            "findOneByOrFail" => this.find_with(
+                by(first.clone()),
+                first,
+                Execute::Entities,
+                Shape::OneOrFail,
+            ),
+            "count" => this.find(first, Execute::Count, Shape::Many),
+            "countBy" => this.find(by(first), Execute::Count, Shape::Many),
+            "exists" => this.find(first, Execute::Exists, Shape::Many),
+            "existsBy" => this.find(by(first), Execute::Exists, Shape::Many),
+            _ => return None,
+        }))
+    }
+
+    /// `findOne(options)`: `options.where` is required.
+    fn find_one(&self, options: Value, criteria: Value, shape: Shape) -> Value {
+        let where_ = match &options {
+            Value::Undefined | Value::Null => {
+                return rejected(Thrown::exact_error(format!(
+                    "TypeError: Cannot read properties of {} (reading 'where')",
+                    if matches!(options, Value::Null) {
+                        "null"
+                    } else {
+                        "undefined"
+                    }
+                )));
+            }
+            _ => match js::get(&options, "where") {
+                Ok(value) => value,
+                Err(thrown) => return rejected(thrown),
+            },
+        };
+        if !where_.truthy() {
+            return rejected(Thrown::exact_error(
+                "Error: You must provide selection conditions in order to find a single row.",
+            ));
+        }
+        self.find_with(options, criteria, Execute::Entities, shape)
+    }
+
+    fn find(&self, options: Value, execute: Execute, shape: Shape) -> Value {
+        self.find_with(options, Value::Undefined, execute, shape)
+    }
+
+    /// The statement of one find call, run; `criteria` is what an `EntityNotFoundError`
+    /// names.
+    fn find_with(&self, options: Value, criteria: Value, execute: Execute, shape: Shape) -> Value {
+        let take_one = shape != Shape::Many;
+        let statement =
+            match find::statement(&self.entity, self.legacy, &options, execute, take_one) {
+                Ok(statement) => statement,
+                Err(thrown) => return rejected(thrown),
+            };
+        let find::Statement {
+            text,
+            params,
+            selections,
+        } = statement;
+        let pool = Arc::clone(&self.pool);
+        let entity = Arc::clone(&self.entity);
+        js::async_fn(async move {
+            js::await_value(Value::Undefined).await?;
+            let params = params
+                .iter()
+                .map(pg::types::prepare)
+                .collect::<Result<Vec<_>, Thrown>>()?;
+            let map = move |results: &[Results]| -> Outcome {
+                let [result] = results else {
+                    return Err(refuse("a find statement with several results"));
+                };
+                match execute {
+                    Execute::Count => {
+                        let cnt = match result.rows.first().and_then(|row| row.first()) {
+                            Some(Some(bytes)) => pg::types::parse(result.fields[0].1, bytes)?,
+                            _ => Value::Null,
+                        };
+                        if !cnt.truthy() {
+                            return Ok(Value::Number(0.0));
+                        }
+                        js::parse_int(&cnt, false)
+                    }
+                    Execute::Exists => Ok(Value::Bool(!result.rows.is_empty())),
+                    Execute::Entities => {
+                        let entities = entity::hydrate(&entity, selections.as_deref(), result)?;
+                        match shape {
+                            Shape::Many => Ok(Value::array(entities)),
+                            Shape::One => Ok(entities.into_iter().next().unwrap_or(Value::Null)),
+                            Shape::OneOrFail => match entities.into_iter().next() {
+                                Some(found) => Ok(found),
+                                None => Err(Thrown::exact_error(format!(
+                                    "EntityNotFoundError: Could not find any entity of type \"{}\" matching: {}",
+                                    entity.name,
+                                    find::criteria_text(&criteria)?
+                                ))
+                                .unprintable(
+                                    "its own properties (`entityClass`, `criteria`) are not reproduced",
+                                )),
+                            },
+                        }
+                    }
+                }
+            };
+            js::await_value(run_with(pool, text, Some(params), map)).await
+        })
+    }
+}
+
 /// One query on a pooled connection, as a promise of what TypeORM returns.
 fn run(pool: Arc<Pool>, text: String, params: Option<Vec<pg::Param>>) -> Value {
+    run_with(pool, text, params, raw)
+}
+
+/// One query on a pooled connection; `map` makes the promise's value of node-pg's
+/// result(s).
+fn run_with(
+    pool: Arc<Pool>,
+    text: String,
+    params: Option<Vec<pg::Param>>,
+    map: impl FnOnce(&[Results]) -> Outcome + Send + 'static,
+) -> Value {
     // node-pg's `requiresPreparation()`: text and at least one value.
     let simple = text.is_empty() || params.as_ref().is_none_or(Vec::is_empty);
     let promise = Promise::pending();
@@ -439,7 +686,7 @@ fn run(pool: Arc<Pool>, text: String, params: Option<Vec<pg::Param>>) -> Value {
             settle.settle(
                 result
                     .map_err(query_failed)
-                    .and_then(|results| raw(&results)),
+                    .and_then(|results| map(&results)),
             );
         },
     );
