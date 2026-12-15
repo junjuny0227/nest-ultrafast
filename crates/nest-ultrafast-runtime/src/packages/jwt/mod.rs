@@ -408,6 +408,12 @@ fn jwa_sign(alg: &str, key: Option<&[u8]>, input: &[u8]) -> Result<String, Throw
         ("HS256" | "HS384" | "HS512", Some(key)) => hmac(key)
             .map(|mac| base64url(&mac))
             .ok_or_else(|| refuse("an HMAC key")),
+        // jwa 1.4 (under jsonwebtoken 9.0.2's jws 3) reads the algorithm case-insensitively
+        // (`hs256` signs as HS256), jwa 2 (9.0.3) throws: refused, so that both floors answer
+        // alike.
+        _ if is_algorithm_ignoring_case(alg) && !SUPPORTED_ALGS.contains(&alg) => Err(refuse(&format!(
+            "the JWT algorithm {alg:?} (jwa 1 and 2 read its case differently)"
+        ))),
         // `jwa(algorithm)` of an algorithm it does not know: `typeError(MSG_INVALID_ALGORITHM,
         // algorithm)` (util.format's `%s` of a string is the string).
         _ if !is_asymmetric(alg) || !matches!(&alg[2..], "256" | "384" | "512") => Err(TypeError(format!(
@@ -416,6 +422,16 @@ fn jwa_sign(alg: &str, key: Option<&[u8]>, input: &[u8]) -> Result<String, Throw
         .into()),
         _ => Err(refuse(&format!("the JWT algorithm {alg} with a key"))),
     }
+}
+
+/// jwa 1.4's `/^(RS|PS|ES|HS)(256|384|512)$|^(none)$/i`.
+fn is_algorithm_ignoring_case(alg: &str) -> bool {
+    let upper = alg.to_ascii_uppercase();
+    upper == "NONE"
+        || (["RS", "PS", "ES", "HS"]
+            .iter()
+            .any(|p| upper.starts_with(p))
+            && matches!(upper.get(2..), Some("256" | "384" | "512")))
 }
 
 fn base64url(bytes: &[u8]) -> String {
@@ -1057,6 +1073,24 @@ mod tests {
         let wrong = verify(&token, &Value::str("other"), &Value::Undefined);
         assert!(
             matches!(wrong, Err(Thrown::Error(t)) if t == "JsonWebTokenError: invalid signature")
+        );
+    }
+
+    #[test]
+    fn an_algorithm_whose_case_jwa_versions_read_differently_is_refused() {
+        let signed = sign(
+            &parse(r#"{"iat":1700000000}"#),
+            &Value::str("s"),
+            &parse(r#"{"header":{"alg":"hs256"}}"#),
+        );
+        assert!(matches!(signed, Err(Thrown::Unsupported(_))));
+        let hs1 = sign(
+            &parse(r#"{"iat":1700000000}"#),
+            &Value::str("s"),
+            &parse(r#"{"header":{"alg":"HS1"}}"#),
+        );
+        assert!(
+            matches!(hs1, Err(Thrown::Error(t)) if t.starts_with("TypeError: \"HS1\" is not a valid algorithm."))
         );
     }
 
