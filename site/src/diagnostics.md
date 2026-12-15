@@ -8,10 +8,10 @@ description: The NUxxxx diagnostic codes of nest-ultrafast, what each one means,
 When an application uses something nest-ultrafast cannot translate, `nest-ultrafast build` does not produce a binary. It prints one rustc-style diagnostic per problem and exits with status 1:
 
 ```txt
-error[NU0003]: `@Req` is not supported yet
+error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body` and `@Headers`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ValidationPipe or a pipe class of the application
-error: could not translate /path/to/app (10 errors)
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
+error: could not translate /path/to/app (9 errors)
 ```
 
 - The location is `file:line:column`, 1-based, relative to the application root (`--app`).
@@ -70,7 +70,7 @@ On the [real-app corpus](./verification#the-real-app-corpus), 12 of the 13 apps 
 
 ## NU0001: unsupported decorator {#nu0001}
 
-A decorator that nest-ultrafast does not translate, a decorator that is used but not called, a controller listed in a module without `@Controller()`, or more than one route decorator on a handler. Translated: `@Module`, `@Injectable()` (without options), `@Controller`, the route decorators, `@HttpCode`, `@Header`, the parameter decorators of NU0003, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, metadata decorators, `ClassSerializerInterceptor` and class-transformer's `@Exclude`/`@Expose`/`@Transform` on entities.
+A decorator that nest-ultrafast does not translate, a decorator that is used but not called, a controller listed in a module without `@Controller()`, or more than one route decorator on a handler. Translated: `@Module`, `@Injectable()` (without options), `@Controller`, the route decorators, `@HttpCode`, `@Header`, the parameter decorators of NU0003, `@UseGuards`/`@UseInterceptors`/`@UsePipes`, metadata decorators, `ClassSerializerInterceptor` and class-transformer's `@Exclude`/`@Expose`/`@Transform` on entities, and (M10, on `main`) the decorators of [`@nestjs/swagger`](./packages#nestjs-swagger) on controllers, route handlers, DTOs and entities; on a provider or a module they stay `NU0001`.
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet
@@ -94,11 +94,20 @@ error[NU0002]: wildcards, optional parts and parameters inside a segment are not
 
 ## NU0003: unsupported handler parameter {#nu0003}
 
-Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or `@Headers()`, optionally with pipes. A DTO that `ValidationPipe` applies to must use only the supported class-validator rules.
+Every handler parameter needs exactly one of `@Param()`, `@Query()`, `@Body()` or `@Headers()`, optionally with pipes (`ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`, `ValidationPipe`, a pipe class of the application, and since M10 `ParseUUIDPipe` and the options `errorHttpStatusCode` and `optional`). Since M10 (on `main`, not released yet) also:
+
+- **`@Req()` / `@Request()`**: the request object guards get from `getRequest()`, with `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `get(name)`/`header(name)` with a literal and what the application set (`req.user`).
+- **`@Res()` / `@Response()`**: with `{ passthrough: true }` the handler sets the status, headers and cookies and Nest sends what it returns; without it the handler sends the response itself with `json`, `send`, `end`, `redirect` or `sendStatus`, with Express 5's `ETag`, freshness, `HEAD` and content negotiation. What it may call is listed under [`NU0004`](#nu0004).
+- **Decorators of the application made with `createParamDecorator()`**, with an optional string `data` and pipes; the factory is read like a guard's method and runs per request after the guards and interceptors.
+- **Defaults and destructuring** of handler parameters (`@Query('page') page = '1'`, `@Body() { title }: Dto`).
+
+A DTO that `ValidationPipe` applies to must use only the supported class-validator rules.
 
 ```txt
-error[NU0003]: `ParseUUIDPipe` is not supported yet
+error[NU0003]: `ParseArrayPipe` is not supported yet
   --> src/cats.controller.ts:14:24
+error[NU0003]: `@Next` is not supported yet
+  --> src/cats.controller.ts:20:9
 error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsEmail`
   --> src/cats.dto.ts:7:3
    = help: a DTO class has only fields without initializers, decorated with IsString, IsInt, IsNumber, IsBoolean, IsNotEmpty, IsOptional, Min, Max or Length of class-validator (without validation options)
@@ -108,12 +117,21 @@ error[NU0003]: `ValidationPipe` cannot validate `CreateCatDto` yet: it has `@IsE
 
 Route handlers, provider and controller methods, lifecycle hooks and field initializers may use a defined subset of JavaScript, compiled to Rust over the runtime's JavaScript value type:
 
-- **statements:** `const` (with an initializer) and `let` without destructuring, `if`/`else`, blocks, `return`, expression statements, and `throw new X(...)` where `X` is `HttpException` or one of its built-in subclasses;
+- **statements:** `const` (with an initializer) and `let`, `if`/`else`, blocks, `return`, expression statements, and `throw new X(...)` where `X` is `HttpException` or one of its built-in subclasses;
 - **expressions:** literals, `undefined`, `NaN`, `Infinity`, template literals, parameters and locals, `process.env.NAME` (since M9: the environment the binary started with plus what [`@nestjs/config`](./packages#nestjs-config) assigned; writes and computed names are reported), property reads with a constant key, assignment (`=`, `+=`, `-=`), `++`/`--`, arithmetic, comparisons, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, array and object literals (with spread), `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log`/`info`/`debug`/`error`/`warn`, `Object.assign()`, `randomUUID()` of `node:crypto`;
 - **classes:** `this.field`, `this.method()`, `this.provider.method()`, and `new X(...)` of the application's own non-provider classes (entities, DTOs);
 - **arrays:** `push`, and `find`, `findIndex`, `filter` and `map` with an arrow function;
 - **async:** `async` methods and `await`. A promise may only be awaited, returned, or passed to `Promise.resolve()`/`Promise.all()`; anywhere else it could be dropped while rejected, which crashes Node and which nest-ultrafast does not reproduce;
 - **guards, interceptors and pipes:** also `context.switchToHttp().getRequest()`, `Reflector` lookups, `next.handle()` with `map`/`tap`, `Date.now()`, `parseInt(s, 10)`, `isNaN(x)` and arrays' `some`.
+
+Since M10 (on `main`, not released yet), each with V8's semantics in both build modes:
+
+- **everyday syntax:** optional chaining (`a?.b`, `a?.[k]`, `a?.m()`), destructuring in `const`/`let`, `for...of` and parameters (with defaults and rest), parameter defaults, array spreads, `for`, `while`, `do...while`, `for...of` over arrays and strings with `break`/`continue`, `switch`, `typeof`, `instanceof`, `== null`;
+- **errors:** `try`/`catch`/`finally` with JavaScript's order across `await`, and `throw new Error(message)` (and `TypeError`, `RangeError`, ...), answered with Nest's 500. A caught error can be thrown again, tested with `instanceof`, and read (`getStatus()`, `getResponse()`, `message`, `name`) where TypeScript knows it is an `HttpException`; any other read of it is reported, because its text comes from V8 or a package;
+- **the module scope:** module-level `const`s (evaluated once at startup in Node's load order), `enum`s, the enums of `@nestjs/common`, and top-level functions;
+- **class shape:** constructor bodies of providers and controllers, getters, static fields and methods, and inheritance between the application's classes (`super(...)`, `super.method()`);
+- **Nest's `Logger`:** a field `logger = new Logger(X.name)` of a provider or controller and its `log`/`error`/`warn`/`debug`/`verbose`/`fatal` lines, with arguments typed as strings, numbers, booleans, `null` or `undefined`;
+- **the request and the response** of `@Req()` and `@Res()` (see [`NU0003`](#nu0003)): the response only as the receiver of its methods, called as a statement (`res.status(201).json(value);`).
 
 ```txt
 error[NU0004]: the `**` operator is not supported yet
@@ -186,7 +204,7 @@ error[NU0006]: a callback of `app.listen()` is not supported yet: write its stat
   --> src/main.ts:13:48
 ```
 
-Also diagnosed: a `.catch()` handler that does not end with `process.exit()`, `process.on()`, `let`/`var`, `const`s computed by helper functions, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)` (real Nest throws there too) and a logger of another package or of the app (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, a RegExp or function `origin`, CORS options from `process.env`, `httpsOptions` (the binary serves HTTP only), Swagger setup and an HTTP adapter as the second argument (`new FastifyAdapter()`).
+Also diagnosed: a `.catch()` handler that does not end with `process.exit()`, `process.on()`, `let`/`var`, `const`s computed by helper functions, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)` (real Nest throws there too) and a logger of another package or of the app (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, a RegExp or function `origin`, CORS options from `process.env`, `httpsOptions` (the binary serves HTTP only), Swagger setup (`SwaggerModule.setup()`, `DocumentBuilder`: the document is not served; the decorators of `@nestjs/swagger` are supported since M10) and an HTTP adapter as the second argument (`new FastifyAdapter()`).
 
 `NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`:
 
@@ -203,14 +221,14 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
 
 ## NU0007: unsupported class member {#nu0007}
 
-A provider or controller may contain fields, methods, `@Inject()` properties and a constructor whose parameters are injected and whose body is empty. A module class may only have static methods (its dynamic modules).
+A provider or controller may contain fields, methods, `@Inject()` properties and a constructor whose parameters are injected; since M10 (on `main`) also a constructor body, getters, static fields and methods, and it may extend classes of the application. A module class may only have static methods (its dynamic modules).
 
 ```txt
-error[NU0007]: `static` fields are not supported yet
-  --> src/cats.controller.ts:29:3
+error[NU0007]: setters are not supported yet
+  --> src/cats.service.ts:12:3
 ```
 
-Also: class inheritance (`implements` is fine), constructor bodies, injection decorators of packages (`@InjectRepository`), and services of packages without support (`JwtService`).
+Also: extending a class of a package or a mixin (`extends AuthGuard('jwt')`: `only a class of this application can be extended here`), decorated methods of a base class, injection decorators of packages (`@InjectRepository`), and services of packages without support (`JwtService`).
 
 ## NU0008: project setup {#nu0008}
 
@@ -276,6 +294,21 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
   --> src/app.module.ts:35:48
 ```
 
+For `@nestjs/swagger` (M10, on `main`), whose decorators run their arguments when the class is defined, and for the compiler plugins in `nest-cli.json`; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` (at `d09acd1`, four of its fourteen, `help` lines left out):
+
+```txt
+error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
+  --> nest-cli.json:6:7
+error[NU0010]: the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce
+  --> nest-cli.json:7:17
+error[NU0010]: `@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here
+  --> src/cat.dto.ts:18:31
+error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nestjs/swagger reads `name` and warns about `parent` and `kind` when the class is defined
+  --> src/cats.controller.ts:13:10
+```
+
+Every compiler plugin is diagnosed with the tsc or webpack builder, which runs it into the emitted JavaScript; with the swc builder the plugin only writes `metadata.ts`, and the build accepts it.
+
 For `@nestjs/config` and `@nestjs/observe` (M9), among others:
 
 ```txt
@@ -333,13 +366,13 @@ A `--native` build on a machine without cargo stops with ``cannot run `cargo`: R
 
 ## Machine-readable output: `check --json` {#machine-readable-output}
 
-Since 0.3.0, `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `f2f7bd3` (macOS arm64, 2026-12-15); the unsupported line holds all 10 diagnostics of the test fixture, two shown here, with the help text cut:
+Since 0.3.0, `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `d09acd1` (macOS arm64, 2026-12-15); the unsupported line holds all 9 diagnostics of the test fixture, two shown here, with the help text cut:
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
 {"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0007","column":3,"file":"src/cats.controller.ts","line":29,"message":"`static` fields are not supported yet"}, ...],"stage":"frontend","status":"unsupported"}
+{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
 $ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
 {"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
 ```

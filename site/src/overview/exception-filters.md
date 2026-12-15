@@ -5,7 +5,7 @@ description: How nest-ultrafast answers exceptions like Nest's built-in exceptio
 
 # Exception filters
 
-Nest's **built-in exception layer** is reproduced: every exception that leaves a handler, a guard, an interceptor or a pipe is answered the way `BaseExceptionFilter` answers it. **Custom exception filters are not translated yet**; they are the next item on the [Roadmap](../roadmap).
+Nest's **built-in exception layer** is reproduced: every exception that leaves a handler, a guard, an interceptor or a pipe is answered the way `BaseExceptionFilter` answers it. **Custom exception filters are not translated yet**; they are on the [Roadmap](../roadmap#next) after the next run. Since M10 (on `main`), application code can catch errors itself with `try`/`catch`/`finally`.
 
 ## The built-in exception layer
 
@@ -41,7 +41,7 @@ The difftest covers every kind of exception body: no message, a message, a descr
 | `@UseFilters(...)` on a controller or handler | [NU0001](../diagnostics#nu0001) |
 | `APP_FILTER` providers | [NU0005](../diagnostics#nu0005) |
 | `app.useGlobalFilters(...)` and the other bootstrap calls not listed under NU0006 | [NU0006](../diagnostics#nu0006) |
-| `throw` of anything but `new <HttpException class>(...)` (`throw new Error()`, rethrowing a variable) | [NU0004](../diagnostics#nu0004) |
+| `throw` of anything but `new <HttpException class>(...)`, `new Error(message)` and its six standard subclasses, or a caught error (`throw 'text'`, an application class that `extends Error`); reading the text of a caught error that TypeScript does not know to be an `HttpException` (`err.message`, `err.stack`, passing it to a `Logger`) | [NU0004](../diagnostics#nu0004) |
 
 ```txt
 error[NU0001]: `@UseFilters` is not supported yet

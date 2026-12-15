@@ -34,7 +34,7 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 
     Released in 0.3.0: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, `nest-ultrafast check --json` for it, and [this round](#this-round). **None of the 42 builds yet.**
 
-## This round {#this-round}
+## The 0.3.0 round {#this-round}
 
 The owner decided this round on 2026-12-14, from the real-app corpus. It is done and released in 0.3.0:
 
@@ -50,11 +50,27 @@ The owner decided this round on 2026-12-14, from the real-app corpus. It is done
     - Node itself as one file (a Node single executable application) is 148 MB, ready in 118 ms, idle at 96 MiB, and runs everything.
 
     Its recommendation: **do not make JS interop the next milestone**. If it is wanted anyway, the smallest milestone that pays is QuickJS for pure packages only, with every other import a located `NU0010`.
-15. **Not this round: package-by-package support** (Swagger first). `@nestjs/swagger` blocks the most apps (32 of 41), but supporting it alone moves no app to a build.
+15. **Not that round: package-by-package support** (Swagger first). `@nestjs/swagger` blocks the most apps (32 of 41), but supporting it alone moves no app to a build.
+
+## M10: the core blockers of the real apps {#m10}
+
+The owner weighed the two inputs of the 0.3.0 round (interop would be an upper bound that an engine embedded in the binary does not reach) and decided on 2026-12-15: first the core features the 7 real apps that reach their modules all need, then the official packages one by one, starting with `@nestjs/swagger`'s decorators. **Done on `main`, not released yet** (npm has 0.3.0):
+
+16. **The core blockers**, each with a difftest app of its own, compared with real Nest in both modes: route parameters (`createParamDecorator()`, `ParseUUIDPipe`, parse-pipe options; `params-custom`), `Logger` fields of providers and controllers (`logger-providers`, and `difftest/logs.mjs` for their lines), everyday syntax (`?.`, destructuring, defaults, spreads, loops, `switch`, `typeof`, `instanceof`; `syntax`), the module scope and class shape (module `const`s, enums and functions, constructor bodies, getters, statics, inheritance; `module-scope`), `try`/`catch`/`finally` and errors that are no `HttpException` (`exceptions`), and `@Req()`/`@Res()` with Express 5's responses (`req-res`). The forms that stay out are located diagnostics ([`NU0003`](./diagnostics#nu0003), [`NU0004`](./diagnostics#nu0004), [`NU0007`](./diagnostics#nu0007)).
+17. **[`@nestjs/swagger`](./packages#nestjs-swagger)'s decorators**, metadata only, under the version policy (`>=12.1.3 <13.0.0`; `swagger`). `SwaggerModule.setup()` stays [`NU0006`](./diagnostics#nu0006).
+18. **The real-app corpus measured again** at `544d7df`: the 7 apps went from 1,992 to 1,095 diagnostics, still 0 of 42 build, and 344 `NU0004` that the removed ones hid surfaced ([the numbers](./verification#m10-the-7-apps)). The difftest grew to 30 apps, 1104/1104 in both modes.
 
 ## Next
 
-The owner decides, after this round, from two inputs that pull in different directions and belong together. The re-measured corpus says that if application code could call any npm package, 1 app would reach zero known blockers after 2 fixes and 6 after 30, where package by package the first one takes about 100. The spike says an engine embedded in the binary runs only pure packages, so that estimate is an upper bound which interop does not reach (1 of 41 apps has nothing but pure or shimmable npm packages), and it recommends against an interop milestone.
+The owner decides the next run. Its candidates, from the M10 measurement:
+
+- **`@nestjs/jwt` and `@nestjs/passport`.** Passport needs `extends AuthGuard('jwt')`, now 10 `NU0007` in 3 of the 7 apps.
+- **A version floor for e-invoice-eu**, the closest app (29 diagnostics, no services): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the floors 12.6.2 and 12.1.3. A lower floor needs a difftest at that version first.
+- **`SwaggerModule.setup()`**: whether to serve the OpenAPI document, which means reproducing what `SwaggerModule` builds from the metadata.
+- **Reading caught errors**: `e.message` of an error that is not an `HttpException` (83 sites in the 7 apps' sources) and passing it to a `Logger` (59) are the commonest forms still rejected; their text is V8's or a package's.
+- **The likely over-rejections** of the `@nestjs/swagger` argument check (string concatenations in a `description`, reads through an `export *` barrel).
+
+Then **M11**: the JavaScript standard library (`Date`, `Map`/`Set`, string and array methods) and the ORMs the apps call most (Prisma 133 and TypeORM 92 of the 554 "this call is not supported yet" diagnostics).
 
 Later: **exception filters** and the core bootstrap calls the corpus now shows (`app.use()` middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on `bootstrap()`, other HTTP adapters), server-sent events and standalone application contexts; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 

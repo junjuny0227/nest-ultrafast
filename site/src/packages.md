@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Five are supported today, two of them since M9 (released in 0.2.0):
+Since M5, official packages are supported one by one, each by a module of its own. Six are supported today, two of them since M9 (released in 0.2.0) and `@nestjs/swagger`'s decorators since M10 (on `main`, not released yet):
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -14,6 +14,7 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected |
+| `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used.
 
@@ -24,7 +25,7 @@ Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0
 ```
 
 **Newer versions inside a range are difftested every day.** The [drift workflow](./verification#the-drift-workflow) installs the newest version inside every range, with no lockfile, and runs the difftest in both build modes; a release that answers differently turns it red the day it is published. The fix is then support for the new behavior, or a ceiling below that release.
@@ -113,6 +114,21 @@ The default app of `nest new` wires Nest's APM agent, and `main.ts` passes `inst
 - without the `instrument` option, an `OperationTraceRegistry` error that the operation "produced no spans" after each request a route handled.
 
 **Never sends telemetry.** Observe's license (source-available since 0.3.21) forbids derivative works that change where telemetry goes, so its sending is neither ported nor faked, and whatever would make it send fails: keys that are not the placeholders, `appKey: process.env.X` with no placeholder fallback (what `npx @nestjs/observe link` writes), the export options (`endpoint`, `otlp`, `openTelemetry`, `forwardLogs`, `runtimeMetrics`, `serviceVersion`, ...), other options, `forRootAsync()`, `createObserveModule()` with options, `TracerService` and `@Objective()` are [`NU0010`](./diagnostics#nu0010) at build. At startup, unless `enabled: false`, the binary resolves the keys as the agent does and stops with exit status 1 if `OBSERVE_APP_KEY` or `OBSERVE_APP_SECRET` holds a key or `OBSERVE_ENDPOINT` is set, naming the variable and never its value.
+
+## @nestjs/swagger
+
+Since M10 (on `main`, not released yet). Its decorators only record OpenAPI metadata (`Reflect.defineMetadata()` under `swagger/` keys, read in its `dist/decorators` source: they register no route, replace no class or method and write no key of Nest, class-validator or class-transformer), so the build accepts them where they are written and leaves them out:
+
+- `@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`, and `getSchemaPath()` and `refs()`;
+- on controllers, route handlers, DTOs and classes created with `new` (entities); on a provider or a module they stay [`NU0001`](./diagnostics#nu0001).
+
+Their **arguments** run when the class is defined, in every file Node loads, so the build checks them there: literals, object and array literals, templates of primitives, functions (not called), module-level values that exist by then, properties of enums, classes, namespace imports and object-literal `const`s, `getSchemaPath()`, `refs()`, `Object.values()`/`Object.keys()`. Anything else, a value declared later or behind a circular import, and the shapes `@nestjs/swagger` throws or warns for (`@ApiTags()` with an object, an `@ApiExtension()` key without `x-`, `@ApiResponse()` options that are not an object literal, a function `enum`) are [`NU0010`](./diagnostics#nu0010).
+
+**The compiler plugin.** With the tsc or webpack builder, `@nestjs/swagger`'s plugin in `nest-cli.json` adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce: `NU0010` at the plugin entry. With the swc builder the plugin only generates `metadata.ts`, and the build accepts it. Every other plugin is `NU0010` under tsc and webpack too.
+
+**Not yet:** `SwaggerModule.setup()` and `DocumentBuilder` in `main.ts` ([`NU0006`](./diagnostics#nu0006): the OpenAPI document is not served, so `/api` is Nest's 404), mapped types (`PartialType`, ...), `@ApiLink`, `@ApiDefaultGetter`, and reading `swagger/` metadata with `Reflector`.
+
+`difftest/apps/swagger` (29 cases, both modes, `@nestjs/swagger` 12.1.3) decorates controllers, handlers, an entity and DTOs. It also found a difference in `ValidationPipe`, fixed in both backends: `plainToInstance` creates the DTO with every declared field already defined (`useDefineForClassFields`), which a documented-only field makes visible.
 
 ## One module per package, in each half
 
