@@ -106,6 +106,11 @@ impl Rng {
     fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
+    /// `pick` for string literals, so `String += ...` needs no deref coercion of `&&str`
+    /// (rustc 1.88, the crate's `rust-version`, does not infer it).
+    fn pick_str(&mut self, items: &[&'static str]) -> &'static str {
+        items[self.below(items.len())]
+    }
 }
 
 /// `min` to `max` random digits.
@@ -122,16 +127,16 @@ fn date_string(rng: &mut Rng) -> String {
     if rng.below(5) == 0 {
         // IMF-fixdate and its neighbours.
         if rng.below(2) == 0 {
-            s += rng.pick(&["Sat, ", "sun, ", "Thursday, ", "Xyz, ", ""]);
+            s += rng.pick_str(&["Sat, ", "sun, ", "Thursday, ", "Xyz, ", ""]);
         }
         s += &format!("{} ", digits(rng, 1, 2));
-        s += rng.pick(&["Jan", "feb", "DEC", "Sept", "Foo"]);
+        s += rng.pick_str(&["Jan", "feb", "DEC", "Sept", "Foo"]);
         s += &format!(" {} ", digits(rng, 4, 4));
         s += &format!("{}:{}", digits(rng, 2, 2), digits(rng, 2, 2));
         if rng.below(2) == 0 {
             s += &format!(":{}", digits(rng, 2, 2));
         }
-        s += rng.pick(&[" GMT", " utc", " UT", " Z", " EST", ""]);
+        s += rng.pick_str(&[" GMT", " utc", " UT", " Z", " EST", ""]);
         return s;
     }
     match rng.below(8) {
@@ -157,7 +162,7 @@ fn date_string(rng: &mut Rng) -> String {
     if rng.below(5) == 0 {
         return s;
     }
-    s += rng.pick(&["T", "T", "T", "t", " ", "Tx"]);
+    s += rng.pick_str(&["T", "T", "T", "t", " ", "Tx"]);
     s += &format!("{:02}", rng.range(0, 25));
     if rng.below(12) != 0 {
         s += ":";
@@ -171,7 +176,7 @@ fn date_string(rng: &mut Rng) -> String {
             s += &digits(rng, 0, 12);
         }
     }
-    s += rng.pick(&[
+    s += rng.pick_str(&[
         "", "Z", "z", "+", "-", "+09:00", "-09:30", "+0530", "+24:00", "+23:59", "+9", "Z ", "ZZ",
     ]);
     if rng.below(4) == 0 {
