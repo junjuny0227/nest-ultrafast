@@ -348,18 +348,45 @@ const ENTITY_HELP = `nest-ultrafast reads entity classes with \`@Entity()\`/\`@E
 
 const entityCache = new WeakMap();
 
-/** The type TypeScript writes as `design:type` for a property, as TypeORM maps it, or null. */
-function designType(checker, member) {
-  const type = member.type;
-  if (!type) return null;
-  if (type.kind === ts.SyntaxKind.StringKeyword) return 'varchar';
-  if (type.kind === ts.SyntaxKind.NumberKeyword) return 'integer';
-  if (type.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
-  if (ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && type.typeName.text === 'Date' && !type.typeArguments) {
-    const declaration = resolveSymbol(checker, type.typeName)?.declarations?.[0];
-    if (declaration && declaration.getSourceFile().isDeclarationFile && /lib\.[^/]*\.d\.ts$/.test(declaration.getSourceFile().fileName)) return 'timestamp';
+/**
+ * The type TypeScript writes as `design:type` for a property (its `serializeTypeNode`:
+ * a union of the same primitive's keywords and literals is that primitive; `null` and
+ * `undefined` are left out only without `strictNullChecks`, else the union is `Object`),
+ * as TypeORM maps it to a column type, or null (`Object`: TypeORM cannot use it).
+ */
+function designType(project, member) {
+  const { checker } = project;
+  const options = project.program.getCompilerOptions();
+  const strictNulls = options.strictNullChecks ?? options.strict ?? false;
+  const one = (node) => {
+    while (ts.isParenthesizedTypeNode(node)) node = node.type;
+    if (node.kind === ts.SyntaxKind.StringKeyword) return 'varchar';
+    if (node.kind === ts.SyntaxKind.NumberKeyword) return 'integer';
+    if (node.kind === ts.SyntaxKind.BooleanKeyword) return 'boolean';
+    if (ts.isLiteralTypeNode(node)) {
+      const literal = node.literal;
+      if (ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) return 'varchar';
+      if (ts.isNumericLiteral(literal)) return 'integer';
+      if (literal.kind === ts.SyntaxKind.TrueKeyword || literal.kind === ts.SyntaxKind.FalseKeyword) return 'boolean';
+      if (literal.kind === ts.SyntaxKind.NullKeyword) return strictNulls ? null : 'skip';
+      return null;
+    }
+    if (node.kind === ts.SyntaxKind.UndefinedKeyword) return strictNulls ? null : 'skip';
+    if (ts.isTypeReferenceNode(node) && ts.isIdentifier(node.typeName) && node.typeName.text === 'Date' && !node.typeArguments) {
+      const declaration = resolveSymbol(checker, node.typeName)?.declarations?.[0];
+      if (declaration && project.program.isSourceFileDefaultLibrary(declaration.getSourceFile())) return 'timestamp';
+    }
+    return null;
+  };
+  if (!member.type) return null;
+  let type = member.type;
+  while (ts.isParenthesizedTypeNode(type)) type = type.type;
+  if (!ts.isUnionTypeNode(type)) {
+    const found = one(type);
+    return found === 'skip' ? null : found;
   }
-  return null;
+  const parts = type.types.map(one).filter((t) => t !== 'skip');
+  return parts.length > 0 && parts.every((t) => t !== null && t === parts[0]) ? parts[0] : null;
 }
 
 /**
@@ -531,7 +558,7 @@ function readColumn(project, member, property, decorator, fail) {
   if (generation === 'uuid') type = type ?? 'uuid';
   else if (generation === 'increment') type = type ?? 'int';
   if ((decorator.name === 'CreateDateColumn' || decorator.name === 'UpdateDateColumn') && type === null) type = 'timestamp';
-  if (type === null) type = designType(checker, member);
+  if (type === null) type = designType(project, member);
   if (type === null) {
     fail(member, `give the column \`${property}\` a \`type\`: TypeORM cannot guess it from \`design:type\` (\`${member.type ? member.type.getText() : 'no type'}\`)`);
     return null;
