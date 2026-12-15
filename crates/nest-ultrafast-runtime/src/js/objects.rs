@@ -222,6 +222,18 @@ impl Writer<'_, '_> {
             Some(_) => Value::Null,
             None => value,
         };
+        if let Value::Object(object) = &value {
+            let json = {
+                let object = object.borrow();
+                if object.thrown().is_some() {
+                    return Err(Thrown::unsupported("a caught error in JSON".to_owned()));
+                }
+                super::node::to_json(&object)
+            };
+            if let Some(json) = json {
+                value = json?;
+            }
+        }
         if let Some(function) = self.function.as_mut() {
             value = function(0, vec![Value::String(key.clone()), value])?;
         }

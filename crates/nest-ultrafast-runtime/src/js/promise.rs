@@ -222,6 +222,99 @@ pub fn promise_all(iterable: &Value) -> Value {
     Value::Promise(result)
 }
 
+/// `Promise.allSettled(iterable)` for an array: every item resolved and subscribed to in
+/// order, as `Promise.all`; the result holds `{ status: 'fulfilled', value }` or `{ status:
+/// 'rejected', reason }` per item once all have settled. A reason is the thrown string
+/// itself, else the caught error as a value (its `message`/`name`/`String()` read as a
+/// caught error's are). A refusal of nest-ultrafast rejects the result instead: it must
+/// reach the client.
+pub fn promise_all_settled(iterable: &Value) -> Value {
+    let items = match items_of(iterable) {
+        Ok(items) => items,
+        Err(rejected) => return rejected,
+    };
+    let result = Promise::pending();
+    let shared = Arc::new(Mutex::new(AllState {
+        values: vec![Value::Undefined; items.len()],
+        remaining: 1,
+    }));
+    let finish = |shared: &Arc<Mutex<AllState>>, result: &Arc<Promise>| {
+        let done = {
+            let mut state = lock(shared);
+            state.remaining -= 1;
+            (state.remaining == 0).then(|| state.values.clone())
+        };
+        if let Some(values) = done {
+            resolve(result, Value::array(values));
+        }
+    };
+    for (index, item) in items.into_iter().enumerate() {
+        lock(&shared).remaining += 1;
+        let (shared, result) = (Arc::clone(&shared), Arc::clone(&result));
+        to_promise(item).then(move |settled| {
+            let entry = match settled {
+                Ok(value) => {
+                    Value::object(vec![("status", Value::str("fulfilled")), ("value", value)])
+                }
+                Err(Thrown::Unsupported(what)) => {
+                    result.settle(Err(Thrown::Unsupported(what)));
+                    return;
+                }
+                Err(Thrown::String(text)) => Value::object(vec![
+                    ("status", Value::str("rejected")),
+                    ("reason", Value::String(text)),
+                ]),
+                Err(thrown) => Value::object(vec![
+                    ("status", Value::str("rejected")),
+                    ("reason", crate::exception::caught(thrown)),
+                ]),
+            };
+            lock(&shared).values[index] = entry;
+            finish(&shared, &result);
+        });
+    }
+    finish(&shared, &result);
+    Value::Promise(result)
+}
+
+/// `Promise.race(iterable)` for an array: settles as the first item to settle (each is
+/// resolved and subscribed to in order); an empty array never settles.
+pub fn promise_race(iterable: &Value) -> Value {
+    let items = match items_of(iterable) {
+        Ok(items) => items,
+        Err(rejected) => return rejected,
+    };
+    let result = Promise::pending();
+    for item in items {
+        let result = Arc::clone(&result);
+        to_promise(item).then(move |settled| match settled {
+            Ok(value) => resolve(&result, value),
+            Err(thrown) => result.settle(Err(thrown)),
+        });
+    }
+    Value::Promise(result)
+}
+
+/// The items of the array a combinator gets; a rejected promise with V8's `TypeError`
+/// for anything else (the frontend accepts array-typed arguments only).
+fn items_of(iterable: &Value) -> Result<Vec<Value>, Value> {
+    match iterable {
+        Value::Array(items) => Ok(items.borrow().clone()),
+        other => {
+            let what = match other {
+                Value::Undefined => "undefined",
+                Value::Null => "null",
+                _ => "object",
+            };
+            let message =
+                format!("{what} is not iterable (cannot read property Symbol(Symbol.iterator))");
+            Err(Value::Promise(Promise::settled(Err(
+                TypeError(message).into()
+            ))))
+        }
+    }
+}
+
 struct AllState {
     values: Vec<Value>,
     remaining: usize,

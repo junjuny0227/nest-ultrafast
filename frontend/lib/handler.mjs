@@ -40,7 +40,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
+import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageOfMetadataKey } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -1798,6 +1798,7 @@ class Compiler {
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
     // `Math.PI`, `Number.MAX_SAFE_INTEGER`: constants of the standard library.
     const constant = constantOf(this.checker, this.program, node);
+    if (typeof constant === 'string') return this.string(node, constant);
     if (constant !== undefined) return { kind: 'number', value: String(constant) };
     const enumValue = this.enumMember(node);
     if (enumValue) return enumValue;
@@ -2481,6 +2482,12 @@ class Compiler {
     if (found.id === 'JSON.parse' && node.arguments.length > 1) {
       throw new Unsupported(node.arguments[1], 'a reviver of `JSON.parse()` is not supported yet', SUBSET_HELP);
     }
+    // Node's built-ins: the forms nest-ultrafast reproduces.
+    if (found.path && isWin32Path(this.checker, receiver)) {
+      throw new Unsupported(where, `\`path.win32.${found.id.slice('path.'.length)}()\` is not supported: only the POSIX functions of \`node:path\` are`, SUBSET_HELP);
+    }
+    const extra = { 'crypto.randomBytes': [1, 'a callback of `randomBytes()` is not supported yet: call it without one'], 'crypto.createHash': [1, 'options of `createHash()` are not supported yet'], 'crypto.createHmac': [2, 'options of `createHmac()` are not supported yet'] }[found.id];
+    if (extra && node.arguments.length > extra[0]) throw new Unsupported(node.arguments[extra[0]], extra[1], SUBSET_HELP);
     const iterated = ['new Map', 'new Set', 'Array.from', 'Object.fromEntries'].includes(found.id) ? node.arguments?.[0] : undefined;
     if (iterated) this.checkIteratedArgument(iterated);
     const call = { kind: 'builtin', id: found.id, args: [], callee: callee.getText(), prototypes: [] };
@@ -2826,11 +2833,16 @@ class Compiler {
       if (args.length !== 1) throw new Unsupported(node, '`Promise.all()` takes one array here', PROMISE_HELP);
       return { kind: 'call', callee: 'Promise.all', args: [this.promiseArray(args[0])] };
     }
+    // `Promise.allSettled(array)`, `Promise.race(array)`: a built-in of the registry.
+    if (name === 'allSettled' || name === 'race') {
+      if (args.length !== 1) throw new Unsupported(node, `\`Promise.${name}()\` takes one array here`, PROMISE_HELP);
+      return { kind: 'builtin', id: `Promise.${name}`, args: [this.promiseArray(args[0], `Promise.${name}`)], callee: `Promise.${name}`, prototypes: [] };
+    }
     throw new Unsupported(node, `\`Promise.${name}()\` is not supported yet`, PROMISE_HELP);
   }
 
-  /** The argument of `Promise.all`: an array literal or `array.map(callback)` of promises. */
-  promiseArray(node) {
+  /** The argument of `Promise.all` (and its kin): an array literal or `array.map(callback)` of promises. */
+  promiseArray(node, combinator = 'Promise.all') {
     node = unwrap(node);
     if (ts.isArrayLiteralExpression(node)) {
       return {
@@ -2855,7 +2867,7 @@ class Compiler {
     ) {
       return this.arrayCall(node, callee, 'map', { promiseCallback: true });
     }
-    if (!this.isArray(node)) throw new Unsupported(node, '`Promise.all()` takes an array here', PROMISE_HELP);
+    if (!this.isArray(node)) throw new Unsupported(node, `\`${combinator}()\` takes an array here`, PROMISE_HELP);
     return this.expression(node);
   }
 
@@ -3605,7 +3617,7 @@ export function findMethod(classDeclaration, name, checker = null) {
 }
 
 const SUBSET_HELP =
-  'nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, `push`/`find`/`findIndex`/`filter`/`map` on arrays, `String()`, `Number()`, `JSON.stringify()`, `Promise.resolve()`, `Promise.all()`, `console.log()` and `randomUUID()` of `node:crypto`';
+  "nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, and calls of JavaScript's standard library: string, number and `Math` functions, `Date`, `Map`/`Set` and their iteration, array methods with arrow callbacks (`map`, `filter`, `reduce`, `sort`, ...), `Object.keys`/`values`/`entries`/`fromEntries`, `JSON.parse`/`stringify`, `Promise.all`/`allSettled`/`race`/`resolve`, `console.log()`, and Node's `Buffer`, `node:path`, `process.cwd()`, `URL`/`URLSearchParams` and `createHash`/`createHmac`/`randomBytes`/`randomUUID` of `node:crypto`; regular expressions and locale-dependent (`Intl`, `toLocale*`) methods are not translated yet";
 const PROMISE_HELP =
   'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';

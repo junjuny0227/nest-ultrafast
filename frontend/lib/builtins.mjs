@@ -26,7 +26,12 @@
 
 import ts from 'typescript';
 
-/** The built-ins the runtime implements, by id. */
+/**
+ * The built-ins the runtime implements, by id. Node's (M12 slice 5) are declared in
+ * @types/node: functions of `node:crypto` and `node:path` by module (`crypto.createHash`,
+ * `path.join`), classes by name (`Hash.prototype.update`, `new URL`), `Buffer` and
+ * `process` by their global (`Buffer.from`, `process.cwd`).
+ */
 export const SUPPORTED = new Set([
   'String.prototype.at',
   'String.prototype.charAt',
@@ -176,6 +181,62 @@ export const SUPPORTED = new Set([
   'encodeURIComponent',
   'isFinite',
   'parseFloat',
+  'crypto.createHash',
+  'crypto.createHmac',
+  'crypto.randomBytes',
+  'crypto.timingSafeEqual',
+  'Hash.prototype.update',
+  'Hash.prototype.digest',
+  'Hmac.prototype.update',
+  'Hmac.prototype.digest',
+  'Buffer.from',
+  'Buffer.alloc',
+  'Buffer.concat',
+  'Buffer.byteLength',
+  'Buffer.isBuffer',
+  'Buffer.prototype.toString',
+  'Buffer.prototype.toJSON',
+  'Buffer.prototype.equals',
+  'Buffer.prototype.subarray',
+  'Buffer.prototype.slice',
+  'Buffer.prototype.readUInt8',
+  'Buffer.prototype.readUInt16LE',
+  'Buffer.prototype.readUInt16BE',
+  'Buffer.prototype.readUInt32LE',
+  'Buffer.prototype.readUInt32BE',
+  'Buffer.prototype.readUint8',
+  'Buffer.prototype.readUint16LE',
+  'Buffer.prototype.readUint16BE',
+  'Buffer.prototype.readUint32LE',
+  'Buffer.prototype.readUint32BE',
+  'Buffer.prototype.readInt8',
+  'Buffer.prototype.readInt16LE',
+  'Buffer.prototype.readInt16BE',
+  'Buffer.prototype.readInt32LE',
+  'Buffer.prototype.readInt32BE',
+  'path.basename',
+  'path.dirname',
+  'path.extname',
+  'path.isAbsolute',
+  'path.join',
+  'path.normalize',
+  'path.relative',
+  'path.resolve',
+  'process.cwd',
+  'new URL',
+  'URL.canParse',
+  'URL.prototype.toString',
+  'URL.prototype.toJSON',
+  'new URLSearchParams',
+  'URLSearchParams.prototype.append',
+  'URLSearchParams.prototype.delete',
+  'URLSearchParams.prototype.get',
+  'URLSearchParams.prototype.getAll',
+  'URLSearchParams.prototype.has',
+  'URLSearchParams.prototype.set',
+  'URLSearchParams.prototype.toString',
+  'Promise.allSettled',
+  'Promise.race',
 ]);
 
 /** Interfaces of lib.*.d.ts that describe one object, not a prototype. */
@@ -256,6 +317,11 @@ const PRIMITIVE = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFla
  */
 const RECEIVER_OBJECTS = new Map([
   ['Date', ['Date']],
+  ['Buffer', ['Buffer']],
+  ['Hash', ['Hash', 'Hmac']],
+  ['Hmac', ['Hash', 'Hmac']],
+  ['URL', ['URL']],
+  ['URLSearchParams', ['URLSearchParams']],
   ['Map', ['Map', 'ReadonlyMap']],
   ['Set', ['Set', 'ReadonlySet']],
   ['Iterator', ['MapIterator', 'SetIterator']],
@@ -264,7 +330,7 @@ const RECEIVER_OBJECTS = new Map([
  * Owners whose methods a receiver typed `any` does not resolve to: their names (`get`,
  * `set`, `has`, `next`) are common on other objects, so such a call stays a diagnostic.
  */
-const TYPED_ONLY = new Set(['Map', 'Set', 'Iterator']);
+const TYPED_ONLY = new Set(['Map', 'Set', 'Iterator', 'Buffer', 'Hash', 'Hmac', 'URL', 'URLSearchParams']);
 
 /** The lib types `for...of`, spreads, array patterns and `Array.from` iterate here besides arrays and strings. */
 const ITERABLE_OBJECTS = new Set(['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'MapIterator', 'SetIterator']);
@@ -297,14 +363,78 @@ function isDefaultLibrary(program, declaration) {
   return Boolean(declaration && program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
 }
 
+/** Whether `declaration` is in Node's type declarations (`@types/node`). */
+function isNodeTypes(declaration) {
+  return Boolean(declaration && declaration.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@types/node/'));
+}
+
+/** The Node modules whose functions are ids of their own (`crypto.createHash`). */
+const NODE_MODULES = new Set(['crypto']);
+
+/**
+ * The id of a built-in of Node that `declaration` (in @types/node) declares: a function of
+ * a module (`crypto.createHash`), a member of a class (`new URL`, `URL.canParse`,
+ * `Hash.prototype.digest`), of `PlatformPath` (`path.join`), of `NodeJS.Process`
+ * (`process.cwd`), of `BufferConstructor` (`Buffer.from`) or of `Buffer`.
+ */
+function nodeIdOf(declaration) {
+  if (!isNodeTypes(declaration)) return null;
+  let moduleName = null;
+  for (let node = declaration.parent; node; node = node.parent) {
+    if (ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name)) {
+      moduleName = node.name.text.replace(/^node:/, '');
+      break;
+    }
+  }
+  const name = declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
+  if (ts.isFunctionDeclaration(declaration)) return name && NODE_MODULES.has(moduleName) ? { id: `${moduleName}.${name}`, method: false } : null;
+  const owner = declaration.parent;
+  if (owner && ts.isClassDeclaration(owner) && owner.name) {
+    const cls = owner.name.text;
+    if (ts.isConstructorDeclaration(declaration)) return { id: `new ${cls}`, method: false };
+    if (!name) return null;
+    if (declaration.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) return { id: `${cls}.${name}`, method: false };
+    return { id: `${cls}.prototype.${name}`, method: true, owner: cls };
+  }
+  if (owner && ts.isInterfaceDeclaration(owner)) {
+    const iface = owner.name.text;
+    if (iface === 'BufferConstructor' && ts.isConstructSignatureDeclaration(declaration)) return { id: 'new Buffer', method: false };
+    if (!name) return null;
+    if (iface === 'PlatformPath') return { id: `path.${name}`, method: false, path: true };
+    if (iface === 'Process') return { id: `process.${name}`, method: false };
+    if (iface === 'BufferConstructor') return { id: `Buffer.${name}`, method: false };
+    if (iface === 'Buffer') return { id: `Buffer.prototype.${name}`, method: true, owner: 'Buffer' };
+  }
+  return null;
+}
+
+/**
+ * Whether `receiver` (of `receiver.join(...)`, `receiver.sep`) is `path.win32`: its
+ * functions are typed like the POSIX ones but differ, and are not reproduced.
+ */
+export function isWin32Path(checker, receiver) {
+  if (!receiver) return false;
+  if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'win32') return true;
+  let symbol = checker.getSymbolAtLocation(receiver);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  return symbol?.getName() === 'win32' && isNodeTypes(symbol.declarations?.[0]);
+}
+
 /**
  * The id of the built-in `declaration` declares (a member of a lib.*.d.ts interface or
  * a global function), with whether it is a prototype method; null for anything else.
  */
 function idOf(program, declaration) {
-  if (!isDefaultLibrary(program, declaration)) return null;
+  if (!isDefaultLibrary(program, declaration)) return nodeIdOf(declaration);
   if (ts.isFunctionDeclaration(declaration) && declaration.name) return { id: declaration.name.text, method: false };
   const owner = declaration.parent;
+  // `declare var URL: { new (...): URL; canParse(...): boolean }` (lib.dom.d.ts).
+  if (owner && ts.isTypeLiteralNode(owner) && ts.isVariableDeclaration(owner.parent) && ts.isIdentifier(owner.parent.name)) {
+    const variable = owner.parent.name.text;
+    if (ts.isConstructSignatureDeclaration(declaration)) return { id: `new ${variable}`, method: false };
+    const member = declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
+    return member ? { id: `${variable}.${member}`, method: false } : null;
+  }
   if (!owner || !ts.isInterfaceDeclaration(owner)) return null;
   const interfaceName = owner.name.text;
   const constructor = interfaceName.endsWith('Constructor') ? interfaceName.slice(0, -'Constructor'.length) : null;
@@ -346,7 +476,8 @@ export function receiverProblem(found, receiverType, program) {
     const names = RECEIVER_OBJECTS.get(found.owner);
     const parts = receiverType.isUnion() ? receiverType.types : [receiverType];
     const isOwner = (part) =>
-      part.flags & ts.TypeFlags.Any || (names.includes(part.symbol?.getName()) && part.symbol.declarations?.some((d) => isDefaultLibrary(program, d)));
+      part.flags & ts.TypeFlags.Any ||
+      (names.includes(part.symbol?.getName()) && part.symbol.declarations?.some((d) => isDefaultLibrary(program, d) || isNodeTypes(d)));
     if (parts.every(isOwner)) return null;
     const what = found.owner === 'Iterator' ? 'an iterator of a `Map` or a `Set`' : `a \`${found.owner}\``;
     return `\`${found.id}()\` is supported on ${what} only here; this receiver may be another value`;
@@ -364,9 +495,13 @@ export function receiverProblem(found, receiverType, program) {
   return `\`${found.id}()\` is supported on strings, numbers and booleans only yet; this receiver may be an object`;
 }
 
-/** The number a constant such as `Math.PI` reads, or undefined. */
+/** The number (or string: `path.sep`) a constant such as `Math.PI` reads, or undefined. */
 export function constantOf(checker, program, node) {
   const declaration = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node)?.declarations?.[0];
+  if (isNodeTypes(declaration) && ts.isPropertySignature(declaration) && ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === 'PlatformPath') {
+    if (ts.isPropertyAccessExpression(node) && isWin32Path(checker, node.expression)) return undefined;
+    return { sep: '/', delimiter: ':' }[declaration.name.getText()];
+  }
   if (!isDefaultLibrary(program, declaration) || !ts.isPropertySignature(declaration)) return undefined;
   const owner = declaration.parent;
   if (!ts.isInterfaceDeclaration(owner)) return undefined;

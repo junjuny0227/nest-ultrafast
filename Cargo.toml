@@ -19,6 +19,10 @@ base64 = "0.22"
 bytes = "1"
 clap = { version = "4", features = ["derive"] }
 hmac = "0.12"
+# ASCII-only IDNA (no Unicode tables): `url` refuses non-ASCII hosts, which the runtime
+# refuses itself (Node maps them with ICU's UTS #46 data).
+idna_adapter = "=1.0.0"
+md-5 = "0.10"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -27,6 +31,7 @@ serde_json = "1"
 sha1 = "0.10"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
+url = "2"
 
 # The engine is shipped as it is built here, stripped like the native backend's apps.
 [profile.release]

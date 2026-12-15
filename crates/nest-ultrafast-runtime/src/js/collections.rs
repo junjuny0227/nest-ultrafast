@@ -340,7 +340,7 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
     } else if object.cursor().is_some() {
         (ITERATOR_NAMES, "an iterator")
     } else {
-        return None;
+        return super::node::property(object, key);
     };
     let name = key.to_string_lossy();
     Some(if names.contains(&name.as_str()) {

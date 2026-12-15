@@ -131,6 +131,137 @@ pub fn extname(path: &str) -> &str {
     &path[start_dot..end]
 }
 
+/// `path.basename(path, suffix)`, on UTF-16 code units as Node compares them.
+pub fn basename(path: &str, suffix: Option<&str>) -> String {
+    let path: Vec<u16> = path.encode_utf16().collect();
+    let slash = u16::from(b'/');
+    let mut start = 0usize;
+    let mut end: isize = -1;
+    let mut matched_slash = true;
+    if let Some(suffix) = suffix {
+        let suffix: Vec<u16> = suffix.encode_utf16().collect();
+        if !suffix.is_empty() && suffix.len() <= path.len() {
+            if suffix == path {
+                return String::new();
+            }
+            let mut ext_idx = suffix.len() as isize - 1;
+            let mut first_non_slash_end: isize = -1;
+            for i in (0..path.len()).rev() {
+                let code = path[i];
+                if code == slash {
+                    if !matched_slash {
+                        start = i + 1;
+                        break;
+                    }
+                } else {
+                    if first_non_slash_end == -1 {
+                        matched_slash = false;
+                        first_non_slash_end = i as isize + 1;
+                    }
+                    if ext_idx >= 0 {
+                        if code == suffix[ext_idx as usize] {
+                            ext_idx -= 1;
+                            if ext_idx == -1 {
+                                end = i as isize;
+                            }
+                        } else {
+                            ext_idx = -1;
+                            end = first_non_slash_end;
+                        }
+                    }
+                }
+            }
+            if start as isize == end {
+                end = first_non_slash_end;
+            } else if end == -1 {
+                end = path.len() as isize;
+            }
+            return units(&path, start, end);
+        }
+    }
+    for i in (0..path.len()).rev() {
+        if path[i] == slash {
+            if !matched_slash {
+                start = i + 1;
+                break;
+            }
+        } else if end == -1 {
+            matched_slash = false;
+            end = i as isize + 1;
+        }
+    }
+    if end == -1 {
+        return String::new();
+    }
+    units(&path, start, end)
+}
+
+/// `path.slice(start, end)` of code units (`end < start` is empty).
+fn units(path: &[u16], start: usize, end: isize) -> String {
+    let end = end.max(0) as usize;
+    if end <= start {
+        return String::new();
+    }
+    String::from_utf16_lossy(&path[start..end])
+}
+
+/// `path.relative(from, to)` with `cwd` as `process.cwd()`.
+pub fn relative(cwd: &str, from: &str, to: &str) -> String {
+    if from == to {
+        return String::new();
+    }
+    let from: Vec<u16> = resolve(cwd, &[from]).encode_utf16().collect();
+    let to: Vec<u16> = resolve(cwd, &[to]).encode_utf16().collect();
+    if from == to {
+        return String::new();
+    }
+    let slash = u16::from(b'/');
+    let from_start = 1;
+    let from_end = from.len();
+    let from_len = from_end - from_start;
+    let to_start = 1;
+    let to_len = to.len() - to_start;
+    let length = from_len.min(to_len);
+    let mut last_common_sep: isize = -1;
+    let mut i = 0;
+    while i < length {
+        let from_code = from[from_start + i];
+        if from_code != to[to_start + i] {
+            break;
+        } else if from_code == slash {
+            last_common_sep = i as isize;
+        }
+        i += 1;
+    }
+    if i == length {
+        if to_len > length {
+            if to[to_start + i] == slash {
+                return String::from_utf16_lossy(&to[to_start + i + 1..]);
+            }
+            if i == 0 {
+                return String::from_utf16_lossy(&to[to_start + i..]);
+            }
+        } else if from_len > length {
+            if from[from_start + i] == slash {
+                last_common_sep = i as isize;
+            } else if i == 0 {
+                last_common_sep = 0;
+            }
+        }
+    }
+    let mut out = String::new();
+    let mut i = (from_start as isize + last_common_sep + 1) as usize;
+    while i <= from_end {
+        if i == from_end || from[i] == slash {
+            out.push_str(if out.is_empty() { ".." } else { "/.." });
+        }
+        i += 1;
+    }
+    let rest = (to_start as isize + last_common_sep) as usize;
+    out.push_str(&String::from_utf16_lossy(&to[rest..]));
+    out
+}
+
 /// `normalizeString(path, allowAboveRoot, '/')` of Node's `path` module.
 fn normalize_string(path: &str, allow_above_root: bool) -> String {
     let bytes = path.as_bytes();

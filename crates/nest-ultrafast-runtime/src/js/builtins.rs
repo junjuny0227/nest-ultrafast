@@ -174,6 +174,62 @@ pub const IDS: &[&str] = &[
     "encodeURIComponent",
     "isFinite",
     "parseFloat",
+    "crypto.createHash",
+    "crypto.createHmac",
+    "crypto.randomBytes",
+    "crypto.timingSafeEqual",
+    "Hash.prototype.update",
+    "Hash.prototype.digest",
+    "Hmac.prototype.update",
+    "Hmac.prototype.digest",
+    "Buffer.from",
+    "Buffer.alloc",
+    "Buffer.concat",
+    "Buffer.byteLength",
+    "Buffer.isBuffer",
+    "Buffer.prototype.toString",
+    "Buffer.prototype.toJSON",
+    "Buffer.prototype.equals",
+    "Buffer.prototype.subarray",
+    "Buffer.prototype.slice",
+    "Buffer.prototype.readUInt8",
+    "Buffer.prototype.readUInt16LE",
+    "Buffer.prototype.readUInt16BE",
+    "Buffer.prototype.readUInt32LE",
+    "Buffer.prototype.readUInt32BE",
+    "Buffer.prototype.readUint8",
+    "Buffer.prototype.readUint16LE",
+    "Buffer.prototype.readUint16BE",
+    "Buffer.prototype.readUint32LE",
+    "Buffer.prototype.readUint32BE",
+    "Buffer.prototype.readInt8",
+    "Buffer.prototype.readInt16LE",
+    "Buffer.prototype.readInt16BE",
+    "Buffer.prototype.readInt32LE",
+    "Buffer.prototype.readInt32BE",
+    "path.basename",
+    "path.dirname",
+    "path.extname",
+    "path.isAbsolute",
+    "path.join",
+    "path.normalize",
+    "path.relative",
+    "path.resolve",
+    "process.cwd",
+    "new URL",
+    "URL.canParse",
+    "URL.prototype.toString",
+    "URL.prototype.toJSON",
+    "new URLSearchParams",
+    "URLSearchParams.prototype.append",
+    "URLSearchParams.prototype.delete",
+    "URLSearchParams.prototype.get",
+    "URLSearchParams.prototype.getAll",
+    "URLSearchParams.prototype.has",
+    "URLSearchParams.prototype.set",
+    "URLSearchParams.prototype.toString",
+    "Promise.allSettled",
+    "Promise.race",
 ];
 
 /// Calls built-in `id` with `this` (a prototype method's receiver) and `args`. `callee`
@@ -241,6 +297,11 @@ fn method(
     callbacks: &mut Callbacks<'_>,
 ) -> Result<Value, Thrown> {
     let name = id.rsplit('.').next().unwrap_or(id);
+    if let Value::Object(object) = this
+        && object.borrow().node().is_some()
+    {
+        return super::node::method(name, this, args, callee);
+    }
     let ported = match this {
         Value::Array(items) => arrays::method(name, this, items, args, mapped, callbacks)?,
         Value::Object(_) if this.date_value().is_some() => date::method(name, this, args)?,
@@ -538,6 +599,9 @@ fn function(id: &str, args: &[Value]) -> Result<Value, Thrown> {
         "decodeURIComponent" => uri::decode_uri_component(&arg(args, 0).to_js_string()?)
             .map(Value::String)
             .ok_or_else(uri_error),
-        _ => Err(Thrown::unsupported(format!("the built-in `{id}`"))),
+        "Promise.allSettled" => Ok(super::promise::promise_all_settled(&arg(args, 0))),
+        "Promise.race" => Ok(super::promise::promise_race(&arg(args, 0))),
+        _ => super::node::function(id, args)
+            .unwrap_or_else(|| Err(Thrown::unsupported(format!("the built-in `{id}`")))),
     }
 }

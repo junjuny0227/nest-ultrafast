@@ -48,6 +48,9 @@ pub fn console_error(args: &[Value]) -> Result<Value, Thrown> {
 /// reproduced, and a first argument with a `%` directive (`%s` and `%o` print an
 /// error with other options).
 fn printable(args: &[Value]) -> Result<(), Thrown> {
+    if let Some(why) = args.iter().find_map(super::node::unprintable) {
+        return Err(Thrown::unsupported(why));
+    }
     let mut errors = args.iter().filter_map(caught);
     let Some(first) = errors.next() else {
         return Ok(());
@@ -380,6 +383,12 @@ impl Ctx {
         // `Invalid Date`, at any depth.
         if let Some(time) = value.date_value() {
             return JsString::from(super::date::inspect(time).as_str());
+        }
+        // `Buffer.prototype[inspect.custom]`, at any depth.
+        if let Value::Object(object) = value
+            && let Some(text) = super::node::inspect_buffer(&object.borrow())
+        {
+            return JsString::from(text.as_str());
         }
         if let Some(thrown) = caught(value) {
             return self.format_error(&thrown, address, recurse_times);

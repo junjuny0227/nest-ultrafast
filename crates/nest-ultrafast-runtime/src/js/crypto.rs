@@ -31,6 +31,10 @@ fn format_uuid(mut bytes: [u8; 16]) -> String {
 
 /// Fills `bytes` from `/dev/urandom` (Linux and macOS), the source Node's OpenSSL
 /// seeds from. A machine without it gets a 500 rather than predictable identifiers.
+pub fn fill_random(bytes: &mut [u8]) -> Result<(), Thrown> {
+    random_bytes(bytes)
+}
+
 fn random_bytes(bytes: &mut [u8]) -> Result<(), Thrown> {
     std::fs::File::open("/dev/urandom")
         .and_then(|mut file| file.read_exact(bytes))

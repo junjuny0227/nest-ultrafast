@@ -693,6 +693,18 @@ fn builtin_lists_agree() {
                 Some("Boolean") => Value::Bool(true),
                 Some("Date") => Value::date(0.0),
                 Some("Array") => Value::array(Vec::new()),
+                Some("Buffer") => js::node::buffer(vec![1, 2, 3, 4]),
+                Some("Hash" | "Hmac") => {
+                    js::builtins::call("crypto.createHash", None, &[Value::str("md5")], "x", &[])
+                        .unwrap()
+                }
+                Some("URL") => {
+                    js::builtins::call("new URL", None, &[Value::str("http://a/")], "x", &[])
+                        .unwrap()
+                }
+                Some("URLSearchParams") => {
+                    js::builtins::call("new URLSearchParams", None, &[], "x", &[]).unwrap()
+                }
                 _ => Value::str("a"),
             });
         let result = js::builtins::call(id, this.as_ref(), &[], "x.f", &[]);

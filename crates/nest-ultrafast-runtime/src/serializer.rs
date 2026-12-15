@@ -112,6 +112,15 @@ fn transform_value(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, T
         Value::Object(_) if value.date_value().is_some() => {
             Ok(Value::date(value.date_value().unwrap_or(f64::NAN)))
         }
+        // `value instanceof Buffer`: `Buffer.from(value)`.
+        Value::Object(object) if object.borrow().node().is_some() => {
+            match js::node::bytes_of(value) {
+                Some(bytes) => Ok(js::node::buffer(bytes)),
+                None => Err(Thrown::unsupported(
+                    "a `URL`, `URLSearchParams` or `Hash` in a response that `ClassSerializerInterceptor` transforms".to_owned(),
+                )),
+            }
+        }
         Value::Object(object)
             if {
                 let object = object.borrow();

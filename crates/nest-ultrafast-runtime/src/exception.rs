@@ -497,6 +497,8 @@ fn not_reproduced(error: &JsError) -> String {
 fn error_class(text: &str) -> &str {
     let head = text.lines().next().unwrap_or("");
     let name = head.split_once(": ").map_or(head, |(name, _)| name);
+    // Node's errors put their code after the name: `TypeError [ERR_INVALID_ARG_TYPE]: ...`.
+    let name = name.split_once(" [").map_or(name, |(name, _)| name);
     match name {
         "TypeError" | "RangeError" | "SyntaxError" | "ReferenceError" | "URIError"
         | "EvalError" | "JsonWebTokenError" | "TokenExpiredError" | "NotBeforeError" => name,

@@ -14,6 +14,7 @@
 //! `tests/js_semantics.rs` checks these against a real Node.js process.
 
 pub mod arrays;
+pub mod buffer;
 pub mod builtins;
 mod case_table;
 pub mod class;
@@ -22,6 +23,7 @@ pub mod crypto;
 pub mod date;
 pub mod inspect;
 pub mod json;
+pub mod node;
 pub mod number;
 pub mod number_format;
 pub mod objects;
@@ -33,6 +35,7 @@ pub mod string_methods;
 pub mod syntax;
 pub mod timers;
 pub mod uri;
+pub mod url;
 mod value;
 
 pub use class::{Class, Getter, Transform};
@@ -145,7 +148,8 @@ pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Resul
             let (own, plain, getter) = {
                 let target = target.borrow();
                 let own = target.get(&JsString::from(key)).is_some();
-                let getter = target.class().and_then(|class| class.getter(key)).is_some();
+                let getter = target.class().and_then(|class| class.getter(key)).is_some()
+                    || target.node().is_some();
                 (own, target.is_plain(), getter)
             };
             if own || plain || getter {
@@ -308,6 +312,11 @@ pub fn set(object: &Value, key: &str, value: Value) -> Result<(), Thrown> {
             if let Some(error) = getter_only(&target, &key) {
                 return Err(error.into());
             }
+            if target.node().is_some() || target.thrown().is_some() {
+                return Err(Thrown::unsupported(format!(
+                    "setting `{key}` on a built-in object of Node (a `Buffer`, `URL`, ...) or a caught error"
+                )));
+            }
             target.set(key, value);
             Ok(())
         }
@@ -347,6 +356,15 @@ pub fn put(target: &mut Object, key: &str, value: Value) {
 /// An object literal's `...source`: the own enumerable properties of `source`
 /// (`CopyDataProperties`). `null`, `undefined`, numbers and booleans have none.
 pub fn spread_into(target: &mut Object, source: &Value) {
+    if let Some(bytes) = node::bytes_of(source) {
+        for (index, byte) in bytes.into_iter().enumerate() {
+            target.set(
+                JsString::from(index.to_string().as_str()),
+                Value::Number(f64::from(byte)),
+            );
+        }
+        return;
+    }
     match source {
         Value::Object(object) => {
             let entries: Vec<(JsString, Value)> = object

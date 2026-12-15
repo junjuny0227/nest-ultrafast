@@ -11,12 +11,15 @@ license.workspace = true
 base64.workspace = true
 bytes.workspace = true
 hmac.workspace = true
+idna_adapter.workspace = true
+md-5.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+url.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

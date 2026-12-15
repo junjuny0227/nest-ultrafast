@@ -127,6 +127,8 @@ pub enum ClassRef {
     },
     /// An iterator of a `Map` or a `Set` (`map.keys()`, `set.values()`, ...).
     Iterator(super::collections::Cursor),
+    /// A built-in object of Node: a `Buffer`, a `Hash`, a `URL`, ... ([`super::node`]).
+    Node(super::node::NodeObject),
 }
 
 impl Object {
@@ -171,7 +173,8 @@ impl Object {
                 | ClassRef::Injected(_)
                 | ClassRef::Date(_)
                 | ClassRef::Collection { .. }
-                | ClassRef::Iterator(_),
+                | ClassRef::Iterator(_)
+                | ClassRef::Node(_),
             )
             | None => None,
         }
@@ -237,6 +240,30 @@ impl Object {
             properties: Vec::new(),
             null_prototype: false,
             class: Some(ClassRef::Iterator(cursor)),
+        }
+    }
+
+    /// A built-in object of Node ([`super::node`]).
+    pub fn node_object(node: super::node::NodeObject) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Node(node)),
+        }
+    }
+
+    /// The internal slot of a built-in object of Node, if the object is one.
+    pub fn node(&self) -> Option<&super::node::NodeObject> {
+        match &self.class {
+            Some(ClassRef::Node(node)) => Some(node),
+            _ => None,
+        }
+    }
+
+    pub fn node_mut(&mut self) -> Option<&mut super::node::NodeObject> {
+        match &mut self.class {
+            Some(ClassRef::Node(node)) => Some(node),
+            _ => None,
         }
     }
 
@@ -322,6 +349,10 @@ impl Object {
                     | ClassRef::Stack(_)
                     | ClassRef::Response(_)
                     | ClassRef::Injected(_)
+                    // A `Buffer` has its indices, a `Hash` the properties of a stream.
+                    | ClassRef::Node(
+                        super::node::NodeObject::Buffer(_) | super::node::NodeObject::Hash(_)
+                    )
             )
         )
     }
@@ -559,6 +590,17 @@ impl Value {
             }
             Value::Object(object) => {
                 let object = object.borrow();
+                if let Some(text) = super::node::to_string(&object) {
+                    return Ok(text);
+                }
+                if let Some(thrown) = object.thrown() {
+                    // `String(reason)` of a caught error held in a value.
+                    return match thrown.read(crate::exception::CaughtRead::String) {
+                        Ok(Value::String(text)) => Ok(text),
+                        Ok(_) => Ok(JsString::new()),
+                        Err(refused) => Err(TypeError::refusal(&refused)),
+                    };
+                }
                 match object.date_value() {
                     // `Date.prototype.toString`: local time, reproduced in UTC only.
                     Some(time) => JsString::from(

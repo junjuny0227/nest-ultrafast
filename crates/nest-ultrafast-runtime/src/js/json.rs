@@ -25,6 +25,24 @@ fn write_value(
         }
         return Ok(true);
     }
+    // `toJSON()` of a `Buffer` (`{ type, data }`) or a `URL` (its href).
+    if let Value::Object(object) = value {
+        let json = {
+            let object = object.borrow();
+            if object.thrown().is_some() {
+                Some(Err(crate::exception::Thrown::unsupported(
+                    "a caught error in JSON".to_owned(),
+                )))
+            } else {
+                super::node::to_json(&object)
+            }
+        };
+        match json {
+            Some(Ok(json)) => return write_value(&json, out, stack),
+            Some(Err(refused)) => return Err(TypeError::refusal(&refused)),
+            None => {}
+        }
+    }
     if let Some(address) = value.address() {
         if stack.contains(&address) {
             return Err(TypeError(
