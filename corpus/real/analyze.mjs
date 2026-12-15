@@ -29,10 +29,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 544d7df, the file the M11 auth round started from;
- * results.json is the same at cbba30b, the 0.4.0 release).
+ * revision (measured at nest-ultrafast db01ad0 after M11, the file the M12 standard-library
+ * round started from; results.json is the same at the 0.5.0 release).
  */
-const BASELINE = 'cbba30b';
+const BASELINE = '6ddc6c5';
 const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
 if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
 const baseline = JSON.parse(shown.stdout);
