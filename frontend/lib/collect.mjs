@@ -276,7 +276,7 @@ class AppReader {
         const dynamic = this.dynamicModule(hostClass, node);
         if (dynamic === null) return;
         if (dynamic?.package) {
-          this.packageModule(dynamic);
+          this.packageModule(dynamic, hostClass, inner);
         } else if (dynamic) {
           this.module(dynamic.declaration, inner, dynamic);
         }
@@ -328,10 +328,10 @@ class AppReader {
    * of its own per call, with no metadata the application can see; the translator's
    * package module knows what it does (the IR's `package` record).
    */
-  packageModule({ call, declaration, package: { providers = [], ...record } }) {
+  packageModule({ call, declaration, package: { providers = [], imports = [], ...record } }, host = null, inner = []) {
     if (this.modules.has(call)) return;
     const metatype = this.ids.idOf(declaration);
-    this.modules.set(call, {
+    const ir = {
       id: this.ids.idFor(call, declaration.name.text),
       name: declaration.name.text,
       metatype,
@@ -347,7 +347,14 @@ class AppReader {
       enhancers: [],
       args: [],
       package: record,
-    });
+    };
+    this.modules.set(call, ir);
+    // The modules the call imports (`registerAsync({ imports })`): the dynamic module's
+    // own `imports`, read as the application's.
+    if (imports.length > 0) {
+      this.metadataList(host, ir, 'imports', imports, inner, []);
+      ir.dynamicImports = ir.imports.length;
+    }
   }
 
   /**
@@ -387,7 +394,10 @@ class AppReader {
     }
     if (owner && isFromPackage(owner)) {
       // A supported package's module: its package module reads the call.
-      const record = readPackageModule(this.project, bag, call, owner, callee.name.text);
+      // A package's `registerAsync()` makes an options provider and imports modules the
+      // way the application's own providers and imports are read.
+      const hooks = { factoryProvider: (token, fn, list, source) => this.factoryProvider(host, token, fn, list, [], source) };
+      const record = readPackageModule(this.project, bag, call, owner, callee.name.text, hooks);
       if (record) return { call, declaration: owner, package: record };
       if (record === null) return null;
     }
@@ -510,10 +520,23 @@ class AppReader {
       const existing = this.tokenOf(host, value);
       return existing && { kind: 'useExisting', token, existing, source };
     }
+    return this.factoryProvider(host, token, value, properties.get('inject'), locals, source);
+  }
+
+  /**
+   * `{ provide: token, useFactory: value, inject: list }` as IR (`list` may be
+   * undefined); null after a diagnostic. Also the options provider of a package's
+   * `registerAsync()` (`JwtModule`).
+   */
+  factoryProvider(host, token, value, list, locals, source) {
+    const { bag } = this;
+    const fail = (node, message) => {
+      bag.at(node, Code.MODULE_METADATA, message, { help: DI_HELP });
+      return null;
+    };
     const fn = unwrapExpression(value);
     if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return fail(value, '`useFactory` takes an arrow function or a function expression here');
     const inject = [];
-    const list = properties.get('inject');
     if (list) {
       const array = unwrapExpression(list);
       if (!ts.isArrayLiteralExpression(array)) return fail(list, '`inject` must be an array literal here');

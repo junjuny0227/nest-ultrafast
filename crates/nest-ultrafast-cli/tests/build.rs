@@ -407,7 +407,7 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/cats.controller.ts:64:28",
-            "the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class) or an HttpException class of @nestjs/common here",
+            "the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here",
         ),
         (
             "NU0003",

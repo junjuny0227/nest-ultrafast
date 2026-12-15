@@ -1057,17 +1057,20 @@ class Compiler {
     }
   }
 
-  /** `value instanceof X` for a class of the application, `Array` or an HttpException class. */
+  /** `value instanceof X` for a class of the application, `Array`, an HttpException class or a jsonwebtoken error class. */
   instanceOf(node) {
     const caught = ts.isIdentifier(unwrap(node.left)) ? this.localOf(unwrap(node.left)) : null;
     const value = caught?.kind === 'caught' ? { kind: 'local', name: caught.name } : this.expression(node.left);
     const right = unwrap(node.right);
     const fail = () => {
-      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class) or an HttpException class of @nestjs/common here', SUBSET_HELP);
+      throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
     };
     if (!ts.isIdentifier(right)) fail();
     if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
     if (this.isErrorClass(right)) return { kind: 'instanceOf', value, target: { kind: 'exception', name: right.text } };
+    // jsonwebtoken's errors, also as @nestjs/jwt re-exports them: what `JwtService` throws.
+    const jwtError = packageExport(this.checker, right, ['@nestjs/jwt', 'jsonwebtoken', '@types/jsonwebtoken']);
+    if (jwtError && JWT_ERRORS.includes(jwtError.name)) return { kind: 'instanceOf', value, target: { kind: 'exception', name: jwtError.name } };
     const declaration = classDeclarationOf(this.checker, right);
     if (!declaration) fail();
     if (isFromPackage(declaration)) {
@@ -2852,6 +2855,9 @@ function checkLoadOrder(project, scope, functions, bag) {
   return ok;
 }
 
+
+/** jsonwebtoken's error classes (`TokenExpiredError` and `NotBeforeError` extend `JsonWebTokenError`). */
+const JWT_ERRORS = ['JsonWebTokenError', 'TokenExpiredError', 'NotBeforeError'];
 const loadTimeReported = new Set();
 
 function compileEntity(project, declaration, id, bag) {

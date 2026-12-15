@@ -255,3 +255,15 @@ pub mod config {
         Absolute,
     }
 }
+
+/// `@nestjs/jwt`
+pub mod jwt {
+    pub const SPECIFIER: &str = "@nestjs/jwt";
+
+    /// The `JwtService` provider of one `JwtModule` (no factory data: it reads the
+    /// module's options at run time).
+    pub const SERVICE: &str = "JwtService";
+
+    /// The token of the module's options (`@Optional() @Inject(JWT_MODULE_OPTIONS)`).
+    pub const OPTIONS: &str = "JWT_MODULE_OPTIONS";
+}

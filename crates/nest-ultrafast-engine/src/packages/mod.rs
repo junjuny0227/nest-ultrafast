@@ -15,6 +15,7 @@
 mod cache_manager;
 mod config;
 mod event_emitter;
+mod jwt;
 mod observe;
 mod serve_static;
 
@@ -92,6 +93,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &event_emitter::EventEmitter,
     &observe::Observe,
     &config::Config,
+    &jwt::Jwt,
 ];
 
 /// The engine's support for package `index` of the program.

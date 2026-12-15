@@ -520,7 +520,7 @@ Other messages:
   (no Rust engine matches V8's syntax and matching rules, so no regex is approximated),
   ``` `==` is supported only against `null` or `undefined` (`x == null`) yet: ... ```
   (also `!=`; other operands go through JavaScript's abstract equality),
-  ``the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class) or an HttpException class of @nestjs/common here``,
+  ``the right side of `instanceof` must be a class of this application, `Array`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here``,
   ``` `instanceof User` is not supported: another class of this application is named `User` too ```,
   ``optional calls (`f?.()`) are not supported yet``,
   ``` optional chaining on the injected provider `this.users` is not supported yet ```,

@@ -12,8 +12,18 @@
 // A case with `"stdout": true` also compares what the server wrote to stdout while it
 // was answered (`console.log` in a handler or an event listener), from the request
 // until the output has been quiet for STDOUT_SETTLE_MS.
+//
+// A case with `"jwt": { "secret": "..." }` answers with JSON Web Tokens whose `iat` is
+// the second each server signed them in. Instead of a mask, each token in the body is
+// VERIFIED (HMAC with the case's secret, on both sides), its header compared as it is,
+// its claims compared in order and value except `iat`, `exp` and `nbf`; `iat` must lie
+// in the second range of that server's request, and `exp - iat` and `nbf - iat` must be
+// equal on both sides. Then the tokens are replaced by `<jwt #n>` and the rest compared
+// byte for byte; an `etag` header is checked to be Express's weak ETag of its own body
+// and left out (it hashes the token). See `compareJwt`.
 
 import { spawn, spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -72,7 +82,8 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
 
   let mismatches = 0;
   cases.forEach((testCase, i) => {
-    const differences = compare(mask(testCase, expected[i]), mask(testCase, actual[i]));
+    const jwt = compareJwt(testCase, mask(testCase, expected[i]), mask(testCase, actual[i]));
+    const differences = [...jwt.differences, ...compare(jwt.expected, jwt.actual)];
     if (differences.length === 0) {
       log(`   ok   ${testCase.name}`);
     } else {
@@ -207,10 +218,11 @@ function combine(responses) {
 
 function requestOne(port, { method, path: target, headers = {}, body }) {
   return new Promise((resolve, reject) => {
+    const sentAt = Date.now();
     const req = http.request({ host: '127.0.0.1', port, method, path: target, headers, agent: false }, (res) => {
       const chunks = [];
       res.on('data', (chunk) => chunks.push(chunk));
-      res.on('end', () => resolve({ status: res.statusCode, headers: normalizeHeaders(res.rawHeaders), body: Buffer.concat(chunks) }));
+      res.on('end', () => resolve({ status: res.statusCode, headers: normalizeHeaders(res.rawHeaders), body: Buffer.concat(chunks), window: [sentAt, Date.now()] }));
     });
     req.on('error', reject);
     req.end(body);
@@ -267,3 +279,97 @@ export function compare(expected, actual) {
 function show(value) {
   return value === undefined ? '(absent)' : JSON.stringify(value);
 }
+
+/** A JWS in compact form whose header is a JSON object (`eyJ` is `{"`). */
+const JWT_PATTERN = /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
+const JWT_HMAC = { HS256: 'sha256', HS384: 'sha384', HS512: 'sha512' };
+/** Claims that are seconds counted from the clock of the server that signed. */
+const JWT_TIME_CLAIMS = ['iat', 'exp', 'nbf'];
+
+/**
+ * The comparison of a case with `jwt: { secret }` (see the top of this file):
+ * `{ expected, actual, differences }`, the responses with their tokens replaced by
+ * `<jwt #n>` (and the checked `etag` left out) for `compare`, and what differs in the
+ * tokens themselves. Responses of other cases are returned as they are.
+ */
+export function compareJwt(testCase, expected, actual) {
+  if (!testCase.jwt) return { expected, actual, differences: [] };
+  const { secret } = testCase.jwt;
+  if (typeof secret !== 'string' || secret === '') throw new Error(`case ${testCase.name}: \`jwt.secret\` must be a non-empty string`);
+  const differences = [];
+  const sides = [['nest', expected], ['nest-ultrafast', actual]].map(([label, response]) => {
+    const text = response.body.toString();
+    const tokens = text.match(JWT_PATTERN) ?? [];
+    return { label, response, text, tokens: tokens.map((token) => readJwt(token, secret, label, response.window, differences)) };
+  });
+  const [e, a] = sides;
+  if (e.tokens.length !== a.tokens.length) {
+    differences.push(`jwt: nest answered ${e.tokens.length} token(s), nest-ultrafast ${a.tokens.length}`);
+  } else if (e.tokens.length === 0) {
+    differences.push('jwt: the case expects tokens, but neither answer has one');
+  }
+  e.tokens.forEach((x, n) => {
+    const y = a.tokens[n];
+    if (!x?.ok || !y?.ok) return;
+    if (x.header !== y.header) differences.push(`jwt #${n}: header: nest ${x.headerText}, nest-ultrafast ${y.headerText}`);
+    const [kx, ky] = [Object.keys(x.claims), Object.keys(y.claims)];
+    if (kx.join(',') !== ky.join(',')) differences.push(`jwt #${n}: claims in order: nest ${kx.join(',')}, nest-ultrafast ${ky.join(',')}`);
+    for (const key of kx) {
+      if (JWT_TIME_CLAIMS.includes(key) || !Object.hasOwn(y.claims, key)) continue;
+      const [vx, vy] = [JSON.stringify(x.claims[key]), JSON.stringify(y.claims[key])];
+      if (vx !== vy) differences.push(`jwt #${n}: claim ${key}: nest ${vx}, nest-ultrafast ${vy}`);
+    }
+    for (const key of ['exp', 'nbf']) {
+      if (!Object.hasOwn(x.claims, key) || !Object.hasOwn(y.claims, key)) continue;
+      // Relative to `iat` when there is one, else as they are.
+      const base = (claims) => (typeof claims.iat === 'number' ? claims.iat : 0);
+      const [dx, dy] = [x.claims[key] - base(x.claims), y.claims[key] - base(y.claims)];
+      if (dx !== dy) differences.push(`jwt #${n}: ${key} - iat: nest ${dx}, nest-ultrafast ${dy}`);
+    }
+  });
+  const replaced = ({ response, text, tokens }) => {
+    let n = 0;
+    const body = Buffer.from(text.replace(JWT_PATTERN, () => `<jwt #${n++}>`));
+    const headers = new Map(response.headers);
+    // Express's weak ETag hashes the body, token included: check it, then leave it out.
+    if (headers.has('etag')) {
+      const etag = `W/"${response.body.length.toString(16)}-${crypto.createHash('sha1').update(response.body).digest('base64').substring(0, 27)}"`;
+      if (headers.get('etag') === etag) headers.delete('etag');
+    }
+    return { ...response, headers, body, tokens };
+  };
+  return { expected: replaced(e), actual: replaced(a), differences };
+}
+
+/** A token of one side: verified with the case's secret, its claims within the request's seconds. */
+function readJwt(token, secret, label, window, differences) {
+  const [header, payload, signature] = token.split('.');
+  const fail = (why) => {
+    differences.push(`jwt: ${label}'s ${token.slice(0, 24)}...: ${why}`);
+    return { ok: false };
+  };
+  let parsedHeader;
+  let claims;
+  try {
+    parsedHeader = JSON.parse(Buffer.from(header, 'base64url').toString('latin1'));
+    claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch (error) {
+    return fail(`not JSON (${error.message})`);
+  }
+  const hash = JWT_HMAC[parsedHeader?.alg];
+  if (!hash) return fail(`algorithm ${JSON.stringify(parsedHeader?.alg)} is not one the comparison verifies (HS256, HS384, HS512)`);
+  const expected = crypto.createHmac(hash, secret).update(`${header}.${payload}`).digest('base64url');
+  if (signature !== expected) return fail("its signature does not verify with the case's secret");
+  if (claims === null || typeof claims !== 'object' || Array.isArray(claims)) return fail('its payload is no JSON object');
+  if (Object.hasOwn(claims, 'iat')) {
+    const [from, to] = window ?? [0, 0];
+    if (typeof claims.iat !== 'number' || claims.iat < Math.floor(from / 1000) || claims.iat > Math.floor(to / 1000)) {
+      return fail(`iat ${claims.iat} is not a second between the request (${Math.floor(from / 1000)}) and the answer (${Math.floor(to / 1000)})`);
+    }
+  }
+  for (const key of ['exp', 'nbf']) {
+    if (Object.hasOwn(claims, key) && typeof claims[key] !== 'number') return fail(`${key} is no number`);
+  }
+  return { ok: true, header, headerText: JSON.stringify(parsedHeader), claims };
+}
+

@@ -61,7 +61,10 @@
 // A module method's reader gets `context.provide(provider)` too: an IR provider
 // (`useFactory` with a factory compiled by `compileFactory`, frontend/lib/handler.mjs)
 // that the call's module provides besides what the translator's package module adds.
-// `@nestjs/config` makes its configuration factories so.
+// `@nestjs/config` makes its configuration factories so. `context.factoryProvider(token,
+// fn, inject)` reads `{ provide, useFactory, inject }` as the application's own custom
+// provider would be, and `context.imports(elements)` gives the call's module those
+// `imports` entries (`JwtModule.registerAsync()`).
 //
 // `versions` and `runtime` take the version specs of ../versions.mjs: a range
 // `>=a.b.c <x.y.z` of releases from the tested version to the next major (0.x: the next
@@ -80,12 +83,13 @@ import ts from 'typescript';
 import cacheManager from './cache-manager.mjs';
 import config from './config.mjs';
 import eventEmitter from './event-emitter.mjs';
+import jwt from './jwt.mjs';
 import observe from './observe.mjs';
 import serveStatic from './serve-static.mjs';
 import swagger from './swagger.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -104,7 +108,7 @@ export function packageOf(declaration) {
  * record, null after a diagnostic, or undefined when no registered package declares
  * the class (the caller reports it as before).
  */
-export function readPackageModule(project, bag, call, owner, method) {
+export function readPackageModule(project, bag, call, owner, method, hooks = {}) {
   const found = packageOf(owner);
   if (!found) return undefined;
   const { pkg, dir } = found;
@@ -122,11 +126,22 @@ export function readPackageModule(project, bag, call, owner, method) {
   }
   const problems = [];
   const providers = [];
-  const context = { project, bag, report: (node, message) => problems.push({ node, message }), provide: (provider) => providers.push(provider) };
+  const imports = [];
+  const context = {
+    project,
+    bag,
+    report: (node, message) => problems.push({ node, message }),
+    provide: (provider) => providers.push(provider),
+    // `{ provide: token, useFactory: fn, inject: list }`, read as the application's own
+    // custom provider (null after a diagnostic).
+    factoryProvider: (token, fn, list) => hooks.factoryProvider?.(token, fn, list, bag.source(fn)) ?? null,
+    // Entries of the dynamic module's `imports`, read as the application's.
+    imports: (elements) => imports.push(...elements),
+  };
   const options = reader(context, call);
   for (const { node, message } of problems) bag.at(node, Code.PACKAGE, message, { help: pkg.help });
   if (problems.length > 0 || options === null) return null;
-  return { specifier: pkg.specifier, version: readVersion(dir), export: name, method, options, providers };
+  return { specifier: pkg.specifier, version: readVersion(dir), export: name, method, options, providers, imports };
 }
 
 /**
