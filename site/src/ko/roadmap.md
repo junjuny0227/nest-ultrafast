@@ -68,17 +68,30 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 22. **`@nestjs/swagger` 인자의 과잉 거부**: 축약 속성, spread, 배열 요소, 문자열과 숫자의 `+`, 배열 리터럴 상수의 spread.
 23. **실제 앱 코퍼스 재측정**(`db01ad0`): 앱 7개의 진단이 1,095개에서 1,042개로, 나머지 34개의 `NU0010`이 302개에서 39개로 줄었고, 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m11-the-7-apps)). 차등 테스트는 앱 33개, 두 모드에서 1379/1379가 되었습니다. JSON Web Token은 마스킹하지 않고 검증해서 비교합니다([방법](./verification#json-web-tokens)).
 
+## M12: JavaScript 표준 라이브러리 {#m12}
+
+소유자는 2026-12-15에 다음 다섯 실행을 순서대로 정했습니다. 각각 검증을 마치면 따로 배포합니다. JavaScript 표준 라이브러리, Prisma와 TypeORM, `main.ts`의 코어 부트스트랩 호출, e-invoice-eu 끝까지, `@nestjs/schedule`과 `@nestjs/throttler`입니다. M12는 `main`에서 완료했고 아직 배포 전입니다.
+
+24. **표준 라이브러리 호출 레지스트리 하나.** 이름이 아니라 TypeScript가 호출 대상에 주는 선언으로 찾고, 모두가 IR 노드 하나(IR 22)와 LIR op 하나(LIR 16)를 쓰며, 의미는 두 백엔드가 링크하는 런타임에 있습니다([동작 방식](./how-it-works)).
+25. **문자열, 숫자, `Math`**(`stdlib-strings`): 로캘 데이터나 정규식이 필요 없는 문자열 메서드, 자릿수까지 같은 `toFixed`/`toPrecision`/`toString(radix)`, `Math.round`와 그 이웃, `Number.*`, URI 함수.
+26. **`Date`**(`stdlib-date`): UTC에서 정확하고, V8의 ISO 파서를 이식했습니다. 로컬 시간은 시간대가 UTC일 때만이고, 그 밖에는 로그를 남기는 500입니다([이유](./compatibility#behavior-that-is-not-reproduced)).
+27. **`Map`, `Set`과 순회**(`stdlib-collections`): 컬렉션이 바뀌는 동안에도 V8처럼 살아 있는 순회.
+28. **배열, `Object`, `JSON`**(`stdlib-arrays`): 콜백을 받는 배열 메서드, V8 TimSort의 이식, `Object.*`, replacer와 들여쓰기를 받는 `JSON.stringify`.
+29. **Node의 내장 기능**(`stdlib-node`): `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`, `Promise.allSettled`/`race`.
+30. **실제 앱 코퍼스 재측정**(`74bf5e1`): 앱 7개의 진단이 1,042개에서 905개로 줄었습니다. 추정 266곳에 대해 265곳이 풀렸고, 거기서 멈추던 본문은 이제 Prisma, TypeORM, 정규식에 닿습니다. 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m12-the-7-apps)). 차등 테스트는 앱 38개, 두 모드에서 3900/3900이 되었습니다.
+
+범위의 여섯 번째 부분인 정규식은 만들지 않았고, 정확한 거부로 남습니다. [지원하는 것과 거부하는 것](./compatibility#standard-library).
+
 ## 다음 {#next}
 
-다음 실행은 소유자가 정합니다. 후보는 M11 측정에서 나왔고, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)을 기준으로 순위를 매깁니다.
+소유자가 정한 순서이고, M12 측정에서 나왔으며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)을 향합니다.
 
-- **JavaScript 표준 라이브러리와 ORM.** 앱 7개의 진단 1,042개 중 548개가 "this call is not supported yet"입니다(문자열·배열·`Map`/`Set`·`Date`의 메서드, Prisma, TypeORM). 그다음은 패키지나 JavaScript 클래스의 `new`(90개)와 `find`/`filter`/`map` 콜백이 아닌 함수(84개)입니다.
-- **코어 부트스트랩 호출.** 대부분의 앱을 `main.ts`에서 멈추게 하는 것들입니다. `bootstrap()` 안의 다른 코드(앱 26개), Express의 `app.use()`/`app.set()`(12개), 진입 파일의 문장(10개).
-- **막는 앱 수 순서의 패키지**: `@nestjs/schedule`(24개), `@nestjs/throttler`(18개).
-- **값싼 인증 잔여 항목**: passport-anonymous, 여러 전략의 `AuthGuard([...])`(앱 2개), 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류.
-- **e-invoice-eu의 버전 하한.** 가장 가까운 앱(진단 29개, 외부 서비스 없음)은 `@nestjs/core` 12.5.0과 `@nestjs/swagger` 12.1.2를 설치해 하한 12.6.2와 12.1.3보다 낮습니다. 하한을 낮추려면 먼저 그 버전에서 차등 테스트가 필요합니다.
-- **M5가 남긴 것**: 세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너.
-- **`SwaggerModule.setup()`**: OpenAPI 문서를 제공할지. 그러려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다.
+- **M13: Prisma와 TypeORM**, 가능한 한 넓게. 앱 7개의 진단 905개 중 앞자리입니다. Prisma 285(canvhq 87, openclockwork 198), TypeORM 125(scrape-dojo 100, pwa-rss-reader 25)이고, "this call is not supported yet" 397개 중 270개, 거부된 콜백 103개 중 79개(`$transaction(async (tx) => ...)`)입니다.
+- **M14: 코어 부트스트랩 호출.** 대부분의 앱을 `main.ts`에서 멈추게 하는 것들입니다. `bootstrap()` 안의 다른 코드(앱 26개), Express의 `app.use()`/`app.set()`(12개), 진입 파일의 문장(10개).
+- **e-invoice-eu 끝까지.** 가장 가까운 앱(진단 29개, 외부 서비스 없음, 표준 라이브러리 호출 없음)은 `@nestjs/core` 12.5.0과 `@nestjs/swagger` 12.1.2를 설치해 하한 12.6.2와 12.1.3보다 낮습니다. 하한은 그 버전에서 차등 테스트와 drift 검사가 두 모드 모두 통과할 때만 낮출 수 있습니다.
+- **`@nestjs/schedule`과 `@nestjs/throttler`**, 가장 많은 앱을 막는 패키지(24개, 18개).
+
+그 밖에 열려 있는 것: **정규식**(앱 7개 중 4개에 34곳)과 Node I/O(29곳: `node:fs`, `fetch`), **값싼 인증 잔여 항목**(passport-anonymous, 여러 전략의 `AuthGuard([...])`, 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류), **M5가 남긴 것**(세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너), **`SwaggerModule.setup()`**(OpenAPI 문서를 제공하려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다).
 
 그 뒤: **예외 필터**와 코퍼스가 이제 보여 주는 코어 부트스트랩 호출(`app.use()` 미들웨어, `enableVersioning`, `rawBody`, `useStaticAssets`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), server-sent events, 독립 실행 애플리케이션 컨텍스트, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 

@@ -11,6 +11,8 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 [차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
 
+M12부터(`main`) nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
+
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
 | 확인하는 것 | 범위 |
@@ -78,6 +80,29 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **텍스트가 V8의 것인 `@OnEvent` 리스너 오류는 바이너리 자신의 로그 줄을 씁니다.** `@nestjs/event-emitter`는 리스너가 throw한 것을 `ERROR [Event] <message>`와 스택으로 기록합니다. 바이너리는 `HttpException`, 애플리케이션의 오류, 이식한 패키지의 오류에 대해 그 줄을(프레임 없이) 쓰고, V8이 텍스트를 만드는 오류에 대해서는 대신 자신의 줄(`nest-ultrafast: the @OnEvent listener ... threw an error whose text nest-ultrafast does not reproduce ...`)을 씁니다. 다른 리스너와 이벤트를 보낸 코드는 Node처럼 계속합니다.
 - **passport 자신의 `session` 전략은 거부합니다.** 그 이름의 애플리케이션 전략이 없는 `AuthGuard('session')`은 로그를 남기는 500으로 답합니다. 알 수 없는 이름은 Node와 같은 500(`Unknown authentication strategy`)입니다.
 
+`main`에 있고 아직 배포 전(M12):
+
+- **UTC 밖의 `Date` 로컬 시간은 거부합니다.** Node는 로컬 시간(`UTC`가 없는 getter와 setter, `getTimezoneOffset`, `toString`, 템플릿 안의 `Date`, `new Date(year, month, ...)`, 오프셋 없는 ISO 날짜·시간)을 ICU가 `TZ`에서, 없으면 `/etc/localtime`에서 읽는 시간대로 계산합니다. 바이너리에는 tz 데이터가 없어서, 그 시간대가 UTC일 때만(`TZ=UTC`, `Etc/UTC`, `GMT`와 그 밖의 이름 여덟 개) 로컬 시간을 정확히 재현하고, 그 밖에는 로그를 남기는 500으로 답합니다(`... does not support local time of a Date in the time zone Asia/Seoul ...`). UTC 메서드, `getTime`, `toISOString`, JSON, `Z`나 오프셋이 있는 ISO 문자열은 어느 시간대에서나 정확합니다. 대부분의 서버와 컨테이너처럼 `TZ=UTC`로 바이너리를 실행하세요.
+- **V8이 레거시 파서로 읽는 문자열의 `Date.parse`는 거부합니다.** ISO 8601(V8의 ES5 파서, 이식)과 IMF-fixdate 문자열은 정확하고, `2026-1-1`, `2026-01-01 10:00`, `Jan 1 2026`은 로그를 남기는 500입니다.
+- **`any`를 거쳐 닿은, nest-ultrafast가 그 종류의 값에는 실행하지 않는 내장 메서드**(배열의 `keys`, 클래스 인스턴스의 `toString`)는 로그를 남기는 500입니다. 그 메서드가 없는 값은 Node와 같이 V8의 `TypeError`를 받습니다.
+- **`ClassSerializerInterceptor` 아래의 `Map`이나 `Set`**, 값으로 읽은 `Map`, `Set`, `Buffer`, `URL`의 메서드(`const get = map.get`)는 로그를 남기는 500입니다.
+- **바이너리가 담지 못하는 배열과 JSON**: 콜백이 배열을 줄인 `map()`(V8은 구멍을 남김), 1,000단계보다 깊게 중첩된 `flat()`과 `JSON.stringify`, 주입된 인스턴스의 `Object.keys`는 로그를 남기는 500입니다.
+- **nest-ultrafast가 재현하는 범위 밖의 Node 내장 기능**: md5, sha1, sha224, sha256, sha384, sha512 밖의 해시 알고리즘, 호스트에 IDNA가 필요한 URL과 모든 `file:` URL, `Buffer`·`URL`·`URLSearchParams`의 속성 대입, `URL`이나 `Hash`의 `console.log`, Node 자체 오류(`ERR_INVALID_ARG_TYPE`, 잡거나 `instanceof`로 확인하는 것은 됨)의 텍스트 읽기는 로그를 남기는 500입니다. 무작위 값(`randomBytes`, `randomUUID`)은 본래 다릅니다.
+
+## JavaScript 표준 라이브러리 {#standard-library}
+
+`main`에 있고 아직 배포 전입니다(M12). 호출은 이름이 아니라 TypeScript가 호출 대상에 대해 찾은 선언(TypeScript `lib.*.d.ts`의 `interface String` 메서드, `@types/node`의 `crypto` 모듈 함수)으로 찾고, V8과 Node 26이 실행하는 그대로 실행하거나, 그 호출을 이름으로 밝히는 위치가 표시된 [`NU0004`](./diagnostics#nu0004)로 빌드를 실패시킵니다. 실행 중에 대신 로그를 남기는 500으로 답하는 것은 [위](#behavior-that-is-not-reproduced)에 있습니다.
+
+| 영역 | 지원 | 빌드에서 거부 |
+| --- | --- | --- |
+| 문자열 | `trim`/`trimStart`/`trimEnd`, `toLowerCase`/`toUpperCase`, `slice`, `substring`, `substr`, `at`, `charAt`, `charCodeAt`, `codePointAt`, `includes`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `padStart`/`padEnd`, `repeat`, `concat`, 문자열 인자의 `split`과 `replace`/`replaceAll` | `localeCompare`와 `toLocale*`(ICU 로캘 데이터), `normalize`, `match`/`matchAll`/`search`와 정규식, 함수를 받는 `replace` |
+| 숫자와 `Math` | `toFixed`, `toPrecision`, `toString(radix)`; `Number.isFinite`/`isNaN`/`isInteger`/`isSafeInteger`/`parseFloat`/`parseInt`, `parseFloat`, `isFinite`; `Math.abs`/`ceil`/`floor`/`max`/`min`/`random`/`round`/`sign`/`sqrt`/`trunc`와 상수; `encodeURIComponent`, `decodeURIComponent`, `Boolean()` | `toLocaleString`; `Math.pow`, `exp`, `log*`, 삼각함수, `cbrt`, `hypot`(V8 자체의 fdlibm 이식) |
+| `Date` | `new Date(...)`, `Date.UTC`, `Date.parse`, `Date.now`; `getTime`, `toISOString`, `toJSON`, `toUTCString`, `getUTC*`/`setUTC*` 메서드, 로컬 `get*`/`set*` 메서드와 `toString`(UTC 시간대에서); 산술, 비교, JSON, `ClassSerializerInterceptor`, `console` 안의 `Date` | `toLocaleString`/`toLocaleDateString`/`toLocaleTimeString`, 함수로 부른 `Date()` |
+| `Map`, `Set` | 아무 이터러블의 `new Map`/`new Set`, `get`, `set`, `has`, `delete`, `clear`, `add`, `size`, `keys`, `values`, `entries`, `forEach`, `next()`; V8처럼 살아 있는 `for...of`, spread, 패턴; `Array.from` | `any` 타입 수신자의 메서드, `WeakMap`/`WeakSet`, `Map.groupBy`, ES2025 `Set` 메서드, 이터레이터 헬퍼, 제너레이터나 사용자 이터러블 순회 |
+| 배열 | `at`, `concat`, `fill`, `flat`, `includes`, `indexOf`, `lastIndexOf`, `join`, `pop`, `push`, `shift`, `unshift`, `reverse`, `toReversed`, `slice`, `splice`, 콜백을 받는 `forEach`, `every`, `some`, `find`, `findIndex`, `findLast`, `findLastIndex`, `filter`, `map`, `flatMap`, `reduce`/`reduceRight`, `sort`/`toSorted`(V8 TimSort의 이식); `Array.isArray` | `keys`/`values`/`entries`, `with`, `toSpliced`, `copyWithin`, `toString`; 클래스 메서드나 지역 함수 값인 콜백; 비동기 콜백 |
+| `Object`, `JSON` | `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse(text)`, `JSON.stringify(value, replacer, space)` | reviver를 받는 `JSON.parse`, `Object.freeze`/`create`/`defineProperty` |
+| Node | `createHash`/`createHmac`(md5, sha1, sha224, sha256, sha384, sha512), `randomBytes(size)`, `timingSafeEqual`, `randomUUID`; `Buffer.from`/`alloc`/`concat`/`byteLength`/`isBuffer`, `toString`, `toJSON`, `equals`, `subarray`, `readInt*`/`readUInt*` 메서드; POSIX `node:path`(`join`, `resolve`, `normalize`, `isAbsolute`, `dirname`, `basename`, `extname`, `relative`); `URL`, `URL.canParse`, `URLSearchParams`; `process.cwd()`; `Promise.allSettled`, `Promise.race` | 콜백을 받는 `randomBytes`, 해시 옵션, `path.win32`, `createCipheriv`와 목록에 없는 함수, `node:fs`와 그 밖의 I/O, `fetch`, `Promise.any` |
+
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 JavaScript 표준 라이브러리(문자열, 배열, `Map`/`Set`, `Date`의 메서드), 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 여덟 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma와 TypeORM, 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 여덟 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
