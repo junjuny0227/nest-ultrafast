@@ -32,7 +32,8 @@ import ts from 'typescript';
 
 /** Where a decorator may be: `class`, `method`, `property` (a field) or `accessor`. */
 const CLASS_OR_METHOD = ['class', 'method'];
-const PROPERTY = ['property', 'accessor'];
+// `createPropertyDecorator` only reads `target` and the key: on a method too.
+const PROPERTY = ['property', 'accessor', 'method'];
 
 /** Plain decorators: every argument only has to be evaluable at load. */
 const plain = (on) => ({ on, read: readArguments });

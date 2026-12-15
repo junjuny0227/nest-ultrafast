@@ -1603,11 +1603,6 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
         ),
         (
             "NU0010",
-            "src/cats.controller.ts:37:3",
-            "`@ApiProperty` of @nestjs/swagger applies to a field or a getter or setter, not to a method",
-        ),
-        (
-            "NU0010",
             "src/cats.controller.ts:22:3",
             "`@ApiLink` of @nestjs/swagger is not supported yet",
         ),
@@ -1634,19 +1629,21 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
         );
     }
     // The accepted forms (literals, a nested property of an object literal `const`, a lazy
-    // type, a template of a `const`, an enum, a class) are not reported.
+    // type, a template of a `const`, an enum, a class, `@ApiProperty()` on a method) are not
+    // reported.
     for line in [
         "src/cat.dto.ts:23:",
         "src/cats.controller.ts:29:",
         "src/cats.controller.ts:30:",
         "src/cats.controller.ts:31:",
+        "src/cats.controller.ts:37:",
     ] {
         assert!(
             !stderr.contains(&format!("--> {line}")),
             "{line} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(14 errors)"), "{stderr}");
+    assert!(stderr.contains("(13 errors)"), "{stderr}");
 }
 
 /// @nestjs/swagger outside its tested range fails once, at the first decorator; the

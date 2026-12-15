@@ -449,8 +449,11 @@ export function readPackageInstrument(checker, bag, node) {
 }
 
 /**
- * Calls of a registered package's exports at the top level of the application's files
- * (outside functions and classes), which run when the file loads. A factory
+ * The checks of registered packages over the whole program: the @nestjs/swagger CLI
+ * plugin (`checkSwaggerPlugin`), the decorators that only record metadata
+ * (`checkInertDecorators`), and calls of a registered package's exports at the top level
+ * of the application's files (outside functions and classes), which run when the file
+ * loads. A factory
  * (`createObserveModule()`) is read where the package module says, once per
  * application, in the form `export const { A, B } = f(options);`; any other such call
  * is reported, never left out.
