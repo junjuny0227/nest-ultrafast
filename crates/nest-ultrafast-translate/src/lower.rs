@@ -1911,6 +1911,26 @@ impl Builder<'_, '_> {
                     key: property.clone(),
                 });
             }
+            Expr::CheckedMember {
+                object,
+                property,
+                prototypes,
+            } => {
+                self.expr(object, code)?;
+                code.push(Op::GetChecked {
+                    key: property.clone(),
+                    prototypes: prototypes
+                        .iter()
+                        .map(|p| match p {
+                            crate::ir::Prototype::String => lir::Prototype::String,
+                            crate::ir::Prototype::Array => lir::Prototype::Array,
+                            crate::ir::Prototype::Number => lir::Prototype::Number,
+                            crate::ir::Prototype::Boolean => lir::Prototype::Boolean,
+                            crate::ir::Prototype::Promise => lir::Prototype::Promise,
+                        })
+                        .collect(),
+                });
+            }
             Expr::Template { quasis, values } => {
                 if quasis.len() != values.len() + 1 {
                     return Err("a template literal needs one more quasi than values".to_owned());

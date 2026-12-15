@@ -573,6 +573,12 @@ Other messages:
   ``only constant keys are supported in `object[key]` yet``,
   `private names are not supported`
 - ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```
+  (a name of `Object.prototype`, which every object has). Since M11 a read of a name that
+  only another built-in prototype has (`payload.sub`, `.big`, `.link`, `.anchor`, `.at`,
+  `.flat`, `.includes`, `.then`: `String`, `Array`, `Number`, `Boolean` or `Promise`)
+  is checked when it runs: a plain object (a JSON payload from `verify()`/`decode()`)
+  answers its own property or `undefined`, as V8 does; a value whose prototype has the
+  name (a string's `sub`) is refused (see [Known differences](#known-differences)).
 - `BigInt values cannot be serialized by Nest`, `strings with lone surrogates are not supported`,
   `invalid escape sequence in a template literal`, `non-ASCII identifiers are not supported yet`
 - `generator methods are not supported`
@@ -1568,6 +1574,17 @@ the source code does not show it:
   log `nest-ultrafast does not support ... yet` where Node would sign or verify (or
   throw). Everything else of jsonwebtoken 9 is reproduced, error messages included
   (`crates/nest-ultrafast-runtime/tests/jwt.rs` compares it with jsonwebtoken in Node).
+
+- **A prototype method read as a property is refused.** `value.sub` (and other names
+  of `String.prototype`, `Array.prototype`, `Number.prototype`, `Boolean.prototype` or
+  `Promise.prototype` that `Object.prototype` lacks) is read exactly when `value` is a
+  plain object (its own property, else `undefined`), but where V8 would answer the
+  inherited function (a string's `sub`: a JWT whose payload is plain text; an array's
+  `at`) or an instance of a class has no own property of that name, the request answers
+  a 500 and logs `nest-ultrafast does not support reading `sub` of a string, whose
+  prototype has a `sub` (V8 answers the inherited function) yet`. Node would go on with a
+  function value (`JSON.stringify` drops it). `crates/nest-ultrafast-runtime/tests/js_semantics.rs`
+  compares the reads with Node.
 
 - **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several
   requests on one connection and they arrive in one TCP read, Node starts all their

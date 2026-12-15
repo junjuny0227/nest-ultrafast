@@ -14,6 +14,21 @@ export class ConfigFactoryController {
   verify(@Query('token') token: string) {
     return this.jwt.verify(token);
   }
+
+  // Claims whose names String.prototype (or Array.prototype) has: a JSON payload
+  // answers its own property or undefined.
+  @Get('payload')
+  payload(@Query('token') token: string) {
+    const payload = this.jwt.verify(token);
+    const { at, link } = payload;
+    return { sub: payload.sub, big: payload['big'], at, link, anchor: payload?.anchor, flat: payload.flat ?? 'none', role: payload.role };
+  }
+
+  @Get('decoded')
+  decoded(@Query('token') token: string) {
+    const decoded = this.jwt.decode(token);
+    return { sub: decoded.sub, includes: decoded.includes };
+  }
 }
 
 @Controller('injected/async')

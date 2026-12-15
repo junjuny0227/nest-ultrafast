@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 18;
+pub const IR_VERSION: u32 = 19;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -990,6 +990,13 @@ pub enum Expr {
         object: Box<Expr>,
         property: String,
     },
+    /// `object.property` where `property` is also a property of the built-in
+    /// `prototypes` (`payload.sub`: `String.prototype.sub`): checked at run time.
+    CheckedMember {
+        object: Box<Expr>,
+        property: String,
+        prototypes: Vec<Prototype>,
+    },
     /// `` `quasis[0]${values[0]}quasis[1]` ``
     Template {
         quasis: Vec<String>,
@@ -1278,6 +1285,17 @@ pub enum Receiver {
     /// ([`Function::objects`]): called by name. `class` of the call is the parameter's
     /// declared class, if it is one of the application.
     Local { name: String },
+}
+
+/// A built-in prototype other than `Object.prototype` ([`Expr::CheckedMember`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Prototype {
+    String,
+    Array,
+    Number,
+    Boolean,
+    Promise,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

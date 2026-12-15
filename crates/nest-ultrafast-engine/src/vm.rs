@@ -518,6 +518,12 @@ impl Vm {
                     let object = pop(&mut stack)?;
                     stack.push(js::get(&object, key)?);
                 }
+                Op::GetChecked { key, prototypes } => {
+                    let object = pop(&mut stack)?;
+                    let prototypes: Vec<js::Prototype> =
+                        prototypes.iter().map(|p| prototype(*p)).collect();
+                    stack.push(js::get_checked(&object, key, &prototypes)?);
+                }
                 Op::Set { key } => {
                     let value = pop(&mut stack)?;
                     let object = pop(&mut stack)?;
@@ -911,6 +917,16 @@ fn flow_value(flow: Flow) -> Value {
         // A jump never leaves its function: `verify` checks every depth against the
         // blocks around it.
         Flow::End | Flow::Jump { .. } => Value::Undefined,
+    }
+}
+
+fn prototype(prototype: lir::Prototype) -> js::Prototype {
+    match prototype {
+        lir::Prototype::String => js::Prototype::String,
+        lir::Prototype::Array => js::Prototype::Array,
+        lir::Prototype::Number => js::Prototype::Number,
+        lir::Prototype::Boolean => js::Prototype::Boolean,
+        lir::Prototype::Promise => js::Prototype::Promise,
     }
 }
 

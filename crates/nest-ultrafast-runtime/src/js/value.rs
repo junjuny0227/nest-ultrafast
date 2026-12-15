@@ -155,6 +155,12 @@ impl Object {
         }
     }
 
+    /// Whether the object's prototype is `Object.prototype` or `null`: it is no instance
+    /// of a class, whose prototype could have methods of any name.
+    pub fn is_plain(&self) -> bool {
+        self.class.is_none()
+    }
+
     /// The object a factory's parameter holds for a class instance it injects.
     pub fn injected(injected: crate::di::Injected) -> Self {
         Object {

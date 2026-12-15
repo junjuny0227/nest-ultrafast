@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 12;
+pub const LIR_VERSION: u32 = 13;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -901,6 +901,13 @@ pub enum Op {
     Get {
         key: String,
     },
+    /// `object.key` where `key` is also a property of the built-in `prototypes` (not of
+    /// `Object.prototype`): a plain object's own property or `undefined`, a refusal where
+    /// V8 would answer the inherited function. Pops the object.
+    GetChecked {
+        key: String,
+        prototypes: Vec<Prototype>,
+    },
     /// `object.key = value`: pops the value, then the object.
     Set {
         key: String,
@@ -1312,6 +1319,17 @@ pub enum GlobalFunction {
 pub enum Receiver {
     This,
     Dep { index: u32 },
+}
+
+/// A built-in prototype other than `Object.prototype` ([`Op::GetChecked`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Prototype {
+    String,
+    Array,
+    Number,
+    Boolean,
+    Promise,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

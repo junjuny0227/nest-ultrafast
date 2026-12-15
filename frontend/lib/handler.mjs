@@ -53,6 +53,23 @@ export const INHERITED_NAMES = new Set(
     .filter((name) => name !== 'length'),
 );
 
+/** What every object but `Object.create(null)` inherits: never read as a property. */
+const OBJECT_NAMES = new Set(Object.getOwnPropertyNames(Object.prototype));
+
+/**
+ * The built-in prototypes other than `Object.prototype` that have a property `name`
+ * (`sub`: `string`). A read of such a name is checked at run time (`checkedMember`): a
+ * plain object answers its own property or `undefined`, a value whose prototype has the
+ * name is refused.
+ */
+const PROTOTYPES = [
+  ['string', String.prototype],
+  ['array', Array.prototype],
+  ['number', Number.prototype],
+  ['boolean', Boolean.prototype],
+  ['promise', Promise.prototype],
+];
+
 const BINARY = new Map([
   [ts.SyntaxKind.PlusToken, ['binary', '+']],
   [ts.SyntaxKind.MinusToken, ['binary', '-']],
@@ -920,7 +937,7 @@ class Compiler {
         }
         const key = this.patternKey(element);
         keys.push(key);
-        const read = { kind: 'member', object, property: this.propertyName(element.propertyName ?? element.name, key) };
+        const read = this.memberRead(object, element.propertyName ?? element.name, key);
         out.push(...this.bindPattern(element.name, withDefault(element, read), kind, { site: 'object' }));
       }
       return out;
@@ -1630,7 +1647,7 @@ class Compiler {
     }
     const special = this.specialMember(node, node.expression, node.name.text);
     if (special) return special;
-    return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
+    return this.memberRead(this.expression(node.expression), node.name, node.name.text);
   }
 
   /** A local, with the enclosing functions' captures recorded. */
@@ -1936,7 +1953,7 @@ class Compiler {
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
-    return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.argumentExpression, property) };
+    return this.memberRead(this.expression(node.expression), node.argumentExpression, property);
   }
 
   /** `process` of Node (not a local of that name), `.env`. */
@@ -1998,6 +2015,20 @@ class Compiler {
       throw new Unsupported(node, `\`${name}\` is inherited from a JavaScript prototype; reading it is not supported`);
     }
     return name;
+  }
+
+  /**
+   * A read of `object.name`: a plain `member`, or a `checkedMember` when `name` is a
+   * property of a built-in prototype other than `Object.prototype` (`payload.sub`,
+   * `String.prototype.sub`), which only the value at run time decides. A name of
+   * `Object.prototype` (`toString`, `constructor`) is rejected: every object has it.
+   */
+  memberRead(object, node, name) {
+    if (OBJECT_NAMES.has(name) || name === '__proto__' || !INHERITED_NAMES.has(name)) {
+      return { kind: 'member', object, property: this.propertyName(node, name) };
+    }
+    const prototypes = PROTOTYPES.filter(([, prototype]) => Object.hasOwn(prototype, name)).map(([kind]) => kind);
+    return { kind: 'checkedMember', object, property: name, prototypes };
   }
 
   /** What an assignment or `++`/`--` writes to. */

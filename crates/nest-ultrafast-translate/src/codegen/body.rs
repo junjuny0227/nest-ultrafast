@@ -572,6 +572,18 @@ impl<'p> Printer<'p> {
                     object.by_ref()
                 )));
             }
+            Op::GetChecked { key, prototypes } => {
+                let object = Self::pop(b)?;
+                let prototypes: Vec<String> = prototypes
+                    .iter()
+                    .map(|p| format!("js::Prototype::{p:?}"))
+                    .collect();
+                b.stack.push(Operand::expr(format!(
+                    "js::get_checked({}, {key:?}, &[{}])?",
+                    object.by_ref(),
+                    prototypes.join(", ")
+                )));
+            }
             Op::Set { key } => {
                 let value = Self::pop(b)?;
                 let object = Self::pop(b)?;

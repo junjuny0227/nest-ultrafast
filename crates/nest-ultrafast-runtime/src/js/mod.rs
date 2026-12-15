@@ -102,6 +102,63 @@ pub fn get(object: &Value, key: &str) -> Result<Value, Thrown> {
     Ok(object.get(&key)?)
 }
 
+/// A built-in prototype other than `Object.prototype`, for [`get_checked`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Prototype {
+    String,
+    Array,
+    Number,
+    Boolean,
+    Promise,
+}
+
+/// `object.key` where `key` is also the name of a property of the built-in
+/// `prototypes` (`payload.sub`: `String.prototype.sub`), and not of `Object.prototype`.
+/// A plain object (a parsed JSON payload) answers its own property or `undefined`, as
+/// V8 does; a value whose prototype chain has `key` (a string for `sub`) would answer
+/// the built-in function, which is refused (500 + log) instead of read as something
+/// else. Instances of classes are refused unless the property is their own or a getter
+/// of their entity class.
+pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Result<Value, Thrown> {
+    let refuse = |what: &str| {
+        Err(Thrown::unsupported(format!(
+            "reading `{key}` of {what}, whose prototype has a `{key}` (V8 answers the inherited function)"
+        )))
+    };
+    let prototype = match object {
+        Value::Undefined | Value::Null => return get(object, key),
+        Value::Object(target) => {
+            let (own, plain, getter) = {
+                let target = target.borrow();
+                let own = target.get(&JsString::from(key)).is_some();
+                let getter = target.class().and_then(|class| class.getter(key)).is_some();
+                (own, target.is_plain(), getter)
+            };
+            if own || plain || getter {
+                return get(object, key);
+            }
+            return refuse("an instance of a class");
+        }
+        Value::String(_) => Prototype::String,
+        Value::Array(_) => Prototype::Array,
+        Value::Number(_) => Prototype::Number,
+        Value::Bool(_) => Prototype::Boolean,
+        Value::Promise(_) => Prototype::Promise,
+        Value::Observable(_) => return refuse("an Observable"),
+    };
+    if prototypes.contains(&prototype) {
+        let what = match prototype {
+            Prototype::String => "a string",
+            Prototype::Array => "an array",
+            Prototype::Number => "a number",
+            Prototype::Boolean => "a boolean",
+            Prototype::Promise => "a promise",
+        };
+        return refuse(what);
+    }
+    get(object, key)
+}
+
 /// A class field defined on a new instance (`useDefineForClassFields`): an own
 /// property, whatever the class's getters are.
 pub fn define_field(object: &Value, key: &str, value: Value) {

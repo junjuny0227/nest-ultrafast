@@ -21,7 +21,7 @@ import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 18;
+export const IR_VERSION = 19;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });

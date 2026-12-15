@@ -58,5 +58,10 @@
   {"name":"registerAsync inject ConfigService: another secret is a 500","method":"GET","path":"/injected/config/verify?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjb25maWciLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.hIEc_ArhRYvZqhu8Wk1gi6U2CD1aw6Bxz_YpYZZJwTI"},
   {"name":"registerAsync async factory: getOrThrow, default, infer","method":"GET","path":"/injected/async/sign","jwt":{"secret":"env-secret-async"}},
   {"name":"registerAsync inject an application provider: awaited method","method":"GET","path":"/injected/provider/sign","jwt":{"secret":"provider-async-secret"}},
-  {"name":"registerAsync inject ConfigService and a provider; custom provider factory","method":"GET","path":"/injected/mixed/sign","jwt":{"secret":"provider-secret"}}
+  {"name":"registerAsync inject ConfigService and a provider; custom provider factory","method":"GET","path":"/injected/mixed/sign","jwt":{"secret":"provider-secret"}},
+  {"name":"payload.sub and other String.prototype names present","method":"GET","path":"/injected/config/payload?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTkiLCJiaWciOjcsImF0IjpbMSwyXSwibGluayI6eyJocmVmIjoiL3gifSwiYW5jaG9yIjpudWxsLCJmbGF0IjpmYWxzZSwiaW5jbHVkZXMiOiJ5ZXMiLCJyb2xlIjoiYWRtaW4iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.SUd-juzQfXMyXA0v0VgwC-hVwRw_jqU7f-jL-m3Lq2Q"},
+  {"name":"payload.sub and the others absent are undefined","method":"GET","path":"/injected/config/payload?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiZ3Vlc3QiLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.D72EMZhNyMs5QcMDLn4dPbAszr-dpGdC65IR1Sqbiwg"},
+  {"name":"payload.sub a number","method":"GET","path":"/injected/config/payload?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOjQyLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.heB1Na2S2tZJqiHjk6Cr7Wqt8Ue5DpGKESAbfGSroX4"},
+  {"name":"decode(): sub and includes of the payload","method":"GET","path":"/injected/config/decoded?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1LTkiLCJiaWciOjcsImF0IjpbMSwyXSwibGluayI6eyJocmVmIjoiL3gifSwiYW5jaG9yIjpudWxsLCJmbGF0IjpmYWxzZSwiaW5jbHVkZXMiOiJ5ZXMiLCJyb2xlIjoiYWRtaW4iLCJpYXQiOjE3MDAwMDAwMDAsImV4cCI6NDEwMjQ0NDgwMH0.SUd-juzQfXMyXA0v0VgwC-hVwRw_jqU7f-jL-m3Lq2Q"},
+  {"name":"decode(): sub of null (not a token) is a TypeError (500)","method":"GET","path":"/injected/config/decoded?token=abc"}
 ]

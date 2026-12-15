@@ -986,3 +986,82 @@ out(input.map((args) => {{ try {{ return units(util.formatWithOptions({{}}, ...a
         }
     }
 }
+
+/// `object.name` where `name` is a property of a built-in prototype other than
+/// `Object.prototype` (`payload.sub`): `js::get_checked` answers what V8 answers, or a
+/// refusal exactly where V8 answers the inherited function.
+#[test]
+fn checked_reads_of_prototype_names() {
+    const NAMES: [&str; 10] = [
+        "sub", "big", "link", "anchor", "at", "flat", "includes", "then", "toFixed", "role",
+    ];
+    let expected = node(
+        &format!(
+            r#"{PRELUDE}
+const prototypes = [['string', String.prototype], ['array', Array.prototype], ['number', Number.prototype], ['boolean', Boolean.prototype], ['promise', Promise.prototype]];
+const own = Object.fromEntries(input.map((name) => [name, `own-${{name}}`]));
+const values = [own, {{}}, Object.create(null), 'text', [], 1.5, true, Promise.resolve(1)];
+out(input.map((name) => ({{
+  prototypes: prototypes.filter(([, p]) => Object.hasOwn(p, name)).map(([kind]) => kind),
+  reads: values.map((value) => {{
+    const read = value[name];
+    return typeof read === 'function' ? 'function' : read === undefined ? null : read;
+  }}),
+}})));
+"#
+        ),
+        &json!(NAMES),
+    );
+    let own = Value::object(
+        NAMES
+            .iter()
+            .map(|name| {
+                (
+                    *name,
+                    Value::String(JsString::from(format!("own-{name}").as_str())),
+                )
+            })
+            .collect(),
+    );
+    let values = [
+        own,
+        Value::object(vec![]),
+        Value::from_object(Object::with_null_prototype()),
+        Value::String(JsString::from("text")),
+        Value::array(vec![]),
+        Value::Number(1.5),
+        Value::Bool(true),
+        js::promise_resolve(Value::Number(1.0)),
+    ];
+    for (name, expected) in NAMES.iter().zip(expected.as_array().unwrap()) {
+        let prototypes: Vec<js::Prototype> = expected["prototypes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kind| match kind.as_str().unwrap() {
+                "string" => js::Prototype::String,
+                "array" => js::Prototype::Array,
+                "number" => js::Prototype::Number,
+                "boolean" => js::Prototype::Boolean,
+                "promise" => js::Prototype::Promise,
+                other => panic!("prototype {other}"),
+            })
+            .collect();
+        for (i, (value, read)) in values
+            .iter()
+            .zip(expected["reads"].as_array().unwrap())
+            .enumerate()
+        {
+            let ours = js::get_checked(value, name, &prototypes);
+            match (read.as_str(), ours) {
+                (
+                    Some("function"),
+                    Err(nest_ultrafast_runtime::exception::Thrown::Unsupported(_)),
+                ) => {}
+                (Some(text), Ok(Value::String(s))) if s.to_string_lossy() == text => {}
+                (None, Ok(Value::Undefined)) if read.is_null() => {}
+                (_, ours) => panic!("value {i}.{name}: node {read}, ours {ours:?}"),
+            }
+        }
+    }
+}
