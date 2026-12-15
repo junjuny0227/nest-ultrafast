@@ -1792,6 +1792,9 @@ the source code does not show it:
   on its stack) answer a 500 and log ``... nested more than 1000 deep ...``.
   `Object.keys`/`values`/`entries`/`hasOwn` of an object nest-ultrafast holds by reference
   (an injected class instance, the `@Res()` object, a caught error) answer a 500.
+  `sort` follows Node 26's V8 (14.6), which sorts fewer than 8 elements in place by binary
+  insertion alone; Node 22 and 24 run TimSort's runs there, so a comparator is called with
+  other pairs (the order is the same for a consistent comparator).
   `crates/nest-ultrafast-runtime/tests/arrays.rs` compares 3,000 generated `sort`/`toSorted`
   programs (consistent, inconsistent and non-numeric comparators, comparators that change
   the array; every comparator call), 1,500 default sorts of mixed values, 3,000 callback

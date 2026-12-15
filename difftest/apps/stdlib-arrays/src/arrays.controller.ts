@@ -75,7 +75,7 @@ export class ArraysController {
   }
 
   @Post('sort')
-  sort(@Body() body: { items: any[]; pool?: number[]; cmp: string; answers?: any[]; copy?: boolean }) {
+  sort(@Body() body: { items: any[]; pool?: number[]; cmp: string; answers?: any[]; copy?: boolean; quiet?: boolean }) {
     const pool: any[] = (body.pool ?? []).map((k) => ({ k }));
     const items: any[] = this.dec(body.items, pool);
     const calls: any[] = [];
@@ -93,7 +93,10 @@ export class ArraysController {
     } catch (e) {
       return { error: e instanceof Error ? e.message : 'other', calls, items: this.show(items, pool) };
     }
-    return { result: this.show(result, pool), same: result === items, items: this.show(items, pool), calls };
+    // `quiet`: without the comparator's calls. V8 before 14.x (Node 22/24, CI's Node) sorts
+    // fewer than 8 elements in place with TimSort's runs, V8 14.6 (Node 26, the oracle) by
+    // binary insertion: the same order, other calls.
+    return { result: this.show(result, pool), same: result === items, items: this.show(items, pool), calls: body.quiet ? 'quiet' : calls };
   }
 
   /** The `n`th (1-based) answer of the script, or `fallback` without answers. */

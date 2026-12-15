@@ -280,8 +280,15 @@ fn sort_matches_v8_timsort_comparator_calls() {
             })
         })
         .collect();
-    let expected = node(
-        r#"out(input.map((p) => {
+    // V8 14.6 (Node 26, the oracle) sorts fewer than 8 elements in place by binary
+    // insertion alone; older V8 (Node 22/24, CI) runs TimSort's runs there: the same
+    // order for a consistent comparator, other calls. Those programs are compared on
+    // Node 26 only.
+    let answer = node(
+        r#"const probe = [];
+[3, 2, 1].sort((a, b) => (probe.push(a), a - b));
+out({ shortcut: probe.length === 3, results: input.map((p) => {
+  if (probe.length !== 3 && !p.copy && p.items.length >= 2 && p.items.length < 8) return null;
   const items = p.items.map((k, id) => ({ k, id }));
   const answers = p.answers.map(dec);
   const calls = [];
@@ -295,11 +302,27 @@ fn sort_matches_v8_timsort_comparator_calls() {
   };
   const result = p.copy ? items.toSorted(cmp) : items.sort(cmp);
   return { result: result.map((x) => x.id), after: items.map((x) => x.id), same: result === items, calls };
-}));"#,
+}) });"#,
         &Json::Array(programs.clone()),
     );
+    let skipped = answer["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r.is_null())
+        .count();
+    if answer["shortcut"] != true {
+        eprintln!(
+            "this Node's V8 sorts small arrays without binary insertion: {skipped} programs skipped"
+        );
+    } else {
+        assert_eq!(skipped, 0);
+    }
     let mut differ = 0;
-    for (p, expected) in programs.iter().zip(expected.as_array().unwrap()) {
+    for (p, expected) in programs.iter().zip(answer["results"].as_array().unwrap()) {
+        if expected.is_null() {
+            continue;
+        }
         let element = |k: f64, id: f64| {
             let mut object = Object::new();
             object.set(JsString::from("k"), Value::Number(k));
