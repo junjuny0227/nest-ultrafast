@@ -138,6 +138,10 @@ async function main() {
     sh('npx', ['-y', `@nestjs/cli@${values.cli}`, 'new', APP, '--package-manager', 'npm', '--skip-git', '--no-interactive'], work, 'nest new');
     const installed = versions(appDir);
     for (const [name, version] of Object.entries(installed)) console.log(`   ${name} ${version ?? '(not installed)'}`);
+    // nest new reports its own failed `npm install` and still exits 0: say that, not "no wiring".
+    if (Object.values(installed).every((version) => version === null)) {
+      throw new Error(`nest new installed none of ${Object.keys(installed).join(', ')}: its npm install failed (see its output above)`);
+    }
     // The job claims the default wiring; a scaffold without it would pass for the wrong reason.
     const main = fs.readFileSync(path.join(appDir, 'src', 'main.ts'), 'utf8');
     const module = fs.readFileSync(path.join(appDir, 'src', 'app.module.ts'), 'utf8');
