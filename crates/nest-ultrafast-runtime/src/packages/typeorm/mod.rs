@@ -1,4 +1,5 @@
-//! `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 with node-pg 8.23.1 (the `pg` driver,
+//! `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 (and 0.3.31, whose statements and results
+//! for these forms are the same) with node-pg 8.23.1 (the `pg` driver,
 //! [`crate::pg`]): the data source of `TypeOrmModule.forRoot()`/`forRootAsync()` and
 //! `DataSource.query()`.
 //!

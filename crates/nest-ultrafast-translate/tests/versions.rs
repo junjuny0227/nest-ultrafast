@@ -139,7 +139,16 @@ fn the_frontend_registries_follow_the_policy() {
             assert!(is_tested_range(spec), "{specifier}: {spec}");
         }
         for dep in entry[2].as_array().unwrap() {
-            let (name, spec) = (dep[0].as_str().unwrap(), dep[1].as_str().unwrap());
+            let name = dep[0].as_str().unwrap();
+            // A list of ranges: any of them (typeorm's two majors).
+            if let Some(specs) = dep[1].as_array() {
+                for spec in specs {
+                    let spec = spec.as_str().unwrap();
+                    assert!(is_tested_range(spec), "{specifier} runs {name} {spec}");
+                }
+                continue;
+            }
+            let spec = dep[1].as_str().unwrap();
             if is_tested_range(spec) {
                 continue;
             }

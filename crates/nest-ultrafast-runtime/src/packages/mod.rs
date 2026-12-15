@@ -24,7 +24,7 @@
 //! - [`passport`]: `@nestjs/passport` 12.0.2 on passport 0.7.0 with passport-jwt 4.0.1
 //!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
 //!   reached through [`call`].
-//! - [`typeorm`]: `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 and node-pg 8.23.1
+//! - [`typeorm`]: `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 or 0.3.31 and node-pg 8.23.1
 //!   (`TypeOrmModule.forRoot()`/`forRootAsync()` on Postgres, `DataSource.query()`),
 //!   over the runtime's Postgres client ([`crate::pg`]).
 //!

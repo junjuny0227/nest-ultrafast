@@ -76,7 +76,9 @@ function rows() {
     if (spec.versions) out.push({ group, name: spec.specifier, specs: spec.versions, from: null });
     let previous = spec.specifier;
     for (const [name, wanted, from] of spec.runtime ?? []) {
-      out.push({ group, name, specs: [wanted], from: from ?? previous });
+      // A list of ranges (typeorm's two majors) is left to the lockfile, as two
+      // ranges of `versions` are.
+      out.push({ group, name, specs: Array.isArray(wanted) ? wanted : [wanted], from: from ?? previous });
       previous = name;
     }
   }

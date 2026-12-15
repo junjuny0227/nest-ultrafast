@@ -22,7 +22,10 @@ import { Problem, literal, objectEntries, unwrap } from './values.mjs';
 const SPECIFIER = '@nestjs/typeorm';
 /** The token of the module's options (`typeorm.constants.js`). */
 const OPTIONS_TOKEN = { kind: 'string', value: 'TYPEORM_MODULE_OPTIONS' };
-const TYPEORM_RANGE = '>=1.1.3 <2.0.0';
+// Both majors the corpus uses: the startup statements, `query()`'s statements and its
+// results of difftest/apps/orm-typeorm-* are the same with 0.3.31 and 1.1.3 (the Node
+// oracle's statement log and responses compared line by line at M13 T1).
+const TYPEORM_RANGES = ['>=0.3.31 <0.4.0', '>=1.1.3 <2.0.0'];
 const PG_RANGE = '>=8.23.1 <9.0.0';
 
 /** Options of the data source the runtime reproduces (`type` must be `'postgres'`). */
@@ -42,13 +45,13 @@ const REFUSED = {
   entities: 'entities are not supported yet',
 };
 
-const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; typeorm ${TYPEORM_RANGE} with pg ${PG_RANGE}`;
+const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
 
 export default {
   specifier: SPECIFIER,
   versions: ['>=12.0.3 <13.0.0'],
   // TypeORM loads the driver with `require('pg')` from its own directory.
-  runtime: [['typeorm', TYPEORM_RANGE], ['pg', PG_RANGE]],
+  runtime: [['typeorm', TYPEORM_RANGES], ['pg', PG_RANGE]],
   help: HELP,
   modules: {
     TypeOrmModule: { forRoot: readForRoot, forRootAsync: readForRootAsync },
@@ -60,7 +63,7 @@ export default {
 /** typeorm itself: the `DataSource` the module provides is declared there. */
 export const typeorm = {
   specifier: 'typeorm',
-  versions: [TYPEORM_RANGE],
+  versions: TYPEORM_RANGES,
   runtime: [['pg', PG_RANGE]],
   // Its tokens are provided by @nestjs/typeorm's module.
   tokenSpecifier: SPECIFIER,

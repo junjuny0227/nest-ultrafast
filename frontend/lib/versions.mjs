@@ -147,7 +147,7 @@ export function packageDirOf(fileName, name) {
 /**
  * The version policy for `spec` (`{ specifier, versions, runtime }`) installed in
  * `dir`: the package must be installed in one of `versions` (when given), and each of `runtime`'s
- * `[name, version spec, from]` too, resolved as Node loads it from the package named
+ * `[name, version spec (or a list of them, any of which), from]` too, resolved as Node loads it from the package named
  * `from` (the spec's own package or an earlier entry; default: the entry before). A
  * message, or null.
  */
@@ -164,8 +164,9 @@ export function checkVersions(spec, dir) {
     const found = resolvePackageDir(start, name);
     if (!found) return `${spec.specifier} needs \`${name}\`, which is not installed where Node would load it from`;
     const installed = readVersion(found);
-    if (!versionMatches(wanted, installed)) {
-      return `${spec.specifier} runs ${name} ${installed ?? '(unknown version)'}, which nest-ultrafast does not reproduce: it supports ${name} ${wanted}`;
+    const specs = Array.isArray(wanted) ? wanted : [wanted];
+    if (!specs.some((s) => versionMatches(s, installed))) {
+      return `${spec.specifier} runs ${name} ${installed ?? '(unknown version)'}, which nest-ultrafast does not reproduce: it supports ${name} ${specs.join(' or ')}`;
     }
     dirs.set(name, found);
     previous = found;
