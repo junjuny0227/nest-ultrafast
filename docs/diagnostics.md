@@ -348,12 +348,27 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   classes: a `NotFoundException` is also an `HttpException` and an `Error`; a
   `TypeError` of JavaScript itself is a `TypeError` and an `Error`), and, where
   TypeScript knows it is an HttpException (inside `if (e instanceof
-  NotFoundException)`), read with `e.getStatus()`, `e.getResponse()` (the response the
-  exception was made with, the same object), `e.message` and `e.name` (as
-  `HttpException` sets them). Anything else that reads a caught error is reported: the
-  `message` or `stack` of an error that is not known to be an HttpException, passing it
-  to a function or a `Logger`, printing it, a pattern in `catch ({ message })`: such
-  an error can come from V8 or a package, whose text nest-ultrafast does not reproduce.
+  NotFoundException)`), read with `e.getStatus()` and `e.getResponse()` (the response
+  the exception was made with, the same object). Since M11 its text is read **exactly
+  or refused**: `e.message`, `e.name`, `String(e)`, `` `${e}` ``, `e.toString()` and
+  `e?.message` of a `catch (e)` binding (typed `any`, `unknown` after `instanceof
+  Error`, or asserted) compile for any caught error, and at run time answer Node's text
+  where the runtime reproduces it exactly: an HttpException (as `HttpException` sets
+  `message` and `name`), an error the application made (`new Error(message)` and the
+  other standard classes), and the errors of ported packages (jsonwebtoken's and
+  `@nestjs/jwt`'s, passport-jwt's and passport-local's, passport's `No auth token` and
+  `Unknown authentication strategy`, `ConfigService.getOrThrow()`'s). Reading the text
+  of any other error, such as a `TypeError` V8 raises for `undefined.name`, answers a
+  500 and logs why (see [Known differences](#known-differences)), never a text that
+  could differ. A caught error is also printed: `this.logger.error('failed', e)`,
+  `this.logger.error(e)`, `this.logger.error(message, e.stack)` (`e.stack` only as the
+  second of two arguments of `error()`, where Nest prints it as a stack),
+  `Logger.error(e)`, `console.log(e)`, `console.error('failed', e)` write what Node
+  writes without V8's stack frames, the same exact-or-refused way. Anything else that
+  reads a caught error is reported: other properties, passing it to a function or
+  storing it, `typeof e`, a pattern in `catch ({ message })`. The `err` and `info` that
+  passport hands `handleRequest` keep the M10 rule (read only where TypeScript knows
+  they are HttpExceptions): `info` can be an object of passport's.
   An error that nest-ultrafast itself raises because it cannot do what Node would (a
   500 whose log line says what is not supported) is never caught by `catch` and does
   not run `finally`;
@@ -552,14 +567,14 @@ Other messages:
   ``` `new HttpException()` takes a response, a status and optional options ```,
   ``` `new NotFoundException()` takes at most two arguments ```, `spread arguments are not supported`
 - caught errors (M10): ``` `e` holds a caught error: it can be thrown again (`throw e`), ... ```
-  (any other use of the binding: a value, an argument, a template, `typeof e`),
-  ``` `e.message` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): ... ```
-  (also `e.name`, and `e.getStatus()`/`e.getResponse()`, which throw V8's `TypeError`
-  on another error; `(e as HttpException).getStatus()` asserts and does not narrow),
-  ``` `e.stack` of a caught error is not supported: ... ``` (any other property or method),
-  ``a pattern in `catch (...)` is not supported: ...``, ``assigning `e` is not supported here``.
-  Logging a caught error (`this.logger.error('failed', e)`) is the `Logger` diagnostic
-  below
+  (any other use of the binding: a value, an argument of a function, `typeof e`),
+  ``` `e.getStatus()` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): ... ```
+  (also `e.getResponse()`, which throw V8's `TypeError` on another error;
+  `(e as HttpException).getStatus()` asserts and does not narrow; and `e.message`/`e.name`
+  of passport's `err` and `info` in `handleRequest`),
+  ``` `e.stack` is supported only as the stack of a `Logger` line (`this.logger.error(message, e.stack)`): ... ```,
+  ``` `e.code` of a caught error is not supported: ... ``` (any other property or method),
+  ``a pattern in `catch (...)` is not supported: ...``, ``assigning `e` is not supported here``
 - ``` `x` is not a parameter or a local of this method ```
 - ``` `process.env` is supported only as `process.env.NAME` or `process.env['NAME']` here, a read of one variable ```,
   ``` assigning to `process.env` is not supported: it is read only here ```
@@ -607,10 +622,12 @@ Other messages:
   ``` `ROLES` is read by a decorator or module metadata before it is initialized: Node evaluates them where the class is defined, ... ```
   (also ``(through a function it calls)``)
 - Nest's `Logger` (M10): ``printing an object or an error with Nest's logger is not supported yet: ...``
-  (an argument whose type is an object, an array, a function or an `Error`),
-  ``a `Logger` argument typed `any` or `unknown` is not supported: ...`` (such as a caught
-  error: `ConsoleLogger` would print an object with `util.inspect` and an error with its
-  stack, which nest-ultrafast does not reproduce), ``` `flush()` of `Logger` is not supported yet ```
+  (an argument whose type is an object, an array, a function or an `Error` that is not a
+  `catch` binding), ``a `Logger` argument typed `any` or `unknown` is not supported: ...``
+  (a value that is not a `catch` binding, its `message`/`name` or its `stack`:
+  `ConsoleLogger` would print an object with `util.inspect`), ``` `e.stack` is supported only as the second of two arguments of `error(message, e.stack)`, ... ```
+  (M11: elsewhere `ConsoleLogger` prints it as a message or reads it as the context),
+  ``` `flush()` of `Logger` is not supported yet ```
   (any method but the six levels), ``` `this.logger` is a `Logger` of @nestjs/common: only its lines can be written here (`this.logger.log(...)`) ```,
   ``the context of `new Logger(context)` must be a string here: ...``,
   ``the options of `new Logger(context, options)` must be written here: `{ timestamp: true }` ``,
@@ -1735,7 +1752,39 @@ the source code does not show it:
   several lines), then V8's frames (`    at ExceptionsService.fail (dist/...js:53:23)`),
   paths and line numbers of the compiled JavaScript that a binary does not have. The
   binary writes the first part and no frames. `difftest/logs.mjs` compares these lines
-  and masks exactly that: the `    at ` lines after an `ExceptionsHandler` line.
+  and masks exactly that: the `    at ` lines.
+- **A caught error printed by the application has no stack frames either** (M11). A
+  caught error that a `Logger` line or `console` prints (`this.logger.error('failed',
+  e)`, `this.logger.error(e)`, `this.logger.error(message, e.stack)`, `console.error(e)`,
+  `console.log('caught', e)`) is written as Node writes it up to V8's frames: the stack's
+  first lines (`Error: boom`, `TokenExpiredError: jwt expired`), then, as `util.inspect`
+  lists them, the error's own properties: an HttpException's `response`, `status`,
+  `options`, `cause` and `errorCode`, jsonwebtoken's `expiredAt` and `date` (with the
+  `Logger`'s inspect options, `depth: 5`, `compact: false`, `breakLength: Infinity`, as
+  Nest uses them without colors; and `console`'s). Node writes V8's frames between the
+  two, and `util.inspect` ends the last frame with the ` {` that opens the properties:
+  the binary writes that ` {` at the end of the error's first part instead.
+  `difftest/logs.mjs` masks only the frames (`    at ` lines) of every record and keeps
+  their ` {` in place; `difftest/apps/caught-errors` compares the rest. A `console` call
+  whose first argument is a format string with `%` and prints a caught error is refused
+  (500 + log), since `%s`/`%o` inspect an error with other options.
+- **Reading the text of an error the runtime does not reproduce is refused** (M11). A
+  caught error's `message`, `name`, `String(e)`, `e.stack`, or printing it, answers
+  Node's text for an HttpException, an error the application made and the errors of
+  ported packages (see [NU0004](#nu0004-unsupported-method-body)). For another error,
+  whose text V8 composes (a `TypeError` of a property read of `undefined`, `x is not a
+  function`, the stack overflow `RangeError`, a `ReferenceError` of a module-level value
+  read too early) or a package nest-ultrafast does not port, the request answers `500
+  {"statusCode":500,"message":"Internal server error"}` and logs `nest-ultrafast:
+  answered GET /x with a 500: nest-ultrafast does not support reading the text of a
+  caught error whose text V8 (or a package nest-ultrafast does not port) composes; the
+  runtime's own wording is ...`, where Node would go on with V8's text. Testing it with
+  `instanceof` and throwing it again are unaffected (the `ExceptionsHandler` line of such
+  an error is the M10 difference above). When a constructor or factory throws while the
+  application starts, the binary's own line names the error as Nest's
+  `ExceptionHandler` line does (`nest-ultrafast: creating JwtStrategy threw TypeError:
+  JwtStrategy requires a secret or key`) and adds `(nest-ultrafast's wording: Node's
+  text may differ)` for an error it does not reproduce.
 - **`@nestjs/config`'s configuration is merged as each `ConfigService` is created.**
   Nest makes `ConfigService` of `forFeature()` and of `ConfigModule` imported by itself
   wait until `forRoot()`'s `load` factories are merged; the binary merges each module's
