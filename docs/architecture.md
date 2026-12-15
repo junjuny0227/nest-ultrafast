@@ -1812,10 +1812,10 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 33 apps match real Nest in engine
-mode (1344/1344 cases at `0754805`, the default `nest new` app, the three
+mode (1379/1379 cases at `7720ce8`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps and, on main, the three M11 apps included), and so do the 16 wiring errors, the 3
-shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 7
+shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 8
 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
 default; `--native` runs the same checks on the native build). In the corpus, the

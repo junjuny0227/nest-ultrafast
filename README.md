@@ -93,12 +93,12 @@ real-app corpus and `check --json` are new in 0.3.0.
 The
 [differential test](docs/difftest.md) runs **33** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
-**1344/1344** cases, plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
+**1379/1379** cases, plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
-shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **7/7** runs of the
+shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **8/8** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **349** tests (all at `0754805`, on `main`,
+(`--native`). `cargo test --workspace` runs **349** tests (all at `7720ce8`, on `main`,
 macOS arm64, Node.js 26.13.0).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
@@ -1176,9 +1176,9 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `req-res` (`@Req()`, `@Res()` with and without `passthrough`) | M10, 0.4.0 | 72/72 |
 | `swagger` (`@nestjs/swagger`'s decorators, DTOs under `ValidationPipe`; on `main` the M11 argument forms) | M10, 0.4.0 | 35/35 |
 | `jwt` (`JwtModule`, `JwtService`, factories with `ConfigService`, `payload.sub`) | M11, `main` | 65/65 |
-| `passport` (passport-jwt and passport-local strategies, `AuthGuard` and its subclasses, a JWT login) | M11, `main` | 86/86 |
+| `passport` (passport-jwt and passport-local strategies, `AuthGuard` and its subclasses, a JWT login) | M11, `main` | 121/121 |
 | `caught-errors` (caught errors read and printed by `Logger` and `console`) | M11, `main` | 71/71 |
-| **total** | | **1344/1344** |
+| **total** | | **1379/1379** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
@@ -1189,9 +1189,9 @@ scenarios over ten apps (`bootstrap-quiet` has scenarios only): whether the app 
 on which host, the exit status of a failed start, its stdout, its stderr and its `Logger`
 lines against real Nest's, and `node difftest/logs.mjs` (M10) the lines of the
 application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per request on
-**7/7** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
-`caught-errors` and the `@OnEvent` listener errors of `event-emitter`). All six give the same results in engine mode, the default, and with
-`--native` (1344/1344, 16/16, 3/3, 6/6, 51/51, 7/7 each, at `0754805`, macOS arm64,
+**8/8** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
+`caught-errors`, the `@OnEvent` listener errors of `event-emitter` and the `ExceptionsHandler` lines of `passport`). All six give the same results in engine mode, the default, and with
+`--native` (1379/1379, 16/16, 3/3, 6/6, 51/51, 8/8 each, at `7720ce8`, macOS arm64,
 Node.js 26.13.0). Each M10 and M11 app came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
@@ -1523,7 +1523,7 @@ first.
     [known difference](docs/diagnostics.md#known-differences): no V8 stack frames),
     `payload.sub` read exactly or refused, and the `@nestjs/swagger` argument forms that
     only read literal values ([the list](#supported-nest-features)). Three new difftest
-    apps: 33 apps, 1344/1344 in both modes; tokens are compared by verifying them
+    apps: 33 apps, 1379/1379 in both modes; tokens are compared by verifying them
     ([docs/difftest.md](docs/difftest.md#json-web-tokens)). On the real-app corpus the 7
     apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39; still
     0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).

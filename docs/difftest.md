@@ -93,8 +93,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 33 apps match in both modes (1344/1344 each, at
-`0754805`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 33 apps match in both modes (1379/1379 each, at
+`7720ce8`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -104,14 +104,14 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
 `params-custom` (80/80), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
 (31/31), `exceptions` (62/62), `req-res` (72/72) and `swagger` (35/35), and the three of
-M11 (on main, not released), `jwt` (65/65), `passport` (86/86) and `caught-errors`
+M11 (on main, not released), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71). (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 51/51 and 7/7 in both modes (at `0754805`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 51/51 and 8/8 in both modes (at `7720ce8`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -202,7 +202,7 @@ Then each token is replaced by `<jwt #n>` and the rest of the response is compar
 usual, byte for byte; an `etag` header is checked to be Express's weak ETag of that side's
 own body and left out, since it hashes the token. Nothing else is relaxed: a token whose
 signature does not verify, a claim of another value or order, or a different lifetime is
-a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `0754805`) checks the comparison and its
+a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `7720ce8`) checks the comparison and its
 negative controls: a changed claim, another `exp - iat`, claims reordered, a wrong secret,
 an `iat` outside the request, another header, a missing token and a stale ETag are each
 reported.
@@ -539,7 +539,7 @@ The M11 apps (on main, not released): auth and caught errors, each with negative
   sets `request.user`, and `payload.sub` and other names of `String.prototype` read on
   plain objects. Token answers are compared by the [JWT rule](#json-web-tokens).
 - `difftest/apps/passport` (its own `package.json`: `@nestjs/passport` 12.0.2, passport
-  0.7.0, passport-jwt 4.0.1, passport-local 1.0.0, `@nestjs/jwt` 12.0.5): **86/86
+  0.7.0, passport-jwt 4.0.1, passport-local 1.0.0, `@nestjs/jwt` 12.0.5): **121/121
   matched**. passport-jwt strategies with every extractor (bearer, another scheme, a
   header, a query parameter, a body field, `fromExtractors`), `secretOrKey` from a literal,
   a `const` and `ConfigService`, `ignoreExpiration`, `issuer`, `audience`, `algorithms` and
@@ -551,7 +551,11 @@ The M11 apps (on main, not released): auth and caught errors, each with negative
   err`, `user || null`, `instanceof TokenExpiredError`, `throw err || new X()`,
   `super.handleRequest()`); `req.user`, `req.authInfo`, a custom `@CurrentUser()`; an
   unknown strategy (Node's 500); a login that issues a JWT, compared by the
-  [JWT rule](#json-web-tokens).
+  [JWT rule](#json-web-tokens). Since `7720ce8`, errors jsonwebtoken or passport-local
+  throw instead of passing to their callback (a token whose payload is JSON `null`, a
+  header `alg` that is no string, a local field path through `null`) are 500s with Nest's
+  `ERROR [ExceptionsHandler]` line, with and without a `handleRequest` override, as in
+  Node; payloads that are numbers, strings or arrays reach `validate`.
 - `difftest/apps/caught-errors` (its own `package.json`): **71/71 matched**. Reading and
   printing caught errors: `e.message`, `e.name`, `String(e)`, `` `${e}` ``,
   `e.toString()`, `e?.message`, `e.message.length`, `e instanceof Error ? e.message :
@@ -677,7 +681,7 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
 `passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
 passport-jwt's constructor throw, and the start fails with status 1). **51/51 matched**
-in engine mode and with `--native` (at `0754805`, macOS arm64).
+in engine mode and with `--native` (at `7720ce8`, macOS arm64).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -711,13 +715,15 @@ compared. `util.inspect` ends the last frame with the ` {` that opens those prop
 the mask keeps that ` {` at the end of the line before the frames, where the binary
 writes it.
 
-Seven scenarios, **7/7 matched** in both modes (at `0754805`): `logger-providers` with every
+Eight scenarios, **8/8 matched** in both modes (at `7720ce8`): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
 `>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
 `ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
 `caught-errors` (129 lines in 72 groups: caught errors printed by `Logger` and `console`)
 and `event-emitter` (49 lines in 43 groups: the `ERROR [Event]` lines of `@OnEvent`
-listeners that throw, as `@nestjs/event-emitter` logs them).
+listeners that throw, as `@nestjs/event-emitter` logs them) and `passport` (the
+`ERROR [ExceptionsHandler]` lines of errors jsonwebtoken and passport-local throw past
+their callbacks: 15 lines).
 
 One more record is masked, and counted: where an `@OnEvent` listener threw an error whose
 text the binary does not reproduce (V8's `TypeError`), the binary writes its own line

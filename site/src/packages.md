@@ -159,7 +159,7 @@ Since M11, on `main` (not released yet), with passport 0.7, passport-jwt 4 and p
 
 **Not yet:** other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])` with several strategies, `PassportModule.registerAsync()`, a `property` other than `'user'`, an application function as `jwtFromRequest`, replacing `getRequest()`, `getResponse()` or `getAuthenticateOptions()`, and reading `handleRequest`'s `context` ([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport's own `session` strategy is refused at run time.
 
-`difftest/apps/passport` (86 cases, both modes) and two `difftest/startup.mjs` scenarios check it.
+`difftest/apps/passport` (121 cases, both modes) and two `difftest/startup.mjs` scenarios check it.
 
 ## One module per package, in each half
 

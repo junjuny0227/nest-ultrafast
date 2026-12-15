@@ -159,7 +159,7 @@ M11부터, `main`에 있고 아직 배포 전입니다. passport 0.7, passport-j
 
 **아직 지원하지 않는 것:** 다른 전략(OAuth, API 키, passport-anonymous), 이름 없는 `AuthGuard()`, 여러 전략의 `AuthGuard([...])`, `PassportModule.registerAsync()`, `'user'`가 아닌 `property`, `jwtFromRequest`로 쓰는 애플리케이션 함수, `getRequest()`, `getResponse()`, `getAuthenticateOptions()` 바꾸기, `handleRequest`의 `context` 읽기([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport 자신의 `session` 전략은 실행 시점에 거부합니다.
 
-`difftest/apps/passport`(케이스 86개, 두 모드)와 `difftest/startup.mjs` 시나리오 두 개가 이를 확인합니다.
+`difftest/apps/passport`(케이스 121개, 두 모드)와 `difftest/startup.mjs` 시나리오 두 개가 이를 확인합니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 
