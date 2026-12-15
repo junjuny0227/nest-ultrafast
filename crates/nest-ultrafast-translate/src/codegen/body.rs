@@ -919,6 +919,8 @@ impl<'p> Printer<'p> {
                     lir::CaughtRead::Response => "Response",
                     lir::CaughtRead::Message => "Message",
                     lir::CaughtRead::Name => "Name",
+                    lir::CaughtRead::String => "String",
+                    lir::CaughtRead::Stack => "Stack",
                 };
                 b.stack.push(Operand::expr(format!(
                     "exception::caught_error({}).ok_or_else(|| Thrown::Unsupported(\"reading a value that is not a caught error\".to_owned()))?.read(exception::CaughtRead::{read})?",
@@ -926,10 +928,7 @@ impl<'p> Printer<'p> {
                 )));
             }
             Op::ThrowError { message } => {
-                self.effect(
-                    b,
-                    format!("return Err(Thrown::Error({message:?}.to_owned()));"),
-                );
+                self.effect(b, format!("return Err(Thrown::error({message:?}));"));
                 b.ended = true;
             }
             Op::ThrowBuiltin {

@@ -169,7 +169,7 @@ struct Frame {
 
 /// An instruction stream that cannot have come from the lowering.
 fn invalid(what: &str) -> Thrown {
-    Thrown::Error(format!("Error: invalid engine bytecode ({what})"))
+    Thrown::error(format!("Error: invalid engine bytecode ({what})"))
 }
 
 impl Vm {
@@ -800,7 +800,7 @@ impl Vm {
                     stack.push(js::await_value(value).await?);
                 }
                 Op::Return => return Ok(Flow::Return(pop(&mut stack)?)),
-                Op::ThrowError { message } => return Err(Thrown::Error(message.clone())),
+                Op::ThrowError { message } => return Err(Thrown::error(message.clone())),
                 Op::ThrowBuiltin {
                     status,
                     description,
@@ -941,6 +941,8 @@ fn caught_read(read: lir::CaughtRead) -> nest_ultrafast_runtime::exception::Caug
         lir::CaughtRead::Response => CaughtRead::Response,
         lir::CaughtRead::Message => CaughtRead::Message,
         lir::CaughtRead::Name => CaughtRead::Name,
+        lir::CaughtRead::String => CaughtRead::String,
+        lir::CaughtRead::Stack => CaughtRead::Stack,
     }
 }
 

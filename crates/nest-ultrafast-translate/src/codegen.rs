@@ -338,7 +338,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "    match {} {{ Ok(value) => SCOPE.define(value), Err(thrown) => {{ eprintln!(\"nest-ultrafast: module-level code threw {{}}\", thrown.describe()); return {failure}; }} }}",
+                "    match {} {{ Ok(value) => SCOPE.define(value), Err(thrown) => {{ eprintln!(\"nest-ultrafast: module-level code threw {{}}\", thrown.report()); return {failure}; }} }}",
                 functions.thunk(id)?
             ),
         );
@@ -421,7 +421,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "    let new_{index}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.describe()); return {failure}; }} }};",
+                "    let new_{index}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.report()); return {failure}; }} }};",
                 program.classes[class as usize].name
             ),
         );
@@ -465,7 +465,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         }
         line(
             w,
-            "    })() { eprintln!(\"nest-ultrafast: the .catch() handler of bootstrap() threw {}\", thrown.describe()); } });",
+            "    })() { eprintln!(\"nest-ultrafast: the .catch() handler of bootstrap() threw {}\", thrown.report()); } });",
         );
     }
     // Without code before `app.listen()`, `Container::start()` creates the instances and
@@ -513,7 +513,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(w, "        Err(thrown) => {");
         line(
             w,
-            "            eprintln!(\"nest-ultrafast: bootstrap() threw {}\", thrown.describe());",
+            "            eprintln!(\"nest-ultrafast: bootstrap() threw {}\", thrown.report());",
         );
         line(w, &format!("            return {failure};"));
         line(w, "        }");

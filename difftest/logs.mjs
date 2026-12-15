@@ -21,11 +21,17 @@
 // (docs/diagnostics.md#known-differences), are left out, as are the binary's own
 // lines (where it listens).
 //
-// One thing is masked, explicitly: the stack frames (`    at ...` lines) after Nest's
-// `ERROR [ExceptionsHandler] <error>` line for an error that is no HttpException.
-// They are V8's (file paths and line numbers of the compiled JavaScript), which a
-// binary has none of; the first line (`Error: message`, `TypeError: ...`) and any line
-// of a message that continues it are compared (docs/diagnostics.md#known-differences).
+// One thing is masked, explicitly: V8's stack frames (`    at ...` lines) in what a
+// record prints of an error: after Nest's `ERROR [ExceptionsHandler] <error>` line for
+// an error that is no HttpException, and (M11) in the application's own `Logger` and
+// `console` lines that print a caught error (`logger.error('failed', e)`,
+// `logger.error(msg, e.stack)`, `console.error(e)`). They are V8's (file paths and line
+// numbers of the compiled JavaScript), which a binary has none of; the first line
+// (`Error: message`, `TypeError: ...`), any line of a message that continues it, and the
+// properties `util.inspect` lists after the frames are compared. `util.inspect` opens
+// that list with ` {` at the end of the last frame: the mask keeps the ` {` at the end
+// of the line before the frames, where the binary writes it
+// (docs/diagnostics.md#known-differences).
 //
 //   node difftest/logs.mjs            # engine mode
 //   node difftest/logs.mjs --native   # the apps built with `build --native`
@@ -50,6 +56,7 @@ export const SCENARIOS = [
   { name: 'NEST_LOG_LEVEL=>=debug: verbose is filtered out', app: 'logger-providers', env: { NEST_LOG_LEVEL: '>=debug' } },
   { name: 'NEST_LOG_LEVEL=error,log: a list', app: 'logger-providers', env: { NEST_LOG_LEVEL: 'error,log' } },
   { name: 'caught exceptions logged, and ExceptionsHandler lines of errors that are no HttpException', app: 'exceptions' },
+  { name: 'caught errors printed by Logger and console, without V8\'s stack frames', app: 'caught-errors' },
 ];
 
 const SETTLE_MS = 150;
@@ -57,8 +64,8 @@ const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
 const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) (.*)$`);
 const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (.*)$`);
 const NEST_CONTEXTS = ['NestFactory', 'InstanceLoader', 'RoutesResolver', 'RouterExplorer', 'NestApplication'];
-/** A frame of a V8 stack: masked after an `ExceptionsHandler` line only (see the top). */
-const STACK_FRAME = /^    at /;
+/** V8's stack frames in a record's lines, the ` {` that may end the last one kept (see the top). */
+const STACK_FRAMES = /(?:\n {4}at [^\n]*)+/g;
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -109,9 +116,7 @@ function records(text, stream, binary) {
       // The binary's own line (where it listens): no logger line.
       out.push({ stream, skip: true, lines: [raw] });
     } else if (out.length > 0) {
-      const record = out.at(-1);
-      if (record.lines[0].startsWith('ERROR [ExceptionsHandler] ') && STACK_FRAME.test(raw)) continue;
-      record.lines.push(raw);
+      out.at(-1).lines.push(raw);
     } else {
       out.push({ stream, skip: false, lines: [raw] });
     }
@@ -128,7 +133,12 @@ function normalize(out, from, binary) {
   return all
     .filter((record) => !record.skip)
     .sort((a, b) => a.stream - b.stream)
-    .map((record) => record.lines.join('\n').replace(/ \+\d+ms$/gm, ' +<n>ms'));
+    .map((record) =>
+      record.lines
+        .join('\n')
+        .replace(STACK_FRAMES, (frames) => (frames.endsWith(' {') ? ' {' : ''))
+        .replace(/ \+\d+ms$/gm, ' +<n>ms'),
+    );
 }
 
 /** Starts `command`, sends the requests and returns the lines of startup, then of each request. */

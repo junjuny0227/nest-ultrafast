@@ -161,7 +161,7 @@ fn unhandled_error(args: &[Value]) -> Result<Thrown, Thrown> {
             "`emit('error', object)` without an 'error' listener".to_owned(),
         ));
     }
-    Ok(Thrown::Error(
+    Ok(Thrown::error(
         "Uncaught, unspecified 'error' event.".to_owned(),
     ))
 }
@@ -188,7 +188,8 @@ fn call(listener: Listener, args: Vec<Value>) -> Value {
 
 fn describe(thrown: &Thrown) -> String {
     match thrown {
-        Thrown::Error(message) | Thrown::Unsupported(message) => message.clone(),
+        Thrown::Error(error) => error.text().to_owned(),
+        Thrown::Unsupported(message) => message.clone(),
         other => other.describe(),
     }
 }

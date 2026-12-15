@@ -1,0 +1,24 @@
+{
+  "name": "caught-errors-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: caught errors read (`e.message`, `e.name`, `String(e)`, templates) and printed by Logger and console: errors of the application, Nest's HttpExceptions, jsonwebtoken's errors through @nestjs/jwt, and V8's TypeErrors.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/jwt": "12.0.5",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

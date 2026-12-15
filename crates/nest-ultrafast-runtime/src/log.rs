@@ -244,15 +244,27 @@ pub fn flush() {
 
 /// A `Logger` call of the application: `logger.<level>(...args)` of `new
 /// Logger(context, { timestamp })` (`context` given), or the static
-/// `Logger.<level>(...args)` (`timestamp` false). The arguments are primitive values:
-/// the build refuses others, and a value that is none at run time is refused here.
+/// `Logger.<level>(...args)` (`timestamp` false). The arguments are primitive values,
+/// a caught error (printed as `util.inspect` prints it, without V8's stack frames) or
+/// `e.stack` of one (`logger.error(message, e.stack)`, printed as the stack without its
+/// frames): the build refuses others, and a value that is none at run time, or an error
+/// whose text is not reproduced, is refused here.
 pub fn call(
     level: Level,
     context: Option<&Value>,
     timestamp: bool,
     args: Vec<Value>,
 ) -> Result<Value, Thrown> {
-    if let Some(arg) = args.iter().find(|arg| !is_primitive(arg)) {
+    for arg in &args {
+        if is_primitive(arg) {
+            continue;
+        }
+        if let Some(thrown) = error_of(arg) {
+            if thrown.printed().is_some() {
+                continue;
+            }
+            return Err(Thrown::unsupported(js::inspect::not_printed(&thrown)));
+        }
         return Err(Thrown::unsupported(format!(
             "a `Logger` argument that is no string, number or boolean ({})",
             js::inspect::inspect(arg).to_string_lossy()
@@ -277,6 +289,25 @@ pub fn call(
 pub fn context_of(value: &Value) -> Option<String> {
     match value {
         Value::String(text) if !text.units().is_empty() => Some(text.to_string_lossy()),
+        _ => None,
+    }
+}
+
+/// The error of a caught value or of its `e.stack`.
+fn error_of(value: &Value) -> Option<Arc<Thrown>> {
+    match value {
+        Value::Object(object) => {
+            let object = object.borrow();
+            object.thrown().or(object.stack_of()).cloned()
+        }
+        _ => None,
+    }
+}
+
+/// The text `e.stack` holds before V8's frames, for `e.stack` of a caught error.
+fn stack_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(object) => object.borrow().stack_of().and_then(|thrown| thrown.text()),
         _ => None,
     }
 }
@@ -457,11 +488,13 @@ fn console(own_context: Option<String>, timestamp: bool, level: Level, args: Vec
     for message in &messages {
         write(level, context.as_deref(), &stringify(message), timestamp);
     }
-    // `printStackTrace(stack)`: only a non-empty one.
-    if let Some(Value::String(stack)) = stack
-        && !stack.units().is_empty()
-    {
-        let mut out = stack.to_utf8();
+    // `printStackTrace(stack)`: only a non-empty one; `e.stack` without V8's frames.
+    let stack = match &stack {
+        Some(Value::String(stack)) if !stack.units().is_empty() => Some(stack.to_utf8()),
+        Some(other) => stack_text(other).map(String::into_bytes),
+        None => None,
+    };
+    if let Some(mut out) = stack {
         out.push(b'\n');
         let _ = std::io::stderr().lock().write_all(&out);
     }
@@ -516,7 +549,7 @@ fn context_stack_and_messages(
         return (messages, context, None);
     }
     match messages.last() {
-        Some(Value::String(_) | Value::Undefined) => {
+        Some(last) if matches!(last, Value::String(_) | Value::Undefined) || is_stack(last) => {
             let stack = messages.pop();
             (messages, context, stack)
         }
@@ -524,8 +557,16 @@ fn context_stack_and_messages(
     }
 }
 
+/// `e.stack` of a caught error, whose frames make it match `isStackFormat`.
+fn is_stack(value: &Value) -> bool {
+    stack_text(value).is_some()
+}
+
 /// `isStackFormat(value)`: a string that matches `/\n[ \t]+at .+:\d+:\d+/`.
 fn is_stack_format(value: &Value) -> bool {
+    if is_stack(value) {
+        return true;
+    }
     let Value::String(text) = value else {
         return false;
     };
@@ -569,12 +610,13 @@ fn is_stack_format(value: &Value) -> bool {
     false
 }
 
-/// `stringifyMessage(message)` of a primitive value: a string as it is, anything else
-/// as `util.inspect` shows it.
+/// `stringifyMessage(message)` of a primitive value or a caught error: a string as it
+/// is, anything else as `util.inspect` with the logger's options shows it (an error
+/// without V8's stack frames).
 fn stringify(message: &Value) -> String {
     match message {
         Value::String(text) => text.to_string_lossy(),
-        other => js::inspect::inspect(other).to_string_lossy(),
+        other => js::inspect::inspect_logged(other).to_string_lossy(),
     }
 }
 

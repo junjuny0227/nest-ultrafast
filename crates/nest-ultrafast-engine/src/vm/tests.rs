@@ -230,7 +230,7 @@ fn short_circuits_skip_the_right_side() {
     assert_eq!(json(&call(vm, 0, vec![num_value(0.0)]).unwrap()), "0");
     assert!(matches!(
         call(vm, 0, vec![Value::Bool(true)]),
-        Err(Thrown::Error(message)) if message == "Error: evaluated"
+        Err(Thrown::Error(message)) if message.text() == "Error: evaluated"
     ));
     assert_eq!(json(&call(vm, 1, vec![Value::Null]).unwrap()), r#""d""#);
     assert_eq!(json(&call(vm, 1, vec![num_value(0.0)]).unwrap()), "0");
@@ -360,7 +360,7 @@ fn closures_share_the_enclosing_variables() {
     // `null.filter(...)` throws V8's TypeError before the callback is touched.
     assert!(matches!(
         call(vm, 0, vec![Value::Null]),
-        Err(Thrown::Error(message)) if message == "TypeError: Cannot read properties of null (reading 'filter')"
+        Err(Thrown::Error(message)) if message.text() == "TypeError: Cannot read properties of null (reading 'filter')"
     ));
 }
 
@@ -533,7 +533,7 @@ fn exceptions_are_nest_exceptions() {
     );
     assert!(matches!(
         call(vm, 2, vec![]),
-        Err(Thrown::Error(message)) if message == "TypeError: Cannot read properties of undefined (reading 'length')"
+        Err(Thrown::Error(message)) if message.text() == "TypeError: Cannot read properties of undefined (reading 'length')"
     ));
 }
 
@@ -542,7 +542,7 @@ fn malformed_code_is_an_error_not_a_crash() {
     let vm = vm(vec![function(0, 0, false, vec![Op::Pop])]);
     assert!(matches!(
         call(vm, 0, vec![]),
-        Err(Thrown::Error(message)) if message.contains("invalid engine bytecode")
+        Err(Thrown::Error(message)) if message.text().contains("invalid engine bytecode")
     ));
 }
 
@@ -658,6 +658,6 @@ fn entities_are_objects_of_their_class() {
     );
     assert!(matches!(
         call(vm, 3, vec![]),
-        Err(Thrown::Error(message)) if message == "TypeError: Cannot set property fullName of #<User> which has only a getter"
+        Err(Thrown::Error(message)) if message.text() == "TypeError: Cannot set property fullName of #<User> which has only a getter"
     ));
 }

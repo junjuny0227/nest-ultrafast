@@ -14,6 +14,7 @@
 use std::io::Write;
 
 use super::{JsString, TypeError, Value, json, number, promise::Promise};
+use crate::exception::{Printed, Shown, Thrown};
 
 /// `util.inspect`'s defaults (and what `console.log` passes).
 const BREAK_LENGTH: usize = 80;
@@ -23,7 +24,8 @@ const MAX_STRING_LENGTH: usize = 10_000;
 const MIN_LINE_LENGTH: usize = 16;
 
 /// `console.log(...args)`: one line on stdout.
-pub fn console_log(args: &[Value]) -> Result<Value, TypeError> {
+pub fn console_log(args: &[Value]) -> Result<Value, Thrown> {
+    printable(args)?;
     let mut line = format(args)?.to_utf8();
     line.push(b'\n');
     // Node ignores a closed stdout (EPIPE) here too.
@@ -32,16 +34,71 @@ pub fn console_log(args: &[Value]) -> Result<Value, TypeError> {
 }
 
 /// `console.error(...args)`: one line on stderr.
-pub fn console_error(args: &[Value]) -> Result<Value, TypeError> {
+pub fn console_error(args: &[Value]) -> Result<Value, Thrown> {
+    printable(args)?;
     let mut line = format(args)?.to_utf8();
     line.push(b'\n');
     let _ = std::io::stderr().lock().write_all(&line);
     Ok(Value::Undefined)
 }
 
+/// The arguments of a `console` call that holds a caught error: printed as `util.inspect`
+/// prints the error without V8's stack frames, which a binary has none of
+/// (docs/diagnostics.md#known-differences). Refused: an error whose text is not
+/// reproduced, and a first argument with a `%` directive (`%s` and `%o` print an
+/// error with other options).
+fn printable(args: &[Value]) -> Result<(), Thrown> {
+    let mut errors = args.iter().filter_map(caught);
+    let Some(first) = errors.next() else {
+        return Ok(());
+    };
+    for thrown in std::iter::once(first).chain(errors) {
+        if thrown.printed().is_none() {
+            return Err(Thrown::unsupported(not_printed(&thrown)));
+        }
+    }
+    if let Some(Value::String(format)) = args.first()
+        && format.units().contains(&u16::from(b'%'))
+    {
+        return Err(Thrown::unsupported(
+            "printing a caught error with a `%` format string".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// The error a caught value holds.
+fn caught(value: &Value) -> Option<std::sync::Arc<Thrown>> {
+    match value {
+        Value::Object(object) => object.borrow().thrown().cloned(),
+        _ => None,
+    }
+}
+
+/// Why printing `thrown` is refused.
+pub fn not_printed(thrown: &Thrown) -> String {
+    let text = match thrown {
+        Thrown::Error(error) => error.text().to_owned(),
+        other => other.describe(),
+    };
+    format!(
+        "printing a caught error whose text V8 (or a package nest-ultrafast does not port) composes; the runtime's own wording is `{text}`"
+    )
+}
+
 /// `util.inspect(value)` with the default options.
 pub fn inspect(value: &Value) -> JsString {
     Ctx::new(2, false).format_value(value, 0)
+}
+
+/// `inspect(value, inspectOptions)` of Nest's `ConsoleLogger` without colors (`NO_COLOR`
+/// set; nest-ultrafast writes no colors): `depth: 5`, `compact: false`, `breakLength:
+/// Infinity`.
+pub fn inspect_logged(value: &Value) -> JsString {
+    let mut ctx = Ctx::new(5, false);
+    ctx.compact = None;
+    ctx.break_length = usize::MAX;
+    ctx.format_value(value, 0)
 }
 
 /// `util.format(...args)`: `%s`, `%d`, `%i`, `%f`, `%j`, `%o`, `%O`, `%c` and `%%` in a
@@ -278,6 +335,10 @@ struct Ctx {
     circular: Vec<usize>,
     indentation: usize,
     current_depth: usize,
+    /// `compact` (`None`: `false`)
+    compact: Option<usize>,
+    /// `breakLength` (`usize::MAX`: `Infinity`)
+    break_length: usize,
 }
 
 impl Ctx {
@@ -289,6 +350,8 @@ impl Ctx {
             circular: Vec::new(),
             indentation: 0,
             current_depth: 0,
+            compact: Some(COMPACT),
+            break_length: BREAK_LENGTH,
         }
     }
 
@@ -296,6 +359,9 @@ impl Ctx {
         let Some(address) = value.address() else {
             return self.format_primitive(value);
         };
+        if let Some(thrown) = caught(value) {
+            return self.format_error(&thrown, address, recurse_times);
+        }
         if self.seen.contains(&address) {
             let index = match self.circular.iter().position(|&a| a == address) {
                 Some(index) => index + 1,
@@ -325,7 +391,8 @@ impl Ctx {
                     (text.clone(), String::new())
                 };
                 let mut out = JsString::new();
-                if text.len() > MIN_LINE_LENGTH && text.len() + self.indentation + 4 > BREAK_LENGTH
+                if text.len() > MIN_LINE_LENGTH
+                    && (text.len() + self.indentation + 4) > self.break_length
                 {
                     // Split after each `\n`, one quoted piece per line.
                     let separator = format!(" +\n{}", " ".repeat(self.indentation + 2));
@@ -459,6 +526,48 @@ impl Ctx {
         self.reduce_to_single_string(output, &base, &braces, extras, recurse_times, &items)
     }
 
+    /// `formatError` and the rest of `formatRaw` for an error: what [`Thrown::printed`]
+    /// gives, the stack (without V8's frames) as the base, then its properties. Node's
+    /// base always has its frames, so more than one line: the properties never go on
+    /// the base's line.
+    fn format_error(&mut self, thrown: &Thrown, address: usize, recurse_times: usize) -> JsString {
+        let Some(Printed { header, entries }) = thrown.printed() else {
+            // `printable()` and `log::call()` refuse these first.
+            return JsString::from(not_printed(thrown).as_str());
+        };
+        let base = JsString::from(header.as_str());
+        if entries.is_empty() {
+            return base;
+        }
+        let recurse_times = recurse_times + 1;
+        self.seen.push(address);
+        self.current_depth = recurse_times;
+        let output: Vec<JsString> = entries
+            .iter()
+            .map(|(key, shown)| {
+                let mut entry = JsString::from(*key);
+                entry.push_str(": ");
+                match shown {
+                    Shown::Value(value) => {
+                        entry.push_js(&self.property_value(value, recurse_times))
+                    }
+                    Shown::Inspected(text) => entry.push_str(text),
+                }
+                entry
+            })
+            .collect();
+        self.seen.pop();
+        let indentation = format!("\n{}", " ".repeat(self.indentation));
+        let mut out = base;
+        out.push_str(" {");
+        out.push_str(&indentation);
+        out.push_str("  ");
+        out.push_js(&join(&output, &format!(",{indentation}  ")));
+        out.push_str(&indentation);
+        out.push_str("}");
+        out
+    }
+
     /// `formatProperty`'s value part: indented two more.
     fn property_value(&mut self, value: &Value, recurse_times: usize) -> JsString {
         self.indentation += 2;
@@ -490,28 +599,32 @@ impl Ctx {
         items: &[Value],
     ) -> JsString {
         let entries = output.len();
-        if extras == Extras::Array && entries > 6 {
-            output = self.group_array_elements(output, items);
-        }
         let prefix = |out: &mut JsString| {
             if !base.is_empty() {
                 out.push_js(base);
                 out.push_str(" ");
             }
         };
-        if self.current_depth - recurse_times < COMPACT && entries == output.len() {
-            let start = output.len() + self.indentation + utf16_len(&braces.0) + base.len() + 10;
-            if is_below_break_length(&output, start, base) {
-                let joined = join(&output, ", ");
-                if !joined.units().contains(&u16::from(b'\n')) {
-                    let mut out = JsString::new();
-                    prefix(&mut out);
-                    out.push_str(&braces.0);
-                    out.push_str(" ");
-                    out.push_js(&joined);
-                    out.push_str(" ");
-                    out.push_str(braces.1);
-                    return out;
+        // `compact: false` always breaks the lines.
+        if let Some(compact) = self.compact {
+            if extras == Extras::Array && entries > 6 {
+                output = self.group_array_elements(output, items);
+            }
+            if self.current_depth - recurse_times < compact && entries == output.len() {
+                let start =
+                    output.len() + self.indentation + utf16_len(&braces.0) + base.len() + 10;
+                if is_below_break_length(&output, start, base, self.break_length) {
+                    let joined = join(&output, ", ");
+                    if !joined.units().contains(&u16::from(b'\n')) {
+                        let mut out = JsString::new();
+                        prefix(&mut out);
+                        out.push_str(&braces.0);
+                        out.push_str(" ");
+                        out.push_js(&joined);
+                        out.push_str(" ");
+                        out.push_str(braces.1);
+                        return out;
+                    }
                 }
             }
         }
@@ -542,7 +655,8 @@ impl Ctx {
             max_length = max_length.max(len);
         }
         let actual_max = max_length + SEPARATOR_SPACE;
-        if actual_max * 3 + self.indentation < BREAK_LENGTH
+        let compact = self.compact.unwrap_or(COMPACT);
+        if actual_max * 3 + self.indentation < self.break_length
             && (total_length as f64 / actual_max as f64 > 5.0 || max_length <= 6)
         {
             let average_bias =
@@ -550,8 +664,9 @@ impl Ctx {
             let biased_max = (actual_max as f64 - 3.0 - average_bias).max(1.0);
             let columns = [
                 js_round((2.5 * biased_max * output_length as f64).sqrt() / biased_max),
-                ((BREAK_LENGTH - self.indentation) as f64 / actual_max as f64).floor(),
-                (COMPACT * 4) as f64,
+                (self.break_length.saturating_sub(self.indentation) as f64 / actual_max as f64)
+                    .floor(),
+                (compact * 4) as f64,
                 15.0,
             ]
             .into_iter()
@@ -643,14 +758,19 @@ fn join(parts: &[JsString], separator: &str) -> JsString {
     out
 }
 
-fn is_below_break_length(output: &[JsString], start: usize, base: &JsString) -> bool {
+fn is_below_break_length(
+    output: &[JsString],
+    start: usize,
+    base: &JsString,
+    break_length: usize,
+) -> bool {
     let mut total = output.len() + start;
-    if total + output.len() > BREAK_LENGTH {
+    if total + output.len() > break_length {
         return false;
     }
     for entry in output {
         total += entry.len();
-        if total > BREAK_LENGTH {
+        if total > break_length {
             return false;
         }
     }

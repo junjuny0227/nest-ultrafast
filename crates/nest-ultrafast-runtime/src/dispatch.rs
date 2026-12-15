@@ -245,6 +245,7 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
                 response: body.clone(),
                 body,
                 class: "HttpException",
+                options: Value::Undefined,
             }
         }
     };
@@ -305,8 +306,8 @@ fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Th
 pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
     match thrown {
         Thrown::Http { .. } => {}
-        Thrown::Error(message) => {
-            log::nest(Level::Error, "ExceptionsHandler", message);
+        Thrown::Error(error) => {
+            log::nest(Level::Error, "ExceptionsHandler", error.text());
         }
         Thrown::Unsupported(what) => {
             eprintln!(

@@ -41,7 +41,7 @@ impl Error {
         match self {
             Error::Http(error) => Some(&error.message),
             Error::Mapped { message, .. } => Some(message),
-            Error::Thrown(Thrown::Error(message)) => Some(message),
+            Error::Thrown(Thrown::Error(error)) => Some(error.text()),
             Error::Thrown(_) => None,
         }
     }

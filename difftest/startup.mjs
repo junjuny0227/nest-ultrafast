@@ -48,7 +48,15 @@ const apps = path.join(root, 'difftest', 'apps');
  */
 const SCENARIOS = [
   { name: 'passport: strategies register at startup', app: 'passport', env: { JWT_SECRET: 'startup-secret' } },
-  { name: 'passport: an empty secretOrKey is passport-jwt\'s TypeError, the start fails', app: 'passport', env: { JWT_SECRET: '' }, fails: true },
+  {
+    name: 'passport: an empty secretOrKey is passport-jwt\'s TypeError, the start fails',
+    app: 'passport',
+    env: { JWT_SECRET: '' },
+    fails: true,
+    // The binary's own line (not compared with Node's) names the error as Nest's
+    // `ExceptionHandler` line does.
+    own: 'nest-ultrafast: creating JwtStrategy threw TypeError: JwtStrategy requires a secret or key',
+  },
   { name: 'exported const arrow bootstrap: hooks, then the lines after listen', app: 'bootstrap-forms' },
   { name: 'consts of process.env in the entry file and the bootstrap', app: 'bootstrap-forms', env: { GREETING_SUFFIX: 'from-env', LOUD: 'yes' } },
   { name: 'LOUD set to another value', app: 'bootstrap-forms', env: { LOUD: 'no', GREETING_SUFFIX: '' } },
@@ -184,10 +192,15 @@ async function observe(appDir, command, args, env, port, { watchPort, binary }) 
     }
     child.kill('SIGKILL');
     await ended;
-    return { listening: true, stdout: lines(out.stdout), stderr: stderrLines(out.stderr, binary), log: logLines(out) };
+    return { listening: true, stdout: lines(out.stdout), stderr: stderrLines(out.stderr, binary), log: logLines(out), own: ownLines(out.stderr, binary) };
   }
   const exit = await ended;
-  return { listening: false, exit: exit.code ?? exit.signal, stdout: lines(out.stdout), stderr: stderrLines(out.stderr, binary), log: logLines(out) };
+  return { listening: false, exit: exit.code ?? exit.signal, stdout: lines(out.stdout), stderr: stderrLines(out.stderr, binary), log: logLines(out), own: ownLines(out.stderr, binary) };
+}
+
+/** The binary's own `nest-ultrafast: ...` lines that are no logger lines (not compared). */
+function ownLines(text, binary) {
+  return binary ? text.split('\n').filter((line) => line.startsWith('nest-ultrafast: ') && !BINARY_LINE.test(line)) : [];
 }
 
 function lines(text) {
@@ -275,8 +288,9 @@ async function main() {
       if (blocker) await new Promise((resolve) => blocker.close(resolve));
     }
     // `getUrl()` and the lines naming the port show the one this run got.
-    const masked = (result) => JSON.stringify(result).replaceAll(String(port), '<port>');
-    const same = masked(nest) === masked(ours);
+    const masked = ({ own, ...result }) => JSON.stringify(result).replaceAll(String(port), '<port>');
+    const ownMissing = scenario.own !== undefined && !ours.own.includes(scenario.own);
+    const same = masked(nest) === masked(ours) && !ownMissing;
     const how = nest.listening ? `listens, ${nest.stdout.length} lines` : `exits ${nest.exit}, ${nest.stdout.length} lines`;
     console.log(`${same ? 'ok  ' : 'FAIL'} ${scenario.name}: ${how}, ${nest.stderr.length} on stderr, ${nest.log.length} logger lines`);
     if (args.includes('--show')) console.log(`     ${masked(nest)}`);
@@ -284,6 +298,7 @@ async function main() {
       failed += 1;
       console.log(`     nest:           ${masked(nest)}`);
       console.log(`     nest-ultrafast: ${masked(ours)}`);
+      if (ownMissing) console.log(`     the binary's line ${JSON.stringify(scenario.own)} is missing: ${JSON.stringify(ours.own)}`);
     }
   }
   console.log(`${scenarios.length - failed}/${scenarios.length} matched`);

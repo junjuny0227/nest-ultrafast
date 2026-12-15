@@ -99,7 +99,13 @@ fn option(options: &Value, key: &str) -> Result<Value, Thrown> {
 
 /// `super(options)` of a strategy class: `[kind, name, options]` (`kind` is `jwt` or
 /// `local`, `name` the second argument of `PassportStrategy()` or `undefined`).
+///
+/// The `TypeError`s it throws are passport-jwt's and passport-local's own texts.
 pub fn strategy(args: Vec<Value>) -> Outcome {
+    create_strategy(args).map_err(Thrown::exactly)
+}
+
+fn create_strategy(args: Vec<Value>) -> Outcome {
     let mut args = args.into_iter();
     let kind = string_of(args.next().unwrap_or(Value::Undefined));
     let name = args.next().unwrap_or(Value::Undefined);
@@ -275,7 +281,7 @@ pub fn authenticate(args: Vec<Value>) -> Outcome {
                     "passport's `session` strategy".to_owned(),
                 ));
             }
-            return Err(Thrown::Error(format!(
+            return Err(Thrown::exact_error(format!(
                 "Error: Unknown authentication strategy \"{name}\""
             )));
         };
@@ -290,7 +296,7 @@ pub fn authenticate(args: Vec<Value>) -> Outcome {
                 if !token.truthy() {
                     Attempt::Fail(no_auth_token(), Value::Undefined)
                 } else {
-                    match jwt::verify(&token, secret, verify_options) {
+                    match jwt::ported(jwt::verify(&token, secret, verify_options)) {
                         Err(thrown @ Thrown::Unsupported(_)) => return Err(thrown),
                         Err(thrown) => Attempt::Fail(exception::caught(thrown), Value::Undefined),
                         Ok(payload) => {
@@ -357,7 +363,7 @@ enum Attempt {
 
 /// `new Error('No auth token')`, which passport-jwt passes to `fail()`.
 fn no_auth_token() -> Value {
-    exception::caught(Thrown::Error("Error: No auth token".to_owned()))
+    exception::caught(Thrown::exact_error("Error: No auth token"))
 }
 
 /// `PassportStrategy`'s callback: `await this.validate(...params)`, then `done(null, user)`

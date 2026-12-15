@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":20"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":21"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":20",
+        "\"irVersion\":21",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -443,27 +443,27 @@ fn unsupported_exception_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/errors.controller.ts:17:14",
-            "`e.message` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): another error's message can be text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+            "`e.code` of a caught error is not supported: it can be thrown again (`throw e`), tested with `instanceof`, read with `message`, `name`, `String(e)`, `` `${e}` `` and `toString()` (and `getStatus()`, `getResponse()` where it is an HttpException), and printed by `console` and `Logger`; other uses (other properties, passing it to a function or storing it) are not supported yet",
         ),
         (
             "NU0004",
-            "src/errors.controller.ts:26:38",
-            "`e.message` of a caught error is supported only where TypeScript knows it is an HttpException (inside `if (e instanceof HttpException)` or one of its subclasses): another error's message can be text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+            "src/errors.controller.ts:26:45",
+            "`e` holds a caught error: it can be thrown again (`throw e`), tested with `instanceof`, read with `message`, `name`, `String(e)`, `` `${e}` `` and `toString()` (and `getStatus()`, `getResponse()` where it is an HttpException), and printed by `console` and `Logger`; other uses (other properties, passing it to a function or storing it) are not supported yet",
         ),
         (
             "NU0004",
-            "src/errors.controller.ts:36:35",
-            "a `Logger` argument typed `any` or `unknown` is not supported: it may hold an error or an object, which Nest's `ConsoleLogger` prints with its stack or with `util.inspect`, and nest-ultrafast does not reproduce those",
+            "src/errors.controller.ts:36:34",
+            "`e.stack` is supported only as the second of two arguments of `error(message, e.stack)`, which Nest prints as a stack (without V8's frames here); elsewhere `ConsoleLogger` prints it as a message or reads it as the context",
         ),
         (
             "NU0004",
             "src/errors.controller.ts:46:23",
-            "`e` holds a caught error: it can be thrown again (`throw e`), tested with `instanceof`, and read with `getStatus()`, `getResponse()`, `message` and `name` where it is an HttpException; other uses (its `message` or `stack` as an `Error`, passing or printing it) depend on text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+            "`e` holds a caught error: it can be thrown again (`throw e`), tested with `instanceof`, read with `message`, `name`, `String(e)`, `` `${e}` `` and `toString()` (and `getStatus()`, `getResponse()` where it is an HttpException), and printed by `console` and `Logger`; other uses (other properties, passing it to a function or storing it) are not supported yet",
         ),
         (
             "NU0004",
             "src/errors.controller.ts:55:46",
-            "`e.stack` of a caught error is not supported: it can be thrown again (`throw e`), tested with `instanceof`, and read with `getStatus()`, `getResponse()`, `message` and `name` where it is an HttpException; other uses (its `message` or `stack` as an `Error`, passing or printing it) depend on text that V8 or a package wrote, which nest-ultrafast does not reproduce",
+            "`e.stack` is supported only as the stack of a `Logger` line (`this.logger.error(message, e.stack)`): it holds V8's stack frames, which a binary has none of",
         ),
         (
             "NU0004",

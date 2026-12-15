@@ -590,7 +590,7 @@ fn array_methods_and_assignment_errors_match_v8() {
     .map(
         |(target, key)| match js::set(&target, key, Value::Number(1.0)) {
             Err(nest_ultrafast_runtime::Thrown::Error(message)) => {
-                Value::str(message.strip_prefix("TypeError: ").unwrap())
+                Value::str(message.text().strip_prefix("TypeError: ").unwrap())
             }
             other => panic!("{other:?}"),
         },

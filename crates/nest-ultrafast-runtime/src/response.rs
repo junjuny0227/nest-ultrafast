@@ -393,19 +393,19 @@ pub fn status(res: &Value, code: &Value) -> Result<Value, Thrown> {
             .map_or("undefined".to_owned(), |s| s.to_string_lossy())
     };
     let Value::Number(n) = code else {
-        return Err(Thrown::Error(format!(
+        return Err(Thrown::error(format!(
             "TypeError: Invalid status code: {}. Status code must be an integer.",
             shown()
         )));
     };
     if !n.is_finite() || n.fract() != 0.0 {
-        return Err(Thrown::Error(format!(
+        return Err(Thrown::error(format!(
             "TypeError: Invalid status code: {}. Status code must be an integer.",
             shown()
         )));
     }
     if !(100.0..=999.0).contains(n) {
-        return Err(Thrown::Error(format!(
+        return Err(Thrown::error(format!(
             "RangeError: Invalid status code: {}. Status code must be greater than 99 and less than 1000.",
             shown()
         )));
@@ -924,7 +924,7 @@ fn set_charset(content_type: &str) -> Result<String, Thrown> {
         .split_once('/')
         .is_some_and(|(a, b)| is_token(a) && is_token(b));
     if !valid_type {
-        return Err(Thrown::Error(format!(
+        return Err(Thrown::error(format!(
             "TypeError: Invalid type: {}",
             parsed.kind
         )));
@@ -932,7 +932,7 @@ fn set_charset(content_type: &str) -> Result<String, Thrown> {
     let mut out = parsed.kind;
     for (key, value) in params {
         if !is_token(&key) {
-            return Err(Thrown::Error(format!(
+            return Err(Thrown::error(format!(
                 "TypeError: Invalid parameter name: {key}"
             )));
         }
@@ -944,7 +944,7 @@ fn set_charset(content_type: &str) -> Result<String, Thrown> {
         {
             format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
         } else {
-            return Err(Thrown::Error(format!(
+            return Err(Thrown::error(format!(
                 "TypeError: Invalid parameter value: {value}"
             )));
         };
@@ -986,7 +986,7 @@ fn encode_uri_component(text: &JsString) -> Result<String, Thrown> {
             _ => char::from_u32(u32::from(unit)),
         };
         let Some(c) = c else {
-            return Err(Thrown::Error("URIError: URI malformed".to_owned()));
+            return Err(Thrown::error("URIError: URI malformed".to_owned()));
         };
         if c.is_ascii_alphanumeric() || "-_.!~*'()".contains(c) {
             out.push(c);

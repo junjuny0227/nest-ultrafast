@@ -1117,6 +1117,10 @@ class Compiler {
     }
     if (ts.isCallExpression(link)) throw new Unsupported(link, 'optional calls (`f?.()`) are not supported yet', SUBSET_HELP);
     const receiver = unwrap(link.expression);
+    // `e?.message` of a `catch (e)` binding: a caught error is never `null` or `undefined`
+    // (only errors are thrown in the supported subset).
+    const caught = links.length === 1 && ts.isPropertyAccessExpression(root) ? this.caughtBinding(receiver) : null;
+    if (caught) return this.caughtRead(root, receiver, caught, root.name.text, false);
     if (ts.isPropertyAccessExpression(receiver) && isThis(receiver.expression) && ts.isIdentifier(receiver.name)) {
       const field = receiver.name.text;
       if (this.owner?.deps.has(field) || this.owner?.loggers?.has(field)) {
@@ -1305,7 +1309,7 @@ class Compiler {
     if (args.length === 1) {
       const type = this.checker.getTypeAtLocation(args[0]);
       const parts = type.isUnion() ? type.types : [type];
-      if (!parts.every((t) => t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined))) {
+      if (!parts.every((t) => t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.Undefined)) && !this.caughtText(args[0])) {
         throw new Unsupported(args[0], `the message of \`new ${name}()\` must be a string here`, THROW_HELP);
       }
       message = this.expression(args[0]);
@@ -1325,12 +1329,24 @@ class Compiler {
    * message and name come from the arguments of its constructor, never from V8.
    */
   caughtRead(node, object, local, property, call) {
-    const reads = call ? { getStatus: 'status', getResponse: 'response' } : { message: 'message', name: 'name' };
+    const reads = call ? { getStatus: 'status', getResponse: 'response', toString: 'string' } : { message: 'message', name: 'name' };
     const text = `${object.text}.${property}${call ? '()' : ''}`;
+    if (!call && property === 'stack') {
+      throw new Unsupported(
+        node,
+        `\`${text}\` is supported only as the stack of a \`Logger\` line (\`this.logger.error(message, ${text})\`): it holds V8's stack frames, which a binary has none of`,
+        CATCH_HELP,
+      );
+    }
     if (!Object.hasOwn(reads, property)) {
       throw new Unsupported(node, `\`${text}\` of a caught error is not supported: ${CAUGHT_USES}`, CATCH_HELP);
     }
     if (call && node.arguments.length > 0) throw new Unsupported(node, `\`${object.text}.${property}()\` takes no arguments`, CATCH_HELP);
+    // The text of a `catch (e)` binding: exact (an HttpException, an error of the
+    // application or of a ported package) or refused at run time (500 + log).
+    if (!local.testable && ['message', 'name', 'string'].includes(reads[property])) {
+      return { kind: 'caught', read: reads[property], value: { kind: 'local', name: local.name } };
+    }
     if (!this.isHttpExceptionType(this.checker.getTypeAtLocation(object))) {
       const why = call
         ? `on another error it throws V8's \`TypeError\` (\`${object.text}.${property} is not a function\`)`
@@ -1342,6 +1358,31 @@ class Compiler {
       );
     }
     return { kind: 'caught', read: reads[property], value: { kind: 'local', name: local.name } };
+  }
+
+  /** `String(e)` of a `catch (e)` binding `node` (`` `${e}` ``), else null. */
+  caughtString(node) {
+    const local = this.caughtBinding(node);
+    return local ? { kind: 'caught', read: 'string', value: { kind: 'local', name: local.name } } : null;
+  }
+
+  /** The local of a `catch (e)` binding `node` names, else null. */
+  caughtBinding(node) {
+    const inner = unwrap(node);
+    const local = ts.isIdentifier(inner) ? this.localOf(inner) : null;
+    return local?.kind === 'caught' && !local.testable ? local : null;
+  }
+
+  /** `e.message` or `e.name` of a `catch (e)` binding: a string at run time (or refused). */
+  caughtText(node) {
+    const inner = unwrap(node);
+    return ts.isPropertyAccessExpression(inner) && ['message', 'name'].includes(inner.name.text) && this.caughtBinding(inner.expression) !== null;
+  }
+
+  /** `e.stack` of a `catch (e)` binding. */
+  caughtStack(node) {
+    const inner = unwrap(node);
+    return ts.isPropertyAccessExpression(inner) && !inner.questionDotToken && inner.name.text === 'stack' && this.caughtBinding(inner.expression) !== null;
   }
 
   /** Every part of `type` is HttpException of @nestjs/common or a subclass of it. */
@@ -1459,7 +1500,7 @@ class Compiler {
       return {
         kind: 'template',
         quasis: [this.cooked(node.head), ...node.templateSpans.map((span) => this.cooked(span.literal))],
-        values: node.templateSpans.map((span) => this.expression(span.expression)),
+        values: node.templateSpans.map((span) => this.caughtString(span.expression) ?? this.expression(span.expression)),
       };
     }
     if (ts.isBinaryExpression(node)) {
@@ -2301,7 +2342,13 @@ class Compiler {
       // `console.log(...)`
       if (ts.isIdentifier(receiver) && receiver.text === 'console' && this.isNodeGlobal(resolveSymbol(this.checker, receiver))) {
         if (!CONSOLE_METHODS.has(name)) throw new Unsupported(node, `\`console.${name}()\` is not supported yet`, SUBSET_HELP);
-        return { kind: 'call', callee: `console.${name}`, args: node.arguments.map((arg) => this.expression(arg)) };
+        // A caught error is printed as `util.inspect` prints it, without V8's stack frames
+        // (refused at run time where its text is not reproduced).
+        const args = node.arguments.map((arg) => {
+          const caught = this.caughtBinding(arg);
+          return caught ? { kind: 'local', name: caught.name } : this.expression(arg);
+        });
+        return { kind: 'call', callee: `console.${name}`, args };
       }
       // `Object.assign(target, ...sources)`
       if (ts.isIdentifier(receiver) && receiver.text === 'Object' && name === 'assign' && this.isGlobal(resolveSymbol(this.checker, receiver))) {
@@ -2349,6 +2396,10 @@ class Compiler {
     ) {
       if (node.arguments.length > 0) throw new Unsupported(node, '`Date.now()` takes no arguments');
       return { kind: 'call', callee: 'Date.now', args: [] };
+    }
+    if (ts.isIdentifier(callee) && callee.text === 'String' && node.arguments.length === 1 && this.isGlobal(resolveSymbol(this.checker, callee))) {
+      const caught = this.caughtString(node.arguments[0]);
+      if (caught) return caught;
     }
     if (ts.isIdentifier(callee) && ['String', 'Number'].includes(callee.text) && this.isGlobal(resolveSymbol(this.checker, callee))) {
       name = callee.text;
@@ -2551,7 +2602,31 @@ class Compiler {
     if (!LOG_LEVELS.includes(method)) {
       throw new Unsupported(node.expression, `\`${method}()\` of \`Logger\` is not supported yet`, LOGGER_HELP);
     }
-    for (const arg of node.arguments) {
+    const args = [];
+    for (const [i, arg] of node.arguments.entries()) {
+      // A caught error, printed as Nest prints it without V8's stack frames, and its
+      // `e.stack` as the stack of `error(message, e.stack)`; both refused at run time
+      // where the error's text is not reproduced.
+      const caught = this.caughtBinding(arg);
+      if (caught) {
+        args.push({ kind: 'local', name: caught.name });
+        continue;
+      }
+      if (this.caughtStack(arg)) {
+        if (method !== 'error' || node.arguments.length !== 2 || i !== 1) {
+          throw new Unsupported(
+            arg,
+            `\`${unwrap(arg).getText()}\` is supported only as the second of two arguments of \`error(message, ${unwrap(arg).getText()})\`, which Nest prints as a stack (without V8's frames here); elsewhere \`ConsoleLogger\` prints it as a message or reads it as the context`,
+            LOGGER_HELP,
+          );
+        }
+        args.push({ kind: 'caught', read: 'stack', value: { kind: 'local', name: this.caughtBinding(unwrap(arg).expression).name } });
+        continue;
+      }
+      if (this.caughtText(arg)) {
+        args.push(this.expression(arg));
+        continue;
+      }
       const type = this.checker.getTypeAtLocation(arg);
       const parts = type.isUnion() ? type.types : [type];
       if (parts.some((t) => t.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown))) {
@@ -2569,8 +2644,8 @@ class Compiler {
           LOGGER_HELP,
         );
       }
+      args.push(this.expression(arg));
     }
-    const args = node.arguments.map((arg) => this.expression(arg));
     if (!logger) return { kind: 'log', level: method, args };
     return { kind: 'log', level: method, logger: logger.context, timestamp: logger.timestamp, args };
   }
@@ -3405,13 +3480,13 @@ const PROMISE_HELP =
   'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
 const LOGGER_HELP =
-  'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, not objects or errors';
+  'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, a caught error (`this.logger.error(message, e)`) or its stack (`this.logger.error(message, e.stack)`), not objects';
 const THIS_HELP = 'M2 translates class fields, method calls on `this` and method calls on injected providers';
 const THROW_HELP = 'throw one of the HttpException classes of @nestjs/common (`throw new NotFoundException()`), `new Error(message)` with a string message, or a caught error again (`throw e`)';
 const CATCH_HELP =
-  'a caught error can be thrown again (`throw e`), tested with `instanceof` (an HttpException class, `Error`, `TypeError`, ...), and, where it is an HttpException, read with `e.getStatus()`, `e.getResponse()`, `e.message` and `e.name`; to log it, log a message of your own or those reads';
+  'a caught error can be thrown again (`throw e`), tested with `instanceof` (an HttpException class, `Error`, `TypeError`, ...), read with `e.message`, `e.name`, `String(e)`, `` `${e}` `` and `e.toString()` (exact for an HttpException, an error of the application and the errors of a ported package such as jsonwebtoken; a request that reads the text of another error, such as a `TypeError` of V8, answers a 500 and logs why), with `e.getStatus()` and `e.getResponse()` where it is an HttpException, and printed by `console` and `Logger` (`this.logger.error(message, e)`, `this.logger.error(message, e.stack)`), without V8\'s stack frames';
 const CAUGHT_USES =
-  'it can be thrown again (`throw e`), tested with `instanceof`, and read with `getStatus()`, `getResponse()`, `message` and `name` where it is an HttpException; other uses (its `message` or `stack` as an `Error`, passing or printing it) depend on text that V8 or a package wrote, which nest-ultrafast does not reproduce';
+  'it can be thrown again (`throw e`), tested with `instanceof`, read with `message`, `name`, `String(e)`, `` `${e}` `` and `toString()` (and `getStatus()`, `getResponse()` where it is an HttpException), and printed by `console` and `Logger`; other uses (other properties, passing it to a function or storing it) are not supported yet';
 /** JavaScript's standard error classes, which `throw new` and `instanceof` support. */
 const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'URIError', 'EvalError']);
 const ENHANCER_HELP =

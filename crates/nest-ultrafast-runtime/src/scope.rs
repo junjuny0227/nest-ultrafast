@@ -46,7 +46,7 @@ impl Scope {
 
 /// The frontend lets code read a value only after it is evaluated: this is a bug.
 fn unset(index: u32) -> Thrown {
-    Thrown::Error(format!(
+    Thrown::error(format!(
         "Error: module-level value {index} used before it was evaluated"
     ))
 }

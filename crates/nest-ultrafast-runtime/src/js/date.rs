@@ -49,6 +49,33 @@ pub fn utc_string(ms: f64) -> String {
     )
 }
 
+/// `util.inspect(new Date(ms))`: `toISOString()` (`2026-12-12T01:35:44.000Z`, a year
+/// outside 0..=9999 with a sign and six digits), `Invalid Date` for a time `TimeClip`
+/// makes `NaN`.
+pub fn inspect(ms: f64) -> String {
+    if !ms.is_finite() || ms.abs() > 8.64e15 {
+        return "Invalid Date".to_owned();
+    }
+    let ms = ms.trunc() as i64;
+    let days = ms.div_euclid(MS_PER_DAY);
+    let in_day = ms.rem_euclid(MS_PER_DAY);
+    let (year, month, day) = civil_from_days(days);
+    let year = if (0..=9999).contains(&year) {
+        format!("{year:04}")
+    } else if year < 0 {
+        format!("-{:06}", -year)
+    } else {
+        format!("+{year:06}")
+    };
+    format!(
+        "{year}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        in_day / 3_600_000,
+        in_day / 60_000 % 60,
+        in_day / 1000 % 60,
+        in_day % 1000
+    )
+}
+
 /// `Date.parse(text)` for HTTP dates; see the module documentation.
 pub fn parse(text: &str) -> DateParse {
     if let Some(time) = parse_imf(text).or_else(|| parse_iso(text)) {
@@ -203,6 +230,26 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_inspect_like_node() {
+        // `util.inspect(new Date(ms))` in Node 26.
+        for (ms, node) in [
+            (0.0, "1970-01-01T00:00:00.000Z"),
+            (-1.0, "1969-12-31T23:59:59.999Z"),
+            (1.9, "1970-01-01T00:00:00.001Z"),
+            (-1.5, "1969-12-31T23:59:59.999Z"),
+            (8.64e15, "+275760-09-13T00:00:00.000Z"),
+            (-8.64e15, "-271821-04-20T00:00:00.000Z"),
+            (8.64e15 + 1.0, "Invalid Date"),
+            (253_402_300_800_000.0, "+010000-01-01T00:00:00.000Z"),
+            (-62_198_755_200_000.0, "-000001-01-01T00:00:00.000Z"),
+            (f64::NAN, "Invalid Date"),
+            (1_600_000_600_000.0, "2020-09-13T12:36:40.000Z"),
+        ] {
+            assert_eq!(inspect(ms), node, "{ms}");
+        }
+    }
 
     #[test]
     fn utc_strings() {

@@ -181,11 +181,19 @@ pub fn get(args: &[Value]) -> Outcome {
 pub fn get_or_throw(args: &[Value]) -> Outcome {
     let value = get(args)?;
     if matches!(value, Value::Undefined) {
-        return Err(TypeError(format!(
+        let key = di::arg(args, 0);
+        let thrown: Thrown = TypeError(format!(
             "Configuration key \"{}\" does not exist",
-            di::arg(args, 0).to_js_string()?
+            key.to_js_string()?
         ))
-        .into());
+        .into();
+        // `new TypeError(`Configuration key "${propertyPath.toString()}" does not exist`)`:
+        // exact for a string key.
+        return Err(if matches!(key, Value::String(_)) {
+            thrown.exactly()
+        } else {
+            thrown
+        });
     }
     Ok(value)
 }

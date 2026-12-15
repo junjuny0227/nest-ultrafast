@@ -16,10 +16,13 @@ pub enum Thrown {
         body: Value,
         response: Value,
         class: &'static str,
+        /// Its `options` property: the options object it was made with (`{}` for a
+        /// built-in subclass given a description), else `undefined`.
+        options: Value,
     },
     /// Any other error, a `TypeError` for example. Nest answers
     /// `{"statusCode":500,"message":"Internal server error"}` and logs it.
-    Error(String),
+    Error(JsError),
     /// Request input that nest-ultrafast cannot handle the way Node would. It answers a
     /// 500 and logs why, instead of answering something different from Nest.
     Unsupported(String),
@@ -27,8 +30,65 @@ pub enum Thrown {
 
 impl From<TypeError> for Thrown {
     fn from(error: TypeError) -> Self {
-        Thrown::Error(error.to_string())
+        Thrown::error(error.to_string())
     }
+}
+
+/// An error that is no HttpException: its text, and whether that text is Node's exactly.
+///
+/// Exact are the errors whose text comes from the application or from a package's
+/// source that nest-ultrafast ports with its messages: `new Error(message)` (and the
+/// other standard classes) of the application, jsonwebtoken's and passport's errors,
+/// `ConfigService.getOrThrow()`'s. Not exact are the errors whose text V8 composes (a
+/// `TypeError` of a property read, `x is not a function`), which the runtime words as
+/// V8 does for the cases it knows but does not prove: reading their text is refused
+/// (500 + log) rather than answered with a text that could differ.
+#[derive(Clone, Debug)]
+pub struct JsError {
+    text: String,
+    exact: bool,
+    /// Own enumerable properties `util.inspect` shows after the stack, with their
+    /// inspected value (`expiredAt` of jsonwebtoken's `TokenExpiredError`).
+    shown: Vec<(&'static str, String)>,
+}
+
+impl JsError {
+    /// The first line of its stack as V8 writes it, with the further lines of a message
+    /// over several lines (`TypeError: message`, the name alone for an empty message):
+    /// also `String(error)`.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn is_exact(&self) -> bool {
+        self.exact
+    }
+
+    /// `name` and `message`: the text before and after its first `": "` (no class
+    /// name of an error the runtime makes has one).
+    fn name_and_message(&self) -> (&str, &str) {
+        self.text.split_once(": ").unwrap_or((&self.text, ""))
+    }
+}
+
+impl std::fmt::Display for JsError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// What [`Thrown::printed`] gives: an error's text before V8's stack frames, then the own
+/// enumerable properties `util.inspect` lists after them.
+pub struct Printed {
+    pub header: String,
+    pub entries: Vec<(&'static str, Shown)>,
+}
+
+/// The value of a property of [`Printed`].
+pub enum Shown {
+    Value(Value),
+    /// Already inspected (a `Date`).
+    Inspected(String),
 }
 
 impl Thrown {
@@ -45,6 +105,7 @@ impl Thrown {
         status: u16,
         options: Option<&Value>,
     ) -> Thrown {
+        let shown_options = options.cloned().unwrap_or(Value::Undefined);
         let body = if response.is_object() {
             response.clone()
         } else {
@@ -64,6 +125,7 @@ impl Thrown {
             body,
             response,
             class,
+            options: shown_options,
         }
     }
 
@@ -78,10 +140,18 @@ impl Thrown {
     pub fn builtin(status: u16, default_description: &str, args: &[Value]) -> Thrown {
         let object_or_error = args.first().cloned().unwrap_or(Value::Undefined);
         let description_or_options = args.get(1).cloned().unwrap_or(Value::Undefined);
+        // `extractDescriptionAndOptionsFrom`: `httpExceptionOptions` is `{}` for a
+        // description string, else the argument itself.
         let (description, options) = match &description_or_options {
             // The parameter's default value applies to `undefined` only.
-            Value::Undefined => (Value::str(default_description), None),
-            Value::String(_) => (description_or_options.clone(), None),
+            Value::Undefined => (
+                Value::str(default_description),
+                Some(Value::from_object(Object::new())),
+            ),
+            Value::String(_) => (
+                description_or_options.clone(),
+                Some(Value::from_object(Object::new())),
+            ),
             other => {
                 let description = match other {
                     Value::Null => Value::Undefined,
@@ -118,6 +188,43 @@ impl Thrown {
         Thrown::Unsupported(what)
     }
 
+    /// An error whose text (`TypeError: message`) V8 or the runtime composes: not exact.
+    pub fn error(text: impl Into<String>) -> Thrown {
+        Thrown::Error(JsError {
+            text: text.into(),
+            exact: false,
+            shown: Vec::new(),
+        })
+    }
+
+    /// An error whose text is Node's exactly (see [`JsError`]).
+    pub fn exact_error(text: impl Into<String>) -> Thrown {
+        Thrown::error(text).exactly()
+    }
+
+    /// The same, with an error's text marked exact: for the errors of a package whose
+    /// messages the runtime ports and compares with Node.
+    pub fn exactly(self) -> Thrown {
+        match self {
+            Thrown::Error(error) => Thrown::Error(JsError {
+                exact: true,
+                ..error
+            }),
+            other => other,
+        }
+    }
+
+    /// The same, with an own property `util.inspect` shows after the stack.
+    pub fn showing(self, key: &'static str, inspected: String) -> Thrown {
+        match self {
+            Thrown::Error(mut error) => {
+                error.shown.push((key, inspected));
+                Thrown::Error(error)
+            }
+            other => other,
+        }
+    }
+
     /// `throw new Error(message)` (`TypeError`, `RangeError`): the first line of its stack
     /// as V8 writes it, the name alone when the message is empty.
     pub fn new_error(class: &str, message: Option<&Value>) -> Result<Thrown, Thrown> {
@@ -125,7 +232,7 @@ impl Thrown {
             None | Some(Value::Undefined) => String::new(),
             Some(value) => value.to_js_string()?.to_string_lossy(),
         };
-        Ok(Thrown::Error(if message.is_empty() {
+        Ok(Thrown::exact_error(if message.is_empty() {
             class.to_owned()
         } else {
             format!("{class}: {message}")
@@ -146,8 +253,8 @@ impl Thrown {
             Thrown::Http { class, .. } => {
                 name == *class || ["HttpException", "IntrinsicException", "Error"].contains(&name)
             }
-            Thrown::Error(text) => {
-                let class = error_class(text);
+            Thrown::Error(error) => {
+                let class = error_class(error.text());
                 name == "Error"
                     || name == class
                     // jsonwebtoken's `TokenExpiredError` and `NotBeforeError` extend its
@@ -159,25 +266,126 @@ impl Thrown {
         }
     }
 
-    /// `e.getStatus()`, `e.getResponse()`, `e.message`, `e.name` of an HttpException.
-    pub fn read(&self, read: CaughtRead) -> Result<Value, Thrown> {
-        let Thrown::Http {
-            status,
-            response,
-            class,
-            ..
-        } = self
-        else {
-            return Err(Thrown::Unsupported(
-                "reading a caught error that is no HttpException".to_owned(),
-            ));
+    /// `e.getStatus()`, `e.getResponse()` of an HttpException; `e.message`, `e.name`,
+    /// `String(e)` and `e.stack` (for a `Logger` line) of an error whose text is exact.
+    /// Reading the text of another error is refused: never a text that could differ.
+    pub fn read(self: &Arc<Self>, read: CaughtRead) -> Result<Value, Thrown> {
+        match &**self {
+            Thrown::Http {
+                status,
+                response,
+                class,
+                ..
+            } => Ok(match read {
+                CaughtRead::Status => Value::Number(f64::from(*status)),
+                CaughtRead::Response => response.clone(),
+                CaughtRead::Message => http_exception_message(response, class),
+                CaughtRead::Name => Value::str(class),
+                CaughtRead::String => Value::str(&self.text().unwrap_or_default()),
+                CaughtRead::Stack => Value::from_object(Object::caught_stack(Arc::clone(self))),
+            }),
+            Thrown::Error(error) => {
+                if matches!(read, CaughtRead::Status | CaughtRead::Response) {
+                    return Err(Thrown::Unsupported(
+                        "reading a caught error that is no HttpException".to_owned(),
+                    ));
+                }
+                if !error.exact {
+                    return Err(Thrown::Unsupported(not_reproduced(error)));
+                }
+                let (name, message) = error.name_and_message();
+                Ok(match read {
+                    CaughtRead::Message => Value::str(message),
+                    CaughtRead::Name => Value::str(name),
+                    CaughtRead::String => Value::str(&error.text),
+                    _ => Value::from_object(Object::caught_stack(Arc::clone(self))),
+                })
+            }
+            Thrown::Unsupported(_) => Err(Thrown::Unsupported(
+                "reading a value that is not a caught error".to_owned(),
+            )),
+        }
+    }
+
+    /// `String(e)` (`Error.prototype.toString`), which is also the first line(s) of V8's
+    /// stack of these errors: `None` where the text is not reproduced.
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Thrown::Http {
+                response, class, ..
+            } => {
+                let message = http_exception_message(response, class);
+                let message = match &message {
+                    Value::String(text) => text.to_string_lossy(),
+                    _ => String::new(),
+                };
+                Some(if message.is_empty() {
+                    (*class).to_owned()
+                } else {
+                    format!("{class}: {message}")
+                })
+            }
+            Thrown::Error(error) if error.exact => Some(error.text.clone()),
+            Thrown::Error(_) | Thrown::Unsupported(_) => None,
+        }
+    }
+
+    /// What `util.inspect(e)` prints for the error, without V8's stack frames (which a
+    /// binary has none of, docs/diagnostics.md#known-differences): `None` where the text
+    /// is not reproduced. An HttpException lists `response`, `status`, `options`,
+    /// `cause` and `errorCode` after its stack (Nest 12's own properties; `message` and
+    /// `name` are left out because the stack shows them).
+    pub fn printed(&self) -> Option<Printed> {
+        let header = self.text()?;
+        let entries = match self {
+            Thrown::Http {
+                status,
+                response,
+                options,
+                ..
+            } => {
+                // `initCause()` and `initErrorCode()`: only a truthy option is copied.
+                let option = |key: &str| {
+                    if options.is_nullish() {
+                        return Value::Undefined;
+                    }
+                    options
+                        .get(&JsString::from(key))
+                        .ok()
+                        .filter(Value::truthy)
+                        .unwrap_or(Value::Undefined)
+                };
+                vec![
+                    ("response", Shown::Value(response.clone())),
+                    ("status", Shown::Value(Value::Number(f64::from(*status)))),
+                    ("options", Shown::Value(options.clone())),
+                    ("cause", Shown::Value(option("cause"))),
+                    ("errorCode", Shown::Value(option("errorCode"))),
+                ]
+            }
+            Thrown::Error(error) => error
+                .shown
+                .iter()
+                .map(|(key, inspected)| (*key, Shown::Inspected(inspected.clone())))
+                .collect(),
+            Thrown::Unsupported(_) => return None,
         };
-        Ok(match read {
-            CaughtRead::Status => Value::Number(f64::from(*status)),
-            CaughtRead::Response => response.clone(),
-            CaughtRead::Message => http_exception_message(response, class),
-            CaughtRead::Name => Value::str(class),
-        })
+        Some(Printed { header, entries })
+    }
+
+    /// The error for a line of nest-ultrafast's own (a start that failed): its text where
+    /// it is Node's (`TypeError: JwtStrategy requires a secret or key`), else what
+    /// nest-ultrafast knows of it, said to be so.
+    pub fn report(&self) -> String {
+        match self {
+            Thrown::Http { .. } => self.text().unwrap_or_default(),
+            Thrown::Error(error) if error.exact => error.text.clone(),
+            Thrown::Error(error) => format!(
+                "{} (nest-ultrafast's wording: Node's text may differ)",
+                error.text
+            ),
+            Thrown::Unsupported(what) => format!("nest-ultrafast does not support {what} yet"),
+        }
     }
 
     /// The status and body `BaseExceptionFilter` replies with.
@@ -213,6 +421,10 @@ pub enum CaughtRead {
     Response,
     Message,
     Name,
+    /// `String(e)`, `` `${e}` ``, `e.toString()`
+    String,
+    /// `e.stack`, which only a `Logger` line may print (as a stack, without its frames)
+    Stack,
 }
 
 /// How a `try` block (or its `catch` or `finally` block) of generated code ended
@@ -247,6 +459,14 @@ pub fn caught_error(value: &Value) -> Option<Arc<Thrown>> {
         Value::Object(object) => object.borrow().thrown().cloned(),
         _ => None,
     }
+}
+
+/// Why reading the text of `error` is refused.
+fn not_reproduced(error: &JsError) -> String {
+    format!(
+        "reading the text of a caught error whose text V8 (or a package nest-ultrafast does not port) composes; the runtime's own wording is `{}`",
+        error.text
+    )
 }
 
 /// The JavaScript class of an error that is no HttpException, from its first line
@@ -418,7 +638,7 @@ mod tests {
 
     #[test]
     fn caught_exceptions_read_like_nest() {
-        let read = |thrown: &Thrown, what| match thrown.read(what) {
+        let read = |thrown: &Thrown, what| match Arc::new(thrown.clone()).read(what) {
             Ok(Value::String(text)) => text.to_string_lossy(),
             Ok(Value::Number(n)) => n.to_string(),
             other => format!("{other:?}"),
@@ -437,26 +657,119 @@ mod tests {
         assert!(plain.is_instance_of("HttpException") && plain.is_instance_of("Error"));
         assert!(!plain.is_instance_of("ForbiddenException"));
         assert!(not_found.is_instance_of("NotFoundException"));
-        let type_error = Thrown::Error("TypeError: x: y".to_owned());
+        let type_error = Thrown::error("TypeError: x: y");
         assert!(type_error.is_instance_of("TypeError") && type_error.is_instance_of("Error"));
         assert!(
             !type_error.is_instance_of("RangeError") && !type_error.is_instance_of("HttpException")
         );
-        assert!(Thrown::Error("Error".to_owned()).is_instance_of("Error"));
-        let expired = Thrown::Error("TokenExpiredError: jwt expired".to_owned());
+        assert!(Thrown::error("Error").is_instance_of("Error"));
+        let expired = Thrown::error("TokenExpiredError: jwt expired");
         assert!(
             expired.is_instance_of("TokenExpiredError")
                 && expired.is_instance_of("JsonWebTokenError")
         );
         assert!(expired.is_instance_of("Error") && !expired.is_instance_of("NotBeforeError"));
-        let invalid = Thrown::Error("JsonWebTokenError: invalid signature".to_owned());
+        let invalid = Thrown::error("JsonWebTokenError: invalid signature");
         assert!(
             invalid.is_instance_of("JsonWebTokenError")
                 && !invalid.is_instance_of("TokenExpiredError")
         );
         assert!(!Thrown::Unsupported("x".to_owned()).catchable());
         let made = Thrown::new_error("Error", Some(&Value::str(""))).ok();
-        assert!(matches!(made, Some(Thrown::Error(text)) if text == "Error"));
+        assert!(
+            matches!(made, Some(Thrown::Error(text)) if text.text() == "Error" && text.is_exact())
+        );
+    }
+
+    #[test]
+    fn caught_error_texts_are_exact_or_refused() {
+        let read = |thrown: Thrown, what| match Arc::new(thrown).read(what) {
+            Ok(Value::String(text)) => Ok(text.to_string_lossy()),
+            Ok(other) => panic!("{other:?}"),
+            Err(Thrown::Unsupported(why)) => Err(why),
+            Err(other) => panic!("{other:?}"),
+        };
+        let app = || Thrown::new_error("Error", Some(&Value::str("a: b"))).unwrap();
+        assert_eq!(read(app(), CaughtRead::Message).unwrap(), "a: b");
+        assert_eq!(read(app(), CaughtRead::Name).unwrap(), "Error");
+        assert_eq!(read(app(), CaughtRead::String).unwrap(), "Error: a: b");
+        let empty = || Thrown::new_error("RangeError", None).unwrap();
+        assert_eq!(read(empty(), CaughtRead::Message).unwrap(), "");
+        assert_eq!(read(empty(), CaughtRead::String).unwrap(), "RangeError");
+        let http = Thrown::http_exception(Value::str(""), 400, None);
+        assert_eq!(read(http, CaughtRead::String).unwrap(), "HttpException");
+        // V8's own `TypeError`: every text read is refused, the class still tests.
+        let v8 = || {
+            Thrown::from(TypeError(
+                "Cannot read properties of undefined (reading 'name')".to_owned(),
+            ))
+        };
+        for what in [
+            CaughtRead::Message,
+            CaughtRead::Name,
+            CaughtRead::String,
+            CaughtRead::Stack,
+        ] {
+            assert!(
+                read(v8(), what)
+                    .unwrap_err()
+                    .contains("reading the text of a caught error")
+            );
+        }
+        assert!(v8().is_instance_of("TypeError") && v8().printed().is_none());
+        assert_eq!(
+            v8().report(),
+            "TypeError: Cannot read properties of undefined (reading 'name') (nest-ultrafast's wording: Node's text may differ)"
+        );
+        // A ported package's error: exact once marked so, with what inspect shows.
+        let expired = Thrown::error("TokenExpiredError: jwt expired")
+            .exactly()
+            .showing("expiredAt", "2020-09-13T12:36:40.000Z".to_owned());
+        assert_eq!(expired.report(), "TokenExpiredError: jwt expired");
+        let printed = expired.printed().unwrap();
+        assert_eq!(printed.header, "TokenExpiredError: jwt expired");
+        assert!(
+            matches!(&printed.entries[..], [("expiredAt", Shown::Inspected(date))] if date == "2020-09-13T12:36:40.000Z")
+        );
+    }
+
+    #[test]
+    fn http_exceptions_print_their_options() {
+        let keys = |thrown: Thrown| {
+            let printed = thrown.printed().unwrap();
+            let shown: Vec<String> = printed
+                .entries
+                .iter()
+                .map(|(key, shown)| match shown {
+                    Shown::Value(value) => format!(
+                        "{key}={}",
+                        crate::js::inspect::inspect(value).to_string_lossy()
+                    ),
+                    Shown::Inspected(text) => format!("{key}={text}"),
+                })
+                .collect();
+            format!("{} | {}", printed.header, shown.join(" "))
+        };
+        assert_eq!(
+            keys(Thrown::builtin(404, "Not Found", &[])),
+            "NotFoundException: Not Found | response={ message: 'Not Found', statusCode: 404 } status=404 options={} cause=undefined errorCode=undefined"
+        );
+        let options = Value::object(vec![
+            ("cause", Value::str("why")),
+            ("errorCode", Value::str("E1")),
+        ]);
+        assert_eq!(
+            keys(Thrown::builtin(
+                403,
+                "Forbidden",
+                &[Value::str("no"), options]
+            )),
+            "ForbiddenException: no | response={ message: 'no', error: 'Forbidden', statusCode: 403, errorCode: 'E1' } status=403 options={ cause: 'why', errorCode: 'E1' } cause='why' errorCode='E1'"
+        );
+        assert_eq!(
+            keys(Thrown::http_exception(Value::str("teapot"), 418, None)),
+            "HttpException: teapot | response='teapot' status=418 options=undefined cause=undefined errorCode=undefined"
+        );
     }
 
     #[test]
@@ -466,7 +779,7 @@ mod tests {
             r#"418 {"statusCode":418,"message":"teapot"}"#
         );
         assert_eq!(
-            Thrown::Error("TypeError: x".into()).describe(),
+            Thrown::error("TypeError: x").describe(),
             r#"500 {"statusCode":500,"message":"Internal server error"}"#
         );
     }

@@ -1,6 +1,6 @@
-// Forms of try/catch and throw that stay diagnostics: each reads or prints a caught
-// error whose text may be V8's or a package's, or throws a value Nest would print
-// differently.
+// Forms of try/catch and throw that stay diagnostics: each uses a caught error in a way
+// nest-ultrafast does not reproduce (a property other than its text, the error as a value,
+// its stack outside `logger.error(message, e.stack)`), or throws a value Nest would print.
 import { Controller, Get, HttpException, Logger } from '@nestjs/common';
 
 export class AppError extends Error {}
@@ -14,7 +14,7 @@ export class ErrorsController {
     try {
       return 'ok';
     } catch (e) {
-      return (e as Error).message;
+      return (e as any).code;
     }
   }
 
@@ -23,7 +23,7 @@ export class ErrorsController {
     try {
       return 'ok';
     } catch (e) {
-      if (e instanceof Error) return e.message;
+      if (e instanceof Error) return typeof e;
       return 'other';
     }
   }
@@ -32,8 +32,8 @@ export class ErrorsController {
   logged() {
     try {
       return 'ok';
-    } catch (e) {
-      this.logger.error('failed', e);
+    } catch (e: any) {
+      this.logger.warn('failed', e.stack);
       return 'logged';
     }
   }

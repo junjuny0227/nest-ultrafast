@@ -29,7 +29,6 @@ use crate::{
     cors::{self, Cors},
     di::ShutdownPhase,
     dispatch::{self, Dispatched, NotFound},
-    exception::Thrown,
     express::RequestHead,
     js::JsString,
     middleware::Layer,
@@ -66,10 +65,7 @@ async fn accept_loop(
         let outcome = listening(&url);
         crate::js::run_microtasks();
         if let Err(thrown) = outcome {
-            match &thrown {
-                Thrown::Error(error) => eprintln!("nest-ultrafast: bootstrap() threw {error}"),
-                other => eprintln!("nest-ultrafast: bootstrap() threw {}", other.describe()),
-            }
+            eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.report());
             // Without a `.catch()` handler nothing handles the rejection: Node prints
             // it and exits with status 1; the handler's `process.exit()` otherwise.
             crate::app::run_failure_handler();

@@ -68,14 +68,14 @@ impl JwtService {
     pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
         let this = instance.downcast_ref::<JwtService>()?;
         let (first, options) = (di::arg(&args, 0), di::arg(&args, 1));
-        Some(match method {
+        Some(ported(match method {
             "sign" => this.sign(&first, &options),
             "signAsync" => this.sign_async(&first, &options),
             "verify" => this.verify(&first, &options),
             "verifyAsync" => this.verify_async(&first, &options),
             "decode" => decode(&first, &options),
             _ => return None,
-        })
+        }))
     }
 
     /// `sign(payload, options)`
@@ -92,7 +92,7 @@ impl JwtService {
         let sign_options = self.merge(options, "signOptions")?;
         let secret = self.secret(options, "privateKey")?;
         string_payload_check(payload, &sign_options)?;
-        Ok(settled(sign(payload, &secret, &sign_options)))
+        Ok(settled(ported(sign(payload, &secret, &sign_options))))
     }
 
     /// `verify(token, options)`
@@ -106,7 +106,7 @@ impl JwtService {
     pub fn verify_async(&self, token: &Value, options: &Value) -> Outcome {
         let verify_options = self.merge(options, "verifyOptions")?;
         let secret = self.secret(options, "publicKey")?;
-        Ok(settled(verify(token, &secret, &verify_options)))
+        Ok(settled(ported(verify(token, &secret, &verify_options))))
     }
 
     /// `mergeJwtOptions({ ...options }, key)`: the call's options without its secrets,
@@ -193,6 +193,13 @@ fn string_payload_check(payload: &Value, sign_options: &Value) -> Result<(), Thr
     Ok(())
 }
 
+/// What jsonwebtoken (and @nestjs/jwt) throw: every error text of this module is
+/// jsonwebtoken's, V8's `TypeError`s and `SyntaxError`s on its code paths included, as
+/// `tests/jwt.rs` compares them with Node, so a caught one reads exactly.
+pub fn ported(result: Outcome) -> Outcome {
+    result.map_err(Thrown::exactly)
+}
+
 fn settled(result: Outcome) -> Value {
     Value::Promise(Promise::settled(result))
 }
@@ -204,12 +211,12 @@ fn refuse(what: &str) -> Thrown {
 
 /// `new Error(message)`
 fn error(message: &str) -> Thrown {
-    Thrown::Error(format!("Error: {message}"))
+    Thrown::exact_error(format!("Error: {message}"))
 }
 
 /// `new JsonWebTokenError(message)`
 fn jwt_error(message: &str) -> Thrown {
-    Thrown::Error(format!("JsonWebTokenError: {message}"))
+    Thrown::exact_error(format!("JsonWebTokenError: {message}"))
 }
 
 /// `value[key]`
@@ -737,7 +744,7 @@ struct Decoded {
 
 /// `JSON.parse(text)`, throwing V8's `SyntaxError`.
 fn json_parse(text: &JsString) -> Result<Value, Thrown> {
-    json::parse(text).map_err(|message| Thrown::Error(format!("SyntaxError: {message}")))
+    json::parse(text).map_err(|message| Thrown::error(format!("SyntaxError: {message}")))
 }
 
 /// jws's `/^[a-zA-Z0-9\-_]+?\.[a-zA-Z0-9\-_]+?\.([a-zA-Z0-9\-_]+)?$/`, as the three parts.
@@ -948,7 +955,9 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             return Err(jwt_error("invalid nbf value"));
         };
         if nbf > clock + tolerance()? {
-            return Err(Thrown::Error("NotBeforeError: jwt not active".to_owned()));
+            // `new NotBeforeError('jwt not active', new Date(payload.nbf * 1000))`
+            return Err(Thrown::exact_error("NotBeforeError: jwt not active")
+                .showing("date", js::date::inspect(nbf * 1000.0)));
         }
     }
     let exp = get(&payload, "exp")?;
@@ -957,7 +966,9 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             return Err(jwt_error("invalid exp value"));
         };
         if clock >= exp + tolerance()? {
-            return Err(Thrown::Error("TokenExpiredError: jwt expired".to_owned()));
+            // `new TokenExpiredError('jwt expired', new Date(payload.exp * 1000))`
+            return Err(Thrown::exact_error("TokenExpiredError: jwt expired")
+                .showing("expiredAt", js::date::inspect(exp * 1000.0)));
         }
     }
     let audience = opt("audience")?;
@@ -1010,9 +1021,9 @@ pub fn verify(token: &Value, secret: &Value, options: &Value) -> Outcome {
             ));
         };
         if clock >= limit + tolerance()? {
-            return Err(Thrown::Error(
-                "TokenExpiredError: maxAge exceeded".to_owned(),
-            ));
+            // `new TokenExpiredError('maxAge exceeded', new Date(maxAgeTimestamp * 1000))`
+            return Err(Thrown::exact_error("TokenExpiredError: maxAge exceeded")
+                .showing("expiredAt", js::date::inspect(limit * 1000.0)));
         }
     }
     if opt("complete")?.strict_equals(&Value::Bool(true)) {
@@ -1069,10 +1080,12 @@ mod tests {
             &Value::str("secret"),
             &parse(r#"{"clockTimestamp":1700003600}"#),
         );
-        assert!(matches!(expired, Err(Thrown::Error(t)) if t == "TokenExpiredError: jwt expired"));
+        assert!(
+            matches!(expired, Err(Thrown::Error(t)) if t.text() == "TokenExpiredError: jwt expired")
+        );
         let wrong = verify(&token, &Value::str("other"), &Value::Undefined);
         assert!(
-            matches!(wrong, Err(Thrown::Error(t)) if t == "JsonWebTokenError: invalid signature")
+            matches!(wrong, Err(Thrown::Error(t)) if t.text() == "JsonWebTokenError: invalid signature")
         );
     }
 
@@ -1090,7 +1103,7 @@ mod tests {
             &parse(r#"{"header":{"alg":"HS1"}}"#),
         );
         assert!(
-            matches!(hs1, Err(Thrown::Error(t)) if t.starts_with("TypeError: \"HS1\" is not a valid algorithm."))
+            matches!(hs1, Err(Thrown::Error(t)) if t.text().starts_with("TypeError: \"HS1\" is not a valid algorithm."))
         );
     }
 

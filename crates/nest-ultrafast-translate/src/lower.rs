@@ -2362,6 +2362,8 @@ impl Builder<'_, '_> {
                         CaughtRead::Response => lir::CaughtRead::Response,
                         CaughtRead::Message => lir::CaughtRead::Message,
                         CaughtRead::Name => lir::CaughtRead::Name,
+                        CaughtRead::String => lir::CaughtRead::String,
+                        CaughtRead::Stack => lir::CaughtRead::Stack,
                     },
                 });
             }

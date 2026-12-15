@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 20;
+pub const IR_VERSION: u32 = 21;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1211,8 +1211,9 @@ pub enum Expr {
     SpreadArray {
         items: Vec<ArrayItem>,
     },
-    /// `e.getStatus()`, `e.getResponse()`, `e.message` or `e.name` of a caught error
-    /// that is an HttpException where it is read.
+    /// `e.getStatus()` or `e.getResponse()` of a caught error that is an HttpException
+    /// where it is read; `e.message`, `e.name`, `String(e)` or `e.stack` (a `Logger`
+    /// argument) of any caught error, exact or refused at run time.
     Caught {
         read: CaughtRead,
         value: Box<Expr>,
@@ -1234,6 +1235,8 @@ pub enum CaughtRead {
     Response,
     Message,
     Name,
+    String,
+    Stack,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

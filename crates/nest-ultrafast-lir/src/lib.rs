@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 14;
+pub const LIR_VERSION: u32 = 15;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -1189,7 +1189,7 @@ pub enum Op {
         class: String,
         message: bool,
     },
-    /// A read of a caught HttpException: pops it.
+    /// A read of a caught error: pops it.
     Caught {
         read: CaughtRead,
     },
@@ -1203,7 +1203,8 @@ pub struct Catch {
     pub body: Vec<Op>,
 }
 
-/// What [`Op::Caught`] reads of an HttpException.
+/// What [`Op::Caught`] reads of a caught error: the text only where the runtime
+/// reproduces it exactly (else a refusal at run time).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CaughtRead {
@@ -1215,6 +1216,10 @@ pub enum CaughtRead {
     Message,
     /// `e.name`
     Name,
+    /// `String(e)`, `` `${e}` ``, `e.toString()`
+    String,
+    /// `e.stack` as an argument of a `Logger` line
+    Stack,
 }
 
 /// What `instanceof` checks against.

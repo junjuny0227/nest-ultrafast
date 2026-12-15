@@ -89,6 +89,9 @@ pub enum ClassRef {
     /// it with `instanceof` and read an HttpException's status, response, message
     /// and name.
     Thrown(Arc<crate::exception::Thrown>),
+    /// `e.stack` of a caught error whose text is exact: only a `Logger` line prints it,
+    /// as a stack without V8's frames.
+    Stack(Arc<crate::exception::Thrown>),
     /// The response object of `@Res()` ([`crate::response`]).
     Response(crate::request::ResponseRef),
     /// A class instance a factory's `inject` gave it (`useFactory: (config:
@@ -131,9 +134,13 @@ impl Object {
         match &self.class {
             Some(ClassRef::Named(name)) => Some(name),
             Some(ClassRef::Class(class)) => Some(class.name),
-            Some(ClassRef::Thrown(_) | ClassRef::Response(_) | ClassRef::Injected(_)) | None => {
-                None
-            }
+            Some(
+                ClassRef::Thrown(_)
+                | ClassRef::Stack(_)
+                | ClassRef::Response(_)
+                | ClassRef::Injected(_),
+            )
+            | None => None,
         }
     }
 
@@ -143,6 +150,23 @@ impl Object {
             properties: Vec::new(),
             null_prototype: false,
             class: Some(ClassRef::Thrown(thrown)),
+        }
+    }
+
+    /// The value of `e.stack` for the caught `thrown`.
+    pub fn caught_stack(thrown: Arc<crate::exception::Thrown>) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Stack(thrown)),
+        }
+    }
+
+    /// The error whose `e.stack` the object is, if it is one.
+    pub fn stack_of(&self) -> Option<&Arc<crate::exception::Thrown>> {
+        match &self.class {
+            Some(ClassRef::Stack(thrown)) => Some(thrown),
+            _ => None,
         }
     }
 

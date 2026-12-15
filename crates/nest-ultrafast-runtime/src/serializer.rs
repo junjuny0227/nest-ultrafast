@@ -85,7 +85,7 @@ fn transform(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, Thrown>
     let address = value.address();
     if let Some(address) = address {
         if ancestors.contains(&address) {
-            return Err(Thrown::Error(
+            return Err(Thrown::error(
                 "RangeError: Maximum call stack size exceeded".to_owned(),
             ));
         }
@@ -264,7 +264,7 @@ mod tests {
         js::set(&a, "self", a.clone()).unwrap();
         let error = serialize(&a).unwrap_err();
         assert!(
-            matches!(&error, Thrown::Error(message) if message.contains("Maximum call stack size exceeded")),
+            matches!(&error, Thrown::Error(message) if message.text().contains("Maximum call stack size exceeded")),
             "{error:?}"
         );
     }

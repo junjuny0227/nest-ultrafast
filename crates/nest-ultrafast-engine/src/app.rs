@@ -52,10 +52,10 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         packages::of(program, index as u32)?.start(&package.data)?;
     }
     vm.init_entities()
-        .map_err(|thrown| format!("the entities are invalid: {}", thrown.describe()))?;
+        .map_err(|thrown| format!("the entities are invalid: {}", thrown.report()))?;
     // The application's module-level values, as its files load.
     vm.init_scope()
-        .map_err(|thrown| format!("module-level code threw {}", thrown.describe()))?;
+        .map_err(|thrown| format!("module-level code threw {}", thrown.report()))?;
     // `new X()` enhancers, created when their decorator runs: before the dynamic
     // modules' arguments, as in the native `main()`.
     let mut instances = Vec::new();
@@ -64,24 +64,20 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
             format!(
                 "new {}() threw {}",
                 program.classes[class as usize].name,
-                thrown.describe()
+                thrown.report()
             )
         })?;
         instances.push(instance);
     }
-    vm.init_globals().map_err(|thrown| {
-        format!(
-            "the argument of a dynamic module threw {}",
-            thrown.describe()
-        )
-    })?;
+    vm.init_globals()
+        .map_err(|thrown| format!("the argument of a dynamic module threw {}", thrown.report()))?;
     // `bootstrap()` runs from here: a failed start runs its `.catch()` handler's lines.
     if let Some(function) = program.bootstrap.failure_handler {
         nest_ultrafast_runtime::on_failed_start(move || {
             if let Err(thrown) = vm.call(function, None, Vec::new()) {
                 eprintln!(
                     "nest-ultrafast: the .catch() handler of bootstrap() threw {}",
-                    thrown.describe()
+                    thrown.report()
                 );
             }
         });
@@ -111,12 +107,12 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
             .map(|p| container.provided(p.module as usize, p.class as usize))
             .collect(),
     )
-    .map_err(|thrown| thrown.describe())?;
+    .map_err(|thrown| thrown.report())?;
     let listen_args = match bootstrap.before_listen {
         Some(function) => {
             let _realm = nest_ultrafast_runtime::realm::enter();
             vm.call(function, None, Vec::new())
-                .map_err(|thrown| format!("bootstrap() threw {}", thrown.describe()))?
+                .map_err(|thrown| format!("bootstrap() threw {}", thrown.report()))?
         }
         None => Value::Undefined,
     };
@@ -131,7 +127,7 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
             let mut out = Vec::new();
             for entry in entries {
                 let value = vm.call(entry.value, None, Vec::new()).map_err(|thrown| {
-                    format!("metadata `{}` threw {}", entry.key, thrown.describe())
+                    format!("metadata `{}` threw {}", entry.key, thrown.report())
                 })?;
                 out.push((entry.key.as_str(), value));
             }

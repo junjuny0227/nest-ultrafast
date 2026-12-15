@@ -1505,7 +1505,7 @@ impl Container {
                 }
             };
             let made =
-                made.map_err(|thrown| format!("creating {what} threw {}", thrown.describe()))?;
+                made.map_err(|thrown| format!("creating {what} threw {}", thrown.report()))?;
             instances.push(made);
         }
         // What `DiscoveryService` finds, for the hooks that look for it.
@@ -1595,11 +1595,7 @@ impl Container {
                         other => other,
                     };
                     settled.map_err(|thrown| {
-                        format!(
-                            "{}.{name}() threw {}",
-                            self.init[class].0,
-                            thrown.describe()
-                        )
+                        format!("{}.{name}() threw {}", self.init[class].0, thrown.report())
                     })?;
                 }
             }
@@ -1667,7 +1663,7 @@ impl Container {
                         "nest-ultrafast: {}.{}() threw {}",
                         self.shutdown[class].0,
                         phase.hook_name(),
-                        thrown.describe()
+                        thrown.report()
                     );
                 }
             }
@@ -2597,7 +2593,7 @@ mod tests {
         );
         assert!(logged.unwrap().strict_equals(&Value::from("x")));
         let error = |result: Result<Value, Thrown>| match result {
-            Err(Thrown::Error(message)) => message,
+            Err(Thrown::Error(message)) => message.text().to_owned(),
             other => panic!("{other:?}"),
         };
         let missing = call(&cats.1, "warn", "this.logger.warn", vec![]);
