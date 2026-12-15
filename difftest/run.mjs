@@ -47,7 +47,7 @@ async function main() {
   const requested = args.filter((arg) => arg !== '--native' && arg !== '--engine');
   let apps = requested;
   if (apps.length === 0) {
-    const all = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json')).map((f) => f.slice(0, -5)).sort();
+    const all = fs.readdirSync(casesDir).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json') && !f.endsWith('.db.json')).map((f) => f.slice(0, -5)).sort();
     apps = all.filter((app) => !(app in excluded[mode]));
     for (const [app, reason] of Object.entries(excluded[mode])) console.log(`skipped in ${mode} mode: ${app} (${reason})`);
   }
