@@ -593,6 +593,36 @@ fn unsupported_module_scope_and_class_forms_fail_the_build_with_every_location()
 }
 
 #[test]
+fn module_values_read_by_decorators_before_they_exist_fail_the_build() {
+    let app =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-load-order");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let tail = "by a decorator or module metadata before it is initialized: Node evaluates them where the class is defined, where a `const` declared below the class throws a `ReferenceError` and one of a file still loading (a circular import) is `undefined`";
+    let expected = [
+        ("src/cats.controller.ts:13:25", "`ROLES` is read"),
+        (
+            "src/cats.controller.ts:19:23",
+            "`TAG` is read (through a function it calls)",
+        ),
+        (
+            "src/app.module.ts:7:47",
+            "`OPTIONS` is read (through a function it calls)",
+        ),
+    ];
+    for (location, message) in expected {
+        assert!(
+            stderr.contains(&format!(
+                "error[NU0004]: {message} {tail}\n  --> {location}\n"
+            )),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(!stderr.contains("`EARLY`"), "{stderr}");
+    assert!(stderr.contains("(3 errors)"), "{stderr}");
+}
+
+#[test]
 fn unsupported_pipeline_forms_fail_the_build_with_every_location() {
     let app = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-pipeline");
     let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);

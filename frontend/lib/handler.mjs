@@ -440,11 +440,27 @@ export function isStaticMember(member) {
 }
 
 /** Reads a field initializer: an expression without `this` and without locals. */
-export function compileInitializer({ program, checker }, expression, bag) {
+export function compileInitializer({ program, checker }, expression, bag, loadAt = null) {
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
   compiler.assigned = new Set();
-  return compiler.run(bag, () => compiler.expression(expression));
+  const ir = compiler.run(bag, () => compiler.expression(expression));
+  if (ir && loadAt) readAtLoad(compiler, loadAt);
+  return ir;
 }
+
+/**
+ * Code that runs while its file loads (a decorator's arguments, a module's metadata):
+ * the module-level bindings it reads must exist by then, which `checkLoadOrder` checks
+ * against the top-level statement holding `node` (where Node evaluates the decorator).
+ */
+function readAtLoad(compiler, node) {
+  let statement = node;
+  while (statement.parent && !ts.isSourceFile(statement.parent)) statement = statement.parent;
+  loadTimeReaders.push({ statement, reads: compiler.reads, readsEnv: compiler.readsEnv });
+}
+
+/** Load-time code (`readAtLoad`) of this run. */
+const loadTimeReaders = [];
 
 /** `Logger` of @nestjs/common, by its identifier. */
 function isNestLogger(checker, node) {
@@ -475,12 +491,14 @@ export function compileLogger({ program, checker }, created, bag) {
  * `this`. `locals` are `[symbol, name]` of the dynamic module method's parameters it may
  * use; module-level `const`s of literals are inlined.
  */
-export function compileExpression({ program, checker }, expression, bag, locals = []) {
+export function compileExpression({ program, checker }, expression, bag, locals = [], loadAt = null) {
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
   compiler.assigned = new Set();
   compiler.constants = true;
   for (const [symbol, name] of locals) compiler.declare(symbol, name);
-  return compiler.run(bag, () => compiler.expression(expression));
+  const ir = compiler.run(bag, () => compiler.expression(expression));
+  if (ir && loadAt) readAtLoad(compiler, loadAt);
+  return ir;
 }
 
 /**
@@ -2481,7 +2499,7 @@ function checkLoadOrder(project, scope, functions, bag) {
   const helpers = new Map(functions.map((f) => [f.declaration, f]));
   const before = (read, value) => {
     const [readFile, valueFile] = [read.getSourceFile(), value.getSourceFile()];
-    if (readFile === valueFile) return ts.isFunctionDeclaration(read) || bindingStatement(read).end <= bindingStatement(value).getStart();
+    if (readFile === valueFile) return ts.isFunctionDeclaration(read) || bindingStatement(read).end <= (ts.isStatement(value) ? value : bindingStatement(value)).getStart();
     const done = loads?.done.get(readFile);
     const start = loads?.bodyStart.get(valueFile);
     return done !== undefined && start !== undefined && start !== null && done < start;
@@ -2517,8 +2535,32 @@ function checkLoadOrder(project, scope, functions, bag) {
       ok = false;
     }
   }
+  // Decorator arguments and module metadata run where their class is defined.
+  for (const { statement, reads } of loadTimeReaders) {
+    const seen = new Set();
+    const todo = [...reads.keys()].map((read) => [read, read]);
+    while (todo.length > 0) {
+      const [read, first] = todo.pop();
+      if (seen.has(read)) continue;
+      seen.add(read);
+      if (!before(read, statement)) {
+        const via = read === first ? '' : ' (through a function it calls)';
+        const at = reads.get(first);
+        const reported = `${bag.relative(at.getSourceFile().fileName)}:${at.getStart()}:${read.name?.text}`;
+        if (!loadTimeReported.has(reported)) {
+          loadTimeReported.add(reported);
+          bag.at(at, Code.HANDLER_BODY, `\`${read.name?.text}\` is read${via} by a decorator or module metadata before it is initialized: Node evaluates them where the class is defined, where a \`const\` declared below the class throws a \`ReferenceError\` and one of a file still loading (a circular import) is \`undefined\``, { help: MODULE_HELP });
+        }
+        ok = false;
+      }
+      const helper = helpers.get(read);
+      if (helper) todo.push(...[...helper.reads.keys()].map((next) => [next, first]));
+    }
+  }
   return ok;
 }
+
+const loadTimeReported = new Set();
 
 function compileEntity(project, declaration, id, bag) {
   const { program, checker } = project;

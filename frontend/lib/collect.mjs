@@ -415,13 +415,13 @@ class AppReader {
       }
       const arg = call.arguments[index];
       if (arg && ts.isSpreadElement(arg)) return fail(arg, 'spread arguments are not supported yet');
-      const value = arg ? compileExpression(this.project, arg, bag) : { kind: 'undefined' };
+      const value = arg ? compileExpression(this.project, arg, bag, [], call) : { kind: 'undefined' };
       if (!value) return null;
       locals.push([resolveSymbol(checker, parameter.name), parameter.name.text]);
       args.push({ name: parameter.name.text, value });
     }
     for (const extra of call.arguments.slice(method.parameters.length)) {
-      if (!compileExpression(this.project, extra, bag)) return null;
+      if (!compileExpression(this.project, extra, bag, [], call)) return null;
     }
     let declaration = null;
     let global = false;
@@ -493,7 +493,7 @@ class AppReader {
       return { kind: 'useClass', token, class: this.ids.idOf(target), source };
     }
     if (kind === 'useValue') {
-      const compiled = compileExpression(this.project, value, bag, locals);
+      const compiled = compileExpression(this.project, value, bag, locals, value);
       return compiled && { kind: 'useValue', token, value: compiled, source };
     }
     if (kind === 'useExisting') {
@@ -1088,7 +1088,7 @@ class AppReader {
       if (!args || args.length !== 2) return fail(decorator.node, '`@SetMetadata()` takes a key and a value');
       const key = metadataKeyOf(checker, args[0]);
       if (key?.kind !== 'string') return fail(args[0], 'the metadata key must be a string literal or a `const` string here');
-      const value = compileInitializer(this.project, args[1], bag);
+      const value = compileInitializer(this.project, args[1], bag, decorator.node);
       return value && { key, value };
     }
     if (!ts.isIdentifier(decorator.callee)) return false;
@@ -1097,7 +1097,7 @@ class AppReader {
       if (!args) return fail(decorator.node, `\`@${decorator.text}\` must be called`);
       if (args.length > 1) return fail(args[1], 'a decorator made with `Reflector.createDecorator()` takes one value');
       // `SetMetadata(key, value === undefined ? {} : value)`
-      const value = args.length === 0 ? { kind: 'object', properties: [] } : compileInitializer(this.project, args[0], bag);
+      const value = args.length === 0 ? { kind: 'object', properties: [] } : compileInitializer(this.project, args[0], bag, decorator.node);
       return value && { key: { kind: 'decorator', id: decoratorId(created) }, value };
     }
     const helper = metadataHelper(checker, decorator.callee);
@@ -1106,12 +1106,12 @@ class AppReader {
     if (helper.problem) return fail(helper.problem.node, helper.problem.message);
     let value;
     if (helper.param === null) {
-      value = compileInitializer(this.project, helper.value, bag);
+      value = compileInitializer(this.project, helper.value, bag, decorator.node);
     } else if (helper.rest) {
-      const items = args.slice(helper.param).map((arg) => compileInitializer(this.project, arg, bag));
+      const items = args.slice(helper.param).map((arg) => compileInitializer(this.project, arg, bag, decorator.node));
       value = items.every(Boolean) ? { kind: 'array', items } : null;
     } else {
-      value = args[helper.param] ? compileInitializer(this.project, args[helper.param], bag) : { kind: 'undefined' };
+      value = args[helper.param] ? compileInitializer(this.project, args[helper.param], bag, decorator.node) : { kind: 'undefined' };
     }
     return value && { key: helper.key, value };
   }
