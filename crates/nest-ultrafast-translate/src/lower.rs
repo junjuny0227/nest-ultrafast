@@ -2204,8 +2204,10 @@ impl Builder<'_, '_> {
             Expr::InstanceOf { value, target } => {
                 self.expr(value, code)?;
                 match target {
-                    InstanceTarget::Named { name } => code.push(Op::InstanceOf {
-                        class: lir::InstanceClass::Named { name: name.clone() },
+                    InstanceTarget::Named { names } => code.push(Op::InstanceOf {
+                        class: lir::InstanceClass::Named {
+                            names: names.clone(),
+                        },
                     }),
                     InstanceTarget::Array => code.push(Op::InstanceOf {
                         class: lir::InstanceClass::Array,

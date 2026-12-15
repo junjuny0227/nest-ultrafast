@@ -27,12 +27,17 @@ pub fn type_of(value: &Value) -> Value {
     })
 }
 
-/// `value instanceof X`: `class` is the name of a class of the application (an entity
-/// created with `new`, a DTO that `ValidationPipe` built), `None` is `Array`.
-pub fn instance_of(value: &Value, class: Option<&str>) -> Value {
-    Value::Bool(match (value, class) {
+/// `value instanceof X`: `classes` are the names of `X` and of every class of the
+/// application that extends it (the prototype chain an instance can have; the frontend
+/// makes sure no other class has one of these names): an entity created with `new`, a
+/// DTO that `ValidationPipe` built. `None` is `Array`.
+pub fn instance_of(value: &Value, classes: Option<&[&str]>) -> Value {
+    Value::Bool(match (value, classes) {
         (Value::Array(_), None) => true,
-        (Value::Object(object), Some(name)) => object.borrow().class_name() == Some(name),
+        (Value::Object(object), Some(names)) => object
+            .borrow()
+            .class_name()
+            .is_some_and(|name| names.contains(&name)),
         _ => false,
     })
 }

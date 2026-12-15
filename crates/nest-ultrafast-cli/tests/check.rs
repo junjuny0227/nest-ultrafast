@@ -119,7 +119,7 @@ fn an_unsupported_application_gets_the_diagnostics_build_prints() {
         ),
         "{stderr}"
     );
-    assert!(stderr.ends_with("(10 errors)\n"), "{stderr}");
+    assert!(stderr.ends_with("(9 errors)\n"), "{stderr}");
 }
 
 fn check_json(app: &str, frontend: Option<&str>) -> (Option<i32>, serde_json::Value) {

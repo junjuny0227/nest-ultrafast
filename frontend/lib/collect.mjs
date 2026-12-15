@@ -4,7 +4,9 @@ import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
 import {
+  classChain,
   compileConstructor,
+  compileInheritedConstructor,
   compileExpression,
   compileFactory,
   compileFunction,
@@ -720,10 +722,8 @@ class AppReader {
    */
   classMembers(declaration, { routes: withRoutes, controllerParams = [], controllerPipes = [] }) {
     const { bag, project } = this;
-    const extendsClause = declaration.heritageClauses?.find((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword);
-    if (extendsClause) {
-      bag.at(extendsClause, Code.CLASS_MEMBER, 'class inheritance is not supported yet');
-    }
+    const chain = classChain(this.checker, declaration, (node, message) => bag.at(node, Code.CLASS_MEMBER, message));
+    if (!chain) return null;
     const owner = {
       id: this.ids.idOf(declaration),
       name: declaration.name.text,
@@ -739,6 +739,7 @@ class AppReader {
       getters: new Map(),
       idOf: (target) => this.ids.idOf(target),
     };
+    if (chain.length > 1) return this.inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes });
     const deps = [];
     const propertyDeps = [];
     const fieldMembers = [];
@@ -848,6 +849,146 @@ class AppReader {
     }
     const constructorBody = constructorMember ? compileConstructor(project, constructorMember, constructorParams, bag, owner) : null;
     return { id: owner.id, name: owner.name, source: bag.source(declaration.name), deps, fields, methods, routes, constructorBody };
+  }
+
+  /**
+   * The members of a provider or controller that extends classes of the application
+   * (M10), as one class: the constructor that runs (the nearest one) gives the injected
+   * parameters, Nest reading its `design:paramtypes` through the prototype chain; fields,
+   * getters and methods come from the whole chain (a subclass's override wins); a base
+   * class's parameter property is the provider passed on under its name, or a field.
+   * `super.method()` calls get the base method compiled for this class under a hidden
+   * name. The construction is one constructor body (`compileInheritedConstructor`).
+   */
+  inheritedMembers(declaration, chain, owner, { withRoutes, controllerParams, controllerPipes }) {
+    const { bag, project } = this;
+    owner.chain = chain;
+    owner.superMethods = new Map();
+    owner.superMethod = (member) => {
+      if (!owner.superMethods.has(member)) owner.superMethods.set(member, `#super:${member.parent.name?.text}.${member.name.text}`);
+      return owner.superMethods.get(member);
+    };
+    const constructorOf = (c) => c.members.find((m) => ts.isConstructorDeclaration(m) && m.body) ?? null;
+    const runs = [...chain].reverse().find(constructorOf) ?? null;
+    // TypeScript writes `design:paramtypes` only for a decorated class: without it Nest
+    // would inject nothing into an inherited constructor.
+    if (runs && runs !== declaration && constructorOf(runs).parameters.length > 0 && !ts.getDecorators(runs)?.length) {
+      bag.at(runs.name ?? runs, Code.CLASS_MEMBER, `\`${owner.name}\` uses the constructor of \`${runs.name?.text}\`, which has no decorator: TypeScript records no parameter types for it, so Nest would inject nothing; add \`@Injectable()\` to \`${runs.name?.text}\``, { help: DI_HELP });
+      return null;
+    }
+    const deps = [];
+    const params = [];
+    const byName = new Map();
+    for (const parameter of runs ? constructorOf(runs).parameters : []) {
+      const dep = this.dependency(runs, parameter);
+      if (!dep) continue;
+      deps.push(dep.ir);
+      byName.set(dep.ir.name, dep);
+      if (isParameterProperty(parameter)) this.ownDependency(owner, dep);
+      else if (dep.usage === 'object') {
+        owner.deps.set(dep.ir.name, dep.target);
+        if (dep.packageType) owner.packageTypes.set(dep.ir.name, dep.packageType);
+      }
+      params.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' ? 'dependency' : 'depValue']);
+    }
+    for (const c of chain) {
+      if (c === runs || !constructorOf(c)) continue;
+      for (const parameter of constructorOf(c).parameters) {
+        if (!isParameterProperty(parameter) || !ts.isIdentifier(parameter.name)) continue;
+        const dep = byName.get(parameter.name.text);
+        if (!dep) owner.fields.add(parameter.name.text);
+        else if (dep.ir.kind === 'parameter') {
+          dep.ir.kind = 'parameterProperty';
+          this.ownDependency(owner, dep);
+        }
+      }
+    }
+    const propertyDeps = [];
+    const loggerMembers = [];
+    const fields = new Map();
+    for (const c of chain) {
+      for (const member of c.members) {
+        if (isStaticMember(member) && !ts.isClassStaticBlockDeclaration(member)) continue;
+        if (ts.isConstructorDeclaration(member) || ts.isSemicolonClassElement(member)) continue;
+        if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
+          propertyDeps.push([c, member]);
+        } else if (ts.isPropertyDeclaration(member)) {
+          if (!this.checkMember(member, 'fields')) continue;
+          if (member.initializer && newNestLogger(this.checker, member.initializer)) {
+            loggerMembers.push(member);
+            continue;
+          }
+          owner.fields.add(member.name.text);
+          if (!fields.has(member.name.text)) fields.set(member.name.text, member);
+        } else if (ts.isMethodDeclaration(member)) {
+          if (!member.body || !this.checkMember(member, 'methods')) continue;
+          if (c !== declaration && this.decorators(member).length > 0) {
+            bag.at(member.name, Code.CLASS_MEMBER, 'decorated methods of a base class (route handlers, package listeners) are not supported yet');
+            continue;
+          }
+          owner.methods.delete(member.name.text);
+          owner.methods.set(member.name.text, member);
+        } else if (ts.isGetAccessorDeclaration(member)) {
+          if (!member.body || !this.checkMember(member, 'getters')) continue;
+          owner.getters.set(member.name.text, member);
+        } else if (ts.isSetAccessorDeclaration(member)) {
+          bag.at(member, Code.CLASS_MEMBER, 'setters are not supported yet');
+        } else {
+          bag.at(member, Code.CLASS_MEMBER, 'only fields, methods, getters, static fields and methods and a constructor are supported in classes yet');
+        }
+      }
+    }
+    for (const [c, member] of propertyDeps) {
+      const dep = this.dependency(c, member);
+      if (!dep) continue;
+      deps.push(dep.ir);
+      this.ownDependency(owner, dep);
+    }
+    for (const member of loggerMembers) {
+      const logger = compileLogger(project, newNestLogger(this.checker, member.initializer), bag);
+      owner.loggers.set(member.name.text, logger ?? { context: { kind: 'undefined' }, timestamp: false });
+    }
+    const methods = [];
+    const routes = [];
+    for (const member of owner.methods.values()) {
+      const decorators = this.decorators(member);
+      if (withRoutes && decorators.some((d) => !isPackageMethodDecorator(this.checker, d))) {
+        const route = readRoute(this, member, controllerParams, owner, controllerPipes);
+        if (route) routes.push(route);
+        continue;
+      }
+      const packageDecorators = [];
+      for (const decorator of decorators) {
+        const read = readPackageDecorator(project, bag, decorator, 'method');
+        if (read === undefined) bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
+        else if (read?.metadata) bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` is supported on controllers and route handlers only`);
+        else if (read) packageDecorators.push(read.method);
+      }
+      const method = this.method(member, owner);
+      if (method && packageDecorators.length > 0) method.decorators = packageDecorators.reverse();
+      if (method) methods.push(method);
+    }
+    for (const member of owner.getters.values()) {
+      for (const decorator of this.decorators(member)) bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported on a getter`);
+      const body = compileFunction(project, member, [], bag, owner);
+      if (body) methods.push({ name: member.name.text, params: [], async: false, body, source: bag.source(member.name), getter: true });
+    }
+    const constructorBody = compileInheritedConstructor(project, chain, params, bag, owner);
+    // `super.method()` targets, which may call further ones.
+    for (const [member, name] of owner.superMethods) {
+      const method = this.method(member, owner);
+      if (method) methods.push({ ...method, name });
+    }
+    return {
+      id: owner.id,
+      name: owner.name,
+      source: bag.source(declaration.name),
+      deps,
+      fields: [...fields].map(([name, member]) => ({ name, value: null, source: bag.source(member) })),
+      methods,
+      routes,
+      constructorBody,
+    };
   }
 
   /** Static, abstract, private-named, decorated-field and accessor members are not supported. */

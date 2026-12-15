@@ -23,5 +23,11 @@
   {"name": "getters read on each access: state kept", "method": "GET", "path": "/class/add/b"},
   {"name": "static fields and methods", "method": "GET", "path": "/class/static"},
   {"name": "static field assignments, compound and ++, and a static method with a default parameter", "method": "GET", "path": "/class/static-bump"},
-  {"name": "static field state kept across requests", "method": "GET", "path": "/class/static"}
+  {"name": "static field state kept across requests", "method": "GET", "path": "/class/static"},
+  {"name": "inheritance: an overriding method calls super, the base calls an abstract method of the subclass, a base static read through the subclass", "method": "GET", "path": "/inherit/users/a"},
+  {"name": "inheritance: state kept in the base's field", "method": "GET", "path": "/inherit/users/b"},
+  {"name": "inheritance: the base's injected provider (a parameter property passed to super) and an inherited getter", "method": "GET", "path": "/inherit/base"},
+  {"name": "inheritance: no constructor of its own (the base's injected), a redeclared field, super of the base method", "method": "GET", "path": "/inherit/greet/ann"},
+  {"name": "inheritance of classes created with new: field order, getters overridden, instanceof along the prototype chain, inherited static", "method": "GET", "path": "/inherit/shapes"},
+  {"name": "constructor order with the subclasses' constructors", "method": "GET", "path": "/class/report"}
 ]

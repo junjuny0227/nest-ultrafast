@@ -948,7 +948,7 @@ impl<'p> Printer<'p> {
             Op::InstanceOf { class } => {
                 let value = Self::pop(b)?;
                 let class = match class {
-                    lir::InstanceClass::Named { name } => format!("Some({name:?})"),
+                    lir::InstanceClass::Named { names } => format!("Some(&{names:?})"),
                     lir::InstanceClass::Array => "None".to_owned(),
                 };
                 b.stack.push(Operand::expr(format!(

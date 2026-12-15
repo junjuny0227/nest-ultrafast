@@ -914,8 +914,9 @@ pub enum ArrayItem {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum InstanceTarget {
-    /// A class of the application, by its (unique) name.
-    Named { name: String },
+    /// A class of the application and the classes of the application that extend it,
+    /// by their (unique) names.
+    Named { names: Vec<String> },
     /// `Array`
     Array,
     /// An exception class of `@nestjs/common`: no value of the subset is one yet (they

@@ -1076,10 +1076,11 @@ pub enum Op {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum InstanceClass {
-    /// A class of the application, by its name (the frontend makes sure no other class
-    /// of the application has it): an entity created with `new` or a DTO that
+    /// A class of the application and every class of the application that extends it,
+    /// by name (the frontend makes sure no other class of the application has one of
+    /// them): the prototype chain of an entity created with `new` or a DTO that
     /// `ValidationPipe` built.
-    Named { name: String },
+    Named { names: Vec<String> },
     /// `Array`
     Array,
 }

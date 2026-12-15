@@ -39,7 +39,6 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
         ("NU0003", "src/cats.controller.ts:20:9"),  // @Req()
         ("NU0001", "src/cats.controller.ts:25:13"), // @HttpCode(42)
         ("NU0004", "src/cats.controller.ts:27:21"), // n.length ** 2
-        ("NU0007", "src/cats.controller.ts:29:3"),  // static count
     ];
     for (code, location) in expected {
         assert!(
@@ -48,7 +47,8 @@ fn unsupported_constructs_fail_the_build_with_every_location() {
             "missing {code} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(10 errors)"), "{stderr}");
+    // `static count = 0` (line 29) is a module-level value since M10.
+    assert!(stderr.contains("(9 errors)"), "{stderr}");
     assert!(
         stderr.contains(
             "error[NU0003]: `@Req` is not supported yet\n  \
@@ -432,6 +432,88 @@ fn unsupported_syntax_forms_fail_the_build_with_every_location() {
         );
     }
     assert!(stderr.contains("(12 errors)"), "{stderr}");
+}
+
+#[test]
+fn unsupported_module_scope_and_class_forms_fail_the_build_with_every_location() {
+    let app =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/unsupported-module-scope");
+    let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
+    assert!(!success, "{stderr}");
+    let expected = [
+        (
+            "NU0004",
+            "src/cats.controller.ts:8:12",
+            "`counter` is a module-level `let`: only module-level `const`s are supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:13:12",
+            "`a` comes from a destructuring module-level declaration, which is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:18:15",
+            "`helper` is a function of this module: it can only be called here (`helper(...)`)",
+        ),
+        (
+            "NU0004",
+            "src/cats.controller.ts:29:12",
+            "`Computed.Size` is not a constant member of `Computed`: computed enum members are not supported yet",
+        ),
+        (
+            "NU0007",
+            "src/cats.service.ts:12:3",
+            "setters are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.service.ts:17:5",
+            "`this.double` has a getter and no setter: assigning it throws a `TypeError` in a class",
+        ),
+        (
+            "NU0004",
+            "src/cats.service.ts:21:5",
+            "a constructor that returns a value is not supported",
+        ),
+        (
+            "NU0007",
+            "src/cats.service.ts:46:29",
+            "extending `Logger` of a package is not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/cats.service.ts:40:5",
+            "`OrderedService.count` assigns a static field through a subclass, which gives the subclass its own property: assign it on `Base`",
+        ),
+        (
+            "NU0004",
+            "src/cats.service.ts:29:5",
+            "`this.setup()` is overridden by a subclass: called from a base class's constructor, it would run before the subclass's constructor",
+        ),
+        (
+            "NU0007",
+            "src/cats.service.ts:48:14",
+            "`PlainChild` uses the constructor of `Plain`, which has no decorator: TypeScript records no parameter types for it, so Nest would inject nothing; add `@Injectable()` to `Plain`",
+        ),
+        (
+            "NU0004",
+            "src/values.ts:4:24",
+            "rest parameters are not supported yet",
+        ),
+        (
+            "NU0004",
+            "src/values.ts:13:14",
+            "`EARLY` reads `LATE` (through a function it calls) before it is initialized: Node runs a module's top-level code in import order, top to bottom",
+        ),
+    ];
+    for (code, location, message) in expected {
+        assert!(
+            stderr.contains(&format!("error[{code}]: {message}\n  --> {location}\n")),
+            "missing {message} at {location} in:\n{stderr}"
+        );
+    }
+    assert!(stderr.contains("(13 errors)"), "{stderr}");
 }
 
 #[test]

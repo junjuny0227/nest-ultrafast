@@ -156,6 +156,7 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const returnsObservable = params.some(([, , kind]) => kind === 'callHandler');
   const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable });
   compiler.assigned = assignedSymbols(checker, method.body);
+  compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
     if (!parameter) compiler.declare(symbol, name, kind);
   }
@@ -287,6 +288,149 @@ export function compileConstructor({ program, checker }, member, params, bag, ow
     member.body.statements.forEach(visit);
     return compiler.statements(member.body.statements);
   });
+}
+
+/**
+ * The classes of the application `declaration` extends, base first, ending with it; null
+ * after a diagnostic (`fail(node, message)`): a package's class, a mixin.
+ */
+export function classChain(checker, declaration, fail) {
+  const chain = [declaration];
+  for (let current = declaration; ; ) {
+    const clause = current.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword);
+    if (!clause) return chain;
+    const expression = unwrap(clause.types[0].expression);
+    const base = ts.isIdentifier(expression) ? classDeclarationOf(checker, expression) : null;
+    if (!base) {
+      fail(clause, 'only a class of this application can be extended here: a mixin or another expression cannot');
+      return null;
+    }
+    if (isFromPackage(base)) {
+      fail(clause, `extending \`${expression.text}\` of a package is not supported yet`);
+      return null;
+    }
+    if (chain.includes(base)) return null;
+    chain.unshift(base);
+    current = base;
+  }
+}
+
+function constructorOf(declaration) {
+  return declaration.members.find((m) => ts.isConstructorDeclaration(m) && m.body) ?? null;
+}
+
+/** `useDefineForClassFields`: a field without an initializer is defined as `undefined`. */
+function definesFields(program) {
+  const options = program.getCompilerOptions();
+  return options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
+}
+
+/**
+ * The construction of a class that extends others (M10), as the statements of one
+ * function: for each class of `chain`, base first, what its constructor does when
+ * `super(...)` (or the caller) runs it: its parameter properties, its field
+ * initializers, then its statements after `super(...)`, whose arguments bind the base
+ * constructor's parameters (a class without a constructor passes its arguments on).
+ * The parameters of the constructor that runs first are declared already.
+ */
+function constructionStatements(compiler, chain, { defineFields, fieldStatement, skipField }) {
+  const defined = (c) =>
+    c.members
+      .filter((m) => (ts.isMethodDeclaration(m) || ts.isGetAccessorDeclaration(m)) && m.body && !isStaticMember(m) && ts.isIdentifier(m.name))
+      .map((m) => m.name.text);
+  for (const c of chain) {
+    const visit = (node) => {
+      if (ts.isReturnStatement(node) && node.expression) throw new Unsupported(node, 'a constructor that returns a value is not supported', CLASS_HELP);
+      if (!ts.isFunctionLike(node)) ts.forEachChild(node, visit);
+    };
+    constructorOf(c)?.body.statements.forEach(visit);
+  }
+  const phase = (i, incoming) => {
+    const declaration = chain[i];
+    const ctor = constructorOf(declaration);
+    const out = [];
+    if (ctor && incoming) {
+      ctor.parameters.forEach((parameter, j) => {
+        if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer) {
+          throw new Unsupported(parameter, 'the constructor parameters of a base class must be plain names (no defaults, rest or destructuring) here', CLASS_HELP);
+        }
+        const symbol = resolveSymbol(compiler.checker, parameter.name);
+        const arg = incoming[j] ?? { value: { kind: 'undefined' } };
+        if (arg.alias) {
+          if (isParameterProperty(parameter) && arg.alias.name !== parameter.name.text) {
+            throw new Unsupported(parameter, `pass the constructor parameter named \`${parameter.name.text}\` to \`super()\` here: an injected provider keeps one name`, CLASS_HELP);
+          }
+          compiler.locals.set(symbol, arg.alias);
+          return;
+        }
+        const hidden = compiler.hidden('a');
+        out.push({ kind: 'const', name: hidden, value: arg.value });
+        compiler.declare(symbol, hidden);
+        if (isParameterProperty(parameter)) out.push(fieldStatement(parameter.name.text, { kind: 'local', name: hidden }));
+      });
+    }
+    let rest = ctor ? [...ctor.body.statements] : [];
+    if (i > 0 && !ctor) {
+      out.push(...phase(i - 1, incoming));
+    } else if (i > 0) {
+      const [first] = rest;
+      const call = first && ts.isExpressionStatement(first) ? unwrap(first.expression) : null;
+      if (!call || !ts.isCallExpression(call) || call.expression.kind !== ts.SyntaxKind.SuperKeyword) {
+        throw new Unsupported(first ?? ctor, 'the constructor of a class that extends another one must start with `super(...)` here', CLASS_HELP);
+      }
+      compiler.lexicalClass = declaration;
+      const args = call.arguments.map((arg) => {
+        if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+        const local = ts.isIdentifier(unwrap(arg)) ? compiler.localOf(unwrap(arg)) : null;
+        if (local && local.kind !== 'value') return { alias: local };
+        const hidden = compiler.hidden('s');
+        out.push({ kind: 'const', name: hidden, value: compiler.expression(arg) });
+        return { value: { kind: 'local', name: hidden } };
+      });
+      out.push(...phase(i - 1, args));
+      rest = rest.slice(1);
+    }
+    compiler.lexicalClass = declaration;
+    const later = new Set(chain.slice(i + 1).flatMap(defined));
+    compiler.overridden = new Set(chain.slice(0, i + 1).flatMap(defined).filter((name) => later.has(name)));
+    for (const member of declaration.members) {
+      if (!ts.isPropertyDeclaration(member) || isStaticMember(member) || skipField(member)) continue;
+      if (!ts.isIdentifier(member.name)) throw new Unsupported(member.name, 'computed and private member names are not supported yet', CLASS_HELP);
+      if (member.initializer) out.push(fieldStatement(member.name.text, compiler.expression(member.initializer)));
+      else if (defineFields) out.push(fieldStatement(member.name.text, { kind: 'undefined' }));
+    }
+    out.push(...compiler.statements(rest));
+    compiler.overridden = new Set();
+    return out;
+  };
+  return phase(chain.length - 1, null);
+}
+
+/**
+ * The construction of a provider or controller that extends classes of the application
+ * (M10): `params` are the `[symbol, name, kind]` of the parameters of the constructor
+ * that runs (the nearest one), as in [`compileConstructor`].
+ */
+export function compileInheritedConstructor({ program, checker }, chain, params, bag, owner) {
+  const compiler = new Compiler(program, checker, owner, { async: false, route: false, returnsPromise: false });
+  compiler.assigned = new Set(chain.flatMap((c) => [...assignedSymbols(checker, constructorOf(c)?.body)]));
+  for (const [symbol, name, kind] of params) compiler.declare(symbol, name, kind);
+  return compiler.run(bag, () =>
+    constructionStatements(compiler, chain, {
+      defineFields: definesFields(program),
+      fieldStatement: (name, value) => ({ kind: 'expression', value: { kind: 'assign', target: { kind: 'field', name }, op: '=', value } }),
+      skipField: (member) =>
+        Boolean(ts.getDecorators(member)?.length) ||
+        Boolean(member.initializer && newNestLogger(checker, member.initializer)) ||
+        (ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword),
+    }),
+  );
+}
+
+function isParameterProperty(parameter) {
+  return (ts.getModifiers(parameter) ?? []).some((m) =>
+    [ts.SyntaxKind.PublicKeyword, ts.SyntaxKind.PrivateKeyword, ts.SyntaxKind.ProtectedKeyword, ts.SyntaxKind.ReadonlyKeyword].includes(m.kind),
+  );
 }
 
 /** `static` member. */
@@ -451,6 +595,14 @@ class Compiler {
      * that does), for the module-load order check of what runs while files load.
      */
     this.reads = new Map();
+    /** The class whose code is being read (for `super.method()`). */
+    this.lexicalClass = null;
+    /**
+     * Methods and getters that a class further down the chain overrides, while a base
+     * class's constructor code is read: calling one there would run the override before
+     * that class's own constructor ran.
+     */
+    this.overridden = new Set();
   }
 
   run(bag, read) {
@@ -795,22 +947,51 @@ class Compiler {
     }
     const name = declaration.name?.text;
     if (!name) fail();
-    const same = this.program
+    const classes = this.program
       .getSourceFiles()
       .filter((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/'))
       .flatMap((file) => {
         const found = [];
         const visit = (n) => {
-          if (ts.isClassLike(n) && n.name?.text === name) found.push(n);
+          if (ts.isClassLike(n)) found.push(n);
           ts.forEachChild(n, visit);
         };
         visit(file);
         return found;
       });
-    if (same.length > 1) {
-      throw new Unsupported(node.right, `\`instanceof ${name}\` is not supported: another class of this application is named \`${name}\` too`, SUBSET_HELP);
+    // The prototype chain: `X` and every class of the application that extends it.
+    const chain = [declaration];
+    for (let i = 0; i < chain.length; i++) {
+      for (const other of classes) {
+        const clause = other.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword);
+        const base = clause && unwrap(clause.types[0].expression);
+        if (base && !chain.includes(other) && ts.isIdentifier(base) && classDeclarationOf(this.checker, base) === chain[i]) chain.push(other);
+      }
     }
-    return { kind: 'instanceOf', value, target: { kind: 'named', name } };
+    const names = [];
+    for (const member of chain) {
+      const own = member.name?.text;
+      if (!own) throw new Unsupported(node.right, `\`instanceof ${name}\` is not supported: a class without a name extends it`, SUBSET_HELP);
+      if (classes.filter((c) => c.name?.text === own).length > 1) {
+        throw new Unsupported(node.right, `\`instanceof ${name}\` is not supported: another class of this application is named \`${own}\` too`, SUBSET_HELP);
+      }
+      names.push(own);
+    }
+    return { kind: 'instanceOf', value, target: { kind: 'named', names } };
+  }
+
+  /** `super.method(args)`: the nearest base class's method of that name, on `this`. */
+  superCall(node, callee) {
+    const name = callee.name.text;
+    const chain = this.owner?.chain;
+    const at = chain && this.lexicalClass ? chain.indexOf(this.lexicalClass) : -1;
+    for (let k = at - 1; k >= 0; k--) {
+      const method = findMethod(chain[k], name);
+      if (method) {
+        return { kind: 'methodCall', receiver: { kind: 'this' }, class: this.owner.id, method: this.owner.superMethod(method), args: node.arguments.map((arg) => this.expression(arg)) };
+      }
+    }
+    throw new Unsupported(callee, `\`super.${name}()\` is supported for a method of a base class of this application here`, CLASS_HELP);
   }
 
   /** `x == null`, `x != undefined`: the one abstract equality that is supported. */
@@ -1058,6 +1239,14 @@ class Compiler {
     }
     if (ts.isFunctionDeclaration(declaration) && ts.isSourceFile(declaration.parent)) {
       throw new Unsupported(node, `\`${node.text}\` is a function of this module: it can only be called here (\`${node.text}(...)\`)`, MODULE_HELP);
+    }
+    if (ts.isBindingElement(declaration)) {
+      let root = declaration.parent;
+      while (root && !ts.isVariableDeclaration(root)) root = root.parent;
+      if (root && isModuleVariable(root)) {
+        throw new Unsupported(node, `\`${node.text}\` comes from a destructuring module-level declaration, which is not supported yet`, MODULE_HELP);
+      }
+      return null;
     }
     if (!isModuleVariable(declaration)) return null;
     const flags = declaration.parent.flags;
@@ -1364,6 +1553,9 @@ class Compiler {
     if (!owner) throw new Unsupported(node, '`this` is not supported here');
     if (owner.fields.has(name)) return { kind: 'field', name };
     // `get name() { ... }`: called on each read.
+    if (owner.getters?.has(name) && this.overridden.has(name)) {
+      throw new Unsupported(node, `\`this.${name}\` is overridden by a subclass: read from a base class's constructor, it would run before the subclass's constructor`, CLASS_HELP);
+    }
     if (owner.getters?.has(name)) return { kind: 'methodCall', receiver: { kind: 'this' }, class: owner.id, method: name, args: [] };
     if (owner.loggers?.has(name)) {
       throw new Unsupported(node, `\`this.${name}\` is a \`Logger\` of @nestjs/common: only its lines can be written here (\`this.${name}.log(...)\`)`, LOGGER_HELP);
@@ -1482,8 +1674,13 @@ class Compiler {
     if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) && (!callee.questionDotToken || this.chainLinks.has(callee))) {
       const name = callee.name.text;
       const receiver = unwrap(callee.expression);
+      // `super.method(...)`: the base class's method, with this instance.
+      if (receiver.kind === ts.SyntaxKind.SuperKeyword) return this.superCall(node, callee);
       // `this.method(...)`
       if (isThis(receiver) && this.owner?.methods.has(name)) {
+        if (this.overridden.has(name)) {
+          throw new Unsupported(node, `\`this.${name}()\` is overridden by a subclass: called from a base class's constructor, it would run before the subclass's constructor`, CLASS_HELP);
+        }
         return this.methodCall(node, { kind: 'this' }, this.owner.declaration, this.owner.methods.get(name));
       }
       // `this.logger.log(...)` of a field `logger = new Logger(...)`
@@ -1503,7 +1700,7 @@ class Compiler {
       if (dependency !== null) {
         if (this.owner?.deps.has(dependency)) {
           const target = this.owner.deps.get(dependency);
-          const method = target && findMethod(target, name);
+          const method = target && findMethod(target, name, this.checker);
           if (method) return this.methodCall(node, { kind: 'dependency', name: dependency }, target, method);
           // A method the type declares without a body (an interface, an abstract
           // class): called by name on whatever the token's provider is.
@@ -2027,7 +2224,7 @@ export function compileEntities(project, bag) {
       else ok = false;
     }
   }
-  if (ok && !checkLoadOrder(project, scope, functions, bag)) ok = false;
+  if (!checkLoadOrder(project, scope, functions, bag)) ok = false;
   compiledScope.scope = scope.map(({ id, name, source, value }) => ({ id, name, source, value }));
   compiledScope.functions = functions.map(({ id, name, source, params, async, body }) => ({ id, name, source, params, async, body }));
   return ok ? entities : null;
@@ -2214,9 +2411,9 @@ function compileEntity(project, declaration, id, bag) {
   for (const decorator of ts.getDecorators(declaration) ?? []) {
     fail(decorator, `\`${name}\` is created with \`new\`: class decorators on it are not supported yet`, Code.DECORATOR);
   }
-  if (declaration.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)) {
-    fail(declaration.name ?? declaration, `\`${name}\` is created with \`new\`: \`extends\` is not supported yet`);
-  }
+  const chain = classChain(checker, declaration, (node, message) => fail(node, message));
+  if (!chain) return null;
+  if (chain.length > 1) return ok ? compileInheritedEntity(project, chain, id, bag) : null;
   const options = program.getCompilerOptions();
   const target = options.target ?? ts.ScriptTarget.ES5;
   const defineFields = options.useDefineForClassFields ?? target >= ts.ScriptTarget.ES2022;
@@ -2319,6 +2516,90 @@ function compileEntity(project, declaration, id, bag) {
   entity.exposed = [...exposed.values()];
   entity.excluded = [...excluded.values()];
   return ok ? entity : null;
+}
+
+/**
+ * An entity whose class extends classes of the application (M10): its construction is
+ * one constructor body (fields assigned, base first); its getters are those of the whole
+ * chain, a subclass's overriding its base's. Methods, setters, class decorators and the
+ * class-transformer decorators stay unsupported on such a chain.
+ */
+function compileInheritedEntity(project, chain, id, bag) {
+  const { program, checker } = project;
+  const declaration = chain[chain.length - 1];
+  const name = declaration.name?.text ?? 'Anonymous';
+  let ok = true;
+  const fail = (node, message, code = Code.CLASS_MEMBER) => {
+    bag.at(node, code, message, { help: ENTITY_HELP });
+    ok = false;
+  };
+  const getters = new Map();
+  const fields = new Set();
+  for (const c of chain) {
+    for (const decorator of ts.getDecorators(c) ?? []) fail(decorator, `\`${c.name?.text}\` is extended by \`${name}\`, created with \`new\`: class decorators on it are not supported yet`, Code.DECORATOR);
+    for (const member of c.members) {
+      if (ts.isSemicolonClassElement(member) || ts.isIndexSignatureDeclaration(member) || ts.isConstructorDeclaration(member)) continue;
+      if (isStaticMember(member)) continue;
+      if (ts.isClassStaticBlockDeclaration(member)) {
+        fail(member, `static blocks of \`${c.name?.text}\` are not supported yet`);
+        continue;
+      }
+      for (const decorator of ts.getDecorators(member) ?? []) {
+        const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
+        if (!packageExport(checker, call ? call.expression : decorator.expression, ['class-validator'])) {
+          fail(decorator, `\`@${(call ? call.expression : decorator.expression).getText()}\` is not supported yet on a class created with \`new\` that extends another one`, Code.DECORATOR);
+        }
+      }
+      const property = member.name && (ts.isIdentifier(member.name) || ts.isStringLiteral(member.name)) ? member.name.text : null;
+      if (property === null) fail(member.name ?? member, 'computed and private member names are not supported yet');
+      else if (ts.isPropertyDeclaration(member)) fields.add(property);
+      else if (ts.isGetAccessorDeclaration(member) && member.body) getters.set(property, member);
+      else if (ts.isSetAccessorDeclaration(member)) fail(member, `setters of \`${c.name?.text}\` are not supported yet`);
+      else if (!ts.isGetAccessorDeclaration(member)) fail(member, `methods of \`${c.name?.text}\` are not supported yet: \`${name}\` is created with \`new\` in translated code`);
+    }
+  }
+  for (const field of fields) {
+    if (getters.has(field)) fail(getters.get(field), `\`${field}\` is both a field and a getter in the classes of \`${name}\`, which is not supported`);
+  }
+  const entityCompiler = (bodies) => {
+    const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
+    compiler.entity = true;
+    compiler.assigned = new Set(bodies.flatMap((body) => [...assignedSymbols(checker, body)]));
+    return compiler;
+  };
+  const entity = { id, name, source: bag.source(declaration), defineFields: definesFields(program), fields: [], params: [], constructor: [], getters: [], exposed: [], excluded: [], transforms: [] };
+  const compiler = entityCompiler(chain.map((c) => constructorOf(c)?.body));
+  const first = [...chain].reverse().find(constructorOf);
+  for (const parameter of first ? constructorOf(first).parameters : []) {
+    if (!ts.isIdentifier(parameter.name) || parameter.dotDotDotToken || parameter.initializer || (ts.getModifiers(parameter) ?? []).length > 0) {
+      fail(parameter, 'constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here');
+      continue;
+    }
+    const local = parameterName(parameter.name);
+    if (!local) {
+      fail(parameter.name, 'non-ASCII identifiers are not supported yet');
+      continue;
+    }
+    compiler.declare(resolveSymbol(checker, parameter.name), local);
+    entity.params.push(local);
+  }
+  if (!ok) return null;
+  const body = compiler.run(bag, () =>
+    constructionStatements(compiler, chain, {
+      defineFields: entity.defineFields,
+      fieldStatement: (property, value) => ({ kind: 'expression', value: { kind: 'assign', target: { kind: 'member', object: { kind: 'this' }, property }, op: '=', value } }),
+      skipField: (member) => (ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword),
+    }),
+  );
+  if (!body) return null;
+  entity.constructor = body;
+  for (const [property, member] of getters) {
+    const getter = entityCompiler([member.body]);
+    const statements = getter.run(bag, () => getter.statements(member.body.statements));
+    if (!statements) return null;
+    entity.getters.push({ name: property, body: statements });
+  }
+  return entity;
 }
 
 /** `{ toClassOnly: true, ... }`: the boolean literal options named in `allowed`. */
@@ -2441,16 +2722,27 @@ function isReflector(declaration) {
   return declaration.name?.text === 'Reflector' && declaration.getSourceFile().fileName.split('\\').join('/').includes('/@nestjs/core/');
 }
 
-/** A method of `classDeclaration` with a body, by name. */
-export function findMethod(classDeclaration, name) {
-  return classDeclaration.members.find(
-    (member) =>
-      ts.isMethodDeclaration(member) &&
-      member.body &&
-      ts.isIdentifier(member.name) &&
-      member.name.text === name &&
-      !(ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword),
-  );
+/**
+ * A method of `classDeclaration` with a body, by name: its own, or (given the checker)
+ * the nearest one of the classes of the application it extends.
+ */
+export function findMethod(classDeclaration, name, checker = null) {
+  for (let current = classDeclaration; current; ) {
+    const found = current.members.find(
+      (member) =>
+        ts.isMethodDeclaration(member) &&
+        member.body &&
+        ts.isIdentifier(member.name) &&
+        member.name.text === name &&
+        !(ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword),
+    );
+    if (found) return found;
+    const clause = current.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword);
+    const base = clause && unwrap(clause.types[0].expression);
+    const next = checker && base && ts.isIdentifier(base) ? resolveSymbol(checker, base)?.declarations?.find(ts.isClassDeclaration) : null;
+    current = next && !isFromPackage(next) ? next : null;
+  }
+  return undefined;
 }
 
 const SUBSET_HELP =

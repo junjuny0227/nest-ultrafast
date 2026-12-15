@@ -643,11 +643,13 @@ impl Vm {
                 }
                 Op::InstanceOf { class } => {
                     let value = pop(&mut stack)?;
-                    let name = match class {
-                        lir::InstanceClass::Named { name } => Some(name.as_str()),
+                    let names: Option<Vec<&str>> = match class {
+                        lir::InstanceClass::Named { names } => {
+                            Some(names.iter().map(String::as_str).collect())
+                        }
                         lir::InstanceClass::Array => None,
                     };
-                    stack.push(js::syntax::instance_of(&value, name));
+                    stack.push(js::syntax::instance_of(&value, names.as_deref()));
                 }
                 Op::Iterable { message } => {
                     let value = pop(&mut stack)?;
