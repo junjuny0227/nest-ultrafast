@@ -1430,9 +1430,10 @@ about 47 GB of disk, more than a GitHub runner has, and is run by hand.
    Done.
 7. ~~Bootstrap quick wins: `setGlobalPrefix`, `enableShutdownHooks`, `module.hot`,
    `ClassSerializerInterceptor` and `randomUUID()`.~~ Done (corpus 5/39 build, 3 match).
-8. **M5**: official packages, one module each. The layer, `@nestjs/serve-static`,
-   `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build,
-   6 match). More packages follow the corpus's blockers.
+8. ~~**M5**: official packages, one module each.~~ Closed on 2026-12-15: the layer,
+   `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` (corpus
+   8/39 build, 6 match). Later packages came with M10 and M11, in the order the real-app
+   corpus showed; what M5 left out is under the next run below.
 9. ~~**M6**: engine mode, `build --engine`: a prebuilt engine (runtime + bytecode VM) with
    the app's lowered program attached, no Rust toolchain needed.~~ Done (opt-in then):
    all ten difftest apps match in engine mode (531/531), with the wiring (14/14) and
@@ -1448,7 +1449,7 @@ about 47 GB of disk, more than a GitHub runner has, and is run by hand.
     packs, installs and tests every platform before publishing, and a
     [Docker example](examples/docker/README.md).~~ Done: 0.1.0 published on npm
     2026-12-14 ([docs/releasing.md](docs/releasing.md)).
-12. **M9**: real applications, in progress. Done (first part, released in 0.2.0): the default `nest new` app builds and matches real Nest in both modes
+12. ~~**M9**: real applications.~~ Closed on 2026-12-15 after three releases. Released in 0.2.0: the default `nest new` app builds and matches real Nest in both modes
     (`@nestjs/observe` unconnected, `NestFactory.create()` options), and
     `@nestjs/config` with `.env` files and `process.env` (difftest 15 apps, 656/656 in
     each mode; a CI workflow scaffolds a fresh app on every push and daily). The corpus
@@ -1456,7 +1457,8 @@ about 47 GB of disk, more than a GitHub runner has, and is run by hand.
     [version policy](#supported-packages) for every package and Nest core, and the
     daily drift workflow on the newest in-range versions. Released in 0.3.0: the
     [real-app corpus](#corpus-real-nestjs-apps-from-github), 42 GitHub
-    apps pinned by commit, with `check --json` for it, and the round below.
+    apps pinned by commit, with `check --json` for it, and the round below. None of
+    the 42 builds yet; making them build is what M10, M11 and the next run continue.
 
 **This round (owner decision of 2026-12-14, from the real-app data), done and released
 in 0.3.0:**
@@ -1528,7 +1530,8 @@ first.
     apps went from 1,095 to 1,042 diagnostics, the other 34 from 302 `NU0010` to 39; still
     0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).
 
-**Next run (the owner decides), from the M11 measurement:**
+**Next run (the owner decides), from the M11 measurement, ranked by the goal M9 opened:
+real applications that build unchanged (0 of 42 so far).**
 
 - The JavaScript standard library and the ORMs: "this call is not supported yet" is 548
   of the 7 apps' 1,042 diagnostics (string, array, `Map`/`Set`, `Date` methods, Prisma
@@ -1543,6 +1546,9 @@ first.
 - Whether to lower a version floor for e-invoice-eu, the closest app (29 diagnostics, no
   services): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the
   floors 12.6.2 and 12.1.3; a lower floor needs a difftest at that version first.
+- What M5 left out: `forRootAsync()`/`registerAsync()` of its three packages,
+  `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`,
+  cache stores, wildcard or async listeners.
 - What to do about `SwaggerModule.setup()`, which stays `NU0006`: serving the OpenAPI
   document would mean reproducing what `SwaggerModule` builds from the metadata.
 

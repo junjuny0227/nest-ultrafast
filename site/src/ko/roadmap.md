@@ -1,6 +1,6 @@
 ---
 title: 로드맵
-description: nest-ultrafast의 마일스톤. 끝난 것, 진행 중인 것, 다음에 올 것.
+description: nest-ultrafast의 마일스톤. 끝난 것과 다음에 올 것.
 ---
 
 # 로드맵
@@ -20,10 +20,8 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 9. **M7**, 엔진 모드가 기본 빌드: `nest-ultrafast build`에 Rust 툴체인이 필요 없고, cargo 빌드는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 받아들입니다. 차등 테스트(531/531), 연결(14/14)·종료(3/3) 검사, 코퍼스(39개 중 8개 빌드, 6개 일치)를 CI에서도 두 모드로 실행하고, [벤치마크](./benchmarks)가 같은 앱으로 Node, 네이티브, 엔진을 비교합니다.
 10. **M8**, devDependency로 쓰는 [npm 배포](./deployment): 런처와 프론트엔드를 담은 `nest-ultrafast` 패키지, 여섯 플랫폼(macOS와 Linux, glibc와 musl)용 미리 빌드한 CLI·엔진 패키지, [`nest-ultrafast check`](./deployment#check-without-building), [`build --target`](./deployment#build-for-another-platform), 배포 전에 모든 플랫폼을 빌드·패킹·설치·테스트하는 릴리스 워크플로, 그리고 [Docker 예제](./deployment#docker). 2026-12-14에 0.1.0을 npm에 배포했습니다. Windows는 M8에 포함되지 않으니 WSL2나 Docker를 쓰세요.
 
-## 진행 중 {#in-progress}
-
-11. **M5**, 공식 패키지를 하나씩 지원. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`는 완료(코퍼스 39개 중 8개 빌드, 6개 일치). 아직 남은 것: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너, 그리고 그 밖의 모든 패키지.
-12. **M9**, 실제 애플리케이션. 첫 부분은 완료해 0.2.0으로 배포했습니다.
+11. **M5**, 공식 패키지를 하나씩 지원. 2026-12-15에 닫았습니다. 패키지 계층, `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`(코퍼스 39개 중 8개 빌드, 6개 일치). 그 뒤의 패키지는 실제 앱 코퍼스가 고른 실행에서 왔습니다. M10의 `@nestjs/swagger`, M11의 `@nestjs/jwt`와 `@nestjs/passport`. M5가 남긴 것은 [다음](#next)에 있습니다.
+12. **M9**, 실제 애플리케이션. 세 번의 배포 뒤 2026-12-15에 닫았습니다. 첫 부분은 0.2.0으로 배포했습니다.
     - 기본 `nest new` 앱이 코드 변경 없이 빌드되고 두 모드에서 실제 Nest와 일치합니다. [`@nestjs/observe`](./packages#nestjs-observe)는 연결되지 않은 상태로 재현하고(텔레메트리는 보내지 않으며, 연결을 일으킬 것은 빌드나 시작 시점에 실패), `NestFactory.create()` 옵션은 하나씩 읽습니다([`NU0006`](./diagnostics#nu0006)).
     - 실제 `.env` 파일과 `process.env` 의미를 따르는 [`@nestjs/config`](./packages#nestjs-config)(12.1.1로 차등 테스트), 그리고 번역된 코드의 `process.env.NAME`.
     - 차등 테스트는 앱 15개, 두 모드 모두 656/656이 됐고, `difftest/observe.mjs`가 Observe의 로그 줄을 비교하며(6/6), CI 워크플로가 push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만들어 확인합니다.
@@ -32,7 +30,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
     0.2.1로 배포: [테스트한 범위 버전 정책](./packages#version-policy). 지원하는 모든 패키지, 그 패키지가 실행하는 패키지, Nest 코어가 정확한 버전 하나 대신 테스트한 버전부터 다음 메이저 전까지(0.x는 다음 마이너 전까지) 받아들이며, Nest 코어는 `>=12.6.2 <13.0.0`입니다([알려진 차이](./compatibility#what-the-behavior-is-compared-against)). [매일 실행하는 drift 워크플로](./verification#the-drift-workflow)가 범위 안의 최신 버전을 두 모드로 차등 테스트합니다.
 
-    0.3.0으로 배포: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개, 이를 위한 `nest-ultrafast check --json`, 그리고 [이번 라운드](#this-round). **42개 중 아직 빌드되는 앱은 없습니다.**
+    0.3.0으로 배포: [실제 앱 코퍼스](./verification#the-real-app-corpus), 즉 커밋으로 고정한 GitHub의 NestJS 앱 42개, 이를 위한 `nest-ultrafast check --json`, 그리고 [이번 라운드](#this-round). **42개 중 아직 빌드되는 앱은 없습니다.** 이를 빌드되게 하는 일은 M10, M11, [다음](#next)이 이어 갑니다.
 
 ## 0.3.0 라운드 {#this-round}
 
@@ -72,13 +70,14 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## 다음 {#next}
 
-다음 실행은 소유자가 정합니다. M11 측정에서 나온 후보입니다.
+다음 실행은 소유자가 정합니다. 후보는 M11 측정에서 나왔고, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)을 기준으로 순위를 매깁니다.
 
 - **JavaScript 표준 라이브러리와 ORM.** 앱 7개의 진단 1,042개 중 548개가 "this call is not supported yet"입니다(문자열·배열·`Map`/`Set`·`Date`의 메서드, Prisma, TypeORM). 그다음은 패키지나 JavaScript 클래스의 `new`(90개)와 `find`/`filter`/`map` 콜백이 아닌 함수(84개)입니다.
 - **코어 부트스트랩 호출.** 대부분의 앱을 `main.ts`에서 멈추게 하는 것들입니다. `bootstrap()` 안의 다른 코드(앱 26개), Express의 `app.use()`/`app.set()`(12개), 진입 파일의 문장(10개).
 - **막는 앱 수 순서의 패키지**: `@nestjs/schedule`(24개), `@nestjs/throttler`(18개).
 - **값싼 인증 잔여 항목**: passport-anonymous, 여러 전략의 `AuthGuard([...])`(앱 2개), 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류.
 - **e-invoice-eu의 버전 하한.** 가장 가까운 앱(진단 29개, 외부 서비스 없음)은 `@nestjs/core` 12.5.0과 `@nestjs/swagger` 12.1.2를 설치해 하한 12.6.2와 12.1.3보다 낮습니다. 하한을 낮추려면 먼저 그 버전에서 차등 테스트가 필요합니다.
+- **M5가 남긴 것**: 세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너.
 - **`SwaggerModule.setup()`**: OpenAPI 문서를 제공할지. 그러려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다.
 
 그 뒤: **예외 필터**와 코퍼스가 이제 보여 주는 코어 부트스트랩 호출(`app.use()` 미들웨어, `enableVersioning`, `rawBody`, `useStaticAssets`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), server-sent events, 독립 실행 애플리케이션 컨텍스트, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.

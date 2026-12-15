@@ -1,6 +1,6 @@
 ---
 title: Roadmap
-description: The nest-ultrafast milestones - what is done, what is in progress, and what comes next.
+description: The nest-ultrafast milestones - what is done and what comes next.
 ---
 
 # Roadmap
@@ -20,10 +20,8 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 9. **M7**, engine mode is the default build: `nest-ultrafast build` needs no Rust toolchain, the cargo build stays as `--native`, and `--engine` is accepted as a deprecated alias. The difftest (531/531), the wiring (14/14) and shutdown (3/3) checks and the corpus (8/39 build, 6 match) run in both modes, in CI too, and a [benchmark](./benchmarks) compares Node, native and engine on the same apps.
 10. **M8**, [distribution through npm](./deployment) as a devDependency: the `nest-ultrafast` package with a launcher and the frontend, prebuilt CLI and engine packages for six platforms (macOS and Linux, glibc and musl), [`nest-ultrafast check`](./deployment#check-without-building), [`build --target`](./deployment#build-for-another-platform), a release workflow that builds, packs, installs and tests every platform before it publishes, and a [Docker example](./deployment#docker). 0.1.0 was published on npm on 2026-12-14. Windows is not in M8: use WSL2 or Docker.
 
-## In progress
-
-11. **M5**, official packages, one module each. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` are done (corpus 8/39 build, 6 match). Not yet: `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners, and every other package.
-12. **M9**, real applications. The first part is done and released in 0.2.0:
+11. **M5**, official packages, one module each, closed on 2026-12-15. The package layer, `@nestjs/serve-static`, `@nestjs/cache-manager` and `@nestjs/event-emitter` (corpus 8/39 build, 6 match). Later packages came with the runs the real-app corpus chose: `@nestjs/swagger` in M10, `@nestjs/jwt` and `@nestjs/passport` in M11. What M5 left out is listed under [Next](#next).
+12. **M9**, real applications, closed on 2026-12-15 after three releases. The first part, released in 0.2.0:
     - the default app of `nest new` builds unchanged and matches real Nest in both modes, with [`@nestjs/observe`](./packages#nestjs-observe) reproduced unconnected (it never sends telemetry; what would connect it fails at build or at startup) and `NestFactory.create()` options read one by one ([`NU0006`](./diagnostics#nu0006));
     - [`@nestjs/config`](./packages#nestjs-config) (difftested on 12.1.1) with real `.env` files and `process.env` semantics, and `process.env.NAME` in translated code;
     - the difftest grew to 15 apps, 656/656 in both modes, `difftest/observe.mjs` compares Observe's log lines (6/6), and a CI workflow scaffolds a fresh app with the newest `@nestjs/cli` 12.x on every push and daily.
@@ -32,7 +30,7 @@ nest-ultrafast grows milestone by milestone. A milestone is done when its featur
 
     Released in 0.2.1: a [tested-range version policy](./packages#version-policy). Every supported package, the packages it runs and Nest core accept their tested version up to the next major (0.x: the next minor) instead of one exact version, Nest core as `>=12.6.2 <13.0.0` ([compatibility](./compatibility#what-the-behavior-is-compared-against)), and a [daily drift workflow](./verification#the-drift-workflow) difftests the newest versions inside the ranges in both modes.
 
-    Released in 0.3.0: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, `nest-ultrafast check --json` for it, and [this round](#this-round). **None of the 42 builds yet.**
+    Released in 0.3.0: the [real-app corpus](./verification#the-real-app-corpus), 42 NestJS apps from GitHub pinned by commit, `nest-ultrafast check --json` for it, and [this round](#this-round). **None of the 42 builds yet**: making them build is what M10, M11 and [Next](#next) continue.
 
 ## The 0.3.0 round {#this-round}
 
@@ -72,13 +70,14 @@ The owner chose the next run on 2026-12-15 from the M10 measurement: authenticat
 
 ## Next
 
-The owner decides the next run. Its candidates, from the M11 measurement:
+The owner decides the next run. The goal M9 opened, real applications that build unchanged (0 of 42 so far), ranks its candidates, from the M11 measurement:
 
 - **The JavaScript standard library and the ORMs.** "This call is not supported yet" is 548 of the 7 apps' 1,042 diagnostics (methods of strings, arrays, `Map`/`Set` and `Date`, Prisma and TypeORM); then `new` of classes of packages or of JavaScript (90) and functions other than the `find`/`filter`/`map` callbacks (84).
 - **The core bootstrap calls** that stop most apps at `main.ts`: other code in `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements (10).
 - **Packages by apps blocked**: `@nestjs/schedule` (24) and `@nestjs/throttler` (18).
 - **Cheap auth leftovers**: passport-anonymous, `AuthGuard([...])` with several strategies (2 apps), a caught error passed to an application helper or stored.
 - **A version floor for e-invoice-eu**, the closest app (29 diagnostics, no services): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the floors 12.6.2 and 12.1.3. A lower floor needs a difftest at that version first.
+- **What M5 left out**: `forRootAsync()`/`registerAsync()` of its three packages, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners.
 - **`SwaggerModule.setup()`**: whether to serve the OpenAPI document, which means reproducing what `SwaggerModule` builds from the metadata.
 
 Later: **exception filters** and the core bootstrap calls the corpus now shows (`app.use()` middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on `bootstrap()`, other HTTP adapters), server-sent events and standalone application contexts; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
