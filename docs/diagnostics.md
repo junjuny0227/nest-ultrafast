@@ -1634,7 +1634,10 @@ the source code does not show it:
   string containing `-----BEGIN`, which Node would read as an RSA or EC key), a secret
   that is an object (a Buffer, a `KeyObject`), `secretOrKeyProvider` or the deprecated
   `secretOrPrivateKey` in options a factory returned, an `encoding` sign option other
-  than `"utf8"`, a `header` sign option that is no plain object, and an algorithm whose
+  than `"utf8"`, a `header` sign option that is no plain object, an `algorithms` verify
+  option that is neither an array nor a string (Node throws a `TypeError` there; the binary
+  answers the same 500 with its own log line), a `clockTolerance` verify option that is no
+  number, and an algorithm whose
   case differs from jwa's names (`hs256`: jwa 1.4 under jsonwebtoken 9.0.2 signs and
   verifies it as HS256, jwa 2 under 9.0.3 throws) answer a 500 and
   log `nest-ultrafast does not support ... yet` where Node would sign or verify (or
