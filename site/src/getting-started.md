@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.5.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. 0.4.0 adds M10: the core blockers of the real apps that reach their modules, and `@nestjs/swagger`'s decorators. 0.5.0 adds M11: authentication with `@nestjs/jwt` and `@nestjs/passport`, and caught errors. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.6.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. 0.4.0 adds M10: the core blockers of the real apps that reach their modules, and `@nestjs/swagger`'s decorators. 0.5.0 adds M11: authentication with `@nestjs/jwt` and `@nestjs/passport`, and caught errors. 0.6.0 adds M12: the JavaScript standard library, run exactly like Node 26 or refused. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -157,7 +157,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.5.0
+nest-ultrafast 0.6.0
 ```
 
 Building the engine compiles the runtime in release mode, once. Every application is then built by attaching its program to a copy of it:

@@ -70,7 +70,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## M12: JavaScript 표준 라이브러리 {#m12}
 
-소유자는 2026-12-15에 다음 다섯 실행을 순서대로 정했습니다. 각각 검증을 마치면 따로 배포합니다. JavaScript 표준 라이브러리, Prisma와 TypeORM, `main.ts`의 코어 부트스트랩 호출, e-invoice-eu 끝까지, `@nestjs/schedule`과 `@nestjs/throttler`입니다. M12는 `main`에서 완료했고 아직 배포 전입니다.
+소유자는 2026-12-15에 다음 다섯 실행을 순서대로 정했습니다. 각각 검증을 마치면 따로 배포합니다. JavaScript 표준 라이브러리, Prisma와 TypeORM, `main.ts`의 코어 부트스트랩 호출, e-invoice-eu 끝까지, `@nestjs/schedule`과 `@nestjs/throttler`입니다. M12는 완료해 0.6.0으로 배포했습니다.
 
 24. **표준 라이브러리 호출 레지스트리 하나.** 이름이 아니라 TypeScript가 호출 대상에 주는 선언으로 찾고, 모두가 IR 노드 하나(IR 22)와 LIR op 하나(LIR 16)를 쓰며, 의미는 두 백엔드가 링크하는 런타임에 있습니다([동작 방식](./how-it-works)).
 25. **문자열, 숫자, `Math`**(`stdlib-strings`): 로캘 데이터나 정규식이 필요 없는 문자열 메서드, 자릿수까지 같은 `toFixed`/`toPrecision`/`toString(radix)`, `Math.round`와 그 이웃, `Number.*`, URI 함수.

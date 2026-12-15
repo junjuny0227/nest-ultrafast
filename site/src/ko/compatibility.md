@@ -11,7 +11,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 [차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
 
-M12부터(`main`) nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
+0.6.0(M12)부터 nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
 
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
@@ -80,7 +80,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **텍스트가 V8의 것인 `@OnEvent` 리스너 오류는 바이너리 자신의 로그 줄을 씁니다.** `@nestjs/event-emitter`는 리스너가 throw한 것을 `ERROR [Event] <message>`와 스택으로 기록합니다. 바이너리는 `HttpException`, 애플리케이션의 오류, 이식한 패키지의 오류에 대해 그 줄을(프레임 없이) 쓰고, V8이 텍스트를 만드는 오류에 대해서는 대신 자신의 줄(`nest-ultrafast: the @OnEvent listener ... threw an error whose text nest-ultrafast does not reproduce ...`)을 씁니다. 다른 리스너와 이벤트를 보낸 코드는 Node처럼 계속합니다.
 - **passport 자신의 `session` 전략은 거부합니다.** 그 이름의 애플리케이션 전략이 없는 `AuthGuard('session')`은 로그를 남기는 500으로 답합니다. 알 수 없는 이름은 Node와 같은 500(`Unknown authentication strategy`)입니다.
 
-`main`에 있고 아직 배포 전(M12):
+0.6.0(M12)부터:
 
 - **UTC 밖의 `Date` 로컬 시간은 거부합니다.** Node는 로컬 시간(`UTC`가 없는 getter와 setter, `getTimezoneOffset`, `toString`, 템플릿 안의 `Date`, `new Date(year, month, ...)`, 오프셋 없는 ISO 날짜·시간)을 ICU가 `TZ`에서, 없으면 `/etc/localtime`에서 읽는 시간대로 계산합니다. 바이너리에는 tz 데이터가 없어서, 그 시간대가 UTC일 때만(`TZ=UTC`, `Etc/UTC`, `GMT`와 그 밖의 이름 여덟 개) 로컬 시간을 정확히 재현하고, 그 밖에는 로그를 남기는 500으로 답합니다(`... does not support local time of a Date in the time zone Asia/Seoul ...`). UTC 메서드, `getTime`, `toISOString`, JSON, `Z`나 오프셋이 있는 ISO 문자열은 어느 시간대에서나 정확합니다. 대부분의 서버와 컨테이너처럼 `TZ=UTC`로 바이너리를 실행하세요.
 - **V8이 레거시 파서로 읽는 문자열의 `Date.parse`는 거부합니다.** ISO 8601(V8의 ES5 파서, 이식)과 IMF-fixdate 문자열은 정확하고, `2026-1-1`, `2026-01-01 10:00`, `Jan 1 2026`은 로그를 남기는 500입니다.
@@ -91,7 +91,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## JavaScript 표준 라이브러리 {#standard-library}
 
-`main`에 있고 아직 배포 전입니다(M12). 호출은 이름이 아니라 TypeScript가 호출 대상에 대해 찾은 선언(TypeScript `lib.*.d.ts`의 `interface String` 메서드, `@types/node`의 `crypto` 모듈 함수)으로 찾고, V8과 Node 26이 실행하는 그대로 실행하거나, 그 호출을 이름으로 밝히는 위치가 표시된 [`NU0004`](./diagnostics#nu0004)로 빌드를 실패시킵니다. 실행 중에 대신 로그를 남기는 500으로 답하는 것은 [위](#behavior-that-is-not-reproduced)에 있습니다.
+0.6.0(M12)부터. 호출은 이름이 아니라 TypeScript가 호출 대상에 대해 찾은 선언(TypeScript `lib.*.d.ts`의 `interface String` 메서드, `@types/node`의 `crypto` 모듈 함수)으로 찾고, V8과 Node 26이 실행하는 그대로 실행하거나, 그 호출을 이름으로 밝히는 위치가 표시된 [`NU0004`](./diagnostics#nu0004)로 빌드를 실패시킵니다. 실행 중에 대신 로그를 남기는 500으로 답하는 것은 [위](#behavior-that-is-not-reproduced)에 있습니다.
 
 | 영역 | 지원 | 빌드에서 거부 |
 | --- | --- | --- |

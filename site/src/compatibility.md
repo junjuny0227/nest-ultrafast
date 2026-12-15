@@ -11,7 +11,7 @@ nest-ultrafast fails the build for source code it cannot translate exactly. Some
 
 The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platform-express` with **Express 5.3.0** and **Node 26**, and the whole difftest of 0.2.1 also matched on NestJS 12.6.2 (656/656 cases in both build modes; macOS arm64, Apple M5, Node 26.13.0), the version every corpus sample pins. `ValidationPipe` is reproduced over class-validator 0.15.1 and class-transformer 0.5.1. The default app of `nest new` was checked as `@nestjs/cli` 12.0.15 scaffolds it, and a CI workflow checks a fresh one with the newest 12.x on every push and daily.
 
-Since M12 (on `main`), the [JavaScript standard library calls](#standard-library) nest-ultrafast runs are compared with **Node 26** (V8 14.6, Unicode 18.0), the Node the difftest's real Nest runs on, by generated inputs in Rust tests and by the `stdlib-*` difftest apps. Where V8 or Node behaves differently by version, the binary follows Node 26: `Array.prototype.sort` of fewer than 8 elements calls the comparator with the pairs of V8 14.6's binary insertion, where Node 22 and 24 (V8 12.4 and 13.6) run TimSort's runs and call it with other pairs (the order is the same for a consistent comparator); `toUpperCase`/`toLowerCase` use Unicode 18.0's mappings (Node 22 has Unicode 17.0's); `new URLSearchParams(null)` is `null=`. CI runs Node 22, so its tests and cases avoid those inputs.
+Since 0.6.0 (M12), the [JavaScript standard library calls](#standard-library) nest-ultrafast runs are compared with **Node 26** (V8 14.6, Unicode 18.0), the Node the difftest's real Nest runs on, by generated inputs in Rust tests and by the `stdlib-*` difftest apps. Where V8 or Node behaves differently by version, the binary follows Node 26: `Array.prototype.sort` of fewer than 8 elements calls the comparator with the pairs of V8 14.6's binary insertion, where Node 22 and 24 (V8 12.4 and 13.6) run TimSort's runs and call it with other pairs (the order is the same for a consistent comparator); `toUpperCase`/`toLowerCase` use Unicode 18.0's mappings (Node 22 has Unicode 17.0's); `new URLSearchParams(null)` is `null=`. CI runs Node 22, so its tests and cases avoid those inputs.
 
 Since 0.2.1, the build checks Nest core where the app calls `NestFactory.create()`, the same way it checks a [supported package](./packages#version-policy): each accepts the tested version up to the next major (for a 0.x package, the next minor).
 
@@ -80,7 +80,7 @@ Since 0.5.0 (M11):
 - **An `@OnEvent` listener error whose text is V8's gets the binary's own log line.** `@nestjs/event-emitter` logs what a listener throws as `ERROR [Event] <message>` and the stack; the binary writes that line (without frames) for an `HttpException`, an error of the application and the errors of ported packages, and for an error whose text V8 composes writes its own line instead (`nest-ultrafast: the @OnEvent listener ... threw an error whose text nest-ultrafast does not reproduce ...`). The other listeners and the emitting code go on as in Node.
 - **passport's own `session` strategy is refused.** `AuthGuard('session')` without an application strategy of that name answers a logged 500; an unknown name answers Node's 500 (`Unknown authentication strategy`).
 
-On `main`, not released yet (M12):
+Since 0.6.0 (M12):
 
 - **`Date` local time outside UTC is refused.** Node computes local time (the getters and setters without `UTC`, `getTimezoneOffset`, `toString`, a `Date` in a template, `new Date(year, month, ...)`, ISO date-times without an offset) in the zone ICU reads from `TZ`, else `/etc/localtime`. The binary has no tz data: it reproduces local time exactly when that zone is UTC (`TZ=UTC`, `Etc/UTC`, `GMT` and eight other names), and otherwise answers a logged 500 (`... does not support local time of a Date in the time zone Asia/Seoul ...`). UTC methods, `getTime`, `toISOString`, JSON and ISO strings with `Z` or an offset are exact in every zone. Run the binary with `TZ=UTC`, as most servers and containers do.
 - **`Date.parse` of a string V8 reads with its legacy parser is refused.** ISO 8601 (V8's ES5 parser, ported) and IMF-fixdate strings are exact; `2026-1-1`, `2026-01-01 10:00`, `Jan 1 2026` answer a logged 500.
@@ -91,7 +91,7 @@ On `main`, not released yet (M12):
 
 ## The JavaScript standard library {#standard-library}
 
-On `main`, not released yet (M12). A call is matched by the declaration TypeScript resolves for its callee (a method of `interface String` in TypeScript's `lib.*.d.ts`, a function of `@types/node`'s `crypto` module), never by its name, and runs as V8 and Node 26 run it, or fails the build with a located [`NU0004`](./diagnostics#nu0004) that names it. What answers a logged 500 at run time instead is listed [above](#behavior-that-is-not-reproduced).
+Since 0.6.0 (M12). A call is matched by the declaration TypeScript resolves for its callee (a method of `interface String` in TypeScript's `lib.*.d.ts`, a function of `@types/node`'s `crypto` module), never by its name, and runs as V8 and Node 26 run it, or fails the build with a located [`NU0004`](./diagnostics#nu0004) that names it. What answers a logged 500 at run time instead is listed [above](#behavior-that-is-not-reproduced).
 
 | Area | Supported | Refused at build |
 | --- | --- | --- |

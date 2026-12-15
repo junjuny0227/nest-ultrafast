@@ -83,14 +83,14 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `jwt`(`JwtModule`, `JwtService`, `ConfigService`를 쓰는 팩토리, `payload.sub`) | M11, 0.5.0 | 65/65 |
 | `passport`(passport-jwt·passport-local 전략, `AuthGuard`와 그 하위 클래스, JWT 로그인) | M11, 0.5.0 | 121/121 |
 | `caught-errors`(`Logger`와 `console`로 읽고 출력하는 잡은 오류) | M11, 0.5.0 | 71/71 |
-| `stdlib-strings`(문자열·숫자·`Math` 메서드, `Number.*`, URI 함수) | M12, `main` | 252/252 |
-| `stdlib-date`(`TZ=UTC` 아래의 `Date`) | M12, `main` | 317/317 |
-| `stdlib-collections`(`Map`, `Set`, 살아 있는 순회, `Array.from`) | M12, `main` | 387/387 |
-| `stdlib-arrays`(콜백을 받는 배열 메서드, V8의 정렬, `Object.*`, `JSON`) | M12, `main` | 670/670 |
-| `stdlib-node`(`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, `main` | 895/895 |
+| `stdlib-strings`(문자열·숫자·`Math` 메서드, `Number.*`, URI 함수) | M12, 0.6.0 | 252/252 |
+| `stdlib-date`(`TZ=UTC` 아래의 `Date`) | M12, 0.6.0 | 317/317 |
+| `stdlib-collections`(`Map`, `Set`, 살아 있는 순회, `Array.from`) | M12, 0.6.0 | 387/387 |
+| `stdlib-arrays`(콜백을 받는 배열 메서드, V8의 정렬, `Object.*`, `JSON`) | M12, 0.6.0 | 670/670 |
+| `stdlib-node`(`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, 0.6.0 | 895/895 |
 | **합계** | | **3900/3900** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서 추가됐고, `main` 표시가 있는 앱은 `main`에 있으며 아직 배포 전입니다. 수치는 `74bf5e1` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서 추가됐습니다. 수치는 `74bf5e1` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.

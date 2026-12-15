@@ -83,14 +83,14 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `jwt` (`JwtModule`, `JwtService`, factories with `ConfigService`, `payload.sub`) | M11, 0.5.0 | 65/65 |
 | `passport` (passport-jwt and passport-local strategies, `AuthGuard` and its subclasses, a JWT login) | M11, 0.5.0 | 121/121 |
 | `caught-errors` (caught errors read and printed by `Logger` and `console`) | M11, 0.5.0 | 71/71 |
-| `stdlib-strings` (string, number and `Math` methods, `Number.*`, the URI functions) | M12, `main` | 252/252 |
-| `stdlib-date` (`Date`, under `TZ=UTC`) | M12, `main` | 317/317 |
-| `stdlib-collections` (`Map`, `Set`, live iteration, `Array.from`) | M12, `main` | 387/387 |
-| `stdlib-arrays` (array methods with callbacks, V8's sort, `Object.*`, `JSON`) | M12, `main` | 670/670 |
-| `stdlib-node` (`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, `main` | 895/895 |
+| `stdlib-strings` (string, number and `Math` methods, `Number.*`, the URI functions) | M12, 0.6.0 | 252/252 |
+| `stdlib-date` (`Date`, under `TZ=UTC`) | M12, 0.6.0 | 317/317 |
+| `stdlib-collections` (`Map`, `Set`, live iteration, `Array.from`) | M12, 0.6.0 | 387/387 |
+| `stdlib-arrays` (array methods with callbacks, V8's sort, `Object.*`, `JSON`) | M12, 0.6.0 | 670/670 |
+| `stdlib-node` (`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, 0.6.0 | 895/895 |
 | **total** | | **3900/3900** |
 
-The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0; those marked `main` are on `main` and not released yet. The numbers are at `74bf5e1` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0. The numbers are at `74bf5e1` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 16/16 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.

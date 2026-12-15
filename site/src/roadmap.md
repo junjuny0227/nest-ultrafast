@@ -70,7 +70,7 @@ The owner chose the next run on 2026-12-15 from the M10 measurement: authenticat
 
 ## M12: the JavaScript standard library {#m12}
 
-The owner decided on 2026-12-15 the next five runs, in order, each released on its own once verified: the JavaScript standard library, Prisma and TypeORM, the core bootstrap calls in `main.ts`, e-invoice-eu end to end, and `@nestjs/schedule` and `@nestjs/throttler`. M12 is done on `main` and not released yet:
+The owner decided on 2026-12-15 the next five runs, in order, each released on its own once verified: the JavaScript standard library, Prisma and TypeORM, the core bootstrap calls in `main.ts`, e-invoice-eu end to end, and `@nestjs/schedule` and `@nestjs/throttler`. M12 is done and released in 0.6.0:
 
 24. **One registry of standard library calls**, matched by the declaration TypeScript gives the callee (never by its name), with one IR node (IR 22) and one LIR op (LIR 16) for all of them and the semantics in the runtime both backends link ([how it works](./how-it-works)).
 25. **Strings, numbers and `Math`** (`stdlib-strings`): the string methods that need no locale data or regular expression, `toFixed`/`toPrecision`/`toString(radix)` digit for digit, `Math.round` and its neighbours, `Number.*`, the URI functions.
