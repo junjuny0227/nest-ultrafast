@@ -357,10 +357,12 @@ function checkInertDecorators(project, bag) {
  * its enum as an eager reference (`require("./role.enum").Role`), which `@ApiProperty()`
  * calls while the class is defined, and each route handler gets an `@ApiResponse()` whose
  * `type` is `require()`d right away. That runs field initializers and loads files at a
- * different point than the source says, which the build does not reproduce. With the swc
- * builder the plugin only writes `metadata.ts` for `SwaggerModule.loadPluginMetadata()`.
+ * different point than the source says, which the build does not reproduce. Every other
+ * plugin (@nestjs/graphql's, a custom transformer) rewrites the emitted JavaScript too, so
+ * each entry is NU0010 with the tsc and webpack builders. With the swc builder plugins only
+ * write `metadata.ts` (for `SwaggerModule.loadPluginMetadata()` and the like).
  */
-function checkSwaggerPlugin(project, bag) {
+function checkCompilerPlugins(project, bag) {
   const nest = project.nest;
   if (!nest?.file) return;
   const plugins = nest.get('compilerOptions', 'plugins');
@@ -370,18 +372,30 @@ function checkSwaggerPlugin(project, bag) {
     return typeof value === 'string' ? value : value?.type;
   })();
   if (builder === 'swc') return;
-  const entry = plugins.find((p) => (typeof p === 'string' ? p : p?.name) === swagger.specifier);
-  if (entry === undefined) return;
   const text = fs.readFileSync(nest.file, 'utf8');
-  const at = text.indexOf(`"${swagger.specifier}"`, Math.max(0, text.indexOf('"plugins"')));
-  const before = at < 0 ? '' : text.slice(0, at);
-  const line = before.split('\n').length;
-  const column = before.length - before.lastIndexOf('\n');
-  bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin of @nestjs/swagger is not supported: with the ${builder} builder it adds code that runs while classes are defined (each DTO field's initializer as \`default\`, \`require()\` of the files that declare enums and response types), which the build does not reproduce`, {
-    line,
-    column,
-    help: 'remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it',
-  });
+  const plugsAt = Math.max(0, text.indexOf('"plugins"'));
+  for (const entry of plugins) {
+    const name = typeof entry === 'string' ? entry : entry?.name;
+    const at = typeof name === 'string' ? text.indexOf(`"${name}"`, plugsAt) : -1;
+    const before = text.slice(0, at < 0 ? plugsAt : at);
+    const line = before.split('\n').length;
+    const column = before.length - before.lastIndexOf('\n');
+    if (name === swagger.specifier) {
+      bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin of @nestjs/swagger is not supported: with the ${builder} builder it adds code that runs while classes are defined (each DTO field's initializer as \`default\`, \`require()\` of the files that declare enums and response types), which the build does not reproduce`, {
+        line,
+        column,
+        help: 'remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it',
+      });
+    } else {
+      // Any other compiler plugin rewrites the emitted JavaScript too; reading the source
+      // as written would silently differ from what `nest build` runs.
+      bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin ${typeof name === 'string' ? `\`${name}\`` : 'of this entry'} is not supported: with the ${builder} builder it rewrites the JavaScript that \`nest build\` emits, which the build does not reproduce`, {
+        line,
+        column,
+        help: 'remove it from `compilerOptions.plugins`, or build with the swc builder',
+      });
+    }
+  }
 }
 
 /**
@@ -449,8 +463,8 @@ export function readPackageInstrument(checker, bag, node) {
 }
 
 /**
- * The checks of registered packages over the whole program: the @nestjs/swagger CLI
- * plugin (`checkSwaggerPlugin`), the decorators that only record metadata
+ * The checks of registered packages over the whole program: the compiler plugins of
+ * nest-cli.json (`checkCompilerPlugins`), the decorators that only record metadata
  * (`checkInertDecorators`), and calls of a registered package's exports at the top level
  * of the application's files (outside functions and classes), which run when the file
  * loads. A factory
@@ -460,7 +474,7 @@ export function readPackageInstrument(checker, bag, node) {
  */
 export function checkTopLevelPackageCalls(project, bag) {
   const { program, checker } = project;
-  checkSwaggerPlugin(project, bag);
+  checkCompilerPlugins(project, bag);
   checkInertDecorators(project, bag);
   const factoryCalls = new Map();
   for (const file of program.getSourceFiles()) {

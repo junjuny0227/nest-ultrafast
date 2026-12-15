@@ -1137,8 +1137,8 @@ array literals, template strings of primitives, functions, module-level bindings
 initialized by then, properties of enums, classes, namespace imports and object
 literal `const`s, and `getSchemaPath()`, `refs()`, `Object.values()`/`Object.keys()`.
 On a provider or a module class they stay NU0001 (`` `@ApiTags` is not supported yet ``).
-The fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` gives (nine of
-its thirteen; the others are NU0006 for `DocumentBuilder`/`SwaggerModule.setup()`, NU0001
+The fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` gives (ten of
+its fourteen; the others are NU0006 for `DocumentBuilder`/`SwaggerModule.setup()`, NU0001
 for `@ApiTags()` on a provider, NU0003 for a DTO extending `PartialType()`, and NU0004
 for a `Reflector` read of `swagger/apiOperation`):
 
@@ -1146,6 +1146,9 @@ for a `Reflector` read of `swagger/apiOperation`):
 error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
   --> nest-cli.json:6:7
    = help: remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it
+error[NU0010]: the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce
+  --> nest-cli.json:7:17
+   = help: remove it from `compilerOptions.plugins`, or build with the swc builder
 error[NU0010]: `@ApiProperty()`: `example()` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `const`s and functions (which it does not call) here
   --> src/cat.dto.ts:14:27
 error[NU0010]: `@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here

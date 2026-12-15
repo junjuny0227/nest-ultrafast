@@ -3,7 +3,8 @@
   "sourceRoot": "src",
   "compilerOptions": {
     "plugins": [
-      "@nestjs/swagger"
+      "@nestjs/swagger",
+      { "name": "@nestjs/graphql", "options": { "typeFileNameSuffix": [".input.ts"] } }
     ]
   }
 }

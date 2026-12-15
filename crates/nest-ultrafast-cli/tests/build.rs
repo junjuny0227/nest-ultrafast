@@ -1573,6 +1573,11 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
         ),
         (
             "NU0010",
+            "nest-cli.json:7:17",
+            "the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce",
+        ),
+        (
+            "NU0010",
             "src/cat.dto.ts:14:27",
             "`@ApiProperty()`: `example()` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `const`s and functions (which it does not call) here",
         ),
@@ -1643,7 +1648,7 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
             "{line} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(13 errors)"), "{stderr}");
+    assert!(stderr.contains("(14 errors)"), "{stderr}");
 }
 
 /// @nestjs/swagger outside its tested range fails once, at the first decorator; the
