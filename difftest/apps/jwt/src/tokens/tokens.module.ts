@@ -12,5 +12,7 @@ import { TokensController } from './tokens.controller';
     }),
   ],
   controllers: [TokensController],
+  // Re-exports the JwtModule it imports: an importing module gets this JwtService.
+  exports: [JwtModule],
 })
 export class TokensModule {}

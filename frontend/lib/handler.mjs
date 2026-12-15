@@ -661,7 +661,9 @@ export function compileFactory({ program, checker }, fn, bag, locals = []) {
         throw new Unsupported(parameter, 'factory parameters must be plain names (no defaults, rest or destructuring) here');
       }
       const name = asciiName(parameter.name);
-      compiler.declare(resolveSymbol(checker, parameter.name), name);
+      const symbol = resolveSymbol(checker, parameter.name);
+      compiler.declare(symbol, name);
+      compiler.factoryParams.add(symbol);
       return name;
     });
     let body;
@@ -712,6 +714,8 @@ class Compiler {
     this.responseStatements = new Set();
     /** The code reads `process.env` (module-level values: see `checkLoadOrder`). */
     this.readsEnv = false;
+    /** The parameters of a `useFactory` function (`compileFactory`): what `inject` gives it. */
+    this.factoryParams = new Set();
     /** The class whose code is being read (for `super.method()`). */
     this.lexicalClass = null;
     /**
@@ -2161,6 +2165,15 @@ class Compiler {
       if (ts.isIdentifier(receiver) && receiver.text === 'Object' && name === 'assign' && this.isGlobal(resolveSymbol(this.checker, receiver))) {
         if (node.arguments.length === 0) throw new Unsupported(node, '`Object.assign()` needs a target');
         return { kind: 'call', callee: 'Object.assign', args: node.arguments.map((arg) => this.expression(arg)) };
+      }
+      // `config.get('X')` in `useFactory: (config: ConfigService) => ...`
+      if (ts.isIdentifier(receiver) && this.factoryParams.has(resolveSymbol(this.checker, receiver))) {
+        throw new Unsupported(
+          callee,
+          `\`${callee.getText()}()\` calls a method of what \`inject\` gives the factory: factories that take class instances (\`inject: [ConfigService]\`) are not supported yet`,
+          'a factory may read values it injects (`useValue`/`useFactory` tokens) and `process.env`; nest-ultrafast does not hand it class instances yet',
+          Code.MODULE_METADATA,
+        );
       }
       if (['then', 'catch', 'finally'].includes(name) && isPromiseType(this.checker.getTypeAtLocation(receiver))) {
         throw new Unsupported(callee.name, `\`.${name}()\` is not supported: write \`await\` instead`, PROMISE_HELP);

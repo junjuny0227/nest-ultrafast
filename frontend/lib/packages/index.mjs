@@ -165,6 +165,13 @@ export function readPackageStaticModule(bag, node, owner) {
   return { specifier: pkg.specifier, version: readVersion(dir), export: name, method: '', options: {}, providers: [] };
 }
 
+/** Whether `declaration` is a module class of a registered package (`JwtModule`, `ConfigModule`). */
+export function isPackageModuleClass(declaration) {
+  const found = packageOf(declaration);
+  const name = declaration.name?.text;
+  return Boolean(found && name && (Object.hasOwn(found.pkg.modules ?? {}, name) || (found.pkg.staticModules ?? []).includes(name)));
+}
+
 /** The registered package that declares `symbol` (one of its declarations). */
 function packageOfSymbol(symbol) {
   for (const declaration of symbol?.declarations ?? []) {

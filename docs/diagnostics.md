@@ -1097,6 +1097,7 @@ checks two things where the package is used:
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
 | `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
+| `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects; one that calls methods of an injected class instance such as `config.get()` is NU0005), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
@@ -1545,6 +1546,15 @@ are listed here so that the difference is never silent.
 
 Behavior that nest-ultrafast knowingly does not reproduce, with no diagnostic because
 the source code does not show it:
+
+- **`JwtService` refuses keys it does not reproduce.** A secret that is a PEM key (a
+  string containing `-----BEGIN`, which Node would read as an RSA or EC key), a secret
+  that is an object (a Buffer, a `KeyObject`), `secretOrKeyProvider` or the deprecated
+  `secretOrPrivateKey` in options a factory returned, an `encoding` sign option other
+  than `"utf8"`, and a `header` sign option that is no plain object answer a 500 and
+  log `nest-ultrafast does not support ... yet` where Node would sign or verify (or
+  throw). Everything else of jsonwebtoken 9 is reproduced, error messages included
+  (`crates/nest-ultrafast-runtime/tests/jwt.rs` compares it with jsonwebtoken in Node).
 
 - **Pipelined requests interleave in Node.** When an HTTP/1.1 client pipelines several
   requests on one connection and they arrive in one TCP read, Node starts all their

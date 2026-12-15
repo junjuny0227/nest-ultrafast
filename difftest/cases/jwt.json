@@ -51,5 +51,6 @@
   {"name":"JwtModule by itself: verify with a secret per call","method":"GET","path":"/call/verify?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3MDAwMDAwMDAsImlkIjoxLCJleHAiOjQxMDI0NDQ4MDB9.MggNMvHh1E_uoWyRTF5kd3TxWgnW07h833lsyfyP5vI"},
   {"name":"JwtModule by itself: wrong token","method":"GET","path":"/call/verify?token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjE3MDAwMDAwMDAsInN1YiI6InU5IiwiZXhwIjo0MTAyNDQ0ODAwLCJpc3MiOiJkaWZmdGVzdCJ9.yThqq6aWUsFBNw0SH17BWBRPOrvDVZJXMk6XJWO_4DU"},
   {"name":"JwtModule by itself: no secret is an Error (500)","method":"GET","path":"/call/no-secret"},
-  {"name":"global registerAsync: a module without JwtModule gets its service","method":"GET","path":"/global/sign","jwt":{"secret":"global-secret"}}
+  {"name":"global registerAsync: a module without JwtModule gets its service","method":"GET","path":"/global/sign","jwt":{"secret":"global-secret"}},
+  {"name":"exports: [JwtModule] re-exports the imported register()","method":"GET","path":"/reexport/sign","jwt":{"secret":"difftest-tokens-secret"}}
 ]

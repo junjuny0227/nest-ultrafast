@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthModule } from './auth/auth.module';
 import { CallModule } from './call/call.module';
 import { PlainModule } from './plain/plain.module';
+import { ReexportModule } from './reexport/reexport.module';
 import { GLOBAL_SECRET } from './secrets';
 import { TokensModule } from './tokens/tokens.module';
 
@@ -19,6 +20,7 @@ import { TokensModule } from './tokens/tokens.module';
     AuthModule,
     CallModule,
     PlainModule,
+    ReexportModule,
   ],
 })
 export class AppModule {}

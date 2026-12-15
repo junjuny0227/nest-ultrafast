@@ -28,7 +28,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isInertPackageDecorator, isPackageMethodDecorator, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
@@ -298,6 +298,12 @@ class AppReader {
       }
       if (key === 'exports' && !ts.isSpreadElement(node) && !ts.isCallExpression(node) && !ts.isObjectLiteralExpression(node)) {
         const target = classDeclarationOf(this.checker, node);
+        // `exports: [JwtModule]`: re-exports the imported module of that class (Nest
+        // compares the export with each import's metatype), as for the application's.
+        if (target && isPackageModuleClass(target)) {
+          ir.exports.push({ token: { kind: 'class', id: this.ids.idOf(target), name: target.name.text }, name: element.getText(), source: bag.source(element) });
+          return;
+        }
         if (!target || isFromPackage(target)) {
           const token = this.tokenOf(hostClass, node);
           if (token) ir.exports.push({ token, name: element.getText(), source: bag.source(element) });
