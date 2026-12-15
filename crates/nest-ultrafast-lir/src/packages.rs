@@ -261,6 +261,17 @@ pub mod passport {
     pub const SPECIFIER: &str = "@nestjs/passport";
 }
 
+pub mod typeorm {
+    pub const SPECIFIER: &str = "@nestjs/typeorm";
+
+    /// The `DataSource` provider of one `TypeOrmModule.forRoot[Async]()` (no factory
+    /// data: it reads the module's options when it is created).
+    pub const DATA_SOURCE: &str = "DataSource";
+
+    /// The token of the module's options.
+    pub const OPTIONS: &str = "TYPEORM_MODULE_OPTIONS";
+}
+
 pub mod jwt {
     pub const SPECIFIER: &str = "@nestjs/jwt";
 

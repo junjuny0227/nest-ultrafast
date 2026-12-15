@@ -1,0 +1,39 @@
+[
+ {
+  "name": "onModuleInit's queries ran before the first request",
+  "method": "GET",
+  "path": "/notes"
+ },
+ {
+  "name": "INSERT ... RETURNING id through a service",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"body\": \"third\"}"
+ },
+ {
+  "name": "a body that is no string: the parameter is sent as text",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"body\": 42}"
+ },
+ {
+  "name": "a missing body is NULL: the server's not-null error answers 500",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "the notes after the writes",
+  "method": "GET",
+  "path": "/notes"
+ }
+]

@@ -1,0 +1,10 @@
+{
+  "seed": "db/seed.sql",
+  "env": {
+    "DB_HOST": "{host}",
+    "DB_PORT": "{port}",
+    "DB_USER": "{user}",
+    "DB_PASSWORD": "{password}",
+    "DB_NAME": "{database}"
+  }
+}

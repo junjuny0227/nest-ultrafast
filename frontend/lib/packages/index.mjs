@@ -54,6 +54,14 @@
 //                  // `readPackageBase()`): `read(context, call)` returns what the class
 //                  // gets from it (its `super(...)` statements, the methods it inherits,
 //                  // what `super.method()` calls) as IR the class's own code joins
+//     injectors: { InjectDataSource: read },
+//                  // parameter decorators that name an injection token
+//                  // (`@InjectDataSource()` = `@Inject(DataSource)`): `read(context,
+//                  // args, node)` returns the IR token, or null after a diagnostic
+//     tokenSpecifier: '@nestjs/typeorm',
+//                  // the package whose support provides this package's injectables
+//                  // (typeorm's `DataSource` comes from @nestjs/typeorm's module); its
+//                  // calls at the top level of a file Node never loads are not read
 //     inert: { ApiTags: { on: ['class', 'method'], read } },
 //                  // decorators that only record metadata nothing reads while the
 //                  // application runs (@nestjs/swagger's): left out of the build, wherever
@@ -94,9 +102,10 @@ import observe from './observe.mjs';
 import passport from './passport.mjs';
 import serveStatic from './serve-static.mjs';
 import swagger from './swagger.mjs';
+import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -234,7 +243,27 @@ export function readPackageToken(checker, bag, node) {
     return null;
   }
   if (!supported(bag, node, pkg, dir)) return null;
-  return { kind: 'package', specifier: pkg.specifier, name };
+  return { kind: 'package', specifier: pkg.tokenSpecifier ?? pkg.specifier, name };
+}
+
+/**
+ * A parameter decorator of a registered package that names an injection token
+ * (`@InjectDataSource()`): the IR token, null after a diagnostic, or undefined when no
+ * registered package declares it as one.
+ */
+export function readPackageInjector(project, bag, decorator) {
+  const found = packageOfSymbol(resolveSymbol(project.checker, decorator.callee));
+  if (!found || !Object.hasOwn(found.pkg.injectors ?? {}, found.name)) return undefined;
+  const { pkg, dir, name } = found;
+  if (!supported(bag, decorator.node, pkg, dir)) return null;
+  if (decorator.args === null) {
+    bag.at(decorator.node, Code.PACKAGE, `\`@${decorator.text}\` must be called: \`@${decorator.text}()\``, { help: pkg.help });
+    return null;
+  }
+  const problems = [];
+  const token = pkg.injectors[name]({ project, report: (node, message) => problems.push({ node, message }) }, decorator.args, decorator.node);
+  for (const { node, message } of problems) bag.at(node, Code.PACKAGE, message, { help: pkg.help });
+  return problems.length > 0 ? null : token;
 }
 
 /**
@@ -526,22 +555,26 @@ export function checkTopLevelPackageCalls(project, bag) {
   checkCompilerPlugins(project, bag);
   checkInertDecorators(project, bag);
   const factoryCalls = new Map();
+  const loads = project.entryFile ? (project.loads ??= new LoadOrder(project)) : null;
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
+    const loaded = !loads || loads.bodyStart.has(file);
     for (const statement of file.statements) {
       const visit = (node) => {
         if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-        if (ts.isCallExpression(node) || ts.isNewExpression(node)) topLevelCall(node, statement);
+        if (ts.isCallExpression(node) || ts.isNewExpression(node)) topLevelCall(node, statement, loaded);
         ts.forEachChild(node, visit);
       };
       visit(statement);
     }
   }
 
-  function topLevelCall(call, statement) {
+  function topLevelCall(call, statement, loaded) {
     const found = packageOfSymbol(resolveSymbol(checker, unwrap(call.expression)));
     if (!found) return;
     const { pkg, dir, name } = found;
+    // typeorm's `new DataSource(...)` in a file only the TypeORM CLI loads.
+    if (pkg.tokenSpecifier && !loaded) return;
     if (ts.isCallExpression(call) && (pkg.topLevel ?? []).includes(name)) {
       supported(bag, call, pkg, dir);
       return;

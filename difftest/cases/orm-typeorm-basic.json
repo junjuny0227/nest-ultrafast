@@ -1,0 +1,135 @@
+[
+ {
+  "name": "raw query without parameters: rows as objects, numeric as string, Date as ISO",
+  "method": "GET",
+  "path": "/items"
+ },
+ {
+  "name": "count(*) is int8: a string; sum too",
+  "method": "GET",
+  "path": "/items/count"
+ },
+ {
+  "name": "a parameter from the route: extended protocol",
+  "method": "GET",
+  "path": "/items/by-name/bread"
+ },
+ {
+  "name": "no row: an empty array",
+  "method": "GET",
+  "path": "/items/by-name/nothing"
+ },
+ {
+  "name": "an id parameter as text",
+  "method": "GET",
+  "path": "/items/1"
+ },
+ {
+  "name": "an id that is no integer: the server's error answers 500",
+  "method": "GET",
+  "path": "/items/abc"
+ },
+ {
+  "name": "INSERT ... RETURNING with an array, an object and a Date parameter",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"dates\", \"price\": 2.5, \"qty\": 3, \"tags\": [\"a\", \"b,c\", \"\\\"q\\\"\"], \"meta\": {\"z\": 1, \"a\": [1, null]}, \"created\": \"2024-03-01T10:20:30.456Z\"}"
+ },
+ {
+  "name": "a unique violation answers 500",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"apple\", \"price\": 1, \"qty\": 1, \"tags\": [], \"meta\": {}, \"created\": \"2024-01-01T00:00:00Z\"}"
+ },
+ {
+  "name": "UPDATE ... RETURNING: [rows, rowCount]",
+  "method": "PUT",
+  "path": "/items/2/qty/7"
+ },
+ {
+  "name": "UPDATE without RETURNING and without parameters",
+  "method": "PUT",
+  "path": "/items/deactivate"
+ },
+ {
+  "name": "DELETE: [[], rowCount]",
+  "method": "DELETE",
+  "path": "/items/3"
+ },
+ {
+  "name": "DELETE of nothing: [[], 0]",
+  "method": "DELETE",
+  "path": "/items/99"
+ },
+ {
+  "name": "the table after the writes",
+  "method": "GET",
+  "path": "/items"
+ },
+ {
+  "name": "a missing table answers 500",
+  "method": "GET",
+  "path": "/items/error/missing-table"
+ },
+ {
+  "name": "a caught QueryFailedError: its message and name",
+  "method": "GET",
+  "path": "/items/error/caught"
+ },
+ {
+  "name": "int2, int4, int8, numeric, float4, float8 NaN, oid, -0",
+  "method": "GET",
+  "path": "/types/numbers"
+ },
+ {
+  "name": "text, char padding, varchar, uuid, bool, null, unicode",
+  "method": "GET",
+  "path": "/types/text"
+ },
+ {
+  "name": "date and timestamp at local (UTC) midnight, timestamptz, infinity",
+  "method": "GET",
+  "path": "/types/dates"
+ },
+ {
+  "name": "json and jsonb parsed (jsonb key order is the server's), bytea as a Buffer",
+  "method": "GET",
+  "path": "/types/json"
+ },
+ {
+  "name": "arrays: int4 with null, text with quotes, numeric[] as numbers, int8[] as strings, nested",
+  "method": "GET",
+  "path": "/types/arrays"
+ },
+ {
+  "name": "duplicate column names keep the first position; integer-like names come first",
+  "method": "GET",
+  "path": "/types/columns"
+ },
+ {
+  "name": "parameters: null, undefined, boolean, number, nested array, object, Date, 1e21, -0",
+  "method": "GET",
+  "path": "/types/params"
+ },
+ {
+  "name": "several statements without parameters: undefined",
+  "method": "GET",
+  "path": "/types/multi"
+ },
+ {
+  "name": "an empty parameter list is a simple query",
+  "method": "GET",
+  "path": "/types/empty-params"
+ },
+ {
+  "name": "a command without rows: []",
+  "method": "GET",
+  "path": "/types/command"
+ }
+]

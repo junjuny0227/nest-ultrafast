@@ -1,0 +1,27 @@
+{
+  "name": "orm-typeorm-root-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: TypeOrmModule.forRoot({ type: 'postgres', host, port, username, password, database }) read from process.env, @InjectDataSource(), DataSource.query() and onModuleInit/onApplicationShutdown hooks around the connection. difftest/cases/orm-typeorm-root.db.json gives it a database (difftest/db.mjs).",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/typeorm": "12.0.3",
+    "pg": "8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "typeorm": "1.1.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

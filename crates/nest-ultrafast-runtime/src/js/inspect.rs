@@ -81,6 +81,13 @@ fn caught(value: &Value) -> Option<std::sync::Arc<Thrown>> {
 /// Why printing `thrown` is refused.
 pub fn not_printed(thrown: &Thrown) -> String {
     let text = match thrown {
+        Thrown::Error(error) if error.unprintable().is_some() => {
+            return format!(
+                "printing a caught `{}`: {}",
+                error.text(),
+                error.unprintable().unwrap_or_default()
+            );
+        }
         Thrown::Error(error) => error.text().to_owned(),
         Thrown::String(text) => {
             return format!(

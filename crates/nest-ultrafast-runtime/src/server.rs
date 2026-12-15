@@ -36,10 +36,7 @@ use crate::{
 };
 
 pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()?;
-    runtime.block_on(accept_loop(
+    crate::io::runtime().block_on(accept_loop(
         Arc::new((app.routes, app.layers, app.not_found, app.cors)),
         (port, host),
         app.listening,

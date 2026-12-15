@@ -46,6 +46,7 @@ mod jwt;
 mod observe;
 mod passport;
 mod serve_static;
+mod typeorm;
 
 use crate::{
     ir::{Enhancer, PackageModule, Program, Token},
@@ -214,6 +215,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &config::Config,
     &jwt::Jwt,
     &passport::Passport,
+    &typeorm::TypeOrm,
 ];
 
 /// The packages the program uses (a module call, a token, an enhancer or a

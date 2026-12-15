@@ -9,7 +9,7 @@ use crate::{
     body::{self, Parsed},
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
-    js::{self, Value, json, number, promise::Settled, timers},
+    js::{self, Value, json, number, promise::Settled},
     log::{self, Level},
     middleware::{Error, Flow, Layer, Response, status_text},
     path_pattern::PathPattern,
@@ -145,10 +145,11 @@ pub(crate) fn start(
         return match outcome {
             Ok(Value::Promise(promise)) => match promise.result() {
                 Some(settled) => Dispatched::Ready(answer(settled)),
-                // Waiting for a timer: the timer's callback settles the promise, and
-                // the reply goes out from that callback's microtasks, as `res.json`
-                // does in Node. Other requests run in the meantime.
-                None if timers::pending() => {
+                // Waiting for a timer or for I/O (a database query): its callback
+                // settles the promise, and the reply goes out from that callback's
+                // microtasks, as `res.json` does in Node. Other requests run in the
+                // meantime.
+                None if crate::io::anything_pending() => {
                     let (send, receive) = oneshot::channel();
                     promise.then(move |settled| {
                         let _ = send.send(answer(settled));
@@ -306,9 +307,17 @@ fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Th
 pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
     match thrown {
         Thrown::Http { .. } => {}
-        Thrown::Error(error) => {
-            log::nest(Level::Error, "ExceptionsHandler", error.text());
-        }
+        Thrown::Error(error) => match error.unprintable() {
+            None => log::nest(Level::Error, "ExceptionsHandler", error.text()),
+            // Nest's entry would list the error's own properties, which are not
+            // reproduced (TypeORM's `QueryFailedError`).
+            Some(why) => eprintln!(
+                "nest-ultrafast: answered {} {} with Nest's 500; Nest's `ExceptionsHandler` entry for `{}` is not reproduced: {why}",
+                request.method,
+                request.original_url,
+                error.text()
+            ),
+        },
         // `logger.error(exception)` of a string prints the string.
         Thrown::String(text) => {
             log::nest(Level::Error, "ExceptionsHandler", &text.to_string_lossy());

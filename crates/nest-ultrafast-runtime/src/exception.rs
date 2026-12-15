@@ -58,6 +58,10 @@ pub struct JsError {
     /// Own enumerable properties `util.inspect` shows after the stack, with their
     /// inspected value (`expiredAt` of jsonwebtoken's `TokenExpiredError`).
     shown: Vec<(&'static str, String)>,
+    /// Why `util.inspect` of it is not reproduced although its text is (TypeORM's
+    /// `QueryFailedError` lists the driver's error and its fields after its stack):
+    /// printing it is refused.
+    unprintable: Option<&'static str>,
 }
 
 impl JsError {
@@ -70,6 +74,11 @@ impl JsError {
 
     pub fn is_exact(&self) -> bool {
         self.exact
+    }
+
+    /// Why printing it with `util.inspect` is refused, if it is.
+    pub fn unprintable(&self) -> Option<&'static str> {
+        self.unprintable
     }
 
     /// `name` and `message`: the text before and after its first `": "` (no class
@@ -202,6 +211,7 @@ impl Thrown {
             text: text.into(),
             exact: false,
             shown: Vec::new(),
+            unprintable: None,
         })
     }
 
@@ -216,6 +226,18 @@ impl Thrown {
         match self {
             Thrown::Error(error) => Thrown::Error(JsError {
                 exact: true,
+                ..error
+            }),
+            other => other,
+        }
+    }
+
+    /// The same, with `util.inspect` of it refused (`why`): its own properties are not
+    /// reproduced.
+    pub fn unprintable(self, why: &'static str) -> Thrown {
+        match self {
+            Thrown::Error(error) => Thrown::Error(JsError {
+                unprintable: Some(why),
                 ..error
             }),
             other => other,
@@ -384,6 +406,7 @@ impl Thrown {
                     ("errorCode", Shown::Value(option("errorCode"))),
                 ]
             }
+            Thrown::Error(error) if error.unprintable.is_some() => return None,
             Thrown::Error(error) => error
                 .shown
                 .iter()

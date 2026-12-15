@@ -28,7 +28,7 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
@@ -1557,6 +1557,14 @@ class AppReader {
     let inject = null;
     for (const decorator of (ts.getDecorators(node) ?? []).map((d) => describeDecorator(this.checker, d))) {
       const name = decorator.nest?.name;
+      // A package's decorator that names a token (`@InjectDataSource()`).
+      const packaged = name ? undefined : readPackageInjector(this.project, bag, decorator);
+      if (packaged === null) return null;
+      if (packaged) {
+        inject = decorator;
+        injected = packaged;
+        continue;
+      }
       if (name !== 'Inject' && name !== 'Optional') {
         return fail(decorator.node, `\`@${decorator.text}\` on ${property ? 'properties' : 'constructor parameters'} is not supported yet`);
       }

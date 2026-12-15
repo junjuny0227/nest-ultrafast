@@ -48,11 +48,14 @@ export function buildOracle(appDir) {
  * Without `port`, both servers run at once on free ports passed as `PORT`. An app that
  * listens on a fixed port (most nestjs/nest samples: `app.listen(3000)`) gets `port`:
  * then the oracle runs alone and answers every case, then the candidate does. `env`
- * adds variables to the environment both start with.
+ * adds variables to the environment both start with, `sides` (`{ oracle, candidate }`)
+ * variables of one side only (each side's own database, difftest/db.mjs). `after()`,
+ * called once both servers have stopped, returns more checks (`[{ name, differences }]`)
+ * that count as cases.
  */
-export async function runCases(appDir, cases, { entry = 'dist/main.js', port, log = console.log, env = {} } = {}) {
-  const startOracle = (p) => start('nest (node)', process.execPath, [entry], appDir, p, env);
-  const startCandidate = (p) => start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, p, env);
+export async function runCases(appDir, cases, { entry = 'dist/main.js', port, log = console.log, env = {}, sides = {}, after } = {}) {
+  const startOracle = (p) => start('nest (node)', process.execPath, [entry], appDir, p, { ...env, ...sides.oracle });
+  const startCandidate = (p) => start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, p, { ...env, ...sides.candidate });
   let expected;
   let actual;
   if (port === undefined) {
@@ -92,7 +95,18 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
       for (const line of differences) log(`        ${line}`);
     }
   });
-  log(`   ${cases.length - mismatches}/${cases.length} matched`);
+  const checks = after ? await after() : [];
+  for (const check of checks) {
+    if (check.differences.length === 0) {
+      log(`   ok   ${check.name}`);
+    } else {
+      mismatches++;
+      log(`   FAIL ${check.name}`);
+      for (const line of check.differences) log(`        ${line}`);
+    }
+  }
+  const total = cases.length + checks.length;
+  log(`   ${total - mismatches}/${total} matched`);
   return mismatches;
 }
 

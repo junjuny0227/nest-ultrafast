@@ -1,0 +1,576 @@
+//! `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 with node-pg 8.23.1 (the `pg` driver,
+//! [`crate::pg`]): the data source of `TypeOrmModule.forRoot()`/`forRootAsync()` and
+//! `DataSource.query()`.
+//!
+//! **Startup** ([`data_source`]): `TypeOrmCoreModule`'s `DataSource` provider gets the
+//! module's options (`TYPEORM_MODULE_OPTIONS`: `forRoot()`'s object or what
+//! `forRootAsync()`'s factory returned) and runs `new DataSource(options).initialize()`
+//! for the postgres driver: it creates the pool and takes one connection
+//! (`pool.connect()`, released at once), then runs `SELECT version()`, `SELECT * FROM
+//! current_database()` when neither `url` nor `database` names the database, and
+//! `SELECT * FROM current_schema()` on one query runner, and `afterConnect()` takes and
+//! releases a connection again (no SQL without entities). The options the runtime does
+//! not reproduce are refused before anything connects, naming the option. A database that
+//! cannot be reached is refused too: @nestjs/typeorm would log the error with its V8 stack
+//! and retry `retryAttempts` (9) times every `retryDelay` (3000) ms.
+//!
+//! **`dataSource.query(sql, parameters)`** ([`DataSource::query`]): a query runner of
+//! its own takes a pooled connection, runs the query as node-pg does (simple protocol
+//! without parameters, extended with them; rows as objects through pg-types), and gives
+//! the connection back; the result is `raw.rows`, or `[raw.rows, raw.rowCount]` for
+//! `UPDATE` and `DELETE`, and `undefined` for several statements (node-pg gives an array
+//! of results). A failure is TypeORM's `QueryFailedError`, whose `message` is the
+//! server's (`driverError.toString()` without `error: `); its own properties (`query`,
+//! `parameters`, `driverError`, the server's fields) are not reproduced, so printing it
+//! is refused.
+//!
+//! **Shutdown**: `TypeOrmCoreModule.onApplicationShutdown()` destroys the data source:
+//! `pool.end()` closes every idle connection with `Terminate`.
+
+use std::sync::Arc;
+
+use crate::{
+    Outcome,
+    di::{self, Factory, Injected, Instance},
+    exception::Thrown,
+    io,
+    js::{self, JsString, Object, Value, promise::Promise, uri},
+    pg::{self, Config, Pool, QueryError, Results},
+};
+
+/// The options `TypeOrmModule.forRoot()` takes that the runtime reproduces (any other
+/// one is refused at startup), with what each must be.
+const OPTIONS: &[&str] = &[
+    "type",
+    "url",
+    "host",
+    "port",
+    "username",
+    "password",
+    "database",
+    "synchronize",
+    "migrationsRun",
+    "logging",
+    "entities",
+    "autoLoadEntities",
+    "retryAttempts",
+    "retryDelay",
+];
+
+fn refuse(what: impl Into<String>) -> Thrown {
+    Thrown::unsupported(what.into())
+}
+
+/// The `DataSource` provider of a `TypeOrmModule.forRoot[Async]()`: dependency 0 is the
+/// module's options.
+pub fn data_source() -> Factory {
+    Factory::new(|deps: &[Injected]| {
+        let options = match deps.first() {
+            Some(Injected::Value(value)) => value.clone(),
+            _ => return Err(refuse("TypeORM options that are no object")),
+        };
+        let source = DataSource::initialize(&options)?;
+        Ok(Arc::new(source) as Instance)
+    })
+    .dispatch(DataSource::dispatch)
+    .on_application_shutdown(|instance, _signal| {
+        let this = di::cast::<DataSource>(instance);
+        Ok(this.destroy())
+    })
+}
+
+/// An initialized data source on its pool.
+pub struct DataSource {
+    pool: Arc<Pool>,
+}
+
+/// The connection settings TypeORM's postgres driver hands node-pg, and whether it knows
+/// the database's name without asking the server.
+struct Settings {
+    config: Config,
+    database_known: bool,
+}
+
+/// An option's value, `None` for absent or `undefined`.
+fn option(options: &Value, key: &str) -> Result<Option<Value>, Thrown> {
+    Ok(match js::get(options, key)? {
+        Value::Undefined => None,
+        value => Some(value),
+    })
+}
+
+/// `process.env[name]` when it is a non-empty string (node-pg's `val()` skips falsy ones).
+fn env(name: &str) -> Option<String> {
+    crate::env::var(name).filter(|value| !value.is_empty())
+}
+
+/// What a string option holds, or a refusal naming it.
+fn string_option(options: &Value, key: &str) -> Result<Option<String>, Thrown> {
+    match option(options, key)? {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.to_string_lossy())),
+        Some(_) => Err(refuse(format!(
+            "a TypeORM `{key}` option that is no string"
+        ))),
+    }
+}
+
+/// Reads `options` as TypeORM 1.1.3 and node-pg 8.23.1 would, refusing what is not
+/// reproduced.
+fn settings(options: &Value) -> Result<Settings, Thrown> {
+    let Value::Object(object) = options else {
+        return Err(refuse("TypeORM options that are no object"));
+    };
+    let keys: Vec<String> = object
+        .borrow()
+        .entries()
+        .map(|(key, _)| key.to_string_lossy())
+        .collect();
+    for key in &keys {
+        if !OPTIONS.contains(&key.as_str()) && !matches!(js::get(options, key)?, Value::Undefined) {
+            return Err(refuse(format!(
+                "the TypeORM option `{key}` (nest-ultrafast reads {})",
+                OPTIONS
+                    .iter()
+                    .map(|o| format!("`{o}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        }
+    }
+    match option(options, "type")? {
+        Some(Value::String(text)) if text.to_string_lossy() == "postgres" => {}
+        Some(Value::String(text)) => {
+            return Err(refuse(format!(
+                "the TypeORM driver `{}` (only `postgres` is reproduced)",
+                text.to_string_lossy()
+            )));
+        }
+        _ => return Err(refuse("TypeORM options without `type: 'postgres'`")),
+    }
+    for key in [
+        "synchronize",
+        "migrationsRun",
+        "logging",
+        "autoLoadEntities",
+    ] {
+        match option(options, key)? {
+            None | Some(Value::Bool(false)) => {}
+            Some(_) => {
+                return Err(refuse(format!(
+                    "the TypeORM option `{key}` other than `false` (not supported yet)"
+                )));
+            }
+        }
+    }
+    match option(options, "entities")? {
+        None => {}
+        Some(Value::Array(items)) if items.borrow().is_empty() => {}
+        Some(_) => return Err(refuse("TypeORM entities (not supported yet)")),
+    }
+    // Environment variables node-pg reads besides the connection's address.
+    for name in [
+        "PGSSLMODE",
+        "PGAPPNAME",
+        "PGOPTIONS",
+        "PGBINARY",
+        "PGREPLICATION",
+        "PGCLIENT_ENCODING",
+        "PGSSLNEGOTIATION",
+    ] {
+        if crate::env::var(name).is_some_and(|v| !(name == "PGSSLMODE" && v == "disable")) {
+            return Err(refuse(format!(
+                "the environment variable `{name}`, which node-pg reads (only the connection's address and credentials are reproduced)"
+            )));
+        }
+    }
+    // `connectionString: url` first, its parts over the other options.
+    let mut user = string_option(options, "username")?;
+    let mut password = string_option(options, "password")?;
+    let mut host = string_option(options, "host")?;
+    let mut database = string_option(options, "database")?;
+    let mut port: Option<String> = match option(options, "port")? {
+        None => None,
+        Some(Value::Number(n)) => Some(js::number::to_string(n)),
+        Some(Value::String(s)) => Some(s.to_string_lossy()),
+        Some(_) => return Err(refuse("a TypeORM `port` option that is no number")),
+    };
+    let mut database_known = database.as_deref().is_some_and(|d| !d.is_empty());
+    if let Some(url) = string_option(options, "url")? {
+        let parts = parse_url(&url)?;
+        user = Some(parts.user);
+        password = Some(parts.password);
+        host = Some(parts.host);
+        port = Some(parts.port);
+        database = parts.database;
+        // `DriverUtils.buildDriverOptions(options).database`: the URL's path.
+        database_known = database.is_some();
+    }
+    // node-pg's `val(key)`: the option when truthy, else `PG<KEY>`, else the default.
+    let truthy = |v: Option<String>| v.filter(|s| !s.is_empty());
+    let user = truthy(user)
+        .or_else(|| env("PGUSER"))
+        .or_else(|| env("USER"))
+        .ok_or_else(|| {
+            refuse("a database user that is neither configured nor in `PGUSER`/`USER`")
+        })?;
+    let database = truthy(database)
+        .or_else(|| env("PGDATABASE"))
+        .unwrap_or_else(|| user.clone());
+    let port_text = truthy(port)
+        .or_else(|| env("PGPORT"))
+        .unwrap_or_else(|| "5432".to_owned());
+    let port = match js::parse_int(&Value::str(&port_text), true)? {
+        Value::Number(n) if (0.0..65536.0).contains(&n) => n as u16,
+        _ => return Err(refuse(format!("the database port `{port_text}`"))),
+    };
+    let host = truthy(host)
+        .or_else(|| env("PGHOST"))
+        .unwrap_or_else(|| "localhost".to_owned());
+    if host.starts_with('/') {
+        return Err(refuse("a database on a Unix socket"));
+    }
+    let password = truthy(password).or_else(|| env("PGPASSWORD"));
+    Ok(Settings {
+        config: Config {
+            host,
+            port,
+            user,
+            password,
+            database,
+        },
+        database_known,
+    })
+}
+
+struct UrlParts {
+    user: String,
+    password: String,
+    host: String,
+    port: String,
+    database: Option<String>,
+}
+
+/// pg-connection-string 2.x's `parse(url)` for what the runtime reproduces: no query
+/// parameters (`?sslmode=...` and the like), no socket.
+fn parse_url(text: &str) -> Result<UrlParts, Thrown> {
+    let refused = || refuse(format!("the database URL form `{}`", redact(text)));
+    // pg-connection-string re-encodes a URL with a space or a malformed `%` escape
+    // (`encodeURI`), and reads one that starts with `/` as a socket directory.
+    let bytes = text.as_bytes();
+    let malformed = bytes.iter().enumerate().any(|(i, &b)| {
+        b == b'%'
+            && !(bytes.get(i + 1).is_some_and(u8::is_ascii_hexdigit)
+                && bytes.get(i + 2).is_some_and(u8::is_ascii_hexdigit))
+    });
+    if text.starts_with('/') || text.contains(' ') || malformed {
+        return Err(refused());
+    }
+    let base = url::Url::parse("postgres://base").expect("a valid base");
+    let url = url::Url::options()
+        .base_url(Some(&base))
+        .parse(text)
+        .map_err(|_| refused())?;
+    if url.query().is_some() || url.scheme() == "socket" {
+        return Err(refuse(format!(
+            "query parameters or a socket in the database URL `{}` (only user, password, host, port and database are reproduced; TLS is not supported)",
+            redact(text)
+        )));
+    }
+    let decode = |s: &str| {
+        uri::decode_uri_component(&JsString::from(s))
+            .map(|s| s.to_string_lossy())
+            .ok_or_else(refused)
+    };
+    let hostname = url.host_str().unwrap_or("");
+    let hostname = hostname
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(hostname);
+    let path = url.path().get(1..).unwrap_or("");
+    // `decodeURI(pathname)` keeps escapes of reserved characters, which
+    // `decodeURIComponent` would not: refused rather than read differently.
+    if path.contains('%') {
+        return Err(refused());
+    }
+    Ok(UrlParts {
+        user: decode(url.username())?,
+        password: decode(url.password().unwrap_or(""))?,
+        host: decode(hostname)?,
+        port: url.port().map(|p| p.to_string()).unwrap_or_default(),
+        database: (!path.is_empty()).then(|| path.to_owned()),
+    })
+}
+
+/// A URL without its password, for messages.
+fn redact(text: &str) -> String {
+    match url::Url::parse(text) {
+        Ok(mut url) if url.password().is_some() => {
+            let _ = url.set_password(Some("*****"));
+            url.to_string()
+        }
+        _ => text.to_owned(),
+    }
+}
+
+fn unreachable_message(error: &QueryError) -> Thrown {
+    match error {
+        QueryError::Unsupported(what) => refuse(what.clone()),
+        other => refuse(format!(
+            "a database that cannot be reached at startup ({other}): @nestjs/typeorm would log the error with its stack and retry (`retryAttempts`, `retryDelay`)"
+        )),
+    }
+}
+
+impl DataSource {
+    /// `new DataSource(options).initialize()` with the postgres driver.
+    fn initialize(options: &Value) -> Result<DataSource, Thrown> {
+        let Settings {
+            config,
+            database_known,
+        } = settings(options)?;
+        let pool = Pool::new(config);
+        let startup = {
+            let pool = Arc::clone(&pool);
+            async move {
+                // `createPool()`: one `pool.connect()`, released at once.
+                let connection = pool.connect().await?;
+                pool.release(connection, false);
+                // `connect()`'s query runner.
+                let mut connection = pool.connect().await?;
+                let mut statements = vec!["SELECT version()"];
+                if !database_known {
+                    statements.push("SELECT * FROM current_database()");
+                }
+                statements.push("SELECT * FROM current_schema()");
+                for statement in statements {
+                    if let Err(error) = connection.simple(statement).await {
+                        let broken = matches!(error, QueryError::Io(_));
+                        pool.release(connection, broken);
+                        return Err(error);
+                    }
+                }
+                pool.release(connection, false);
+                // `afterConnect()`: no extension to create without entities.
+                let connection = pool.connect().await?;
+                pool.release(connection, false);
+                Ok::<(), QueryError>(())
+            }
+        };
+        io::block_on(startup).map_err(|error| unreachable_message(&error))?;
+        Ok(DataSource { pool })
+    }
+
+    /// Calls by name from translated code.
+    pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
+        let this = di::cast::<DataSource>(instance);
+        Some(match method {
+            "query" => this.query(di::arg(&args, 0), di::arg(&args, 1)),
+            _ => return None,
+        })
+    }
+
+    /// `dataSource.query(sql, parameters)`: node-pg prepares the parameters when it
+    /// sends the query, after TypeORM's own `await`s; here one microtask after the call
+    /// (docs/diagnostics.md#known-differences).
+    pub fn query(&self, sql: Value, parameters: Value) -> Outcome {
+        let Value::String(text) = sql else {
+            return Err(refuse("a query that is no string"));
+        };
+        let text = text.to_string_lossy();
+        if !matches!(parameters, Value::Undefined | Value::Null | Value::Array(_)) {
+            return Err(refuse(
+                "query parameters that are no array (TypeORM throws `NamedPlaceholdersNotSupportedError`)",
+            ));
+        }
+        let pool = Arc::clone(&self.pool);
+        Ok(js::async_fn(async move {
+            js::await_value(Value::Undefined).await?;
+            let params = match &parameters {
+                Value::Array(items) => {
+                    let items = items.borrow().clone();
+                    Some(
+                        items
+                            .iter()
+                            .map(pg::types::prepare)
+                            .collect::<Result<Vec<_>, Thrown>>()?,
+                    )
+                }
+                _ => None,
+            };
+            js::await_value(run(pool, text, params)).await
+        }))
+    }
+
+    /// `dataSource.destroy()`: `pool.end()`.
+    fn destroy(&self) -> Value {
+        let promise = Promise::pending();
+        let settle = Arc::clone(&promise);
+        let pool = Arc::clone(&self.pool);
+        io::spawn(async move { pool.end().await }, move |()| {
+            settle.settle(Ok(Value::Undefined));
+        });
+        Value::Promise(promise)
+    }
+}
+
+/// One query on a pooled connection, as a promise of what TypeORM returns.
+fn run(pool: Arc<Pool>, text: String, params: Option<Vec<pg::Param>>) -> Value {
+    // node-pg's `requiresPreparation()`: text and at least one value.
+    let simple = text.is_empty() || params.as_ref().is_none_or(Vec::is_empty);
+    let promise = Promise::pending();
+    let settle = Arc::clone(&promise);
+    io::spawn(
+        async move {
+            let mut connection = pool.connect().await?;
+            let result = if simple {
+                connection.simple(&text).await
+            } else {
+                connection
+                    .extended(&text, params.as_deref().unwrap_or_default())
+                    .await
+            };
+            let broken = matches!(result, Err(QueryError::Io(_)));
+            pool.release(connection, broken);
+            result
+        },
+        move |result: Result<Vec<Results>, QueryError>| {
+            settle.settle(
+                result
+                    .map_err(query_failed)
+                    .and_then(|results| raw(&results)),
+            );
+        },
+    );
+    Value::Promise(promise)
+}
+
+/// TypeORM's `new QueryFailedError(query, parameters, driverError)`.
+fn query_failed(error: QueryError) -> Thrown {
+    match error {
+        QueryError::Db(error) => {
+            // `driverError.toString()` is `error: <message>`.
+            let mut message = error.message().to_owned();
+            if let Some(rest) = message.strip_prefix("Error: ") {
+                message = rest.to_owned();
+            }
+            if let Some(rest) = message.strip_prefix("Request") {
+                message = rest.to_owned();
+            }
+            let text = if message.is_empty() {
+                "QueryFailedError".to_owned()
+            } else {
+                format!("QueryFailedError: {message}")
+            };
+            Thrown::exact_error(text).unprintable(
+                "its own properties (`query`, `parameters`, `driverError` and the server's fields) are not reproduced",
+            )
+        }
+        QueryError::Io(message) => refuse(format!(
+            "a query whose connection failed ({message}): node-pg's error text is not reproduced"
+        )),
+        QueryError::Unsupported(what) => refuse(what),
+    }
+}
+
+/// What `PostgresQueryRunner.query()` returns for node-pg's result(s).
+fn raw(results: &[Results]) -> Outcome {
+    if results.len() != 1 {
+        // node-pg resolves several results as an array, which has no `rows`.
+        return Ok(Value::Undefined);
+    }
+    let result = &results[0];
+    let rows = rows(result)?;
+    match result.command.as_deref() {
+        Some("DELETE" | "UPDATE") => Ok(Value::array(vec![
+            rows,
+            result.row_count.map_or(Value::Null, Value::Number),
+        ])),
+        _ => Ok(rows),
+    }
+}
+
+/// node-pg's `result.rows`: one object per row, its keys the columns' names.
+fn rows(result: &Results) -> Outcome {
+    let mut rows = Vec::with_capacity(result.rows.len());
+    for raw_row in &result.rows {
+        let mut row = Object::new();
+        for ((name, oid), raw) in result.fields.iter().zip(raw_row) {
+            let value = match raw {
+                None => Value::Null,
+                Some(bytes) => pg::types::parse(*oid, bytes)?,
+            };
+            row.set(JsString::from(name.as_str()), value);
+        }
+        rows.push(Value::from_object(row));
+    }
+    Ok(Value::array(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options(pairs: Vec<(&str, Value)>) -> Value {
+        Value::object(pairs)
+    }
+
+    #[test]
+    fn urls_and_fields_become_node_pg_settings() {
+        let _realm = crate::realm::enter();
+        let s = settings(&options(vec![
+            ("type", Value::str("postgres")),
+            (
+                "url",
+                Value::str("postgres://u%40x:p%3Aw@db.local:6543/app"),
+            ),
+        ]))
+        .unwrap();
+        assert_eq!(s.config.user, "u@x");
+        assert_eq!(s.config.password.as_deref(), Some("p:w"));
+        assert_eq!((s.config.host.as_str(), s.config.port), ("db.local", 6543));
+        assert_eq!(s.config.database, "app");
+        assert!(s.database_known);
+        let s = settings(&options(vec![
+            ("type", Value::str("postgres")),
+            ("host", Value::str("127.0.0.1")),
+            ("port", Value::Number(5433.0)),
+            ("username", Value::str("me")),
+            ("password", Value::str("pw")),
+        ]))
+        .unwrap();
+        assert_eq!(s.config.database, "me");
+        assert!(!s.database_known);
+    }
+
+    #[test]
+    fn options_that_are_not_reproduced_are_refused() {
+        let _realm = crate::realm::enter();
+        let refused = |pairs: Vec<(&str, Value)>| match settings(&options(pairs)) {
+            Err(Thrown::Unsupported(what)) => what,
+            _ => panic!("accepted"),
+        };
+        assert!(refused(vec![("type", Value::str("mysql"))]).contains("`mysql`"));
+        assert!(
+            refused(vec![
+                ("type", Value::str("postgres")),
+                ("ssl", Value::Bool(true))
+            ])
+            .contains("`ssl`")
+        );
+        assert!(
+            refused(vec![
+                ("type", Value::str("postgres")),
+                ("synchronize", Value::Bool(true))
+            ])
+            .contains("`synchronize`")
+        );
+        assert!(
+            refused(vec![
+                ("type", Value::str("postgres")),
+                ("url", Value::str("postgres://a@b/c?sslmode=require"))
+            ])
+            .contains("query parameters")
+        );
+    }
+}

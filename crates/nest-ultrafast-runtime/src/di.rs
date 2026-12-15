@@ -1445,7 +1445,7 @@ impl Container {
     /// hooks wait for [`Container::init`].
     pub fn create(graph: &Graph, code: Code) -> Result<Container, String> {
         let plan = graph.plan().map_err(|errors| errors[0].message(graph))?;
-        let _realm = realm::enter();
+        let mut realm = Some(realm::enter());
         let mut instances: Vec<Injected> = Vec::with_capacity(plan.instances.len());
         for planned in &plan.instances {
             let args: Vec<Injected> = planned
@@ -1493,6 +1493,7 @@ impl Container {
                     let made = (code.factories[*factory])(values).and_then(|value| match value {
                         Value::Promise(promise) => {
                             js::run_microtasks();
+                            crate::io::wait(&promise, &mut realm);
                             promise.result().unwrap_or_else(|| {
                                 Err(Thrown::unsupported(
                                     "a factory that never settles".to_owned(),
@@ -1564,7 +1565,7 @@ impl Container {
     }
 
     fn call_init_hooks(&self) -> Result<(), String> {
-        let _realm = realm::enter();
+        let mut realm = Some(realm::enter());
         let plan = &self.plan;
         type HookOf = fn(&(String, Option<Hook>, Option<Hook>)) -> Option<&Hook>;
         let hooks: [(&str, HookOf); 2] = [
@@ -1589,9 +1590,12 @@ impl Container {
                 js::run_microtasks();
                 for (class, outcome) in called {
                     let settled = match outcome {
-                        Ok(Value::Promise(promise)) => promise.result().unwrap_or_else(|| {
-                            Err(Thrown::unsupported("a hook that never settles".to_owned()))
-                        }),
+                        Ok(Value::Promise(promise)) => {
+                            crate::io::wait(&promise, &mut realm);
+                            promise.result().unwrap_or_else(|| {
+                                Err(Thrown::unsupported("a hook that never settles".to_owned()))
+                            })
+                        }
                         other => other,
                     };
                     settled.map_err(|thrown| {
@@ -1623,7 +1627,7 @@ impl Container {
     /// `Promise.allSettled`: a hook that throws or rejects is logged (Nest's
     /// `Logger.error`) and the shutdown goes on. `signal` is the signal's name.
     pub fn shutdown_hooks(&self, phase: ShutdownPhase, signal: &str) {
-        let _realm = realm::enter();
+        let mut realm = Some(realm::enter());
         for group in &self.plan.shutdown_groups {
             let mut called = Vec::new();
             for &i in group {
@@ -1653,9 +1657,12 @@ impl Container {
             js::run_microtasks();
             for (class, outcome) in called {
                 let settled = match outcome {
-                    Ok(Value::Promise(promise)) => promise.result().unwrap_or_else(|| {
-                        Err(Thrown::unsupported("a hook that never settles".to_owned()))
-                    }),
+                    Ok(Value::Promise(promise)) => {
+                        crate::io::wait(&promise, &mut realm);
+                        promise.result().unwrap_or_else(|| {
+                            Err(Thrown::unsupported("a hook that never settles".to_owned()))
+                        })
+                    }
                     other => other,
                 };
                 if let Err(thrown) = settled {

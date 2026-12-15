@@ -21,10 +21,16 @@
 // with this process's environment plus `PORT`. `cases/<app>.env.json`, if there is
 // one, adds variables to both (`{ "NAME": "value" }`): what the environment of a
 // deployment sets besides the app's env files.
+//
+// An app with `cases/<app>.db.json` needs a database: difftest/db.mjs starts one
+// embedded PostgreSQL server for the run, gives each server a fresh copy of the app's
+// seeded database behind a recording proxy, and after the cases compares the statement
+// log and a dump of the tables, as two more cases of the app.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepare, readDbSpec, stopPostgres } from './db.mjs';
 import { buildOracle, run, runCases, stopAll, stopOnSignal } from './lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,8 +54,12 @@ async function main() {
   console.log(`${mode} mode: ${apps.join(', ')}`);
   if (!native) run('cargo', ['build', '-q', '--release', '-p', 'nest-ultrafast-engine'], root, 'engine build');
   let failed = 0;
-  for (const app of apps) {
-    failed += await runApp(app, native);
+  try {
+    for (const app of apps) {
+      failed += await runApp(app, native);
+    }
+  } finally {
+    await stopPostgres();
   }
   process.exitCode = failed > 0 ? 1 : 0;
 }
@@ -64,13 +74,21 @@ async function runApp(app, native) {
   buildOracle(appDir);
   const mode = native ? ['--native'] : [];
   run('cargo', ['run', '-q', '-p', 'nest-ultrafast-cli', '--', 'build', ...mode, '--app', appDir], root, 'nest-ultrafast build');
-  return runCases(appDir, cases, { env });
+  const dbSpec = readDbSpec(casesDir, app);
+  if (!dbSpec) return runCases(appDir, cases, { env });
+  const db = await prepare(app, appDir, dbSpec);
+  try {
+    return await runCases(appDir, cases, { env, sides: { oracle: db.oracle.env, candidate: db.candidate.env }, after: () => db.check() });
+  } finally {
+    await db.close();
+  }
 }
 
 stopOnSignal();
 
-main().catch((error) => {
+main().catch(async (error) => {
   stopAll();
+  await stopPostgres().catch(() => {});
   console.error(error.message);
   process.exitCode = 2;
 });

@@ -19,6 +19,7 @@ mod jwt;
 mod observe;
 mod passport;
 mod serve_static;
+mod typeorm;
 
 use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
@@ -96,6 +97,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &config::Config,
     &jwt::Jwt,
     &passport::Passport,
+    &typeorm::TypeOrm,
 ];
 
 /// The engine's support for package `index` of the program.
