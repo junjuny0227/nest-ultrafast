@@ -33,6 +33,17 @@
 // of the line before the frames, where the binary writes it
 // (docs/diagnostics.md#known-differences).
 //
+// One more record is masked, explicitly, and counted: the `ERROR [Event]` line (with
+// its stack) that `@nestjs/event-emitter` writes for an `@OnEvent` listener that threw
+// an error whose text nest-ultrafast does not reproduce (a `TypeError` V8 raises, such as
+// `Cannot read properties of undefined (reading 'id')`). The binary writes no such line
+// but one of its own that says the text is not reproduced; that line stands for the
+// record, and Node's `ERROR [Event]` record at the same place is compared as
+// `ERROR [Event] <text not reproduced>`: that it is there, where, and at which level and
+// context, not its text (docs/diagnostics.md#known-differences). Listener errors whose
+// text is reproduced (an HttpException, an error the application makes) are compared
+// in full.
+//
 //   node difftest/logs.mjs            # engine mode
 //   node difftest/logs.mjs --native   # the apps built with `build --native`
 //   node difftest/logs.mjs --show     # also what each scenario printed
@@ -57,6 +68,7 @@ export const SCENARIOS = [
   { name: 'NEST_LOG_LEVEL=error,log: a list', app: 'logger-providers', env: { NEST_LOG_LEVEL: 'error,log' } },
   { name: 'caught exceptions logged, and ExceptionsHandler lines of errors that are no HttpException', app: 'exceptions' },
   { name: 'caught errors printed by Logger and console, without V8\'s stack frames', app: 'caught-errors' },
+  { name: '@OnEvent listener errors logged by the event-emitter loader (ERROR [Event] message, then the stack)', app: 'event-emitter' },
 ];
 
 const SETTLE_MS = 150;
@@ -66,6 +78,9 @@ const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (.*)$`);
 const NEST_CONTEXTS = ['NestFactory', 'InstanceLoader', 'RoutesResolver', 'RouterExplorer', 'NestApplication'];
 /** V8's stack frames in a record's lines, the ` {` that may end the last one kept (see the top). */
 const STACK_FRAMES = /(?:\n {4}at [^\n]*)+/g;
+/** The binary's own line for an `@OnEvent` listener error whose text it does not reproduce (see the top). */
+const LISTENER_NOT_REPRODUCED = /^nest-ultrafast: the @OnEvent listener `[^`]*` threw an error whose text nest-ultrafast does not reproduce/;
+const NOT_REPRODUCED = 'ERROR [Event] <text not reproduced>';
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -108,7 +123,10 @@ function records(text, stream, binary) {
   const out = [];
   for (const raw of text.split('\n').slice(0, -1)) {
     const match = binary ? BINARY_LINE.exec(raw) : NEST_LINE.exec(raw);
-    if (match) {
+    if (binary && LISTENER_NOT_REPRODUCED.test(raw)) {
+      // Stands for Nest's `ERROR [Event]` record of that error (stderr).
+      out.push({ stream: 1, skip: false, lines: [NOT_REPRODUCED] });
+    } else if (match) {
       const [, level, rest] = match;
       const context = /^\[([^\]]*)\] /.exec(rest)?.[1];
       out.push({ stream: binary ? (['ERROR', 'FATAL'].includes(level) ? 1 : 0) : stream, skip: NEST_CONTEXTS.includes(context), lines: [`${level} ${rest}`] });
@@ -186,6 +204,26 @@ async function logsOf(appDir, command, args, env, requests) {
   }
 }
 
+/**
+ * Where the binary wrote its own line for a listener error whose text it does not
+ * reproduce, Node's record at the same place, if it is an `ERROR [Event]` one, is
+ * compared without its text (see the top). Returns how many were masked.
+ */
+function maskNotReproduced(nest, ours) {
+  let masked = 0;
+  nest.forEach((group, i) => {
+    const theirs = ours[i];
+    if (theirs?.at !== group.at) return;
+    theirs.lines.forEach((line, j) => {
+      if (line === NOT_REPRODUCED && group.lines[j]?.startsWith('ERROR [Event] ')) {
+        group.lines[j] = NOT_REPRODUCED;
+        masked += 1;
+      }
+    });
+  });
+  return masked;
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const native = args.includes('--native');
@@ -207,13 +245,15 @@ async function main() {
     const nest = await logsOf(appDir, process.execPath, ['dist/main.js'], env, requests);
     const ours = await logsOf(appDir, path.join(appDir, 'dist', 'app'), [], env, requests);
     const lines = nest.reduce((n, group) => n + group.lines.length, 0);
-    const different = nest.filter((group, i) => JSON.stringify(group) !== JSON.stringify(ours[i]));
-    console.log(`${different.length === 0 ? 'ok  ' : 'FAIL'} ${scenario.name}: ${lines} lines in ${nest.length} groups`);
     if (args.includes('--show')) console.log(JSON.stringify(nest, null, 1));
+    const masked = maskNotReproduced(nest, ours);
+    const different = nest.filter((group, i) => JSON.stringify(group) !== JSON.stringify(ours[i]));
+    const note = masked > 0 ? ` (${masked} \`ERROR [Event]\` records whose text is not reproduced: masked)` : '';
+    console.log(`${different.length === 0 ? 'ok  ' : 'FAIL'} ${scenario.name}: ${lines} lines in ${nest.length} groups${note}`);
     if (different.length > 0) {
       failed += 1;
       for (const group of different) {
-        const theirs = ours.find((g) => g.at === group.at);
+        const theirs = ours[nest.indexOf(group)];
         console.log(`     ${group.at}`);
         console.log(`       nest:           ${JSON.stringify(group.lines)}`);
         console.log(`       nest-ultrafast: ${JSON.stringify(theirs?.lines)}`);

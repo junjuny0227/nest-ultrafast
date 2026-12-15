@@ -19,7 +19,11 @@
 //! (descending priority), ties in discovery order. Each listener is Nest's wrapper,
 //! an async function: `try { return await instance[method](...args) } catch (e) {
 //! logger.error(e.message, e.stack) }`. So a listener that throws does not stop the
-//! others or the emitting code; the error is logged on stderr. Listeners are added at
+//! others or the emitting code; the error is logged on stderr, by the same `Logger`
+//! code as the application's own `logger.error(e.message, e.stack)`: `ERROR [Event]
+//! <message>`, then the stack without V8's frames. Where the error's text is not
+//! reproduced (a `TypeError` V8 raises), that line is not written: the binary writes a
+//! line of its own saying so instead (docs/diagnostics.md#known-differences). Listeners are added at
 //! bootstrap, so an event emitted from an `onModuleInit` hook reaches none, and they
 //! are removed in `onApplicationShutdown`.
 
@@ -28,7 +32,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use crate::{
     Outcome,
     di::{self, Injected, Instance},
-    exception::Thrown,
+    exception::{CaughtRead, Thrown},
     js::{self, JsString, TypeError, Value},
     log::{self, Level},
 };
@@ -192,21 +196,39 @@ fn call(listener: Listener, args: Vec<Value>) -> Value {
         match outcome {
             Ok(value) => Ok(value),
             Err(thrown) => {
-                // `this.logger.error(error.message, error.stack)` of `Logger('Event')`.
-                log::nest(Level::Error, "Event", &describe(&thrown));
+                log_error(listener.method, thrown);
                 Ok(Value::Undefined)
             }
         }
     })
 }
 
-fn describe(thrown: &Thrown) -> String {
-    match thrown {
-        Thrown::Error(error) => error.text().to_owned(),
-        // `error.message` of a string: `logger.error(undefined, undefined)`.
-        Thrown::String(_) => "undefined".to_owned(),
-        Thrown::Unsupported(message) => message.clone(),
-        other => other.describe(),
+/// `this.logger.error(error.message, error.stack)` of `Logger('Event')`, through
+/// [`log::call`] as the application's own line: refused (and said so on a line of the
+/// binary's own) where the error's text is not reproduced.
+fn log_error(method: &str, thrown: Thrown) {
+    let thrown = Arc::new(thrown);
+    let args = match &*thrown {
+        // A string has no `message` and no `stack`: `logger.error(undefined, undefined)`.
+        Thrown::String(_) => Ok(vec![Value::Undefined, Value::Undefined]),
+        _ => thrown
+            .read(CaughtRead::Message)
+            .and_then(|message| Ok(vec![message, thrown.read(CaughtRead::Stack)?])),
+    };
+    let logged =
+        args.and_then(|args| log::call(Level::Error, Some(&Value::str("Event")), false, args));
+    if logged.is_ok() {
+        return;
+    }
+    match &*thrown {
+        Thrown::Error(error) if !error.is_exact() => eprintln!(
+            "nest-ultrafast: the @OnEvent listener `{method}` threw an error whose text nest-ultrafast does not reproduce, so Nest's `ERROR [Event]` line of it is not written (the runtime's own wording: `{}`)",
+            error.text()
+        ),
+        other => eprintln!(
+            "nest-ultrafast: the @OnEvent listener `{method}` stopped: {}",
+            other.report()
+        ),
     }
 }
 

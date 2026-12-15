@@ -60,4 +60,25 @@ export class OrdersListener {
   priceFails(order: Order) {
     throw new BadRequestException(`no price for #${order.id}`);
   }
+
+  // Errors listeners throw, which Nest logs as `ERROR [Event] <message>` and the stack
+  // (difftest/logs.mjs): an Error of the application, one whose message has two lines,
+  // a TypeError the application makes, one with an empty message, and, with no order,
+  // the TypeErrors V8 raises (whose text nest-ultrafast does not reproduce).
+  @OnEvent('order.flagged', { priority: 3 })
+  flagged(order: Order) {
+    this.journal.add(`orders: flagged #${order.id}`);
+    throw new Error(`order #${order.id} flagged`);
+  }
+
+  @OnEvent('order.flagged', { priority: 2 })
+  flaggedTwice(order: Order) {
+    throw new Error(`order #${order.id} flagged\nreview it`);
+  }
+
+  @OnEvent('order.flagged', { priority: 1 })
+  flaggedTotal(order: Order) {
+    if (order.total < 0) throw new TypeError(`negative total ${order.total}`);
+    throw new RangeError('');
+  }
 }
