@@ -56,6 +56,26 @@ struct Names {
     holds: Vec<Vec<Hold>>,
 }
 
+/// The optional features of `nest-ultrafast-runtime` that the generated project needs:
+/// `prisma` when the program calls Prisma's runtime support (`Op::Package` of a
+/// `prisma.*` function). The native backend leaves every other feature off, so an
+/// application that does not use Prisma never compiles Prisma's query compiler.
+pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
+    let mut prisma = false;
+    for function in &program.functions {
+        let mut find = |op: &lir::Op| {
+            if let lir::Op::Package { function, .. } = op {
+                prisma |= function.starts_with("prisma.");
+            }
+        };
+        visit(&function.code, &mut find);
+        for closure in &function.closures {
+            visit(&closure.code, &mut find);
+        }
+    }
+    if prisma { vec!["prisma"] } else { Vec::new() }
+}
+
 /// Every instruction of `code`, nested blocks included (closures are separate).
 fn visit(code: &[lir::Op], f: &mut impl FnMut(&lir::Op)) {
     for op in code {

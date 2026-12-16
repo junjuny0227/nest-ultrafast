@@ -54,6 +54,11 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # The runtime without Prisma, as native builds of applications that do not use it
+      # compile it (`runtime_features`): keeps the `prisma` feature split building.
+      - name: runtime without default features
+        run: cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked
+
       - name: cargo test
         run: cargo test --workspace --locked
 
@@ -397,3 +402,4 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - run: cargo check --workspace --all-targets --locked
+      - run: cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked

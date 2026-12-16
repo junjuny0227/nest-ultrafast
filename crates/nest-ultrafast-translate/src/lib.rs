@@ -22,7 +22,7 @@ pub mod nest;
 pub mod packages;
 pub mod wiring;
 
-pub use codegen::generate;
+pub use codegen::{generate, runtime_features};
 pub use ir::{IR_VERSION, Program};
 pub use lower::lower;
 pub use wiring::{Diagnostic, check};

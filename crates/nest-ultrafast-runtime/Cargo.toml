@@ -20,11 +20,30 @@ sha1.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["sync", "io-util", "time"] }
 url.workspace = true
-query-compiler.workspace = true
-psl.workspace = true
-schema.workspace = true
-query-core.workspace = true
-request-handlers.workspace = true
-quaint.workspace = true
+query-compiler = { workspace = true, optional = true }
+psl = { workspace = true, optional = true }
+schema = { workspace = true, optional = true }
+query-core = { workspace = true, optional = true }
+request-handlers = { workspace = true, optional = true }
+quaint = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+[dev-dependencies]
 serde_json.workspace = true
+
+# Prisma 7 (`packages::prisma`): Prisma's own query compiler and what it needs. On by
+# default, and always in the prebuilt engine; the native backend turns it off for an
+# application that does not use Prisma, so its cargo build never compiles
+# prisma-engines (`nest-ultrafast-cli`'s `build.rs`).
+[features]
+default = ["prisma"]
+prisma = [
+    "dep:query-compiler",
+    "dep:psl",
+    "dep:schema",
+    "dep:query-core",
+    "dep:request-handlers",
+    "dep:quaint",
+    "dep:serde_json",
+]
 
