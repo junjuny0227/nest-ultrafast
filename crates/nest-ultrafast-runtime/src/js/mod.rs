@@ -21,6 +21,7 @@ pub mod class;
 pub mod collections;
 pub mod crypto;
 pub mod date;
+pub mod function;
 pub mod inspect;
 pub mod json;
 pub mod node;
@@ -40,6 +41,7 @@ mod value;
 
 pub use class::{Class, Getter, Transform};
 pub use crypto::random_uuid;
+pub use function::Function;
 pub use inspect::{console_error, console_log};
 pub use promise::{async_fn, await_value, promise_all, promise_resolve, run_microtasks};
 pub use string::JsString;

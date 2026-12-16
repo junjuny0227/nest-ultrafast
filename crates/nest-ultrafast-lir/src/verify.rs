@@ -362,7 +362,11 @@ fn function_body(program: &Program, f: &Function) -> Result<(), String> {
         for &slot in &closure.params {
             closures.slot(slot)?;
         }
-        block(&closures, &closure.code, &mut Vec::new())?;
+        let own = Scope {
+            awaits: closure.is_async,
+            ..closures
+        };
+        block(&own, &closure.code, &mut Vec::new())?;
     }
     Ok(())
 }
@@ -492,6 +496,14 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
             Op::Iterate { closure, .. } | Op::CallClosure { closure, .. }
                 if *closure as usize >= scope.function.closures.len() =>
             {
+                return Err(format!("closure {closure} does not exist"));
+            }
+            Op::Iterate { closure, .. } | Op::CallClosure { closure, .. }
+                if scope.function.closures[*closure as usize].is_async =>
+            {
+                return Err(format!("async closure {closure} called in place"));
+            }
+            Op::Function { closure } if *closure as usize >= scope.function.closures.len() => {
                 return Err(format!("closure {closure} does not exist"));
             }
             Op::If { then, otherwise } => {

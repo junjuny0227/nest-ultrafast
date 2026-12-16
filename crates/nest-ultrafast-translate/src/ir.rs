@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 22;
+pub const IR_VERSION: u32 = 23;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1066,6 +1066,17 @@ pub enum Expr {
     Arrow {
         params: Vec<String>,
         body: Vec<Stmt>,
+    },
+    /// An arrow function as a value, passed to a package's runtime support that calls
+    /// it later ([`Expr::Package`]: the callback of Prisma's `$transaction`). It reads
+    /// only variables of the enclosing function that are never assigned again and
+    /// assigns none (the frontend checks both), so a copy of them taken when the
+    /// function value is made behaves as JavaScript's shared variables do.
+    Function {
+        params: Vec<String>,
+        body: Vec<Stmt>,
+        #[serde(rename = "async")]
+        is_async: bool,
     },
     /// `target = value`, `target += value`, ...
     Assign {

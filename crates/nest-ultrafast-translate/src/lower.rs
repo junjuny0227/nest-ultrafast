@@ -1805,6 +1805,16 @@ impl Builder<'_, '_> {
 
     /// An arrow function: its parameters are new slots of the function.
     fn closure(&mut self, params: &[String], body: &[Stmt]) -> Result<u32, String> {
+        self.closure_of(params, body, false)
+    }
+
+    /// An arrow function, `async` or not. The code of an async one may `await`.
+    fn closure_of(
+        &mut self,
+        params: &[String],
+        body: &[Stmt],
+        is_async: bool,
+    ) -> Result<u32, String> {
         self.scopes.push(Vec::new());
         let slots: Vec<u32> = params
             .iter()
@@ -1814,17 +1824,21 @@ impl Builder<'_, '_> {
                 slot
             })
             .collect();
-        let was_in_closure = std::mem::replace(&mut self.in_closure, true);
+        let was_in_closure = std::mem::replace(&mut self.in_closure, !is_async);
+        let now_async = is_async || self.is_async;
+        let was_async = std::mem::replace(&mut self.is_async, now_async);
         let breakables = std::mem::take(&mut self.breakables);
         let mut code = Vec::new();
         let result = self.statements(body, &mut code);
         self.in_closure = was_in_closure;
+        self.is_async = was_async;
         self.breakables = breakables;
         self.scopes.pop();
         result?;
         self.closures.push(lir::Closure {
             params: slots,
             code,
+            is_async,
         });
         Ok((self.closures.len() - 1) as u32)
     }
@@ -2114,6 +2128,14 @@ impl Builder<'_, '_> {
             Expr::Arrow { .. } => {
                 self.unsupported("an arrow function used as a value");
                 code.push(Op::Undefined);
+            }
+            Expr::Function {
+                params,
+                body,
+                is_async,
+            } => {
+                let closure = self.closure_of(params, body, *is_async)?;
+                code.push(Op::Function { closure });
             }
             Expr::Assign { target, op, value } => self.assign(target, *op, value, code)?,
             Expr::Update { target, op, prefix } => {

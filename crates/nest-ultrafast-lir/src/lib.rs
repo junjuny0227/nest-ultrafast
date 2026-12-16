@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 16;
+pub const LIR_VERSION: u32 = 17;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -843,6 +843,11 @@ pub enum ParamKind {
 pub struct Closure {
     pub params: Vec<u32>,
     pub code: Vec<Op>,
+    /// An `async` arrow function: calling it returns a promise at once and runs its
+    /// code up to the first `await`, which only its code may contain. Only an
+    /// [`Op::Function`] names one.
+    #[serde(rename = "async", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_async: bool,
 }
 
 /// One instruction. Operands are taken from the top of the operand stack (the last
@@ -1006,6 +1011,14 @@ pub enum Op {
     Iterate {
         method: ArrayMethod,
         callee: String,
+        closure: u32,
+    },
+    /// Pushes closure `closure` as a function value (a JavaScript function object) that
+    /// a package's runtime support calls later (Prisma's `$transaction(callback)`). It
+    /// runs on a copy of the slots taken now, with its own parameters bound per call:
+    /// the frontend lets it read only slots that are never assigned again and assign
+    /// none outside itself, so the copy shows what JavaScript's shared variables would.
+    Function {
         closure: u32,
     },
     /// Calls closure `closure` with `argc` arguments.

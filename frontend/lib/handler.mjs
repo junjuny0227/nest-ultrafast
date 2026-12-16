@@ -2307,7 +2307,7 @@ class Compiler {
     if (packaged) return packaged;
     const callee = unwrap(node.expression);
     // A call a package recognizes by its receiver (Prisma's `this.prisma.user.findMany()`).
-    const member = packageMemberCall({ checker: this.checker, expression: (n) => this.expression(n) }, node, callee);
+    const member = packageMemberCall({ checker: this.checker, expression: (n) => this.expression(n), functionValue: (n, options) => this.functionValue(n, options) }, node, callee);
     if (member?.problem) throw new Unsupported(member.node ?? node, member.problem, member.help, Code.PACKAGE);
     if (member) return member.ir;
     const response = this.responseRoot(node);
@@ -2974,6 +2974,36 @@ class Compiler {
    * `(item, index, array) => expression` or `=> { statements }`. The callback of
    * `Promise.all(array.map(...))` may return a promise.
    */
+  /**
+   * An arrow function a package's runtime support calls later, `async` or not
+   * (`$transaction(async (tx) => { ... })`): IR `function`. The runtime runs it on a copy
+   * of the enclosing function's variables taken when it is made, which is what
+   * JavaScript's shared variables show as long as it reads only variables that are never
+   * assigned again (checked as for a function stored for later) and assigns none of the
+   * enclosing function's (checked here). It may return a promise: the package awaits
+   * what it returns.
+   */
+  functionValue(node, { maxParams = 1, what = 'this callback' } = {}) {
+    const fn = unwrap(node);
+    if (!ts.isArrowFunction(fn)) {
+      throw new Unsupported(node, `${what} must be an arrow function written here (\`async (x) => { ... }\`)`, SUBSET_HELP);
+    }
+    const outside = (symbol) => !(symbol?.declarations ?? []).some((d) => d.pos >= fn.pos && d.end <= fn.end && d.getSourceFile() === fn.getSourceFile());
+    const visit = (child) => {
+      let target = null;
+      if (ts.isBinaryExpression(child) && ASSIGNMENT.has(child.operatorToken.kind)) target = child.left;
+      else if ((ts.isPrefixUnaryExpression(child) || ts.isPostfixUnaryExpression(child)) && UPDATE.has(child.operator)) target = child.operand;
+      if (target && ts.isIdentifier(unwrap(target)) && outside(resolveSymbol(this.checker, unwrap(target)))) {
+        throw new Unsupported(target, `\`${unwrap(target).text}\` is a variable of the enclosing function: ${what} cannot assign it yet (the value it returns can carry it out)`, SUBSET_HELP);
+      }
+      ts.forEachChild(child, visit);
+    };
+    visit(fn.body);
+    const { arrow } = this.arrow(fn, true, { stored: true, maxParams, allowAsync: true });
+    const isAsync = (ts.getModifiers(fn) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
+    return { kind: 'function', params: arrow.params, body: arrow.body, async: isAsync };
+  }
+
   /** The helper id of a top-level function of the application passed as a callback. */
   callbackHelper(fn) {
     if (!ts.isIdentifier(fn)) return null;
@@ -2997,13 +3027,15 @@ class Compiler {
     return { kind: 'arrow', params, body: [{ kind: 'return', value: { kind: 'functionCall', function: helper, args: params.map((name) => ({ kind: 'local', name })) } }] };
   }
 
-  arrow(node, promiseCallback = false, { stored = false, maxParams = 3 } = {}) {
-    if ((ts.getModifiers(node) ?? []).length > 0) throw new Unsupported(node, 'async callbacks are not supported yet', PROMISE_HELP);
+  arrow(node, promiseCallback = false, { stored = false, maxParams = 3, allowAsync = false } = {}) {
+    const modifiers = ts.getModifiers(node) ?? [];
+    const isAsync = allowAsync && modifiers.length === 1 && modifiers[0].kind === ts.SyntaxKind.AsyncKeyword;
+    if (modifiers.length > 0 && !isAsync) throw new Unsupported(node, 'async callbacks are not supported yet', PROMISE_HELP);
     if (node.parameters.length > maxParams) {
-      throw new Unsupported(node.parameters[maxParams], `a callback takes at most ${['two', 'three', 'four'][maxParams - 2] ?? maxParams} parameters here`);
+      throw new Unsupported(node.parameters[maxParams], `a callback takes at most ${['one parameter', 'two parameters', 'three parameters', 'four parameters'][maxParams - 1] ?? `${maxParams} parameters`} here`);
     }
     const saved = { fn: this.fn, depth: this.depth };
-    this.fn = { async: false, route: false, returnsPromise: promiseCallback };
+    this.fn = { async: isAsync, route: false, returnsPromise: promiseCallback };
     this.depth += 1;
     const frame = { depth: this.depth, names: new Set(), stored };
     this.captures.push(frame);

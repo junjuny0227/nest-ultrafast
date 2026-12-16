@@ -385,6 +385,38 @@ impl Vm {
         Ok(flow_value(self.run_sync(frame, &closure.code, closures)?))
     }
 
+    /// [`Op::Function`]: closure `index` as a function value. Each call runs it on a
+    /// copy of the frame as it is now, with its parameters bound to the arguments; an
+    /// async one returns its promise at once, as an async function does.
+    fn function_value(
+        &'static self,
+        frame: &Frame,
+        closures: &'static [lir::Closure],
+        index: u32,
+    ) -> Value {
+        let snapshot = frame.clone();
+        Value::function(js::Function::new(move |args: Vec<Value>| -> Outcome {
+            let closure = &closures[index as usize];
+            let mut frame = snapshot.clone();
+            let mut args = args.into_iter();
+            for &slot in &closure.params {
+                frame.slots[slot as usize] = args.next().unwrap_or(Value::Undefined);
+            }
+            if closure.is_async {
+                Ok(js::async_fn(async move {
+                    let flow = self.run(&mut frame, &closure.code, closures).await?;
+                    Ok(flow_value(flow))
+                }))
+            } else {
+                Ok(flow_value(self.run_sync(
+                    &mut frame,
+                    &closure.code,
+                    closures,
+                )?))
+            }
+        }))
+    }
+
     /// `new Entity(args)`: the object, after the field initializers and the constructor
     /// ran with it as `this`.
     fn construct_entity(&'static self, index: u32, args: Vec<Value>) -> Outcome {
@@ -665,6 +697,9 @@ impl Vm {
                         ArrayMethod::Map => js::map(&array, callee, callback)?,
                         ArrayMethod::Some => js::some(&array, callee, callback)?,
                     });
+                }
+                Op::Function { closure } => {
+                    stack.push(self.function_value(frame, closures, *closure));
                 }
                 Op::CallClosure { closure, argc } => {
                     let args = pop_n(&mut stack, *argc as usize)?;

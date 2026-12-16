@@ -129,6 +129,8 @@ pub enum ClassRef {
     Iterator(super::collections::Cursor),
     /// A built-in object of Node: a `Buffer`, a `Hash`, a `URL`, ... ([`super::node`]).
     Node(super::node::NodeObject),
+    /// A function of the application passed to a package ([`super::function`]).
+    Function(super::function::Function),
 }
 
 impl Object {
@@ -153,6 +155,23 @@ impl Object {
         }
     }
 
+    /// The function object of a function value ([`super::function`]).
+    pub fn of_function(function: super::function::Function) -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::Function(function)),
+        }
+    }
+
+    /// The function this object is, if it is one.
+    pub fn function(&self) -> Option<&super::function::Function> {
+        match &self.class {
+            Some(ClassRef::Function(function)) => Some(function),
+            _ => None,
+        }
+    }
+
     /// An empty instance of an entity class, before its constructor runs.
     pub fn instance_of_class(class: &'static Class) -> Self {
         Object {
@@ -174,7 +193,8 @@ impl Object {
                 | ClassRef::Date(_)
                 | ClassRef::Collection { .. }
                 | ClassRef::Iterator(_)
-                | ClassRef::Node(_),
+                | ClassRef::Node(_)
+                | ClassRef::Function(_),
             )
             | None => None,
         }
@@ -356,6 +376,7 @@ impl Object {
                             | super::node::NodeObject::Decimal(_)
                             | super::node::NodeObject::Uint8Array(_)
                             | super::node::NodeObject::Sql(_)
+                            | super::node::NodeObject::Opaque(_)
                     )
             )
         )

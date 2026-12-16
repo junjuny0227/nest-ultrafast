@@ -38,6 +38,47 @@ pub enum NodeObject {
     /// A `Sql` of Prisma (`@prisma/client-runtime-utils`, sql-template-tag): its own
     /// properties `values` and `strings`; `text`, `sql` and `statement` are getters.
     Sql(Box<SqlState>),
+    /// An object of a package's runtime support that translated code only passes
+    /// around and hands back to the package, which knows what `state` is (Prisma's
+    /// interactive transaction client `tx`). Reading any of its properties is refused.
+    Opaque(Opaque),
+}
+
+/// The state of a [`NodeObject::Opaque`] and what the object is, for messages.
+#[derive(Clone)]
+pub struct Opaque {
+    pub what: &'static str,
+    pub state: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+}
+
+impl std::fmt::Debug for Opaque {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.what)
+    }
+}
+
+/// The object of a package's runtime support that holds `state` ([`NodeObject::Opaque`]).
+pub fn opaque_value(
+    what: &'static str,
+    state: std::sync::Arc<dyn std::any::Any + Send + Sync>,
+) -> Value {
+    Value::from_object(Object::node_object(NodeObject::Opaque(Opaque {
+        what,
+        state,
+    })))
+}
+
+/// The state of `value` when it is an opaque object of type `T` ([`opaque_value`]).
+pub fn opaque_of<T: Send + Sync + 'static>(value: &Value) -> Option<std::sync::Arc<T>> {
+    let Value::Object(object) = value else {
+        return None;
+    };
+    match object.borrow().node() {
+        Some(NodeObject::Opaque(opaque)) => {
+            std::sync::Arc::clone(&opaque.state).downcast::<T>().ok()
+        }
+        _ => None,
+    }
 }
 
 /// The fields of a Prisma `Sql`.
@@ -378,7 +419,12 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
         Some(NodeObject::Hash(_)) => Kind::Hash,
         Some(NodeObject::Url(_)) => Kind::Url,
         Some(NodeObject::Params(_)) => Kind::Params,
-        Some(NodeObject::Decimal(_) | NodeObject::Uint8Array(_) | NodeObject::Sql(_)) => {
+        Some(
+            NodeObject::Decimal(_)
+            | NodeObject::Uint8Array(_)
+            | NodeObject::Sql(_)
+            | NodeObject::Opaque(_),
+        ) => {
             return Err(Thrown::unsupported(format!(
                 "`{name}()` of a {}",
                 what(&object.borrow())
@@ -423,6 +469,7 @@ fn what(object: &Object) -> &'static str {
         Some(NodeObject::Decimal(_)) => "Prisma `Decimal`",
         Some(NodeObject::Uint8Array(_)) => "`Uint8Array`",
         Some(NodeObject::Sql(_)) => "Prisma `Sql`",
+        Some(NodeObject::Opaque(opaque)) => opaque.what,
         None => "value",
     }
 }
@@ -652,7 +699,10 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
                 .and_then(|index| bytes.get(index as usize))
                 .map_or(Value::Undefined, |&b| Value::Number(f64::from(b))),
         ),
-        NodeObject::Hash(_) | NodeObject::Decimal(_) | NodeObject::Uint8Array(_) => {
+        NodeObject::Hash(_)
+        | NodeObject::Decimal(_)
+        | NodeObject::Uint8Array(_)
+        | NodeObject::Opaque(_) => {
             return Some(Err(Thrown::unsupported(format!(
                 "reading `{name}` of a {}",
                 what(object)
@@ -699,7 +749,7 @@ pub fn to_string(object: &Object) -> Option<JsString> {
         NodeObject::Url(state) => JsString::from(state.href()),
         NodeObject::Params(state) => JsString::from(state.serialize().as_str()),
         NodeObject::Decimal(text) => JsString::from(text.as_str()),
-        NodeObject::Sql(_) => JsString::from("[object Object]"),
+        NodeObject::Sql(_) | NodeObject::Opaque(_) => JsString::from("[object Object]"),
         // `%TypedArray%.prototype.toString` is `join()`.
         NodeObject::Uint8Array(bytes) => JsString::from(
             bytes
@@ -718,7 +768,9 @@ pub fn to_string(object: &Object) -> Option<JsString> {
 pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
     Some(match object.node()? {
         NodeObject::Buffer(bytes) => Ok(buffer_json(bytes)),
-        NodeObject::Hash(_) => Err(Thrown::unsupported(format!("a {} in JSON", what(object)))),
+        NodeObject::Hash(_) | NodeObject::Opaque(_) => {
+            Err(Thrown::unsupported(format!("a {} in JSON", what(object))))
+        }
         NodeObject::Url(state) => Ok(Value::str(&state.href())),
         NodeObject::Params(_) => Ok(Value::from_object(Object::new())),
         NodeObject::Decimal(text) => Ok(Value::str(text)),

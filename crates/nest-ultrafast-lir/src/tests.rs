@@ -235,6 +235,43 @@ fn verify_rejects_dangling_indices() {
     assert!(check(&|p| p.functions[0].code.push(Op::Load { slot: 2 })).contains("slot 2"));
     assert!(check(&|p| p.functions[0].code.push(Op::GetField { field: 0 })).contains("field 0"));
     assert!(check(&|p| p.functions[0].code.push(Op::Await)).contains("await"));
+    // Function values: an async closure may await, is made by `Op::Function` only.
+    assert!(
+        check(&|p| p.functions[0].code.push(Op::Function { closure: 9 })).contains("closure 9")
+    );
+    let closure = |is_async: bool, code: Vec<Op>| Closure {
+        params: Vec::new(),
+        code,
+        is_async,
+    };
+    assert!(
+        check(&|p| p.functions[0]
+            .closures
+            .push(closure(false, vec![Op::Null, Op::Await])))
+        .contains("await")
+    );
+    let mut program = program();
+    program.functions[0]
+        .closures
+        .push(closure(true, vec![Op::Null, Op::Await, Op::Return]));
+    program.functions[0]
+        .code
+        .insert(0, Op::Function { closure: 0 });
+    program.functions[0].code.insert(1, Op::Pop);
+    assert_eq!(verify(&program), Ok(()));
+    assert!(
+        check(&|p| {
+            p.functions[0].closures.push(closure(true, Vec::new()));
+            p.functions[0].code.insert(
+                0,
+                Op::CallClosure {
+                    closure: 0,
+                    argc: 0,
+                },
+            );
+        })
+        .contains("called in place")
+    );
     assert!(
         check(&|p| p.functions[0].code.push(Op::CallClosure {
             closure: 0,

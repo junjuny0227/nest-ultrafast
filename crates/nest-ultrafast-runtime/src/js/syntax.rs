@@ -31,6 +31,7 @@ pub fn type_of(value: &Value) -> Value {
         {
             "string"
         }
+        Value::Object(object) if object.borrow().function().is_some() => "function",
         Value::Null
         | Value::Array(_)
         | Value::Object(_)

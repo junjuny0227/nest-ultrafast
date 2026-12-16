@@ -136,6 +136,8 @@ pub(super) struct Printer<'p> {
     tries: Vec<TryFrame>,
     /// How many closures deep the code being printed is (a closure never awaits).
     in_closure: usize,
+    /// The code being printed is an async closure's (it may await).
+    async_closure: bool,
 }
 
 /// An [`Op::Try`] being printed: how many labels were around it, and the jumps out of
@@ -159,7 +161,9 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
             | Op::Handle { param } => {
                 slots.insert(*param);
             }
-            Op::Iterate { closure, .. } | Op::CallClosure { closure, .. } => {
+            Op::Iterate { closure, .. }
+            | Op::CallClosure { closure, .. }
+            | Op::Function { closure } => {
                 closures.insert(*closure);
             }
             Op::Builtin { closures: used, .. } => closures.extend(used.iter().copied()),
@@ -292,6 +296,7 @@ impl<'p> Printer<'p> {
             next_label: 0,
             tries: Vec::new(),
             in_closure: 0,
+            async_closure: false,
         }
     }
 
@@ -321,7 +326,7 @@ impl<'p> Printer<'p> {
     /// One block of an [`Op::Try`] as a Rust expression of its [`Completion`].
     fn completion(&self, lines: Vec<String>) -> String {
         let body = one_line(&lines);
-        if self.function.is_async && self.in_closure == 0 {
+        if (self.function.is_async || self.async_closure) && self.in_closure == 0 {
             format!("async {{ {body} Ok::<Completion, Thrown>(Completion::Normal) }}.await")
         } else {
             format!("(|| -> Result<Completion, Thrown> {{ {body} Ok(Completion::Normal) }})()")
@@ -799,6 +804,10 @@ impl<'p> Printer<'p> {
                     "js::{function}({}, {callee:?}, {callback})?",
                     array.by_ref()
                 )));
+            }
+            Op::Function { closure } => {
+                let code = self.function_value(*closure)?;
+                b.stack.push(Operand::expr(code));
             }
             Op::CallClosure { closure, argc } => {
                 let args = Self::pop_n(b, *argc as usize)?;
@@ -1414,6 +1423,63 @@ impl<'p> Printer<'p> {
         ))
     }
 
+    /// [`Op::Function`]: closure `index` as a function value, a `move` closure that owns
+    /// `this` and copies of the slots it reads that live outside it (as
+    /// [`Printer::moving_closure`]) and copies them again for each call; an async one
+    /// returns its promise at once.
+    fn function_value(&mut self, index: u32) -> Result<String, String> {
+        let function = self.function;
+        let closure = function
+            .closures
+            .get(index as usize)
+            .ok_or_else(|| format!("closure {index} does not exist"))?;
+        let is_async = closure.is_async;
+        let params: String = closure
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, slot)| format!("let mut s{slot} = di::arg(&args, {i}); "))
+            .collect();
+        let mut lines = self.declarations(Some(index), &closure.params);
+        let tries = std::mem::take(&mut self.tries);
+        let saved = (self.in_closure, self.async_closure);
+        if is_async {
+            (self.in_closure, self.async_closure) = (0, true);
+        } else {
+            self.in_closure += 1;
+        }
+        let block = self.block(&closure.code);
+        (self.in_closure, self.async_closure) = saved;
+        self.tries = tries;
+        lines.extend(self.finish(block?));
+        let body = one_line(&lines);
+        let reach = &self.reach[index as usize];
+        let (mut head, mut each, mut rebind) = (String::new(), String::new(), "");
+        if function.class.is_some() {
+            head.push_str("let this = Arc::clone(this); ");
+            each.push_str("let this = Arc::clone(&this); ");
+            rebind = "let this = &this; ";
+        } else if function.entity.is_some() {
+            head.push_str("let this = this.clone(); ");
+            each.push_str("let this = this.clone(); ");
+        }
+        for slot in &self.reach_slots[index as usize] {
+            let inside = self.homes[*slot as usize].is_some_and(|home| reach.contains(&home));
+            if !inside {
+                head.push_str(&format!("let s{slot} = s{slot}.clone(); "));
+                each.push_str(&format!("let s{slot} = s{slot}.clone(); "));
+            }
+        }
+        let run = if is_async {
+            format!("Ok(js::async_fn(async move {{ {rebind}{body} }}))")
+        } else {
+            format!("{rebind}{body}")
+        };
+        Ok(format!(
+            "{{ {head}Value::function(js::Function::new(move |args: Vec<Value>| -> Result<Value, Thrown> {{ {each}{params}{run} }})) }}"
+        ))
+    }
+
     fn closure_parts(&mut self, index: u32, arity: usize) -> Result<(String, Vec<String>), String> {
         let function = self.function;
         let closure = function
@@ -1725,6 +1791,7 @@ mod tests {
     #[test]
     fn closures_declare_their_own_slots() {
         let closure = lir::Closure {
+            is_async: false,
             params: vec![1],
             code: vec![
                 Op::Load { slot: 1 },

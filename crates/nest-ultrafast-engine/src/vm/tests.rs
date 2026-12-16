@@ -323,6 +323,7 @@ fn closures_share_the_enclosing_variables() {
     );
     f.closures = vec![
         Closure {
+            is_async: false,
             params: vec![2],
             code: vec![
                 Op::Load { slot: 1 },
@@ -341,6 +342,7 @@ fn closures_share_the_enclosing_variables() {
             ],
         },
         Closure {
+            is_async: false,
             params: vec![4],
             code: vec![
                 Op::Load { slot: 1 },
@@ -362,6 +364,78 @@ fn closures_share_the_enclosing_variables() {
         call(vm, 0, vec![Value::Null]),
         Err(Thrown::Error(message)) if message.text() == "TypeError: Cannot read properties of null (reading 'filter')"
     ));
+}
+
+#[test]
+fn function_values_run_on_a_copy_of_the_frame() {
+    // (x) => [async (y) => { await null; return x + y; }, (y) => x * y]  with x = 40
+    // Node: the first called with 2 resolves to 42 after a microtask, the second with 3
+    // returns 120; both are functions.
+    let mut f = function(
+        1,
+        3,
+        false,
+        vec![
+            Op::Function { closure: 0 },
+            Op::Function { closure: 1 },
+            Op::Array { count: 2 },
+            Op::Return,
+        ],
+    );
+    f.closures = vec![
+        Closure {
+            is_async: true,
+            params: vec![1],
+            code: vec![
+                Op::Null,
+                Op::Await,
+                Op::Pop,
+                Op::Load { slot: 0 },
+                Op::Load { slot: 1 },
+                Op::Binary {
+                    operator: BinaryOp::Add,
+                },
+                Op::Return,
+            ],
+        },
+        Closure {
+            is_async: false,
+            params: vec![2],
+            code: vec![
+                Op::Load { slot: 0 },
+                Op::Load { slot: 2 },
+                Op::Binary {
+                    operator: BinaryOp::Multiply,
+                },
+                Op::Return,
+            ],
+        },
+    ];
+    let vm = vm(vec![f]);
+    let pair = call(vm, 0, vec![num_value(40.0)]).unwrap();
+    let _realm = realm::enter();
+    let Value::Array(items) = &pair else {
+        panic!("an array of two functions")
+    };
+    let items = items.borrow().clone();
+    let Value::Promise(promise) = items[0]
+        .as_function()
+        .unwrap()
+        .call(vec![num_value(2.0)])
+        .unwrap()
+    else {
+        panic!("an async function returns a promise")
+    };
+    assert!(promise.result().is_none());
+    js::run_microtasks();
+    assert_eq!(json(&promise.result().unwrap().unwrap()), "42");
+    let product = items[1]
+        .as_function()
+        .unwrap()
+        .call(vec![num_value(3.0)])
+        .unwrap();
+    assert_eq!(json(&product), "120");
+    assert_eq!(json(&js::syntax::type_of(&items[0])), r#""function""#);
 }
 
 #[test]

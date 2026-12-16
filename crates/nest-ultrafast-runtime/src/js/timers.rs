@@ -83,7 +83,22 @@ pub fn delay(after: &Value) -> Result<Value, TypeError> {
     Ok(Value::Promise(promise))
 }
 
-fn schedule(delay: Duration, promise: Arc<Promise>) {
+/// A timer of a package's runtime support (Prisma's transaction timeout, an `unref()`ed
+/// `setTimeout`): its promise is fulfilled once `ms` milliseconds have passed, unless
+/// [`cancel`] took it back first (`clearTimeout`). Returns the promise and the timer's id.
+pub fn timer(ms: f64) -> (Arc<Promise>, u64) {
+    let promise = Promise::pending();
+    let seq = schedule(Duration::from_secs_f64(ms / 1000.0), Arc::clone(&promise));
+    (promise, seq)
+}
+
+/// `clearTimeout()` of a [`timer`]: it never fires.
+pub fn cancel(id: u64) {
+    lock().timers.retain(|timer| timer.seq != id);
+    WAKE.notify_all();
+}
+
+fn schedule(delay: Duration, promise: Arc<Promise>) -> u64 {
     DRIVER.get_or_init(|| {
         std::thread::Builder::new()
             .name("nest-ultrafast-timers".to_owned())
@@ -100,6 +115,7 @@ fn schedule(delay: Duration, promise: Arc<Promise>) {
         log: log::current(),
     });
     WAKE.notify_all();
+    seq
 }
 
 /// Whether a timer is waiting to fire: what can still settle a pending promise.
