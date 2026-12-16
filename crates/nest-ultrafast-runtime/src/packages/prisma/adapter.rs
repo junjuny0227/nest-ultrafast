@@ -84,6 +84,44 @@ impl Queryable for PgQueryable {
 }
 
 impl PgQueryable {
+    /// adapter-pg's `startTransaction(isolationLevel)` for an interactive transaction:
+    /// `pool.connect()`, `BEGIN` and, with an isolation level, `SET TRANSACTION
+    /// ISOLATION LEVEL <level>` on it (simple queries: no values); a failed statement
+    /// releases the connection with its error.
+    pub async fn start(pool: Arc<Pool>, isolation: Option<&str>) -> Result<PgQueryable, Failure> {
+        let mut connection = pool.connect().await.map_err(Failure::Database)?;
+        let statements = std::iter::once("BEGIN".to_owned())
+            .chain(isolation.map(|level| format!("SET TRANSACTION ISOLATION LEVEL {level}")));
+        for sql in statements {
+            if let Err(error) = connection.simple(&sql).await {
+                let works = matches!(error, QueryError::Db(_));
+                pool.destroy(connection, works);
+                return Err(Failure::Database(error));
+            }
+        }
+        Ok(PgQueryable {
+            pool,
+            transaction: Some(tokio::sync::Mutex::new(Held {
+                connection: Some(connection),
+                broken: false,
+            })),
+        })
+    }
+
+    /// The transaction manager's `COMMIT` or `ROLLBACK` (`executeRaw`, after the
+    /// statements sent before it), then `commit()` / `rollback()`: the connection goes
+    /// back to the pool, also when the statement failed.
+    pub async fn finish(&self, sql: &str) -> Result<(), Failure> {
+        let query = SqlQuery {
+            sql: sql.to_owned(),
+            args: Vec::new(),
+            arg_types: Vec::new(),
+        };
+        let result = self.execute_raw(query).await.map(|_| ());
+        self.release();
+        result
+    }
+
     /// `performIO(query)`.
     async fn perform(&self, query: &SqlQuery) -> Result<Results, Failure> {
         let params = query

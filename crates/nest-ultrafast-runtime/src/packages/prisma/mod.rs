@@ -16,6 +16,7 @@ pub mod graph;
 pub mod parameterize;
 pub mod plan;
 pub mod records;
+pub mod transaction;
 
 use serde_json::Value as J;
 
@@ -33,6 +34,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         "rawSql" => client::raw_sql(args),
         "raw" => client::raw(args),
         "rawUnsafe" => client::raw_unsafe(args),
+        "transaction" => transaction::transaction(args),
         other => Err(Thrown::unsupported(format!(
             "the package function `prisma.{other}`"
         ))),

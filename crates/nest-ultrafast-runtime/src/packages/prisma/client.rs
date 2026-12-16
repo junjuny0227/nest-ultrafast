@@ -19,7 +19,6 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use serde_json::{Map, Value as J, json};
 
-use super::adapter::PgQueryable;
 use super::compiler::Compiler;
 use super::graph::ParamGraph;
 use super::parameterize::parameterize_query;
@@ -54,7 +53,7 @@ pub const ACTIONS: &[(&str, &str)] = &[
 /// node-pg's default pool size.
 const MAX: usize = 10;
 
-struct Client {
+pub(super) struct Client {
     inline_schema: String,
     /// `runtimeDataModel.models`.
     models: Map<String, J>,
@@ -69,11 +68,23 @@ struct Client {
 /// The clients by the key the build gave their class (one instance each).
 static CLIENTS: Mutex<Vec<(String, Arc<Client>)>> = Mutex::new(Vec::new());
 
-fn refuse(what: impl Into<String>) -> Thrown {
+impl Client {
+    /// The pool, created by the first statement.
+    pub(super) fn pool(&self) -> Arc<Pool> {
+        Arc::clone(
+            self.pool
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_or_insert_with(|| Pool::with_max(self.config.clone(), self.max)),
+        )
+    }
+}
+
+pub(super) fn refuse(what: impl Into<String>) -> Thrown {
     Thrown::unsupported(what.into())
 }
 
-fn client_of(key: &str) -> Result<Arc<Client>, Thrown> {
+pub(super) fn client_of(key: &str) -> Result<Arc<Client>, Thrown> {
     CLIENTS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -87,7 +98,7 @@ fn client_of(key: &str) -> Result<Arc<Client>, Thrown> {
         })
 }
 
-fn string_arg(args: &[Value], index: usize) -> String {
+pub(super) fn string_arg(args: &[Value], index: usize) -> String {
     match args.get(index) {
         Some(Value::String(text)) => text.to_string_lossy(),
         _ => String::new(),
@@ -262,7 +273,7 @@ pub fn disconnect(args: Vec<Value>) -> Outcome {
 
 /// `prisma.query(key, model, action, args)`: `prisma.<model>.<action>(args)`.
 pub fn query(args: Vec<Value>) -> Outcome {
-    let client = client_of(&string_arg(&args, 0))?;
+    let (client, tx) = super::transaction::target(args.first())?;
     let model = string_arg(&args, 1);
     let action = string_arg(&args, 2);
     let user_args = args.get(3).cloned().unwrap_or(Value::Undefined);
@@ -312,22 +323,13 @@ pub fn query(args: Vec<Value>) -> Outcome {
             }
         }
     };
-    let pool = Arc::clone(
-        client
-            .pool
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert_with(|| Pool::with_max(client.config.clone(), client.max)),
-    );
+    let queryable = super::transaction::queryable(&client, tx.as_deref(), Some(&model))?;
     let scope = parameterized.values.into_iter().collect();
     let promise = Promise::pending();
     let settle = Arc::clone(&promise);
     let owner = Arc::clone(&client);
     io::spawn(
-        async move {
-            let queryable = PgQueryable::new(pool);
-            plan::run(&plan, scope, &queryable).await
-        },
+        async move { plan::run(&plan, scope, &*queryable).await },
         move |result: Result<J, Failure>| {
             settle.settle(
                 result
@@ -407,20 +409,20 @@ fn string_list(value: Option<&Value>, what: &str) -> Result<Vec<String>, Thrown>
 /// `prisma.raw(key, action, sql)`: `$queryRaw` / `$executeRaw` of a `Sql` (a tagged
 /// template becomes one first): its `text` and `values`.
 pub fn raw(args: Vec<Value>) -> Outcome {
-    let client = client_of(&string_arg(&args, 0))?;
+    let (client, tx) = super::transaction::target(args.first())?;
     let action = string_arg(&args, 1);
     let Some(sql) = args.get(2).and_then(js::node::sql_of) else {
         return Err(refuse(format!(
             "`${action}()` of a value that is no `Prisma.sql` (Prisma throws a validation error whose text is not reproduced)"
         )));
     };
-    run_raw(client, &action, sql.text(), &sql.values)
+    run_raw(client, tx, &action, sql.text(), &sql.values)
 }
 
 /// `prisma.rawUnsafe(key, action, text, values)`: `$queryRawUnsafe(text, ...values)` /
 /// `$executeRawUnsafe`.
 pub fn raw_unsafe(args: Vec<Value>) -> Outcome {
-    let client = client_of(&string_arg(&args, 0))?;
+    let (client, tx) = super::transaction::target(args.first())?;
     let action = string_arg(&args, 1);
     let Some(Value::String(text)) = args.get(2) else {
         return Err(refuse(format!(
@@ -431,7 +433,7 @@ pub fn raw_unsafe(args: Vec<Value>) -> Outcome {
         Some(Value::Array(items)) => items.borrow().clone(),
         _ => Vec::new(),
     };
-    run_raw(client, &action, text.to_string_lossy(), &values)
+    run_raw(client, tx, &action, text.to_string_lossy(), &values)
 }
 
 /// `serializeRawParameters` then `deserializeRawParameters` of one parameter: the
@@ -485,7 +487,13 @@ fn raw_parameter(value: &Value) -> Result<(J, &'static str), Thrown> {
 /// The raw query as `ClientEngine.request()` runs it: `compileRawQuery()`'s plan (one
 /// `query` or `execute` of `rawSql`), then `deserializeRawResult()` of the rows or the
 /// count.
-fn run_raw(client: Arc<Client>, action: &str, text: String, values: &[Value]) -> Outcome {
+fn run_raw(
+    client: Arc<Client>,
+    tx: Option<Arc<super::transaction::Tx>>,
+    action: &str,
+    text: String,
+    values: &[Value],
+) -> Outcome {
     let query = match action {
         "queryRaw" => true,
         "executeRaw" => false,
@@ -517,20 +525,11 @@ fn run_raw(client: Arc<Client>, action: &str, text: String, values: &[Value]) ->
         "type": if query { "query" } else { "execute" },
         "args": { "type": "rawSql", "sql": text, "args": params, "argTypes": types },
     });
-    let pool = Arc::clone(
-        client
-            .pool
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get_or_insert_with(|| Pool::with_max(client.config.clone(), client.max)),
-    );
+    let queryable = super::transaction::queryable(&client, tx.as_deref(), None)?;
     let promise = Promise::pending();
     let settle = Arc::clone(&promise);
     io::spawn(
-        async move {
-            let queryable = PgQueryable::new(pool);
-            plan::run(&plan, HashMap::new(), &queryable).await
-        },
+        async move { plan::run(&plan, HashMap::new(), &*queryable).await },
         move |result: Result<J, Failure>| {
             settle.settle(
                 result
@@ -612,10 +611,10 @@ fn raw_value(kind: &str, value: &J) -> Outcome {
 }
 
 /// The version the generated client reports (`clientVersion`).
-const CLIENT_VERSION: &str = "7.10.1";
+pub(super) const CLIENT_VERSION: &str = "7.10.1";
 
 /// The error the client throws for a failed plan of a query on `model`.
-fn failure(client: &Client, model: Option<&str>, failure: Failure) -> Thrown {
+pub(super) fn failure(client: &Client, model: Option<&str>, failure: Failure) -> Thrown {
     match failure {
         // `PrismaClientKnownRequestError`: `code`, `meta`, `clientVersion` and `name`
         // are reproduced; its message names the call site (`Invalid
@@ -627,15 +626,7 @@ fn failure(client: &Client, model: Option<&str>, failure: Failure) -> Thrown {
             meta,
         } => {
             let meta = error_meta(client, model, &code, meta);
-            let fields = Value::object(vec![
-                ("code", Value::str(&code)),
-                ("meta", meta),
-                ("clientVersion", Value::str(CLIENT_VERSION)),
-                ("name", Value::str("PrismaClientKnownRequestError")),
-            ]);
-            Thrown::error(format!("PrismaClientKnownRequestError: {message}"))
-                .unprintable("the message of a Prisma error names the call site")
-                .with_fields("PrismaClientKnownRequestError", fields)
+            known_error(&code, &message, meta)
         }
         Failure::Database(error) => refuse(format!(
             "the database error `{error}` under Prisma (adapter-pg's error mapping is not reproduced)"
@@ -643,6 +634,21 @@ fn failure(client: &Client, model: Option<&str>, failure: Failure) -> Thrown {
         Failure::Unsupported(what) => refuse(what),
         Failure::Other(message) => refuse(format!("the Prisma interpreter error `{message}`")),
     }
+}
+
+/// A `PrismaClientKnownRequestError`: `code`, `meta`, `clientVersion` and `name` are
+/// reproduced; its message names the call site (`Invalid \`prisma.user.update()\`
+/// invocation`) or a time, which are not, so reading or printing it is refused.
+pub(super) fn known_error(code: &str, message: &str, meta: Value) -> Thrown {
+    let fields = Value::object(vec![
+        ("code", Value::str(code)),
+        ("meta", meta),
+        ("clientVersion", Value::str(CLIENT_VERSION)),
+        ("name", Value::str("PrismaClientKnownRequestError")),
+    ]);
+    Thrown::error(format!("PrismaClientKnownRequestError: {message}"))
+        .unprintable("the message of a Prisma error names the call site")
+        .with_fields("PrismaClientKnownRequestError", fields)
 }
 
 /// `RequestHandler.resolveErrorMeta(meta, code, modelName)`: `modelName` first, or

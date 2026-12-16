@@ -58,7 +58,7 @@ const ACTIONS = [
 const MEMBERS = ['$connect', '$disconnect', '$on', '$transaction', '$queryRaw', '$executeRaw', '$queryRawUnsafe', '$executeRawUnsafe', '$extends', '$use'];
 
 const HELP =
-  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany, count, aggregate and groupBy with `where` filters (relation filters included), `select`, `include` and `omit` (relations and `_count` nested), `orderBy`, `cursor`, `distinct`, `take` and `skip`, and for create, createMany, createManyAndReturn, update, updateMany, updateManyAndReturn, upsert, delete and deleteMany with nested writes; `e instanceof Prisma.PrismaClientKnownRequestError` with `e.code`, `e.meta`, `e.clientVersion` and `e.name`; and raw SQL: `await <client>.$queryRaw\`...\`` / `$executeRaw\`...\`` (with `Prisma.sql`, `Prisma.join` and `Prisma.raw`) and `$queryRawUnsafe(text, ...values)` / `$executeRawUnsafe`';
+  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany, count, aggregate and groupBy with `where` filters (relation filters included), `select`, `include` and `omit` (relations and `_count` nested), `orderBy`, `cursor`, `distinct`, `take` and `skip`, and for create, createMany, createManyAndReturn, update, updateMany, updateManyAndReturn, upsert, delete and deleteMany with nested writes; `e instanceof Prisma.PrismaClientKnownRequestError` with `e.code`, `e.meta`, `e.clientVersion` and `e.name`; raw SQL: `await <client>.$queryRaw\`...\`` / `$executeRaw\`...\`` (with `Prisma.sql`, `Prisma.join` and `Prisma.raw`) and `$queryRawUnsafe(text, ...values)` / `$executeRawUnsafe`; and interactive transactions: `await <client>.$transaction(async (tx) => { ... }, { isolationLevel, maxWait, timeout })` with the same queries on `tx` (also in methods of the application it is passed to, typed `Prisma.TransactionClient`)';
 
 /** The directory of the generated client a declaration file belongs to, or null. */
 function generatedDirOf(fileName) {
@@ -140,6 +140,7 @@ function clientOf(checker, receiver) {
   const symbol = type.getSymbol();
   let declaration = symbol?.declarations?.find((d) => ts.isClassDeclaration(d));
   if (isPrismaClient(declaration)) return { problem: 'a `PrismaClient` that is no instance of a class of the application that extends it is not supported yet' };
+  if (!declaration) return transactionClientOf(checker, receiver);
   for (let depth = 0; declaration && depth < 32; depth++) {
     const clause = declaration.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword);
     const base = clause && unwrap(clause.types[0].expression);
@@ -149,6 +150,40 @@ function clientOf(checker, receiver) {
     declaration = baseDeclaration;
   }
   return undefined;
+}
+
+/**
+ * The client of an interactive transaction a receiver's static type is
+ * (`Prisma.TransactionClient`, the `tx` of `$transaction(async (tx) => ...)`: a
+ * `PrismaClient` without `$connect`, `$transaction` and the like): `{ tx: true, dir }`,
+ * or undefined.
+ */
+function transactionClientOf(checker, receiver) {
+  const type = checker.getTypeAtLocation(receiver);
+  if (type.isUnion() || type.getProperty('$connect')) return undefined;
+  const owner = type.getProperty('$executeRaw')?.declarations?.[0]?.parent;
+  if (!isPrismaClient(owner)) return undefined;
+  return { tx: true, dir: generatedDirOf(owner.getSourceFile().fileName) };
+}
+
+/** What the runtime names a client by: its class's key, or the `tx` value itself. */
+function clientArg(context, client, receiver) {
+  return client.tx ? context.expression(receiver) : { kind: 'string', value: client.key };
+}
+
+/**
+ * `X(...)` whose promise is awaited where it is called or returned by the function it is
+ * in (`$transaction()`, which starts at once: no PrismaPromise).
+ */
+function isAwaitedOrReturned(node) {
+  let parent = node.parent;
+  let inner = node;
+  while (parent && ts.isParenthesizedExpression(parent)) {
+    inner = parent;
+    parent = parent.parent;
+  }
+  if (!parent) return false;
+  return ts.isAwaitExpression(parent) || ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === inner);
 }
 
 /**
@@ -165,12 +200,26 @@ function isAwaited(node) {
   }
   if (!parent) return false;
   if (ts.isAwaitExpression(parent)) return true;
+  // An async function's promise adopts what it returns; so does `$transaction()` what its
+  // callback returns (`await callback(tx)`).
   const isAsync = (fn) => Boolean(fn && (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async));
-  if (ts.isArrowFunction(parent) && parent.body === inner) return isAsync(parent);
+  const awaitsReturn = (fn) => isAsync(fn) || isTransactionCallback(fn);
+  if (ts.isArrowFunction(parent) && parent.body === inner) return awaitsReturn(parent);
   if (!ts.isReturnStatement(parent)) return false;
   let fn = parent.parent;
   while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
-  return isAsync(fn);
+  return awaitsReturn(fn);
+}
+
+/** The arrow function passed as the callback of `<client>.$transaction(...)`. */
+function isTransactionCallback(fn) {
+  if (!fn || !ts.isArrowFunction(fn)) return false;
+  let node = fn;
+  while (node.parent && ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  const call = node.parent;
+  if (!call || !ts.isCallExpression(call) || call.arguments[0] !== node) return false;
+  const callee = unwrap(call.expression);
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === '$transaction';
 }
 
 /** The `PrismaClient` base of `class X extends PrismaClient` (`readPackageBase`). */
@@ -254,13 +303,16 @@ function memberCall(context, node, callee) {
       const action = name.replace('Unsafe', '').slice(1);
       if (name.endsWith('Unsafe')) {
         if (node.arguments.length === 0) return { problem: `\`${name}()\` takes the SQL text`, node };
+        const target = clientArg(context, client, receiver);
         const [text, ...values] = node.arguments.map((arg) => context.expression(arg));
-        return { ir: { kind: 'package', function: 'prisma.rawUnsafe', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: action }, text, { kind: 'array', items: values }] } };
+        return { ir: { kind: 'package', function: 'prisma.rawUnsafe', args: [target, { kind: 'string', value: action }, text, { kind: 'array', items: values }] } };
       }
       // `$queryRaw(sql)` of a `Prisma.sql` value (the tagged form is `taggedTemplate`).
       if (node.arguments.length !== 1) return { problem: `\`${name}()\` called as a function takes one \`Prisma.sql\` value here (or use it as a tag: \`${name}\`...\`\`)`, node };
-      return { ir: { kind: 'package', function: 'prisma.raw', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: action }, context.expression(node.arguments[0])] } };
+      const target = clientArg(context, client, receiver);
+      return { ir: { kind: 'package', function: 'prisma.raw', args: [target, { kind: 'string', value: action }, context.expression(node.arguments[0])] } };
     }
+    if (name === '$transaction') return transactionCall(context, node, callee, client);
     if (name !== '$connect' && name !== '$disconnect') return { problem: `\`${name}()\` of a PrismaClient is not supported yet`, node: callee.name };
     if (node.arguments.length > 0) return { problem: `\`${name}()\` takes no arguments`, node };
     return { ir: { kind: 'package', function: name === '$connect' ? 'prisma.connect' : 'prisma.disconnect', args: [{ kind: 'string', value: client.key }] } };
@@ -279,8 +331,30 @@ function memberCall(context, node, callee) {
   if (node.arguments.length > 1) return { problem: `\`${name}()\` takes one arguments object`, node: node.arguments[1] };
   const arg = node.arguments[0];
   if (arg && ts.isSpreadElement(arg)) return { problem: 'spread arguments are not supported yet', node: arg };
+  const target = clientArg(context, client, unwrap(receiver.expression));
   const args = arg ? context.expression(arg) : { kind: 'undefined' };
-  return { ir: { kind: 'package', function: 'prisma.query', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: model }, { kind: 'string', value: name }, args] } };
+  return { ir: { kind: 'package', function: 'prisma.query', args: [target, { kind: 'string', value: model }, { kind: 'string', value: name }, args] } };
+}
+
+/**
+ * `<client>.$transaction(async (tx) => { ... }, options)`: an interactive transaction,
+ * the callback a function value the runtime calls with the transaction's client.
+ */
+function transactionCall(context, node, callee, client) {
+  if (client.tx) return { problem: '`$transaction()` inside an interactive transaction (a nested transaction, which Prisma runs with savepoints) is not supported yet', node: callee.name };
+  if (!isAwaitedOrReturned(node)) return { problem: `\`${callee.getText()}()\` must be awaited where it is called or returned here`, node };
+  const spread = node.arguments.find((arg) => ts.isSpreadElement(arg));
+  if (spread) return { problem: 'spread arguments are not supported yet', node: spread };
+  const [callback, options, ...rest] = node.arguments;
+  if (!callback) return { problem: '`$transaction()` takes a callback here', node };
+  if (rest.length > 0) return { problem: '`$transaction()` takes a callback and its options', node: rest[0] };
+  if (ts.isArrayLiteralExpression(unwrap(callback)) || context.checker.isArrayType(context.checker.getTypeAtLocation(callback))) {
+    return { problem: 'the array form `$transaction([...])` is not supported yet: nest-ultrafast supports `$transaction(async (tx) => { ... }, options)`', node: callback };
+  }
+  const fn = context.functionValue(callback, { maxParams: 1, what: 'the callback of `$transaction()`' });
+  const args = [{ kind: 'string', value: client.key }, fn];
+  if (options) args.push(context.expression(options));
+  return { ir: { kind: 'package', function: 'prisma.transaction', args } };
 }
 
 /** The raw SQL methods of a client. */
@@ -312,9 +386,10 @@ function taggedTemplate(context, node) {
     if (!client) return undefined;
     if (client.problem) return { problem: client.problem, node: tag.expression };
     if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is used (\`await ${tag.getText()}\`...\`\`) or returned by an async function: Prisma runs it only when its promise is awaited`, node };
+    const target = clientArg(context, client, unwrap(tag.expression));
     const query = sql();
     if (!query) return { problem: 'a template with an invalid escape sequence is not supported', node };
-    return { ir: { kind: 'package', function: 'prisma.raw', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: tag.name.text.slice(1) }, query] } };
+    return { ir: { kind: 'package', function: 'prisma.raw', args: [target, { kind: 'string', value: tag.name.text.slice(1) }, query] } };
   }
   if (isRuntimeUtil(checker, tag, 'sql')) {
     const query = sql();
