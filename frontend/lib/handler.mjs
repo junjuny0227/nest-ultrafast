@@ -269,6 +269,8 @@ export function setBoot(registry) {
 }
 /** Thrown after the bootstrap reader reported a diagnostic itself. */
 export const BOOT_REPORTED = Symbol('boot-reported');
+/** Thrown where code reads a name a failed statement declared (bootstrap code). */
+const POISONED = Symbol('poisoned');
 /** The entry functions compiled from entry files, for the IR's `functions`. */
 const entryFunctions = [];
 
@@ -283,6 +285,7 @@ export function compileEntry({ program, checker }, entryFile, statements, bag, {
   compiler.assigned = assignedSymbols(checker, entryFile);
   compiler.entry = true;
   compiler.invocations = invocations;
+  compiler.recovered = [];
   const body = compiler.run(bag, () => compiler.statements(statements));
   if (!body) return null;
   const id = '#entry';
@@ -838,9 +841,15 @@ class Compiler {
 
   run(bag, read) {
     try {
-      return read();
+      const result = read();
+      if (this.recovered && (this.recovered.length > 0 || this.recovered.reported)) {
+        for (const error of this.recovered) bag.at(error.node, error.code, error.message, error.help ? { help: error.help } : undefined);
+        return null;
+      }
+      return result;
     } catch (error) {
-      if (error === BOOT_REPORTED) return null;
+      if (this.recovered) for (const found of this.recovered) bag.at(found.node, found.code, found.message, found.help ? { help: found.help } : undefined);
+      if (error === BOOT_REPORTED || error === POISONED) return null;
       if (!(error instanceof Unsupported)) throw error;
       bag.at(error.node, error.code, error.message, error.help ? { help: error.help } : undefined);
       return null;
@@ -852,7 +861,30 @@ class Compiler {
   }
 
   statements(list) {
-    return list.flatMap((statement) => this.statement(statement));
+    if (!this.recovered) return list.flatMap((statement) => this.statement(statement));
+    // Bootstrap code: each statement's diagnostic is reported, as the statement reader
+    // did, not only the first of the function. A name a failed statement declares is
+    // left out of later diagnostics.
+    const out = [];
+    for (const statement of list) {
+      try {
+        out.push(...this.statement(statement));
+      } catch (error) {
+        if (error === POISONED) continue;
+        if (!(error instanceof Unsupported) && error !== BOOT_REPORTED) throw error;
+        if (error instanceof Unsupported) this.recovered.push(error);
+        else this.recovered.reported = true;
+        if (ts.isVariableStatement(statement)) {
+          for (const declaration of statement.declarationList.declarations) {
+            const names = [];
+            const collect = (name) => (ts.isIdentifier(name) ? names.push(name) : name.elements?.forEach((e) => e.name && collect(e.name)));
+            collect(declaration.name);
+            for (const name of names) this.locals.set(resolveSymbol(this.checker, name), { name: name.text, depth: this.depth, kind: 'poisoned' });
+          }
+        }
+      }
+    }
+    return out;
   }
 
   /** A statement as zero or more IR statements. */
@@ -1706,6 +1738,7 @@ class Compiler {
 
   identifier(node) {
     const symbol = resolveSymbol(this.checker, node);
+    if (this.locals.get(symbol)?.kind === 'poisoned') throw POISONED;
     if (this.locals.has(symbol)) {
       const local = this.useLocal(node, symbol);
       // The `data` of a parameter decorator's factory: a constant for each use.
@@ -3327,6 +3360,8 @@ function compileHelper({ program, checker }, declaration, id, bag) {
   const returnsPromise = async || Boolean(returnType && isPromiseType(returnType));
   const compiler = new Compiler(program, checker, null, { async, route: false, returnsPromise, returnsObservable: false });
   compiler.assigned = assignedSymbols(checker, fn.body);
+  // Bootstrap code (M15): every statement's diagnostic, as the statement reader gave.
+  if (bootRegistry && isBootstrapCode(checker, declaration, fn)) compiler.recovered = [];
   const params = [];
   const body = compiler.run(bag, () => {
     fn.parameters.forEach((parameter, index) => {
@@ -4075,4 +4110,18 @@ function startupRefusal(checker, program, node) {
     return { at: node, message: '`dotenv.config()` in the bootstrap is not supported yet: env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application' };
   }
   return null;
+}
+
+/**
+ * A function of the bootstrap's code: declared in the entry file, or taking or returning
+ * Nest's application, or creating it.
+ */
+function isBootstrapCode(checker, declaration, fn) {
+  if (bootRegistry?.entryFile === declaration.getSourceFile()) return true;
+  if (fn.parameters.some((p) => isNestApplication(checker, p.name))) return true;
+  const signature = checker.getSignatureFromDeclaration(fn);
+  let type = signature && checker.getReturnTypeOfSignature(signature);
+  if (type && ['Promise', 'PromiseLike'].includes(type.getSymbol()?.name)) type = type.typeArguments?.[0] ?? (type.target ? checker.getTypeArguments(type)[0] : type);
+  const symbol = type && (type.aliasSymbol ?? type.getSymbol());
+  return Boolean(symbol && ['INestApplication', 'NestExpressApplication'].includes(symbol.name));
 }

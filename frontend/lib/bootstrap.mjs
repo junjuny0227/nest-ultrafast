@@ -1882,13 +1882,16 @@ function entryInvocations(project, statement, bag, context) {
     if (invocation.problem) {
       bag.at(invocation.at, Code.BOOTSTRAP, invocation.problem, { help: ENTRY_HELP });
       ok = false;
+      // Still read the function it calls, for its own diagnostics.
+      if (invocation.call) found.push({ statement: node, call: invocation.call, then: null, handler: null });
       return;
     }
     found.push({ statement: node, ...invocation });
   };
   visit(statement);
   void context;
-  return ok ? found : null;
+  void ok;
+  return found;
 }
 
 /**
@@ -1906,7 +1909,7 @@ function invocationOf(checker, expression) {
   }
   if (!ts.isCallExpression(node) || !isPromiseLike(checker, node)) return null;
   const callee = unwrap(node.expression);
-  if (!ts.isIdentifier(callee)) return chain.length > 0 ? { problem: 'only a call of a function of this application can be the bootstrap here', at: node } : null;
+  if (!ts.isIdentifier(callee)) return chain.length > 0 ? { problem: 'only a call of a function of this application can be the bootstrap here', at: node, call: null } : null;
   let then = null;
   let handler = null;
   for (const [index, link] of chain.entries()) {
@@ -1915,10 +1918,10 @@ function invocationOf(checker, expression) {
       handler = link.args[0];
     } else if (link.name === 'then' && index === 0 && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parameters.length === 0 && !fn.asteriskToken) {
       then = ts.isBlock(fn.body) ? [...fn.body.statements] : [ts.factory.createExpressionStatement(fn.body)];
-      if (!ts.isBlock(fn.body)) return { problem: '`.then()` takes a function with a block body here (`() => { ... }`)', at: link.at };
-      if ((ts.getModifiers(fn) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) return { problem: 'an async `.then()` handler is not supported yet', at: link.at };
+      if (!ts.isBlock(fn.body)) return { problem: '`.then()` takes a function with a block body here (`() => { ... }`)', at: link.at, call: node };
+      if ((ts.getModifiers(fn) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) return { problem: 'an async `.then()` handler is not supported yet', at: link.at, call: node };
     } else {
-      return { problem: `\`.${link.name}()\` is supported here as \`.then(() => { ... })\` without parameters and \`.catch(handler)\` last`, at: link.at };
+      return { problem: `\`.${link.name}()\` is supported here as \`.then(() => { ... })\` without parameters and \`.catch(handler)\` last`, at: link.at, call: node };
     }
   }
   return { call: node, then, handler };
@@ -1982,6 +1985,7 @@ function bootRegistry(project, bag, state) {
     return node.expression.name.text === 'get' && isNestApplication(checker, receiver) ? node : null;
   };
   return {
+    entryFile: project.entryFile,
     create(compiler, node) {
       if (state.createNode && state.createNode !== node) {
         throw refuse(node, 'a second `NestFactory.create()` is not supported: the binary runs one application, whose modules it reads from the root module when it is built');

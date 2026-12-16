@@ -85,7 +85,7 @@ fn hook<T>(
 ) -> Result<T, Thrown> {
     HOOKS.with(|hooks| take(&mut hooks.borrow_mut())).ok_or_else(|| {
         Thrown::unsupported(format!(
-            "{what} runs a second time, or after the bootstrap waited for I/O or a timer (then on another thread of the binary): not supported yet"
+            "{what} running a second time, or after the bootstrap waited for I/O or a timer (on another thread of the binary then)"
         ))
     })
 }
@@ -114,9 +114,9 @@ pub fn plan(plan: Plan) {
 
 fn with<T>(f: impl FnOnce(&mut State) -> Result<T, Thrown>) -> Result<T, Thrown> {
     let mut guard = state();
-    let state = guard
-        .as_mut()
-        .ok_or_else(|| Thrown::unsupported("bootstrap code without a plan".to_owned()))?;
+    let state = guard.as_mut().ok_or_else(|| {
+        Thrown::unsupported("bootstrap code without the backend's plan".to_owned())
+    })?;
     f(state)
 }
 
@@ -185,7 +185,7 @@ pub fn site(index: u32) -> Result<Value, Thrown> {
         let (what, at) = state.sites[index as usize];
         if state.url.is_some() {
             return Err(Thrown::unsupported(format!(
-                "`{what}` ({at}) runs after `app.listen()`: the routes are already fixed then"
+                "`{what}` ({at}) after `app.listen()`, when the routes are fixed"
             )));
         }
         state.ran.push(index);
@@ -202,7 +202,8 @@ pub fn enable_cors(options: Option<Value>) -> Result<Value, Thrown> {
     with(|state| {
         if state.url.is_some() {
             return Err(Thrown::unsupported(
-                "`app.enableCors()` after `app.listen()` is not supported: Express mounts it after the router then".to_owned(),
+                "`app.enableCors()` after `app.listen()` (Express mounts it after the router then)"
+                    .to_owned(),
             ));
         }
         if let Some(cors) = cors {
@@ -223,12 +224,12 @@ fn check_sites(state: &State) -> Result<(), String> {
             Some(&ran) if (ran as usize) < position => {
                 let (what, at) = state.sites[ran as usize];
                 return Err(format!(
-                    "`{what}` ({at}) runs twice: nest-ultrafast fixes what it does when it builds the application, and supports it run once"
+                    "`{what}` ({at}) running twice: what it does is fixed when the application is built"
                 ));
             }
             _ => {
                 return Err(format!(
-                    "`{what}` ({at}) did not run before `app.listen()`, or not in source order: nest-ultrafast fixes what it does (the routes, their enhancers, the prefix) when it builds the application, so it must run exactly once, in source order"
+                    "`{what}` ({at}) not running exactly once, in source order, before `app.listen()`: what it does (the routes, their enhancers, the prefix) is fixed when the application is built"
                 ));
             }
         }
@@ -236,7 +237,7 @@ fn check_sites(state: &State) -> Result<(), String> {
     if let Some(&extra) = state.ran.get(state.sites.len()) {
         let (what, at) = state.sites[extra as usize];
         return Err(format!(
-            "`{what}` ({at}) runs twice: nest-ultrafast fixes what it does when it builds the application, and supports it run once"
+            "`{what}` ({at}) running twice: what it does is fixed when the application is built"
         ));
     }
     Ok(())
@@ -253,10 +254,7 @@ pub fn listen(
 ) -> Result<Value, Thrown> {
     let (container, cors, signals) = with(|state| {
         if state.url.is_some() {
-            return Err(Thrown::unsupported(
-                "`app.listen()` runs a second time: one server per application is supported"
-                    .to_owned(),
-            ));
+            return Err(Thrown::unsupported("a second `app.listen()`".to_owned()));
         }
         let container = state.container.take().ok_or_else(|| {
             Thrown::unsupported("`app.listen()` before `NestFactory.create()`".to_owned())
@@ -269,7 +267,7 @@ pub fn listen(
     let routes = hook(|hooks| hooks.1.take(), "`app.listen()`")?;
     if cors.len() > 1 {
         return Err(Thrown::unsupported(
-            "CORS is enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`): only one is supported".to_owned(),
+            "CORS enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`)".to_owned(),
         ));
     }
     // `init()`: a hook that throws rejects `listen()`.
@@ -280,7 +278,11 @@ pub fn listen(
     if let Some(cors) = cors.into_iter().next() {
         app = app.cors(cors);
     }
-    let port = Port::value(port).resolve().map_err(Thrown::unsupported)?;
+    // As the statement form: the line, then the start fails.
+    let port = match Port::value(port).resolve() {
+        Ok(port) => port,
+        Err(message) => fail(&message),
+    };
     let host = match host {
         Some(Value::Undefined) | None => None,
         Some(value) => Host::value(value).resolve(),
@@ -321,9 +323,11 @@ pub fn listen(
 /// `await app.getUrl()`.
 pub fn url() -> Result<Value, Thrown> {
     with(|state| {
-        state.url.as_deref().map(Value::str).ok_or_else(|| {
-            Thrown::unsupported("`app.getUrl()` before `app.listen()` is not supported".to_owned())
-        })
+        state
+            .url
+            .as_deref()
+            .map(Value::str)
+            .ok_or_else(|| Thrown::unsupported("`app.getUrl()` before `app.listen()`".to_owned()))
     })
 }
 
@@ -417,7 +421,9 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
             let callback = match callback.then(&mut next) {
                 None => None,
                 Some(value) => Some(value.as_function().ok_or_else(|| {
-                    Thrown::unsupported("the callback of `app.listen()` is no function".to_owned())
+                    Thrown::unsupported(
+                        "a callback of `app.listen()` that is no function".to_owned(),
+                    )
                 })?),
             };
             listen(port, host, callback)

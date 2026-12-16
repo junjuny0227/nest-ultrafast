@@ -930,42 +930,97 @@ the difftest's cases and by `difftest/startup.mjs`
 - **The global prefix** may be computed when the application is built from literals and
   `const`s (`VERSION > 1 ? 'v2' : 'v1'`).
 
+**Since M15, the bootstrap is application code.** A bootstrap the statement form above
+does not describe is translated like any other code of the application (the subset of
+[NU0004](#nu0004-unsupported-method-body)), and `app` is a value: the entry file's
+statements become one async function, `bootstrap()` and the functions it calls (in any
+file) are ordinary functions, and `NestFactory.create()` and the methods of the
+application are operations of the binary, run where the code calls them. Compared with
+real Nest in both build modes by `difftest/apps/bootstrap-code` and its
+`difftest/startup.mjs` scenarios:
+
+- **Shapes.** A helper that takes the application (`setupApp(app)`), `createApp()` in
+  another file returning it, `let app;` assigned in a `try`, `if`/`try`/loops/
+  destructuring (`const { port, host } = ...`), a `const logger = new Logger(context)`
+  before `NestFactory.create()` (module-level or local), `NestFactory.create(M, new
+  ExpressAdapter(), options)`.
+- **The entry file.** Calls before `bootstrap()` run first; `if (require.main ===
+  module) { ... }` (true in the entry file); the call as `bootstrap();`, `void
+  bootstrap();`, `await bootstrap();`, `bootstrap().then(() => { ... })` (a handler
+  without parameters) or with `.catch(handler)` last (the rules above). Without a
+  bootstrap function, the entry file's statements are the bootstrap. Nothing may follow
+  the call: Node runs it while the bootstrap waits.
+- **Values computed at startup.** `app.enableCors(options)` and the `cors` option take
+  options computed when the binary starts (`process.env.CORS_ORIGINS.split(',')`, a
+  helper's array, `?:`), read as the `cors` middleware 2.8.6 reads them; a value it
+  would read differently (a RegExp, a function `origin`, an unknown option) fails the
+  start with the reason. `app.listen(port, host, callback)` takes any value expression,
+  read as Node's `server.listen()` reads it; the callback runs when the server listens,
+  before the code after `await app.listen()`. `app.get(Token)` returns the provider.
+- **Fixed when the application is built.** `app.useGlobalPipes/Guards/Interceptors(new
+  X())`, `app.setGlobalPrefix(prefix)` (a constant) and `app.enableShutdownHooks()` shape
+  the routes, so each call site must run exactly once, in source order, before
+  `app.listen()`: `if (flag) app.useGlobalInterceptors(...)` works when the branch runs,
+  and otherwise the start fails naming the site.
+- **Failed starts** exit as on Node: a rejection of the bootstrap (a helper throws,
+  `createApp()` throws, a hook throws inside `listen()`, the port is taken or not a
+  number) is the unhandled rejection's status 1, or the `.catch()` handler's; a throw in
+  the listen callback ends the process with status 1 whatever handles the bootstrap.
+- **Diagnostics** of bootstrap code are reported statement by statement (not only the
+  first of a function, as in method bodies), and a statement that reads a name a failed
+  statement declared is left out.
+
 What is still not supported gets a located diagnostic with the reason. A probe app (a copy
-of `difftest/apps/bootstrap-config` with this `main.ts`, checked at `f2f7bd3`; help lines
-left out):
+of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B1; help lines left
+out):
 
 ```ts
-const ORIGINS = (process.env.ORIGINS ?? '').split(',');
-
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const config = app.get(ConfigService);
-  app.enableCors({ origin: ORIGINS });
+  app.enableCors({ origin: (origin, done) => done(null, true) });
   app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
   app.enableVersioning();
-  await app.listen(config.get('PORT') ?? 3000, () => console.log('up'));
+  app.set('trust proxy', 1);
+  process.on('SIGTERM', () => void app.close());
+  await app.listen(process.argv[2] ?? 3000);
 }
 
-bootstrap().then(() => console.log('started'));
+bootstrap().then((value) => console.log('started', value));
 ```
 
 ```
-error[NU0006]: unsupported statement in the entry file
-  --> src/main.ts:5:1
-error[NU0006]: `bootstrap().then(...)` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it
-  --> src/main.ts:16:13
+error[NU0006]: `.then()` is supported here as `.then(() => { ... })` without parameters and `.catch(handler)` last
+  --> src/main.ts:18:13
 error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:53
-error[NU0006]: `origin` of the CORS options: `ORIGINS` is not a literal
-  --> src/main.ts:10:28
+  --> src/main.ts:8:77
 error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
   --> src/main.ts:11:23
-error[NU0006]: `app.enableVersioning();` is not supported yet
+error[NU0006]: an `origin` function of the CORS options is not supported yet: the `cors` middleware calls it per request with a callback
+  --> src/main.ts:10:20
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
   --> src/main.ts:12:3
-error[NU0006]: a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`
-  --> src/main.ts:13:48
-error: could not translate /path/to/app (7 errors)
+error[NU0006]: `app.set()`: Express settings (`app.set()`) are not reproduced yet (M15 B2)
+  --> src/main.ts:13:3
+error[NU0006]: `process.on()` is not supported: the binary has no `process` events (`unhandledRejection`, `uncaughtException`, `warning`, signals other than `app.enableShutdownHooks()`'s), so the handler would never run
+  --> src/main.ts:14:3
+error[NU0006]: `process.argv` is not supported: the binary is started with its own command line, not `node dist/main.js ...`, so a dispatch on the arguments would see other values
+  --> src/main.ts:15:20
+error: could not translate /path/to/app (8 errors)
 ```
+
+Other refusals of bootstrap code, each with its reason: Sentry and OpenTelemetry setup
+calls (`@sentry/*`, `@opentelemetry/*`), undici's `setGlobalDispatcher()`, worker threads
+and cluster, `dotenv.config()` (env files load through `ConfigModule.forRoot()`), a second
+`NestFactory.create()`, an adapter other than `new ExpressAdapter()`, what `app.listen()`
+resolves to (the HTTP server), a module-level `const` of the entry file computed after
+other top-level code, a statement after the call of the bootstrap function, and the
+methods of the application that later slices add (`use`, `set`, `enable`/`disable`,
+`useBodyParser`, `useStaticAssets`, `getHttpAdapter`, `resolve`; Swagger setup). In Nest,
+a synchronous method of the application that throws is logged by `ExceptionHandler` and
+ends the process (or is rethrown with `abortOnError: false`); none of the methods above
+throws for the input the build accepts, and `app.get()` of a token no module provides is
+NU0009 at build time.
 
 The first one's help says why: ``only `const`s of literals and `process.env` reads (and
 of functions) are supported yet: this value is computed by code nest-ultrafast does not

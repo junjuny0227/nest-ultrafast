@@ -54,7 +54,7 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
         }
         other => {
             return refuse(format!(
-                "CORS options that are no plain object ({}) are not supported yet",
+                "CORS options that are no plain object ({})",
                 crate::js::inspect::inspect(other).to_string_lossy()
             ));
         }
@@ -97,7 +97,7 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
                     Some(Origin::Allowed(Some(list)))
                 } else {
                     return refuse(format!(
-                        "`origin` of the CORS options is {}: only a string, a boolean or an array of strings is supported yet",
+                        "`origin` of the CORS options as {} (a string, a boolean or an array of strings is supported)",
                         shown()
                     ));
                 }
@@ -108,7 +108,7 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
                     (_, Some(list)) => list.join(","),
                     _ => {
                         return refuse(format!(
-                            "`methods` of the CORS options is {}: a string or an array of strings is supported",
+                            "`methods` of the CORS options as {} (a string or an array of strings is supported)",
                             shown()
                         ));
                     }
@@ -125,7 +125,7 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
                     list
                 } else {
                     return refuse(format!(
-                        "`exposedHeaders` of the CORS options is {}: a string or an array of strings is supported",
+                        "`exposedHeaders` of the CORS options as {} (a string or an array of strings is supported)",
                         shown()
                     ));
                 }
@@ -142,7 +142,7 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
                     v if !v.truthy() => String::new(),
                     _ => {
                         return refuse(format!(
-                            "`maxAge` of the CORS options is {}: a number or a string is supported",
+                            "`maxAge` of the CORS options as {} (a number or a string is supported)",
                             shown()
                         ));
                     }
@@ -155,15 +155,13 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
                 }
                 _ => {
                     return refuse(format!(
-                        "`optionsSuccessStatus` of the CORS options is {}: an integer from 100 to 999 is supported",
+                        "`optionsSuccessStatus` of the CORS options as {} (an integer from 100 to 999 is supported)",
                         shown()
                     ));
                 }
             },
             other => {
-                return refuse(format!(
-                    "`{other}` is not an option of the `cors` middleware that nest-ultrafast supports"
-                ));
+                return refuse(format!("`{other}` as an option of the `cors` middleware"));
             }
         }
     }
@@ -177,7 +175,7 @@ pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Throw
             Some(list) => Some(list),
             None => {
                 return refuse(format!(
-                    "`allowedHeaders` of the CORS options is {}: a string or an array of strings is supported",
+                    "`allowedHeaders` of the CORS options as {} (a string or an array of strings is supported)",
                     crate::js::inspect::inspect(&value).to_string_lossy()
                 ));
             }
