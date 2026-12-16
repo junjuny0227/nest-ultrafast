@@ -300,6 +300,67 @@ out(input.map(([alg, hmac, parts, key, o]) => attempt(() => {{
     }
 }
 
+/// `hash.update(string, inputEncoding)` decodes the string like `Buffer.from`, malformed
+/// base64 and hex (characters above U+00FF) included.
+#[test]
+fn hash_update_encodings_match_node() {
+    let mut rng = Rng(0xa5_0002);
+    let base64 = alphabet(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/-_== \n.%",
+        &[0x0141, 0x013D, 0x012B, 0x0100, 0x00FF, 0xD800],
+    );
+    let hex = alphabet(
+        "0123456789abcdefABCDEFxg ",
+        &[0x0141, 0x0130, 0x0161, 0x00E9],
+    );
+    let encodings = [
+        "base64",
+        "base64url",
+        "BASE64",
+        "hex",
+        "Hex",
+        "latin1",
+        "ucs2",
+    ];
+    let inputs: Vec<(String, String, Vec<u16>)> = (0..600)
+        .map(|_| {
+            let encoding = (*rng.pick(&encodings)).to_owned();
+            let len = rng.below(40);
+            let source = if encoding.eq_ignore_ascii_case("hex") {
+                &hex
+            } else {
+                &base64
+            };
+            let units = rng.units(source, len);
+            ((*rng.pick(&["sha1", "sha256"])).to_owned(), encoding, units)
+        })
+        .collect();
+    let payload: Vec<Json> = inputs
+        .iter()
+        .map(|(alg, encoding, units)| json!([alg, encoding, units]))
+        .collect();
+    let expected = node(
+        &format!(
+            "{PRELUDE}
+const crypto = require('crypto');
+out(input.map(([alg, e, u]) => attempt(() => crypto.createHash(alg).update(str(u), e).digest('hex'))));"
+        ),
+        &Json::Array(payload),
+    );
+    for (i, (alg, encoding, units)) in inputs.iter().enumerate() {
+        let hash = call("crypto.createHash", None, &[Value::str(alg)]).unwrap();
+        let actual = attempt(
+            call(
+                "Hash.prototype.update",
+                Some(&hash),
+                &[js(units), Value::str(encoding)],
+            )
+            .and_then(|hash| call("Hash.prototype.digest", Some(&hash), &[Value::str("hex")])),
+        );
+        assert_eq!(actual, expected[i], "{alg} {encoding} {units:?}");
+    }
+}
+
 #[test]
 fn paths_match_node() {
     let mut rng = Rng(0x9a7b_0003);

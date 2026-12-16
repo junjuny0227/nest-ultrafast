@@ -2,9 +2,9 @@
 //! `buffer.toString(encoding)`, `Buffer.byteLength`) and of `node:crypto`'s
 //! `hash.update(string, encoding)` / `hash.digest(encoding)`: ports of Node 26's
 //! `lib/buffer.js` (`getEncodingOps`, `base64ByteLength`), `src/api/encoding.cc`
-//! (`ParseEncoding`) and `deps/nbytes` (the lenient legacy base64 and hex decoders), so
-//! that malformed input decodes as in Node. `tests/node.rs` compares them with Node on
-//! generated strings.
+//! (`ParseEncoding`) and `deps/nbytes` 0.1.5 (the lenient legacy base64 and hex decoders,
+//! as in Node 26.15.0 and 22.24.0), so that malformed input decodes as in Node.
+//! `tests/node.rs` compares them with Node on generated strings.
 
 use super::JsString;
 
@@ -181,10 +181,11 @@ const UNBASE64: [i8; 256] = {
     table
 };
 
-/// What the decoders look up for a code unit: nbytes casts each unit to `uint8_t`
-/// (a two-byte string's `U+0141` reads as `A`).
+/// `Unbase64(c)` of nbytes 0.1.5: a code unit above `0xFF` is never a base64 digit
+/// (nbytes before 0.1.5, in Node 26.13.0 and 22.22.x, cast it to `uint8_t`, so
+/// `U+0141` read as `A`).
 fn lookup(unit: u16) -> u8 {
-    UNBASE64[usize::from(unit as u8)] as u8
+    u8::try_from(unit).map_or(-1, |byte| UNBASE64[usize::from(byte)]) as u8
 }
 
 /// `nbytes::Base64Decode(dst, dstlen, src, srclen)`, the decoder Node falls back to when
@@ -245,13 +246,13 @@ fn group_slow(dst: &mut Vec<u8>, dstlen: usize, src: &[u16], i: &mut usize) -> b
     let mut hi = 0u8;
     for step in 0..4 {
         let lo = loop {
-            let c = src[*i] as u8;
-            let lo = UNBASE64[usize::from(c)] as u8;
+            let c = src[*i];
+            let lo = lookup(c);
             *i += 1;
             if lo < 64 {
                 break lo;
             }
-            if c == b'=' || *i >= srclen {
+            if c == u16::from(b'=') || *i >= srclen {
                 return false;
             }
         };
@@ -270,9 +271,9 @@ fn group_slow(dst: &mut Vec<u8>, dstlen: usize, src: &[u16], i: &mut usize) -> b
 }
 
 /// `nbytes::HexDecode`: pairs of hex digits up to the first pair that is not one (an odd
-/// last digit is left out).
+/// last digit is left out); a code unit above `0xFF` is never a digit (`Unhex`).
 fn hex_decode(src: &[u16]) -> Vec<u8> {
-    let digit = |unit: u16| (unit as u8 as char).to_digit(16);
+    let digit = |unit: u16| char::from(u8::try_from(unit).ok()?).to_digit(16);
     src.as_chunks::<2>()
         .0
         .iter()
