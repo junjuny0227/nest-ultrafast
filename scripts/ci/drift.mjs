@@ -21,10 +21,14 @@
 //      Express's own dependencies (not checked one by one: the drift workflow watches
 //      them), also into the GitHub job summary ($GITHUB_STEP_SUMMARY).
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
-//      NU0010 allowed), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs and
-//      observe.mjs, then `cargo test -p nest-ultrafast-runtime --test serve_static --test
-//      config --test jwt` (the runtime's ports of send, mime-types, dotenv, es-toolkit,
-//      jsonwebtoken and ms against the installed packages).
+//      NU0010 allowed), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
+//      observe.mjs, startup.mjs and logs.mjs, then `cargo test -p nest-ultrafast-runtime
+//      --test serve_static --test config --test jwt` (the runtime's ports of send,
+//      mime-types, dotenv, es-toolkit, jsonwebtoken and ms against the installed packages).
+//   5. Below a fixing release (versions.mjs `FIXED_IN`, e.g. `--pin`s at the floors), an
+//      app that the check refuses only with that fix's diagnostics, which name the
+//      installed release, is refused as the policy promises: its cases and the scripts
+//      that need it are left out (listed in the summary), and any other refusal fails.
 //
 //   node scripts/ci/drift.mjs [--mode engine|native|both] [--dir <empty dir> | --in-place]
 //                             [--pin <name>@<version>]... [--keep]
@@ -42,7 +46,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
-import { CLASS_SERIALIZER, NEST_CORE, VALIDATION_PIPE, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { CLASS_SERIALIZER, FIXED_IN, NEST_CORE, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
 import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -239,6 +243,46 @@ function versionsReport(resolved, deps, pins) {
   return lines;
 }
 
+/**
+ * `FIXED_IN` entries whose package is installed in a release before the fix, with the
+ * text their diagnostics carry (`<specifier> <installed>, before <version>,`).
+ */
+function olderThanFixes(resolved) {
+  const out = [];
+  for (const fix of Object.values(FIXED_IN)) {
+    const row = resolved.find((r) => r.name === fix.specifier && r.from === null && r.dir);
+    const installed = row && installedBefore(row.dir, fix.version);
+    if (installed) out.push({ ...fix, installed, marker: `${fix.specifier} ${installed}, before ${fix.version},` });
+  }
+  return out;
+}
+
+/** The difftest apps a difftest script runs, read from its source. */
+function needed(work, script) {
+  const source = fs.readFileSync(path.join(work, 'difftest', `${script}.mjs`), 'utf8');
+  // run.mjs: every app with cases, as it lists them.
+  if (script === 'run') {
+    return fs.readdirSync(path.join(work, 'difftest', 'cases')).filter((f) => f.endsWith('.json') && !f.endsWith('.env.json') && !f.endsWith('.db.json')).map((f) => f.slice(0, -5)).sort();
+  }
+  const apps = new Set();
+  for (const match of source.matchAll(/\bapp: '([^']+)'|'apps', '([^']+)'/g)) apps.add(match[1] ?? match[2]);
+  return [...apps];
+}
+
+/**
+ * The app names to pass `script` so that it leaves out the apps refused for a release
+ * before a fix: [] (all of them) when it needs none of those, null when it cannot run
+ * without one (it takes no app names, or needs only refused ones).
+ */
+function appsLeft(work, script, refusedApps) {
+  const apps = needed(work, script);
+  if (!apps.some((app) => refusedApps.has(app))) return [];
+  // run.mjs, startup.mjs and logs.mjs take app names; the others run fixed apps.
+  if (!['run', 'startup', 'logs'].includes(script)) return null;
+  const left = apps.filter((app) => !refusedApps.has(app));
+  return left.length > 0 ? left : null;
+}
+
 function sh(command, args, cwd, { capture = false } = {}) {
   console.log(`$ ${[command, ...args].join(' ')}`);
   const result = spawnSync(command, args, { cwd, stdio: capture ? 'pipe' : 'inherit', encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -287,6 +331,8 @@ async function main() {
     if (fs.readdirSync(work).length > 0) throw new Usage(`${work} is not empty`);
   }
   const steps = [];
+  // Apps the check refuses only for a release before a fix (see 5. above).
+  const refusedForFix = new Map();
   let resolved = [];
   let deps = [];
   try {
@@ -309,29 +355,47 @@ async function main() {
     console.log('\n== nest-ultrafast check on every difftest app (no NU0010)');
     if (sh('cargo', ['build', '-q', '--locked', '-p', 'nest-ultrafast-cli'], work).status !== 0) throw new Error('cargo build -p nest-ultrafast-cli failed');
     const cli = path.join(work, 'target', 'debug', process.platform === 'win32' ? 'nest-ultrafast.exe' : 'nest-ultrafast');
+    const fixes = olderThanFixes(resolved);
+    for (const fix of fixes) console.log(`   ${fix.specifier} ${fix.installed} is before ${fix.version}: its refusals are expected`);
     let refused = 0;
     let nu0010 = 0;
     for (const app of appNames(work)) {
       // An app with a Prisma schema reads the client `prisma generate` writes (run.mjs
       // generates it before its oracle build; check comes first here).
       generatePrisma(path.join(work, APPS, app));
-      const result = sh(cli, ['check', '--app', path.join(work, APPS, app)], work, { capture: true });
-      const output = `${result.stdout}${result.stderr}`;
-      const count = (output.match(/NU0010/g) ?? []).length;
-      nu0010 += count;
-      if (result.status !== 0) {
-        refused += 1;
-        console.log(output);
+      const result = sh(cli, ['check', '--json', '--app', path.join(work, APPS, app)], work, { capture: true });
+      let report = null;
+      try {
+        report = JSON.parse(result.stdout);
+      } catch {
+        // Not a report: counted as a refusal below.
       }
+      const diagnostics = report?.diagnostics ?? [];
+      if (result.status === 0 && report?.status === 'supported') continue;
+      if (diagnostics.length > 0 && diagnostics.every((d) => fixes.some((fix) => d.message.includes(fix.marker)))) {
+        refusedForFix.set(app, diagnostics);
+        console.log(`   ${app}: refused for a release before a fix, as expected:\n${diagnostics.map((d) => `     ${d.code} ${d.file}:${d.line}:${d.column} ${d.message}`).join('\n')}`);
+        continue;
+      }
+      refused += 1;
+      nu0010 += diagnostics.filter((d) => d.code === 'NU0010').length;
+      console.log(`${result.stdout}${result.stderr}`);
     }
-    steps.push({ label: `nest-ultrafast check: ${refused} apps refused, ${nu0010} NU0010`, ok: refused === 0 && nu0010 === 0 });
+    const expected = refusedForFix.size > 0 ? `, ${refusedForFix.size} refused for a release before a fix (${[...refusedForFix.keys()].join(', ')})` : '';
+    steps.push({ label: `nest-ultrafast check: ${refused} apps refused, ${nu0010} NU0010${expected}`, ok: refused === 0 && nu0010 === 0 });
 
     for (const mode of modes) {
       const flag = mode === 'native' ? ['--native'] : [];
-      for (const script of ['run', 'wiring', 'shutdown', 'observe']) {
+      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs']) {
         console.log(`\n== ${mode} mode: difftest/${script}.mjs`);
         const label = `node difftest/${script}.mjs${flag.length ? ' --native' : ''}`;
-        steps.push({ label, ok: sh(process.execPath, [path.join('difftest', `${script}.mjs`), ...flag], work).status === 0 });
+        const only = appsLeft(work, script, refusedForFix);
+        if (only === null) {
+          steps.push({ label: `${label}: skipped, it needs ${needed(work, script).filter((a) => refusedForFix.has(a)).join(', ')}, refused for a release before a fix`, ok: true });
+          continue;
+        }
+        const args = [path.join('difftest', `${script}.mjs`), ...flag, ...only];
+        steps.push({ label: only.length > 0 ? `${label} (without ${[...refusedForFix.keys()].join(', ')})` : label, ok: sh(process.execPath, args, work).status === 0 });
       }
     }
     console.log('\n== the runtime\'s ports of npm code against the installed packages');

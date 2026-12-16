@@ -1556,8 +1556,14 @@ fn nest_core_needs_a_tested_version() {
         files.extend_from_slice(extra);
         scratch_app(name, &files)
     };
-    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.6.2 <13.0.0 on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0";
-    for version in ["12.6.1", "13.0.0", "13.0.0-beta.1", "12.7.0-rc.1"] {
+    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.5.0 <13.0.0 on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0";
+    for version in [
+        "12.4.9",
+        "13.0.0",
+        "13.0.0-beta.1",
+        "12.5.0-rc.1",
+        "12.7.0-rc.1",
+    ] {
         let core = package_json("@nestjs/core", version);
         let old = app(
             &format!("nest-core-{version}"),
@@ -1570,7 +1576,7 @@ fn nest_core_needs_a_tested_version() {
             "NU0010",
             &[(
                 &format!(
-                    "@nestjs/core {version} is installed; nest-ultrafast supports >=12.6.2 <13.0.0"
+                    "@nestjs/core {version} is installed; nest-ultrafast supports >=12.5.0 <13.0.0"
                 ),
                 "src/main.ts:5:21",
             )],
@@ -1578,7 +1584,7 @@ fn nest_core_needs_a_tested_version() {
         assert!(stderr.contains(help), "{stderr}");
     }
 
-    for version in ["12.6.2", "12.9.9"] {
+    for version in ["12.5.0", "12.6.2", "12.9.9"] {
         let core = package_json("@nestjs/core", version);
         let newer = app(
             &format!("nest-core-{version}"),
@@ -1871,7 +1877,7 @@ fn swagger_versions_and_the_swc_builder_plugin() {
         &[
             (
                 "node_modules/@nestjs/swagger/package.json",
-                r#"{ "name": "@nestjs/swagger", "version": "12.1.2", "types": "index.d.ts" }"#,
+                r#"{ "name": "@nestjs/swagger", "version": "12.1.1", "types": "index.d.ts" }"#,
             ),
             (
                 "node_modules/@nestjs/swagger/index.d.ts",
@@ -1886,7 +1892,7 @@ fn swagger_versions_and_the_swc_builder_plugin() {
     let (success, _, stderr) = nest_ultrafast(&["build", "--app", old.to_str().unwrap()]);
     assert!(!success, "{stderr}");
     assert!(
-        stderr.contains("error[NU0010]: @nestjs/swagger 12.1.2 is installed; nest-ultrafast supports >=12.1.3 <13.0.0\n  --> src/cats.controller.ts:4:1"),
+        stderr.contains("error[NU0010]: @nestjs/swagger 12.1.1 is installed; nest-ultrafast supports >=12.1.2 <13.0.0\n  --> src/cats.controller.ts:4:1"),
         "{stderr}"
     );
     assert!(stderr.contains("(1 error)"), "{stderr}");

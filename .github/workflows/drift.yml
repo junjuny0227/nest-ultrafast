@@ -7,6 +7,11 @@
 # and native mode (run, wiring, shutdown, observe) and the runtime's tests that compare its
 # ports of npm code with the installed packages. Nothing here is pinned to a version, so it
 # runs daily: a release inside a range that answers differently turns it red with no push.
+#
+# The `floor` job pins the floors of the Nest core and @nestjs/swagger ranges instead (what
+# e-invoice-eu installs): the difftest at those releases in both modes, where an app the
+# check refuses only for a release before a fix (versions.mjs `FIXED_IN`) is left out and
+# listed, and anything else that differs turns it red.
 name: drift
 
 on:
@@ -62,3 +67,33 @@ jobs:
 
       - name: install the newest in-range versions, check, difftest in both modes
         run: node scripts/ci/drift.mjs --in-place --mode both
+
+  floor:
+    name: the floors of the ranges (Nest core 12.5.0, @nestjs/swagger 12.1.2; both modes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust (stable)
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-directories: |
+            difftest/apps/*/.nest-ultrafast/target
+
+      # The same Node as the drift job above.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.24.0
+
+      - run: npm ci
+
+      # @nestjs/common and @nestjs/platform-express are pinned too: Nest loads them from
+      # @nestjs/core's range, where they would float to the newest 12.x.
+      - name: install the floor versions, check, difftest in both modes
+        run: >-
+          node scripts/ci/drift.mjs --in-place --mode both
+          --pin @nestjs/core@12.5.0 --pin @nestjs/common@12.5.0
+          --pin @nestjs/platform-express@12.5.0 --pin @nestjs/swagger@12.1.2

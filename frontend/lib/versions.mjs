@@ -20,7 +20,34 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** NestJS itself. Nest loads `@nestjs/common` and `@nestjs/platform-express` from `@nestjs/core`. */
-const NEST = '>=12.6.2 <13.0.0';
+const NEST = '>=12.5.0 <13.0.0';
+
+/**
+ * Releases inside a supported range that changed what an application in the subset
+ * does. The runtime reproduces the release that fixed it and later ones; under an older
+ * installed release the frontend refuses each form that answers differently, naming
+ * both versions (`installedBefore`). Measured by diffing the packages' `dist` between the
+ * floor and the fixing release and probing each change against real Nest; the floor
+ * drift job (.github/workflows/drift.yml) runs the difftest at the floors.
+ *
+ * Differences below a fixing release that the subset cannot reach (docs/diagnostics.md,
+ * "Releases before a fix") are not listed: `@Res()` of an overriding method inheriting the
+ * `passthrough` of the method it overrides (@nestjs/common 12.6.0; decorated methods of
+ * a base class are NU0001/NU0007), the response a custom parameter decorator returns going
+ * through its pipes (@nestjs/core 12.6.0; a decorator cannot read `request.res`), and
+ * `normalizePath` of a path starting with `{/` (@nestjs/common 12.6.0; only `RouterModule`
+ * calls it, and optional groups in routes are NU0002).
+ */
+export const FIXED_IN = {
+  // middleware/utils.js `compileExcludedPath`: an excluded path of `app.setGlobalPrefix()`
+  // is compiled as written, with its trailing slash (an empty one as `` rather than `/`),
+  // so `'health/'` excludes no route, which Nest registers without one.
+  excludeTrailingSlash: { specifier: '@nestjs/core', version: '12.6.1' },
+  // utils/get-schema-path.util.js: `getSchemaPath(X)` reads `.name` of the last
+  // `@ApiSchema()` options of X, and `refs(x)` reads `x.name`, without `?.`: a TypeError
+  // when the class is defined for an `@ApiSchema()` without options, or a null `refs` model.
+  schemaPathReads: { specifier: '@nestjs/swagger', version: '12.1.3' },
+};
 
 /**
  * Nest core as a spec like a package's (packages/index.mjs): `@nestjs/core` where
@@ -111,6 +138,20 @@ export function versionMatches(spec, version) {
   if (spec.startsWith('>=')) return false;
   const exact = parseVersion(spec);
   return exact !== null && compare(exact.release, at.release) === 0 && exact.prerelease === at.prerelease;
+}
+
+/**
+ * The version installed in `dir` when it is a release (or a prerelease) before the
+ * release `fixed` (`FIXED_IN`), else null: also when nothing readable is installed, which
+ * the version policy reports itself.
+ */
+export function installedBefore(dir, fixed) {
+  const version = dir ? readVersion(dir) : null;
+  const at = parseVersion(version);
+  const release = parseRelease(fixed);
+  if (!at || !release) return null;
+  const order = compare(at.release, release);
+  return order < 0 || (order === 0 && at.prerelease !== null) ? version : null;
 }
 
 /** The `version` of the package installed in `dir`, or null. */

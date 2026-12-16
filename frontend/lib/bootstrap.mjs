@@ -18,7 +18,7 @@ import { packageTypeMethods, readPackageInstrument, readPackageToken } from './p
 import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
-import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf, resolvePackageDir } from './versions.mjs';
+import { FIXED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, packageDirOf, resolvePackageDir } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -68,9 +68,18 @@ const OPTIONS_HELP =
 export function readBootstrap(project, bag) {
   const probe = new DiagnosticBag(bag.appDir);
   const read = readBootstrapStatements(project, probe);
-  if (read && !probe.hasErrors()) return read;
+  // A form refused only for the installed release (versions.mjs `FIXED_IN`) is refused
+  // alike as application code, whose reading of the rest may differ: the statement
+  // form's reading stands.
+  if (read && probe.items.every((d) => FIX_REFUSALS.has(d))) {
+    bag.items.push(...probe.items);
+    return read;
+  }
   return readBootstrapCode(project, bag);
 }
+
+/** Diagnostics of forms that answer differently under an older installed release. */
+const FIX_REFUSALS = new WeakSet();
 
 function readBootstrapStatements(project, bag) {
   const { checker, entryFile } = project;
@@ -474,6 +483,8 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   const statements = bootstrap.body.statements;
   let afterListen = [];
   let globalPrefix = null;
+  // Where `NestFactory` is installed: the Nest core the application runs.
+  let coreDir = null;
   // One list of signal names per `app.enableShutdownHooks()` call (empty: Nest's default).
   const shutdownHooks = [];
   // `NestFactory.create(M, { instrument })`: the package's instrument.
@@ -498,6 +509,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     if (create) {
       appSymbol = resolveSymbol(checker, create.name);
       code = new BootCode(context, appSymbol, bag, 'before');
+      coreDir = create.coreDir;
       // The version policy for Nest itself, where the application starts it.
       const versionProblem = checkVersions(NEST_CORE, create.coreDir);
       if (versionProblem) bag.at(create.call, Code.PACKAGE, versionProblem, { help: NEST_HELP });
@@ -561,7 +573,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     }
     const call = appSymbol && !port && appCall(checker, statement, appSymbol);
     if (call?.name === 'setGlobalPrefix') {
-      const read = readGlobalPrefix(checker, call.call, bag);
+      const read = readGlobalPrefix(checker, call.call, bag, coreDir);
       // Nest keeps the last prefix, and the last options given with one.
       if (read) globalPrefix = { prefix: read.prefix, exclude: read.exclude ?? globalPrefix?.exclude ?? [] };
       continue;
@@ -1051,12 +1063,14 @@ function constantValue(checker, node, depth) {
  * null when no options were given (Nest keeps the previous ones then). Each excluded
  * route is `{ path, method, tokens }`: the path as `mapToExcludeRoute` compiles it
  * (after `LegacyRouteConverter.tryConvert`), `method` the `RequestMethod` member name
- * (`ALL` for a string) and `tokens` its path-to-regexp tokens.
+ * (`ALL` for a string) and `tokens` its path-to-regexp tokens. `coreDir` is the installed
+ * `@nestjs/core`, whose version decides how a path with a trailing slash is compiled.
  */
-function readGlobalPrefix(checker, call, bag) {
+function readGlobalPrefix(checker, call, bag, coreDir) {
   const [prefixNode, optionsNode, ...rest] = call.arguments;
-  const fail = (node, message) => {
+  const fail = (node, message, { fix = false } = {}) => {
     bag.at(node, Code.BOOTSTRAP, message, { help: PREFIX_HELP });
+    if (fix) FIX_REFUSALS.add(bag.items.at(-1));
     return null;
   };
   if (!prefixNode || rest.length > 0) return fail(call, '`app.setGlobalPrefix()` takes a prefix and optional options');
@@ -1079,7 +1093,7 @@ function readGlobalPrefix(checker, call, bag) {
     if (!ts.isArrayLiteralExpression(list)) return fail(property.initializer, '`exclude` must be an array literal here');
     exclude = [];
     for (const element of list.elements) {
-      const route = excludedRoute(checker, element, fail);
+      const route = excludedRoute(checker, element, fail, coreDir);
       if (!route) return null;
       exclude.push(route);
     }
@@ -1087,7 +1101,7 @@ function readGlobalPrefix(checker, call, bag) {
   return { prefix, exclude };
 }
 
-function excludedRoute(checker, element, fail) {
+function excludedRoute(checker, element, fail, coreDir) {
   const node = unwrap(element);
   let path = constantString(checker, node);
   let method = 'ALL';
@@ -1116,6 +1130,13 @@ function excludedRoute(checker, element, fail) {
   // `compileExcludedPath`: no trailing slash, a leading one, `/` for an empty path.
   const routePath = addLeadingSlash(converted.length > 1 ? converted.replace(/\/+$/, '') : converted) || '/';
   const mount = addLeadingSlash(converted);
+  // Before 12.6.1 Nest compiled `addLeadingSlash(path)` as it is (FIXED_IN.excludeTrailingSlash).
+  const fixed = FIXED_IN.excludeTrailingSlash;
+  const older = mount !== routePath && installedBefore(coreDir, fixed.version);
+  if (older) {
+    const shape = converted === '' ? 'is empty' : 'ends with `/`';
+    return fail(element, `the excluded path ${JSON.stringify(path)} ${shape}: ${fixed.specifier} ${older}, before ${fixed.version}, matches it as written, ${JSON.stringify(mount)}, and so excludes other routes from the prefix than ${fixed.version} and later, which match ${JSON.stringify(routePath)} and which nest-ultrafast reproduces: exclude ${JSON.stringify(routePath)}, or update ${fixed.specifier} to ${fixed.version} or later`, { fix: true });
+  }
   for (const checked of [routePath, mount]) {
     const tokens = parsePathPattern(checked);
     if (typeof tokens === 'string') return fail(element, `\`${path}\` is not a path Nest can exclude: ${tokens}`);
@@ -1799,6 +1820,8 @@ function readBootstrapCode(project, bag) {
     sites: [],
     siteOf: new Map(),
     globalPrefix: null,
+    // The installed `@nestjs/core`, from `NestFactory.create()`.
+    coreDir: null,
     shutdownHooks: [],
     appGets: context.appGets,
     getOf: new Map(),
@@ -2370,6 +2393,7 @@ function bootRegistry(project, bag, state) {
       state.createNode = node;
       const receiver = unwrap(node.expression.expression);
       const coreDir = packageDirOf(resolveSymbol(checker, receiver).declarations[0].getSourceFile().fileName, '@nestjs/core');
+      state.coreDir = coreDir;
       const versionProblem = checkVersions(NEST_CORE, coreDir);
       // Reported, and the rest still read (its own diagnostics count too).
       if (versionProblem) bag.at(node, Code.PACKAGE, versionProblem, { help: NEST_HELP });
@@ -2454,7 +2478,7 @@ function bootRegistry(project, bag, state) {
       }
       switch (method) {
         case 'setGlobalPrefix': {
-          const read = readGlobalPrefix(checker, node, bag);
+          const read = readGlobalPrefix(checker, node, bag, state.coreDir);
           if (!read) throw BOOT_REPORTED;
           state.globalPrefix = { prefix: read.prefix, exclude: read.exclude ?? state.globalPrefix?.exclude ?? [] };
           return boot({ kind: 'site', site: site(node, 'app.setGlobalPrefix()') }, []);

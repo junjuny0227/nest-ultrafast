@@ -1,7 +1,7 @@
 // @nestjs/swagger: its OpenAPI decorators, which only record metadata.
 //
 // Each decorator accepted here was read in the package's source (dist/decorators/*.js,
-// 12.1.3): it calls `Reflect.defineMetadata()` under a `swagger/` key on the class, the
+// 12.1.2 and 12.1.3): it calls `Reflect.defineMetadata()` under a `swagger/` key on the class, the
 // prototype or the method, and returns the target or the descriptor it was given (or
 // nothing), so it never replaces a class or a method. Nothing registers a route, and no
 // key is one Nest, class-validator or class-transformer reads (`createPropertyDecorator`
@@ -26,8 +26,15 @@
 // argument and write metadata on another class), the mapped types (`PartialType` and the
 // others create classes at run time and copy class-validator/class-transformer metadata),
 // and the CLI plugin of `nest build` (index.mjs `checkSwaggerPlugin`).
+//
+// Between 12.1.2 and 12.1.3 the decorators changed only the metadata they record (enum
+// arrays of `@ApiBody`/`@ApiQuery`/`@ApiParam`, nested array types of `@ApiProperty`,
+// `@ApiExtension` on a class, `refs()` honouring `@ApiSchema({ name })`), which no request
+// reads. What runs when a class is defined changed once: `getSchemaPath()` and `refs()`
+// (versions.mjs `FIXED_IN.schemaPathReads`), refused under 12.1.2 where they throw.
 
 import { Problem, literal, unwrap } from './values.mjs';
+import { FIXED_IN, installedBefore, packageDirOf } from '../versions.mjs';
 import ts from 'typescript';
 
 /** Where a decorator may be: `class`, `method`, `property` (a field) or `accessor`. */
@@ -86,9 +93,18 @@ const inert = {
   ApiHideProperty: plain(PROPERTY),
 };
 
+// Every decorator first refuses what throws under an older installed release.
+for (const spec of Object.values(inert)) {
+  const read = spec.read;
+  spec.read = (context, args, node) => {
+    for (const arg of args) olderSchemaReads(context, arg);
+    return read(context, args, node);
+  };
+}
+
 export default {
   specifier: '@nestjs/swagger',
-  versions: ['>=12.1.3 <13.0.0'],
+  versions: ['>=12.1.2 <13.0.0'],
   help: 'nest-ultrafast accepts the decorators of @nestjs/swagger that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiBearerAuth`, `@ApiExcludeEndpoint`, `@ApiExtraModels` and the like) on controllers, route handlers and the fields of DTOs and classes created with `new`, with arguments that only read values that exist when the class is defined; it does not serve the document (`SwaggerModule`)',
   // Swagger's helpers that only compute a string or an object from their arguments.
   topLevel: ['getSchemaPath', 'refs'],
@@ -115,6 +131,82 @@ function allowCall(project, call) {
     call.arguments.length === 1 &&
     isGlobalObject(project, callee.expression)
   );
+}
+
+/**
+ * Under @nestjs/swagger before 12.1.3, `getSchemaPath(X)` reads `.name` of the options of
+ * X's last `@ApiSchema()` (the one written first) and `refs(x, ...)` reads `x.name`, with
+ * no `?.`: a class whose `@ApiSchema()` has no options, or a model that is null or
+ * undefined, makes Node throw a TypeError when the decorator's arguments are evaluated,
+ * while 12.1.3 reads `undefined` and goes on. The build runs no decorator argument, so it
+ * accepts, under the older release, only what is known not to throw: `getSchemaPath()` of
+ * a value that is not a class decorated with `@ApiSchema()`, or of one whose first-written
+ * `@ApiSchema()` takes an object literal, and `refs()` of classes. Types are no proof
+ * (`undefined as unknown as Function`), so the arguments are read as written.
+ */
+function olderSchemaReads(context, node) {
+  const { checker } = context.project;
+  const visit = (n) => {
+    if (ts.isCallExpression(n)) {
+      const resolved = swaggerExport(checker, n.expression);
+      const fixed = FIXED_IN.schemaPathReads;
+      const older = resolved && ['getSchemaPath', 'refs'].includes(resolved.name) && installedBefore(resolved.dir, fixed.version);
+      if (older) {
+        const name = resolved.name;
+        const argument = name === 'getSchemaPath'
+          ? n.arguments.find((a) => !schemaPathSafe(checker, a))
+          : n.arguments.find((a) => !classOf(checker, a));
+        if (argument) {
+          const [why, fix] = name === 'getSchemaPath'
+            ? ['it reads `.name` of the options of the class\'s first `@ApiSchema()`, which are not known here to be an object', 'pass a class whose first `@ApiSchema()` takes an object literal (or a class without one, or a string)']
+            : ['it reads `.name` of each model, which is not known here to be a class', 'pass classes by their names'];
+          context.report(argument, `\`${name}()\` of ${fixed.specifier} ${older}, before ${fixed.version}, may throw a TypeError when the class is defined, as ${why}, while ${fixed.version} and later read \`undefined\` and go on: ${fix}, or update ${fixed.specifier} to ${fixed.version} or later`);
+          return;
+        }
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(node);
+}
+
+/** `{ name, dir }` of an export of the installed @nestjs/swagger that `node` names, or null. */
+function swaggerExport(checker, node) {
+  const callee = unwrap(node);
+  const symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(callee) ? callee.name : callee);
+  const resolved = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  const file = resolved?.declarations?.[0]?.getSourceFile().fileName.split('\\').join('/') ?? '';
+  const dir = packageDirOf(file, '@nestjs/swagger');
+  return dir ? { name: resolved.name, dir } : null;
+}
+
+/** The class declaration `node` names as written (an identifier, through imports), or null. */
+function classOf(checker, node) {
+  const expression = unwrap(node);
+  if (!ts.isIdentifier(expression)) return null;
+  const symbol = checker.getSymbolAtLocation(expression);
+  const resolved = symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+  const declaration = resolved?.valueDeclaration;
+  return declaration && ts.isClassDeclaration(declaration) ? declaration : null;
+}
+
+/**
+ * Whether `getSchemaPath(node)` reads no missing `@ApiSchema()` options: a string or
+ * number literal, or a class whose first-written `@ApiSchema()` (the last one applied)
+ * takes an object literal, or that has none.
+ */
+function schemaPathSafe(checker, node) {
+  const expression = unwrap(node);
+  if (ts.isStringLiteralLike(expression) || ts.isNumericLiteral(expression)) return true;
+  const declaration = classOf(checker, expression);
+  if (!declaration) return false;
+  for (const decorator of ts.getDecorators(declaration) ?? []) {
+    const call = ts.isCallExpression(decorator.expression) ? decorator.expression : null;
+    if (swaggerExport(checker, call ? call.expression : decorator.expression)?.name !== 'ApiSchema') continue;
+    const options = call?.arguments[0];
+    return Boolean(options) && ts.isObjectLiteralExpression(unwrap(options));
+  }
+  return true;
 }
 
 function isGlobalObject(project, identifier) {

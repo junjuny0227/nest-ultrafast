@@ -27,6 +27,12 @@ const CASES: &[(&str, &str, bool)] = &[
     (">=12.1.1 <13.0.0", "13.0.0-beta.1", false),
     (">=12.6.2 <13.0.0", "12.7.0-rc.1", false),
     (">=12.6.2 <13.0.0", "12.6.2-alpha", false),
+    // The floors: Nest core 12.5.0 (e-invoice-eu's), @nestjs/swagger 12.1.2.
+    (">=12.5.0 <13.0.0", "12.5.0", true),
+    (">=12.5.0 <13.0.0", "12.4.9", false),
+    (">=12.5.0 <13.0.0", "12.5.0-rc.1", false),
+    (">=12.1.2 <13.0.0", "12.1.2", true),
+    (">=12.1.2 <13.0.0", "12.1.1", false),
     // Build metadata is ignored.
     (">=12.6.2 <13.0.0", "12.6.2+sha.abc", true),
     (">=12.6.2 <13.0.0", "13.0.0+sha.abc", false),
@@ -105,6 +111,79 @@ fn tested_ranges_run_to_the_next_major_in_the_translator_and_the_frontend() {
     for (index, (spec, expected)) in TESTED_RANGES.iter().enumerate() {
         assert_eq!(is_tested_range(spec), *expected, "translator: {spec:?}");
         assert_eq!(frontend[index], *expected, "frontend: {spec:?}");
+    }
+}
+
+/// `(installed, fixing release, installed before it)`: frontend/lib/versions.mjs
+/// `installedBefore`, which only the frontend reads (`FIXED_IN`).
+const BEFORE: &[(&str, &str, bool)] = &[
+    ("12.5.0", "12.6.1", true),
+    ("12.6.0", "12.6.1", true),
+    ("12.6.1", "12.6.1", false),
+    ("12.6.3", "12.6.1", false),
+    ("13.0.0", "12.6.1", false),
+    // A prerelease of the fixing release comes before it.
+    ("12.6.1-rc.1", "12.6.1", true),
+    ("12.6.1+build.5", "12.6.1", false),
+    ("12.1.2", "12.1.3", true),
+    // Nothing readable installed: the version policy reports that itself.
+    ("", "12.6.1", false),
+    ("12.6", "12.6.1", false),
+];
+
+#[test]
+fn installed_before_a_fixing_release_in_the_frontend() {
+    let cases = serde_json::to_string(BEFORE).unwrap();
+    // `installedBefore` reads the version from a directory: write each one into a scratch
+    // package next to the others.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("installed-before");
+    let _ = std::fs::remove_dir_all(&root);
+    for (index, (version, ..)) in BEFORE.iter().enumerate() {
+        let dir = root.join(index.to_string());
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("package.json"),
+            format!(r#"{{ "name": "x", "version": "{version}" }}"#),
+        )
+        .unwrap();
+    }
+    let installed = frontend(&format!(
+        "(v) => {cases}.map(([, fixed], i) => v.installedBefore({:?} + '/' + i, fixed))",
+        root.display().to_string()
+    ));
+    for (index, (version, fixed, expected)) in BEFORE.iter().enumerate() {
+        let got = &installed[index];
+        if *expected {
+            assert_eq!(got, version, "{version} before {fixed}");
+        } else {
+            assert!(got.is_null(), "{version} before {fixed}: {got}");
+        }
+    }
+    // No directory at all (the package is not installed where Node looks).
+    assert!(frontend("(v) => v.installedBefore(null, '12.6.1')").is_null());
+    // Every fixing release lies inside its package's range, above the floor: below the
+    // floor the range refuses the release anyway, above the ceiling it is not supported.
+    let packages =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../frontend/lib/packages/index.mjs");
+    let packages = packages
+        .canonicalize()
+        .expect("frontend/lib/packages/index.mjs");
+    let fixes = frontend(&format!(
+        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES]; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
+        format!("file://{}", packages.display())
+    ));
+    let fixes = fixes.as_array().unwrap();
+    assert_eq!(fixes.len(), 2, "{fixes:?}");
+    for fix in fixes {
+        let (specifier, version) = (fix[0].as_str().unwrap(), fix[1].as_str().unwrap());
+        let ranges = fix[2].as_array().expect(specifier);
+        assert!(
+            ranges.iter().any(|range| {
+                let range = range.as_str().unwrap();
+                version_matches(range, version) && !range.starts_with(&format!(">={version} "))
+            }),
+            "{specifier} {version} is not above the floor of {ranges:?}"
+        );
     }
 }
 
