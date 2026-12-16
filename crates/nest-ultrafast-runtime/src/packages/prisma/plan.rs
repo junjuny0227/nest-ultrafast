@@ -4,13 +4,15 @@
 //! (`validation.ts`) and maps results to the JSON protocol's tagged values
 //! (`data-mapper.ts`). The plan is the JSON of [`query_compiler::Expression`].
 //!
-//! The nodes reads need are interpreted; the others (`join`, `process`, `diff`,
-//! `transaction`, record initializers) answer [`Failure::Unsupported`] before any SQL
-//! of the plan runs, so a plan either runs exactly as Prisma's or not at all.
+//! The nodes reads need are interpreted (`join` runs its children at once, as
+//! `Promise.all` does); the others (`diff`, `transaction`, record initializers) answer
+//! [`Failure::Unsupported`] before any SQL of the plan runs, so a plan either runs
+//! exactly as Prisma's or not at all.
 
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::task::{Context, Poll};
 
 use serde_json::{Map, Value as J, json};
 
@@ -63,6 +65,9 @@ const MAX_CHUNK: usize = 32766;
 /// evaluated to `new Date(value)`): its time value.
 pub const DATE: &str = "prisma__date";
 
+/// The marker for a `Buffer` adapter-pg returns for a `bytea` column: its bytes.
+pub const BYTES: &str = "prisma__bytes";
+
 type Scope = HashMap<String, J>;
 
 /// `QueryInterpreter.run(plan, { scope: placeholderValues })`.
@@ -85,24 +90,29 @@ fn check(node: &J) -> Result<(), Failure> {
             check(&args["expr"])
         }
         "unique" | "required" | "reverse" => check(args),
-        // `processRecords` with only `reverse` (a negative `take`); pagination, distinct
-        // and nested operations are refused.
         "process" => {
-            let ops = args["operations"].as_object();
-            let only_reverse = ops.is_some_and(|ops| {
-                ops.iter().all(|(key, value)| match key.as_str() {
-                    "reverse" => value.is_boolean(),
-                    "pagination" | "distinct" | "linkingFields" => value.is_null(),
-                    "nested" => value.as_object().is_some_and(Map::is_empty),
-                    _ => false,
-                })
-            });
-            if !only_reverse {
-                return Err(Failure::Unsupported(
-                    "a Prisma query whose plan processes records in memory (cursors, distinct and relations are not supported yet)".into(),
-                ));
-            }
+            check_ops(&args["operations"])?;
             check(&args["expr"])
+        }
+        "join" => {
+            check(&args["parent"])?;
+            for child in args["children"].as_array().into_iter().flatten() {
+                let on = child["on"].as_array();
+                if !on.is_some_and(|on| {
+                    on.iter().all(|pair| {
+                        pair.as_array()
+                            .is_some_and(|p| p.len() == 2 && p.iter().all(J::is_string))
+                    })
+                }) || !child["parentField"].is_string()
+                    || !child["isRelationUnique"].is_boolean()
+                {
+                    return Err(Failure::Unsupported(
+                        "a Prisma join of an unknown shape".into(),
+                    ));
+                }
+                check(&child["child"])?;
+            }
+            Ok(())
         }
         "mapField" => check(&args["records"]),
         "dataMap" | "validate" => check(&args["expr"]),
@@ -112,9 +122,49 @@ fn check(node: &J) -> Result<(), Failure> {
             check(&args["else"])
         }
         other => Err(Failure::Unsupported(format!(
-            "a Prisma query whose plan needs `{other}` (relations, cursors, distinct, nested writes and transactions are not supported yet)"
+            "a Prisma query whose plan needs `{other}` (nested writes and transactions are not supported yet)"
         ))),
     }
+}
+
+/// `InMemoryOps` of the shape the interpreter reproduces: `{ pagination: { cursor,
+/// skip, take } | null, distinct: [field] | null, reverse, linkingFields: [field] |
+/// null, nested: {} }`.
+fn check_ops(ops: &J) -> Result<(), Failure> {
+    let unknown =
+        || Failure::Unsupported("Prisma in-memory record processing of an unknown shape".into());
+    let ops = ops.as_object().ok_or_else(unknown)?;
+    let names = |value: &J| {
+        value.is_null()
+            || value
+                .as_array()
+                .is_some_and(|names| names.iter().all(J::is_string))
+    };
+    for (key, value) in ops {
+        let known = match key.as_str() {
+            "reverse" => value.is_boolean(),
+            "distinct" | "linkingFields" => names(value),
+            "pagination" => {
+                value.is_null()
+                    || value.as_object().is_some_and(|p| {
+                        p.iter().all(|(k, v)| match k.as_str() {
+                            "cursor" => v.is_null() || v.is_object(),
+                            "skip" | "take" => v.is_null() || v.is_number(),
+                            _ => false,
+                        })
+                    })
+            }
+            // Operations on the records of a relation inside each record: the plans of
+            // the query strategy (no `relationJoins`) never have them, and Node applies
+            // them to child records parents share, which the interpreter copies.
+            "nested" => value.as_object().is_some_and(Map::is_empty),
+            _ => false,
+        };
+        if !known {
+            return Err(unknown());
+        }
+    }
+    Ok(())
 }
 
 fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) -> Pending<'a, J> {
@@ -185,19 +235,31 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
                 Ok(serialize_sql(result))
             }
             "process" => {
-                let reverse = args["operations"]["reverse"].as_bool() == Some(true);
-                Ok(match interpret(&args["expr"], scope, queryable).await? {
-                    J::Array(mut items) if reverse => {
-                        items.reverse();
-                        J::Array(items)
-                    }
-                    J::String(_) => {
-                        return Err(Failure::Unsupported(
-                            "records Prisma processes from JSON text".into(),
-                        ));
-                    }
-                    other => other,
-                })
+                let value = interpret(&args["expr"], scope, queryable).await?;
+                let mut ops = args["operations"].clone();
+                evaluate_processing_parameters(&mut ops, scope)?;
+                super::records::process(value, &ops)
+            }
+            "join" => {
+                let parent = interpret(&args["parent"], scope, queryable).await?;
+                if parent.is_null() {
+                    return Ok(J::Null);
+                }
+                let joins: Vec<&J> = args["children"].as_array().into_iter().flatten().collect();
+                // `Promise.all(children.map(...))`: every child starts before any is awaited.
+                let children = all(joins
+                    .iter()
+                    .map(|join| interpret(&join["child"], scope, queryable))
+                    .collect())
+                .await
+                .into_iter()
+                .collect::<Result<Vec<_>, _>>()?;
+                super::records::attach(
+                    parent,
+                    &joins,
+                    children,
+                    args["canAssumeStrictEquality"].as_bool() == Some(true),
+                )
             }
             "reverse" => Ok(match interpret(args, scope, queryable).await? {
                 J::Array(mut items) => {
@@ -252,6 +314,55 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
 
 fn number(x: f64) -> J {
     super::js_number(x)
+}
+
+/// `Promise.all` of plan futures: each is first polled in order, so their statements
+/// take pooled connections in the order Node's would, then all run at once.
+struct All<'a> {
+    pending: Vec<Option<Pending<'a, J>>>,
+    done: Vec<Option<Result<J, Failure>>>,
+}
+
+fn all(futures: Vec<Pending<'_, J>>) -> All<'_> {
+    All {
+        done: futures.iter().map(|_| None).collect(),
+        pending: futures.into_iter().map(Some).collect(),
+    }
+}
+
+impl Future for All<'_> {
+    type Output = Vec<Result<J, Failure>>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        for (slot, done) in this.pending.iter_mut().zip(this.done.iter_mut()) {
+            if let Some(future) = slot
+                && let Poll::Ready(result) = future.as_mut().poll(cx)
+            {
+                *done = Some(result);
+                *slot = None;
+            }
+        }
+        if this.pending.iter().any(Option::is_some) {
+            return Poll::Pending;
+        }
+        Poll::Ready(this.done.iter_mut().filter_map(Option::take).collect())
+    }
+}
+
+/// `evaluateProcessingParameters(ops, scope)`: the cursor's placeholders (`nested`
+/// is empty: [`check_ops`]).
+fn evaluate_processing_parameters(ops: &mut J, scope: &Scope) -> Result<(), Failure> {
+    if let Some(cursor) = ops
+        .get_mut("pagination")
+        .and_then(|p| p.get_mut("cursor"))
+        .and_then(J::as_object_mut)
+    {
+        for value in cursor.values_mut() {
+            *value = evaluate(value, scope)?;
+        }
+    }
+    Ok(())
 }
 
 fn is_empty(value: &J) -> bool {
@@ -697,7 +808,35 @@ fn map_value(value: &J, column: &str, scalar: &J, enums: &J) -> Result<J, Failur
                 .cloned()
                 .ok_or_else(|| mapper_error(format!("Value '{key}' not found in enum '{name}'")))
         }
-        "bytes" => Err(Failure::Unsupported("Prisma Bytes fields".into())),
+        "bytes" => {
+            use base64::Engine as _;
+            let encode = |bytes: &[u8]| {
+                Ok(tagged(
+                    "Bytes",
+                    J::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                ))
+            };
+            match (scalar["encoding"].as_str(), value) {
+                (Some("base64"), J::String(_)) => Ok(tagged("Bytes", value.clone())),
+                (Some("hex"), J::String(text)) if text.starts_with("\\x") => {
+                    match super::records::hex(&text[2..]) {
+                        Some(bytes) => encode(&bytes),
+                        None => Err(Failure::Unsupported(
+                            "a Prisma Bytes value in hex that Node's lenient decoder reads".into(),
+                        )),
+                    }
+                }
+                (Some("array"), _) => match super::records::bytes_of(value) {
+                    Some(bytes) => encode(&bytes),
+                    None => Err(Failure::Unsupported(format!(
+                        "a Prisma Bytes value in column '{column}' that is no byte array"
+                    ))),
+                },
+                _ => Err(Failure::Unsupported(format!(
+                    "a Prisma Bytes value in column '{column}' of this encoding"
+                ))),
+            }
+        }
         other => Err(Failure::Unsupported(format!(
             "the Prisma result type `{other}`"
         ))),

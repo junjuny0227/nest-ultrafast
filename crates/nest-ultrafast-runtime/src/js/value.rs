@@ -351,7 +351,10 @@ impl Object {
                     | ClassRef::Injected(_)
                     // A `Buffer` has its indices, a `Hash` the properties of a stream.
                     | ClassRef::Node(
-                        super::node::NodeObject::Buffer(_) | super::node::NodeObject::Hash(_)
+                        super::node::NodeObject::Buffer(_)
+                            | super::node::NodeObject::Hash(_)
+                            | super::node::NodeObject::Decimal(_)
+                            | super::node::NodeObject::Uint8Array(_)
                     )
             )
         )

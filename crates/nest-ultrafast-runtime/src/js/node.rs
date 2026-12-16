@@ -29,6 +29,76 @@ pub enum NodeObject {
     Url(Box<url::UrlState>),
     /// A `URLSearchParams` ([`super::url`]).
     Params(Box<url::ParamsState>),
+    /// A `Decimal` of Prisma (decimal.js) a query returned: the text its `toString()`
+    /// and `toJSON()` give. It has own properties (`d`, `e`, `s`) and many methods,
+    /// none of which is reproduced.
+    Decimal(String),
+    /// A `Uint8Array` (Prisma's `Bytes`): its bytes.
+    Uint8Array(Vec<u8>),
+}
+
+/// `new Decimal(text)` of Prisma's decimal.js (precision 20, `toExpNeg` -7, `toExpPos`
+/// 21) as its `toJSON()` prints it, for the text Postgres writes a `numeric` in (or a
+/// JavaScript number's): digits with an optional sign, point and exponent, `NaN`,
+/// `Infinity`. `None` for anything else and for a negative zero (whose `toJSON()` and
+/// `toString()` differ; Postgres never writes one).
+pub fn decimal_text(text: &str) -> Option<String> {
+    if matches!(text, "NaN" | "Infinity" | "-Infinity") {
+        return Some(text.to_owned());
+    }
+    let (negative, rest) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    let (mantissa, exponent) = match rest.find(['e', 'E']) {
+        Some(at) => (&rest[..at], rest[at + 1..].parse::<i64>().ok()?),
+        None => (rest, 0),
+    };
+    let (int, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if int.is_empty() && frac.is_empty()
+        || !int.bytes().chain(frac.bytes()).all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    let digits: Vec<u8> = int.bytes().chain(frac.bytes()).collect();
+    let Some(first) = digits.iter().position(|&d| d != b'0') else {
+        return (!negative).then(|| "0".to_owned());
+    };
+    let last = digits.iter().rposition(|&d| d != b'0')?;
+    let significant = std::str::from_utf8(&digits[first..=last]).ok()?;
+    // The exponent of the first significant digit.
+    let e = int.len() as i64 - first as i64 - 1 + exponent;
+    let body = if e <= -7 || e >= 21 {
+        let (head, tail) = significant.split_at(1);
+        let point = if tail.is_empty() {
+            String::new()
+        } else {
+            format!(".{tail}")
+        };
+        format!("{head}{point}e{}{}", if e < 0 { '-' } else { '+' }, e.abs())
+    } else if e < 0 {
+        format!("0.{}{significant}", "0".repeat((-e - 1) as usize))
+    } else {
+        let whole = (e + 1) as usize;
+        if significant.len() <= whole {
+            format!("{significant}{}", "0".repeat(whole - significant.len()))
+        } else {
+            format!("{}.{}", &significant[..whole], &significant[whole..])
+        }
+    };
+    Some(if negative { format!("-{body}") } else { body })
+}
+
+/// A Prisma `Decimal` of `text` ([`decimal_text`]).
+pub fn decimal(text: &str) -> Option<Value> {
+    Some(Value::from_object(Object::node_object(
+        NodeObject::Decimal(decimal_text(text)?),
+    )))
+}
+
+/// A `Uint8Array` of `bytes`.
+pub fn uint8_array(bytes: Vec<u8>) -> Value {
+    Value::from_object(Object::node_object(NodeObject::Uint8Array(bytes)))
 }
 
 #[derive(Clone, Debug)]
@@ -228,6 +298,12 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
         Some(NodeObject::Hash(_)) => Kind::Hash,
         Some(NodeObject::Url(_)) => Kind::Url,
         Some(NodeObject::Params(_)) => Kind::Params,
+        Some(NodeObject::Decimal(_) | NodeObject::Uint8Array(_)) => {
+            return Err(Thrown::unsupported(format!(
+                "`{name}()` of a {}",
+                what(&object.borrow())
+            )));
+        }
         None => unreachable!("called with a Node built-in object"),
     };
     let ported = match kind {
@@ -264,6 +340,8 @@ fn what(object: &Object) -> &'static str {
         Some(NodeObject::Hash(_)) => "`Hash` of node:crypto",
         Some(NodeObject::Url(_)) => "`URL`",
         Some(NodeObject::Params(_)) => "`URLSearchParams`",
+        Some(NodeObject::Decimal(_)) => "Prisma `Decimal`",
+        Some(NodeObject::Uint8Array(_)) => "`Uint8Array`",
         None => "value",
     }
 }
@@ -472,7 +550,15 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
                 })
             }
         }
-        NodeObject::Hash(_) => {
+        NodeObject::Uint8Array(bytes) if name == "length" || name == "byteLength" => {
+            Some(Value::Number(bytes.len() as f64))
+        }
+        NodeObject::Uint8Array(bytes) if key.array_index().is_some() => Some(
+            key.array_index()
+                .and_then(|index| bytes.get(index as usize))
+                .map_or(Value::Undefined, |&b| Value::Number(f64::from(b))),
+        ),
+        NodeObject::Hash(_) | NodeObject::Decimal(_) | NodeObject::Uint8Array(_) => {
             return Some(Err(Thrown::unsupported(format!(
                 "reading `{name}` of a {}",
                 what(object)
@@ -503,6 +589,16 @@ pub fn to_string(object: &Object) -> Option<JsString> {
         NodeObject::Hash(_) => JsString::from("[object Object]"),
         NodeObject::Url(state) => JsString::from(state.href()),
         NodeObject::Params(state) => JsString::from(state.serialize().as_str()),
+        NodeObject::Decimal(text) => JsString::from(text.as_str()),
+        // `%TypedArray%.prototype.toString` is `join()`.
+        NodeObject::Uint8Array(bytes) => JsString::from(
+            bytes
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+                .as_str(),
+        ),
     })
 }
 
@@ -515,6 +611,18 @@ pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
         NodeObject::Hash(_) => Err(Thrown::unsupported(format!("a {} in JSON", what(object)))),
         NodeObject::Url(state) => Ok(Value::str(&state.href())),
         NodeObject::Params(_) => Ok(Value::from_object(Object::new())),
+        NodeObject::Decimal(text) => Ok(Value::str(text)),
+        // A `Uint8Array` has no `toJSON()`: its indices are its enumerable properties.
+        NodeObject::Uint8Array(bytes) => {
+            let mut out = Object::new();
+            for (index, &b) in bytes.iter().enumerate() {
+                out.set(
+                    JsString::from(index.to_string().as_str()),
+                    Value::Number(f64::from(b)),
+                );
+            }
+            Ok(Value::from_object(out))
+        }
     })
 }
 

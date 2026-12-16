@@ -38,6 +38,8 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("findFirstOrThrow", "findFirstOrThrow"),
     ("findMany", "findMany"),
     ("count", "aggregate"),
+    ("aggregate", "aggregate"),
+    ("groupBy", "groupBy"),
 ];
 
 /// node-pg's default pool size.
@@ -261,10 +263,11 @@ pub fn query(args: Vec<Value>) -> Outcome {
     if !client.models.contains_key(&model) {
         return Err(refuse(format!("the Prisma model `{model}`")));
     }
+    let (query, unpack) = serialize_query(&client, &model, &action, &user_args)?;
     let request = json!({
         "modelName": model,
         "action": protocol,
-        "query": serialize_query(&client, &model, &action, &user_args)?,
+        "query": query,
     });
     let parameterized = parameterize_query(&request, &client.graph).map_err(refuse)?;
     let key = super::js_json(&parameterized.query);
@@ -303,7 +306,6 @@ pub fn query(args: Vec<Value>) -> Outcome {
             .get_or_insert_with(|| Pool::with_max(client.config.clone(), client.max)),
     );
     let scope = parameterized.values.into_iter().collect();
-    let count = action == "count";
     let promise = Promise::pending();
     let settle = Arc::clone(&promise);
     io::spawn(
@@ -312,14 +314,11 @@ pub fn query(args: Vec<Value>) -> Outcome {
             plan::run(&plan, scope, &queryable).await
         },
         move |result: Result<J, Failure>| {
-            settle.settle(result.map_err(failure).and_then(|data| {
-                let data = if count {
-                    data["_count"]["_all"].clone()
-                } else {
-                    data
-                };
-                deserialize(&data)
-            }));
+            settle.settle(
+                result
+                    .map_err(failure)
+                    .and_then(|data| deserialize(&unpack.apply(data))),
+            );
         },
     );
     Ok(Value::Promise(promise))
@@ -343,96 +342,282 @@ fn failure(failure: Failure) -> Thrown {
     }
 }
 
-/// `serializeJsonQuery()`'s `query` (`{ arguments, selection }`) for the reads.
-fn serialize_query(client: &Client, model: &str, action: &str, args: &Value) -> Result<J, Thrown> {
-    let entries: Vec<(String, Value)> = match args {
-        Value::Undefined => Vec::new(),
-        Value::Object(object) if object.borrow().is_plain() => object
+/// How the client unpacks the response of an action (the `unpacker` of `count`,
+/// `aggregate` and `groupBy`).
+#[derive(Clone, Copy)]
+enum Unpack {
+    None,
+    /// `count()`: `data._count._all`.
+    CountAll,
+    /// `count({ select })`: `data._count`.
+    CountSelect,
+    /// `aggregate({ _count: true })`: `data._count = data._count._all`.
+    AggregateCount,
+    /// `groupBy({ _count: true })`: the same for every row.
+    GroupByCount,
+}
+
+impl Unpack {
+    fn apply(self, data: J) -> J {
+        let all = |mut row: J| {
+            if let Some(object) = row.as_object_mut() {
+                let count = object
+                    .get("_count")
+                    .map(|count| count["_all"].clone())
+                    .unwrap_or(J::Null);
+                object.insert("_count".into(), count);
+            }
+            row
+        };
+        match self {
+            Unpack::None => data,
+            Unpack::CountAll => data["_count"]["_all"].clone(),
+            Unpack::CountSelect => data["_count"].clone(),
+            Unpack::AggregateCount => all(data),
+            Unpack::GroupByCount => match data {
+                J::Array(rows) => J::Array(rows.into_iter().map(all).collect()),
+                other => other,
+            },
+        }
+    }
+}
+
+/// The own entries of a plain object (`Object.entries`), or a refusal.
+fn plain_entries(value: &Value, what: &str) -> Result<Vec<(String, Value)>, Thrown> {
+    match value {
+        Value::Object(object) if object.borrow().is_plain() => Ok(object
             .borrow()
             .entries()
             .map(|(key, value)| (key.to_string_lossy(), value.clone()))
-            .collect(),
-        _ => return Err(refuse("Prisma query arguments that are no plain object")),
+            .collect()),
+        _ => Err(refuse(format!("{what} that is no plain object"))),
+    }
+}
+
+const AGGREGATES: &[&str] = &["_avg", "_count", "_sum", "_min", "_max"];
+
+/// `serializeJsonQuery()`'s `query` (`{ arguments, selection }`) after the action's
+/// `argsMapper` (`count`, `aggregate` and `groupBy` desugar their arguments into a
+/// `select`), with the unpacker of the action.
+fn serialize_query(
+    client: &Client,
+    model: &str,
+    action: &str,
+    args: &Value,
+) -> Result<(J, Unpack), Thrown> {
+    let mut entries: Vec<(String, Value)> = match args {
+        Value::Undefined => Vec::new(),
+        _ => plain_entries(args, "Prisma query arguments")?,
     };
-    let get = |name: &str| entries.iter().find(|(k, _)| k == name).map(|(_, v)| v);
-    if get("$type").is_some_and(Value::truthy) {
-        return Err(refuse("Prisma query arguments with a `$type` key"));
-    }
-    for name in ["include", "omit"] {
-        if get(name).is_some_and(|v| !matches!(v, Value::Undefined)) {
-            return Err(refuse(format!(
-                "`{name}` in Prisma query arguments (relations and omissions are not supported yet)"
-            )));
-        }
-    }
-    let rest = || {
+    let get = |entries: &[(String, Value)], name: &str| {
         entries
             .iter()
-            .filter(|(k, _)| !matches!(k.as_str(), "select" | "include" | "omit"))
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
     };
-    let mut arguments = Map::new();
+    let mut unpack = Unpack::None;
     if action == "count" {
-        // `count()`'s `desugarUserArgs`: `select: { _count: { select: { _all: true } } }`.
-        if matches!(get("select"), Some(Value::Object(_) | Value::Array(_))) {
-            return Err(refuse(
-                "`count({ select })` (counting fields) is not supported yet",
-            ));
+        if let Some((key, _)) = entries
+            .iter()
+            .find(|(k, _)| AGGREGATES.contains(&k.as_str()))
+        {
+            return Err(refuse(format!("`{key}` in `count()` arguments")));
         }
-        for (key, value) in rest() {
-            if matches!(key.as_str(), "_avg" | "_count" | "_sum" | "_min" | "_max") {
-                return Err(refuse(format!("`{key}` in `count()` arguments")));
+        // `count`'s `desugarUserArgs`: `select` becomes `_count`, else `_count: { _all: true }`.
+        let select = get(&entries, "select");
+        entries.retain(|(k, _)| k != "select");
+        match select {
+            Some(select @ Value::Object(_)) => {
+                entries.push(("_count".into(), select));
+                unpack = Unpack::CountSelect;
             }
-            put_argument(&mut arguments, key, value)?;
+            Some(Value::Array(_) | Value::Null) => {
+                return Err(refuse("`count({ select })` with a list or null"));
+            }
+            _ => {
+                entries.push((
+                    "_count".into(),
+                    Value::object(vec![("_all", Value::Bool(true))]),
+                ));
+                unpack = Unpack::CountAll;
+            }
         }
-        return Ok(json!({
-            "arguments": arguments,
-            "selection": { "_count": { "arguments": {}, "selection": { "_all": true } } },
-        }));
     }
-    for (key, value) in rest() {
+    if matches!(action, "count" | "aggregate" | "groupBy") {
+        // `aggregate`'s `desugarUserArgs` (`groupBy` reuses it): a boolean `_count` is
+        // `{ _all: _count }`; every aggregate is re-wrapped into `select`.
+        if let Some((_, count)) = entries.iter_mut().find(|(k, _)| k == "_count")
+            && let Value::Bool(b) = count
+        {
+            let all = *b;
+            *count = Value::object(vec![("_all", Value::Bool(all))]);
+            if action != "count" {
+                unpack = if action == "groupBy" {
+                    Unpack::GroupByCount
+                } else {
+                    Unpack::AggregateCount
+                };
+            }
+        }
+        if entries.iter().any(|(k, _)| k == "select") {
+            return Err(refuse(format!(
+                "`select` in `{action}()` arguments (Prisma throws a validation error whose text is not reproduced)"
+            )));
+        }
+        let mut select = Object::new();
+        let mut rest = Vec::new();
+        for (key, value) in entries {
+            if AGGREGATES.contains(&key.as_str()) {
+                select.set(
+                    JsString::from(key.as_str()),
+                    Value::object(vec![("select", value)]),
+                );
+            } else {
+                rest.push((key, value));
+            }
+        }
+        if action == "groupBy" {
+            match get(&rest, "by") {
+                Some(Value::Array(keys)) => {
+                    for key in keys.borrow().iter() {
+                        if let Value::String(key) = key {
+                            select.set(key.clone(), Value::Bool(true));
+                        }
+                    }
+                }
+                Some(Value::String(key)) => select.set(key, Value::Bool(true)),
+                _ => {}
+            }
+        }
+        entries = vec![("select".to_owned(), Value::from_object(select))];
+        entries.extend(rest);
+    }
+    let query = field_selection(client, Some(model), &entries)?;
+    Ok((query, unpack))
+}
+
+/// `serializeFieldSelection({ select, include, ...args }, context)`: `model` is the
+/// context's model (`None` below a field that is no relation, as `_count`).
+fn field_selection(
+    client: &Client,
+    model: Option<&str>,
+    entries: &[(String, Value)],
+) -> Result<J, Thrown> {
+    let get = |name: &str| {
+        entries
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.clone())
+            .unwrap_or(Value::Undefined)
+    };
+    let (select, include, omit) = (get("select"), get("include"), get("omit"));
+    let mut arguments = Map::new();
+    for (key, value) in entries {
+        if matches!(key.as_str(), "select" | "include" | "omit") {
+            continue;
+        }
+        if key == "$type" && value.truthy() {
+            return Err(refuse("Prisma query arguments with a `$type` key"));
+        }
         put_argument(&mut arguments, key, value)?;
     }
-    let selection = match get("select") {
-        Some(select) if select.truthy() => explicit_selection(client, model, select)?,
-        _ => json!({ "$composites": true, "$scalars": true }),
+    let selection = if select.truthy() {
+        if include.truthy() || omit.truthy() {
+            return Err(refuse(
+                "`select` beside `include` or `omit` (Prisma throws a validation error whose text is not reproduced)",
+            ));
+        }
+        explicit_selection(client, model, &select)?
+    } else {
+        implicit_selection(client, model, &include, &omit)?
     };
     Ok(json!({ "arguments": arguments, "selection": selection }))
 }
 
-/// `createExplicitSelection()` for scalar fields.
-fn explicit_selection(client: &Client, model: &str, select: &Value) -> Result<J, Thrown> {
-    let Value::Object(object) = select else {
-        return Err(refuse("a Prisma `select` that is no object"));
-    };
-    if !object.borrow().is_plain() {
-        return Err(refuse("a Prisma `select` that is no plain object"));
-    }
-    let fields = client.models[model]["fields"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+/// The field `name` of `model` in the runtime data model.
+fn field<'a>(client: &'a Client, model: Option<&str>, name: &str) -> Option<&'a J> {
+    client.models.get(model?)?["fields"]
+        .as_array()?
+        .iter()
+        .find(|f| f["name"].as_str() == Some(name))
+}
+
+/// The model a relation field points to (`nestSelection`).
+fn nested_model<'a>(client: &'a Client, model: Option<&str>, name: &str) -> Option<&'a str> {
+    let field = field(client, model, name)?;
+    (field["kind"] == "object")
+        .then(|| field["type"].as_str())
+        .flatten()
+}
+
+/// `serializeFieldSelection(value)` of a nested selection value (an object).
+fn nested_selection(
+    client: &Client,
+    model: Option<&str>,
+    key: &str,
+    value: &Value,
+) -> Result<J, Thrown> {
+    let entries = plain_entries(
+        value,
+        &format!("a Prisma selection of `{key}` that is neither `true`, `false` nor an object"),
+    )?;
+    field_selection(client, nested_model(client, model, key), &entries)
+}
+
+/// `createExplicitSelection(select, context)`.
+fn explicit_selection(client: &Client, model: Option<&str>, select: &Value) -> Result<J, Thrown> {
     let mut selection = Map::new();
-    let entries: Vec<(String, Value)> = object
-        .borrow()
-        .entries()
-        .map(|(key, value)| (key.to_string_lossy(), value.clone()))
-        .collect();
-    for (key, value) in entries {
-        let field = fields
-            .iter()
-            .find(|f| f["name"].as_str() == Some(key.as_str()));
-        match value {
-            Value::Bool(false) | Value::Undefined => {
-                selection.insert(key, J::Bool(false));
+    for (key, value) in plain_entries(select, "a Prisma `select`")? {
+        let relation = field(client, model, &key).is_some_and(|f| f["kind"] == "object");
+        let entry = match &value {
+            Value::Bool(false) | Value::Undefined => J::Bool(false),
+            Value::Bool(true) if relation => {
+                field_selection(client, nested_model(client, model, &key), &[])?
             }
-            Value::Bool(true) if field.is_some_and(|f| f["kind"] != "object") => {
-                selection.insert(key, J::Bool(true));
-            }
-            _ => {
-                return Err(refuse(format!(
-                    "`select: {{ {key}: ... }}` (only scalar fields with `true` or `false` are supported yet)"
-                )));
-            }
+            Value::Bool(true) => J::Bool(true),
+            _ => nested_selection(client, model, &key, &value)?,
+        };
+        selection.insert(key, entry);
+    }
+    Ok(J::Object(selection))
+}
+
+/// `createImplicitSelection(context, include, omit)`.
+fn implicit_selection(
+    client: &Client,
+    model: Option<&str>,
+    include: &Value,
+    omit: &Value,
+) -> Result<J, Thrown> {
+    let mut selection = Map::new();
+    if model.is_some_and(|m| client.models.contains_key(m)) {
+        selection.insert("$composites".into(), J::Bool(true));
+        selection.insert("$scalars".into(), J::Bool(true));
+    }
+    if include.truthy() {
+        // `addIncludedRelations`.
+        for (key, value) in plain_entries(include, "a Prisma `include`")? {
+            let field = field(client, model, &key);
+            let entry = match &value {
+                Value::Bool(false) | Value::Undefined => J::Bool(false),
+                _ if field.is_some_and(|f| f["kind"] != "object") => {
+                    return Err(refuse(format!(
+                        "`include` of the scalar field `{key}` (Prisma throws a validation error whose text is not reproduced)"
+                    )));
+                }
+                Value::Bool(true) if field.is_some() => {
+                    field_selection(client, nested_model(client, model, &key), &[])?
+                }
+                Value::Bool(true) => J::Bool(true),
+                _ => nested_selection(client, model, &key, &value)?,
+            };
+            selection.insert(key, entry);
+        }
+    }
+    if omit.truthy() {
+        // `omitFields` (no global omit: the client takes no options).
+        for (key, value) in plain_entries(omit, "a Prisma `omit`")? {
+            selection.insert(key, J::Bool(!value.truthy()));
         }
     }
     Ok(J::Object(selection))
@@ -522,10 +707,33 @@ fn deserialize(value: &J) -> Outcome {
                     .map_err(|_| refuse("a Json value Prisma returns that is no JSON text"))?
             }
             (Some("Enum"), Some(J::String(text))) => Value::str(text),
+            // `new Decimal(value)`: decimal.js of the column's text.
+            (Some("Decimal"), Some(value @ (J::String(_) | J::Number(_)))) => {
+                let text = match value {
+                    J::String(text) => text.clone(),
+                    other => super::js_json(other),
+                };
+                js::node::decimal(&text)
+                    .ok_or_else(|| refuse(format!("the Prisma Decimal value {text:?}")))?
+            }
+            // `new Uint8Array(Buffer.from(value, 'base64'))`.
+            (Some("Bytes"), Some(J::String(text))) => {
+                use base64::Engine as _;
+                js::node::uint8_array(
+                    base64::engine::general_purpose::STANDARD
+                        .decode(text)
+                        .map_err(|_| refuse("a Prisma Bytes value that is no base64"))?,
+                )
+            }
+            // `BigInt(value)`: a primitive the runtime does not have. Its usual fate,
+            // `JSON.stringify` throwing in `res.json()`, answers the same 500.
+            (Some("BigInt"), _) => {
+                return Err(refuse(
+                    "a Prisma BigInt value (JavaScript's bigint is not supported: returning one answers 500 as `JSON.stringify` does)",
+                ));
+            }
             (Some(tag), _) => {
-                return Err(refuse(format!(
-                    "a Prisma {tag} value (BigInt, Decimal and Bytes are not supported yet)"
-                )));
+                return Err(refuse(format!("a Prisma {tag} value")));
             }
             (None, _) => {
                 let mut out = Object::new();

@@ -174,9 +174,18 @@ fn parse(oid: u32, raw: &[u8]) -> Result<J, Failure> {
         }
         // money: the first character dropped.
         790 => J::String(text.chars().skip(1).collect()),
-        17 | 1231 | 1183 | 1182 | 1115 | 1185 | 791 | 199 | 3807 | 1001 | 1561 | 1563 | 143 => {
+        // bytea: pg-types' `parseBytea` of the hex format (`\x...`) into a `Buffer`.
+        17 => match text.strip_prefix("\\x").and_then(super::records::hex) {
+            Some(bytes) => serde_json::json!({ super::plan::BYTES: bytes }),
+            None => {
+                return Err(Failure::Unsupported(
+                    "a Postgres bytea value in the escape format through Prisma".into(),
+                ));
+            }
+        },
+        1231 | 1183 | 1182 | 1115 | 1185 | 791 | 199 | 3807 | 1001 | 1561 | 1563 | 143 => {
             return Err(Failure::Unsupported(format!(
-                "reading a Postgres column of type oid {oid} through Prisma (bytea and arrays are not supported yet)"
+                "reading a Postgres column of type oid {oid} through Prisma (arrays are not supported yet)"
             )));
         }
         _ => {

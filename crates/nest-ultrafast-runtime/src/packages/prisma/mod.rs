@@ -5,7 +5,7 @@
 //! `parameterizationSchema`: [`graph`]), compiled by Prisma's own query compiler, the
 //! `query-compiler` crate of prisma-engines at the engine hash of Prisma 7.10.1's
 //! generated client ([`compiler`]), and the plan is run by a port of Prisma's
-//! interpreter ([`plan`]) over adapter-pg's conversions on the runtime's Postgres
+//! interpreter ([`plan`], [`records`]) over adapter-pg's conversions on the runtime's Postgres
 //! client ([`adapter`]).
 
 pub mod adapter;
@@ -14,6 +14,7 @@ pub mod compiler;
 pub mod graph;
 pub mod parameterize;
 pub mod plan;
+pub mod records;
 
 use serde_json::Value as J;
 

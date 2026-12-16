@@ -32,13 +32,13 @@ const VERSION = '7.10.1';
 const ENGINE = 'd1b3f377ca835d73fd50954a5e22128b9ebdd6b8';
 
 /** The reads translated code may call on a model delegate. */
-const ACTIONS = ['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count'];
+const ACTIONS = ['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count', 'aggregate', 'groupBy'];
 
 /** Members of `PrismaClient` an application class may not replace. */
 const MEMBERS = ['$connect', '$disconnect', '$on', '$transaction', '$queryRaw', '$executeRaw', '$queryRawUnsafe', '$executeRawUnsafe', '$extends', '$use'];
 
 const HELP =
-  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany and count with scalar `where` filters, `select` of scalar fields, `orderBy`, `take` and `skip`';
+  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany, count, aggregate and groupBy with `where` filters (relation filters included), `select`, `include` and `omit` (relations and `_count` nested), `orderBy`, `cursor`, `distinct`, `take` and `skip`';
 
 /** The directory of the generated client a declaration file belongs to, or null. */
 function generatedDirOf(fileName) {
