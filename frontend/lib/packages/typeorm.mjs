@@ -24,6 +24,9 @@
 // (`@InjectRepository(User)`), whose find methods run with the find operators
 // (`In`, `IsNull`, ...) as package functions.
 
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 import ts from 'typescript';
 
 import { compileExpression } from '../handler.mjs';
@@ -48,11 +51,10 @@ const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOr
 const OPERATORS = Object.fromEntries(['In', 'Not', 'IsNull', 'LessThan', 'LessThanOrEqual', 'MoreThan', 'MoreThanOrEqual', 'Like', 'ILike', 'Between', 'Equal', 'And', 'Or'].map((n) => [n, `typeorm.${n}`]));
 
 /** Options of the data source the runtime reproduces (`type` must be `'postgres'`). */
-const SUPPORTED = new Set(['type', 'url', 'host', 'port', 'username', 'password', 'database', 'synchronize', 'migrationsRun', 'logging', 'entities', 'autoLoadEntities', 'retryAttempts', 'retryDelay']);
+const SUPPORTED = new Set(['type', 'url', 'host', 'port', 'username', 'password', 'database', 'synchronize', 'migrationsRun', 'migrations', 'logging', 'entities', 'autoLoadEntities', 'retryAttempts', 'retryDelay']);
 /** Options that must be `false` (or absent), with why. */
 const FALSE_ONLY = {
   synchronize: '`synchronize: true` is not supported: TypeORM would create and alter tables from the entities (its schema builder is not reproduced)',
-  migrationsRun: '`migrationsRun` is not supported yet',
   logging: '`logging` is not supported yet: TypeORM would print every query',
   autoLoadEntities: '`autoLoadEntities` is not supported yet: list the entity classes in `entities`',
 };
@@ -63,7 +65,7 @@ const REFUSED = {
   name: 'named data sources (`name`) are not supported yet',
 };
 
-const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (find options \`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` and no cascades yet); typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
+const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`migrationsRun\` with \`migrations: [MigrationClass, join(__dirname, '<glob>')]\` (migration classes whose \`up()\` runs \`await queryRunner.query('<SQL>')\` statements), \`synchronize\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (find options \`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` and no cascades yet); typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
 
 export default {
   specifier: SPECIFIER,
@@ -94,8 +96,8 @@ export const typeorm = {
   },
   // Calls of these functions are `{ kind: 'package', function }` expressions.
   functions: OPERATORS,
-  // An entity class where the data source's options list it.
-  value: entityClassValue,
+  // An entity class where the data source's options list it, and its migrations.
+  value: (project, node) => entityClassValue(project, node) ?? migrationsValue(project, node),
 };
 
 /** `@InjectDataSource()` (the default data source): its token. */
@@ -123,6 +125,19 @@ function checkOptions(project, node, report, where) {
           if (!entityDeclaration(project, element)) report(element, '`entities` entries must be entity classes (`@Entity()` classes of the application): glob paths and entity schemas are not supported yet');
         }
       }
+    } else if (key === 'migrations') {
+      const list = unwrap(value);
+      if (!ts.isArrayLiteralExpression(list)) {
+        report(value, `\`migrations\` must be an array literal here: ${MIGRATIONS_FORMS}`);
+      } else {
+        for (const element of list.elements) {
+          const entry = unwrap(element);
+          if (!ts.isIdentifier(entry) && !ts.isCallExpression(entry)) report(element, `\`migrations\` entries are ${MIGRATIONS_FORMS}: a path TypeORM would read relative to the working directory is not supported`);
+        }
+      }
+    } else if (key === 'migrationsRun') {
+      const v = literal(project, value);
+      if (!(v instanceof Problem) && typeof v !== 'boolean' && v !== undefined) report(value, '`migrationsRun` must be `true` or `false`');
     } else if (!SUPPORTED.has(key)) {
       report(keyNode, `\`${key}\` is not an option of ${where} that nest-ultrafast supports`);
     } else if (key === 'type') {
@@ -660,6 +675,15 @@ function entityMetadata(project, report) {
     };
     visit(file);
   }
+  // Without entity classes: the version of the typeorm the application installs.
+  if (entities.length === 0 && project.appDir) {
+    try {
+      const dir = path.dirname(createRequire(path.join(project.appDir, 'package.json')).resolve('typeorm/package.json'));
+      if (readVersion(dir)?.startsWith('0.')) legacy = true;
+    } catch {
+      // No typeorm: the registry's version check reports it.
+    }
+  }
   const byName = new Map(entities.map((e) => [e.name, e]));
   const out = [];
   for (const entity of entities) {
@@ -684,4 +708,144 @@ function entityMetadata(project, report) {
     out.push({ name: entity.name, table: entity.table, columns, relations, fields: entity.fields, defineFields: entity.defineFields, initialized: entity.initialized });
   }
   return JSON.stringify({ legacy, entities: out });
+}
+
+// ---------------------------------------------------------------------------------
+// Migrations (M13 T3)
+// ---------------------------------------------------------------------------------
+
+const MIGRATIONS_FORMS = "migration classes of the application or `join(__dirname, '<glob>')` (node:path), whose files export migration classes only";
+
+/** Whether `node` is an entry of the `migrations: [...]` array of data source options (which have a `type`). */
+function inMigrations(node) {
+  const list = node.parent;
+  if (!list || !ts.isArrayLiteralExpression(list)) return false;
+  const property = list.parent;
+  if (!property || !ts.isPropertyAssignment(property)) return false;
+  const name = (key) => key && (ts.isIdentifier(key) || ts.isStringLiteral(key)) ? key.text : null;
+  if (name(property.name) !== 'migrations') return false;
+  return ts.isObjectLiteralExpression(property.parent) && property.parent.properties.some((p) => name(p.name) === 'type');
+}
+
+/**
+ * The value of an entry of `migrations: [...]`: a migration class, or `join(__dirname,
+ * '<glob>')` resolved here against the compiled files of the program, as the package
+ * value `typeorm.migrations` with the migrations' JSON (`{ name, timestamp, queries }`).
+ */
+function migrationsValue(project, node) {
+  if (!inMigrations(node)) return undefined;
+  const found = ts.isCallExpression(node) ? globMigrations(project, node) : ts.isIdentifier(node) ? classMigrations(project, node) : null;
+  if (!found) return undefined;
+  if (found.problem) return found;
+  return { kind: 'package', function: 'typeorm.migrations', args: [{ kind: 'string', value: JSON.stringify(found.migrations) }] };
+}
+
+function classMigrations(project, node) {
+  const declaration = resolveSymbol(project.checker, node)?.declarations?.find(ts.isClassDeclaration);
+  if (!declaration || declaration.getSourceFile().isDeclarationFile) return { problem: `\`migrations\` entries are ${MIGRATIONS_FORMS}` };
+  const migration = readMigration(declaration);
+  return migration.problem ? migration : { migrations: [migration] };
+}
+
+/** Where TypeScript writes the JavaScript of a source file. */
+function outputOf(program, file) {
+  const commandLine = { options: program.getCompilerOptions(), fileNames: [file.fileName], errors: [] };
+  const js = ts.getOutputFileNames(commandLine, file.fileName, !ts.sys.useCaseSensitiveFileNames).find((name) => /\.[cm]?js$/.test(name));
+  return (js ?? file.fileName.replace(/\.([cm]?)ts$/, '.$1js')).split(path.sep).join('/');
+}
+
+/** A glob of TypeORM's `importClassesFromDirectories` as a regular expression (`*`, `**`, `?`). */
+function globPattern(glob) {
+  if (/[{}[\]!]/.test(glob)) return null;
+  let out = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*') {
+      out += glob[i + 2] === '/' ? '(?:[^/]+/)*' : '.*';
+      i += glob[i + 2] === '/' ? 2 : 1;
+    } else if (c === '*') out += '[^/]*';
+    else if (c === '?') out += '[^/]';
+    else out += c.replace(/[.+^$()|\\]/g, '\\$&');
+  }
+  return new RegExp(`^${out}$`);
+}
+
+/** `join(__dirname, '<glob>', ...)`: the migration classes of the compiled files the glob matches. */
+function globMigrations(project, call) {
+  const { checker, program } = project;
+  const callee = resolveSymbol(checker, unwrap(call.expression));
+  const declaration = callee?.declarations?.[0];
+  const isJoin = callee?.name === 'join' && declaration && /[\\/]@types[\\/]node[\\/]/.test(declaration.getSourceFile().fileName);
+  const [first, ...rest] = call.arguments.map(unwrap);
+  const isDirname = first && ts.isIdentifier(first) && first.text === '__dirname' && (resolveSymbol(checker, first)?.declarations ?? []).every((d) => d.getSourceFile().isDeclarationFile);
+  if (!isJoin || !isDirname || !rest.every((a) => ts.isStringLiteral(a) || ts.isNoSubstitutionTemplateLiteral(a)) || !program) {
+    return { problem: `\`migrations\` entries are ${MIGRATIONS_FORMS}` };
+  }
+  if (call.getSourceFile().impliedNodeFormat === ts.ModuleKind.ESNext) return { problem: '`__dirname` does not exist in an ECMAScript module: Node throws a ReferenceError' };
+  const dir = path.posix.dirname(outputOf(program, call.getSourceFile()));
+  const glob = path.posix.join(dir, ...rest.map((a) => a.text));
+  const pattern = globPattern(glob);
+  if (!pattern) return { problem: `the migrations glob \`${glob}\` uses braces, brackets or negation, which are not supported yet` };
+  const migrations = [];
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || file.fileName.includes('/node_modules/') || !pattern.test(outputOf(program, file))) continue;
+    for (const statement of file.statements) {
+      const exported = (ts.getModifiers(statement) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+      if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || (ts.isImportDeclaration(statement)) || (ts.isExportDeclaration(statement) && statement.isTypeOnly)) continue;
+      if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement) || (exported && !ts.isClassDeclaration(statement))) {
+        return { problem: `the migration file \`${path.basename(file.fileName)}\` that \`${glob}\` matches exports something else than migration classes (TypeORM would instantiate every exported function)` };
+      }
+      if (exported) {
+        const migration = readMigration(statement);
+        if (migration.problem) return migration;
+        migrations.push(migration);
+      }
+    }
+  }
+  return { migrations };
+}
+
+/**
+ * A migration class: an optional `name = '<literal>'` field and `up(queryRunner)` whose
+ * statements are `await queryRunner.query('<SQL>')` (`down()` is never run at startup).
+ */
+function readMigration(declaration) {
+  const fail = (message) => ({ problem: `${message} (migration \`${declaration.name?.text ?? 'anonymous'}\`; nest-ultrafast runs migration classes whose \`up(queryRunner)\` consists of \`await queryRunner.query('<SQL>')\` statements)` });
+  if (!declaration.name) return fail('anonymous migration classes are not supported');
+  if (declaration.heritageClauses?.some((c) => c.token === ts.SyntaxKind.ExtendsKeyword)) return fail('migration classes that extend another class are not supported');
+  let name = declaration.name.text;
+  let queries = null;
+  for (const member of declaration.members) {
+    const memberName = member.name && ts.isIdentifier(member.name) ? member.name.text : null;
+    if ((ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword)) return fail('static members are not supported');
+    if (ts.isConstructorDeclaration(member)) return fail('a constructor is not supported');
+    if (ts.isPropertyDeclaration(member)) {
+      if (!member.initializer) continue;
+      const value = unwrap(member.initializer);
+      if (memberName === 'name' && (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value))) {
+        if (value.text !== '') name = value.text;
+        continue;
+      }
+      return fail(`the field \`${member.name.getText()}\` with a value is not supported`);
+    }
+    if (ts.isMethodDeclaration(member) && memberName === 'up') {
+      const [param] = member.parameters;
+      if (!param || !ts.isIdentifier(param.name) || member.parameters.length !== 1 || !member.body) return fail('`up()` takes the query runner');
+      queries = [];
+      for (const statement of member.body.statements) {
+        const awaited = ts.isExpressionStatement(statement) && ts.isAwaitExpression(unwrap(statement.expression)) ? unwrap(unwrap(statement.expression).expression) : null;
+        const call = awaited && ts.isCallExpression(awaited) ? awaited : null;
+        const target = call && ts.isPropertyAccessExpression(call.expression) ? call.expression : null;
+        const sql = call?.arguments.length === 1 ? unwrap(call.arguments[0]) : null;
+        if (!target || !ts.isIdentifier(target.expression) || target.expression.text !== param.name.text || target.name.text !== 'query' || !sql || !(ts.isStringLiteral(sql) || ts.isNoSubstitutionTemplateLiteral(sql))) {
+          return fail(`\`${statement.getText().slice(0, 60)}\` in \`up()\` is not supported`);
+        }
+        queries.push(sql.text);
+      }
+    }
+  }
+  if (queries === null) return fail('a migration class needs `up(queryRunner)`');
+  const timestamp = Number.parseInt(name.slice(-13), 10);
+  if (!timestamp || Number.isNaN(timestamp)) return fail(`\`${name}\` migration name is wrong: TypeORM wants a JavaScript timestamp appended`);
+  return { name, timestamp, queries };
 }

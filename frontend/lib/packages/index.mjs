@@ -316,11 +316,12 @@ export function packageFunctionOf(checker, callee) {
 
 /**
  * An expression a registered package reads as a value of its own (`value(project, node)`:
- * typeorm's entity classes in `entities: [...]`), or undefined.
+ * typeorm's entity classes in `entities: [...]`, its migrations in `migrations: [...]`),
+ * `{ problem }` for a form of it that is not supported, or undefined.
  */
-export function packageValueOf(checker, node) {
+export function packageValueOf(checker, node, program) {
   for (const pkg of PACKAGES) {
-    const value = pkg.value?.({ checker }, node);
+    const value = pkg.value?.({ checker, program }, node);
     if (value) return value;
   }
   return undefined;

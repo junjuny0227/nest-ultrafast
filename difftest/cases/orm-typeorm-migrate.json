@@ -1,0 +1,26 @@
+[
+ {
+  "name": "the migrations' table and rows",
+  "method": "GET",
+  "path": "/items"
+ },
+ {
+  "name": "TypeORM's migrations table: one record per migration, in timestamp order",
+  "method": "GET",
+  "path": "/migrations"
+ },
+ {
+  "name": "an entity saved into the migrated table",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"new\"}"
+ },
+ {
+  "name": "rows at the end",
+  "method": "GET",
+  "path": "/items"
+ }
+]

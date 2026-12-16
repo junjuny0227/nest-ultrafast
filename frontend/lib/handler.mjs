@@ -1642,7 +1642,8 @@ class Compiler {
     }
     if (node.text === 'undefined' && symbol && !symbol.declarations?.length) return { kind: 'undefined' };
     // A value a package reads as its own (typeorm's entity class in `entities: [...]`).
-    const packaged = packageValueOf(this.checker, node);
+    const packaged = packageValueOf(this.checker, node, this.program);
+    if (packaged?.problem) throw new Unsupported(node, packaged.problem, undefined, Code.PACKAGE);
     if (packaged) return packaged;
     const binding = this.moduleBinding(node, symbol);
     if (binding) return binding;
@@ -2285,6 +2286,10 @@ class Compiler {
     for (const arg of node.arguments) {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
+    // A call a package reads as a value of its own (typeorm's `join(__dirname, glob)` in `migrations`).
+    const packaged = packageValueOf(this.checker, node, this.program);
+    if (packaged?.problem) throw new Unsupported(node, packaged.problem, undefined, Code.PACKAGE);
+    if (packaged) return packaged;
     const callee = unwrap(node.expression);
     const response = this.responseRoot(node);
     if (response) return this.responseCall(node, response);

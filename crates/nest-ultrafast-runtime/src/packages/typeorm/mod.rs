@@ -37,6 +37,7 @@
 
 mod entity;
 mod find;
+mod migrate;
 mod persist;
 
 use std::sync::Arc;
@@ -66,6 +67,7 @@ const OPTIONS: &[&str] = &[
     "database",
     "synchronize",
     "migrationsRun",
+    "migrations",
     "logging",
     "entities",
     "autoLoadEntities",
@@ -109,6 +111,8 @@ struct Settings {
     config: Config,
     database_known: bool,
     entities: Vec<String>,
+    /// `migrationsRun: true`, with the migrations listed.
+    migrations: Option<Vec<migrate::Migration>>,
 }
 
 /// An option's value, `None` for absent or `undefined`.
@@ -168,12 +172,7 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
         }
         _ => return Err(refuse("TypeORM options without `type: 'postgres'`")),
     }
-    for key in [
-        "synchronize",
-        "migrationsRun",
-        "logging",
-        "autoLoadEntities",
-    ] {
+    for key in ["synchronize", "logging", "autoLoadEntities"] {
         match option(options, key)? {
             None | Some(Value::Bool(false)) => {}
             Some(_) => {
@@ -183,6 +182,36 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
             }
         }
     }
+    let mut listed = Vec::new();
+    match option(options, "migrations")? {
+        None => {}
+        Some(Value::Array(items)) => {
+            let items = items.borrow().clone();
+            for item in &items {
+                match migrate::of(item)? {
+                    Some(found) => listed.extend(found),
+                    None => {
+                        return Err(refuse(
+                            "a TypeORM `migrations` entry that is no migration class (paths are read at build time from `join(__dirname, '<glob>')` only)",
+                        ));
+                    }
+                }
+            }
+        }
+        Some(_) => return Err(refuse("TypeORM `migrations` that are no array")),
+    }
+    let migrations = match option(options, "migrationsRun")? {
+        None | Some(Value::Bool(false)) => None,
+        Some(Value::Bool(true)) => {
+            migrate::check(&mut listed)?;
+            Some(listed)
+        }
+        Some(_) => {
+            return Err(refuse(
+                "a TypeORM `migrationsRun` option that is no boolean",
+            ));
+        }
+    };
     let entities = match option(options, "entities")? {
         None => Vec::new(),
         Some(Value::Array(items)) => {
@@ -275,6 +304,7 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
         },
         database_known,
         entities,
+        migrations,
     })
 }
 
@@ -364,6 +394,7 @@ impl DataSource {
             config,
             database_known,
             entities: names,
+            migrations,
         } = settings(options)?;
         // `buildMetadatas()`: each listed class once, in the order listed.
         let mut entities: Vec<Arc<Entity>> = Vec::new();
@@ -388,6 +419,7 @@ impl DataSource {
             }
         }
         let uuid = entities.iter().any(|e| e.columns.iter().any(|c| c.uuid));
+        let legacy = metadata.legacy;
         let pool = Pool::new(config);
         let startup = {
             let pool = Arc::clone(&pool);
@@ -402,11 +434,23 @@ impl DataSource {
                     statements.push("SELECT * FROM current_database()");
                 }
                 statements.push("SELECT * FROM current_schema()");
+                let mut schema = String::new();
                 for statement in statements {
-                    if let Err(error) = connection.simple(statement).await {
-                        let broken = matches!(error, QueryError::Io(_));
-                        pool.release(connection, broken);
-                        return Err(error);
+                    match connection.simple(statement).await {
+                        Ok(results) => {
+                            if let Some(Some(bytes)) = results
+                                .first()
+                                .and_then(|r| r.rows.first())
+                                .and_then(|row| row.first())
+                            {
+                                schema = String::from_utf8_lossy(bytes).into_owned();
+                            }
+                        }
+                        Err(error) => {
+                            let broken = matches!(error, QueryError::Io(_));
+                            pool.release(connection, broken);
+                            return Err(error);
+                        }
                     }
                 }
                 pool.release(connection, false);
@@ -422,6 +466,18 @@ impl DataSource {
                     return Err(QueryError::Io(message));
                 }
                 pool.release(connection, false);
+                // `runMigrations()` (`migrationsRun`).
+                if let Some(migrations) = &migrations {
+                    migrate::run(&pool, &schema, legacy, migrations)
+                        .await
+                        .map_err(|error| match error {
+                            QueryError::Db(error) => QueryError::Unsupported(format!(
+                                "a migration that failed ({}): @nestjs/typeorm would log the error with its stack and retry (`retryAttempts`, `retryDelay`)",
+                                error.message()
+                            )),
+                            other => other,
+                        })?;
+                }
                 Ok::<(), QueryError>(())
             }
         };

@@ -1,0 +1,27 @@
+{
+  "name": "orm-typeorm-migrate-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app (CommonJS): TypeOrmModule.forRootAsync() options from a helper function with migrationsRun: true and migrations given as a class and as a __dirname glob (join(__dirname, '../migrations/*.js')): TypeORM's migrations table, the pending migrations' queryRunner.query() statements and their records run at startup, in one transaction. difftest/cases/orm-typeorm-migrate.db.json gives it a database (difftest/db.mjs).",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/typeorm": "12.0.3",
+    "pg": "8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "typeorm": "1.1.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

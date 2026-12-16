@@ -288,6 +288,10 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
             Value::String(name) => class_value(&name.to_string_lossy()),
             _ => return Err(refuse("an entity class value without a name")),
         },
+        "migrations" => match arg(0) {
+            Value::String(json) => super::migrate::value(&json.to_string_lossy()),
+            _ => return Err(refuse("migrations without their JSON")),
+        },
         "In" => operator_value("in", arg(0), true, true),
         "Not" => operator_value("not", arg(0), true, false),
         "IsNull" => operator_value("isNull", Value::Undefined, false, false),
