@@ -121,7 +121,7 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 
 ```bash
 $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
-{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+{"status":"supported","modules":3,"controllers":8,"providers":3,"routes":26,"packages":[]}
 ```
 
 An unsupported app gives `"status":"unsupported"`, the stage and every diagnostic with its location; see [machine-readable output](./diagnostics#machine-readable-output). The project is loaded the way `nest build` loads it: `tsconfig.build.json` (else `tsconfig.json`), plus `sourceRoot` and `entryFile` from `nest-cli.json` (defaults `src` and `main`); since 0.3.0, also `tsConfigPath`, solution-style tsconfigs, the entry mapped back from the build output and Nest monorepo projects ([`NU0008`](./diagnostics#nu0008)). It is type-checked with nest-ultrafast's own TypeScript 6.0.3; since 0.3.0, the tsconfig of an app that installs TypeScript 5 is read with TypeScript 5's defaults and rules, so an app whose own `tsc` passes gets past [`NU0000`](./diagnostics#nu0000) (in 0.2.1 it could stop there).
@@ -171,12 +171,12 @@ nest-ultrafast: listening on port 3000
 
 ## When the build fails
 
-An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `d09acd1`):
+An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `4582fe2`, M15 on `main`):
 
 ```txt
-error[NU0006]: `app.enableVersioning();` is not supported yet
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)
   --> src/cats.controller.ts:10:12
    = help: M2 translates class fields, method calls on `this` and method calls on injected providers

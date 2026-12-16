@@ -191,8 +191,9 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
 - `querystring.rs`: `req.query` with Node's `querystring.parse` (Express 5's `"simple"`
   parser): repeated keys become arrays, `+` is a space, malformed escapes fall back to
   Node's lenient decoder.
-- `body.rs`: Nest's default `json()` and `urlencoded({ extended: true })` parsers. They run
-  for every request before routing: `type-is` content-type matching, charsets, the 100kb
+- `body.rs`: Nest's default `json()` and `urlencoded({ extended: true })` parsers (since
+  M15 also the application's `json`/`urlencoded`/`text`/`raw` parsers with body-parser 2's
+  options, `rawBody`, under paths). They run before routing: `type-is` content-type matching, charsets, the 100kb
   limit, the strict JSON mode (and its rewritten V8 message), an empty body as `{}`.
 - `request.rs`: what `@Param`, `@Query`, `@Body` and `@Headers` read, including Node's
   rules for repeated request headers (`cookie` joined with `; `, `user-agent` first wins,
@@ -222,7 +223,8 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   (`(err, req, res, next)`); errors are `http-errors` objects, errors Nest maps
   (`SyntaxError`, the router's `URIError`) or thrown exceptions.
 - `packages/`: what supported packages do at run time, one module each
-  ([Packages](#packages)). `packages/serve_static` is `@nestjs/serve-static`'s Express
+  ([Packages](#packages)); since M15 `packages/cookie_parser.rs`, cookie-parser 1.4
+  ported. `packages/serve_static` is `@nestjs/serve-static`'s Express
   loader: serve-static 2.2.1 and `send` 1.2.1 (index files, extensions, dotfiles,
   `ETag`/`Last-Modified`/`Cache-Control`, conditional requests, ranges, `HEAD`, path
   traversal), the `index.html` fallback and the missing-file handler.
@@ -263,10 +265,17 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   behind the runtime's default cargo feature `prisma` ([below](#prisma-7-m14)).
 - `cors.rs`: the `cors` middleware (2.8) that Nest's Express adapter mounts for
   `app.enableCors()` and the `cors` option, before the body parsers.
+- `boot.rs` (M15): the application value `NestFactory.create()` returns and the methods
+  of `app` as operations of the binary, the state they build and the checks at `listen()`
+  ([The bootstrap as application code](#the-bootstrap-as-application-code-m15)).
+- `settings.rs` (M15): Express's settings (`trust proxy` with ports of proxy-addr 2.0.8,
+  ipaddr.js 1.9.1 and forwarded 0.2.0, `x-powered-by`, `etag`, `query parser`) and the
+  headers application middleware leaves for every later reply.
 - `log.rs`: Nest's `Logger` as far as the binary writes its lines: `ConsoleLogger`'s
   reading of the arguments, the levels (`Logger.overrideLogger()`, `NEST_LOG_LEVEL`),
   the `bufferLogs` buffer and its flush, and the request hook `@nestjs/observe` uses to
-  end a line with the trace id.
+  end a line with the trace id; since M15 also the application's own logger, whose
+  methods it calls as `@nestjs/common`'s `Logger` does.
 - `signal.rs`: `app.enableShutdownHooks()`. The signal handler (installed with
   `signal(2)`) only writes the signal's number to a socket pair; the accept loop reads
   it, stops accepting and runs Nest's `close(signal)`: `onModuleDestroy`,
@@ -289,8 +298,9 @@ them runs at build time. What it reads splits into what is known when the applic
 built and what only the started binary knows:
 
 - **At build time**: the root module, the enhancers of `useGlobal*()`, the global prefix
-  and its exclusions, the CORS options, the `NestFactory.create()` options, the shutdown
-  signals, the `.catch()` handler's exit status. They must be literals or `const`s of
+  and its exclusions, the CORS options (since M15 they may be computed at startup), the
+  `NestFactory.create()` options, the shutdown signals, the `.catch()` handler's exit
+  status. They must be literals or `const`s of
   literals (`isPure`), so the build can fold them; the prefix in particular is part of
   every route's path, which the translator joins once. A prefix from `process.env` or
   `ConfigService` is a diagnostic that says so. Rejected: building the route table when
@@ -329,7 +339,222 @@ Three choices, and what they replaced:
   real Nest; Nest's `[InstanceLoader]`/`[RoutesResolver]` lines describe Nest's own work,
   which the binary does not do ([known differences](diagnostics.md#known-differences)).
   A logger object (pino, an application class) would run code the build does not
-  translate, so it is a diagnostic.
+  translate, so it is a diagnostic. Since M15 the application's own logger class is
+  translated code, and Nest's lines go to it where their order is fixed
+  ([below](#the-applications-own-logger-m15)).
+
+### The bootstrap as application code (M15)
+
+The statement reader above describes a bootstrap as a list of forms. The real-app corpus
+showed how far that reaches: in the M14 measurement (`57473f4`), 21 of the 41 measured
+apps stopped at `main.ts`, most of them on ordinary code around the calls (a `setupApp(app)` helper, `if
+(config.swagger)`, `let app; try { ... }`, `createApp()` in another file, a listen
+callback). M15 changes what the bootstrap is instead of adding forms.
+
+**What Nest does, in fixed phases.** Whatever code surrounds them, Nest's startup has two
+fixed points. `NestFactory.create(M, options)` scans the module graph from `M`, creates
+every instance and logs the `InstanceLoader` lines. `app.listen()` runs `init()`: the
+lifecycle hooks, the `cors` option (`applyOptions`), the default body parsers
+(`registerParserMiddleware`), the modules' middleware, the router, Nest's not-found and
+error handlers; then `server.listen()`, the callback on `'listening'`, and only then does
+its promise resolve. Everything else in `main.ts` is ordinary asynchronous JavaScript that
+Node runs once.
+
+**The design: the bootstrap is application code, and `app` is a value.**
+
+- **Frontend.** The entry file's executable statements become one async function (IR
+  `bootstrap.entry`), compiled by the same compiler as method bodies, in a boot mode.
+  `bootstrap()`, `setupApp(app)` and `createApp()`, in any file of the application, are
+  ordinary top-level functions (`Op::CallFunction`). So `if`, `try`, `let`, loops,
+  destructuring and closures in `main.ts` are whatever the language subset already
+  supports, and a diagnostic of bootstrap code is reported statement by statement.
+- **`NestFactory.create(M, options)`** is IR `nestCreate`, LIR `Op::Boot`, runtime
+  `boot::create()`: the backend's create hook (the logger options, `Container::create`)
+  runs at that point of the code and returns a `ClassRef::App` value. `M` and the options
+  that decide the container (`logger`, `bufferLogs`, `abortOnError`, `instrument`) are
+  fixed when the binary is built, since the module graph is read from `M` then; a `cors`
+  option may be computed at startup.
+- **`app.<method>(...)`**, on a value whose type is Nest's application
+  (`INestApplication`, `NestExpressApplication`), is IR `app`, LIR `Op::Boot { call }`
+  (`BootCall`), runtime `boot::call()`: one implementation both backends share. The
+  methods are of two kinds:
+  - **values at startup**: `enableCors(options)` (read as the `cors` middleware reads
+    them; an `origin` function stays refused), `listen(port, host, callback)` (any value
+    expression, Node's `server.listen()` rules), `get(Token)`, `resolve(Token)`,
+    `getUrl()`, `useLogger()`, `flushLogs()`, Express's settings, parsers, static files
+    and middleware;
+  - **build-time facts checked at run time**: `useGlobalPipes/Guards/Interceptors(new
+    X())`, `setGlobalPrefix(prefix)` and `enableShutdownHooks()` shape the routes and
+    their enhancer chains, which the binary fixes when it is built. Each call site is
+    fixed at build, as before; at `listen()` the runtime checks that every site ran
+    exactly once, in source order, and otherwise refuses the start, naming the site
+    (status 1). `if (flag) app.useGlobalInterceptors(...)` therefore works when the branch
+    runs and is a located startup refusal when it does not.
+- **`listen()`.** The backend's listen hook builds the routes (what `main()` did before),
+  binds, spawns the accept loop on the `io` runtime, runs the callback, then resolves. Code
+  after `await app.listen()` runs before any request is served, because the bootstrap
+  holds the realm as Node's loop would be busy with it. After the entry function settles,
+  the process serves until it is stopped.
+- **ExceptionsZone.** In Nest a synchronous method of the application that throws is
+  logged by `ExceptionHandler` and ends the process with status 1, or is rethrown under
+  `abortOnError: false` (`createExceptionZone` in `nest-factory.js`). In the subset only
+  values computed at startup can throw there (a `trust proxy` address proxy-addr refuses, a
+  `limit` bytes cannot read); the binary ends the start with status 1 and its own line.
+- **Failed starts.** A rejection of the entry function is Node's unhandled rejection
+  (status 1), or what the `.catch()` handler does.
+
+The statement reader stays for the forms it reads, so the apps and scenarios proven with
+it before M15 run unchanged; a bootstrap it does not describe goes through the new path.
+Both share the runtime's create and listen phases. IR 23 → 24, LIR 17 → 18.
+
+Rejected:
+
+1. **Growing the statement pattern**: splitting the bootstrap at `create` and `listen`
+   into a before and an after function. It cannot follow `createApp()`, `let app; try {
+   app = await NestFactory.create(...) }`, `listen()` in a helper or a branch, or a listen
+   callback: each puts a split point inside other code.
+2. **Inlining the helpers at build time** (partial evaluation of the bootstrap). Branches
+   over values known only at startup (the environment, configuration) need a second
+   interpreter beside the compiler, which duplicates it.
+3. **Making the globals and the prefix dynamic.** Routes, enhancer chains and prefixed
+   paths are fixed by the translator and the wiring check at build; a router built at
+   startup would be a milestone of its own. A global prefix computed at startup stays
+   refused, as the owner decided for M15.
+
+**Registration order.** Express runs its stack in the order things were mounted, and so
+does the binary (`dispatch::Stage`). What the application mounts while the bootstrap runs
+(`app.use()`, `useBodyParser()`, `useStaticAssets()`, `enableCors()`, parsers through
+`app.use(json())`) goes first, in call order; Express's settings apply to every request.
+`init()` then adds, in Nest's order: the `cors` option, Nest's default JSON and urlencoded
+parsers (each skipped when the application mounted a parser of that name, anywhere, as
+`isMiddlewareApplied` decides), the modules' middleware, the routes, and Nest's not-found
+and error handlers.
+
+**A lesson: a guard that outlived its statement.** Create and listen run hooks while the
+bootstrap holds the realm, so B1 made the realm re-entrant per thread. Its
+`realm::released(f)` took the held guard into a local, ran `f` (the wait for I/O), then
+relocked; the guard moved into that local stayed alive until the end of the function, so
+every wait for I/O kept the realm locked. An I/O completion (a callback that enters the
+realm) ran only when it won the short unlock window before the relock, sometimes only
+after node-pg's 10-second idle timer ended the wait. Every local gate passed; the daily
+drift workflow on `e007012` caught it, because `orm-typeorm-root` took 10 seconds to its
+first accept and its statement log lost the pool's `Terminate`. The fix (`220cd1e`) drops
+the guard before `f` runs, and `realm::tests::released_frees_the_realm_for_other_threads`
+(another thread must enter the realm while it is released; with the old body it fails
+after 5 seconds) keeps it. Two things to keep: a guard moved into a binding lives to the
+end of the binding's scope, not of the statement; and a timing bug can show only as a
+different statement log, which is one reason the difftest compares it.
+
+### Express's layer (M15)
+
+`app.set()`, `enable()` and `disable()` (on `app` or on
+`app.getHttpAdapter().getInstance()`), the body parsers and `useStaticAssets()` are read by
+the boot mode of the compiler and become `BootCall`s; their values may be computed at
+startup. Express reads its settings per request, and so does `settings.rs`: `trust proxy`
+(a boolean, a hop count, an address list with proxy-addr's names, CIDR and netmask forms)
+decides `@Ip()`, `req.ip`, `req.ips`, `req.protocol`, `req.secure` and `req.hostname`
+through ports of proxy-addr 2.0.8, ipaddr.js 1.9.1 and forwarded 0.2.0; `x-powered-by`
+applies to every reply (404s, CORS, static files, `@Res()`); `etag` and `query parser`
+change `res.send` and `req.query`. The parsers reuse `body.rs` with body-parser 2.4's
+options (`limit` read as bytes 3.1 reads it); with `rawBody: true` Nest's `verify`, which
+keeps `req.rawBody`, is on the parsers Nest creates (its defaults and `useBodyParser()`),
+not on the application's own `express.json()`, as in Nest. `useStaticAssets()` is
+`express.static`, reusing `packages/serve_static`.
+
+As with CORS, these are ports compared with Express, not configurations of a Rust
+library: a setting changes several observable things at once (`trust proxy` changes the
+protocol, the host and the address), and the difftest compares each. `query parser
+'extended'` (qs's nested objects) is refused: a port of qs is its own piece of work, and
+urlencoded bodies with bracket keys already answer a logged 500 for the same reason.
+
+### The application's own logger (M15)
+
+`app.useLogger(app.get(AppLogger))` (or `await app.resolve(AppLogger)`) makes `log.rs`
+send every line to the provider's methods, called by name as `@nestjs/common`'s `Logger`
+calls them (`Target::App`): an instance's `log(message, ...params, context)`, the static
+methods' arguments unchanged, `debug`, `verbose` and `fatal` only if the class has them.
+Nest's own startup lines go to it too: `Starting Nest application...`, the
+`InstanceLoader` lines, `RoutesResolver`'s and `RouterExplorer`'s lines (computed when the
+binary is built, in translate's `nest.rs`, `route_lines`: container order, the global
+prefix, excluded routes, controllers without routes) and `Nest application successfully
+started`, in Nest's order.
+
+The hard part is the `InstanceLoader` lines. Nest logs `<Module> dependencies
+initialized` from inside `createInstances()`'s `Promise.all` over the modules, so their
+order is the order in which Nest's injector settles each module's promises, not the
+container's order. Measured against real Nest 12.6.3 with a scratch harness:
+`AppModule { imports: [MC, Empty] }` with a dependency chain MC → MB → MA logs MA, Empty,
+MB, MC, AppModule; the same modules imported flat log AppModule, Empty, MA, MB, MC; an
+async factory with two `await`s in MA gives AppModule, Z, MA, MB. So the design supports
+the application's logger exactly where the lines it receives come in an order Nest fixes:
+`useLogger()` after `NestFactory.create()` without `bufferLogs` (the `InstanceLoader`
+lines were written by Nest's default logger before), and `bufferLogs: true` in an
+application of one module (one `InstanceLoader` line). The forms where several modules'
+`InstanceLoader` lines reach the application's logger, a logger object as the `logger`
+option and `bufferLogs` with more than one module, are refused at the call with that
+reason.
+
+Rejected:
+
+1. **A port of the injector's schedule**, tick for tick (`injector.js` is 1,132 lines in
+   Nest 12.6.3, with barriers and deferred loads). It is exact only for the version it was
+   written against, and every Nest release could move it.
+2. **Running Nest's injector at build time on a stub of the module graph** to record the
+   order. An async factory's timing (two `await`s above) changes the order, and the build
+   cannot run the application's factories.
+3. **Writing the lines in container order.** That is a silently different answer.
+
+A logger that extends `ConsoleLogger` is refused as well: `super.log()` prints Nest's own
+line format, which the binary writes in its own form, and its protected hooks
+(`getTimestamp()`, ...) are not reproduced. Nest hands `ExceptionsHandler`'s entry for an
+error that is no `HttpException` to the logger as the error object; the binary has no such
+object to give, so it answers the 500 as usual and writes its own line instead (a [known
+difference](diagnostics.md#known-differences)).
+
+### Application middleware, helmet and cookie-parser (M15)
+
+`app.use([path, ]fn)` (also on the Express instance) is LIR `BootCall::Use { mounts,
+params }`, which mounts runtime `dispatch::Stage::Use` with `Middleware::App` (a function
+of the application), `Headers` (helmet) or `Cookies` (cookie-parser). The function runs as
+translated code with Express's objects:
+
+- **One request object.** One `Request::express` per request, made when the first
+  middleware runs, is the middleware's `req` and `res`, and the route's request adopts it
+  (`Request::adopt`): the same JavaScript object, so what middleware sets (`req.user`,
+  `req.tag`) is there for `@Req()` and guards, and `req.body` follows the parsers. Under a
+  mount path, `req.url` is relative to it, as router 2's `trimPrefix` makes it.
+- **Headers for every later reply.** What middleware sets or removes is the starting point
+  of every reply after it: the route's, Nest's 404 and error replies, static files, CORS
+  preflights (`settings::base_scope`, read by `init_headers()`; a pending reply's closure
+  enters the scope again).
+- **`next()` must be the last thing the function does.** `next()` is `BootCall::Next`,
+  recorded in a thread-local slot that the stage loop reads when the function returns.
+  Express runs the rest of the stack inside `next()`, so code after it would run after the
+  route; the frontend accepts `next()` only in tail position (`isTail`) and refuses the
+  rest. Rejected: suspending the function at `next()` and resuming it when the stack
+  returns, which the VM and the native backend would both need for one form the corpus
+  barely writes. `next(new X())` compiles to `try { throw new X() } catch (e) { next(e) }`,
+  so the error is exactly what `throw` makes; a throw or a rejected promise is `next(err)`,
+  as router 2's `Layer` treats it.
+- **helmet is run when the application is built.** helmet 8 with options known at build
+  is a pure function of its options: its middleware sets and removes the same headers on
+  every request. The frontend runs the helmet the application installed, with those
+  options, on a fake `res` that records `setHeader`/`removeHeader` and a `Proxy` `req`
+  that flags any read (which would make the result depend on the request, and is refused);
+  the runtime replays the recorded changes (`BootCall::Helmet { headers }`). That is exact
+  by construction and follows the installed release. Rejected: porting helmet's
+  middlewares (a reimplementation to keep in step with every release, for headers whose
+  values are constants anyway), and running JavaScript at request time (the binary has no
+  JavaScript engine; see the [JS-interop spike](design/js-interop-spike.md)).
+- **cookie-parser is ported.** Its result depends on each request's `Cookie` header, so
+  it cannot be recorded: `packages/cookie_parser.rs` ports cookie 0.7.2's `parse`,
+  cookie-signature 1.0's HMAC-SHA256 and the `j:` JSON cookies, and
+  `runtime/tests/cookie_parser.rs` compares it with Node's cookie-parser on 4,000
+  generated headers with both secret forms.
+- **Middleware of other packages** is refused, each with its reason: compression (its
+  bytes come from Node's zlib, and comparing them decompressed would change the
+  difftest's normalization, which is the owner's call), express-rate-limit (counters and
+  `RateLimit-*` headers across requests), morgan, pino-http and nestjs-pino.
 
 ## Guards, interceptors and pipes
 
@@ -1626,10 +1851,10 @@ dropped:
   the registry's `factories`); an instrument without `ObserveModule` imported is
   accepted, because real Nest then shows nothing either (measured);
 - an option given with Nest 12's default value changes nothing and is accepted:
-  `autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`,
-  `preview: false`, `rawBody: false`, `return503OnClosing: false` and `snapshot: false`
-  (checked in `@nestjs/core`: e.g. `appOptions.bodyParser !== false`,
-  `!!appOptions.rawBody`, `autoFlushLogs ?? true`);
+  `autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`,
+  `return503OnClosing: false` and `snapshot: false` (checked in `@nestjs/core`: e.g.
+  `autoFlushLogs ?? true`); since M15 `bodyParser` and `rawBody` take either value
+  ([Express's layer](#expresss-layer-m15));
 - since 0.3.0, `abortOnError` with either value (a failed start ends with status 1 either
   way: Nest logs and exits, or the rejection of `bootstrap()` is unhandled), `bufferLogs`
   with either value, `logger` as an array of levels, `true` or `false`, and `cors` as
@@ -1642,8 +1867,9 @@ dropped:
 
 `logger` is the one a real app is most likely to pass. Until `log.rs` reproduced
 `ConsoleLogger`'s levels, it was rejected, because log levels would have filtered lines
-that were already different; a logger object still is, because it runs code the build
-does not translate.
+that were already different. A logger object still is, since M15 for another reason:
+Nest writes the `InstanceLoader` lines through it in the order its injector settles each
+module, which is not reproduced ([The application's own logger](#the-applications-own-logger-m15)).
 
 ### Why it looks like this
 
@@ -2242,20 +2468,20 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 48 apps match real Nest in engine
-mode (4259/4259 cases at `57473f4`, the default `nest new` app, the three
+Everything the native backend runs: in difftest, all 54 apps match real Nest in engine
+mode (4383/4383 cases at `920252b`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
-M13 apps and, since 0.8.0, the four Prisma apps of M14, the database apps with their
-statement logs and table dumps included), and so do the 16 wiring errors, the 3
-shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 8
-runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
+M13 apps, since 0.8.0 the four Prisma apps of M14 and, on `main`, the six bootstrap apps
+of M15, the database apps with their statement logs and table dumps included), and so do
+the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 68
+startup scenarios and the 10 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
 default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, also measured again at `57473f4` (after M14)
+in the frontend, 21 of them in their modules, measured again at `920252b` (after M15)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an

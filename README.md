@@ -71,7 +71,13 @@ extends `PrismaClient` with `@prisma/adapter-pg`, model reads with relations and
 aggregates, writes, raw SQL, `PrismaClientKnownRequestError` and interactive
 transactions, each query compiled by Prisma's own query compiler, linked into the binary
 ([what M14 changed](#roadmap)). That raised the Rust version nest-ultrafast builds with
-from 1.88 to 1.89. If the app uses
+from 1.88 to 1.89. **M15, on `main` and not released yet**, reads the bootstrap in
+`main.ts` as application code: the application `NestFactory.create()` returns is a value
+that helpers take and return, with branches, `try`, `createApp()`, the listen callback
+and CORS options computed at startup; Express settings (`trust proxy`, ...), body
+parsers, `rawBody` and static files; the application's own LoggerService; and
+application middleware with helmet and cookie-parser, each exactly like Nest on Node or
+refused precisely ([what M15 changed](#roadmap)). If the app uses
 something nest-ultrafast cannot translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -111,22 +117,27 @@ refusals; Prisma (285) then led what was left. M14 (0.8.0, re-measured at `57473
 took them from **836 to 762**: canvhq, on Prisma 7.10.1, went from 149 to 82 (84 Prisma
 sites cleared against an estimate of 67, 21 surfaced), and openclockwork's Prisma 6.19.3
 sites are now precise version refusals (279 to 272), which lead what is left (183 of the
-762).
+762). M15 (on `main`, re-measured at `920252b`) worked on `main.ts` itself: **21** of the
+41 apps now get past it into their modules (7 before), so their module diagnostics are
+counted for the first time (the 40 apps without twenty: 1,211 to 11,300), and the
+diagnostics of the bootstrap went from 322 to 296; Swagger setup, which M16 builds, now
+leads them.
 Behind that, packages dominate: a median of **20** packages per app that nest-ultrafast does
 not reproduce (`@nestjs/schedule` in 24 of the 41 apps, `@nestjs/throttler` in 18). The
 real-app corpus and `check --json` are new in 0.3.0.
 
 The
-[differential test](docs/difftest.md) runs **48** apps written for it, the default
+[differential test](docs/difftest.md) runs **54** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
-**4259/4259** cases (the six TypeORM and four Prisma apps also on every statement sent to
-Postgres and on the tables' contents afterwards), plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
+**4383/4383** cases (the six TypeORM and four Prisma apps also on every statement sent to
+Postgres and on the tables' contents afterwards), plus **68/68** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
-shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **8/8** runs of the
+shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **10/10** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **404** tests (all at `57473f4`,
-macOS arm64, Node.js 26.13.0).
+(`--native`). `cargo test --workspace` runs **414** tests (all at `920252b`, M15's last
+build commit, macOS arm64, Node.js 26.15.0; the six new apps also under Node.js 22.24.0,
+CI's).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
 it with no Rust toolchain, on Linux and macOS, builds the
@@ -314,7 +325,7 @@ pre-commit hook:
 
 ```text
 $ ./target/debug/nest-ultrafast check --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
-error[NU0006]: `app.enableVersioning();` is not supported yet
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
   --> src/main.ts:6:3
 ...
 error: could not translate .../crates/nest-ultrafast-cli/tests/fixtures/unsupported (9 errors)
@@ -327,17 +338,17 @@ and the supported packages it uses; an unsupported one gives the stage that repo
 (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`,
 `line`, `column`, and `help` when there is one; a usage or environment problem gives
 `"status":"error"` and the message. Run on this checkout (`./target/debug/nest-ultrafast`
-at `d09acd1`, macOS arm64, 2026-12-15):
+at `4582fe2`, M15 on `main`, macOS arm64, 2026-12-17):
 
 ```text
 $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap        # exit 0
-{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+{"status":"supported","modules":3,"controllers":8,"providers":3,"routes":26,"packages":[]}
 $ ./target/debug/nest-ultrafast check --json --app difftest/apps/nest-new         # exit 0
-{"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
+{"status":"supported","modules":2,"controllers":1,"providers":1,"routes":1,"packages":["@nestjs/observe"]}
 $ ./target/debug/nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
+{"status":"unsupported","stage":"frontend","diagnostics":[{"code":"NU0006","message":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet","file":"src/main.ts","line":6,"column":3,"help":"the application `NestFactory.create()` returns is a value: ..."},{"code":"NU0004","message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)","file":"src/cats.controller.ts","line":10,"column":12,"help":"..."}, ...]}
 $ ./target/debug/nest-ultrafast check --json --app /nonexistent-dir                # exit 2
-{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+{"status":"error","error":"no application at /nonexistent-dir: No such file or directory (os error 2)"}
 ```
 
 The unsupported output is one line with all 9 diagnostics; two are shown here, with the
@@ -452,7 +463,7 @@ To check everything the way CI does:
 cargo test --workspace                                 # unit and end-to-end tests (needs npm ci)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-node difftest/run.mjs                                  # = npm run difftest; all 48 apps against real Nest, engine mode
+node difftest/run.mjs                                  # = npm run difftest; all 54 apps against real Nest, engine mode
 node difftest/run.mjs --native                         # the same with build --native
 node difftest/run.mjs hello-world                      # one app
 node difftest/wiring.mjs                               # NU0009 against Nest's startup errors (add --native for the native build)
@@ -602,12 +613,12 @@ The CLI's test fixture [`crates/nest-ultrafast-cli/tests/fixtures/unsupported`](
 collects constructs that are not supported. The build stops before anything is lowered
 or built, in either mode, and prints every problem it found (an excerpt of the 9, from
 `./target/debug/nest-ultrafast check --app crates/nest-ultrafast-cli/tests/fixtures/unsupported`
-at `6ddc6c5`; `build` prints the same, word for word):
+at `4582fe2`, M15 on `main`; `build` prints the same, word for word):
 
 ```text
-error[NU0006]: `app.enableVersioning();` is not supported yet
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them
 ...
 error[NU0002]: wildcards, optional parts and parameters inside a segment are not supported yet
   --> src/cats.controller.ts:13:8
@@ -778,11 +789,11 @@ written down.
 | [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
 | [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of the default build: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
-| [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs` (the `cors` middleware of `app.enableCors()`), `server.rs` (hyper), `io.rs` (the one tokio runtime, database I/O), `pg/` (a Postgres client that behaves like node-pg), `signal.rs`, `env.rs` (`process.env`), `log.rs` (Nest's `Logger` and its levels), `packages/` |
+| [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs` (the `cors` middleware of `app.enableCors()`), `server.rs` (hyper), `io.rs` (the one tokio runtime, database I/O), `pg/` (a Postgres client that behaves like node-pg), `signal.rs`, `env.rs` (`process.env`), `log.rs` (Nest's `Logger` and its levels, since M15 also the application's own logger), `boot.rs` (M15: the application value, `NestFactory.create()` and `app.*` as operations), `settings.rs` (M15: Express's settings, `trust proxy` with proxy-addr), `packages/` (since M15 also cookie-parser) |
 | [`frontend/`](frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`, reads a TypeScript 5 app's tsconfig with TypeScript 5's rules), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
-| [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `startup.mjs` (what `main.ts` does at startup), `logs.mjs` (the application's `Logger` lines), `apps/<app>/` (31 unchanged Nest apps, 30 with cases), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
+| [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `startup.mjs` (what `main.ts` does at startup), `logs.mjs` (the application's `Logger` lines), `apps/<app>/` (55 unchanged Nest apps, 54 with cases), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
 | [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine\|native\|both`), `cases/`, generated `results.json` |
-| [`corpus/real/`](corpus/real/README.md) | The real-app corpus: 42 GitHub apps pinned by commit in `apps.toml` (fetched into the gitignored `corpus/.cache/real`), `run.mjs` (fetch, Nest 11 bump, install, `check --json`, the app's own `tsc` where the check stops at `NU0000`), `attribute.mjs`, `analyze.mjs` (the ranked blockers), `test.mjs`, generated `results.json` |
+| [`corpus/real/`](corpus/real/README.md) | The real-app corpus: 42 GitHub apps pinned by commit in `apps.toml` (fetched, since M15, into a cache outside the repository: `~/.cache/nest-ultrafast/corpus-real`, or `NEST_ULTRAFAST_REAL_CACHE`, `XDG_CACHE_HOME` or `run.mjs --cache <dir>`; `corpus/.cache/real` before), `run.mjs` (fetch, Nest 11 bump, install, `check --json`, the app's own `tsc` where the check stops at `NU0000`), `attribute.mjs`, `analyze.mjs` (the ranked blockers), `test.mjs`, generated `results.json` |
 | [`bench/`](bench/README.md) | The benchmark of Node, native and engine builds: `run.mjs`, `config.json`, `results/` |
 | [`compat/`](compat/README.md) | Plan for porting nestjs/nest's own tests; nothing ported yet |
 | [`spikes/js-interop/`](spikes/js-interop/README.md) | The JS-interop spike's prototype: QuickJS, Boa and V8 in a Rust host against Node, its own Cargo workspace, outside CI ([report](docs/design/js-interop-spike.md)) |
@@ -804,13 +815,13 @@ listed fails the build with a located diagnostic.
 | Area | Supported |
 |---|---|
 | Application shape | `@Module` with `imports`/`exports`/`providers`/`controllers`, re-exports, `@Global()`; `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`; `NestFactory.create(AppModule, options?)` + `app.listen(port, host?)`; the default app of `nest new` as it is scaffolded |
-| Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. Since 0.4.0 (M10): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses |
+| Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. Since 0.4.0 (M10): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses. Since M15 (on `main`): `@Ip()` and `req.ip`/`ips`/`protocol`/`secure`/`hostname` under the application's `trust proxy` |
 | Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. Since 0.4.0 (M10): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers. Since 0.5.0 (M11): a caught error's `message`, `name`, `String(e)` and printing it with `Logger` or `console`, exact or refused at run time |
 | Classes (M10, since 0.4.0) | Constructor bodies, getters, static fields and methods, inheritance between the application's classes |
 | DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks. Since 0.5.0 (M11): factories that call methods of the class instances they inject (`(config: ConfigService) => ...`) |
 | Async | `async`/`await`, `Promise.resolve()`, `Promise.all()`, `setTimeout` inside `new Promise`, V8's microtask order; since 0.6.0 (M12), `Promise.allSettled()` and `Promise.race()` |
 | Pipeline | Pipe classes, `ValidationPipe` with class-validator DTOs, guards with `Reflector`, interceptors with RxJS `map`/`tap`, at global, class, method and parameter level, in Nest's order |
-| Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table) |
+| Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table). Since M15 (on `main`): the bootstrap as application code, `app` a value that helpers take and return, branches, `try`, `createApp()`, the listen callback, CORS options computed at startup; Express settings, body parsers, `rawBody`, `useStaticAssets()`; the application's own LoggerService; `app.use()` middleware, helmet and cookie-parser |
 | Serialization | `ClassSerializerInterceptor` with `@Exclude()`, `@Expose()`, `@Transform()`; `randomUUID()` of `node:crypto` |
 | OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+` |
 | Authentication (M11, since 0.5.0) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
@@ -1200,6 +1211,53 @@ The `prisma-client` (TypeScript) generator, other `PrismaClient` options, `$exte
 `$transaction([...])`, a query inside `Promise.all([...])`, BigInt results and reading a
 Prisma error's text stay diagnostics or logged 500s.
 
+**M15, on `main` (not released yet): the bootstrap as application code.** The M15 scope report
+counted 456 diagnostics in the bootstrap code of the real-app corpus (317 visible, the
+others behind TypeScript errors), most of them code the statement reader of 0.3.0 did not
+describe. M15 compiles the bootstrap like any other
+code of the application, and makes the application a value
+([docs/architecture.md](docs/architecture.md#the-bootstrap-as-application-code-m15) has
+the design and the rejected alternatives,
+[docs/diagnostics.md](docs/diagnostics.md#nu0006-unsupported-bootstrap) the full list).
+Each slice has difftest apps and `difftest/startup.mjs` scenarios of its own, compared with
+real Nest 12.6.3 in both modes:
+
+- **The bootstrap as code** (`bootstrap-code`): the entry file's statements are one async
+  function, `bootstrap()` and the functions it calls (in any file) are ordinary functions,
+  and `NestFactory.create()` and the methods of `app` are operations of the binary, run
+  where the code calls them. A helper that takes `app` (`setupApp(app)`), `createApp()`
+  returning it, `let app` assigned in a `try`, `if`, loops and destructuring, a call before
+  `bootstrap()`, `require.main === module`, `bootstrap().then(() => ...)`, `new
+  ExpressAdapter()`, `app.listen(port, host, callback)` with any value, and
+  `enableCors(options)` with options computed at startup. What shapes the routes
+  (`useGlobal*()`, `setGlobalPrefix()`, `enableShutdownHooks()`) is still fixed when the
+  binary is built: each such call must run exactly once, in source order, before
+  `listen()`, or the start fails naming the call.
+- **Express's layer** (`express-settings`, `express-defaults`): `app.set()`, `enable()`,
+  `disable()` (also on `app.getHttpAdapter().getInstance()`) of `trust proxy` (a port of
+  proxy-addr 2.0.8), `x-powered-by`, `etag` and `query parser`; `@Ip()`, `req.ip`,
+  `req.ips`, `req.protocol`, `req.secure`, `req.hostname`; `bodyParser: false`, `rawBody:
+  true`, `app.useBodyParser()` and `app.use([path, ]json|urlencoded|text|raw(options))`
+  with body-parser 2's options; `app.useStaticAssets(path, options)`. They mount in call
+  order, before what `init()` adds.
+- **The application's own logger** (`bootstrap-app-logger`, `-routes`):
+  `app.useLogger(app.get(AppLogger))` or `await app.resolve(AppLogger)`; Nest's `Logger`
+  then calls its methods as `@nestjs/common` does, Nest's own startup lines included
+  (`NestFactory`, `InstanceLoader`, `RoutesResolver`, `RouterExplorer`,
+  `NestApplication`), also replayed from `bufferLogs` in a one-module application.
+- **Application middleware** (`middleware`): `app.use([path, ]fn)` of the application's
+  functions (`(req, res, next)` and `(err, req, res, next)`, `async` too, `next()` last),
+  with the request object the route gets later and the headers it sets on every later
+  reply; helmet 8, run when the application is built with its literal options and
+  replayed on every request; cookie-parser 1.4, ported (cookies, signed cookies, `j:`
+  cookies) and compared with Node on 4,000 generated headers.
+
+Other HTTP adapters, `process.argv` and `process.on()`, Sentry and OpenTelemetry setup,
+compression, express-rate-limit, pino and morgan middleware, a global prefix computed at
+startup, `query parser` `'extended'`, a logger object as the `logger` option, exception
+filters and versioning stay located diagnostics, each with its reason. Swagger setup is
+M16's.
+
 </details>
 
 ### Supported packages
@@ -1216,6 +1274,8 @@ Prisma error's text stay diagnostics or logged 500s.
 | `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13, since 0.7.0; typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`, pg `>=8.21.0 <9.0.0`) | `TypeOrmModule.forRoot()`/`forRootAsync()` once, `type: 'postgres'`, `url` or `host`/`port`/`username`/`password`/`database`, `entities: [...]`, `migrationsRun` with migration classes or a `join(__dirname, '<glob>')`; `DataSource` (by type or `@InjectDataSource()`) and its `query()`; entity classes with columns, primary and date columns and relations; `forFeature()`, `@InjectRepository()`; `find*`, `count*`, `exists*`, `create`, `merge`, `save`, `insert`, `update`, `delete`; `createQueryBuilder()` with selects, where strings and parameters, joins of relations, ordering, paging, `getMany`/`getOne`/`getCount`/`getManyAndCount`/`getRaw*` and builder writes. Statements, values and errors as TypeORM and node-pg give them, per installed major | Other drivers, TLS, `synchronize`/`logging`, named data sources, `relations` and `*JoinAndSelect`, cascades, `transaction()`, `upsert`/`softDelete`/`remove`, column `transformer`s, `DataSource.getRepository()` | `difftest/apps/orm-typeorm-basic` (25 cases), `-root` (5), `-read` (47), `-write` (37), `-migrate` (4), `-qb` (48), each plus the statement log and the table dump; typeorm 0.3.31 and pg 8.21.0 by pair runs |
 | `@prisma/client` `7.10.1` exactly (M14, since 0.8.0; `prisma`, the generated client (`clientVersion` 7.10.1, engine `d1b3f37`) and `@prisma/adapter-pg` 7.10.1 exactly, pg `>=8.21.0 <9.0.0`) | The prisma-client-js generator's client on Postgres; a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, `$connect`/`$disconnect`; `await` (or `return` from an async function) of `findUnique(OrThrow)`, `findFirst(OrThrow)`, `findMany`, `count`, `aggregate`, `groupBy`, `create`, `createMany`, `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete`, `deleteMany` with `where`, `select`, `include`, `omit`, `orderBy`, `cursor`, `distinct`, `take`, `skip` and nested writes; Decimal and Bytes values; `PrismaClientKnownRequestError`; raw SQL (`$queryRaw`, `$executeRaw`, `*Unsafe`, `Prisma.sql`/`join`/`raw`); `$transaction(callback, options)` with `tx`. Each query compiled by Prisma's query compiler and run as adapter-pg runs it | The `prisma-client` generator, other `PrismaClient` options and adapters, `$extends`/`$on`, `$transaction([...])`, nested `tx.$transaction()`, queries in `Promise.all([...])`, BigInt results, a Prisma error's text, Prisma 6 and older (refused by version) | `difftest/apps/orm-prisma-read` (34 cases), `-relations` (60), `-write` (54), `-tx` (25), each plus the statement log and the table dump |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
+| `helmet` `>=8.0.0 <9.0.0` (M15, on `main`) | `app.use([path, ]helmet(options))` with options known when the application is built: the build runs the installed helmet with them, records the headers its middleware sets and removes, and the binary makes the same changes on every request it sees | options computed at startup or holding functions (a CSP directive computed per request), options that make helmet throw (its message is quoted), the single middlewares (`helmet.frameguard()`), helmet 9 | `difftest/apps/middleware` (part of its 38 cases) |
+| `cookie-parser` `>=1.4.7 <2.0.0` (M15, on `main`; cookie `>=0.7.2 <0.8.0`, cookie-signature `>=1.0.6 <1.1.0`) | `app.use([path, ]cookieParser(secret))` with a string, a list of strings or no secret, computed at startup too: `req.cookies` (cookie 0.7's `parse`), `req.signedCookies` (HMAC-SHA256 `s:` values, `false` when tampered), JSON cookies (`j:`), `req.secret`; ported, compared with Node on 4,000 generated headers (`tests/cookie_parser.rs`) | `cookieParser(secret, options)` (cookie's `decode`), `res.cookie(..., { signed: true })` | `difftest/apps/middleware` (part of its 38 cases) |
 
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
 option of a supported one); Prisma 6.x and 5.x fail with `NU0010` naming the installed
@@ -1234,7 +1294,11 @@ mime-types 3.0.2 and mime-db 1.54.0 stay exact: the runtime's Content-Type table
 generated from them. Since M14, `@prisma/client`, `prisma` and `@prisma/adapter-pg` are
 exact too (7.10.1): the binary links the query compiler of the one engine the 7.10.1
 client ships (`d1b3f37`) and a port of that client's TypeScript, and the generated client
-is checked for that version and engine. A daily drift workflow
+is checked for that version and engine. Since M15, what Express runs for the
+application's settings, parsers and static files is checked where the bootstrap uses it:
+body-parser `>=2.4.0 <3.0.0` (bytes `>=3.1.2 <4.0.0`, raw-body `>=3.0.2 <4.0.0`, qs
+`>=6.17.2 <7.0.0`), proxy-addr `>=2.0.8 <3.0.0` (forwarded `>=0.2.0 <0.3.0`, ipaddr.js
+`>=1.9.1 <2.0.0`), and serve-static and send as for `@nestjs/serve-static`. A daily drift workflow
 ([`.github/workflows/drift.yml`](.github/workflows/drift.yml),
 [`scripts/ci/drift.mjs`](scripts/ci/drift.mjs)) installs the newest version inside every
 range and runs the difftest in both modes, so a release that answers differently turns
@@ -1307,6 +1371,17 @@ the call site, so reading or printing it answers a logged 500 and an unhandled o
 the binary's log line instead of Nest's `ExceptionsHandler` entry; raw SQL refuses
 `int8` and array columns; and a query on a transaction whose timeout's `ROLLBACK` is on
 the way is refused at once, where Node waits for the rollback first (the same P2028).
+M15 adds, for the bootstrap: a call that shapes the routes (`useGlobal*()`,
+`setGlobalPrefix()`, `enableShutdownHooks()`) inside a branch that does not run, or that
+runs twice, ends the start with status 1 naming the call, where Nest would start with
+other routes; a value Express or proxy-addr throws for (a `trust proxy` address, a body
+`limit`) ends the start with the binary's own line about it as well as status 1; with the
+application's own logger, Nest's `ExceptionsHandler` entry for an error that is no
+`HttpException` (Nest hands the logger the error object) is the binary's own line, and a
+logger that throws while a request runs is reported, not propagated; and application
+middleware that waits for I/O or a timer before `next()`, never calls `next()` nor sends,
+calls `next()` after sending, or is an error middleware given an Express or body-parser
+error answers a logged 500 where Node would go on.
 
 ### Differential test
 
@@ -1365,21 +1440,29 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `orm-prisma-relations` (`include`, nested `select`, relation filters, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, 0.8.0 | 62/62 |
 | `orm-prisma-write` (writes, nested writes, value generators, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
 | `orm-prisma-tx` (interactive transactions: isolation levels, `maxWait`, `timeout`, rollbacks) | M14, 0.8.0 | 27/27 |
-| **total** | | **4259/4259** |
+| `bootstrap-code` (the bootstrap as code: `setupApp(app)`, `createApp()`, a global interceptor in a branch, CORS computed at startup) | M15, `main` | 14/14 |
+| `express-settings` (`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, parsers under paths, `useStaticAssets()`) | M15, `main` | 47/47 |
+| `express-defaults` (settings on the Express instance, `query parser` off, the application's own JSON parser replacing Nest's) | M15, `main` | 16/16 |
+| `bootstrap-app-logger` (the application's own logger with `bufferLogs`, `app.resolve()`) | M15, `main` | 4/4 |
+| `bootstrap-app-logger-routes` (the application's own logger in two modules, Nest's route lines with a prefix) | M15, `main` | 5/5 |
+| `middleware` (`app.use()` of functions, path mounts, `next(err)`, error middleware, helmet, cookie-parser) | M15, `main` | 38/38 |
+| **total** | | **4383/4383** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
 `node difftest/observe.mjs` the log lines `@nestjs/observe` adds on **6/6** checks (its
 notice, the trace ids and the "no spans" errors against real Nest, and three startup
-refusals), `node difftest/startup.mjs` (since 0.3.0) what `main.ts` does on **51/51**
-scenarios over ten apps (`bootstrap-quiet` has scenarios only): whether the app listens,
+refusals), `node difftest/startup.mjs` (since 0.3.0) what `main.ts` does on **68/68**
+scenarios over 16 apps (`bootstrap-quiet` has scenarios only; M15 added 17): whether the app listens,
 on which host, the exit status of a failed start, its stdout, its stderr and its `Logger`
 lines against real Nest's, and `node difftest/logs.mjs` (M10) the lines of the
 application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per request on
-**8/8** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
-`caught-errors`, the `@OnEvent` listener errors of `event-emitter` and the `ExceptionsHandler` lines of `passport`). All six give the same results in engine mode, the default, and with
-`--native` (4259/4259, 16/16, 3/3, 6/6, 51/51, 8/8 each, at `57473f4`, macOS arm64,
-Node.js 26.13.0). Each app since M10 came with negative controls: a behaviour broken on
+**10/10** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
+`caught-errors`, the `@OnEvent` listener errors of `event-emitter` and the `ExceptionsHandler` lines of `passport`;
+since M15 the application's own logger of `bootstrap-app-logger` and the lines of
+`middleware`). All six give the same results in engine mode, the default, and with
+`--native` (4383/4383, 16/16, 3/3, 6/6, 68/68, 10/10 each, at `920252b`, macOS arm64,
+Node.js 26.15.0). Each app since M10 came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
 `res.send`, `swagger` 24/29 with `ValidationPipe` not defining a DTO's declared fields,
@@ -1393,7 +1476,12 @@ paginated joins, `orm-prisma-read` 8/36 with the SQL placeholders numbered from 
 with the literal query compiled instead of the parameterized one, `orm-prisma-relations`
 59/62 with `groupBy`'s keys before the aggregates, `orm-prisma-write` 52/56 without the
 client's internal transaction, `orm-prisma-tx` 21/27 with `COMMIT` instead of `ROLLBACK`
-after a throw), and was restored
+after a throw, `bootstrap-code` 0/14 with `enableCors()` not mounted and 0/14 with
+`credentials` off, `express-settings` 0/47 with `x-powered-by` ignored, `express-defaults`
+12/13 (at the time) with the `trust proxy` hop count off by one, `middleware` 26/36 (at the
+time) with helmet's removals ignored, the mount path not stripped and falsy `j:` cookies
+parsed, and `startup.mjs` 0/5 for the application's logger with `InstanceLoader`'s text
+changed and a controller's line without the prefix), and was restored
 ([docs/difftest.md](docs/difftest.md#current-result)). Responses that carry a JSON Web
 Token are compared by verifying the token with the case's secret and comparing its header
 and claims, `iat` aside, and its lifetime (`exp - iat`), not by masking it
@@ -1456,8 +1544,10 @@ The samples show one feature each; the [real-app corpus](corpus/real/README.md) 
 nest-ultrafast against **42 real NestJS applications** from GitHub (products and
 services, MIT 18, AGPL-3.0 14, Apache-2.0 7, GPL-3.0 1, NOASSERTION 2), pinned by
 commit in [`corpus/real/apps.toml`](corpus/real/apps.toml) with their license, Nest major
-and packages, and fetched into a gitignored cache: none of their source is in this
-repository. The **20 Nest 12 apps** are measured as they are; the **22 Nest 11 apps** with
+and packages, and fetched into a cache outside this repository (since M15
+`~/.cache/nest-ultrafast/corpus-real`; `NEST_ULTRAFAST_REAL_CACHE` or `run.mjs --cache
+<dir>` move it, and a guard refuses a cache under a `node_modules` that holds types or
+packages the apps import): none of their source is in this repository. The **20 Nest 12 apps** are measured as they are; the **22 Nest 11 apps** with
 only their `@nestjs/*` versions bumped to Nest 12 (no source or tsconfig change), marked
 `upgraded`. `node corpus/real/run.mjs` installs each app and runs
 [`check --json`](#check-without-building) on it as it is, the drop-in number, and where
@@ -1466,14 +1556,69 @@ uses, to tell an app that does not type-check from one that type-checks with its
 TypeScript but not with nest-ultrafast's. It builds where the check passes. (The earlier
 second pass, `ts6-config`, which edited compiler options, is retired: the frontend now
 reads a TypeScript 5 tsconfig with TypeScript 5's rules itself.) Every result is in
-[`corpus/real/results.json`](corpus/real/results.json), measured at `57473f4` (M14, on
-`main`) on 2026-12-16 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (4 minutes 18
-seconds with cached installs, about an hour cold).
+[`corpus/real/results.json`](corpus/real/results.json), measured at `920252b` (M15's last
+build commit, on `main`) on 2026-12-17 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0
+(5 minutes 34 seconds with cached installs, about an hour cold).
 
 **0 of 42 build, as before.** 41 were measured and stop at `check` with located
 diagnostics, all from the frontend: none reached the wiring check or the lowering, so none
 was built or compared with real Nest. One (competition-factory-server) is an
 `install_error`: its pnpm overrides link to sibling checkouts of the author's.
+
+**M15: 7 → 21 apps reach their modules.** Before is `results.json` at `969caaf` (the
+cache moved outside the repository, committed at `03d825e`), after is `920252b`, a clean
+tree with the same installed versions, counted by code, message and location
+([corpus/real/README.md](corpus/real/README.md#m15-bootstrap-code-in-maints-before--after)).
+Reading the bootstrap as application code let 14 apps past `main.ts`, and their module
+diagnostics are counted for the first time:
+
+| App | first stop | diagnostics | bootstrap-stage |
+|---|---|---:|---:|
+| bloom-backend | `main.ts` → modules | 14 → 359 | 8 → 6 |
+| currencyinfo | `main.ts` → modules | 11 → 72 | 11 → 8 |
+| drive-server-wip | `main.ts` → modules | 18 → 1,227 | 15 → 12 |
+| dx-desk | `main.ts` → modules | 3 → 128 | 3 → 2 |
+| ever-traduora | `main.ts` → modules | 7 → 612 | 5 → 13 |
+| idenplane | `main.ts` → modules | 53 → 1,914 | 51 → 32 |
+| kan | `main.ts` → modules | 11 → 210 | 11 → 5 |
+| mdm-api | `main.ts` → modules | 9 → 183 | 3 → 6 |
+| orderrestro | `main.ts` → modules | 14 → 1,763 | 12 → 8 |
+| shipkeep | `main.ts` → modules | 5 → 999 | 2 → 24 |
+| siftgate | `main.ts` → modules | 27 → 2,147 | 27 → 21 |
+| swetrix | `main.ts` → modules | 9 → 11 | 8 → 6 |
+| uhq-panel-os | `main.ts` → modules | 34 → 554 | 33 → 31 |
+| wikidocs | `main.ts` → modules | 9 → 114 | 7 → 16 |
+| the 7 that reached them before | modules | 766 → 770 | 53 → 50 |
+| the 7 still in `main.ts` | `main.ts` | 81 → 97 | 69 → 52 |
+| the 12 at `NU0000` (twenty aside) | `NU0000` | 140 → 140 | 4 → 4 |
+| **40 apps (twenty aside)** | modules **7 → 21** | **1,211 → 11,300** | **322 → 296** |
+
+A "bootstrap-stage" diagnostic is an `NU0006` or any diagnostic in `main.ts`. 290 such
+sites went, 109 of them reported again on the same line with a precise message, so 181
+were cleared against the scope report's estimate of about 185 to 195 (B1, the bootstrap as
+code, 138; B2, Express's layer, 22; B3, the application's logger, 1, since 7 of its 8 came
+back as precise refusals of forms Nest's injector order decides; B4, middleware, 20); 264
+appeared, 153 of them in code the old reader never reached. The 7 apps still in `main.ts`
+use another HTTP adapter (bookorbit, multiwa and report-daily on Fastify, lemuria and
+nest-admin on `@nestjs/platform-node`) or never call `NestFactory.create()` with a module
+the build knows (invoicerr's `createApp(module = AppModule)`, goat-it-api). twenty keeps
+its 70,717 `NU0000` (82,017 with it). **How "reaches its modules" is counted changed**
+(a call accepted for M15): since the bootstrap and every function it calls are compiled as
+application code, an `NU0004` in a helper file no longer proves the modules were read, so
+`analyze.mjs` now counts only the codes the module reader alone reports (`NU0001`,
+`NU0002`, `NU0003`, `NU0005`, `NU0007`) outside files with an `NU0006`. The earlier rule
+would say 25 (the B nodes' recounts said 26 under it); the frontend reads the modules
+exactly when the bootstrap reaches `NestFactory.create(RootModule)`, which the new rule
+follows, and the before side stays 7 under either. What is left in the bootstrap, ranked
+by apps: Swagger setup 61 in 22 apps (18 of the 21 module-reaching ones; M16), version
+floors in `main.ts` 23 in 17 apps, other bootstrap code (Node I/O, timers, package calls)
+127 in 24, logger forms 15 in 11, `process.on()`/`process.exit()` 17 in 10, provider
+calls from the bootstrap 14 in 7, exception filters and versioning 9 in 8, other adapters,
+views and WebSockets 17 in 7, handlers that read the error 7 in 6, middleware packages
+(express-rate-limit, compression, pino) 6 in 3. In the newly reaching apps' modules,
+"this call is not supported yet" leads (2,122 in 14 apps), then package decorators
+(`NU0001`, 813), methods of package-created objects (`NU0007`, 614) and orderrestro's 612
+Prisma 6.19.3 refusals. Still 0 of 42 build.
 
 **M14: 836 → 762 diagnostics in the 7 apps that reach their modules (−74, −9%).**
 Before is `results.json` at `4119e9d` (M13's measurement, the same file as 0.7.0's), after
@@ -1504,12 +1649,12 @@ function, a variable a `$transaction` callback reads that its method reassigns, 
 now "the generated Prisma client is from Prisma 6.19.3 ...; nest-ultrafast supports exactly
 Prisma 7.10.1"; nothing of it runs (−7). The other 34 apps went from 633 to 640: 3
 `@prisma/client` values at a file's top level are now refused precisely, and 4 `NU0000`
-come from where the cache lives, not from nest-ultrafast: `corpus/.cache/real` is inside
-this repository, TypeScript prefers a typed package in a parent `node_modules` over an
+come from where the cache lived, not from nest-ultrafast: `corpus/.cache/real` was inside
+this repository until M15 moved it out, TypeScript prefers a typed package in a parent `node_modules` over an
 untyped one next to the app, and the M14 difftest apps added `prisma`, `@types/pg` and
 lodash's types to the repository's `node_modules` (dyrectorio, tooljet and hoppscotch;
 dyrectorio's own `tsc` now fails the same way). Moving the cache outside the repository
-would remove them. What is left in the 7 apps, by what each diagnostic is about (M13's
+removed them (M15's first slice, re-measured at `969caaf`). What is left in the 7 apps, by what each diagnostic is about (M13's
 heuristic, rewritten; on the `4119e9d` file it gives M13's Prisma, `main.ts`, regular
 expression and function-value rows exactly and the others within 14): core language, Nest
 and app code 265, Prisma 191 (openclockwork's Prisma 6.19.3 183, canvhq 8), other packages
@@ -1711,6 +1856,9 @@ What the data says, from [corpus/real/README.md](corpus/real/README.md#results):
   with any npm package callable, 1 after 1 fix, 2 after 8, 3 after 20, 3 after 30 and 10
   after 50. At `57473f4` (M14): still 1 by the 100th fix and 3 by the 150th; with any npm
   package callable, 1 after 1 fix, 2 after 7, 3 after 20, 8 after 50 and 10 after 75.
+  At `920252b` (M15), with 14 more apps' module diagnostics known: no app by the 200th
+  fix, 1 by the 300th; with any npm package callable, 1 after 20 fixes, 3 after 75, 4
+  after 100 and 5 after 150.
   That second estimate is an **upper bound** for interop: it assumes every npm package
   runs. The [JS-interop spike](docs/design/js-interop-spike.md) found that a JavaScript
   engine embedded in the binary runs only pure packages: of those 410 npm packages, 120
@@ -1727,7 +1875,7 @@ Known blockers are a **lower bound**: `NU0000` and a `main.ts` the frontend cann
 stop it before the rest, so the harness also counts the packages each app imports at run
 time from its source. `results.json` keeps every diagnostic except TypeScript's own
 errors past the first 200 per app, which it counts per TS code (the full list stays in
-the gitignored cache). CI runs only the harness's tests
+the cache). CI runs only the harness's tests
 (`node --test corpus/real/test.mjs`, no network); the corpus itself needs the network and
 about 47 GB of disk, more than a GitHub runner has, and is run by hand.
 
@@ -1899,50 +2047,69 @@ Prisma 6.x and 5.x, which run another engine, stay refused by version.
     build
     ([the numbers](#corpus-real-nestjs-apps-from-github)).
 
-**Next, in the owner's order, from the M14 measurement, ranked by the goal M9 opened:
+18. **M15: the core bootstrap calls in `main.ts`.** Done on `main`, not released yet
+    (0.9.0 once verified). The corpus cache moved outside the repository first, with a
+    guard and the version check reading packages from their real path. Then the bootstrap
+    became application code: the entry file's statements are one async function, the
+    application is a value that helpers take and return, and `NestFactory.create()` and
+    the methods of `app` run where the code calls them, with what shapes the routes still
+    fixed when the binary is built and checked at `listen()`
+    ([docs/architecture.md](docs/architecture.md#the-bootstrap-as-application-code-m15));
+    Express settings, body parsers, `rawBody` and static files; the application's own
+    LoggerService, where Nest's order of its lines is fixed; `app.use()` middleware,
+    helmet (run at build time, replayed per request) and cookie-parser (ported)
+    ([the list](#supported-nest-features)). IR 24 / LIR 18. Six new difftest apps: 54
+    apps, 4383/4383 in both modes, 68/68 startup scenarios and 10/10 logger runs. On the
+    real-app corpus 21 of 41 apps now reach their modules (7 before) and the bootstrap's
+    diagnostics went from 322 to 296; still 0 of 42 build
+    ([the numbers](#corpus-real-nestjs-apps-from-github)).
+
+**Next, in the owner's order, from the M15 measurement, ranked by the goal M9 opened:
 real applications that build unchanged (0 of 42 so far).**
 
-- M15: the core bootstrap calls that stop most apps at `main.ts`: other code in
-  `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements
-  (10).
-- M16: e-invoice-eu end to end, the closest app (29 diagnostics, no services, no standard
-  library call): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the
-  floors 12.6.2 and 12.1.3; a floor may be lowered only if the difftest and the drift check
-  pass at those versions in both modes.
+- M16: e-invoice-eu end to end, the closest app (32 diagnostics, no services):
+  `SwaggerModule.setup()` and `DocumentBuilder`, which lead the bootstrap's diagnostics
+  (61 in 22 apps), built when the application is built from the installed
+  `@nestjs/swagger` and served frozen. A spike for it found e-invoice-eu's OpenAPI
+  document byte-identical when computed in Nest's preview mode, and 35 of 35 responses of
+  `setup()` identical to a real start, with about 12 MB of swagger-ui assets per app. Its
+  floors: it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below 12.6.2 and
+  12.1.3; at those versions the difftest fails only 2 bootstrap cases (a global prefix
+  `exclude` entry with a trailing slash, which `@nestjs/core` keeps on Express until
+  12.6.1), so a floor may be lowered only with a rule for that and the difftest and the
+  drift check passing in both modes.
 - M17: `@nestjs/schedule` (24 apps blocked) and `@nestjs/throttler` (18).
 
 Also open:
 
-- Prisma 6: 183 of the 762 diagnostics, all openclockwork (Prisma 6.19.3; orderrestro,
-  vela-server, dyrectorio and uhq-panel-os on 6.x and 5.x stop before their modules). It
-  would mean embedding Prisma 6's whole Rust engine, a second and larger one
+- The bootstrap forms M15 refuses by design or left: a logger object as the `logger`
+  option and the application's logger with `bufferLogs` in several modules (Nest's
+  `InstanceLoader` lines come in the order its injector settles each module, which would
+  need a port of that schedule), loggers that extend `ConsoleLogger`; exception filters
+  (`useGlobalFilters`, `@UseFilters`, `APP_FILTER`) and `enableVersioning()`;
+  `process.on()`; express-rate-limit and compression (zlib's bytes; comparing them
+  decompressed would change the difftest's normalization, the owner's call); helmet 9.
+- Prisma 6: openclockwork (6.19.3) and now orderrestro (612 version refusals in its
+  modules). It would mean embedding Prisma 6's whole Rust engine, a second and larger one
   ([why not now](docs/architecture.md#prisma-7-m14)); until then such an app has to move to
-  Prisma 7.10.1. canvhq's Prisma leftovers: 3 queries inside `Promise.all([...])`, 1 raw
-  query returned by a method that is not async, 3 uses of the client as a value.
-- TypeORM leftovers: 46 sites, 45 in scrape-dojo (options of the sql.js and MySQL drivers
-  its configuration can choose, column `transformer`s, `DataSource.getRepository()`), and,
-  refused only when called, relations loaded with an entity (`relations`,
-  `leftJoinAndSelect`) and cascades.
-- Regular expressions: 34 sites in 4 of the 7 apps (V8's `RegExp` semantics), and Node I/O
-  (34: `node:fs`, `fetch`).
-- The real-app corpus's cache lives inside this repository, so packages the difftest apps
-  add to its `node_modules` can change other apps' TypeScript results (4 `NU0000` at
-  `57473f4`): move the cache outside the repository.
+  Prisma 7.10.1.
+- TypeORM leftovers: 46 sites at M14, 45 in scrape-dojo (options of the sql.js and MySQL
+  drivers its configuration can choose, column `transformer`s,
+  `DataSource.getRepository()`), and, refused only when called, relations loaded with an
+  entity (`relations`, `leftJoinAndSelect`) and cascades.
+- Regular expressions (V8's `RegExp` semantics) and Node I/O (`node:fs`, `fetch`), which
+  the newly reaching apps hit in their modules too.
 - Cheap auth leftovers: passport-anonymous (registered by nestjs-boilerplate),
   `AuthGuard([...])` with several strategies (2 apps), and a caught error passed to an
   application helper or stored (`errorMessage(err)`, `{ error: e }`).
 - What M5 left out: `forRootAsync()`/`registerAsync()` of its three packages,
   `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`,
   cache stores, wildcard or async listeners.
-- What to do about `SwaggerModule.setup()`, which stays `NU0006`: serving the OpenAPI
-  document would mean reproducing what `SwaggerModule` builds from the metadata.
 
 Later:
 
-- Exception filters and the core bootstrap calls the corpus now shows (`app.use()`
-  middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on
-  `bootstrap()`, other HTTP adapters), server-sent events and standalone application
-  contexts.
+- Other HTTP adapters (Fastify), WebSockets and microservices, view engines, server-sent
+  events and standalone application contexts.
 - Growing the [corpus](corpus/README.md) of nestjs/nest sample apps that build and match,
   and starting the [compat ledger](compat/README.md) of nestjs/nest's own tests.
 - Windows, once the runtime handles its shutdown signals.

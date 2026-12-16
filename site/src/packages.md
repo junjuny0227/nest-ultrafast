@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Ten are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), and Prisma 7's `@prisma/client` since M14 (released in 0.8.0). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Ten are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, on `main` since M15, the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`; that makes twelve. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -19,6 +19,8 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`) and `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`) |
 | `@nestjs/typeorm` | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (the binary follows the installed major where they differ), `pg` `>=8.21.0 <9.0.0` (the binary talks to Postgres itself, as node-pg 8.23.1 does) |
 | `@prisma/client` | `7.10.1` exactly | `prisma` and the generated client 7.10.1 exactly (`clientVersion` 7.10.1, engine `d1b3f37`), `@prisma/adapter-pg` 7.10.1 exactly, `pg` `>=8.21.0 <9.0.0` (the binary runs Prisma's query compiler and talks to Postgres itself, as adapter-pg and node-pg do) |
+| `helmet` | `>=8.0.0 <9.0.0` | nothing at run time: the build runs the installed helmet with the application's options and the binary replays the headers it sets (M15, on `main`) |
+| `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0` (ported; M15, on `main`) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. Prisma 6.x and 5.x, which run another engine than Prisma 7, fail with [`NU0010`](./diagnostics#nu0010) naming the installed version.
 
@@ -235,6 +237,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 **Not yet:** the `prisma-client` (TypeScript) generator, other `PrismaClient` options and adapters, a `PrismaClient` used directly, `$extends` and the other `$` methods, `$transaction([...])`, a nested `tx.$transaction()`, a query inside `Promise.all([...])` or not awaited, BigInt results, reading or printing a Prisma error's message, and Prisma 6 and older ([`NU0010`](./diagnostics#nu0010) at build, or a logged 500 when called: [what is supported](./compatibility#prisma)).
 
 Four difftest apps check it in both modes: `orm-prisma-read` (36 checks), `-relations` (62), `-write` (56) and `-tx` (27), each count with its statement log and table dump.
+
+## helmet
+
+On `main` since M15, with helmet 8. `app.use(helmet(options))` and `app.use(path, helmet(options))`, where the options are known when the application is built (literals and `const`s of them). helmet's middleware is then a pure function of its options: it sets and removes the same headers on every request. So the build runs the helmet the application installed, with those options, against a stand-in response that records each `setHeader` and `removeHeader` call (and a request that flags any read, which would make the result depend on the request), and the binary makes the same changes on every request that reaches the mount, before the routes, Nest's 404 and error replies, static files and CORS preflights. This follows the installed release exactly, without a port to keep in step with it.
+
+**Not yet:** options computed at startup, options with functions (a CSP directive computed per request), options that make helmet throw (its message is quoted in the diagnostic), helmet's single middlewares (`helmet.frameguard()`, ...), and helmet 9 ([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)).
+
+`difftest/apps/middleware` checks helmet's defaults and helmet with options, on a route and a 404, under a case-insensitive mount, in both modes.
+
+## cookie-parser
+
+On `main` since M15, with cookie-parser 1.4 over cookie 0.7 and cookie-signature 1.0. `app.use(cookieParser(secret))`, also under a path, with a string, a list of strings or no secret, computed at startup too. The result depends on each request's `Cookie` header, so the runtime ports it: `req.cookies` (cookie's `parse`: spaces, quotes, percent-decoding, a bad escape kept, the first of duplicates, `__proto__` skipped), `req.signedCookies` (HMAC-SHA256 `s:` values with the secrets in order, `false` when tampered), JSON cookies (`j:`) and `req.secret`. `crates/nest-ultrafast-runtime/tests/cookie_parser.rs` compares the port with cookie-parser in Node on 4,000 generated headers with both secret forms.
+
+**Not yet:** `cookieParser(secret, options)` (cookie's `decode`; [`NU0006`](./diagnostics#nu0006)) and signing a cookie with `res.cookie(name, value, { signed: true })`.
+
+`difftest/apps/middleware` checks plain, quoted, badly escaped, duplicate, integer-key, `__proto__`, `j:`, signed, tampered, other-secret and non-ASCII cookies in both modes.
 
 ## One module per package, in each half
 

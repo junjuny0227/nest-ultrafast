@@ -183,51 +183,58 @@ Since 0.3.0, the forms real apps use are supported too, each compared with real 
 - **CORS**: `app.enableCors()`, `app.enableCors(options)` and the `cors` option of `NestFactory.create()`, with the `cors` middleware's own semantics (2.8.6): `origin` as `'*'`, a string, `true` or an array of strings, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`, each known at build time.
 - **Create options**: `abortOnError` and `bufferLogs` with either value; a global prefix computed at build time from literals and `const`s.
 
-What is still not supported is a diagnostic with its reason. A probe app (a copy of `difftest/apps/bootstrap-config` with this `main.ts`, at `f2f7bd3`; help lines left out):
+**Since M15 (on `main`), the bootstrap is application code.** A bootstrap the forms above do not describe is translated like any other code of the application (the subset of [`NU0004`](#nu0004)), and `app` is a value: the entry file's statements become one async function, `bootstrap()` and the functions it calls are ordinary functions, and `NestFactory.create()` and the methods of the application run where the code calls them. So a helper that takes `app`, `createApp()` returning it, `let app` assigned in a `try`, `if`, loops, `bootstrap().then(() => ...)`, `app.listen(port, host, callback)` with any value and CORS options computed at startup work; `useGlobal*()`, `setGlobalPrefix()` and `enableShutdownHooks()` stay fixed at build, and each such call must run exactly once, in source order, or the start fails naming it. Express's settings, body parsers, `rawBody` and `useStaticAssets()`, the application's own logger, and `app.use()` middleware with helmet and cookie-parser are supported too: [the full list](./compatibility#bootstrap). Diagnostics of bootstrap code are reported statement by statement.
+
+What is still not supported is a diagnostic with its reason. A probe app (a copy of `difftest/apps/bootstrap-config` with this `main.ts`, at `4582fe2`; help lines left out):
 
 ```ts [src/main.ts]
-const ORIGINS = (process.env.ORIGINS ?? '').split(',');
+import { ConfigService } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { AppModule } from './app.module.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const config = app.get(ConfigService);
-  app.enableCors({ origin: ORIGINS });
+  app.enableCors({ origin: (origin, done) => done(null, true) });
   app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
   app.enableVersioning();
-  await app.listen(config.get('PORT') ?? 3000, () => console.log('up'));
+  app.set('query parser', 'extended');
+  process.on('SIGTERM', () => void app.close());
+  await app.listen(process.argv[2] ?? 3000);
 }
 
-bootstrap().then(() => console.log('started'));
+bootstrap().then((value) => console.log('started', value));
 ```
 
 ```txt
-error[NU0006]: unsupported statement in the entry file
-  --> src/main.ts:5:1
-error[NU0006]: `bootstrap().then(...)` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it
-  --> src/main.ts:16:13
-error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:53
-error[NU0006]: `origin` of the CORS options: `ORIGINS` is not a literal
-  --> src/main.ts:10:28
+error[NU0006]: `.then()` is supported here as `.then(() => { ... })` without parameters and `.catch(handler)` last
+  --> src/main.ts:17:13
 error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
-  --> src/main.ts:11:23
-error[NU0006]: `app.enableVersioning();` is not supported yet
-  --> src/main.ts:12:3
-error[NU0006]: a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`
-  --> src/main.ts:13:48
+  --> src/main.ts:10:23
+error[NU0006]: an `origin` function of the CORS options is not supported yet: the `cors` middleware calls it per request with a callback
+  --> src/main.ts:9:20
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
+  --> src/main.ts:11:3
+error[NU0006]: `query parser` 'extended' is not supported yet: Express then parses `req.query` with qs (nested objects and arrays), which is not reproduced; its default 'simple' and `false` are
+  --> src/main.ts:12:27
+error[NU0006]: `process.on()` is not supported: the binary has no `process` events (`unhandledRejection`, `uncaughtException`, `warning`, signals other than `app.enableShutdownHooks()`'s), so the handler would never run
+  --> src/main.ts:13:3
+error[NU0006]: `process.argv` is not supported: the binary is started with its own command line, not `node dist/main.js ...`, so a dispatch on the arguments would see other values
+  --> src/main.ts:14:20
 ```
 
-Also diagnosed: a `.catch()` handler that does not end with `process.exit()`, `process.on()`, `let`/`var`, `const`s computed by helper functions, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)` (real Nest throws there too) and a logger of another package or of the app (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, a RegExp or function `origin`, CORS options from `process.env`, `httpsOptions` (the binary serves HTTP only), Swagger setup (`SwaggerModule.setup()`, `DocumentBuilder`: the document is not served; the decorators of `@nestjs/swagger` are supported since M10) and an HTTP adapter as the second argument (`new FastifyAdapter()`).
+`rawBody: true` is accepted since M15. Also diagnosed, each with its reason: a `.catch()` handler that does not end with `process.exit()`, other HTTP adapters (`new FastifyAdapter()`), a second `NestFactory.create()`, Sentry and OpenTelemetry setup, undici's `setGlobalDispatcher()`, worker threads and cluster, `dotenv.config()`, `app.get(Logger)` (real Nest throws there too), a logger of another package (`useLogger(app.get(PinoLogger))`), a logger object as the `logger` option and the application's logger with `bufferLogs` in several modules (Nest's `InstanceLoader` order), a `ConsoleLogger` subclass, `useGlobalFilters()`, other Express settings, middleware of other packages (compression, express-rate-limit, morgan, pino), `next()` that is not the last thing a middleware does, a middleware a call returns, `httpsOptions` (the binary serves HTTP only), and Swagger setup (`SwaggerModule.setup()`, `DocumentBuilder`: the document is not served yet, M16; the decorators of `@nestjs/swagger` are supported since M10).
 
-`NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`:
+`NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, since M15 `bodyParser` and `rawBody` with either value, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` (at `4582fe2`):
 
 ```txt
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
-error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:5
-error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
+error[NU0006]: a logger object as the `logger` option of `NestFactory.create()` is not supported: Nest then writes its `InstanceLoader` lines through it, one per module in the order its injector settles each module's promises, which nest-ultrafast does not reproduce; the option takes an array of log levels, `true` or `false` written here, and the application's own logger is supported from `app.useLogger(app.get(AppLogger))` on, after `NestFactory.create()`
   --> src/main.ts:9:5
+error[NU0006]: `snapshot` of `NestFactory.create()` must be `true` or `false` here
+  --> src/main.ts:10:15
 error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
   --> src/main.ts:11:5
 ```
@@ -403,15 +410,15 @@ A `--native` build on a machine without cargo stops with ``cannot run `cargo`: R
 
 ## Machine-readable output: `check --json` {#machine-readable-output}
 
-Since 0.3.0, `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `d09acd1` (macOS arm64, 2026-12-15); the unsupported line holds all 9 diagnostics of the test fixture, two shown here, with the help text cut:
+Since 0.3.0, `nest-ultrafast check --json` prints the outcome as one JSON document on stdout instead of text on stderr, with the same exit status and nothing on stderr. A supported app gives `"status":"supported"` with its counts and the supported packages it uses; an unsupported one gives `"status":"unsupported"`, the `stage` that reported it (`frontend`, `wiring` or `lowering`) and every diagnostic with `code`, `message`, `file`, `line`, `column`, and `help` when there is one; a usage or environment problem gives `"status":"error"` and the message. Real output of a CLI built from `main` at `4582fe2` (M15, macOS arm64, 2026-12-17); the unsupported line holds all 9 diagnostics of the test fixture, two shown here, with the help text cut:
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
-{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+{"status":"supported","modules":3,"controllers":8,"providers":3,"routes":26,"packages":[]}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
+{"status":"unsupported","stage":"frontend","diagnostics":[{"code":"NU0006","message":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet","file":"src/main.ts","line":6,"column":3,"help":"the application `NestFactory.create()` returns is a value: ..."},{"code":"NU0004","message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)","file":"src/cats.controller.ts","line":10,"column":12,"help":"..."}, ...]}
 $ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
-{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+{"status":"error","error":"no application at /nonexistent-dir: No such file or directory (os error 2)"}
 ```
 
 The [real-app corpus](./verification#the-real-app-corpus) reads this output for every app.

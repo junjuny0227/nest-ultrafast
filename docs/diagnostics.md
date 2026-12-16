@@ -1047,7 +1047,8 @@ real Nest in both build modes by `difftest/apps/bootstrap-code` and its
   replies, static files and CORS preflights (`Vary` added to as `vary()` does).
 
 What is still not supported gets a located diagnostic with the reason. A probe app (a copy
-of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B2; help lines left
+of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B2 and again at
+`4582fe2`, the same; help lines left
 out; `rawBody: true` is accepted since B2):
 
 ```ts
@@ -1193,7 +1194,7 @@ value is a diagnostic at the option. The fixture
 ```
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
-error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
+error[NU0006]: a logger object as the `logger` option of `NestFactory.create()` is not supported: Nest then writes its `InstanceLoader` lines through it, one per module in the order its injector settles each module's promises, which nest-ultrafast does not reproduce; the option takes an array of log levels, `true` or `false` written here, and the application's own logger is supported from `app.useLogger(app.get(AppLogger))` on, after `NestFactory.create()`
   --> src/main.ts:9:5
 error[NU0006]: `snapshot` of `NestFactory.create()` must be `true` or `false` here
   --> src/main.ts:10:15
@@ -1201,9 +1202,10 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
   --> src/main.ts:11:5
 ```
 
-(At `f2f7bd3`; since 0.3.0 the fixture's `logger` is `console as never`, since
-`logger: false` is supported now; since M15 B2 its `rawBody: true` is too, and
-`bodyParser` takes either value: see the bootstrap as application code above.) Each
+(At `f2f7bd3`, the `logger` line at `4582fe2`; since 0.3.0 the fixture's `logger` is
+`console as never`, since `logger: false` is supported now; since M15 B2 its `rawBody:
+true` is too, and `bodyParser` takes either value: see the bootstrap as application code
+above; since M15 B3 a logger object is refused for the `InstanceLoader` order.) Each
 carries the help ``` `NestFactory.create(AppModule, options)` supports `instrument:
 ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and
 `rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`),
@@ -1221,12 +1223,13 @@ FastifyAdapter()`, also `new ExpressAdapter()`), ``` `instrument` must be the
 ``the options of `NestFactory.create()` must be an object literal here``.
 
 A call on `app` that is not supported names itself; the test fixture
-`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `d09acd1`):
+`crates/nest-ultrafast-cli/tests/fixtures/unsupported` gives (at `4582fe2`; since M15 the
+help describes the application as a value):
 
 ```
-error[NU0006]: `app.enableVersioning();` is not supported yet
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them
 ```
 
 Prefix and shutdown messages: ``` `app.setGlobalPrefix()` takes a prefix and optional options ```,
@@ -1384,7 +1387,8 @@ Other messages:
 - `apps/gateway/tsconfig.missing.json, the tsconfig nest-cli.json names, does not exist`
 - `cannot parse nest-cli.json: <the JSON error>`
 
-Measured for 0.3.0 over the real-app corpus cache (`corpus/.cache/real`:
+Measured for 0.3.0 over the real-app corpus cache (`corpus/.cache/real` then, inside the
+repository; since M15 `~/.cache/nest-ultrafast/corpus-real`:
 the frontend run on each of the 42 apps' `appDir` before and after this loading, Apple M5,
 32 GB, 2026-12-15): the 6 apps that stopped at NU0008 all get past it, and the other 36
 report exactly what they did before. The column is what that recount found; where the
@@ -1795,19 +1799,19 @@ shapes:
 - `"status": "error"` (exit 2) with `error`, the message the text output prints after
   `error:`.
 
-Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `d09acd1`, macOS
-arm64, 2026-12-15); the unsupported one is a single line with all 9 diagnostics of the test
+Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `4582fe2`, M15 on
+`main`, macOS arm64, 2026-12-17); the unsupported one is a single line with all 9 diagnostics of the test
 fixture, shortened here to two and with its help text cut:
 
 ```
 $ nest-ultrafast check --json --app difftest/apps/bootstrap
-{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+{"status":"supported","modules":3,"controllers":8,"providers":3,"routes":26,"packages":[]}
 $ nest-ultrafast check --json --app difftest/apps/nest-new
-{"controllers":1,"modules":2,"packages":["@nestjs/observe"],"providers":1,"routes":1,"status":"supported"}
+{"status":"supported","modules":2,"controllers":1,"providers":1,"routes":1,"packages":["@nestjs/observe"]}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
+{"status":"unsupported","stage":"frontend","diagnostics":[{"code":"NU0006","message":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet","file":"src/main.ts","line":6,"column":3,"help":"the application `NestFactory.create()` returns is a value: ..."},{"code":"NU0004","message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)","file":"src/cats.controller.ts","line":10,"column":12,"help":"..."}, ...]}
 $ nest-ultrafast check --json --app /nonexistent-dir
-{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+{"status":"error","error":"no application at /nonexistent-dir: No such file or directory (os error 2)"}
 ```
 
 The [real-app corpus](../corpus/real/README.md) runs `check --json` on every app and

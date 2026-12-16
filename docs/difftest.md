@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 48 apps match in both modes (4259/4259 each, at
-`57473f4`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 54 apps match in both modes (4383/4383 each, at
+`920252b`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -182,14 +182,17 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
-(27/27), each count with its statement log and table dump.
+(27/27), each count with its statement log and table dump, and the six of M15 (on `main`),
+`bootstrap-code` (14/14), `express-settings` (47/47), `express-defaults` (16/16),
+`bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
+(38/38).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 51/51 and 8/8 in both modes (at `57473f4`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 68/68 and 10/10 in both modes (at `920252b`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -780,6 +783,50 @@ differed), so the ordered per-connection log would flake.
   and a committed `tx` used again (each P2028). The statement log (373 lines) holds every
   `BEGIN`, `SET TRANSACTION`, `COMMIT` and `ROLLBACK`.
 
+M15 (on `main`, not released yet) added six apps for the bootstrap read as application
+code, each also run under Node 22.24.0, CI's Node, in both modes:
+
+- `difftest/apps/bootstrap-code` (`cases/bootstrap-code.env.json`): **14/14 matched**. A
+  `setupApp(app)` helper in another file sets the global prefix with an excluded route,
+  a global `ValidationPipe` and, inside an `if`, a global interceptor; `createApp()` in
+  another file returns the application to a `let app` assigned in a `try`; CORS options
+  computed at startup from the environment (a split and trimmed origin list with
+  `credentials`, methods from a computed array, `maxAge: Number(...)`). The cases cover
+  the wrapped routes under the prefix, the excluded route, the whitelist, the reflected
+  and refused origins, preflights, CORS on a 404 and `HEAD`.
+- `difftest/apps/express-settings` (`cases/express-settings.env.json`): **47/47
+  matched**. `trust proxy` as `loopback` (`X-Forwarded-For` walked to the first untrusted
+  hop, spaces, empty and garbage entries, IPv6, `X-Forwarded-Host` cut at the comma),
+  `x-powered-by` off, a strong `etag`, `rawBody: true` with `useBodyParser()` for JSON
+  (1kb), urlencoded (`extended: false`, 200 bytes), text (a limit from the environment)
+  and raw, a JSON parser of its own under `/hooks` (case-insensitive mount, first in the
+  stack), and `useStaticAssets()` under a prefix (caching, conditional requests, `HEAD`,
+  ranges, directory redirects, index files, dotfiles, traversal), mounted before
+  `enableCors()`.
+- `difftest/apps/express-defaults` (`cases/express-defaults.env.json`: `PROXY_HOPS=1`):
+  **16/16 matched**. The settings on
+  `app.getHttpAdapter().getInstance()` (one trusted hop, `x-powered-by` kept, `query
+  parser` off, `etag` off), and the application's own `express.json()` (30 bytes, `strict:
+  false`) under two paths, which makes Nest skip its own JSON parser everywhere while its
+  urlencoded parser still runs, with `rawBody`.
+- `difftest/apps/bootstrap-app-logger`: **4/4 matched**. The application's own logger
+  from `await app.resolve()` with `bufferLogs: true` in a one-module application; its
+  lines are printed by the application itself, so `startup.mjs` and `logs.mjs` compare
+  them (below).
+- `difftest/apps/bootstrap-app-logger-routes`: **5/5 matched**. The application's own
+  logger from `app.get()` without `bufferLogs`, in two modules, with
+  `setGlobalPrefix('api', { exclude: ['health'] })` and a controller without routes; the
+  cases cover `PUT`/`DELETE` routes that log through it.
+- `difftest/apps/middleware` (`cases/middleware.env.json`): **38/38 matched**. An inline
+  middleware, a named one (`noindex`) and an async one that sets `req.tag`; a mount under
+  a list of paths (`req.url` without the mount, `req.originalUrl` whole); a gate with
+  `res.status(403).json()`, `res.redirect()`, `next(new ForbiddenException())`,
+  `next(new Error())`, a throw, an error middleware that answers and one that recovers
+  with `next()`; `Vary` appended; CORS after the middleware; a JSON parser under a path;
+  helmet's defaults and helmet with options (on a 404 too, case-insensitive mount);
+  cookie-parser with plain, quoted, badly escaped, duplicate, integer-key, `__proto__`,
+  `j:`, signed, tampered, other-secret and non-ASCII cookies.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -880,14 +927,24 @@ without their item prefix; `orm-prisma-tx` 21/27 with `COMMIT` instead of `ROLLB
 throw, 22/27 without the timeout timer, 23/27 with a late start's P2028 `meta` left
 `undefined`, 26/27 with `SET TRANSACTION` before `BEGIN` or the isolation level written as
 the client names it, and at least 13 failures, in each mode, with a function value that
-ignores its arguments. All changes were reverted afterwards.
+ignores its arguments. At M15: `bootstrap-code` 0/14 with `enableCors()` not mounted
+and 0/14 with `credentials` off (`access-control-allow-credentials: nest "true",
+nest-ultrafast (absent)`), and `startup.mjs` 5/7 for it without the `.then()` handler;
+`express-settings` 0/47 with `x-powered-by` ignored, 39/47 and `express-defaults` 11/13
+(at the time) with `rawBody` dropped, `express-defaults` 12/13 (at the time) with the
+`trust proxy` hop count off by one and 15/16 with Nest's JSON parser not skipped by name
+(a case added after the first try passed 13/13); `startup.mjs` 0/5 for the application's
+logger with `InstanceLoader`'s text changed and a controller's line without the prefix;
+`middleware` 26/36 (at the time) with falsy `j:` cookies parsed, helmet's removals
+ignored and the mount path not stripped, and `tests/cookie_parser.rs` failing with the
+`__proto__` cookie no longer skipped. All changes were reverted afterwards.
 
 ## Startup: `main.ts`
 
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
 before and right after it listens is checked by `node difftest/startup.mjs` (since
 0.3.0; `--native` for the native build, app names to run some, `--show` to print
-what each scenario wrote). Each of its **51 scenarios** starts real Nest
+what each scenario wrote). Each of its **68 scenarios** starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:
 
@@ -930,8 +987,23 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `bootstrap-quiet` 2 (`logger: false` with `bufferLogs`, `useLogger()` and `flushLogs()`)
 `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
 `passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
-passport-jwt's constructor throw, and the start fails with status 1). **51/51 matched**
-in engine mode and with `--native` (at `57473f4`, macOS arm64).
+passport-jwt's constructor throw, and the start fails with status 1), and, since M15 (on
+`main`), `bootstrap-code` 7 (a `Logger` before `NestFactory.create()`, the listen callback
+before the code after `await app.listen()` and the `.then()` handler, a call before
+`bootstrap()`, `createApp()` throwing into a `catch` that rethrows (status 1), a hook
+throwing inside `listen()`, a throw after `listen()`, `Number.parseInt(PORT)` giving `NaN`,
+the port taken), `bootstrap-app-logger` 4 (`bufferLogs` replaying Nest's own lines into the
+application's logger at `init()`, levels set later through its `setLogLevels()`, the
+logger throwing for a replayed `RouterExplorer` line so that `listen()` rejects with its
+error, the logger throwing after `listen()`), `bootstrap-app-logger-routes` 1 (Nest's
+`RoutesResolver`/`RouterExplorer` lines with the prefix, then `NestApplication`'s),
+`express-settings` 3 and `express-defaults` 1 (the layer mounts quietly; a `trust proxy`
+address proxy-addr refuses and a `limit` bytes cannot read end the start with status 1; a
+setting in a branch), and `middleware` 1 (`app.use()` of functions, helmet and
+cookie-parser mount with nothing written). With the application's own logger, what it
+prints is the application's output and is compared as written. **68/68 matched** in
+engine mode and with `--native` (at `920252b`, macOS arm64, Node.js 26.15.0; also 68/68
+under Node.js 22.24.0).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -965,7 +1037,7 @@ compared. `util.inspect` ends the last frame with the ` {` that opens those prop
 the mask keeps that ` {` at the end of the line before the frames, where the binary
 writes it.
 
-Eight scenarios, **8/8 matched** in both modes (at `57473f4`): `logger-providers` with every
+Ten scenarios, **10/10 matched** in both modes (at `920252b`; also under Node.js 22.24.0): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
 `>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
 `ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
@@ -973,7 +1045,14 @@ level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has 
 and `event-emitter` (49 lines in 43 groups: the `ERROR [Event]` lines of `@OnEvent`
 listeners that throw, as `@nestjs/event-emitter` logs them) and `passport` (the
 `ERROR [ExceptionsHandler]` lines of errors jsonwebtoken and passport-local throw past
-their callbacks: 15 lines).
+their callbacks: 15 lines), and, since M15 (on `main`), `bootstrap-app-logger` (the
+application's own logger with `bufferLogs`: Nest's lines and every `Logger` line, at
+startup and per request, go to its methods, which print them in the application's own
+form) and `middleware` (a `Logger` line inside a middleware, the `ExceptionsHandler` line
+of `next(new Error())`, and `ExpressAdapter`'s warning when middleware set a
+`Content-Type` before Nest's JSON reply). An unbuffered application's own-logger startup
+output is compared by `startup.mjs`, line by line, not here: `logs.mjs` appends a line it
+cannot read as a Nest record to the previous record.
 
 One more record is masked, and counted: where an `@OnEvent` listener threw an error whose
 text the binary does not reproduce (V8's `TypeError`), the binary writes its own line
@@ -1022,13 +1101,16 @@ case may carry a `mask` as above. See [corpus/README.md](../corpus/README.md) fo
 corpus.
 
 The **real-app corpus** ([corpus/real/README.md](../corpus/real/README.md)) uses none of
-this: 42 NestJS applications from GitHub, pinned by commit and fetched into the
-gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast check
---json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
+this: 42 NestJS applications from GitHub, pinned by commit and fetched into a cache
+outside the repository (since M15 `~/.cache/nest-ultrafast/corpus-real`, or
+`NEST_ULTRAFAST_REAL_CACHE`, `XDG_CACHE_HOME`, `run.mjs --cache <dir>`; it was the
+gitignored `corpus/.cache/real` before, where packages the difftest apps hoisted to the
+repository's `node_modules` changed other apps' TypeScript results), are installed and
+checked with `nest-ultrafast check --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `57473f4` after M14; 41 stop with located diagnostics, one cannot be
-installed). An app
+42, measured again at `920252b` after M15; 41 stop with located diagnostics, 21 of them in
+their modules, and one cannot be installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
 
