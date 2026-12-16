@@ -29,10 +29,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast db01ad0 after M11, the file the M12 standard-library
- * round started from; results.json is the same at the 0.5.0 release).
+ * revision (measured at nest-ultrafast 74bf5e1 after M12, the file the M13 Postgres and
+ * TypeORM round started from; results.json is the same at the 0.6.0 release).
  */
-const BASELINE = '6ddc6c5';
+const BASELINE = '11bfd27';
 const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
 if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
 const baseline = JSON.parse(shown.stdout);
@@ -41,11 +41,13 @@ const baseline = JSON.parse(shown.stdout);
 const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-express', 'express', 'rxjs', 'reflect-metadata']);
 /**
  * What nest-ultrafast reproduces (frontend/lib/packages, versions.mjs): importing these at
- * run time is not a blocker by itself (their unsupported APIs still get diagnostics).
+ * run time is not a blocker by itself (their unsupported APIs still get diagnostics). `pg` is
+ * not among them: the registry names it only as typeorm's driver (a `runtime` version check),
+ * and application code that imports pg itself (dx-desk's `new Pool()`) is not reproduced.
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
-  'jsonwebtoken', 'class-validator', 'class-transformer']);
+  'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
