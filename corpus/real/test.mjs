@@ -147,7 +147,7 @@ test('negative control: a tampered app reports the known diagnostic at its locat
   assert.equal(tampered.status, 'unsupported');
   assert.equal(tampered.stage, 'frontend');
   assert.deepEqual(tampered.diagnostics.map((d) => [d.code, d.file, d.line, d.message]),
-    [['NU0006', 'src/main.ts', 6, '`app.enableVersioning();` is not supported yet']]);
+    [['NU0006', 'src/main.ts', 6, '`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet']]);
 });
 
 test('a TypeScript 5 tsconfig is read with the rules of the TypeScript the app installs', async () => {
