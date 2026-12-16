@@ -107,7 +107,7 @@ impl Rng {
         &items[self.below(items.len())]
     }
     /// `pick` for string literals, so `String += ...` needs no deref coercion of `&&str`
-    /// (rustc 1.88, the crate's `rust-version`, does not infer it).
+    /// (rustc 1.88, the crate's `rust-version` when this was written, does not infer it).
     fn pick_str(&mut self, items: &[&'static str]) -> &'static str {
         items[self.below(items.len())]
     }

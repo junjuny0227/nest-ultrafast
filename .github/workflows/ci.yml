@@ -383,14 +383,16 @@ jobs:
         run: bash scripts/release/docker-e2e.sh
 
   msrv:
-    name: rust-version (1.88)
+    name: rust-version (1.89)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      # Keep in step with `rust-version` in Cargo.toml.
-      - uses: dtolnay/rust-toolchain@1.88
+      # Keep in step with `rust-version` in Cargo.toml: 1.89 is the lowest rustc that
+      # builds Prisma's query compiler (prisma-engines at d1b3f37) with Cargo.lock's
+      # versions (1.88 fails in uuid 1.29.3's const fns).
+      - uses: dtolnay/rust-toolchain@1.89
 
       - uses: Swatinem/rust-cache@v2
 

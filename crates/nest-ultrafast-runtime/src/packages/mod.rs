@@ -41,6 +41,7 @@ pub mod event_emitter;
 pub mod jwt;
 pub mod observe;
 pub mod passport;
+pub mod prisma;
 pub mod serve_static;
 pub mod typeorm;
 

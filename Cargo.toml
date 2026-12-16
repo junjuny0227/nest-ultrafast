@@ -5,7 +5,9 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.7.0"
 edition = "2024"
-rust-version = "1.88"
+# The lowest rustc that builds the workspace with Cargo.lock, Prisma's query compiler
+# included (measured by bisecting 1.88..1.97: 1.88 fails in uuid 1.29.3).
+rust-version = "1.89"
 publish = false
 license = "Apache-2.0"
 
@@ -32,6 +34,17 @@ sha1 = "0.10"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros"] }
 url = "2"
+
+# Prisma's own query compiler (prisma/prisma-engines), pinned to the engine hash of the
+# generated client of Prisma 7.10.1 (`engineVersion` in `.prisma/client/index.js`): the
+# plans it compiles are the ones Prisma's WASM build of the same crate compiles. Only the
+# PostgreSQL SQL visitor; no driver, TLS or network code (`postgresql-native` is off).
+query-compiler = { git = "https://github.com/prisma/prisma-engines", rev = "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8", default-features = false, features = ["postgresql"] }
+psl = { git = "https://github.com/prisma/prisma-engines", rev = "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8", default-features = false, features = ["postgresql"] }
+schema = { git = "https://github.com/prisma/prisma-engines", rev = "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8" }
+query-core = { git = "https://github.com/prisma/prisma-engines", rev = "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8" }
+request-handlers = { git = "https://github.com/prisma/prisma-engines", rev = "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8", default-features = false, features = ["postgresql"] }
+quaint = { git = "https://github.com/prisma/prisma-engines", rev = "d1b3f377ca835d73fd50954a5e22128b9ebdd6b8", default-features = false, features = ["postgresql"] }
 
 # The engine is shipped as it is built here, stripped like the native backend's apps.
 [profile.release]

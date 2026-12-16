@@ -20,6 +20,11 @@ sha1.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["sync", "io-util", "time"] }
 url.workspace = true
-
-[dev-dependencies]
+query-compiler.workspace = true
+psl.workspace = true
+schema.workspace = true
+query-core.workspace = true
+request-handlers.workspace = true
+quaint.workspace = true
 serde_json.workspace = true
+
