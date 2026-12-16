@@ -87,6 +87,11 @@ async function bootstrap() {
       res.status(451).json({ handled: err.message, path: req.path });
       return;
     }
+    if (req.headers['x-recover'] === 'yes') {
+      // Without an error, Express goes on with the routes.
+      next();
+      return;
+    }
     next(err);
   });
   app.use(async (req: any, res: Response, next: NextFunction) => {

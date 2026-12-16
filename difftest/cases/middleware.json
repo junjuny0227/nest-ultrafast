@@ -30,6 +30,7 @@
   {"name":"gate: res.redirect()","method":"GET","path":"/gate","headers":{"x-block":"redirect","accept":"text/html"}},
   {"name":"gate: next(new ForbiddenException()) is Nest's 403","method":"GET","path":"/gate","headers":{"x-block":"http"}},
   {"name":"gate: the error middleware answers","method":"GET","path":"/gate","headers":{"x-block":"handled"}},
+  {"name":"gate: the error middleware calls next() without the error: the route answers","method":"GET","path":"/gate","headers":{"x-block":"http","x-recover":"yes"}},
   {"name":"gate: next(new Error()) is Nest's 500","method":"GET","path":"/gate","headers":{"x-block":"error"}},
   {"name":"gate: a throw is next(err)","method":"GET","path":"/gate","headers":{"x-block":"throw"}},
   {"name":"gate: a Content-Type set before next(err): Nest's JSON reply (and its warning)","method":"GET","path":"/gate","headers":{"x-block":"typed-error"}},
