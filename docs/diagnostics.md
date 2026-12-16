@@ -654,7 +654,9 @@ Other messages:
   encoding, a `Buffer` without one or for an unknown one), `randomBytes(size)`,
   `timingSafeEqual(a, b)` and the existing `randomUUID()`; `Buffer.from(string[,
   encoding])` (utf8, utf16le/ucs2, latin1/binary, ascii, hex, base64, base64url: malformed
-  base64 and hex decode as Node's lenient decoders do, lone surrogates become `EF BF BD`),
+  base64 and hex decode as the lenient decoders of Node 26.15.0, 24.24.0 and 22.24.0 do
+  (older Node releases differ, see [Known differences](#known-differences)), lone
+  surrogates become `EF BF BD`),
   `Buffer.from(array | buffer | { type: 'Buffer', data })`, `Buffer.alloc(size[, fill[,
   encoding]])`, `Buffer.concat(list[, length])`, `Buffer.byteLength`, `Buffer.isBuffer`,
   and `Buffer.prototype` `toString([encoding[, start[, end]]])`, `toJSON`, `equals`,
@@ -1862,11 +1864,25 @@ the source code does not show it:
   their shape.
   `crates/nest-ultrafast-runtime/tests/node.rs` compares 4,000 generated `Buffer.from`/
   `toString`/`byteLength` calls (malformed base64 and hex, lone surrogates, strings past
-  1,024 characters), 600 hash/HMAC programs, 3,000 `node:path` calls, 4,000 generated URLs
+  1,024 characters), 600 hash/HMAC programs, 600 `update(string, encoding)` calls with
+  malformed base64 and hex, 3,000 `node:path` calls, 4,000 generated URLs
   (every getter; refused ones counted) and 1,500 `URLSearchParams` programs with Node 26;
   under Node 22 (ada 2.9, an older URL Standard) it skips the URLs whose path holds
   `{}|^`` ` `` or that resolve against an opaque base. `difftest/apps/stdlib-node` checks
   them through real requests.
+
+- **Malformed base64 and hex decode as in the current Node releases.** `Buffer.from(string,
+  'base64' | 'base64url' | 'hex')`, `Buffer.alloc(size, string, encoding)` and
+  `hash.update(string, encoding)` decode a string that is not valid base64 with Node's lenient
+  legacy decoder (nbytes). From nbytes 0.1.5, in Node 26.15.0, 24.24.0 and 22.24.0, a character
+  above U+00FF is never a digit: base64 skips it like `%` or `.` (and `U+013D` no longer ends
+  decoding as `=` does), hex stops there. nest-ultrafast does the same. Older releases (Node
+  26.14.0, 24.23.0, 22.23.5 and before) read only the low byte of such a character (`Ł`,
+  U+0141, as `A`), so `Buffer.from('qyY%3aO5eM%8Dul\u0141AU.F/', 'base64')` is `ab263768ee5e33c0ee940505`
+  in nest-ultrafast and Node 26.15.0 but `ab263768ee5e33c0ee94001417` in Node 26.13.0.
+  Strings made of base64 or hex characters (and whitespace) decode alike in every version.
+  `crates/nest-ultrafast-runtime/tests/node.rs` checks the decoders against Node 26.15.0 and
+  22.24.0.
 
 - **`Date` local time outside UTC is refused** (M12). Node computes local time (the
   getters and setters without `UTC`, `getTimezoneOffset`, `toString`, `toDateString`,
