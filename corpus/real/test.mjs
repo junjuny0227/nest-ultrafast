@@ -10,11 +10,14 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { attribute, runtimeImports } from './attribute.mjs';
-import { buildTsconfig, bumpToNest12, checkApp, satisfies } from './run.mjs';
 import { readToml } from './toml.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const scratch = path.join(root, 'target', 'real-corpus-test');
+// run.mjs takes its cache directory when it loads: these tests never touch the real one.
+const testCache = path.join(scratch, 'cache');
+process.env.NEST_ULTRAFAST_REAL_CACHE = testCache;
+const { buildTsconfig, bumpToNest12, cacheAncestors, checkApp, defaultCacheDir, satisfies } = await import('./run.mjs');
 const cli = path.join(root, 'target', 'debug', 'nest-ultrafast');
 
 /** A copy of hello-world under target/ (its @nestjs/* resolve from the repository). */
@@ -206,4 +209,63 @@ test('buildTsconfig: the tsconfig nest build compiles with (tsConfigPath, soluti
   write('workspace/nest-cli.json', { monorepo: true, projects: { admin: { root: 'apps/admin', compilerOptions: { tsConfigPath: 'apps/admin/tsconfig.app.json' } } } });
   write('workspace/apps/admin/tsconfig.app.json', {});
   assert.equal(buildTsconfig(path.join(dir, 'workspace/apps/admin')), path.join(dir, 'workspace/apps/admin/tsconfig.app.json'));
+});
+
+test('the cache: outside the repository by default, NEST_ULTRAFAST_REAL_CACHE or XDG_CACHE_HOME move it', () => {
+  assert.equal(defaultCacheDir({}, '/home/u'), '/home/u/.cache/nest-ultrafast/corpus-real');
+  assert.equal(defaultCacheDir({ XDG_CACHE_HOME: '/var/cache/u' }, '/home/u'), '/var/cache/u/nest-ultrafast/corpus-real');
+  // The XDG base directory spec ignores a relative path.
+  assert.equal(defaultCacheDir({ XDG_CACHE_HOME: 'cache' }, '/home/u'), '/home/u/.cache/nest-ultrafast/corpus-real');
+  assert.equal(defaultCacheDir({ NEST_ULTRAFAST_REAL_CACHE: '/data/real', XDG_CACHE_HOME: '/var/cache/u' }, '/home/u'), '/data/real');
+  const { NEST_ULTRAFAST_REAL_CACHE, ...env } = process.env;
+  assert.ok(!defaultCacheDir(env).startsWith(`${root}${path.sep}`), defaultCacheDir(env));
+});
+
+test('the ancestor guard: @types/* or an imported package above the cache fails, other packages warn', () => {
+  const dir = path.join(scratch, 'guard');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const install = (at, name) => {
+    fs.mkdirSync(path.join(dir, at, 'node_modules', name), { recursive: true });
+    fs.writeFileSync(path.join(dir, at, 'node_modules', name, 'package.json'), JSON.stringify({ name, version: '1.0.0' }));
+  };
+  install('a', '@types/node');
+  install('a/b', 'express');
+  install('a/b', 'left-pad');
+  install('a/b/cache', '@scope/tool');
+  fs.mkdirSync(path.join(dir, 'a/b/cache/app'), { recursive: true });
+  fs.symlinkSync('a/b/cache', path.join(dir, 'link'));
+  // Only what lies under `dir` (the repository's own node_modules is further up).
+  const mine = ({ fail, warn }) => ({
+    fail: fail.filter((entry) => entry.dir.startsWith(dir)).map((entry) => [path.relative(dir, entry.dir), entry.packages]),
+    warn: warn.filter((entry) => entry.dir.startsWith(dir)).map((entry) => [path.relative(dir, entry.dir), entry.packages]),
+  });
+  const cache = path.join(dir, 'a/b/cache');
+  assert.deepEqual(mine(cacheAncestors(cache, new Set(['express']))), {
+    fail: [['a/b/node_modules', ['express']], ['a/node_modules', ['@types/node']]],
+    warn: [['a/b/cache/node_modules', ['@scope/tool']]],
+  });
+  assert.deepEqual(mine(cacheAncestors(cache, new Set())), {
+    fail: [['a/node_modules', ['@types/node']]],
+    warn: [['a/b/cache/node_modules', ['@scope/tool']], ['a/b/node_modules', ['express', 'left-pad']]],
+  });
+  // A link to the cache is judged by where it points: Node and TypeScript look up from there.
+  assert.deepEqual(mine(cacheAncestors(path.join(dir, 'link'), new Set(['express']))), mine(cacheAncestors(cache, new Set(['express']))));
+  // A cache inside this repository fails on the repository's own packages.
+  const inside = cacheAncestors(dir, new Set());
+  const repoModules = inside.fail.find((entry) => entry.dir === path.join(root, 'node_modules'));
+  assert.ok(repoModules?.packages.some((name) => name.startsWith('@types/')), JSON.stringify(inside.fail));
+});
+
+test('all TypeScript errors of an app are written to the cache, named by a <cache> path', async () => {
+  const dir = helloWorld('many-errors');
+  fs.mkdirSync(testCache, { recursive: true });
+  const written = path.join(testCache, 'many-errors.as-is.diagnostics.json');
+  fs.rmSync(written, { force: true });
+  fs.writeFileSync(path.join(dir, 'src/errors.ts'), Array.from({ length: 201 }, (_, i) => `export const x${i}: number = 'x';\n`).join(''));
+  const result = await checkApp(cli, dir, dir);
+  assert.equal(result.status, 'unsupported');
+  assert.equal(result.typescriptErrors.total, 201);
+  assert.equal(result.diagnostics.length, 200);
+  assert.equal(result.typescriptErrors.all, '<cache>/many-errors.as-is.diagnostics.json');
+  assert.equal(JSON.parse(fs.readFileSync(written, 'utf8')).length, 201);
 });

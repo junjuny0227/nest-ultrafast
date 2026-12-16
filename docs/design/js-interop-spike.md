@@ -274,7 +274,8 @@ binary on the same code; only the loading differs.
 ### What the corpus's packages need
 
 `scripts/scan.mjs` takes each package from the real apps' installs
-(`corpus/.cache/real`) and bundles `import * as m from '<pkg>'` with esbuild twice. The
+(then `corpus/.cache/real`; since M15 the cache lives outside the repository, see
+[corpus/real/README.md](../../corpus/real/README.md#cache-outside-the-repository)) and bundles `import * as m from '<pkg>'` with esbuild twice. The
 node build uses Node's resolution. The browser build uses the browser conditions and
 fields an engine bundle would pick. The metafile shows which Node built-ins are still
 imported. Classes: **pure** (no built-in), **shims** (only built-ins with pure-JS

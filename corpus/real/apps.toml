@@ -1,7 +1,7 @@
 # Real NestJS applications from GitHub that nest-ultrafast is measured against. See corpus/real/README.md.
 # Picked by hand (2026-12-14) from GitHub repository searches; criteria in the README.
 # Third-party source is never committed: `node corpus/real/run.mjs` fetches repo@commit into
-# corpus/.cache/real/<name> (gitignored).
+# <cache>/<name>, outside the repository (README: "Cache outside the repository").
 #
 # nest_major 12: measured as-is. nest_major 11: only dependency versions are bumped to Nest 12
 # (recorded per app in results.json) and the app is marked `upgraded`.

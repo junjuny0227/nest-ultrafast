@@ -7,8 +7,9 @@
 # Not part of the nest-ultrafast workspace, its gates or CI. Writes only under
 # spikes/js-interop (target/, js/dist, js/node_modules, nest-app/{dist,sea,node_modules},
 # results/). Needs cargo, node >= 26 on PATH (or NODE=...), npm, oha 1.17.0
-# (cargo install oha --version 1.17.0 --locked); scan.mjs needs the real-app cache
-# corpus/.cache/real (node corpus/real/run.mjs fills it) and is skipped without it.
+# (cargo install oha --version 1.17.0 --locked); scan.mjs needs the real-app cache that
+# node corpus/real/run.mjs fills (outside the repository, see CACHE below) and is skipped
+# without it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NODE=${NODE:-node}
@@ -46,10 +47,12 @@ echo "== measure (sizes, differential check, per-call, start, memory, load)"
 "$NODE" scripts/measure.mjs "$@"
 
 echo "== static scan of the top 40 corpus packages"
-if [ -d ../../corpus/.cache/real ]; then
+# corpus/real/run.mjs defaultCacheDir()
+CACHE=${NEST_ULTRAFAST_REAL_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/nest-ultrafast/corpus-real}
+if [ -d "$CACHE" ]; then
   "$NODE" scripts/scan.mjs
 else
-  echo "skipped: corpus/.cache/real is missing (node corpus/real/run.mjs fills it)"
+  echo "skipped: $CACHE is missing (node corpus/real/run.mjs fills it)"
 fi
 
 "$NODE" scripts/tables.mjs "$@"

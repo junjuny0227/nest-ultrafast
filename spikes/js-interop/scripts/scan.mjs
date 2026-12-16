@@ -4,7 +4,8 @@
 //   node scripts/scan.mjs      writes results/scan.json
 //
 // For each package it takes an installed copy from the real-app cache
-// (corpus/.cache/real/<app>, see corpus/real/README.md) and bundles `import * as m from
+// (<cache>/<app>, the directory corpus/real/run.mjs fills: `defaultCacheDir()`, outside the
+// repository; see corpus/real/README.md) and bundles `import * as m from
 // '<pkg>'` with esbuild twice, reading the module graph from the metafile:
 //   node:    Node's resolution (conditions node/require/import): what runs on Node today;
 //   browser: the "browser" conditions and fields a bundler for an engine would pick.
@@ -22,6 +23,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
+import { defaultCacheDir } from '../../../corpus/real/run.mjs';
+
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repo = path.join(root, '../..');
 const require = createRequire(path.join(root, 'js/package.json'));
@@ -33,7 +36,7 @@ const packages = [...section.matchAll(/^\| ([^ |]+) \| (\d+) \|/gm)].map((m) => 
 if (packages.length !== 40) throw new Error(`expected 40 packages in table (a3), found ${packages.length}`);
 
 const results = JSON.parse(readFileSync(path.join(repo, 'corpus/real/results.json'), 'utf8'));
-const cache = path.join(repo, 'corpus/.cache/real');
+const cache = defaultCacheDir();
 const appDirs = results.apps.flatMap((a) => [path.join(cache, a.name, a.appDir ?? '.'), path.join(cache, a.name)]);
 
 const builtins = new Set(builtinModules.filter((m) => !m.startsWith('_')));

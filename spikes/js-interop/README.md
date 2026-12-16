@@ -21,7 +21,7 @@ does not run it.
 | `src/` | The Rust host: one engine per cargo feature (`quickjs` = rquickjs 0.15, `boa` = boa_engine 0.22, `v8` = v8 158, `none` = the control without an engine), values converted both ways, a hyper server with helmet on every request, `POST /users` (zod + uuid) and `GET /token` (jsonwebtoken). |
 | `nest-app/` | The Node baseline: the same routes and packages as a plain NestJS 12 app, run as `node dist/main.js` and as a Node single executable application (`sea/app`). |
 | `scripts/measure.mjs` | Sizes, differential check, per-call cost, engine start, server start and memory, load (oha). |
-| `scripts/scan.mjs` | Static scan of what the corpus's npm packages need from Node (needs `corpus/.cache/real`). |
+| `scripts/scan.mjs` | Static scan of what the corpus's npm packages need from Node (needs the real-app cache that `node corpus/real/run.mjs` fills, outside the repository). |
 | `scripts/tables.mjs` | `results/*.json` to `results/tables.md`. |
 | `results/` | The measured run the report quotes. |
 

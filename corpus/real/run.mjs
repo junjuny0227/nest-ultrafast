@@ -6,9 +6,17 @@
 //   node corpus/real/run.mjs                 # every app
 //   node corpus/real/run.mjs --app kan       # one app (repeatable); other results are kept
 //   node corpus/real/run.mjs --no-build      # check only (no engine/native builds)
+//   node corpus/real/run.mjs --cache <dir>   # another cache directory (see below)
+//
+// The cache lives OUTSIDE this repository: `$NEST_ULTRAFAST_REAL_CACHE`, else
+// `${XDG_CACHE_HOME:-~/.cache}/nest-ultrafast/corpus-real` (`--cache` wins over both).
+// TypeScript and Node look for packages in every ancestor `node_modules` of an app, so a
+// cache under the repository measured the repository's packages too. The run refuses a
+// cache with an ancestor `node_modules` that holds `@types/*` or a package an app imports
+// (`cacheAncestors`), and warns about any other.
 //
 // Steps per app (the sources are never edited, only configuration in the cache):
-//   1. Fetch repo@commit into corpus/.cache/real/<name> (gitignored, shallow, no submodules).
+//   1. Fetch repo@commit into <cache>/<name> (shallow, no submodules).
 //      A rerun resets the tracked files to the commit.
 //   2. Nest 11 apps: rewrite only dependency versions to Nest 12 (`@nestjs/*` in every
 //      tracked package.json and pnpm catalog) and mark the app `upgraded`; the exact
@@ -37,7 +45,8 @@ import { readToml } from './toml.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const realDir = path.join(root, 'corpus', 'real');
-const cacheDir = path.join(root, 'corpus', '.cache', 'real');
+/** Where the apps are fetched and installed (`defaultCacheDir()`, or `--cache`). */
+let cacheDir = defaultCacheDir();
 const resultsFile = path.join(realDir, 'results.json');
 const INSTALL_MARKER = '.nu-real-install.json';
 const HOUR = 60 * 60 * 1000;
@@ -51,7 +60,8 @@ const QUIET = { ...process.env, PATH: [path.dirname(process.execPath), process.e
   GIT_LFS_SKIP_SMUDGE: '1', GIT_TERMINAL_PROMPT: '0', npm_config_update_notifier: 'false' };
 
 async function main() {
-  const { apps: requested, build } = parseArgs(process.argv.slice(2));
+  const { apps: requested, build, cache } = parseArgs(process.argv.slice(2));
+  if (cache) cacheDir = path.resolve(cache);
   const apps = readToml(path.join(realDir, 'apps.toml')).app;
   for (const app of apps) {
     if (!/^[0-9a-f]{40}$/.test(app.commit ?? '')) throw new Error(`${app.name}: commit must be a full SHA`);
@@ -74,6 +84,15 @@ async function main() {
   // Fetching is network-bound: four at a time, in the background; each app is measured as
   // soon as its own fetch is done.
   fs.mkdirSync(cacheDir, { recursive: true });
+  const ancestors = cacheAncestors(cacheDir, importedPackages());
+  for (const { dir, packages } of ancestors.warn) {
+    console.warn(`real corpus: warning: ${scrub(dir)} holds ${packages.join(', ')}; TypeScript and Node can load them for an app in ${scrub(cacheDir)}`);
+  }
+  if (ancestors.fail.length > 0) {
+    throw new Error(`the cache ${cacheDir} has ancestor node_modules that would be measured with the apps:\n${ancestors.fail
+      .map(({ dir, packages }) => `  ${dir}: ${packages.join(', ')}`).join('\n')}\nmove it elsewhere with --cache <dir> or NEST_ULTRAFAST_REAL_CACHE`);
+  }
+  console.log(`cache: ${cacheDir}`);
   const waiting = new Map(selected.map((app) => {
     let done;
     const promise = new Promise((resolve) => { done = resolve; });
@@ -139,16 +158,73 @@ function summarize(apps) {
 }
 
 function parseArgs(args) {
-  const usage = 'usage: node corpus/real/run.mjs [--app <name>]... [--no-build]';
+  const usage = 'usage: node corpus/real/run.mjs [--app <name>]... [--no-build] [--cache <dir>]';
   const apps = [];
   let build = true;
+  let cache = null;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--app' && i + 1 < args.length) apps.push(args[++i]);
     else if (args[i].startsWith('--app=')) apps.push(args[i].slice('--app='.length));
     else if (args[i] === '--no-build') build = false;
+    else if (args[i] === '--cache' && i + 1 < args.length) cache = args[++i];
+    else if (args[i].startsWith('--cache=')) cache = args[i].slice('--cache='.length);
     else throw new Error(`${usage}  (unexpected ${JSON.stringify(args[i])})`);
   }
-  return { apps, build };
+  return { apps, build, cache };
+}
+
+// ---------------------------------------------------------------- cache
+
+/**
+ * The cache directory: `NEST_ULTRAFAST_REAL_CACHE`, else `nest-ultrafast/corpus-real` in
+ * the XDG cache directory (`XDG_CACHE_HOME` when it is an absolute path, else `~/.cache`).
+ */
+export function defaultCacheDir(env = process.env, home = os.homedir()) {
+  if (env.NEST_ULTRAFAST_REAL_CACHE) return path.resolve(env.NEST_ULTRAFAST_REAL_CACHE);
+  const xdg = env.XDG_CACHE_HOME && path.isAbsolute(env.XDG_CACHE_HOME) ? env.XDG_CACHE_HOME : path.join(home, '.cache');
+  return path.join(xdg, 'nest-ultrafast', 'corpus-real');
+}
+
+/** Every package an app of results.json imports (`imports.packages`). */
+function importedPackages() {
+  if (!fs.existsSync(resultsFile)) return new Set();
+  const { apps } = JSON.parse(fs.readFileSync(resultsFile, 'utf8'));
+  return new Set(apps.flatMap((app) => Object.keys(app.imports?.packages ?? {})));
+}
+
+/**
+ * The `node_modules` directories in the existing directory `cache` and above it (by its
+ * real path, where Node and TypeScript start their lookups for the apps inside), with the
+ * packages they hold: `fail` when one holds `@types/*` or a package in `imported` (an app
+ * would load it instead of finding it missing, or TypeScript would prefer its types),
+ * else `warn`.
+ */
+export function cacheAncestors(cache, imported) {
+  const out = { fail: [], warn: [] };
+  for (let dir = fs.realpathSync(cache); ; dir = path.dirname(dir)) {
+    if (path.basename(dir) !== 'node_modules') {
+      const modules = path.join(dir, 'node_modules');
+      const packages = installedPackages(modules);
+      if (packages.length > 0) {
+        const bad = packages.filter((name) => name.startsWith('@types/') || imported.has(name));
+        if (bad.length > 0) out.fail.push({ dir: modules, packages: bad });
+        else out.warn.push({ dir: modules, packages });
+      }
+    }
+    if (path.dirname(dir) === dir) return out;
+  }
+}
+
+/** The package names in a `node_modules` directory (scoped ones as `@scope/name`). */
+function installedPackages(modules) {
+  const list = (dir) => {
+    try {
+      return fs.readdirSync(dir).filter((name) => !name.startsWith('.'));
+    } catch {
+      return [];
+    }
+  };
+  return list(modules).flatMap((name) => (name.startsWith('@') ? list(path.join(modules, name)).map((sub) => `${name}/${sub}`) : [name])).sort();
 }
 
 // ---------------------------------------------------------------- fetch
@@ -684,7 +760,7 @@ export async function checkApp(cli, appDir, repoDir, label = 'as-is') {
   });
   // Every diagnostic is kept, except TypeScript's own errors past the first NU0000_KEPT:
   // an app that does not type-check can have tens of thousands (one cause, repeated). Those
-  // are counted per TS code here, and all of them are written to the gitignored cache.
+  // are counted per TS code here, and all of them are written to the cache.
   const typescript = diagnostics.filter((d) => d.code === 'NU0000');
   if (typescript.length <= NU0000_KEPT) return { status: 'unsupported', stage: document.stage, diagnostics, seconds };
   const byCode = {};
@@ -699,7 +775,7 @@ export async function checkApp(cli, appDir, repoDir, label = 'as-is') {
     status: 'unsupported',
     stage: document.stage,
     diagnostics: diagnostics.filter((d) => d.code !== 'NU0000' || kept.has(d)),
-    typescriptErrors: { total: typescript.length, kept: NU0000_KEPT, byCode: Object.fromEntries(Object.entries(byCode).sort(([, a], [, b]) => b - a)), all: rel(root, full) },
+    typescriptErrors: { total: typescript.length, kept: NU0000_KEPT, byCode: Object.fromEntries(Object.entries(byCode).sort(([, a], [, b]) => b - a)), all: scrub(full) },
     seconds,
   };
 }
