@@ -8,8 +8,9 @@
 #![cfg(unix)]
 
 use std::{
+    io::ErrorKind,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 use nest_ultrafast_lir::{self as lir, payload};
@@ -75,11 +76,27 @@ fn run(cli: &Path, args: &[&str], engine: Option<&Path>) -> (Option<i32>, String
         Some(engine) => command.env("NEST_ULTRAFAST_ENGINE", engine),
         None => command.env_remove("NEST_ULTRAFAST_ENGINE"),
     };
-    let output = command.output().expect("run nest-ultrafast");
+    let output = output(&mut command).expect("run nest-ultrafast");
     (
         output.status.code(),
         String::from_utf8_lossy(&output.stderr).into_owned(),
     )
+}
+
+/// `command.output()`, retried while Linux answers ETXTBSY: the CLI was copied just
+/// before, and a test running in parallel can fork while it still holds the copy's write
+/// descriptor (closed only when that child execs), so exec briefly sees a busy file.
+fn output(command: &mut Command) -> std::io::Result<Output> {
+    let mut attempts = 0;
+    loop {
+        match command.output() {
+            Err(error) if error.kind() == ErrorKind::ExecutableFileBusy && attempts < 50 => {
+                attempts += 1;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
 }
 
 fn cli() -> PathBuf {
