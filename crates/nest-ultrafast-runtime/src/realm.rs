@@ -69,12 +69,38 @@ impl Drop for Guard {
 /// Runs `f` with the realm free, however often this thread holds it, and holds it again
 /// afterwards: what Node's event loop does while the code that runs waits for I/O.
 pub fn released<T>(f: impl FnOnce() -> T) -> T {
-    let saved = HELD.with(|held| held.borrow_mut().1.take());
+    // The lock is unlocked here, before `f` runs (not kept alive in a binding through
+    // it, which once held the realm through every wait for I/O).
+    let held = HELD.with(|held| held.borrow_mut().1.take()).is_some();
     let out = f();
-    if saved.is_some() {
-        drop(saved);
+    if held {
         let lock = REALM.lock().unwrap_or_else(PoisonError::into_inner);
         HELD.with(|held| held.borrow_mut().1 = Some(lock));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    /// While a thread waits with the realm released, another thread can enter it: a
+    /// completion of I/O then runs at once, as in Node, instead of when the waiting
+    /// thread happens to let go (a pool's idle timer later, which delayed the start).
+    #[test]
+    fn released_frees_the_realm_for_other_threads() {
+        let _outer = super::enter();
+        let _inner = super::enter();
+        let (sent, received) = mpsc::channel();
+        super::released(|| {
+            thread::spawn(move || {
+                let _realm = super::enter();
+                let _ = sent.send(());
+            });
+            assert!(
+                received.recv_timeout(Duration::from_secs(5)).is_ok(),
+                "another thread could not enter the realm while it was released"
+            );
+        });
+    }
 }
