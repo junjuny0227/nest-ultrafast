@@ -65,8 +65,13 @@ TypeORM exactly like Nest on Node (the responses, every statement sent to the se
 the tables it leaves) or refuses the form precisely: `@nestjs/typeorm` with the postgres
 driver, entities, repositories with their find and write methods, query builders and
 migrations at startup, on a Postgres client in the binary that talks to the server as
-node-pg does ([what M13 changed](#roadmap)). Prisma stays refused until the owner decides
-how to run its query compiler. If the app uses
+node-pg does ([what M13 changed](#roadmap)). On `main`, not released yet, **M14** runs
+Prisma 7.10.1 the same way, or refuses the form precisely: an application class that
+extends `PrismaClient` with `@prisma/adapter-pg`, model reads with relations and
+aggregates, writes, raw SQL, `PrismaClientKnownRequestError` and interactive
+transactions, each query compiled by Prisma's own query compiler, linked into the binary
+([what M14 changed](#roadmap)). That raised the Rust version nest-ultrafast builds with
+from 1.88 to 1.89. If the app uses
 something nest-ultrafast cannot translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -102,21 +107,25 @@ standard library sites cleared, and the bodies they stopped now reach Prisma and
 which lead what is left (410 of the 905). M13 (0.7.0, re-measured at `4119e9d`) took
 them from **905 to 836**: all 120 TypeORM sites the scope report found went (113 cleared,
 7 reported again on the same line, precisely) and 51 surfaced, 46 of them precise TypeORM
-refusals; Prisma (285, pending the owner's decision) now leads what is left.
+refusals; Prisma (285) then led what was left. M14 (on `main`, re-measured at `57473f4`)
+took them from **836 to 762**: canvhq, on Prisma 7.10.1, went from 149 to 82 (84 Prisma
+sites cleared against an estimate of 67, 21 surfaced), and openclockwork's Prisma 6.19.3
+sites are now precise version refusals (279 to 272), which lead what is left (183 of the
+762).
 Behind that, packages dominate: a median of **20** packages per app that nest-ultrafast does
 not reproduce (`@nestjs/schedule` in 24 of the 41 apps, `@nestjs/throttler` in 18). The
 real-app corpus and `check --json` are new in 0.3.0.
 
 The
-[differential test](docs/difftest.md) runs **44** apps written for it, the default
+[differential test](docs/difftest.md) runs **48** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
-**4078/4078** cases (the six TypeORM apps also on every statement sent to Postgres and on
-the tables' contents afterwards), plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
+**4259/4259** cases (the six TypeORM and four Prisma apps also on every statement sent to
+Postgres and on the tables' contents afterwards), plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
 shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **8/8** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **392** tests (all at `4119e9d`,
+(`--native`). `cargo test --workspace` runs **404** tests (all at `57473f4`,
 macOS arm64, Node.js 26.13.0).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
@@ -385,7 +394,7 @@ built and served `hello-world` with no cargo.
 ### From source
 
 For contributors and `--native` builds. Building the CLI and the engine takes
-Rust 1.88 or newer (`rust-version` in [Cargo.toml](Cargo.toml)), once; building an app
+Rust 1.89 or newer (`rust-version` in [Cargo.toml](Cargo.toml); 1.88 until M14), once; building an app
 still needs no Rust, only `--native` builds do.
 
 ```sh
@@ -427,7 +436,11 @@ matter: in the [benchmark](#benchmark) its binaries were smaller (1.35 to 1.60 M
 were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second
 than the native build, the most on the route with the most application code per request.
 It costs a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change
-([architecture](docs/architecture.md#one-lowering-two-backends)).
+([architecture](docs/architecture.md#one-lowering-two-backends)). Since M14 an app that
+calls Prisma also compiles Prisma's query compiler crates (the runtime's `prisma` feature,
+which the build turns on only for such an app): a cold release build of `hello-world`'s
+generated project took 18 s without the feature and 65 s with it (Apple M5, other builds
+running beside it, at `1cd787d`).
 
 ```sh
 ./target/debug/nest-ultrafast build --native --app difftest/apps/hello-world
@@ -439,7 +452,7 @@ To check everything the way CI does:
 cargo test --workspace                                 # unit and end-to-end tests (needs npm ci)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-node difftest/run.mjs                                  # = npm run difftest; all 44 apps against real Nest, engine mode
+node difftest/run.mjs                                  # = npm run difftest; all 48 apps against real Nest, engine mode
 node difftest/run.mjs --native                         # the same with build --native
 node difftest/run.mjs hello-world                      # one app
 node difftest/wiring.mjs                               # NU0009 against Nest's startup errors (add --native for the native build)
@@ -698,7 +711,11 @@ Where a binary can differ from Nest on Node, and where it does not. The numbers 
   2026-12-14), with no Node.js or `node_modules` needed at run time. An engine-mode binary
   is larger because the engine is built before any app exists: it carries the whole
   runtime and every supported package, where a native build links only what the app's
-  code reaches.
+  code reaches. The engine has grown with the packages since: 4,771,552 bytes in 0.7.0,
+  and 11,676,336 bytes since M14, which links Prisma's query compiler into it (clean
+  `cargo build --release -p nest-ultrafast-engine` on an Apple M5, at `15055ec`). An
+  engine-mode binary is the engine plus the app's program, so it grew by the same 6.9 MB;
+  a `--native` build links Prisma's crates only into an app that calls Prisma.
 - **Where it does not help (yet).** Handler code runs under the realm lock, one request at
   a time as on Node, so there is no multi-core parallelism for application code: in the
   benchmark the binaries used at most 2.6 cores of 10. Every JavaScript operation goes
@@ -797,7 +814,7 @@ listed fails the build with a located diagnostic.
 | OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+` |
 | Authentication (M11, since 0.5.0) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
 | JavaScript standard library (M12, since 0.6.0) | String, number and `Math` methods; `Date` (local time only in a UTC zone); `Map`, `Set`, their iterators and live iteration, `Array.from`; array methods with callbacks and V8's sort; `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse`, `JSON.stringify` with a replacer and an indent; Node's `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`. Matched by the callee's declaration; the rest is a located diagnostic |
-| Databases (M13, since 0.7.0) | Postgres through `@nestjs/typeorm`: `TypeOrmModule.forRoot`/`forRootAsync` with the postgres driver, `DataSource.query()`, entities and their relations as metadata, `forFeature` and `@InjectRepository`, the find methods with their operators, `create`/`merge`/`save`/`insert`/`update`/`delete`, query builders with joins and paging, `migrationsRun`; typeorm 0.3.x and 1.x. Prisma stays a diagnostic (the owner's decision) |
+| Databases (M13, since 0.7.0) | Postgres through `@nestjs/typeorm`: `TypeOrmModule.forRoot`/`forRootAsync` with the postgres driver, `DataSource.query()`, entities and their relations as metadata, `forFeature` and `@InjectRepository`, the find methods with their operators, `create`/`merge`/`save`/`insert`/`update`/`delete`, query builders with joins and paging, `migrationsRun`; typeorm 0.3.x and 1.x. Since M14 (on `main`): Prisma 7.10.1 on Postgres through `@prisma/adapter-pg`: a class that extends `PrismaClient`, model reads with relations and aggregates, writes with nested writes, raw SQL, `PrismaClientKnownRequestError`, interactive transactions (`$transaction(async (tx) => ...)`); Prisma 6 and older refused by version |
 
 <details>
 <summary><b>The full list, milestone by milestone</b></summary>
@@ -1141,9 +1158,46 @@ tables afterwards ([docs/difftest.md](docs/difftest.md#a-database)), in both mod
 
 Other drivers, TLS, relations loaded with an entity (`relations`, `leftJoinAndSelect`),
 cascades, `transaction()`, column transformers and `DataSource.getRepository()` stay
-diagnostics or logged 500s. Prisma keeps its diagnostics: running its query compiler as a
-native crate would raise the Rust version nest-ultrafast builds with from 1.88 to about
-1.97 and the engine by about 6.5 MB, and that is the owner's decision.
+diagnostics or logged 500s.
+
+**M14, on `main` (not released yet): Prisma 7.** The owner decided on 2026-12-16 to run
+Prisma through its own query compiler, the Rust crate the generated client ships as
+WebAssembly, linked into the runtime at the client's engine hash (`d1b3f37`), accepting
+what it costs: the Rust version nest-ultrafast builds with rose from 1.88 to 1.89 (the
+lowest that builds the crate, measured), and the engine from 4.8 to 11.7 MB. The client's
+TypeScript around the compiler (query serialization and parameterization, the plan
+interpreter, adapter-pg's conversions, the data mapper, the errors) is ported from 7.10.1,
+so `@prisma/client`, `prisma` and `@prisma/adapter-pg` must be exactly 7.10.1, and Prisma
+6.x and 5.x, which run another engine, are refused by version
+([docs/architecture.md](docs/architecture.md#prisma-7-m14) has the design and the rejected
+alternatives, [docs/diagnostics.md](docs/diagnostics.md#nu0010-unsupported-package-api-or-version)
+the full list). Each slice has a database difftest app, in both modes:
+
+- **The client and model reads** (`orm-prisma-read`): a class of the application that
+  extends `PrismaClient` with `super({ adapter: new PrismaPg(...) })`, `$connect()` and
+  `$disconnect()`, and `findUnique`, `findFirst` (and their `OrThrow` forms), `findMany`
+  and `count` with scalar filters, `select`, `orderBy`, `take` and `skip`; DateTime, Json,
+  enums and nulls.
+- **Relations and the other reads** (`orm-prisma-relations`): `include`, nested `select`
+  and `omit` at any depth, relation filters (`some`, `none`, `every`, `is`), `_count`,
+  `aggregate`, `groupBy`, `cursor`, `distinct`, Decimal and Bytes values. Relations run as
+  Prisma's plans do: one statement per level, a level's children at once.
+- **Writes, errors and raw SQL** (`orm-prisma-write`): `create`, `createMany`, `update`,
+  `upsert`, `delete` and their `Many`/`AndReturn` forms with nested writes and the client's
+  internal transaction, its value generators (`now()`, `@updatedAt`, `uuid()`, `cuid()`),
+  `PrismaClientKnownRequestError` (`code`, `meta`, `clientVersion`, `name`), and
+  `$queryRaw`/`$executeRaw` (tagged or of `Prisma.sql`), their `Unsafe` forms,
+  `Prisma.join` and `Prisma.raw`.
+- **Interactive transactions** (`orm-prisma-tx`): `$transaction(async (tx) => ...,
+  options)` with `tx` passed to other providers' methods, `isolationLevel`, `maxWait` and
+  `timeout`, a rollback on a thrown error. The callback is the first function value the
+  build hands to package code: it runs later, on a copy of the enclosing method's
+  variables, so it may read only variables the method never assigns again
+  ([docs/architecture.md](docs/architecture.md#function-values-passed-to-package-code-m14)).
+
+The `prisma-client` (TypeScript) generator, other `PrismaClient` options, `$extends`,
+`$transaction([...])`, a query inside `Promise.all([...])`, BigInt results and reading a
+Prisma error's text stay diagnostics or logged 500s.
 
 </details>
 
@@ -1159,12 +1213,12 @@ native crate would raise the Rust version nest-ultrafast builds with from 1.88 t
 | `@nestjs/jwt` `>=12.0.5 <13.0.0` (M11, since 0.5.0; jsonwebtoken `>=9.0.2 <10.0.0`, ms `>=2.1.3 <3.0.0`) | `JwtModule.register(options)`, `registerAsync({ imports, inject, useFactory, global })` (a factory may call `config.get()`), `JwtModule` imported by itself or re-exported; `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of `JwtService` with HMAC secrets (HS256, HS384, HS512) and jsonwebtoken 9's options, claim order and error messages, ported and compared with jsonwebtoken in Node (`tests/jwt.rs`); `instanceof` its error classes | RSA, EC and PS keys (a PEM or `KeyObject` secret is refused at run time), `secretOrKeyProvider`, `useClass`/`useExisting` | `difftest/apps/jwt` (65), jsonwebtoken 9.0.2 checked with `drift.mjs --pin` |
 | `@nestjs/passport` `>=12.0.2 <13.0.0` (M11, since 0.5.0; passport `>=0.7.0 <0.8.0`, passport-jwt `>=4.0.1 <5.0.0`, passport-local `>=1.0.0 <2.0.0`) | `PassportModule` and `register({ defaultStrategy, session, property: 'user' })`; strategies `extends PassportStrategy(Strategy, name?)` of passport-jwt (`ExtractJwt` bearer, scheme, header, query parameter, body field, `fromExtractors`; `secretOrKey`, `ignoreExpiration`, `issuer`, `audience`, `algorithms`, `passReqToCallback`) and passport-local (field names, `passReqToCallback`), code before `super()`, `validate()` sync or async; `AuthGuard('name')` and classes extending it, with `canActivate` (`super.canActivate()`, `@Public()` via `Reflector`) and `handleRequest` overrides; `req.user`, `req.authInfo` | other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, replacing `getRequest()` and friends | `difftest/apps/passport` (86), `difftest/startup.mjs` (2) |
 | `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13, since 0.7.0; typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`, pg `>=8.21.0 <9.0.0`) | `TypeOrmModule.forRoot()`/`forRootAsync()` once, `type: 'postgres'`, `url` or `host`/`port`/`username`/`password`/`database`, `entities: [...]`, `migrationsRun` with migration classes or a `join(__dirname, '<glob>')`; `DataSource` (by type or `@InjectDataSource()`) and its `query()`; entity classes with columns, primary and date columns and relations; `forFeature()`, `@InjectRepository()`; `find*`, `count*`, `exists*`, `create`, `merge`, `save`, `insert`, `update`, `delete`; `createQueryBuilder()` with selects, where strings and parameters, joins of relations, ordering, paging, `getMany`/`getOne`/`getCount`/`getManyAndCount`/`getRaw*` and builder writes. Statements, values and errors as TypeORM and node-pg give them, per installed major | Other drivers, TLS, `synchronize`/`logging`, named data sources, `relations` and `*JoinAndSelect`, cascades, `transaction()`, `upsert`/`softDelete`/`remove`, column `transformer`s, `DataSource.getRepository()` | `difftest/apps/orm-typeorm-basic` (25 cases), `-root` (5), `-read` (47), `-write` (37), `-migrate` (4), `-qb` (48), each plus the statement log and the table dump; typeorm 0.3.31 and pg 8.21.0 by pair runs |
+| `@prisma/client` `7.10.1` exactly (M14, on `main`; `prisma`, the generated client (`clientVersion` 7.10.1, engine `d1b3f37`) and `@prisma/adapter-pg` 7.10.1 exactly, pg `>=8.21.0 <9.0.0`) | The prisma-client-js generator's client on Postgres; a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, `$connect`/`$disconnect`; `await` (or `return` from an async function) of `findUnique(OrThrow)`, `findFirst(OrThrow)`, `findMany`, `count`, `aggregate`, `groupBy`, `create`, `createMany`, `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete`, `deleteMany` with `where`, `select`, `include`, `omit`, `orderBy`, `cursor`, `distinct`, `take`, `skip` and nested writes; Decimal and Bytes values; `PrismaClientKnownRequestError`; raw SQL (`$queryRaw`, `$executeRaw`, `*Unsafe`, `Prisma.sql`/`join`/`raw`); `$transaction(callback, options)` with `tx`. Each query compiled by Prisma's query compiler and run as adapter-pg runs it | The `prisma-client` generator, other `PrismaClient` options and adapters, `$extends`/`$on`, `$transaction([...])`, nested `tx.$transaction()`, queries in `Promise.all([...])`, BigInt results, a Prisma error's text, Prisma 6 and older (refused by version) | `difftest/apps/orm-prisma-read` (34 cases), `-relations` (60), `-write` (54), `-tx` (25), each plus the statement log and the table dump |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
 
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
-option of a supported one). That includes Prisma (`@prisma/client`): its calls stay
-diagnostics until the owner decides whether to run its query compiler as a native crate
-([Roadmap](#roadmap)). How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
+option of a supported one); Prisma 6.x and 5.x fail with `NU0010` naming the installed
+version. How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
 
 **Version policy** (owner decision; since 0.2.1;
 [docs/architecture.md](docs/architecture.md#version-policy)). Each package, each package
@@ -1176,7 +1230,10 @@ major; for a 0.x package, up to the next minor. Nest core is checked where the a
 `>=0.5.1 <0.6.0`. Anything older, a next major or a prerelease fails the build with
 `NU0010` at the call ([docs/diagnostics.md](docs/diagnostics.md#nu0010-unsupported-package-api-or-version)).
 mime-types 3.0.2 and mime-db 1.54.0 stay exact: the runtime's Content-Type table is
-generated from them. A daily drift workflow
+generated from them. Since M14, `@prisma/client`, `prisma` and `@prisma/adapter-pg` are
+exact too (7.10.1): the binary links the query compiler of the one engine the 7.10.1
+client ships (`d1b3f37`) and a port of that client's TypeScript, and the generated client
+is checked for that version and engine. A daily drift workflow
 ([`.github/workflows/drift.yml`](.github/workflows/drift.yml),
 [`scripts/ci/drift.mjs`](scripts/ci/drift.mjs)) installs the newest version inside every
 range and runs the difftest in both modes, so a release that answers differently turns
@@ -1240,6 +1297,15 @@ could not read are checked at startup and refused there; `date` and `timestamp` 
 exactly but not printed; a failing migration ends the start without retries; find options,
 writes and query builders beyond the subset (`relations`, cascades, joined entities)
 answer a logged 500; and query parameters are read one microtask after the call.
+M14 adds, for Prisma: queries beyond the subset (`select` beside `include`, a value that is
+no JSON value or `Date`, plans that need the `relationJoins` preview feature) answer a
+logged 500 before any statement runs; a query whose result holds a `BigInt` answers a
+logged 500 (returning that row is a 500 with Node too, through `JSON.stringify`); a
+Prisma error keeps its `code`, `meta`, `clientVersion` and `name` but its message names
+the call site, so reading or printing it answers a logged 500 and an unhandled one gets
+the binary's log line instead of Nest's `ExceptionsHandler` entry; raw SQL refuses
+`int8` and array columns; and a query on a transaction whose timeout's `ROLLBACK` is on
+the way is refused at once, where Node waits for the rollback first (the same P2028).
 
 ### Differential test
 
@@ -1294,7 +1360,11 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `orm-typeorm-write` (`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, 0.7.0 | 39/39 |
 | `orm-typeorm-migrate` (`migrationsRun` with migration classes and a `__dirname` glob) | M13, 0.7.0 | 6/6 |
 | `orm-typeorm-qb` (query builders: selects, joins, paging, counts, raw results, builder writes) | M13, 0.7.0 | 50/50 |
-| **total** | | **4078/4078** |
+| `orm-prisma-read` (a `PrismaClient` subclass with adapter-pg, `$connect`/`$disconnect`, model reads, filters, DateTime, Json, enums) | M14, `main` | 36/36 |
+| `orm-prisma-relations` (`include`, nested `select`, relation filters, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, `main` | 62/62 |
+| `orm-prisma-write` (writes, nested writes, value generators, `PrismaClientKnownRequestError`, raw SQL) | M14, `main` | 56/56 |
+| `orm-prisma-tx` (interactive transactions: isolation levels, `maxWait`, `timeout`, rollbacks) | M14, `main` | 27/27 |
+| **total** | | **4259/4259** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
@@ -1307,7 +1377,7 @@ lines against real Nest's, and `node difftest/logs.mjs` (M10) the lines of the
 application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per request on
 **8/8** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
 `caught-errors`, the `@OnEvent` listener errors of `event-emitter` and the `ExceptionsHandler` lines of `passport`). All six give the same results in engine mode, the default, and with
-`--native` (4078/4078, 16/16, 3/3, 6/6, 51/51, 8/8 each, at `4119e9d`, macOS arm64,
+`--native` (4259/4259, 16/16, 3/3, 6/6, 51/51, 8/8 each, at `57473f4`, macOS arm64,
 Node.js 26.13.0). Each app since M10 came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
@@ -1318,15 +1388,22 @@ over a snapshot, `stdlib-arrays` 637/670 with TimSort's gallop threshold changed
 869/895 with HMAC-SHA256 computed with SHA-224, `orm-typeorm-basic` 22/27 with `Date`
 parameters written with a `+01:00` offset, `orm-typeorm-write` 32/39 without the default
 columns in `RETURNING`, `orm-typeorm-qb` 49/50 without the primary key in the order of
-paginated joins), and was restored
+paginated joins, `orm-prisma-read` 8/36 with the SQL placeholders numbered from 2 and 35/36
+with the literal query compiled instead of the parameterized one, `orm-prisma-relations`
+59/62 with `groupBy`'s keys before the aggregates, `orm-prisma-write` 52/56 without the
+client's internal transaction, `orm-prisma-tx` 21/27 with `COMMIT` instead of `ROLLBACK`
+after a throw), and was restored
 ([docs/difftest.md](docs/difftest.md#current-result)). Responses that carry a JSON Web
 Token are compared by verifying the token with the case's secret and comparing its header
 and claims, `iat` aside, and its lifetime (`exp - iat`), not by masking it
 ([docs/difftest.md](docs/difftest.md#json-web-tokens)). The config apps run both servers in the
 app's directory, with variables of the process from `difftest/cases/<app>.env.json`
 ([docs/difftest.md](docs/difftest.md#variables-of-the-process)); `stdlib-date` and the
-six `orm-typeorm-*` apps run both under `TZ=UTC`. Each `orm-typeorm-*` app declares a
-database (`difftest/cases/<app>.db.json`): the runner starts one PostgreSQL 18.7 per run
+ten `orm-*` apps run both under `TZ=UTC`. Each `orm-typeorm-*` and `orm-prisma-*` app
+declares a database (`difftest/cases/<app>.db.json`; the Prisma apps' client is written by
+`prisma generate` from the app's schema before the oracle build, and identifiers the
+client generates at random, cuids and UUIDs, are masked only in their exact format): the
+runner starts one PostgreSQL 18.7 per run
 (npm `embedded-postgres`, the same binaries locally and in CI), gives each server a fresh
 copy of the app's seeded database behind a recording proxy, and after the cases compares
 the two statement logs and a dump of the tables, which count as two more cases
@@ -1388,14 +1465,56 @@ uses, to tell an app that does not type-check from one that type-checks with its
 TypeScript but not with nest-ultrafast's. It builds where the check passes. (The earlier
 second pass, `ts6-config`, which edited compiler options, is retired: the frontend now
 reads a TypeScript 5 tsconfig with TypeScript 5's rules itself.) Every result is in
-[`corpus/real/results.json`](corpus/real/results.json), measured at `4119e9d` (M13, on
-`main`) on 2026-12-16 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (4 minutes 45
+[`corpus/real/results.json`](corpus/real/results.json), measured at `57473f4` (M14, on
+`main`) on 2026-12-16 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (4 minutes 18
 seconds with cached installs, about an hour cold).
 
 **0 of 42 build, as before.** 41 were measured and stop at `check` with located
 diagnostics, all from the frontend: none reached the wiring check or the lowering, so none
 was built or compared with real Nest. One (competition-factory-server) is an
 `install_error`: its pnpm overrides link to sibling checkouts of the author's.
+
+**M14: 836 → 762 diagnostics in the 7 apps that reach their modules (−74, −9%).**
+Before is `results.json` at `4119e9d` (M13's measurement, the same file as 0.7.0's), after
+is `57473f4`, counted by code, message and location
+([corpus/real/README.md](corpus/real/README.md#m14-prisma-7-before--after)):
+
+| App | before | after |
+|---|---:|---:|
+| e-invoice-eu | 29 | 29 |
+| pwa-rss-reader | 20 | 20 |
+| veganify-api | 64 | 64 |
+| nestjs-boilerplate | 69 | 69 |
+| canvhq | 149 | 82 |
+| scrape-dojo | 226 | 226 |
+| openclockwork | 279 | 272 |
+| **total** | **836** | **762** |
+
+Only the two Prisma apps changed. canvhq runs Prisma 7.10.1: 88 sites went, all Prisma
+(74 model calls on `this.prisma` and `tx`, 10 `$transaction` callbacks, 3 tagged
+`$queryRaw` templates and `extends PrismaClient`), 4 of them the same expression reported
+again on the same line, precisely (a query inside `Promise.all([...])` or returned by a
+method that is not async, which Prisma would not run), so 84 were cleared against the
+scope report's estimate of 67. 21 sites surfaced (24%, within the estimated 22-27%): 14
+core (5 `throw` without `new`, `in` twice, `**`, computed keys, a caught error passed to a
+function, a variable a `$transaction` callback reads that its method reassigns, ...) and
+3 uses of the Prisma client as a value, so canvhq's net is −67. openclockwork runs Prisma
+6.19.3, which M14 refuses by version: 177 sites went and 170 appeared, 96 on the same line,
+now "the generated Prisma client is from Prisma 6.19.3 ...; nest-ultrafast supports exactly
+Prisma 7.10.1"; nothing of it runs (−7). The other 34 apps went from 633 to 640: 3
+`@prisma/client` values at a file's top level are now refused precisely, and 4 `NU0000`
+come from where the cache lives, not from nest-ultrafast: `corpus/.cache/real` is inside
+this repository, TypeScript prefers a typed package in a parent `node_modules` over an
+untyped one next to the app, and the M14 difftest apps added `prisma`, `@types/pg` and
+lodash's types to the repository's `node_modules` (dyrectorio, tooljet and hoppscotch;
+dyrectorio's own `tsc` now fails the same way). Moving the cache outside the repository
+would remove them. What is left in the 7 apps, by what each diagnostic is about (M13's
+heuristic, rewritten; on the `4119e9d` file it gives M13's Prisma, `main.ts`, regular
+expression and function-value rows exactly and the others within 14): core language, Nest
+and app code 265, Prisma 191 (openclockwork's Prisma 6.19.3 183, canvhq 8), other packages
+83, TypeORM leftovers 46, `main.ts` 46, regular expressions 34, Node I/O 34, other
+built-ins and async forms 26, function values passed to app methods 24, timers 8, `Intl`
+(refused) 5. Still no app reaches 0.
 
 **M13: 905 → 836 diagnostics in the 7 apps that reach their modules (−69, −8%).**
 Before is `results.json` at `74bf5e1` (M12's measurement, the same file as 0.6.0's), after
@@ -1425,7 +1544,7 @@ only because the pg floor went down to 8.21.0, the version it installs. The othe
 went from 629 to 633 (4 TypeORM values at a file's top level, now refused precisely), with
 the same first stops. What is left in the 7 apps, by what each diagnostic is about (a
 heuristic: attributed package, message and source line): Prisma 285 (canvhq 89,
-openclockwork 196; pending the owner), core language, Nest and app code 238, other
+openclockwork 196; then pending the owner's decision), core language, Nest and app code 238, other
 packages 97, TypeORM leftovers 51, `main.ts` 46, regular expressions 34, Node I/O 30,
 function values passed to app methods 24, other built-ins and async forms 18, timers 10,
 `Intl` (refused) 3. Still no app reaches 0.
@@ -1589,7 +1708,8 @@ What the data says, from [corpus/real/README.md](corpus/real/README.md#results):
   package callable, 1 after 1 fix, 2 after 12, 3 after 20, 3 after 30 and 11 after 50, the
   same at `74bf5e1` (M12). At `4119e9d` (M13): still 1 by the 100th fix and 3 by the 150th;
   with any npm package callable, 1 after 1 fix, 2 after 8, 3 after 20, 3 after 30 and 10
-  after 50.
+  after 50. At `57473f4` (M14): still 1 by the 100th fix and 3 by the 150th; with any npm
+  package callable, 1 after 1 fix, 2 after 7, 3 after 20, 8 after 50 and 10 after 75.
   That second estimate is an **upper bound** for interop: it assumes every npm package
   runs. The [JS-interop spike](docs/design/js-interop-spike.md) found that a JavaScript
   engine embedded in the binary runs only pure packages: of those 410 npm packages, 120
@@ -1653,7 +1773,7 @@ about 47 GB of disk, more than a GitHub runner has, and is run by hand.
     daily drift workflow on the newest in-range versions. Released in 0.3.0: the
     [real-app corpus](#corpus-real-nestjs-apps-from-github), 42 GitHub
     apps pinned by commit, with `check --json` for it, and the round below. None of
-    the 42 builds yet; making them build is what M10 to M13 and the next runs continue.
+    the 42 builds yet; making them build is what M10 to M14 and the next runs continue.
 
 **This round (owner decision of 2026-12-14, from the real-app data), done and released
 in 0.3.0:**
@@ -1752,34 +1872,60 @@ calls in `main.ts`, e-invoice-eu end to end, and `@nestjs/schedule` and `@nestjs
     ([docs/difftest.md](docs/difftest.md#a-database)). Six new difftest apps: 44 apps,
     4078/4078 in both modes. On the real-app corpus the 7 apps went from 905 to 836
     diagnostics; still 0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).
-    Prisma was not built: it waits for the owner's decision (below).
+    Prisma was not built then: it waited for the owner's decision, which M14 carried out.
 
-**Next, in the owner's order, from the M13 measurement, ranked by the goal M9 opened:
+The owner decided on 2026-12-16 how to run Prisma: through its own query compiler, the
+Rust crate of prisma-engines that the generated client ships as WebAssembly, linked into
+the engine at the client's engine hash, accepting the higher Rust version and the larger
+engine, and without a cargo feature to leave it out of the engine. A spike had shown the
+crate gives byte-identical plans to the WebAssembly build Prisma 7.10.1 ships (12 of 12).
+Prisma 6.x and 5.x, which run another engine, stay refused by version.
+
+17. **M14: Prisma 7.** Done on `main`, not released yet. Prisma's `query-compiler` crate
+    at engine `d1b3f37`, and ports of the 7.10.1 client's query serialization and
+    parameterization, plan interpreter, adapter-pg and data mapper
+    ([docs/architecture.md](docs/architecture.md#prisma-7-m14)): a `PrismaClient` subclass
+    with `@prisma/adapter-pg`, model reads with relations and aggregates, writes with
+    nested writes and the client's value generators, `PrismaClientKnownRequestError`, raw
+    SQL and interactive transactions, whose callback is the first function value passed to
+    package code (IR 23 / LIR 17) ([the list](#supported-packages)). The Rust version
+    nest-ultrafast builds with rose from 1.88 to 1.89, the lowest that builds the crate
+    (1.88 fails in `uuid` 1.29.3), and the engine from 4,771,552 to 11,676,336 bytes; the
+    runtime's `prisma` cargo feature only keeps `--native` builds of apps without Prisma
+    fast (18 s instead of 65 s for a cold `hello-world`), the engine always has it. Four new
+    difftest apps: 48 apps, 4259/4259 in both modes. On the real-app corpus the 7 apps went
+    from 836 to 762 diagnostics (canvhq 149 to 82); still 0 of 42 build
+    ([the numbers](#corpus-real-nestjs-apps-from-github)).
+
+**Next, in the owner's order, from the M14 measurement, ranked by the goal M9 opened:
 real applications that build unchanged (0 of 42 so far).**
 
-- Prisma, the other half of M13, pending the owner's decision. It is 285 of the 7 apps'
-  836 diagnostics (canvhq 89 on Prisma 7.10.1, openclockwork 196 on Prisma 6.19.3). A
-  spike linked Prisma's own query compiler as a native crate and got byte-identical query
-  plans to the WebAssembly build Prisma 7.10.1 ships (12 of 12), but it needs Rust 1.97
-  (nest-ultrafast builds with 1.88; 1.88 fails in `psl-core`) and adds about 6.5 MB to the
-  engine. Until the owner decides, every Prisma form keeps its diagnostic.
-- M14: the core bootstrap calls that stop most apps at `main.ts`: other code in
+- M15: the core bootstrap calls that stop most apps at `main.ts`: other code in
   `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements
   (10).
-- e-invoice-eu end to end, the closest app (29 diagnostics, no services, no standard
+- M16: e-invoice-eu end to end, the closest app (29 diagnostics, no services, no standard
   library call): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the
   floors 12.6.2 and 12.1.3; a floor may be lowered only if the difftest and the drift check
   pass at those versions in both modes.
-- `@nestjs/schedule` (24 apps blocked) and `@nestjs/throttler` (18).
+- M17: `@nestjs/schedule` (24 apps blocked) and `@nestjs/throttler` (18).
 
 Also open:
 
-- TypeORM leftovers: 51 sites, 50 in scrape-dojo (options of the sql.js and MySQL drivers
+- Prisma 6: 183 of the 762 diagnostics, all openclockwork (Prisma 6.19.3; orderrestro,
+  vela-server, dyrectorio and uhq-panel-os on 6.x and 5.x stop before their modules). It
+  would mean embedding Prisma 6's whole Rust engine, a second and larger one
+  ([why not now](docs/architecture.md#prisma-7-m14)); until then such an app has to move to
+  Prisma 7.10.1. canvhq's Prisma leftovers: 3 queries inside `Promise.all([...])`, 1 raw
+  query returned by a method that is not async, 3 uses of the client as a value.
+- TypeORM leftovers: 46 sites, 45 in scrape-dojo (options of the sql.js and MySQL drivers
   its configuration can choose, column `transformer`s, `DataSource.getRepository()`), and,
   refused only when called, relations loaded with an entity (`relations`,
   `leftJoinAndSelect`) and cascades.
 - Regular expressions: 34 sites in 4 of the 7 apps (V8's `RegExp` semantics), and Node I/O
-  (30: `node:fs`, `fetch`).
+  (34: `node:fs`, `fetch`).
+- The real-app corpus's cache lives inside this repository, so packages the difftest apps
+  add to its `node_modules` can change other apps' TypeScript results (4 `NU0000` at
+  `57473f4`): move the cache outside the repository.
 - Cheap auth leftovers: passport-anonymous (registered by nestjs-boilerplate),
   `AuthGuard([...])` with several strategies (2 apps), and a caught error passed to an
   application helper or stored (`errorMessage(err)`, `{ error: e }`).

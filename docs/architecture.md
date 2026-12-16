@@ -259,6 +259,8 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   for theirs (`io::wait`).
 - `pg/` (M13): a Postgres client that behaves like node-pg 8.23.1
   ([below](#nestjstypeorm-and-postgres-m13)).
+- `packages/prisma/` (M14): Prisma 7.10.1's client around Prisma's own query compiler,
+  behind the runtime's default cargo feature `prisma` ([below](#prisma-7-m14)).
 - `cors.rs`: the `cors` middleware (2.8) that Nest's Express adapter mounts for
   `app.enableCors()` and the `cors` option, before the body parsers.
 - `log.rs`: Nest's `Logger` as far as the binary writes its lines: `ConsoleLogger`'s
@@ -1411,9 +1413,8 @@ Rejected:
 - **Prisma through its WebAssembly query compiler**, the form Prisma 7 ships. The binary
   would need a WebAssembly engine, and the client's own TypeScript (its parameterization
   changes the SQL) would still have to be ported. Prisma's compiler crate links natively
-  instead and gave byte-identical plans to the shipped WebAssembly in the spike (12 of 12),
-  but it needs Rust 1.97 where nest-ultrafast builds with 1.88 and adds about 6.5 MB to the
-  engine: the owner decides, and until then Prisma's forms keep their diagnostics.
+  instead and gave byte-identical plans to the shipped WebAssembly in the spike (12 of 12);
+  M14 took that road ([below](#prisma-7-m14)).
 
 What stays a diagnostic or a logged 500 is listed in
 [diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version) and its
@@ -1421,6 +1422,199 @@ What stays a diagnostic or a logged 500 is listed in
 loaded with an entity and cascades, `transaction()`, column transformers,
 `DataSource.getRepository()`, an unreachable database at startup (refused at once where
 @nestjs/typeorm retries), and local-time dates outside UTC.
+
+### Prisma 7 (M14)
+
+Prisma 7.10.1's client (`@prisma/client` with the prisma-client-js generator and
+`@prisma/adapter-pg`) does three things in Node: its TypeScript turns a call like
+`prisma.user.findMany({ where, include })` into a JSON query and parameterizes it, the
+query compiler (Rust, shipped as WebAssembly in the generated client) compiles that into a
+plan of SQL statements and record operations, and the TypeScript interpreter runs the plan
+on adapter-pg, which runs node-pg. The binary keeps that division: the compiler is
+Prisma's own crate, and everything around it is a port of the 7.10.1 client, checked like
+TypeORM's port by the responses, every statement and the tables afterwards.
+
+**The owner's decision (2026-12-16).** The M13 spike linked the `query-compiler` crate of
+prisma-engines natively and got byte-identical plans to the shipped WebAssembly (12 of
+12), but the crate raises the Rust version nest-ultrafast builds with and makes the engine
+bigger, which are the owner's to accept. He chose the crate in the engine and accepted
+both costs, measured in M14:
+
+- **Rust 1.88 → 1.89.** The spike's estimate was 1.97 (1.88 failed in `psl-core`). With
+  Cargo.lock's versions, `cargo +1.x check --workspace --all-targets --locked
+  --ignore-rust-version` passed on 1.97, 1.96, 1.92, 1.90 and 1.89 and failed on 1.88
+  (`uuid` 1.29.3 calls `eq_ignore_ascii_case` in a `const fn`, which 1.88 does not allow).
+  `rust-version` is `1.89`, and CI's `rust-version (1.89)` job checks the workspace and
+  the runtime without its default features on exactly that toolchain.
+- **Engine 4,771,552 → 11,676,336 bytes** (+6.9 MB; clean `cargo build --release --locked
+  -p nest-ultrafast-engine` on an Apple M5, 0.7.0 against `15055ec`). Every engine-mode
+  binary carries it, whether the app uses Prisma or not.
+- **Cargo.lock +145 packages**, none of the existing ones changed. The crates come from
+  GitHub at the pinned revision (prisma-engines is not on crates.io); there is no OpenSSL,
+  TLS or other C library among them, only the `psm` stack-switching assembly that `cc`
+  builds for the target (the musl Docker build in CI covers it). One side effect: they turn
+  on `serde_json`'s `preserve_order` for the whole workspace, so code that relied on
+  `serde_json::Map` iterating in key order now sorts itself (the CLI's platform table).
+
+**The crate.** The workspace depends on `query-compiler`, `psl`, `schema`, `query-core`,
+`request-handlers` and `quaint` at prisma-engines `d1b3f377ca835d73fd50954a5e22128b9ebdd6b8`,
+the `engineVersion` of the 7.10.1 generated client, with `default-features = false` and
+only `postgresql` (no driver, no TLS, no network: the compiler only plans).
+`packages/prisma/compiler.rs` sets it up as the WebAssembly build's `QueryCompiler` does
+(the schema parsed without validation, the Postgres connection info, `supportsRelationJoins`
+as adapter-pg reports it, schema `public`) and hands out the plan as the JSON the
+TypeScript interpreter reads from WebAssembly, since the plan's Rust types are partly
+private to the crate.
+
+**The frontend.** `frontend/lib/packages/prisma.mjs` reads the generated client's `config`
+from `node_modules/.prisma/client/index.js` with the TypeScript parser: `clientVersion`
+(7.10.1), `engineVersion` (`d1b3f37`), `activeProvider` (`postgresql`), no preview
+features, and the three things the runtime needs, the inline schema, the runtime data model
+and the parameterization schema, passed to the runtime as factory data. It adds registry
+hooks the core asks without naming Prisma: `classBases` (a class that `extends
+PrismaClient`, a base named by an identifier rather than a call), `declares(file)` (the
+generated `.d.ts` files count as `@prisma/client`'s), `memberCall` (model delegates,
+`$connect`, `$transaction`, raw SQL), `taggedTemplate` (`` $queryRaw`...` ``) and `errors`
+(`Prisma.PrismaClientKnownRequestError`). A query must be awaited where it is called, or
+returned by an async function, because a PrismaPromise is lazy: Prisma runs nothing until
+it is awaited, so a query left in `Promise.all([...])` or a variable is refused where it is
+written.
+
+**The runtime** (`runtime/src/packages/prisma/`, about 5,200 lines), one `io::spawn` per
+query, as a TypeORM query:
+
+1. `client.rs`: `serializeJsonQuery` ported (the action map, `count` as an aggregate with
+   `_count._all` unpacked, implicit selections, `select`/`include`/`omit` resolved against
+   the runtime data model, `undefined` skipped, `Date` as a tagged DateTime) and the
+   result deserialized back (DateTime to `Date`, Json parsed, enums, Decimal as Prisma's
+   `Decimal`, Bytes as a `Uint8Array`).
+2. `graph.rs` and `parameterize.rs`: the client's parameterization ported. It replaces the
+   query's values by placeholders before compiling, using the parameterization schema
+   (a string table and a varuint graph in base64url) to know which values may be
+   parameters and of which type. This must be ported, not skipped: compiling the literal
+   query gives other SQL (a negative control compiled the literal request and the
+   statement log failed on `ILIKE ('%' || $1 || '%')` against Prisma's `ILIKE $1`). Plans
+   are cached by the parameterized query, as the client caches them.
+3. `compiler.rs`: the crate, as above.
+4. `plan.rs` and `records.rs`: the plan interpreter ported (`query`, `execute`, `join`,
+   `process` with distinct, pagination and reverse, `dataMap`, `validate`, `if`,
+   `transaction`, `initializeRecord`, `mapRecord`, `diff`, ...). Statements are rendered
+   as the client renders them (`$n` numbering, parameter tuples, chunks refused above
+   32,766 parameters). A `join`'s children start together as `Promise.all` starts them, so
+   with a pool of several connections the statements land on the connections in Node's
+   order. Operations the interpreter does not run are refused before any statement.
+5. `adapter.rs`: adapter-pg ported over the runtime's node-pg client: one pooled connection
+   per statement, `mapArg` (a `Date` as UTC `YYYY-MM-DD HH:MM:SS[.mmm]`, numbers as JS
+   prints them) and its custom parsers over pg-types' defaults (numeric, dates, times and
+   json as text, timestamptz offsets normalized), and `convertDriverError`, which with the
+   data rules makes `PrismaClientKnownRequestError`'s codes and meta (P2002, P2003, P2025,
+   ...).
+6. `generators.rs`: the client's value generators: `now()` (one instant per query, also
+   `@updatedAt`), `uuid()` v4 and v7, `cuid()` (@bugsnag/cuid's v1 with its per-process
+   counter and pid/host fingerprint).
+7. `transaction.rs`: interactive transactions (`_transactionWithCallback`, the transaction
+   manager, adapter-pg's `startTransaction`): `BEGIN` (and the isolation level) on one
+   pooled connection raced against `maxWait`, the callback with `tx`, `COMMIT` or
+   `ROLLBACK`, the `timeout` timer, P2028 after either.
+
+**Exactly 7.10.1, and not Prisma 6.** The compiler is one engine hash and the port is one
+client release, and every Prisma release ships its own engine whose plans may differ, so
+`@prisma/client`, `prisma`, `@prisma/adapter-pg` and the generated client are exactly
+7.10.1 (the only exact package pins besides mime-types and mime-db; [version
+policy](#version-policy)). A newer 7.x means a new pin, a new engine revision and a diff of
+the client's TypeScript. Prisma 6 and 5 have no query compiler: they run a different Rust
+engine (the library engine, `c2990dc` for 6.19.3) that executes queries itself, so their
+generated client is refused with `NU0010` naming the version (openclockwork).
+
+**The `prisma` cargo feature, for `--native` only.** With the crates in the runtime, every
+`--native` app compiled them, whether it used Prisma or not: a cold release build of
+`hello-world`'s generated project went from 18 s to 65 s (Apple M5, other builds running
+beside it). The runtime's Prisma code and dependencies are therefore behind a default
+feature `prisma`; the engine always enables it (the owner ruled out leaving Prisma out of
+the engine), and the native backend's `Cargo.toml` names the runtime with
+`default-features = false` and turns `prisma` on only when the program has an `Op::Package`
+call of a `prisma.*` function (`translate::runtime_features`). `hello-world` builds in 18 s
+again, and its binary is about the same size either way (1,733,776 bytes without the
+feature, 1,734,352 with it: the linker drops what is not reached). CI checks the runtime
+without default features on stable and on 1.89.
+
+Rejected:
+
+- **Prisma's WebAssembly compiler inside the binary** (the app's own
+  `query_compiler_fast_bg.wasm` under a pure-Rust WebAssembly interpreter, with the host
+  imports its wasm-bindgen glue expects). It would compile for any 7.x the app installs,
+  but the interpreter, adapter and parameterization ports stay specific to one client
+  release anyway, it adds a WebAssembly engine and an interpretation cost per compile, and
+  the native crate gives the same plans.
+- **Hand-written SQL for Prisma's query language.** Prisma's query builders are thousands
+  of lines of Rust; a reimplementation is exact only where tests happen to look, while the
+  crate is exact by construction and the statement log checks the rest.
+- **Node with the real client beside the binary** (a sidecar). The binary would need Node
+  at run time and two processes would share one application; the interop spike measured
+  Node as one file at 148 MB.
+- **Embedding Prisma 6's engine** (`query-core`, `sql-query-connector` and quaint's native
+  Postgres driver at `c2990dc`) for openclockwork. It would be a second, larger engine
+  beside the compiler, for one app of the corpus on a superseded major, and its Postgres
+  driver brings TLS (native-tls, OpenSSL on Linux) into the single binary. It stays a
+  separate decision; until then Prisma 6 apps are refused by version.
+
+What stays a diagnostic or a logged 500 is listed in
+[diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version) and its
+[known differences](diagnostics.md#known-differences): the `prisma-client` generator,
+other client options and adapters, `$extends`, the array form of `$transaction`, a query
+inside `Promise.all`, BigInt results, a Prisma error's text and Prisma 6 and older.
+
+### Function values passed to package code (M14)
+
+Until M14 an arrow function could only be the callback of a built-in that calls it at
+once (`array.map(x => ...)`): it ran on the caller's frame. `$transaction(async (tx) =>
+...)` is different: Prisma keeps the function and calls it later, after the caller has
+suspended or even returned (`return this.prisma.$transaction(...)`), with a `tx` it made.
+M14 makes such a function a value (IR 23 / LIR 17), for any package that takes a callback:
+
+- **Frontend** (`handler.mjs` `functionValue`): an arrow function (async or not) written
+  where a package takes a callback becomes IR `{ kind: 'function', params, body, async }`;
+  a package reader gets it through its call context. It must be written there (not a
+  function expression or a name), it may assign no variable of the enclosing function, and
+  it may read only variables the method never assigns again (`NU0004` at the place
+  otherwise).
+- **IR and LIR**: the function lowers to a closure of the enclosing function, with `await`
+  allowed inside when it is async, and `Op::Function { closure }` pushes it as a value.
+  `lir::Closure` has an `async` flag; the verifier allows `await` only in an async
+  closure's code and refuses to call an async closure in place.
+- **Semantics: a copy of the frame.** The function value runs on a copy of the enclosing
+  function's variables taken when it is made, plus its own parameters per call. Because of
+  the frontend's two checks this is exactly what JavaScript's shared variables would show;
+  objects are shared anyway (values are reference-counted).
+- **Engine** (`vm.rs`): a `js::Function` whose call clones the snapshot frame and runs the
+  closure (async: as a promise). **Native** (`codegen/body.rs`): the same, as a Rust
+  closure that clones its captures and returns `js::async_fn(async move { ... })` for an
+  async one.
+- **Runtime**: `js::Function` (`typeof` is `"function"`; app code never holds one, so
+  nothing else observes it), `NodeObject::Opaque` for package objects the app only passes
+  around (Prisma's `tx`; reads and JSON refused), and an unref'd, clearable package timer
+  (`js::timers`) for the transaction's timeout. A package calls the value with
+  `value.as_function()?.call(args)` and settles its promise from the result; TypeORM's
+  `dataSource.transaction(async (manager) => ...)` would map one to one.
+
+Rejected:
+
+1. **Shared environment cells** (closure conversion: captured variables boxed in cells
+   that both the function and the method read and write). Full JavaScript semantics, but
+   it changes every captured variable's access in the VM's frame layout and the native
+   printer for every app, for one corpus site the copy rule refuses (canvhq's
+   `wrappedVersions`). It stays the way forward if a package needs callbacks that write
+   the method's variables.
+2. **Running the callback on the caller's frame**, as built-in callbacks do. Impossible:
+   the package calls it after the caller suspended or returned, past any borrow of its
+   frame.
+3. **A package-specific op** (`Op::Transaction { body }`, with `BEGIN`/`COMMIT` driven by
+   the VM and the codegen). It puts Prisma into the core, which never names a package, and
+   is no use for TypeORM's transactions or event callbacks.
+4. **Lambda lifting** (the callback as a top-level LIR function, its captures passed as
+   arguments). The same capture analysis plus a new kind of function in the wiring and the
+   codegen; the frame copy gets the same result with the closure machinery that already
+   existed (RxJS operator callbacks used a copy of the frame).
 
 ### Options of `NestFactory.create()`
 
@@ -1597,6 +1791,8 @@ loads it itself, not through dotenv). Per dependency, the choice and why:
 | `@nestjs/config` `>=12.1.1 <13.0.0` | `dotenv`, `es-toolkit` | `>=18.0.3 <19.0.0`, `>=1.53.1 <2.0.0` | range: dotenv's parser is ported as a matcher of its regular expression and es-toolkit's `toPath` by hand, both compared with the installed packages by `tests/config.rs`. 12.1.1 pins them exactly; a later @nestjs/config may bring dotenv 18.0.10 and es-toolkit 1.54.0 (newest in range on 2026-12-14): dotenv 18.0.3 and 18.0.10 parsed 200,000 generated inputs alike, and es-toolkit's `compat/util/toPath.js` is byte-identical in 1.53.1 and 1.54.0. That is evidence, not proof; the drift workflow is the guard |
 | `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13) | `typeorm` | `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` | two ranges: the corpus installs both majors; every slice compared 0.3.31's Node oracle with 1.1.3's, and the binary follows the installed major where they differ ([above](#nestjstypeorm-and-postgres-m13)) |
 | | `pg` (loaded by typeorm) | `>=8.21.0 <9.0.0` | range: the client is a port of node-pg 8.23.1; 8.21.0 (scrape-dojo's) matched its Node oracle on two apps |
+| `@prisma/client` `7.10.1` exact (M14) | `prisma`, the generated client, `@prisma/adapter-pg` | `7.10.1` exact (client: `clientVersion` 7.10.1, `engineVersion` `d1b3f37`) | exact: the binary links the query compiler of one engine hash and ports the TypeScript of one client release (serialization, parameterization, interpreter, adapter, data mapper), and each Prisma release ships its own engine hash, whose plans may differ ([above](#prisma-7-m14)) |
+| | `pg` (loaded by the adapter) | `>=8.21.0 <9.0.0` | as for TypeORM: the same node-pg client |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | nothing it sends | | reproduced unconnected; `difftest/observe.mjs` compares the notice texts and trace-id rules, and `nest-new.yml` scaffolds with the newest `@nestjs/cli` 12.x daily |
 
 The translator checks a package module call's `package.version` from the IR against the
@@ -1725,7 +1921,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 16: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 17: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
 custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
@@ -1733,7 +1929,8 @@ loops, `switch` and the syntax operations, LIR 8 the module scope and top-level 
 LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's defined
 fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecked`, LIR 14
 `Op::Package` and LIR 15 the reads of caught errors; M12 LIR 16 `Op::Builtin`, one op
-for every standard library call)
+for every standard library call; M14 LIR 17 `Op::Function` and async closures, function
+values passed to package code)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -2044,11 +2241,12 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 44 apps match real Nest in engine
-mode (4078/4078 cases at `4119e9d`, the default `nest new` app, the three
+Everything the native backend runs: in difftest, all 48 apps match real Nest in engine
+mode (4259/4259 cases at `57473f4`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
-apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps and, since 0.7.0, the
-six M13 apps with their statement logs and table dumps included), and so do the 16 wiring errors, the 3
+apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
+M13 apps and, on `main`, the four Prisma apps of M14, the database apps with their
+statement logs and table dumps included), and so do the 16 wiring errors, the 3
 shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 8
 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
@@ -2056,7 +2254,7 @@ default; `--native` runs the same checks on the native build). In the corpus, th
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, also measured again at `4119e9d` (after M13)
+in the frontend, also measured again at `57473f4` (after M14)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an

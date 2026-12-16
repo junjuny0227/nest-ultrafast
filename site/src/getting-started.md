@@ -139,13 +139,13 @@ An installed CLI finds the frontend in the `nest-ultrafast` package and the engi
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-The result is the same `<app>/dist/app`, run the same way, and answers the same: all 44 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
+The result is the same `<app>/dist/app`, run the same way, and answers the same: all 48 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
 
-**When to use it.** On the [benchmark](./benchmarks), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build.
+**When to use it.** On the [benchmark](./benchmarks), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build. An app that calls Prisma also compiles Prisma's query compiler crates: a cold release build of `hello-world`'s generated project took 18 s without them and 65 s with them (Apple M5, at `1cd787d`).
 
 ## From source
 
-For contributors and for `--native`. Clone the repository, install the Node side (TypeScript 6.0.3 for the frontend, and NestJS for the test applications), and build the CLI and the engine; this needs **Rust 1.88** or newer (the `rust-version` of the workspace; CI checks it), once:
+For contributors and for `--native`. Clone the repository, install the Node side (TypeScript 6.0.3 for the frontend, and NestJS for the test applications), and build the CLI and the engine; this needs **Rust 1.89** or newer (the `rust-version` of the workspace, raised from 1.88 by M14's Prisma query compiler; CI checks it), once:
 
 ```bash
 git clone https://github.com/junjuny0227/nest-ultrafast.git

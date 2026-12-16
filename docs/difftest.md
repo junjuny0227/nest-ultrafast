@@ -72,7 +72,7 @@ strings; the runner adds them to both servers' environment, oracle and candidate
 (`difftest/cases/config.env.json`.) The file is optional; `config`, `config-override`,
 `config-ignore`, `jwt` and `passport` have one, and since M12 `stdlib-date` (since M13 also
 the six `orm-typeorm-*` apps, whose `date` and `timestamp` columns node-pg reads in local
-time) has `{ "TZ": "UTC" }`: Node computes a `Date`'s local time in the zone `TZ` names, and the
+time, and since M14 the four `orm-prisma-*` apps) has `{ "TZ": "UTC" }`: Node computes a `Date`'s local time in the zone `TZ` names, and the
 binary reproduces local time only in UTC ([known differences](diagnostics.md#known-differences)),
 so both servers run under `TZ=UTC` whatever the machine's zone. A file name ending in `.env.json` is never taken for an
 app's cases. The app's env files themselves (`.env`, `.env.local`) live in its
@@ -81,7 +81,8 @@ directory, as in a real project, and both servers read them from there.
 ### A database
 
 Since M13 an app may declare a Postgres database in `difftest/cases/<app>.db.json`
-(`difftest/db.mjs`); the six `orm-typeorm-*` apps do:
+(`difftest/db.mjs`); the six `orm-typeorm-*` apps and, since M14, the four `orm-prisma-*`
+apps do:
 
 ```json
 {
@@ -121,6 +122,18 @@ Since M13 an app may declare a Postgres database in `difftest/cases/<app>.db.jso
   (`table.column`): in the dump its values within a day of the dump read `<now>`; other
   values are compared as they are. Responses that carry such a value mask it per case, as
   for any random value ([masks](#masks-for-random-values)). Nothing else is relaxed.
+- **Identifiers the client generates** (M14). Prisma's `@default(cuid())` and `uuid()` are
+  made by the client at random. `generated` (`{ "post.id": "cuid" }`) names text columns
+  holding them: in the dump a value of exactly that format reads as its mask, a cuid as
+  `<cuid NNNN HH>` with its per-process counter and the host part of its fingerprint
+  kept, a version 4 UUID as `<uuid4>`, and a value of any other format stays as it is, so
+  a wrong format is a difference. `logMasks` (`["cuid", "uuid", "now"]`) applies the same
+  masks to the statement log (`now`: a `YYYY-MM-DD HH:MM:SS[.fff]` timestamp within a day
+  of the check, the client's `now()` sent as a parameter). `orm-prisma-write` uses both.
+- **Prisma's client** (M14). For an app with `prisma/schema.prisma`, `buildOracle()` first
+  runs `prisma generate` (`generatePrisma` in `difftest/lib.mjs`; the schema only, no
+  database or network), which writes the prisma-client-js client both the oracle and
+  `nest-ultrafast build` read; `scripts/ci/drift.mjs` does the same before its check.
 - **Sequential.** A database app's cases must not be `concurrent`: the order in which two
   connections' messages arrive is the server's and the network's, while sequential cases
   give a deterministic log per connection. Two harness runs must not run at once either
@@ -151,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 44 apps match in both modes (4078/4078 each, at
-`4119e9d`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 48 apps match in both modes (4259/4259 each, at
+`57473f4`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -167,14 +180,16 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (317/317), `stdlib-collections` (387/387), `stdlib-arrays` (670/670) and `stdlib-node`
 (895/895), and the six of M13 (since 0.7.0), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
-(6/6) and `orm-typeorm-qb` (50/50), each count with its statement log and table dump.
+(6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (on `main`), `orm-prisma-read`
+(36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
+(27/27), each count with its statement log and table dump.
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 51/51 and 8/8 in both modes (at `4119e9d`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 51/51 and 8/8 in both modes (at `57473f4`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -265,7 +280,7 @@ Then each token is replaced by `<jwt #n>` and the rest of the response is compar
 usual, byte for byte; an `etag` header is checked to be Express's weak ETag of that side's
 own body and left out, since it hashes the token. Nothing else is relaxed: a token whose
 signature does not verify, a claim of another value or order, or a different lifetime is
-a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `4119e9d`) checks the comparison and its
+a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `57473f4`) checks the comparison and its
 negative controls: a changed claim, another `exp - iat`, claims reordered, a wrong secret,
 an `iat` outside the request, another header, a missing token and a stale ETag are each
 reported.
@@ -719,6 +734,47 @@ workspaces hoist one typeorm for all apps): the Node oracle with 0.3.31 against 
   `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, builder
   inserts with `orIgnore()`, updates and deletes. With 0.3.31, 50/50 in engine mode.
 
+The M14 apps (on `main`, not released yet): Prisma 7.10.1 on Postgres. Each has a
+`package.json` of its own (`@prisma/client`, `@prisma/adapter-pg` and `prisma` 7.10.1; the
+root lockfile lists them), a Prisma schema (`prisma/schema.prisma`, generated before each
+build, [above](#a-database)), a seed and a database declaration, and `TZ=UTC`; each count
+below includes `[db] statement log` and `[db] table dump`. Every app is an application
+class `PrismaService extends PrismaClient` with `super({ adapter: new PrismaPg(...) })`.
+The apps with relations or transactions give the pool one connection (`max: 1`): Prisma
+starts a level's child queries at once, and with several connections which statement
+lands on which connection depends on timing in Node itself (two oracle runs of one build
+differed), so the ordered per-connection log would flake.
+
+- `difftest/apps/orm-prisma-read`: **36/36 matched** (34 cases). The client with
+  `ConfigService`'s URL and `max: 4`, `$connect()` in `onModuleInit` and `$disconnect()`
+  in `onModuleDestroy`, a query inside the service itself; `findUnique`, `findFirst` (and
+  `OrThrow`), `findMany`, `count` with scalar filters, `select`, `orderBy`, `take`/`skip`;
+  an enum with `@map`, `@@map`/`@map` names, Float, Int, Boolean, DateTime(3),
+  Timestamptz(3), Json and nullable columns.
+- `difftest/apps/orm-prisma-relations`: **62/62 matched** (60 cases). A schema modelled on
+  the corpus's canvhq (users, sessions, organizations, members, invitations, projects,
+  boards, files, a ledger with Decimal, BigInt and Bytes columns): nested `select` of
+  to-one and to-many relations with their own `where`/`orderBy`/`take`, `include` three
+  levels deep, `omit`, `_count`, `orderBy` a relation's field, `some`/`none`/`every`/`is`,
+  `cursor`, `distinct`, `aggregate`, `groupBy`, Decimal and Bytes values.
+- `difftest/apps/orm-prisma-write`: **56/56 matched** (54 cases). `create` with nested
+  `create`/`connect`/`connectOrCreate`, `createMany` (`skipDuplicates`),
+  `createManyAndReturn`, `update` with `increment`/`decrement` and relation
+  `set`/`disconnect`, `updateMany`, `updateManyAndReturn`, `upsert` (canvhq's, on a compound id), `delete`, `deleteMany`; `@updatedAt`,
+  `now()`, `uuid()`, `cuid()` and an implicit many-to-many table; P2002, P2003 and P2025
+  caught (`code`, `meta`, `name`) and uncaught; `$queryRaw`/`$executeRaw` as tags and of
+  `Prisma.sql`, `Prisma.join`, `Prisma.raw`, the `Unsafe` forms and raw value types. Its
+  `masks`, `generated` and `logMasks` cover the client's timestamps and identifiers.
+- `difftest/apps/orm-prisma-tx`: **27/27 matched** (25 cases). `$transaction(async (tx) =>
+  ...)` with `tx` passed to another provider's methods (typed `Prisma.TransactionClient`)
+  and a `ForbiddenException` rolling back, a loop over `tx`, `Serializable` with `$queryRaw
+  ... FOR SHARE` and a `ConflictException`, P2025 inside, a non-async callback returning
+  another method's promise, `ReadCommitted` with `$executeRaw`, `$queryRawUnsafe` and
+  `createMany`, P2002 caught outside and uncaught, a synchronous throw, a `timeout` of
+  300 ms against a 900 ms delay, a `maxWait` of 200 ms while the only connection is held,
+  and a committed `tx` used again (each P2028). The statement log (373 lines) holds every
+  `BEGIN`, `SET TRANSACTION`, `COMMIT` and `ROLLBACK`.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -804,7 +860,22 @@ without the default columns in `RETURNING`; `orm-typeorm-migrate` 5/6 with `BEGI
 failed statement log with `lazyCount` never skipping the count, a repeated parameter
 given a new number, `ON CONFLICT DO NOTHING` without its trailing space and 0.3.x's
 column order under 1.x, and a failed response with a partial select hydrating every
-column. All changes were reverted afterwards.
+column. At M14 (engine mode): `orm-prisma-read` 8/36 with the SQL placeholders numbered
+from 2, 35/36 with a `Date` parameter written with a `T` (the statement log), 15/36 with
+a result's fields in reverse order and 35/36 with the literal query compiled instead of the
+parameterized one (the statement log, on `ILIKE $1` against `ILIKE ('%' || $1 || '%')`),
+and every Prisma site a located `NU0010` with the generated client's `clientVersion` set to
+7.10.2; `orm-prisma-relations` 61/62 with `", "` between a tuple's values or a join's
+children run one after the other instead of at once (the statement log), 60/62 with a
+`Uint8Array` serialized as an array and 59/62 with `groupBy`'s keys before the aggregates;
+`orm-prisma-write` 52/56 without the client's internal transaction, 52/56 with the cuid
+counter starting at 1, 52/55 (at the time) with `modelName` first in P2002's `meta`, 54/55
+(at the time) with a raw numeric as a number and 50/56 with `createMany`'s rows rendered
+without their item prefix; `orm-prisma-tx` 21/27 with `COMMIT` instead of `ROLLBACK` after a
+throw, 22/27 without the timeout timer, 23/27 with a late start's P2028 `meta` left
+`undefined`, 26/27 with `SET TRANSACTION` before `BEGIN` or the isolation level written as
+the client names it, and at least 13 failures, in each mode, with a function value that
+ignores its arguments. All changes were reverted afterwards.
 
 ## Startup: `main.ts`
 
@@ -855,7 +926,7 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
 `passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
 passport-jwt's constructor throw, and the start fails with status 1). **51/51 matched**
-in engine mode and with `--native` (at `4119e9d`, macOS arm64).
+in engine mode and with `--native` (at `57473f4`, macOS arm64).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -889,7 +960,7 @@ compared. `util.inspect` ends the last frame with the ` {` that opens those prop
 the mask keeps that ` {` at the end of the line before the frames, where the binary
 writes it.
 
-Eight scenarios, **8/8 matched** in both modes (at `4119e9d`): `logger-providers` with every
+Eight scenarios, **8/8 matched** in both modes (at `57473f4`): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
 `>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
 `ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
@@ -951,7 +1022,7 @@ gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast 
 --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `4119e9d` after M13; 41 stop with located diagnostics, one cannot be
+42, measured again at `57473f4` after M14; 41 stop with located diagnostics, one cannot be
 installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -968,21 +1039,24 @@ tests, in the job that caches each difftest app's generated cargo project:
 1. `npm ci`
 2. `cargo fmt --all -- --check`
 3. `cargo clippy --workspace --all-targets --locked -- -D warnings`
-4. `cargo test --workspace --locked`
-5. `node --test corpus/real/test.mjs`: the real-app corpus harness's own tests and
+4. `cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked`:
+   the runtime without its `prisma` feature, as `--native` compiles it for an app that
+   does not use Prisma (since M14).
+5. `cargo test --workspace --locked`
+6. `node --test corpus/real/test.mjs`: the real-app corpus harness's own tests and
    negative controls, on copies of `difftest/apps/hello-world`, with no network (the 42
    real apps themselves are not run in CI: they need the network and about 47 GB of
    disk, more than a GitHub runner has).
-6. `node --test difftest/jwt.test.mjs`: the [JWT comparison](#json-web-tokens) and its
+7. `node --test difftest/jwt.test.mjs`: the [JWT comparison](#json-web-tokens) and its
    negative controls (since M11).
-7. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
+8. `node difftest/run.mjs --native`: real NestJS against the native build; any mismatch
    exits 1 and fails the job.
-8. `node difftest/wiring.mjs --native`
-9. `node difftest/shutdown.mjs --native`
-10. `node difftest/observe.mjs --native`
-11. `node difftest/startup.mjs --native`: the `main.ts` startup scenarios
+9. `node difftest/wiring.mjs --native`
+10. `node difftest/shutdown.mjs --native`
+11. `node difftest/observe.mjs --native`
+12. `node difftest/startup.mjs --native`: the `main.ts` startup scenarios
     ([above](#startup-maints)).
-12. `node difftest/logs.mjs --native`: the application's `Logger` lines
+13. `node difftest/logs.mjs --native`: the application's `Logger` lines
     ([above](#logger-lines)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
@@ -1024,8 +1098,10 @@ of the two exact pins, or a next major) then fails the app's build with `NU0010`
 the guard with it ([version policy](architecture.md#version-policy)). `20-cache` waits 3 s on each miss of its delayed
 handler (five of its cases), about 15 s per run on each side.
 
-**`rust-version (1.88)`** (`msrv`) runs `cargo check --workspace --all-targets --locked`
-on Rust 1.88, the `rust-version` in `Cargo.toml`. Cargo's target directories, including
+**`rust-version (1.89)`** (`msrv`) runs `cargo check --workspace --all-targets --locked`
+and `cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked`
+on Rust 1.89, the `rust-version` in `Cargo.toml` (1.88 until M14: Prisma's query compiler
+needs 1.89). Cargo's target directories, including
 the generated projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`),
 are cached.
 
@@ -1111,7 +1187,7 @@ The full corpus is run by hand and its results are committed; CI runs the apps
 committed as matching, as a guard. The [benchmark](benchmarks.md) is not part of CI (it
 needs oha and about 12 minutes). Locally, the difftest and the wiring check also matched on
 Node.js 22.22 at M3a (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on
-Rust 1.88.
+Rust 1.89 (at `57473f4`, with and without the runtime's `prisma` feature).
 
 ## Adding cases
 
