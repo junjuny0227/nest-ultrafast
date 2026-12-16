@@ -1411,15 +1411,8 @@ fn nest_factory_create_options_are_read_by_name() {
         ],
     );
     let (success, _, stderr) = nest_ultrafast(&["check", "--app", adapter.to_str().unwrap()]);
-    assert!(!success, "{stderr}");
-    assert_diagnostics(
-        &stderr,
-        "NU0006",
-        &[(
-            "an HTTP adapter (`NestFactory.create(AppModule, adapter)`) is not supported",
-            "src/main.ts:6:51",
-        )],
-    );
+    // `new ExpressAdapter()`, Nest's default adapter, is read since M15.
+    assert!(success, "{stderr}");
 }
 
 /// The `nest new` wiring with an Observe outside the tested range, and with two
@@ -1775,13 +1768,13 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
     let expected = [
         (
             "NU0006",
-            "src/main.ts:9:3",
-            "`const config = new DocumentBuilder().setTitle('Cats').bui...` is not supported yet",
+            "src/main.ts:9:18",
+            "`DocumentBuilder` of @nestjs/swagger is not supported: serving the OpenAPI document (`SwaggerModule.setup()`) is not reproduced, while the decorators of @nestjs/swagger are accepted",
         ),
         (
             "NU0006",
             "src/main.ts:10:3",
-            "`SwaggerModule.setup('api', app, () => SwaggerModule.creat...` is not supported yet",
+            "`SwaggerModule` of @nestjs/swagger is not supported: serving the OpenAPI document (`SwaggerModule.setup()`) is not reproduced, while the decorators of @nestjs/swagger are accepted",
         ),
         (
             "NU0010",

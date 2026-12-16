@@ -1923,6 +1923,13 @@ class Compiler {
     return Boolean(declaration && this.program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
   }
 
+  /** Whether `expression` reads, at its base, a name a failed statement declared. */
+  readsPoisoned(expression) {
+    let base = unwrap(expression);
+    while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base) || ts.isCallExpression(base)) base = unwrap(base.expression);
+    return ts.isIdentifier(base) && this.locals.get(resolveSymbol(this.checker, base))?.kind === 'poisoned';
+  }
+
   member(node) {
     if (node.questionDotToken && !this.chainLinks.has(node)) throw new Unsupported(node, 'optional chaining is not supported here', SUBSET_HELP);
     if (ts.isIdentifier(node.name) && node.name.text === 'argv' && ts.isIdentifier(unwrap(node.expression)) && unwrap(node.expression).text === 'process' && this.isNodeGlobal(resolveSymbol(this.checker, unwrap(node.expression)))) {
@@ -2418,6 +2425,7 @@ class Compiler {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
     // `NestFactory.create()` and the methods of the application (bootstrap code).
+    if (this.recovered && this.readsPoisoned(node.expression)) throw POISONED;
     const booted = this.bootCall(node);
     if (booted) return booted;
     const refused = startupRefusal(this.checker, this.program, node);
@@ -4091,6 +4099,15 @@ function startupRefusal(checker, program, node) {
     const declared = (resolveSymbol(checker, target)?.declarations ?? []).some((d) => program.isSourceFileDefaultLibrary(d.getSourceFile()) || d.getSourceFile().fileName.includes('/node_modules/@types/node/'));
     if (declared && ['on', 'once', 'addListener', 'prependListener'].includes(name)) {
       return { at: node, message: `\`process.${name}()\` is not supported: the binary has no \`process\` events (\`unhandledRejection\`, \`uncaughtException\`, \`warning\`, signals other than \`app.enableShutdownHooks()\`'s), so the handler would never run` };
+    }
+  }
+  // A chain on an export of @nestjs/swagger: `new DocumentBuilder().setTitle(..).build()`.
+  let base = callee;
+  while (ts.isPropertyAccessExpression(base) || ts.isCallExpression(base) || ts.isNewExpression(base)) base = unwrap(base.expression);
+  if (ts.isIdentifier(base)) {
+    const baseFile = (resolveSymbol(checker, base)?.declarations ?? [])[0]?.getSourceFile().fileName.split('\\').join('/') ?? '';
+    if (baseFile.includes('/node_modules/@nestjs/swagger/')) {
+      return { at: node, message: `\`${base.text}\` of @nestjs/swagger is not supported: serving the OpenAPI document (\`SwaggerModule.setup()\`) is not reproduced, while the decorators of @nestjs/swagger are accepted` };
     }
   }
   const symbol = ts.isIdentifier(target) || ts.isPropertyAccessExpression(target) ? resolveSymbol(checker, ts.isIdentifier(target) ? target : target.name) : null;

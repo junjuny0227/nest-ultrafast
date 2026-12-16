@@ -1828,6 +1828,8 @@ function readBootstrapCode(project, bag) {
   // With the root module known, the modules are read even after diagnostics here, so
   // that theirs are reported too (no IR is written then).
   if (!state.rootModule) {
+    // A refused `NestFactory.create()` has its own diagnostic.
+    if (state.createNode) return null;
     fail(invoked ?? entryFile, 'the bootstrap code never calls `NestFactory.create()`', APP_HELP);
     return null;
   }
