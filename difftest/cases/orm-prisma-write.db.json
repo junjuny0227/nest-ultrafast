@@ -1,0 +1,23 @@
+{
+  "seed": "db/seed.sql",
+  "env": {
+    "DATABASE_URL": "postgres://{user}:{password}@{host}:{port}/{database}"
+  },
+  "masks": [
+    "user.created_at",
+    "user.updated_at",
+    "post.created_at",
+    "notification.created_at"
+  ],
+  "generated": {
+    "post.id": "cuid",
+    "notification.id": "cuid",
+    "_PostToTag.A": "cuid",
+    "profile.id": "uuid"
+  },
+  "logMasks": [
+    "cuid",
+    "uuid",
+    "now"
+  ]
+}

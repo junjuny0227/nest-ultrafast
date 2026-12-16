@@ -1,0 +1,296 @@
+[
+ {
+  "name": "create with nested create of a to-one and to-many (client cuid/uuid/now, BEGIN..COMMIT, include)",
+  "method": "POST",
+  "path": "/users",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": \"u9\", \"email\": \"new@example.com\", \"name\": \"New\", \"bio\": \"hi\", \"titles\": [\"b\", \"a\"]}",
+  "mask": {
+   "body": [
+    [
+     "\"c[0-9a-z]{8}([0-9a-z]{4})[0-9a-z]{2}([0-9a-z]{2})[0-9a-z]{8}\"",
+     "\"<cuid $1 $2>\""
+    ],
+    [
+     "\"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\"",
+     "\"<uuid4>\""
+    ],
+    [
+     "\"(?!2025-)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z\"",
+     "\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "create without nested writes: one INSERT .. RETURNING the select, @updatedAt from the client clock",
+  "method": "POST",
+  "path": "/users/plain",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": \"u8\", \"email\": \"plain@example.com\", \"name\": \"Plain\"}"
+ },
+ {
+  "name": "update with increment and multiply",
+  "method": "PATCH",
+  "path": "/users/u1/credits?by=5"
+ },
+ {
+  "name": "update with decrement and divide, select order",
+  "method": "PATCH",
+  "path": "/users/u1/spend?by=2"
+ },
+ {
+  "name": "update a scalar, select",
+  "method": "PATCH",
+  "path": "/users/u2",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"  Grace H \"}"
+ },
+ {
+  "name": "nested upsert of a to-one: create branch",
+  "method": "PUT",
+  "path": "/users/u2/profile",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"bio\": \"Admiral\"}"
+ },
+ {
+  "name": "nested upsert of a to-one: update branch",
+  "method": "PUT",
+  "path": "/users/u1/profile",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"bio\": \"Countess\"}"
+ },
+ {
+  "name": "nested delete of a to-one, include",
+  "method": "DELETE",
+  "path": "/users/u1/profile",
+  "mask": {
+   "body": [
+    [
+     "\"c[0-9a-z]{8}([0-9a-z]{4})[0-9a-z]{2}([0-9a-z]{2})[0-9a-z]{8}\"",
+     "\"<cuid $1 $2>\""
+    ],
+    [
+     "\"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\"",
+     "\"<uuid4>\""
+    ],
+    [
+     "\"(?!2025-)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z\"",
+     "\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "create with connect of a to-one and connectOrCreate of a many-to-many",
+  "method": "POST",
+  "path": "/posts",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"T\", \"authorId\": \"u2\", \"tags\": [\"math\", \"new\"]}"
+ },
+ {
+  "name": "update many-to-many set",
+  "method": "PATCH",
+  "path": "/posts/p1/tags",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"tags\": [3, 2]}"
+ },
+ {
+  "name": "update many-to-many connect and increment, include",
+  "method": "PATCH",
+  "path": "/posts/p2/connect",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"tag\": 1}"
+ },
+ {
+  "name": "update many-to-many disconnect",
+  "method": "PATCH",
+  "path": "/posts/p1/disconnect",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"tag\": 3}"
+ },
+ {
+  "name": "disconnect an optional to-one",
+  "method": "PATCH",
+  "path": "/posts/p3/orphan"
+ },
+ {
+  "name": "connect a to-one in update",
+  "method": "PATCH",
+  "path": "/posts/p3/author",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"authorId\": \"u3\"}"
+ },
+ {
+  "name": "updateMany with in-list and increment",
+  "method": "POST",
+  "path": "/posts/publish",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"ids\": [\"p2\", \"p3\", \"zz\"]}"
+ },
+ {
+  "name": "updateManyAndReturn",
+  "method": "POST",
+  "path": "/posts/publish-return",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"authorId\": \"u1\"}"
+ },
+ {
+  "name": "upsert on a compound id: update branch",
+  "method": "PUT",
+  "path": "/files/b1/f1",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"keyVersion\": 2, \"size\": 7}"
+ },
+ {
+  "name": "upsert on a compound id: create branch",
+  "method": "PUT",
+  "path": "/files/b1/f2",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"keyVersion\": 1, \"size\": 8}"
+ },
+ {
+  "name": "createMany with skipDuplicates",
+  "method": "POST",
+  "path": "/files/bulk",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"files\": [{\"boardId\": \"b2\", \"fileId\": \"x\", \"keyVersion\": 1, \"size\": 1}, {\"boardId\": \"b1\", \"fileId\": \"f1\", \"keyVersion\": 1, \"size\": 1}]}"
+ },
+ {
+  "name": "createManyAndReturn with select",
+  "method": "POST",
+  "path": "/files/bulk-return",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"files\": [{\"boardId\": \"b3\", \"fileId\": \"y\", \"keyVersion\": 1, \"size\": 2}, {\"boardId\": \"b3\", \"fileId\": \"z\", \"keyVersion\": 1, \"size\": 3}]}"
+ },
+ {
+  "name": "deleteMany by a field",
+  "method": "DELETE",
+  "path": "/files/b1"
+ },
+ {
+  "name": "createMany with client cuid/now defaults",
+  "method": "POST",
+  "path": "/notifications",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"entries\": [{\"userId\": \"u2\", \"kind\": \"a\"}, {\"userId\": \"u3\", \"kind\": \"b\"}]}"
+ },
+ {
+  "name": "create returning every scalar with client defaults",
+  "method": "POST",
+  "path": "/notifications/one",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"userId\": \"u3\", \"kind\": \"c\"}",
+  "mask": {
+   "body": [
+    [
+     "\"c[0-9a-z]{8}([0-9a-z]{4})[0-9a-z]{2}([0-9a-z]{2})[0-9a-z]{8}\"",
+     "\"<cuid $1 $2>\""
+    ],
+    [
+     "\"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\"",
+     "\"<uuid4>\""
+    ],
+    [
+     "\"(?!2025-)[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z\"",
+     "\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "updateMany with a Date value",
+  "method": "PATCH",
+  "path": "/notifications/read/u1?when=2025-05-05T05:05:05.000Z"
+ },
+ {
+  "name": "updateMany of one row: count 1",
+  "method": "PATCH",
+  "path": "/notifications/n4/read?user=u2"
+ },
+ {
+  "name": "updateMany of one row again: count 0, then count()",
+  "method": "PATCH",
+  "path": "/notifications/n4/read?user=u2"
+ },
+ {
+  "name": "deleteMany with lt a Date",
+  "method": "DELETE",
+  "path": "/notifications?before=2025-04-02T00:00:00.000Z"
+ },
+ {
+  "name": "deleteMany with OR",
+  "method": "DELETE",
+  "path": "/posts/author/u1"
+ },
+ {
+  "name": "delete with select (cascades in the database)",
+  "method": "DELETE",
+  "path": "/users/u3"
+ },
+ {
+  "name": "rows after the writes",
+  "method": "GET",
+  "path": "/users"
+ }
+]

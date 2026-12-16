@@ -10,10 +10,24 @@
 //                                      // {password}, {host}, {port} and {database} name
 //                                      // that server's own database behind its proxy
 //     "masks": ["note.updatedAt"]      // optional: timestamp columns the cases set to the
-//                                      // server's clock (`DEFAULT now()`, `CURRENT_TIMESTAMP`);
-//                                      // the table dump shows their values within a day
-//                                      // of the dump as `<now>` (other values as they are)
+//                                      // server's clock (`DEFAULT now()`, `CURRENT_TIMESTAMP`)
+//                                      // or the client's; the table dump shows their values
+//                                      // within a day of the dump as `<now>` (other values
+//                                      // as they are)
+//     "generated": { "post.id": "cuid" }  // optional: text columns holding identifiers the
+//                                      // client generates at random (Prisma's
+//                                      // `@default(cuid())` / `uuid()`): the dump shows a
+//                                      // value of exactly that format as its mask (below),
+//                                      // any other value as it is
+//     "logMasks": ["cuid", "uuid", "now"] // optional: the same masks in the statement log
+//                                      // (`now`: a `YYYY-MM-DD HH:MM:SS[.fff]` timestamp
+//                                      // within a day of the check)
 //   }
+//
+// Masks keep what is not random: a cuid (v1, 25 characters) reads `<cuid NNNN HH>` with
+// its per-process counter and the host part of its fingerprint (its time, process id
+// and random blocks masked); a version 4 UUID reads `<uuid4>`. A value of another
+// format is not masked, so a wrong format shows as a difference.
 //
 // One PostgreSQL server (npm `embedded-postgres`, pinned exactly in the root
 // package.json, the same binaries locally and in CI) runs per harness run, started on
@@ -53,9 +67,30 @@ export function readDbSpec(casesDir, app) {
   if (!fs.existsSync(file)) return null;
   const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
   for (const key of Object.keys(spec)) {
-    if (!['seed', 'env', 'masks'].includes(key)) throw new Error(`${file}: unknown key \`${key}\``);
+    if (!['seed', 'env', 'masks', 'generated', 'logMasks'].includes(key)) throw new Error(`${file}: unknown key \`${key}\``);
   }
+  for (const kind of Object.values(spec.generated ?? {})) if (!['cuid', 'uuid'].includes(kind)) throw new Error(`${file}: unknown generated format \`${kind}\``);
+  for (const kind of spec.logMasks ?? []) if (!['cuid', 'uuid', 'now'].includes(kind)) throw new Error(`${file}: unknown log mask \`${kind}\``);
   return spec;
+}
+
+/** The generated identifiers' formats (`cuid`: @bugsnag/cuid v1, `uuid`: version 4). */
+const GENERATED = {
+  cuid: { regex: /\bc[0-9a-z]{8}([0-9a-z]{4})[0-9a-z]{2}([0-9a-z]{2})[0-9a-z]{8}\b/g, replace: '<cuid $1 $2>', sql: (c) => `CASE WHEN ${c} ~ '^c[0-9a-z]{24}$' THEN '<cuid ' || substr(${c}, 10, 4) || ' ' || substr(${c}, 16, 2) || '>' ELSE ${c} END` },
+  uuid: { regex: /\b[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, replace: '<uuid4>', sql: (c) => `CASE WHEN ${c} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' THEN '<uuid4>' ELSE ${c} END` },
+};
+
+/** A statement log line with the app's `logMasks` applied. */
+function maskLine(line, kinds, now) {
+  let text = line;
+  for (const kind of kinds) {
+    if (kind === 'now') {
+      text = text.replace(/\b\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d{1,3})?\b/g, (stamp) => (Math.abs(Date.parse(`${stamp.replace(' ', 'T')}Z`) - now) < 86_400_000 ? '<now>' : stamp));
+    } else {
+      text = text.replace(GENERATED[kind].regex, GENERATED[kind].replace);
+    }
+  }
+  return text;
 }
 
 /** Starts the one PostgreSQL server of this run (once). */
@@ -173,9 +208,10 @@ export async function prepare(app, appDir, spec) {
     async check() {
       await Promise.all([oracle.proxy.close(), candidate.proxy.close()]);
       // Each side's own database name stands for `{database}` (the startup message names it).
-      const named = (side) => side.proxy.log.map((line) => line.replaceAll(JSON.stringify(side.database), '"{database}"'));
+      const now = Date.now();
+      const named = (side) => side.proxy.log.map((line) => maskLine(line.replaceAll(JSON.stringify(side.database), '"{database}"'), spec.logMasks ?? [], now));
       const log = compareLines(named(oracle), named(candidate));
-      const [e, a] = [await dump(oracle.database, spec.masks), await dump(candidate.database, spec.masks)];
+      const [e, a] = [await dump(oracle.database, spec.masks, spec.generated), await dump(candidate.database, spec.masks, spec.generated)];
       const tables = compareLines(e, a);
       return [
         { name: '[db] statement log', differences: log },
@@ -205,7 +241,7 @@ function compareLines(expected, actual) {
  * sequence; `masks` (`table.column`) name timestamp columns whose values set from the
  * server's clock read `<now>`.
  */
-export async function dump(database, masks = []) {
+export async function dump(database, masks = [], generated = {}) {
   const client = await admin(database);
   try {
     const lines = [];
@@ -218,7 +254,12 @@ export async function dump(database, masks = []) {
       lines.push(`table ${table} (${columns.rows.map((c) => `${c.column_name} ${c.data_type}${c.is_nullable === 'NO' ? ' not null' : ''}${c.column_default === null ? '' : ` default ${c.column_default}`}`).join(', ')})`);
       const order = columns.rows.map((_, i) => i + 1).join(', ');
       const text = columns.rows
-        .map((c) => (masks.includes(`${table}.${c.column_name}`) ? `CASE WHEN abs(extract(epoch FROM now() - ${ident(c.column_name)})) < 86400 THEN '<now>' ELSE ${ident(c.column_name)}::text END` : `${ident(c.column_name)}::text`))
+        .map((c) => {
+          const name = `${table}.${c.column_name}`;
+          if (masks.includes(name)) return `CASE WHEN abs(extract(epoch FROM now() - ${ident(c.column_name)})) < 86400 THEN '<now>' ELSE ${ident(c.column_name)}::text END`;
+          if (generated[name]) return GENERATED[generated[name]].sql(`${ident(c.column_name)}::text`);
+          return `${ident(c.column_name)}::text`;
+        })
         .join(', ');
       const rows = await client.query({ text: `SELECT ${text} FROM ${ident(table)} ORDER BY ${order}`, rowMode: 'array' });
       for (const row of rows.rows) lines.push(`  ${JSON.stringify(row)}`);

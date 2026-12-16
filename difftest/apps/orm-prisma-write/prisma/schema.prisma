@@ -1,0 +1,73 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id            String         @id
+  email         String         @unique
+  name          String
+  credits       Int            @default(0)
+  rating        Float          @default(1)
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+  profile       Profile?
+  posts         Post[]
+  notifications Notification[]
+
+  @@map("user")
+}
+
+model Profile {
+  id     String @id @default(uuid())
+  bio    String
+  userId String @unique @map("user_id")
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profile")
+}
+
+model Post {
+  id        String   @id @default(cuid())
+  title     String
+  views     Int      @default(0)
+  published Boolean  @default(false)
+  authorId  String?  @map("author_id")
+  author    User?    @relation(fields: [authorId], references: [id])
+  tags      Tag[]
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("post")
+}
+
+model Tag {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  posts Post[]
+
+  @@map("tag")
+}
+
+model BoardFile {
+  boardId    String @map("board_id")
+  fileId     String @map("file_id")
+  keyVersion Int    @map("key_version")
+  size       Int
+
+  @@id([boardId, fileId])
+  @@map("board_file")
+}
+
+model Notification {
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      String
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@map("notification")
+}

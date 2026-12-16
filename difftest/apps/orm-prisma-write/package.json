@@ -1,0 +1,28 @@
+{
+  "name": "orm-prisma-write-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: Prisma 7.10.1 writes, errors and raw SQL through a PrismaService that extends PrismaClient (@prisma/adapter-pg on Postgres): create/createMany/createManyAndReturn/update/updateMany/updateManyAndReturn/upsert/delete/deleteMany with nested writes (create, connect, connectOrCreate, disconnect, set) and atomic number operations, client-side @default(now()/uuid()/cuid()) and @updatedAt values, the transactions the client opens around nested writes, PrismaClientKnownRequestError (P2002, P2003, P2025) and $queryRaw/$executeRaw (tagged, Prisma.sql/Prisma.join, *Unsafe). The pool has one connection so the statement log is stable. The prisma-client-js client is generated from prisma/schema.prisma by the harness; difftest/cases/orm-prisma-write.db.json gives it a database (difftest/db.mjs).",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "prisma": "7.10.1",
+    "typescript": "6.0.3"
+  }
+}
