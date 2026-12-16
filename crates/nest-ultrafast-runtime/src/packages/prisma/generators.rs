@@ -194,13 +194,21 @@ fn fingerprint() -> &'static str {
 fn cuid() -> String {
     const BLOCK: u32 = 36 * 36 * 36 * 36;
     static COUNTER: AtomicU32 = AtomicU32::new(0);
-    // `safeCounter()`: `c = c < discreteValues ? c : 0; c++; return c - 1`.
-    let count = COUNTER
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |c| {
-            Some(if c < BLOCK { c + 1 } else { 1 })
-        })
-        .map(|c| if c < BLOCK { c } else { 0 })
-        .unwrap_or(0);
+    // `safeCounter()`: `c = c < discreteValues ? c : 0; c++; return c - 1`. A plain
+    // compare-exchange loop: `fetch_update` is deprecated on current stable and its
+    // replacement `try_update` is newer than the MSRV.
+    let mut current = COUNTER.load(Ordering::Relaxed);
+    let count = loop {
+        let (value, next) = if current < BLOCK {
+            (current, current + 1)
+        } else {
+            (0, 1)
+        };
+        match COUNTER.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => break value,
+            Err(actual) => current = actual,
+        }
+    };
     let block = || {
         let value = (crate::js::builtins::random() * BLOCK as f64) as u64;
         pad(&base36(value), 4)
