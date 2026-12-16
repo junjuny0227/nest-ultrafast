@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Ten are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), and Prisma 7's `@prisma/client` since M14 (on `main`, not released yet). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Ten are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), and Prisma 7's `@prisma/client` since M14 (released in 0.8.0). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ Six difftest apps check it in both modes: `orm-typeorm-basic` (27 checks), `-roo
 
 ## @prisma/client {#prisma-client}
 
-Since M14 (on `main`, not released yet): Prisma 7.10.1 with the prisma-client-js generator, on Postgres through `@prisma/adapter-pg`. The binary compiles each query with Prisma's own query compiler, the Rust crate the generated client ships as WebAssembly, linked into the engine at the client's engine hash, and runs the plan as the client and adapter-pg run it, on the runtime's node-pg client. The difftest compares the responses, every statement each side sent and the tables afterwards ([how](./verification#a-database)). Building nest-ultrafast from source takes Rust 1.89 since then.
+Since 0.8.0 (M14): Prisma 7.10.1 with the prisma-client-js generator, on Postgres through `@prisma/adapter-pg`. The binary compiles each query with Prisma's own query compiler, the Rust crate the generated client ships as WebAssembly, linked into the engine at the client's engine hash, and runs the plan as the client and adapter-pg run it, on the runtime's node-pg client. The difftest compares the responses, every statement each side sent and the tables afterwards ([how](./verification#a-database)). Building nest-ultrafast from source takes Rust 1.89 since then.
 
 ```ts [difftest/apps/orm-prisma-read/src/prisma.service.ts]
 @Injectable()

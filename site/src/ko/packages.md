@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(`main`, 아직 배포 전) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -204,7 +204,7 @@ export class AppModule {}
 
 ## @prisma/client {#prisma-client}
 
-M14부터(`main`, 아직 배포 전): prisma-client-js 생성기를 쓰는 Prisma 7.10.1, `@prisma/adapter-pg`를 거친 Postgres. 바이너리는 생성된 클라이언트가 WebAssembly로 싣는 Prisma 자체의 쿼리 컴파일러 Rust crate를 클라이언트의 엔진 해시 그대로 엔진에 링크해 쿼리마다 컴파일하고, 그 계획을 클라이언트와 adapter-pg처럼 런타임의 node-pg 클라이언트 위에서 실행합니다. 차등 테스트는 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블을 비교합니다([방법](./verification#a-database)). 그때부터 nest-ultrafast를 소스에서 빌드하려면 Rust 1.89가 필요합니다.
+0.8.0(M14)부터: prisma-client-js 생성기를 쓰는 Prisma 7.10.1, `@prisma/adapter-pg`를 거친 Postgres. 바이너리는 생성된 클라이언트가 WebAssembly로 싣는 Prisma 자체의 쿼리 컴파일러 Rust crate를 클라이언트의 엔진 해시 그대로 엔진에 링크해 쿼리마다 컴파일하고, 그 계획을 클라이언트와 adapter-pg처럼 런타임의 node-pg 클라이언트 위에서 실행합니다. 차등 테스트는 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블을 비교합니다([방법](./verification#a-database)). 그때부터 nest-ultrafast를 소스에서 빌드하려면 Rust 1.89가 필요합니다.
 
 ```ts [difftest/apps/orm-prisma-read/src/prisma.service.ts]
 @Injectable()

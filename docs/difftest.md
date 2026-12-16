@@ -180,7 +180,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (317/317), `stdlib-collections` (387/387), `stdlib-arrays` (670/670) and `stdlib-node`
 (895/895), and the six of M13 (since 0.7.0), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
-(6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (on `main`), `orm-prisma-read`
+(6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
 (27/27), each count with its statement log and table dump.
 (`difftest/apps/bootstrap-quiet`
@@ -734,7 +734,7 @@ workspaces hoist one typeorm for all apps): the Node oracle with 0.3.31 against 
   `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, builder
   inserts with `orIgnore()`, updates and deletes. With 0.3.31, 50/50 in engine mode.
 
-The M14 apps (on `main`, not released yet): Prisma 7.10.1 on Postgres. Each has a
+The M14 apps (since 0.8.0): Prisma 7.10.1 on Postgres. Each has a
 `package.json` of its own (`@prisma/client`, `@prisma/adapter-pg` and `prisma` 7.10.1; the
 root lockfile lists them), a Prisma schema (`prisma/schema.prisma`, generated before each
 build, [above](#a-database)), a seed and a database declaration, and `TZ=UTC`; each count

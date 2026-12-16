@@ -100,13 +100,13 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `orm-typeorm-write` (`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, 0.7.0 | 39/39 |
 | `orm-typeorm-migrate` (`migrationsRun` with migration classes and a `__dirname` glob) | M13, 0.7.0 | 6/6 |
 | `orm-typeorm-qb` (query builders: selects, joins, paging, counts, raw results, builder writes) | M13, 0.7.0 | 50/50 |
-| `orm-prisma-read` (a `PrismaClient` subclass with adapter-pg, `$connect`/`$disconnect`, model reads, filters, DateTime, Json, enums) | M14, `main` | 36/36 |
-| `orm-prisma-relations` (`include`, nested `select`, relation filters, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, `main` | 62/62 |
-| `orm-prisma-write` (writes, nested writes, value generators, `PrismaClientKnownRequestError`, raw SQL) | M14, `main` | 56/56 |
-| `orm-prisma-tx` (interactive transactions: isolation levels, `maxWait`, `timeout`, rollbacks) | M14, `main` | 27/27 |
+| `orm-prisma-read` (a `PrismaClient` subclass with adapter-pg, `$connect`/`$disconnect`, model reads, filters, DateTime, Json, enums) | M14, 0.8.0 | 36/36 |
+| `orm-prisma-relations` (`include`, nested `select`, relation filters, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, 0.8.0 | 62/62 |
+| `orm-prisma-write` (writes, nested writes, value generators, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
+| `orm-prisma-tx` (interactive transactions: isolation levels, `maxWait`, `timeout`, rollbacks) | M14, 0.8.0 | 27/27 |
 | **total** | | **4259/4259** |
 
-The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0; those marked `M14, main` are on `main`, not released yet. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `57473f4` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `57473f4` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 16/16 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.

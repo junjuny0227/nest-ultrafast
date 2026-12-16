@@ -15,7 +15,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 0.7.0(M13)부터 [TypeORM을 통한 Postgres](#typeorm)는 `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3**, **node-pg 8.23.1**과 **PostgreSQL 18.7**(npm `embedded-postgres`, 로컬과 CI에서 같은 서버)에 대고 비교합니다. 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블 내용입니다. scrape-dojo가 설치하는 버전인 TypeORM 0.3.31과 pg 8.21.0도 저장소 밖의 짝 실행으로 비교했습니다.
 
-`main`의 M14부터 [Prisma 7](#prisma)은 **Prisma 7.10.1**(`@prisma/client`, `prisma`, `@prisma/adapter-pg`, prisma-client-js 생성기)과 node-pg 8.23.1로 같은 PostgreSQL 18.7에 대고 같은 세 가지로 비교합니다. 쿼리 컴파일러는 7.10.1 클라이언트가 싣는 엔진(`d1b3f37`)의 Prisma 자체 crate이므로 그 계획은 구조상 Prisma의 것입니다. 그 주변의 클라이언트 TypeScript는 포팅했고, 문장 로그가 그 포팅을 확인합니다.
+0.8.0(M14)부터 [Prisma 7](#prisma)은 **Prisma 7.10.1**(`@prisma/client`, `prisma`, `@prisma/adapter-pg`, prisma-client-js 생성기)과 node-pg 8.23.1로 같은 PostgreSQL 18.7에 대고 같은 세 가지로 비교합니다. 쿼리 컴파일러는 7.10.1 클라이언트가 싣는 엔진(`d1b3f37`)의 Prisma 자체 crate이므로 그 계획은 구조상 Prisma의 것입니다. 그 주변의 클라이언트 TypeScript는 포팅했고, 문장 로그가 그 포팅을 확인합니다.
 
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
@@ -104,7 +104,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **쿼리 매개변수는 호출 뒤 마이크로태스크 하나 뒤에 읽습니다.** node-pg는 몇 마이크로태스크 뒤에 읽습니다. 그 사이에 다른 promise 체인이 바꾼 것만 다릅니다.
 - **typeorm 0.3.x와 1.x는 다섯 가지 형태에서 다르고, 바이너리는 설치된 메이저를 따릅니다**: `where` 안의 `undefined`나 `null`(1.x는 throw, 0.3.x는 조건을 뺌), id 하나의 `whereInIds()`(`= $1` 대 `IN ($1)`), 마이그레이션 전의 `hasTable()`(매개변수 대 이름을 넣은 문장), 빌더의 `select()`가 이름 붙인 컬럼의 순서, 선택 별칭에 대한 `ORDER BY`의 따옴표.
 
-`main`에서(M14, 아직 배포 전):
+0.8.0(M14)부터:
 
 - **범위 밖의 Prisma 쿼리는 문장을 실행하기 전에 로그를 남기는 500으로 응답합니다**: `include`나 `omit`과 함께 쓴 `select`, JSON 값이나 `Date`가 아닌 값(NaN, 잘못된 `Date`, 클래스 인스턴스), Prisma가 `relationJoins` 프리뷰 기능에서만 만드는 메모리 내 연산이 있는 계획, Prisma가 여러 덩어리로 나눌 문장(매개변수 32766개 초과), `cuid(2)`, `ulid()`, `nanoid()`, 그리고 쿼리 컴파일러가 거부하는 쿼리(호출 위치를 인용하는 텍스트를 가진 Prisma의 `PrismaClientValidationError`).
 - **쿼리 결과의 `BigInt`는 로그를 남기는 500으로 응답합니다.** 런타임에는 `bigint`가 없습니다. 그런 행을 그대로 반환하면 Node에서도 500입니다(`JSON.stringify`가 throw). 필드를 변환하거나 빼는 코드는 Node에서 200, 여기서는 500입니다. 그 필드를 select하지 않거나 `omit`하세요.
@@ -125,7 +125,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## Prisma 7 {#prisma}
 
-M14부터 `main`에서(아직 배포 전), `@prisma/adapter-pg`를 거쳐 Postgres를 쓰는 [`@prisma/client`](./packages#prisma-client) 7.10.1. 모든 쿼리는 클라이언트의 엔진 해시 그대로 바이너리에 링크한 Prisma 자체의 쿼리 컴파일러가 컴파일하고, 7.10.1 클라이언트와 adapter-pg처럼 실행합니다. 다른 엔진으로 도는 Prisma 6.x와 5.x는 버전으로 거부합니다.
+0.8.0(M14)부터, `@prisma/adapter-pg`를 거쳐 Postgres를 쓰는 [`@prisma/client`](./packages#prisma-client) 7.10.1. 모든 쿼리는 클라이언트의 엔진 해시 그대로 바이너리에 링크한 Prisma 자체의 쿼리 컴파일러가 컴파일하고, 7.10.1 클라이언트와 adapter-pg처럼 실행합니다. 다른 엔진으로 도는 Prisma 6.x와 5.x는 버전으로 거부합니다.
 
 | 영역 | 지원 | 거부 |
 | --- | --- | --- |

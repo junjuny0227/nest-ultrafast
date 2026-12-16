@@ -15,7 +15,7 @@ Since 0.6.0 (M12), the [JavaScript standard library calls](#standard-library) ne
 
 Since 0.7.0 (M13), [Postgres through TypeORM](#typeorm) is compared with `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3** and **node-pg 8.23.1** against **PostgreSQL 18.7** (npm `embedded-postgres`, the same server locally and in CI): the responses, every statement each side sent and the tables' contents afterwards. TypeORM 0.3.31 and pg 8.21.0, the versions scrape-dojo installs, were compared too, in pair runs outside the repository.
 
-On `main` since M14, [Prisma 7](#prisma) is compared with **Prisma 7.10.1** (`@prisma/client`, `prisma` and `@prisma/adapter-pg`, the prisma-client-js generator) on node-pg 8.23.1 against the same PostgreSQL 18.7, the same three ways. The query compiler is Prisma's own crate at the engine the 7.10.1 client ships (`d1b3f37`), so its plans are Prisma's by construction; the client's TypeScript around it is ported, and the statement log checks the port.
+Since 0.8.0 (M14), [Prisma 7](#prisma) is compared with **Prisma 7.10.1** (`@prisma/client`, `prisma` and `@prisma/adapter-pg`, the prisma-client-js generator) on node-pg 8.23.1 against the same PostgreSQL 18.7, the same three ways. The query compiler is Prisma's own crate at the engine the 7.10.1 client ships (`d1b3f37`), so its plans are Prisma's by construction; the client's TypeScript around it is ported, and the statement log checks the port.
 
 Since 0.2.1, the build checks Nest core where the app calls `NestFactory.create()`, the same way it checks a [supported package](./packages#version-policy): each accepts the tested version up to the next major (for a 0.x package, the next minor).
 
@@ -104,7 +104,7 @@ Since 0.7.0 (M13):
 - **Query parameters are read one microtask after the call.** node-pg reads them a few microtasks later; only a change made by another promise chain in between differs.
 - **typeorm 0.3.x and 1.x differ in five forms, and the binary follows the installed major**: an `undefined` or `null` in a `where` (1.x throws, 0.3.x leaves the condition out), `whereInIds()` of one id (`= $1` against `IN ($1)`), `hasTable()` before migrations (parameters against inlined names), the order of columns a builder's `select()` names, and the quoting of an `ORDER BY` of a selection alias.
 
-On `main` (M14, not released yet):
+Since 0.8.0 (M14):
 
 - **Prisma queries beyond the subset answer a logged 500 before any statement runs**: `select` beside `include` or `omit`, a value that is no JSON value or `Date` (NaN, an invalid `Date`, a class instance), plans with in-memory operations that Prisma makes only with the `relationJoins` preview feature, a statement Prisma would split into chunks (more than 32766 parameters), `cuid(2)`, `ulid()` and `nanoid()`, and a query the query compiler rejects (Prisma's `PrismaClientValidationError`, whose text quotes the call site).
 - **A `BigInt` in a query's result answers a logged 500.** The runtime has no `bigint`. Returning such a row is a 500 with Node too (`JSON.stringify` throws); code that converts or leaves out the field answers 200 with Node and 500 here: select or `omit` it.
@@ -126,7 +126,7 @@ Since 0.7.0 (M13), with [`@nestjs/typeorm`](./packages#nestjs-typeorm) and the p
 
 ## Prisma 7 {#prisma}
 
-On `main` since M14 (not released yet), with [`@prisma/client`](./packages#prisma-client) 7.10.1 on Postgres through `@prisma/adapter-pg`. Each query is compiled by Prisma's own query compiler, linked into the binary at the client's engine hash, and runs as the 7.10.1 client and adapter-pg run it; Prisma 6.x and 5.x run another engine and are refused by version.
+Since 0.8.0 (M14), with [`@prisma/client`](./packages#prisma-client) 7.10.1 on Postgres through `@prisma/adapter-pg`. Each query is compiled by Prisma's own query compiler, linked into the binary at the client's engine hash, and runs as the 7.10.1 client and adapter-pg run it; Prisma 6.x and 5.x run another engine and are refused by version.
 
 | Area | Supported | Refused |
 | --- | --- | --- |

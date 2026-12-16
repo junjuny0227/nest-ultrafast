@@ -97,7 +97,7 @@ The second of the owner's five runs, Prisma and TypeORM as wide as possible. The
 
 ## M14: Prisma 7 {#m14}
 
-The other half of the owner's second run. On 2026-12-16 the owner decided how to run Prisma: through its own query compiler, the Rust crate the generated client ships as WebAssembly, linked into the engine at the client's engine hash, accepting a higher Rust version and a larger engine, and with no cargo feature that leaves it out of the engine. Done on `main`, not released yet:
+The other half of the owner's second run. On 2026-12-16 the owner decided how to run Prisma: through its own query compiler, the Rust crate the generated client ships as WebAssembly, linked into the engine at the client's engine hash, accepting a higher Rust version and a larger engine, and with no cargo feature that leaves it out of the engine. Done and released in 0.8.0:
 
 39. **Prisma's `query-compiler` crate** at engine `d1b3f37`, the engine of the 7.10.1 client, Postgres only. The Rust version nest-ultrafast builds with rose from 1.88 to **1.89**, the lowest that builds it (measured: 1.88 fails in `uuid` 1.29.3), and the engine from 4,771,552 to 12,093,904 bytes at `9bd2716` ([how it works](./how-it-works)).
 40. **The client's TypeScript ported**: query serialization and parameterization (the SQL differs without it), the plan interpreter, adapter-pg's conversions and errors, the data mapper and the value generators, so `@prisma/client`, `prisma` and `@prisma/adapter-pg` must be exactly 7.10.1; Prisma 6.x and 5.x, which run another engine, are refused by version.

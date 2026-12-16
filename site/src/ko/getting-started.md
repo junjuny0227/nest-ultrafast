@@ -20,7 +20,7 @@ nest-ultrafast는 NestJS 애플리케이션의 devDependency입니다. CLI인 `n
 npm i -D nest-ultrafast
 ```
 
-현재 릴리스는 0.7.0입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 0.2.0부터 기본 `nest new` 앱과 `@nestjs/config`(M9)를 지원하고, 0.3.0은 `check --json`, TypeScript 5용 tsconfig, `nest build`와 같은 방식으로 읽는 프로젝트 구성, 실제 앱이 쓰는 `main.ts` 형태를 더합니다. 0.4.0은 M10, 즉 모듈까지 읽히는 실제 앱들의 핵심 블로커와 `@nestjs/swagger` 데코레이터를 더합니다. 0.5.0은 M11, 즉 `@nestjs/jwt`와 `@nestjs/passport`의 인증과 잡은 오류를 더합니다. 0.6.0은 M12, 즉 Node 26과 똑같이 실행하거나 거부하는 JavaScript 표준 라이브러리를 더합니다. 0.7.0은 M13, 즉 `@nestjs/typeorm`을 통한 Postgres를 더합니다. 엔티티, 리포지토리, 쿼리 빌더, 시작 시 마이그레이션(typeorm 0.3.x와 1.x)을 node-pg처럼 동작하는 바이너리 안의 Postgres 클라이언트 위에서 Node 위의 Nest와 똑같이 실행하거나 거부합니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
+현재 릴리스는 0.8.0입니다. 첫 릴리스 0.1.0은 2026-12-14에 npm에 배포했습니다. 0.2.0부터 기본 `nest new` 앱과 `@nestjs/config`(M9)를 지원하고, 0.3.0은 `check --json`, TypeScript 5용 tsconfig, `nest build`와 같은 방식으로 읽는 프로젝트 구성, 실제 앱이 쓰는 `main.ts` 형태를 더합니다. 0.4.0은 M10, 즉 모듈까지 읽히는 실제 앱들의 핵심 블로커와 `@nestjs/swagger` 데코레이터를 더합니다. 0.5.0은 M11, 즉 `@nestjs/jwt`와 `@nestjs/passport`의 인증과 잡은 오류를 더합니다. 0.6.0은 M12, 즉 Node 26과 똑같이 실행하거나 거부하는 JavaScript 표준 라이브러리를 더합니다. 0.7.0은 M13, 즉 `@nestjs/typeorm`을 통한 Postgres를 더합니다. 엔티티, 리포지토리, 쿼리 빌더, 시작 시 마이그레이션(typeorm 0.3.x와 1.x)을 node-pg처럼 동작하는 바이너리 안의 Postgres 클라이언트 위에서 Node 위의 Nest와 똑같이 실행하거나 거부합니다. 0.8.0은 M14, 즉 `@prisma/adapter-pg`를 거친 Postgres 위의 Prisma 7.10.1을 더합니다. 관계와 집계를 포함한 조회, 쓰기와 중첩 쓰기, raw SQL, `PrismaClientKnownRequestError`, 인터랙티브 트랜잭션을 바이너리에 링크한 Prisma 자체의 쿼리 컴파일러로 쿼리마다 컴파일해 Node 위의 Nest와 똑같이 실행하거나 거부합니다. npm은 `nest-ultrafast`(작은 런처, TypeScript 프론트엔드, 그리고 함께 테스트한 `typescript` 6.0.3)와 `@nest-ultrafast/<platform>` 패키지 하나를 설치합니다. 후자는 머신의 `os`, `cpu`, `libc`에 맞는 것이며 CLI와 미리 빌드한 엔진이 들어 있습니다. 그다음 Nest 스타터 `package.json`의 두 스크립트, `nest build`와 `node dist/main`을 바꿉니다.
 
 ```json [package.json]
 {
@@ -157,7 +157,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.7.0
+nest-ultrafast 0.8.0
 ```
 
 엔진 빌드는 런타임을 릴리스 모드로 한 번 컴파일합니다. 그 뒤로 모든 애플리케이션은 엔진의 복사본에 자기 프로그램을 붙여 빌드됩니다.

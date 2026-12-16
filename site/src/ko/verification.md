@@ -100,13 +100,13 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `orm-typeorm-write`(`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, 0.7.0 | 39/39 |
 | `orm-typeorm-migrate`(마이그레이션 클래스와 `__dirname` glob을 쓰는 `migrationsRun`) | M13, 0.7.0 | 6/6 |
 | `orm-typeorm-qb`(쿼리 빌더: select, 조인, 페이지 나누기, 개수, raw 결과, 빌더 쓰기) | M13, 0.7.0 | 50/50 |
-| `orm-prisma-read`(adapter-pg를 쓰는 `PrismaClient` 하위 클래스, `$connect`/`$disconnect`, 모델 조회, 필터, DateTime, Json, enum) | M14, `main` | 36/36 |
-| `orm-prisma-relations`(`include`, 중첩 `select`, 관계 필터, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, `main` | 62/62 |
-| `orm-prisma-write`(쓰기, 중첩 쓰기, 값 생성기, `PrismaClientKnownRequestError`, raw SQL) | M14, `main` | 56/56 |
-| `orm-prisma-tx`(인터랙티브 트랜잭션: 격리 수준, `maxWait`, `timeout`, 롤백) | M14, `main` | 27/27 |
+| `orm-prisma-read`(adapter-pg를 쓰는 `PrismaClient` 하위 클래스, `$connect`/`$disconnect`, 모델 조회, 필터, DateTime, Json, enum) | M14, 0.8.0 | 36/36 |
+| `orm-prisma-relations`(`include`, 중첩 `select`, 관계 필터, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, 0.8.0 | 62/62 |
+| `orm-prisma-write`(쓰기, 중첩 쓰기, 값 생성기, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
+| `orm-prisma-tx`(인터랙티브 트랜잭션: 격리 수준, `maxWait`, `timeout`, 롤백) | M14, 0.8.0 | 27/27 |
 | **합계** | | **4259/4259** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서 추가됐고, `M14, main` 표시가 있는 앱은 `main`에 있으며 아직 배포 전입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 `57473f4` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서 추가됐습니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 `57473f4` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
