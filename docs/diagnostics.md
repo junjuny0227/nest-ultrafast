@@ -1017,6 +1017,34 @@ real Nest in both build modes by `difftest/apps/bootstrap-code` and its
     http-errors as Nest answers them (413, 415, 400).
   - `app.useStaticAssets(path, { prefix, ...options })`: `express.static` (serve-static
     2.2 over send 1.2) with the options `ServeStaticModule` takes, mounted at `prefix`.
+- **Express middleware** (M15 B4): `app.use([path | paths, ]middleware)`, also on the
+  Express instance, one middleware per call, mounted in call order among the parsers,
+  settings, static files and `app.enableCors()` above (`init()` adds the `cors` option
+  and Nest's default parsers after them):
+  - a function of the application, written in `app.use()` or declared at the top level
+    of a file (`export function noindex(req, res, next) { ... }`, `export const f =
+    (req, res, next) => ...`), `async` too. `(req, res, next)`, or `(err, req, res, next)`
+    for error middleware (Express decides by `fn.length`). `req` is the object the
+    route's `@Req()` and `getRequest()` get later (properties the middleware sets stay;
+    `req.body` as far as a parser read it), `res` has the methods of `@Res()` (`setHeader`,
+    `header`, `status`, `json`, `send`, `redirect`, `end`, `sendStatus`, `cookie`, ...).
+    `next()` and `next(err)` (`err`: `new X(...)` as `throw` takes it, or a caught error /
+    the `err` parameter) must be the last thing the function does: Express runs the rest of
+    the stack inside `next()`. A throw or a rejected promise is `next(err)`; errors reach
+    Nest's error handler as in Nest (an HttpException's reply, a 500 with
+    `ExceptionsHandler`'s line for another error). Under a path, `req.url` is relative to
+    it (router 2's `trimPrefix`; `req.originalUrl` stays whole); mounts match
+    case-insensitively, at a `/` or the end.
+  - `helmet(options)` of helmet 8: the build runs the installed helmet with the options
+    (literals known when the application is built) and records the headers its middleware
+    sets and removes; the binary makes the same changes on every request it sees
+    (`X-Powered-By` removed for the rest of it).
+  - `cookieParser(secret)` of cookie-parser 1.4 (a string, a list of strings, or none,
+    computed at startup too): `req.cookies` (cookie 0.7's `parse`), `req.signedCookies`
+    (cookie-signature 1.0's HMAC-SHA256 `s:` values, `false` when tampered), JSON cookies
+    (`j:`) and `req.secret`.
+  The headers middleware sets are on every later reply: the route's, Nest's 404 and error
+  replies, static files and CORS preflights (`Vary` added to as `vary()` does).
 
 What is still not supported gets a located diagnostic with the reason. A probe app (a copy
 of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B2; help lines left
@@ -1066,8 +1094,7 @@ and cluster, `dotenv.config()` (env files load through `ConfigModule.forRoot()`)
 `NestFactory.create()`, an adapter other than `new ExpressAdapter()`, what `app.listen()`
 resolves to (the HTTP server), a module-level `const` of the entry file computed after
 other top-level code, a statement after the call of the bootstrap function, and the
-methods of the application that later slices add (`use` with anything but a body parser,
-`resolve`; Swagger setup). Of Express's layer (B2), each with its reason: other Express
+methods of the application that later slices add (Swagger setup). Of Express's layer (B2), each with its reason: other Express
 settings (`json spaces`, `strict routing`, views, ...; reading one with `app.set(name)`),
 `query parser` 'extended' (qs), a function as a setting, the Express instance used other
 than for its settings (`typeof instance.set`, `instance.use()`, `instance.get()`), the
@@ -1089,7 +1116,17 @@ run here``. Also diagnosed, each with its reason: a `.catch()` handler that does
 with `process.exit()` (whether Node then exits depends on what the failed start left
 open), a chained `.catch()`, handler arguments that read the error or call application code,
 `process.on()`/`process.once()`, `let` and `var`, `const`s computed by helper functions,
-Express middleware (`app.use()` of anything but a body parser),
+Express middleware beyond the forms above (B4: helmet options not known when the application is built,
+with functions (a CSP directive computed per request), or that make helmet throw (its
+message is quoted); one of helmet's single middlewares (`helmet.frameguard()`);
+`cookieParser(secret, options)` (cookie's `decode`); middleware of other packages, each
+with its reason (compression: its gzip/deflate/br bytes come from Node's zlib;
+express-rate-limit, morgan, pino-http, nestjs-pino); a middleware a call of the
+application returns (`app.use(makeMiddleware())`); `next()` that is not the last thing
+the middleware does, passed on or called from a function inside it, or `next('route')`;
+a function of more than four parameters (Express never calls it); two middlewares in one
+`app.use()`; assigning `req.url` (and the other properties of Express's request);
+`res.once()` and the other response methods `@Res()` lacks),
 `app.useGlobalFilters()`, `app.get()` with options, of a controller, a value or an alias
 token, or after `app.listen()`, a provider method that is async or returns an Observable,
 `app.resolve()` with a context id or options, or of a provider with a `scope` (Nest
@@ -2321,6 +2358,16 @@ the source code does not show it:
   timing. With the application's own logger set (M15, `app.useLogger(app.get(AppLogger))`),
   Nest's lines go to its methods instead, as in Nest, and what it prints is the
   application's own output, compared as written.
+- **Application middleware past what nest-ultrafast runs** (M15 B4). These answer a 500
+  and log `nest-ultrafast does not support ... yet` where Node would go on: a middleware
+  that waits for I/O or a timer (`await fetch(...)`, `setTimeout`) before it calls `next()`
+  or sends the response (the binary runs the stack before the router in one go); one that
+  neither calls `next()` nor sends a response (Node leaves the request open); one that
+  calls `next()` or throws after it sent the response; an error middleware of the
+  application that receives an error of Express or of a body parser (an http-errors
+  object or `SyntaxError`, whose properties are not modeled; errors of the application's
+  middleware and of `throw` reach it); and a route answered by Nest's reply (no `@Res()`)
+  after middleware set `Content-Type` (Nest's `ExpressAdapter.reply()` keeps it).
 - **Nest's `ExceptionsHandler` entry with the application's own logger** (M15). For an
   error that is no HttpException, Nest calls the logger's `error(exception)` with the
   error object itself; the binary does not hand an error object to it. It answers Nest's
