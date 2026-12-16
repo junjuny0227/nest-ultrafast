@@ -49,10 +49,11 @@ jobs:
           cache-directories: |
             difftest/apps/*/.nest-ultrafast/target
 
-      # Node 24 (npm 11), as nest-new.yml: what a fresh `nest new` install uses today.
+      # Node 24 (npm 11), as nest-new.yml: what a fresh `nest new` install uses today. Pinned
+      # exactly because it is also the difftest oracle here (see ci.yml).
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: 24.24.0
 
       # The committed lockfile only for the frontend's TypeScript, which the script needs
       # to read the registries; it then deletes node_modules and the lockfile and installs
