@@ -54,6 +54,17 @@
 //                  // `readPackageBase()`): `read(context, call)` returns what the class
 //                  // gets from it (its `super(...)` statements, the methods it inherits,
 //                  // what `super.method()` calls) as IR the class's own code joins
+//     classBases: { PrismaClient: read },
+//                  // classes of the package an application class extends as they are
+//                  // (`class PrismaService extends PrismaClient`), read like `bases`
+//                  // with the class name instead of a call
+//     declares(fileName) => dir | null,
+//                  // declaration files outside the package's directory that are its
+//                  // own (the generated `.prisma/client` of `@prisma/client`)
+//     memberCall(context, call, callee) => { ir } | { problem, node } | undefined,
+//                  // method calls the package recognizes by their receiver's type
+//                  // (Prisma's `<client>.<model>.findMany(args)`): `context` has the
+//                  // checker and `expression(node)` to compile an argument
 //     injectors: { InjectDataSource: read },
 //                  // parameter decorators that name an injection token
 //                  // (`@InjectDataSource()` = `@Inject(DataSource)`): `read(context,
@@ -113,12 +124,13 @@ import eventEmitter from './event-emitter.mjs';
 import jwt from './jwt.mjs';
 import observe from './observe.mjs';
 import passport from './passport.mjs';
+import prisma from './prisma.mjs';
 import serveStatic from './serve-static.mjs';
 import swagger from './swagger.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -126,7 +138,7 @@ const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.
 export function packageOf(declaration) {
   const file = declaration.getSourceFile().fileName;
   for (const pkg of PACKAGES) {
-    const dir = packageDirOf(file, pkg.specifier);
+    const dir = packageDirOf(file, pkg.specifier) ?? pkg.declares?.(file);
     if (dir) return { pkg, dir };
   }
   return null;
@@ -202,13 +214,15 @@ export function readPackageStaticModule(bag, node, owner) {
  */
 export function readPackageBase(project, bag, node) {
   node = unwrap(node);
-  if (!ts.isCallExpression(node)) return undefined;
-  const found = packageOfSymbol(resolveSymbol(project.checker, unwrap(node.expression)));
-  if (!found || !Object.hasOwn(found.pkg.bases ?? {}, found.name)) return undefined;
+  const isCall = ts.isCallExpression(node);
+  if (!isCall && !ts.isIdentifier(node)) return undefined;
+  const found = packageOfSymbol(resolveSymbol(project.checker, isCall ? unwrap(node.expression) : node));
+  const kind = isCall ? 'bases' : 'classBases';
+  if (!found || !Object.hasOwn(found.pkg[kind] ?? {}, found.name)) return undefined;
   const { pkg, dir, name } = found;
   if (!supported(bag, node, pkg, dir)) return null;
   const problems = [];
-  const base = pkg.bases[name]({ project, report: (at, message) => problems.push({ node: at, message }) }, node);
+  const base = pkg[kind][name]({ project, report: (at, message) => problems.push({ node: at, message }) }, node);
   for (const { node: at, message } of problems) bag.at(at, Code.PACKAGE, message, { help: pkg.help });
   if (problems.length > 0 || !base) return null;
   return { ...base, specifier: pkg.specifier, help: pkg.help };
@@ -307,6 +321,19 @@ export function readPackageEnhancer(checker, bag, node, reference, kind, { isNew
   }
   if (!supported(bag, node, pkg, dir)) return null;
   return { kind: 'package', specifier: pkg.specifier, name };
+}
+
+/**
+ * A method call a registered package recognizes by its receiver (`memberCall`: Prisma's
+ * model delegates): `{ ir }`, `{ problem, node, help }`, or undefined.
+ */
+export function packageMemberCall(context, call, callee) {
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return undefined;
+  for (const pkg of PACKAGES) {
+    const found = pkg.memberCall?.(context, call, callee);
+    if (found) return found.problem ? { ...found, help: pkg.help } : found;
+  }
+  return undefined;
 }
 
 /**

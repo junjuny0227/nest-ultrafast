@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageFunctionOf, packageMethodOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
@@ -424,7 +424,7 @@ export function classChain(checker, declaration, fail, readBase = null) {
     const expression = unwrap(clause.types[0].expression);
     // A base class a registered package makes (`AuthGuard('jwt')`): the chain's end,
     // as `chain.base` (packages/index.mjs `readPackageBase`).
-    if (readBase && ts.isCallExpression(expression)) {
+    if (readBase && (ts.isCallExpression(expression) || ts.isIdentifier(expression))) {
       const base = readBase(expression);
       if (base === null) return null;
       if (base) {
@@ -2291,6 +2291,10 @@ class Compiler {
     if (packaged?.problem) throw new Unsupported(node, packaged.problem, undefined, Code.PACKAGE);
     if (packaged) return packaged;
     const callee = unwrap(node.expression);
+    // A call a package recognizes by its receiver (Prisma's `this.prisma.user.findMany()`).
+    const member = packageMemberCall({ checker: this.checker, expression: (n) => this.expression(n) }, node, callee);
+    if (member?.problem) throw new Unsupported(member.node ?? node, member.problem, member.help, Code.PACKAGE);
+    if (member) return member.ir;
     const response = this.responseRoot(node);
     if (response) return this.responseCall(node, response);
     const requestCall = this.requestCall(node, callee);

@@ -1,0 +1,249 @@
+// Prisma 7 (`@prisma/client` 7.10.1 with `@prisma/adapter-pg` 7.10.1 on Postgres):
+// an application class that extends the generated `PrismaClient`, and the reads
+// translated code makes through its model delegates
+// (crates/nest-ultrafast-runtime/src/packages/prisma).
+//
+// The generated client (prisma-client-js: `node_modules/.prisma/client` next to the
+// installed `@prisma/client`) is read here: its `config` names the Prisma version and
+// the engine hash that generated it, and holds what the runtime needs (the schema, the
+// runtime data model and the parameterization schema). The runtime compiles queries
+// with Prisma's own query compiler at that engine hash, so both must be exactly the
+// ones it links.
+//
+//   class PrismaService extends PrismaClient {
+//     constructor(config: ConfigService) {
+//       super({ adapter: new PrismaPg({ connectionString, max }) });   // `prisma.client`
+//     }
+//     onModuleInit() { return this.$connect(); }                      // `prisma.connect`
+//   }
+//   await this.prisma.user.findMany({ where, select, orderBy, take }) // `prisma.query`
+
+import fs from 'node:fs';
+import path from 'node:path';
+
+import ts from 'typescript';
+
+import { resolveSymbol } from '../symbols.mjs';
+import { checkVersions, packageDirOf } from '../versions.mjs';
+import { unwrap } from './values.mjs';
+
+const SPECIFIER = '@prisma/client';
+const VERSION = '7.10.1';
+const ENGINE = 'd1b3f377ca835d73fd50954a5e22128b9ebdd6b8';
+
+/** The reads translated code may call on a model delegate. */
+const ACTIONS = ['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count'];
+
+/** Members of `PrismaClient` an application class may not replace. */
+const MEMBERS = ['$connect', '$disconnect', '$on', '$transaction', '$queryRaw', '$executeRaw', '$queryRawUnsafe', '$executeRawUnsafe', '$extends', '$use'];
+
+const HELP =
+  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany and count with scalar `where` filters, `select` of scalar fields, `orderBy`, `take` and `skip`';
+
+/** The directory of the generated client a declaration file belongs to, or null. */
+function generatedDirOf(fileName) {
+  const file = fileName.split(path.sep).join('/');
+  const marker = '/node_modules/.prisma/client/';
+  const at = file.lastIndexOf(marker);
+  return at === -1 ? null : file.slice(0, at + marker.length - 1);
+}
+
+const generated = new Map();
+
+/**
+ * The generated client's `config` (`index.js`): versions, `inlineSchema`,
+ * `runtimeDataModel` and `parameterizationSchema`, or `{ problem }`.
+ */
+function readGenerated(dir) {
+  if (generated.has(dir)) return generated.get(dir);
+  const read = () => {
+    const file = path.join(dir, 'index.js');
+    if (!fs.existsSync(file)) return { problem: `the generated Prisma client is missing (${file}): run \`prisma generate\`` };
+    const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
+    const config = {};
+    const text = (node) => (node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) ? node.text : undefined);
+    const jsonParse = (node) => {
+      if (node && ts.isCallExpression(node) && node.expression.getText(source) === 'JSON.parse' && node.arguments.length === 1 && text(node.arguments[0]) !== undefined) return JSON.parse(text(node.arguments[0]));
+      return undefined;
+    };
+    const visit = (node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === 'config' && node.initializer && ts.isObjectLiteralExpression(node.initializer)) {
+        for (const property of node.initializer.properties) {
+          if (!ts.isPropertyAssignment(property)) continue;
+          const key = text(property.name) ?? (ts.isIdentifier(property.name) ? property.name.text : undefined);
+          if (key === 'previewFeatures' && ts.isArrayLiteralExpression(property.initializer)) config.previewFeatures = property.initializer.elements.map(text);
+          else if (key) config[key] = text(property.initializer);
+        }
+      }
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left) && node.left.expression.getText(source) === 'config') {
+        const key = node.left.name.text;
+        if (key === 'runtimeDataModel') config.runtimeDataModel = jsonParse(node.right);
+        if (key === 'parameterizationSchema' && ts.isObjectLiteralExpression(node.right)) {
+          const schema = {};
+          for (const property of node.right.properties) {
+            if (!ts.isPropertyAssignment(property) || !ts.isIdentifier(property.name)) continue;
+            schema[property.name.text] = property.name.text === 'strings' ? jsonParse(property.initializer) : text(property.initializer);
+          }
+          config.parameterizationSchema = schema;
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    if (config.clientVersion !== VERSION || config.engineVersion !== ENGINE) {
+      return { problem: `the generated Prisma client is from Prisma ${config.clientVersion ?? '(unknown version)'} (engine ${config.engineVersion ?? 'unknown'}); nest-ultrafast supports exactly Prisma ${VERSION} (engine ${ENGINE.slice(0, 7)}): generate it with \`prisma\` ${VERSION}` };
+    }
+    if (config.activeProvider !== 'postgresql') return { problem: `the Prisma datasource provider \`${config.activeProvider}\` is not supported: nest-ultrafast supports \`postgresql\` with @prisma/adapter-pg` };
+    if ((config.previewFeatures ?? []).length > 0) return { problem: `the Prisma preview features ${config.previewFeatures.map((f) => `\`${f}\``).join(', ')} are not supported yet` };
+    if (typeof config.inlineSchema !== 'string' || !config.runtimeDataModel?.models || !Array.isArray(config.parameterizationSchema?.strings) || typeof config.parameterizationSchema?.graph !== 'string') {
+      return { problem: `the generated Prisma client in ${dir} has no \`config\` nest-ultrafast can read` };
+    }
+    return { config };
+  };
+  const result = read();
+  generated.set(dir, result);
+  return result;
+}
+
+/** The class that extends `PrismaClient` directly, or a PrismaClient itself. */
+function isPrismaClient(declaration) {
+  return Boolean(declaration && ts.isClassDeclaration(declaration) && declaration.name?.text === 'PrismaClient' && generatedDirOf(declaration.getSourceFile().fileName));
+}
+
+/**
+ * The client a receiver's static type is: `{ key, dir }` for an instance of an
+ * application class that (directly or through its bases) extends `PrismaClient`,
+ * `{ problem }` for a `PrismaClient` itself, undefined for anything else.
+ */
+function clientOf(checker, receiver) {
+  const type = checker.getTypeAtLocation(receiver);
+  const symbol = type.getSymbol();
+  let declaration = symbol?.declarations?.find((d) => ts.isClassDeclaration(d));
+  if (isPrismaClient(declaration)) return { problem: 'a `PrismaClient` that is no instance of a class of the application that extends it is not supported yet' };
+  for (let depth = 0; declaration && depth < 32; depth++) {
+    const clause = declaration.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword);
+    const base = clause && unwrap(clause.types[0].expression);
+    if (!base || !ts.isIdentifier(base)) return undefined;
+    const baseDeclaration = resolveSymbol(checker, base)?.declarations?.find((d) => ts.isClassDeclaration(d));
+    if (isPrismaClient(baseDeclaration)) return { key: declaration.name?.text, dir: generatedDirOf(baseDeclaration.getSourceFile().fileName) };
+    declaration = baseDeclaration;
+  }
+  return undefined;
+}
+
+/** `X(...)` awaited where it is called (`await X(...)`, parentheses aside). */
+function isAwaited(node) {
+  let parent = node.parent;
+  while (parent && ts.isParenthesizedExpression(parent)) parent = parent.parent;
+  return Boolean(parent && ts.isAwaitExpression(parent));
+}
+
+/** The `PrismaClient` base of `class X extends PrismaClient` (`readPackageBase`). */
+function readClientBase(context, node) {
+  const checker = context.project.checker;
+  const declaration = resolveSymbol(checker, node)?.declarations?.find((d) => ts.isClassDeclaration(d));
+  const dir = declaration && generatedDirOf(declaration.getSourceFile().fileName);
+  if (!dir) {
+    context.report(node, '`PrismaClient` of a client the prisma-client-js generator did not write is not supported yet');
+    return null;
+  }
+  const read = readGenerated(dir);
+  if (read.problem) {
+    context.report(node, read.problem);
+    return null;
+  }
+  let owner = node.parent;
+  while (owner && !ts.isClassDeclaration(owner)) owner = owner.parent;
+  const key = owner?.name?.text;
+  if (!key) {
+    context.report(node, 'a class without a name that extends `PrismaClient` is not supported');
+    return null;
+  }
+  const { config } = read;
+  const data = JSON.stringify({ inlineSchema: config.inlineSchema, runtimeDataModel: config.runtimeDataModel, parameterizationSchema: config.parameterizationSchema });
+  const delegates = Object.keys(config.runtimeDataModel.models).map((m) => m[0].toLowerCase() + m.slice(1));
+  return {
+    kind: 'prisma',
+    text: 'PrismaClient',
+    members: new Set([...MEMBERS, ...delegates]),
+    requires: [],
+    superStatements(compiler, args, call) {
+      const [options, ...rest] = args;
+      if (!options || rest.length > 0) compiler.fail(call, '`super()` of a class that extends `PrismaClient` takes one options object `{ adapter: new PrismaPg(...) }` here');
+      const object = unwrap(options);
+      if (!ts.isObjectLiteralExpression(object)) compiler.fail(options, 'the options of `PrismaClient` must be an object literal `{ adapter: new PrismaPg(...) }` here');
+      let adapter = null;
+      for (const property of object.properties) {
+        const name = ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
+        if (name !== 'adapter') compiler.fail(property, `the \`PrismaClient\` option ${name ? `\`${name}\`` : 'here'} is not supported yet: nest-ultrafast reads \`{ adapter: new PrismaPg(...) }\``);
+        adapter = unwrap(property.initializer);
+      }
+      if (!adapter) compiler.fail(object, '`PrismaClient` needs `{ adapter: new PrismaPg(...) }` here');
+      if (!ts.isNewExpression(adapter)) compiler.fail(adapter, 'the Prisma adapter must be `new PrismaPg(options)` (@prisma/adapter-pg) here');
+      const pgDeclaration = resolveSymbol(checker, unwrap(adapter.expression))?.declarations?.[0];
+      const pgDir = pgDeclaration && packageDirOf(pgDeclaration.getSourceFile().fileName, '@prisma/adapter-pg');
+      if (!pgDir || resolveSymbol(checker, unwrap(adapter.expression))?.name !== 'PrismaPg') compiler.fail(adapter, 'the Prisma adapter must be `new PrismaPg(options)` (@prisma/adapter-pg) here');
+      const problem = checkVersions({ specifier: '@prisma/adapter-pg', versions: [VERSION], runtime: [['pg', '>=8.21.0 <9.0.0']] }, pgDir);
+      if (problem) compiler.fail(adapter, problem);
+      const pgArgs = adapter.arguments ?? [];
+      if (pgArgs.length !== 1) compiler.fail(adapter, '`new PrismaPg()` takes one argument here: a connection string or pool options (its second options argument is not supported yet)');
+      if (ts.isSpreadElement(pgArgs[0])) compiler.fail(pgArgs[0], 'spread arguments are not supported yet');
+      return [
+        {
+          kind: 'expression',
+          value: { kind: 'package', function: 'prisma.client', args: [{ kind: 'string', value: key }, { kind: 'string', value: data }, compiler.expression(pgArgs[0])] },
+        },
+      ];
+    },
+    superMethod: () => null,
+    methods: () => [],
+  };
+}
+
+/**
+ * A call on a client (`<client>.$connect()`) or one of its model delegates
+ * (`<client>.<model>.<action>(args)`): `{ ir }`, `{ problem, node }`, or undefined.
+ */
+function memberCall(context, node, callee) {
+  const { checker } = context;
+  const name = callee.name.text;
+  const receiver = unwrap(callee.expression);
+  if (name.startsWith('$')) {
+    const client = clientOf(checker, receiver);
+    if (!client) return undefined;
+    if (client.problem) return { problem: client.problem, node: receiver };
+    if (name !== '$connect' && name !== '$disconnect') return { problem: `\`${name}()\` of a PrismaClient is not supported yet`, node: callee.name };
+    if (node.arguments.length > 0) return { problem: `\`${name}()\` takes no arguments`, node };
+    return { ir: { kind: 'package', function: name === '$connect' ? 'prisma.connect' : 'prisma.disconnect', args: [{ kind: 'string', value: client.key }] } };
+  }
+  if (!ts.isPropertyAccessExpression(receiver) || !ts.isIdentifier(receiver.name)) return undefined;
+  const client = clientOf(checker, unwrap(receiver.expression));
+  if (!client) return undefined;
+  if (client.problem) return { problem: client.problem, node: receiver.expression };
+  const read = readGenerated(client.dir);
+  if (read.problem) return { problem: read.problem, node };
+  const delegate = receiver.name.text;
+  const model = Object.keys(read.config.runtimeDataModel.models).find((m) => m[0].toLowerCase() + m.slice(1) === delegate);
+  if (!model) return { problem: `\`${delegate}\` of a PrismaClient is not supported yet`, node: receiver.name };
+  if (!ACTIONS.includes(name)) return { problem: `\`${delegate}.${name}()\` of Prisma is not supported yet: nest-ultrafast supports ${ACTIONS.map((a) => `\`${a}()\``).join(', ')}`, node: callee.name };
+  if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is called (\`await ${callee.getText()}(...)\`): Prisma runs it only when its promise is awaited`, node };
+  if (node.arguments.length > 1) return { problem: `\`${name}()\` takes one arguments object`, node: node.arguments[1] };
+  const arg = node.arguments[0];
+  if (arg && ts.isSpreadElement(arg)) return { problem: 'spread arguments are not supported yet', node: arg };
+  const args = arg ? context.expression(arg) : { kind: 'undefined' };
+  return { ir: { kind: 'package', function: 'prisma.query', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: model }, { kind: 'string', value: name }, args] } };
+}
+
+export default {
+  specifier: SPECIFIER,
+  versions: [VERSION],
+  help: HELP,
+  modules: {},
+  /** Declarations of the generated client (`.prisma/client`) are `@prisma/client`'s. */
+  declares(fileName) {
+    const dir = generatedDirOf(fileName);
+    return dir ? path.join(dir, '..', '..', '@prisma', 'client') : null;
+  },
+  classBases: { PrismaClient: readClientBase },
+  memberCall,
+};
