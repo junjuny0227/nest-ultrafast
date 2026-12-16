@@ -142,8 +142,40 @@ pub fn x_powered_by() -> bool {
     read(|s| s.x_powered_by)
 }
 
-/// The headers `expressInit` sets on every response: `X-Powered-By`, unless disabled.
+thread_local! {
+    /// The request the application's middleware (`app.use()`) changed the response of,
+    /// while this thread handles it: every reply then starts from its headers.
+    static BASE: std::cell::RefCell<Option<std::sync::Arc<crate::request::Request>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// While it lives, replies of this thread start from the headers of `request`'s
+/// response (what the application's middleware set or removed); the previous scope
+/// comes back when it is dropped.
+pub(crate) struct BaseScope(Option<std::sync::Arc<crate::request::Request>>);
+
+impl Drop for BaseScope {
+    fn drop(&mut self) {
+        let previous = self.0.take();
+        BASE.with(|base| *base.borrow_mut() = previous);
+    }
+}
+
+pub(crate) fn base_scope(request: Option<std::sync::Arc<crate::request::Request>>) -> BaseScope {
+    BaseScope(BASE.with(|base| std::mem::replace(&mut *base.borrow_mut(), request)))
+}
+
+/// The headers a response has before any route or Nest handler answers it: what
+/// `expressInit` sets, as the application's middleware left them (see [`base_scope`]).
 pub fn init_headers() -> Vec<(String, String)> {
+    if let Some(request) = BASE.with(|base| base.borrow().clone()) {
+        return request.out().lines();
+    }
+    express_init_headers()
+}
+
+/// The headers `expressInit` sets on every response: `X-Powered-By`, unless disabled.
+pub fn express_init_headers() -> Vec<(String, String)> {
     if x_powered_by() {
         vec![("X-Powered-By".to_owned(), "Express".to_owned())]
     } else {

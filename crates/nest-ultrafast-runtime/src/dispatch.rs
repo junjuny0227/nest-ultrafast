@@ -12,7 +12,7 @@ use crate::{
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
     js::{self, Value, json, promise::Settled},
     log::{self, Level},
-    middleware::{Error, Flow, Layer, Response, status_text},
+    middleware::{Error, Flow, HeaderChange, Layer, Middleware, Response, status_text},
     path_pattern::PathPattern,
     realm,
     request::Request,
@@ -47,6 +47,86 @@ pub enum Stage {
     },
     /// Another Express layer (`express.static()`).
     Layer(Box<dyn Layer>),
+    /// `app.use([path, ]fn)`: a function of the application, helmet or cookie-parser,
+    /// under `mounts` (`None`: every path).
+    Use {
+        middleware: Middleware,
+        mounts: Option<Vec<String>>,
+    },
+}
+
+/// `vary(res, field)` of vary 1.1.2 (`append()`): the `Vary` value with `field` added
+/// unless it is listed already (`*` absorbs everything).
+fn vary_append(header: &str, field: &str) -> String {
+    let parse = |text: &str| -> Vec<String> {
+        text.split(',')
+            .map(|part| part.trim_matches(' ').to_owned())
+            .filter(|part| !part.is_empty())
+            .collect()
+    };
+    let fields = parse(field);
+    let mut vals = parse(&header.to_lowercase());
+    if fields.iter().any(|f| f == "*") || vals.iter().any(|v| v == "*") {
+        return "*".to_owned();
+    }
+    let mut val = header.to_owned();
+    for field in fields {
+        let lower = field.to_lowercase();
+        if !vals.contains(&lower) {
+            vals.push(lower);
+            val = if val.is_empty() {
+                field
+            } else {
+                format!("{val}, {field}")
+            };
+        }
+    }
+    val
+}
+
+/// Headers of the `cors` middleware on the response the application's middleware
+/// changes: each `res.setHeader()`, and `Vary` through `vary()`.
+fn set_headers(express: &Request, headers: Vec<(String, String)>) {
+    let mut out = express.out();
+    for (name, value) in headers {
+        let value = match out.get(&name) {
+            Some(old) if name.eq_ignore_ascii_case("vary") => vary_append(&old.join(", "), &value),
+            _ => value,
+        };
+        out.set(&name, vec![value]);
+    }
+    express.keep(out);
+}
+
+/// helmet's `res.setHeader()`/`res.removeHeader()` calls.
+fn change_headers(express: &Request, changes: &[HeaderChange]) {
+    let mut out = express.out();
+    for change in changes {
+        match change {
+            HeaderChange::Set(name, value) => out.set(name, vec![value.clone()]),
+            HeaderChange::Remove(name) => out.remove(name),
+        }
+    }
+    express.keep(out);
+}
+
+/// `ExpressAdapter.reply()`'s warning for a `Content-Type` the response has before an
+/// exception is answered (set by a layer, or by the application's middleware).
+fn warn_content_type(preset: &[(String, String)]) {
+    let base = crate::settings::init_headers();
+    let content_type = preset
+        .iter()
+        .chain(base.iter())
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
+    if let Some((_, content_type)) = content_type
+        && !content_type.to_ascii_lowercase().contains("json")
+    {
+        log::nest(
+            Level::Warn,
+            "ExpressAdapter",
+            "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
+        );
+    }
 }
 
 /// The stages of an application whose bootstrap mounts nothing itself: the `cors`
@@ -130,15 +210,77 @@ pub(crate) fn start(
     let mut raw_body = None;
     let mut consumed = false;
     let mut response = Response::default();
+    // The request as the application's middleware sees it, once one runs; from then on
+    // every reply starts from the headers they left on its response.
+    let mut express: Option<Arc<Request>> = None;
+    let mut _base = None;
     for stage in stages {
         match stage {
             Stage::Cors(cors) if pending.is_none() => match cors.apply(request) {
                 cors::Applied::Answered(mut outgoing) => {
+                    // After the application's middleware: the preflight's headers are
+                    // set on the response they changed (`Vary` through `vary()`).
+                    if let Some(express) = &express {
+                        let base = crate::settings::init_headers().len();
+                        let added = outgoing.headers.split_off(base.min(outgoing.headers.len()));
+                        set_headers(express, added);
+                        outgoing.headers = express.out().lines();
+                    }
                     cors::merge(std::mem::take(&mut set_by_cors), &mut outgoing);
                     return (Dispatched::Ready(outgoing), Vec::new());
                 }
-                cors::Applied::Next(headers) => set_by_cors.extend(headers),
+                cors::Applied::Next(headers) => match &express {
+                    Some(express) => set_headers(express, headers),
+                    None => set_by_cors.extend(headers),
+                },
             },
+            Stage::Use { middleware, mounts } => {
+                // Express runs ordinary middleware without an error pending and error
+                // middleware (four parameters) only with one.
+                let handles_errors = matches!(middleware, Middleware::App { params: 4, .. });
+                if pending.is_some() != handles_errors
+                    || mounts.as_ref().is_some_and(|mounts| !mounted(mounts, path))
+                {
+                    continue;
+                }
+                let express = express.get_or_insert_with(|| {
+                    let created = Arc::new(Request::express(
+                        request.clone(),
+                        body.clone(),
+                        raw_body.clone(),
+                    ));
+                    set_headers(&created, std::mem::take(&mut set_by_cors));
+                    created
+                });
+                if _base.is_none() {
+                    _base = Some(crate::settings::base_scope(Some(Arc::clone(express))));
+                }
+                let flow = match middleware {
+                    Middleware::Headers(changes) => {
+                        change_headers(express, changes);
+                        Flow::Next
+                    }
+                    Middleware::Cookies(parser) => {
+                        let _realm = realm::enter();
+                        match parser.run(&express.js_object()) {
+                            Ok(()) => Flow::Next,
+                            Err(thrown) => Flow::Error(Error::Thrown(thrown)),
+                        }
+                    }
+                    Middleware::App { function, params } => crate::boot::run_middleware(
+                        express,
+                        function,
+                        *params,
+                        mounts.as_deref(),
+                        pending.take(),
+                    ),
+                };
+                match flow {
+                    Flow::Next => {}
+                    Flow::Error(error) => pending = Some(error),
+                    Flow::Done(outgoing) => return (Dispatched::Ready(outgoing), Vec::new()),
+                }
+            }
             Stage::Parser { parser, mounts } if pending.is_none() && !consumed => {
                 if mounts.as_ref().is_some_and(|mounts| !mounted(mounts, path)) {
                     continue;
@@ -149,6 +291,9 @@ pub(crate) fn start(
                         body = parsed;
                         raw_body = raw;
                         consumed = true;
+                        if let Some(express) = &express {
+                            express.parsed(&body, raw_body.as_ref());
+                        }
                     }
                     Outcome::Failed(thrown) => {
                         consumed = true;
@@ -192,7 +337,8 @@ pub(crate) fn start(
         let input = Arc::new(
             Request::new(request.clone(), params, body)
                 .with_raw_body(raw_body)
-                .with_route(route.status, &route.headers),
+                .with_route(route.status, &route.headers)
+                .adopt(express.as_deref()),
         );
         // From the guards to `res.json`, and through every microtask the handler
         // causes, Node runs the request without another request's code in between.
@@ -208,11 +354,26 @@ pub(crate) fn start(
                 (request.clone(), route.status, route.headers.clone());
             let (request_log, path, mode) =
                 (request_log.clone(), route.path.clone(), route.response);
+            let express = express.clone();
             move |settled: Settled| {
                 let _scope = log::scope(request_log.clone());
+                let _base = crate::settings::base_scope(express.clone());
                 let outgoing = if mode == response::Mode::Nest {
                     let headers = input.reply_headers(&route_headers);
+                    // `ExpressAdapter.reply()` keeps a `Content-Type` set before, which
+                    // this reply does not model.
+                    let preset = express
+                        .as_ref()
+                        .is_some_and(|express| express.out().get("Content-Type").is_some());
                     match settled {
+                        Ok(_) if preset => reply_thrown(
+                            &request,
+                            &headers,
+                            &Thrown::unsupported(
+                                "a route's reply after the application's middleware set `Content-Type`"
+                                    .to_owned(),
+                            ),
+                        ),
                         Ok(value) => reply(&request, status, &headers, &value),
                         Err(thrown) => reply_thrown(&request, &headers, &thrown),
                     }
@@ -278,6 +439,9 @@ pub(crate) fn start(
     }
     // Nest registers a final handler that throws
     // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
+    if express.is_some() {
+        warn_content_type(&[]);
+    }
     let message = format!("Cannot {} {}", request.method, request.original_url);
     let reply = reply_thrown(
         request,
@@ -342,19 +506,7 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
         }
     };
     // `ExpressAdapter.reply` replaces a Content-Type that is not JSON, with a warning.
-    let content_type = response
-        .headers
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-    if let Some((_, content_type)) = content_type
-        && !content_type.to_ascii_lowercase().contains("json")
-    {
-        log::nest(
-            Level::Warn,
-            "ExpressAdapter",
-            "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
-        );
-    }
+    warn_content_type(&response.headers);
     reply_thrown(request, &response.headers, &thrown)
 }
 

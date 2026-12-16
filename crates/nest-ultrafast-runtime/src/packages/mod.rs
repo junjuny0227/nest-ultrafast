@@ -37,6 +37,7 @@
 
 pub mod cache_manager;
 pub mod config;
+pub mod cookie_parser;
 pub mod event_emitter;
 pub mod jwt;
 pub mod observe;

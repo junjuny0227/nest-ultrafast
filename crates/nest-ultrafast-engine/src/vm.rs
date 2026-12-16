@@ -1035,6 +1035,25 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
             options,
         },
         lir::BootCall::Static { index } => Call::Static { index },
+        lir::BootCall::Use { mounts, params } => Call::Use { mounts, params },
+        lir::BootCall::Helmet {
+            mounts,
+            ref headers,
+        } => {
+            // Bootstrap code mounts helmet once per call site: the changes live as long
+            // as the application.
+            let leak = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
+            let headers: Vec<(&'static str, Option<&'static str>)> = headers
+                .iter()
+                .map(|change| (leak(&change.name), change.value.as_deref().map(leak)))
+                .collect();
+            Call::Helmet {
+                mounts,
+                headers: Box::leak(headers.into_boxed_slice()),
+            }
+        }
+        lir::BootCall::CookieParser { mounts, secret } => Call::CookieParser { mounts, secret },
+        lir::BootCall::Next { error } => Call::Next { error },
     }
 }
 

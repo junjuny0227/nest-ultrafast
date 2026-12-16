@@ -131,6 +131,7 @@ const SCENARIOS = [
   { name: "app logger: the logger throws for a replayed RouterExplorer line: listen() rejects with its error, status 1", app: 'bootstrap-app-logger', env: { THROW_ON: 'Mapped {/items/:id, GET} route' }, fails: true },
   { name: 'app logger: the logger throws for a line of the bootstrap after listen: status 1', app: 'bootstrap-app-logger', env: { THROW_ON: 'listening' }, fails: true },
   { name: "app logger: without bufferLogs, two modules: RoutesResolver/RouterExplorer lines with the prefix, then NestApplication's", app: 'bootstrap-app-logger-routes' },
+  { name: 'middleware: app.use() of functions, helmet and cookie-parser mount while the bootstrap runs, with nothing written', app: 'middleware', env: { COOKIE_SECRET: 'keyboard cat' } },
   { name: 'express settings: settings, body parsers and static files mount quietly', app: 'express-settings', env: { TEXT_LIMIT: '40b' } },
   {
     name: "express settings: a `trust proxy` address proxy-addr refuses ends the start (ExceptionsZone), status 1",

@@ -1223,6 +1223,28 @@ impl<'p> Printer<'p> {
                         "BodyParser {{ kind: nest_ultrafast_runtime::body::Kind::{parser:?}, nest: {nest}, mounts: {mounts}, options: {options} }}"
                     ),
                     lir::BootCall::Static { index } => format!("Static {{ index: {index} }}"),
+                    lir::BootCall::Use { mounts, params } => {
+                        format!("Use {{ mounts: {mounts}, params: {params} }}")
+                    }
+                    lir::BootCall::Helmet {
+                        mounts,
+                        ref headers,
+                    } => format!(
+                        "Helmet {{ mounts: {mounts}, headers: &[{}] }}",
+                        headers
+                            .iter()
+                            .map(|change| format!(
+                                "({:?}, {:?})",
+                                change.name,
+                                change.value.as_deref()
+                            ))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                    lir::BootCall::CookieParser { mounts, secret } => {
+                        format!("CookieParser {{ mounts: {mounts}, secret: {secret} }}")
+                    }
+                    lir::BootCall::Next { error } => format!("Next {{ error: {error} }}"),
                 };
                 b.stack.push(Operand::expr(format!(
                     "nest_ultrafast_runtime::boot::call(nest_ultrafast_runtime::boot::Call::{call}, vec![{}])?",

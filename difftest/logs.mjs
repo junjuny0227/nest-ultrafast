@@ -71,6 +71,11 @@ export const SCENARIOS = [
   { name: '@OnEvent listener errors logged by the event-emitter loader (ERROR [Event] message, then the stack)', app: 'event-emitter' },
   { name: "the application's own logger (bufferLogs): Nest's lines and every Logger line go to its methods", app: 'bootstrap-app-logger' },
   {
+    name: "application middleware (M15 B4): a Logger line inside one, Nest's ExceptionsHandler for next(new Error()), ExpressAdapter's Content-Type warning",
+    app: 'middleware',
+    env: JSON.parse(fs.readFileSync(path.join(casesDir, 'middleware.env.json'), 'utf8')),
+  },
+  {
     name: 'ExceptionsHandler lines of errors thrown out of a passport strategy (jsonwebtoken, passport-local) and of an unknown strategy',
     app: 'passport',
     env: JSON.parse(fs.readFileSync(path.join(casesDir, 'passport.env.json'), 'utf8')),

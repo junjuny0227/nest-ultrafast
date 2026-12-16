@@ -1,0 +1,26 @@
+{
+  "name": "middleware-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: application middleware mounted with app.use() in main.ts (inline, named, path-mounted, error middleware, next(err)), helmet and cookie-parser.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "cookie-parser": "1.4.7",
+    "helmet": "8.3.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "1.4.10",
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

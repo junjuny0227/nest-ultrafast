@@ -93,6 +93,28 @@ pub struct Response {
     pub headers: Vec<(String, String)>,
 }
 
+/// A change helmet's middleware makes to the response (`res.setHeader(name, value)`,
+/// `res.removeHeader(name)`), in the order it makes them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeaderChange {
+    Set(String, String),
+    Remove(String),
+}
+
+/// What the application mounts with `app.use()` besides body parsers and static files.
+pub enum Middleware {
+    /// A function of the application, `(req, res, next)` or, with four parameters,
+    /// `(err, req, res, next)`.
+    App {
+        function: crate::js::function::Function,
+        params: u32,
+    },
+    /// `helmet(options)`: the same header changes for every request.
+    Headers(Vec<HeaderChange>),
+    /// `cookieParser(secret)`
+    Cookies(crate::packages::cookie_parser::CookieParser),
+}
+
 /// One `app.use(fn)` or `app.get(path, fn)` entry of the Express stack.
 pub trait Layer: Send + Sync {
     /// `(req, res, next)`, for a request no earlier layer answered. Error middleware

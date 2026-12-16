@@ -29,7 +29,9 @@ use crate::{
     dispatch::Stage,
     js::{self, Object},
     log,
+    middleware::{Error, Flow, HeaderChange, Middleware},
     packages::serve_static,
+    request::Request,
     settings::{self, Setting},
 };
 
@@ -327,6 +329,157 @@ fn mount_paths(value: &Value) -> Result<Vec<String>, Thrown> {
     Ok(paths)
 }
 
+/// `app.use([path, ]middleware)` of a function of the application, helmet or
+/// cookie-parser.
+fn use_middleware(
+    what: &str,
+    mounts: Option<Value>,
+    middleware: Middleware,
+) -> Result<Value, Thrown> {
+    let mounts = match mounts {
+        None => None,
+        Some(value) => Some(mount_paths(&value)?),
+    };
+    mount(what, Stage::Use { middleware, mounts })
+}
+
+/// What the `next` of the middleware running on this thread was called with.
+enum Next {
+    Waiting,
+    Called(Option<Error>),
+}
+
+thread_local! {
+    static NEXT: std::cell::RefCell<Option<Next>> = const { std::cell::RefCell::new(None) };
+}
+
+/// `next()` or `next(err)` of the application's middleware (`err` a caught error).
+pub fn next(error: Option<Value>) -> Result<Value, Thrown> {
+    let error = match error {
+        None => None,
+        Some(value) => Some(Error::Thrown(
+            crate::exception::caught_error(&value)
+                .map(|thrown| (*thrown).clone())
+                .ok_or_else(|| {
+                    Thrown::unsupported("`next()` with a value that is no error".to_owned())
+                })?,
+        )),
+    };
+    NEXT.with(|slot| match slot.borrow_mut().as_mut() {
+        Some(state @ Next::Waiting) => {
+            *state = Next::Called(error);
+            Ok(Value::Undefined)
+        }
+        Some(Next::Called(_)) => Err(Thrown::unsupported(
+            "`next()` called twice by one middleware".to_owned(),
+        )),
+        None => Err(Thrown::unsupported(
+            "`next()` of a middleware after it returned (after waiting for I/O or a timer)"
+                .to_owned(),
+        )),
+    })
+}
+
+/// The part of `url` after a mount path Express strips for the middleware (router 2's
+/// `trimPrefix`), with a leading `/`.
+fn strip_mount(mounts: &[String], url: &str) -> Option<String> {
+    let path_end = url.find('?').unwrap_or(url.len());
+    mounts.iter().find_map(|mount| {
+        let mount = mount.trim_end_matches('/');
+        if mount.is_empty() {
+            return None;
+        }
+        let head = url.get(..mount.len())?;
+        let rest = &url[mount.len()..];
+        let boundary = mount.len() == path_end || rest.starts_with('/') || rest.starts_with('?');
+        (head.eq_ignore_ascii_case(mount) && boundary && mount.len() <= path_end).then(|| {
+            if rest.starts_with('/') {
+                rest.to_owned()
+            } else {
+                format!("/{rest}")
+            }
+        })
+    })
+}
+
+/// Runs a middleware function of the application (router 2's `Layer.handleRequest` /
+/// `handleError`): with `req` (its `url` relative to the mount), `res` and `next`
+/// (`err` first for error middleware). A throw, or a rejection of the promise it
+/// returns, is `next(err)`. The function must call `next()` or send the response before
+/// its promise settles: waiting for I/O or a timer first is not reproduced.
+pub(crate) fn run_middleware(
+    express: &std::sync::Arc<Request>,
+    function: &js::function::Function,
+    params: u32,
+    mounts: Option<&[String]>,
+    error: Option<Error>,
+) -> Flow {
+    let unsupported = |what: &str| Flow::Error(Error::Thrown(Thrown::unsupported(what.to_owned())));
+    let _realm = crate::realm::enter();
+    let req = express.js_object();
+    let mut args = Vec::new();
+    if params == 4 {
+        match error {
+            Some(Error::Thrown(thrown)) => args.push(crate::exception::caught(thrown)),
+            _ => {
+                return unsupported(
+                    "an error middleware of the application receiving an error of Express or a body parser (its properties are not modeled)",
+                );
+            }
+        }
+    }
+    args.push(req.clone());
+    args.push(crate::response::object(std::sync::Arc::clone(express)));
+    args.push(Value::Undefined);
+    let original = express.head().original_url.clone();
+    let stripped = mounts.and_then(|mounts| strip_mount(mounts, &original));
+    if let Some(url) = &stripped
+        && let Err(thrown) = js::set(&req, "url", Value::str(url))
+    {
+        return Flow::Error(Error::Thrown(thrown));
+    }
+    let previous = NEXT.with(|slot| slot.borrow_mut().replace(Next::Waiting));
+    let outcome = function.call(args);
+    js::run_microtasks();
+    let called = NEXT.with(|slot| std::mem::replace(&mut *slot.borrow_mut(), previous));
+    if stripped.is_some()
+        && let Err(thrown) = js::set(&req, "url", Value::str(&original))
+    {
+        return Flow::Error(Error::Thrown(thrown));
+    }
+    let ended = express.ended();
+    // A throw, or a rejection, is `next(err)`.
+    let thrown = match outcome {
+        Err(thrown) => Some(thrown),
+        Ok(Value::Promise(promise)) => match promise.result() {
+            Some(Err(thrown)) => Some(thrown),
+            Some(Ok(_)) => None,
+            None if ended.is_none() && matches!(called, Some(Next::Waiting) | None) => {
+                return unsupported(
+                    "a middleware that waits for I/O or a timer before it calls `next()` or sends the response",
+                );
+            }
+            None => None,
+        },
+        Ok(_) => None,
+    };
+    match (ended, called, thrown) {
+        (Some(_), Some(Next::Called(_)), _) | (Some(_), _, Some(_)) => unsupported(
+            "a middleware that goes on (`next()`, or a throw) after it sent the response (Nest's handlers then write to a sent response)",
+        ),
+        (Some(outgoing), _, None) => Flow::Done(outgoing),
+        (None, Some(Next::Called(_)), Some(_)) => {
+            unsupported("a middleware that throws after it called `next()`")
+        }
+        (None, _, Some(thrown)) => Flow::Error(Error::Thrown(thrown)),
+        (None, Some(Next::Called(None)), None) => Flow::Next,
+        (None, Some(Next::Called(Some(error))), None) => Flow::Error(error),
+        (None, _, None) => unsupported(
+            "a middleware that neither calls `next()` nor sends a response (Node would leave the request open)",
+        ),
+    }
+}
+
 /// `app.useStaticAssets(path, options)` (the build read it: `index`).
 pub fn static_assets(index: u32) -> Result<Value, Thrown> {
     let options = with(|state| Ok(state.static_assets[index as usize].clone()))?;
@@ -542,6 +695,26 @@ pub enum Call {
     Static {
         index: u32,
     },
+    /// `app.use([path, ]fn)` of a function of the application taking `params`
+    /// parameters (4: error middleware).
+    Use {
+        mounts: bool,
+        params: u32,
+    },
+    /// `app.use([path, ]helmet(options))`: the header changes the build worked out.
+    Helmet {
+        mounts: bool,
+        headers: &'static [(&'static str, Option<&'static str>)],
+    },
+    /// `app.use([path, ]cookieParser(secret))`
+    CookieParser {
+        mounts: bool,
+        secret: bool,
+    },
+    /// `next()` / `next(err)` of the application's middleware.
+    Next {
+        error: bool,
+    },
 }
 
 impl Call {
@@ -561,6 +734,10 @@ impl Call {
             Call::BodyParser {
                 mounts, options, ..
             } => 1 + usize::from(mounts) + usize::from(options),
+            Call::Use { mounts, .. } => 2 + usize::from(mounts),
+            Call::Helmet { mounts, .. } => 1 + usize::from(mounts),
+            Call::CookieParser { mounts, secret } => 1 + usize::from(mounts) + usize::from(secret),
+            Call::Next { error } => usize::from(error),
         }
     }
 }
@@ -624,5 +801,41 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
             next();
             static_assets(index)
         }
+        Call::Use { mounts, params } => {
+            next();
+            let mounts = mounts.then(&mut next);
+            let function = next().as_function().ok_or_else(|| {
+                Thrown::unsupported("a middleware of `app.use()` that is no function".to_owned())
+            })?;
+            use_middleware(
+                "`app.use(middleware)`",
+                mounts,
+                Middleware::App { function, params },
+            )
+        }
+        Call::Helmet { mounts, headers } => {
+            next();
+            let mounts = mounts.then(&mut next);
+            let changes = headers
+                .iter()
+                .map(|&(name, value)| match value {
+                    Some(value) => HeaderChange::Set(name.to_owned(), value.to_owned()),
+                    None => HeaderChange::Remove(name.to_owned()),
+                })
+                .collect();
+            use_middleware("`app.use(helmet())`", mounts, Middleware::Headers(changes))
+        }
+        Call::CookieParser { mounts, secret } => {
+            next();
+            let mounts = mounts.then(&mut next);
+            let secret = secret.then(&mut next);
+            let parser = crate::packages::cookie_parser::CookieParser::new(secret.as_ref())?;
+            use_middleware(
+                "`app.use(cookieParser())`",
+                mounts,
+                Middleware::Cookies(parser),
+            )
+        }
+        Call::Next { error } => self::next(error.then(&mut next)),
     }
 }

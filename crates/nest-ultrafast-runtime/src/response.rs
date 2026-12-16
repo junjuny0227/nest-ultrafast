@@ -55,7 +55,7 @@ pub(crate) struct Out {
 }
 
 impl Out {
-    fn get(&self, name: &str) -> Option<&Vec<String>> {
+    pub(crate) fn get(&self, name: &str) -> Option<&Vec<String>> {
         self.headers
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -92,7 +92,7 @@ impl Out {
             .is_some_and(|values| values.len() != 1 || !values[0].is_empty())
     }
 
-    fn remove(&mut self, name: &str) {
+    pub(crate) fn remove(&mut self, name: &str) {
         self.headers.retain(|(n, _)| !n.eq_ignore_ascii_case(name));
     }
 

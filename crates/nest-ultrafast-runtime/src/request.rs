@@ -43,6 +43,11 @@ pub struct Request {
     route: OnceLock<(u16, Vec<(String, String)>)>,
     /// What a handler did with `@Res()`.
     response: Mutex<response::State>,
+    /// The request as the application's middleware (`app.use()`) sees it, before the
+    /// router: its response headers are all in `set_headers` once one changed them
+    /// (`whole`), so that removing `X-Powered-By` (helmet) sticks.
+    express: bool,
+    whole: AtomicBool,
 }
 
 /// The request behind the response object of `@Res()`.
@@ -69,6 +74,56 @@ impl Request {
             set_headers: Mutex::new(Vec::new()),
             route: OnceLock::new(),
             response: Mutex::new(response::State::default()),
+            express: false,
+            whole: AtomicBool::new(false),
+        }
+    }
+
+    /// The request before the router, as `app.use()` middleware gets it: no route
+    /// parameters yet, the body as far as a parser read it.
+    pub(crate) fn express(head: RequestHead, body: Value, raw_body: Option<Vec<u8>>) -> Self {
+        let mut request = Request::new(head, Vec::new(), body);
+        request.raw_body = raw_body;
+        request.express = true;
+        request
+    }
+
+    /// The route's request takes over the object middleware saw (`req`), with what the
+    /// router adds (`req.params`, the parsed `req.body`), and its headers object.
+    pub(crate) fn adopt(self, from: Option<&Request>) -> Self {
+        let Some(from) = from else { return self };
+        if let Some(headers) = from.headers_object.get() {
+            let _ = self.headers_object.set(headers.clone());
+        }
+        if let Some(object) = from.js_object.get() {
+            if let Value::Object(shared) = object {
+                let mut shared = shared.borrow();
+                shared.set(JsString::from("params"), self.params());
+                shared.set(JsString::from("body"), self.body.clone());
+                if let Some(raw) = &self.raw_body {
+                    shared.set(
+                        JsString::from("rawBody"),
+                        crate::js::node::buffer(raw.clone()),
+                    );
+                }
+            }
+            let _ = self.js_object.set(object.clone());
+        }
+        self
+    }
+
+    /// `req.body` (and `req.rawBody`) after a parser read the body, on the object the
+    /// middleware may already hold.
+    pub(crate) fn parsed(&self, body: &Value, raw: Option<&Vec<u8>>) {
+        if let Some(Value::Object(shared)) = self.js_object.get() {
+            let mut shared = shared.borrow();
+            shared.set(JsString::from("body"), body.clone());
+            if let Some(raw) = raw {
+                shared.set(
+                    JsString::from("rawBody"),
+                    crate::js::node::buffer(raw.clone()),
+                );
+            }
         }
     }
 
@@ -99,9 +154,16 @@ impl Request {
     pub(crate) fn out(&self) -> response::Out {
         let (status, route) = self.route.get().cloned().unwrap_or((200, Vec::new()));
         let state = self.response.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = if !self.express {
+            crate::settings::init_headers()
+        } else if self.whole.load(Ordering::Relaxed) {
+            Vec::new()
+        } else {
+            crate::settings::express_init_headers()
+        };
         let mut out = response::Out {
             status: state.status.unwrap_or(status),
-            headers: crate::settings::init_headers()
+            headers: start
                 .into_iter()
                 .map(|(name, value)| (name, vec![value]))
                 .collect(),
@@ -125,6 +187,9 @@ impl Request {
 
     /// Keeps the headers of `out` (after a handler set one).
     pub(crate) fn keep(&self, out: response::Out) {
+        if self.express {
+            self.whole.store(true, Ordering::Relaxed);
+        }
         *self
             .set_headers
             .lock()

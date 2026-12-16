@@ -18,7 +18,7 @@ import { packageTypeMethods, readPackageInstrument, readPackageToken } from './p
 import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
-import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf } from './versions.mjs';
+import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf, resolvePackageDir } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -1752,9 +1752,30 @@ const ENTRY_HELP =
   "the entry file runs as code: declarations (functions, `const`s, classes), statements such as `dotenv`-free setup calls and `if (require.main === module) { ... }`, and one call of the bootstrap function (`bootstrap();`, `void bootstrap();`, `await bootstrap();`, `bootstrap().then(() => { ... })` or `.catch(handler)`), with nothing after it: Node runs what follows while the bootstrap waits";
 const APP_HELP =
   'the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them';
+const USE_HELP =
+  '`app.use([path, ]middleware)` mounts one middleware here: a function of the application (`(req, res, next) => { ... }`, or one declared at the top level of a file), `helmet(options)` (options known when the application is built), `cookieParser(secret)`, or a body parser of express or body-parser (`json(options)`, `urlencoded`, `text`, `raw`); the path is a plain path or a list of them';
+/** Middleware of npm packages that stays refused, and why. */
+const PACKAGE_MIDDLEWARE = {
+  compression: "compression's gzip/deflate/br bytes come from Node's zlib, which a binary does not reproduce byte for byte",
+  'express-rate-limit': "express-rate-limit keeps per-client counters and writes its `RateLimit-*` headers, which nest-ultrafast does not reproduce yet",
+  morgan: "morgan writes its own access-log lines, which nest-ultrafast does not reproduce yet",
+  'pino-http': "pino-http writes pino's JSON log lines (time, pid, hostname), which nest-ultrafast does not reproduce yet",
+  'nestjs-pino': "nestjs-pino writes pino's JSON log lines (time, pid, hostname), which nest-ultrafast does not reproduce yet",
+};
+/** helmet: the majors whose middleware the build runs to get its headers. */
+const HELMET = { specifier: 'helmet', versions: ['>=8.0.0 <9.0.0'] };
+/** cookie-parser and what it runs, which the runtime ports. */
+const COOKIE_PARSER = {
+  specifier: 'cookie-parser',
+  versions: ['>=1.4.7 <2.0.0'],
+  runtime: [
+    ['cookie', '>=0.7.2 <0.8.0', 'cookie-parser'],
+    ['cookie-signature', '>=1.0.6 <1.1.0', 'cookie-parser'],
+  ],
+};
+
 /** Why a method of the application is not supported, for the slices of M15 that add them. */
 const LATER = {
-  use: 'Express middleware (`app.use()`) is not supported yet: it runs code of npm packages or of the application (M15 B4: application functions, helmet, cookie-parser); the body parsers of express and body-parser (`app.use([path, ]json(options))`) are',
   getHttpAdapter: 'the HTTP adapter is supported as `app.getHttpAdapter().getInstance()`, the Express instance, for its settings (`set`, `enable`, `disable`); nest-ultrafast reproduces what Nest does with it, not the adapter itself',
   getHttpServer: 'the HTTP server (`app.getHttpServer()`) is not exposed',
 };
@@ -2146,6 +2167,115 @@ function bootRegistry(project, bag, state) {
     if (!exported || !BODY_PARSERS.includes(exported.name)) return null;
     return { call: node, kind: exported.name, pkg: exported.pkg === '@types/body-parser' ? 'body-parser' : 'express' };
   };
+  /** The package (a name of `PACKAGE_MIDDLEWARE`, helmet, cookie-parser) `node` is an export of, else null. */
+  const middlewarePackage = (node) => {
+    const symbol = resolveSymbol(checker, unwrap(node));
+    const file = symbol?.declarations?.[0]?.getSourceFile().fileName.split('\\').join('/') ?? '';
+    const match = /\/node_modules\/((?:@types\/)?(?:@[^/]+\/)?[^/]+)\//.exec(file);
+    return match ? match[1].replace(/^@types\//, '') : null;
+  };
+  /** The calls helmet's middleware makes for `helmet(options)`, run at build time: `[{ name, value }]` (`value` null: `removeHeader`). */
+  const helmetChanges = (call) => {
+    const [optionsNode, ...more] = call.arguments;
+    if (more.length > 0) throw refuse(more[0], '`helmet()` takes one options object', USE_HELP);
+    const where = optionsNode ?? call;
+    let options;
+    if (optionsNode) {
+      options = literal(project, optionsNode);
+      const paths = (v) => v instanceof FsPathValue || (v && typeof v === 'object' && Object.values(v).some(paths));
+      if (options instanceof Problem) throw refuse(options.node, `the options of \`helmet()\` must be known when the application is built (helmet works its headers out from them once): ${options.message}`, USE_HELP);
+      if (paths(options)) throw refuse(optionsNode, 'the options of `helmet()` must be literal values here', USE_HELP);
+    }
+    const from = call.getSourceFile().fileName;
+    const dir = resolvePackageDir(path.dirname(from), 'helmet');
+    if (!dir) throw refuse(call, '`helmet` is not installed where Node would load it from', USE_HELP);
+    const problem = checkVersions(HELMET, dir);
+    if (problem) throw new Unsupported(call, problem, USE_HELP, Code.PACKAGE);
+    const helmet = createRequire(path.join(dir, 'package.json'))(dir);
+    let middleware;
+    try {
+      middleware = (helmet.default ?? helmet)(options);
+    } catch (error) {
+      throw refuse(where, `helmet throws \`${error?.message}\` for these options (Nest's start fails there)`, USE_HELP);
+    }
+    // helmet's middleware sets the same headers for every request: what it does with
+    // these options is what the binary does.
+    const changes = [];
+    let nextArg = null;
+    let unsupported = null;
+    const res = {
+      setHeader(name, value) {
+        if (typeof name !== 'string' || typeof value !== 'string') unsupported = `a header helmet sets as \`${typeof value}\``;
+        changes.push({ name: String(name), value: String(value) });
+      },
+      removeHeader(name) {
+        changes.push({ name: String(name), value: null });
+      },
+    };
+    try {
+      middleware(new Proxy({}, { get: (_, key) => { unsupported = `helmet's middleware reading \`req.${String(key)}\``; return undefined; } }), res, (err) => {
+        nextArg = { err };
+      });
+    } catch (error) {
+      unsupported = `helmet's middleware throwing \`${error?.message}\``;
+    }
+    if (!unsupported && (!nextArg || nextArg.err !== undefined)) unsupported = nextArg ? `helmet's middleware passing \`${nextArg.err?.message ?? nextArg.err}\` to \`next()\`` : "helmet's middleware not calling `next()`";
+    if (unsupported) throw refuse(where, `these options of \`helmet()\` are not supported: ${unsupported}, where its headers would depend on the request`, USE_HELP);
+    return changes;
+  };
+  /** `app.use([path, ]middleware)` on the application `app` (IR). */
+  const useCall = (compiler, node, app) => {
+    const args = node.arguments;
+    for (const arg of args) if (ts.isSpreadElement(arg)) throw refuse(arg, 'spread arguments are not supported in `app.use()`', USE_HELP);
+    if (args.length < 1 || args.length > 2) throw refuse(args[2] ?? node, '`app.use()` takes one middleware, optionally after a path, here', USE_HELP);
+    const middleware = args.at(-1);
+    if (args.length === 2) {
+      // Express takes a path (or paths) first, else every argument as a middleware.
+      const type = checker.getTypeAtLocation(args[0]);
+      const stringy = (t) => Boolean(t.flags & ts.TypeFlags.StringLike);
+      const paths = (t) => stringy(t) || (checker.isArrayType(t) && stringy(checker.getTypeArguments(t)[0] ?? t));
+      if (!(type.isUnion() ? type.types.every(paths) : paths(type))) throw refuse(args[0], '`app.use()` mounts one middleware per call here, after an optional path (a string or a list of them)', USE_HELP);
+    }
+    const mounts = args.length === 2 ? [compiler.expression(args[0])] : [];
+    const boot = (call, values) => ({ kind: 'boot', call: { mounts: args.length === 2, ...call }, args: [app, ...mounts, ...values] });
+    // `json(options)` of express or body-parser.
+    const parser = bodyParserCall(middleware);
+    if (parser) {
+      const options = parser.call.arguments;
+      if (options.length > 1 || options.some((o) => ts.isSpreadElement(o))) throw refuse(parser.call, `\`${parser.kind}()\` takes one options object here`, BODY_HELP);
+      checkExpress(parser.call, parser.pkg, EXPRESS_LAYER, parser.call.getSourceFile().fileName);
+      return boot({ kind: 'bodyParser', parser: parser.kind, nest: false, options: options.length === 1 }, options.length === 1 ? [compiler.expression(options[0])] : []);
+    }
+    // A middleware of a package: a call (`helmet()`), or a `const` holding one.
+    let made = unwrap(middleware);
+    if (ts.isIdentifier(made)) {
+      const declaration = resolveSymbol(checker, made)?.valueDeclaration;
+      if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && ts.isCallExpression(unwrap(declaration.initializer)) && middlewarePackage(unwrap(declaration.initializer).expression)) made = unwrap(declaration.initializer);
+    }
+    const pkg = ts.isCallExpression(made) ? middlewarePackage(made.expression) : ts.isIdentifier(made) || ts.isPropertyAccessExpression(made) ? middlewarePackage(made) : null;
+    if (pkg === 'helmet') {
+      if (!ts.isCallExpression(made) || !ts.isIdentifier(unwrap(made.expression)) || made !== unwrap(middleware)) {
+        throw refuse(middleware, "helmet is supported as `app.use(helmet(options))` here (the middleware of `helmet()`, called in `app.use()`; not one of its single middlewares such as `helmet.frameguard()`)", USE_HELP);
+      }
+      return boot({ kind: 'helmet', headers: helmetChanges(made) }, []);
+    }
+    if (pkg === 'cookie-parser') {
+      if (!ts.isCallExpression(made) || made !== unwrap(middleware)) throw refuse(middleware, 'cookie-parser is supported as `app.use(cookieParser(secret))` here', USE_HELP);
+      const [secret, options, ...more] = made.arguments;
+      if (options || more.length > 0) throw refuse(options ?? more[0], "the options of `cookieParser(secret, options)` (cookie's `decode`) are not supported", USE_HELP);
+      const dir = resolvePackageDir(path.dirname(made.getSourceFile().fileName), 'cookie-parser');
+      if (!dir) throw refuse(made, '`cookie-parser` is not installed where Node would load it from', USE_HELP);
+      const problem = checkVersions(COOKIE_PARSER, dir);
+      if (problem) throw new Unsupported(made, problem, USE_HELP, Code.PACKAGE);
+      return boot({ kind: 'cookieParser', secret: Boolean(secret) }, secret ? [compiler.expression(secret)] : []);
+    }
+    if (pkg && !pkg.startsWith('@nestjs/')) {
+      const why = PACKAGE_MIDDLEWARE[pkg] ?? `\`${pkg}\`'s middleware runs code of a package nest-ultrafast does not reproduce`;
+      throw new Unsupported(middleware, `\`app.use()\` of ${pkg}'s middleware is not supported: ${why}`, USE_HELP, Code.PACKAGE);
+    }
+    const { value, params } = compiler.middlewareValue(middleware);
+    return boot({ kind: 'use', params }, [value]);
+  };
   /** `app.useStaticAssets(path, options)`: its index in `state.staticAssets`. */
   const staticAssets = (node) => {
     if (state.staticOf.has(node)) return state.staticOf.get(node);
@@ -2299,7 +2429,8 @@ function bootRegistry(project, bag, state) {
         return null;
       }
       if (['set', 'enable', 'disable'].includes(method)) return setting(compiler, node, method, compiler.expression(receiver));
-      throw refuse(node, method === 'use' ? `the Express instance's \`use()\`: ${LATER.use}` : `the Express instance's \`${method}()\` is not supported: nest-ultrafast reproduces its settings (\`set\`, \`enable\`, \`disable\`)`, EXPRESS_HELP);
+      if (method === 'use') return useCall(compiler, node, compiler.expression(receiver));
+      throw refuse(node, `the Express instance's \`${method}()\` is not supported: nest-ultrafast reproduces its settings (\`set\`, \`enable\`, \`disable\`) and \`use()\``, EXPRESS_HELP);
     },
     gotProvider(compiler, initializer) {
       const call = isAppGet(initializer);
@@ -2406,17 +2537,8 @@ function bootRegistry(project, bag, state) {
           checkExpress(node, 'express', EXPRESS_LAYER);
           return boot({ kind: 'bodyParser', parser: type, nest: true, mounts: false, options: Boolean(optionsNode) }, optionsNode ? [compiler.expression(optionsNode)] : []);
         }
-        case 'use': {
-          // `app.use([path, ]json(options))`: a body parser of express or body-parser.
-          const parser = args.length >= 1 && args.length <= 2 ? bodyParserCall(args.at(-1)) : null;
-          if (!parser) throw refuse(node, `\`app.use()\`: ${LATER.use}`);
-          const options = parser.call.arguments;
-          if (options.length > 1 || options.some((o) => ts.isSpreadElement(o))) throw refuse(parser.call, `\`${parser.kind}()\` takes one options object here`, BODY_HELP);
-          const values = args.length === 2 ? [compiler.expression(args[0])] : [];
-          if (options.length === 1) values.push(compiler.expression(options[0]));
-          checkExpress(parser.call, parser.pkg, EXPRESS_LAYER, parser.call.getSourceFile().fileName);
-          return boot({ kind: 'bodyParser', parser: parser.kind, nest: false, mounts: args.length === 2, options: options.length === 1 }, values);
-        }
+        case 'use':
+          return useCall(compiler, node, app());
         case 'useStaticAssets':
           return boot({ kind: 'static', index: staticAssets(node) }, []);
         default: {

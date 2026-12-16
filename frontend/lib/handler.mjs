@@ -141,6 +141,33 @@ const MODELED_REQUEST_NAMES = new Set(['method', 'url', 'originalUrl', 'headers'
 const REQUEST_HELP =
   'nest-ultrafast models `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `ip`, `ips`, `protocol`, `secure`, `hostname` and `get(name)`/`header(name)` of the request, and properties the application sets itself (and `rawBody`, which Nest sets with `rawBody: true`)';
 
+const MIDDLEWARE_FORMS =
+  'Express middleware of the application is supported as a function written in `app.use()` (`(req, res, next) => { ... }`) or declared at the top level of a file (`function noindex(req, res, next) { ... }`, `const f = (req, res, next) => { ... }`); `helmet(options)`, `cookieParser(secret)` and the body parsers of express are supported too';
+const MIDDLEWARE_HELP =
+  `${MIDDLEWARE_FORMS}. Inside it, \`req\` is the request (its modeled properties and the application's own), \`res\` the response (\`setHeader\`, \`status\`, \`json\`, \`send\`, \`redirect\`, \`end\`, ...), and \`next()\` or \`next(err)\` must be the last thing it does; it must call \`next()\` or send the response before it waits for I/O or a timer`;
+
+/**
+ * Whether `statement` is the last thing its function does: nothing follows it but a
+ * `return;`, in its block and in every block and \`if\` around it up to the function.
+ */
+function isTail(statement) {
+  if (ts.isReturnStatement(statement)) return true;
+  let current = statement;
+  for (;;) {
+    const parent = current.parent;
+    if (ts.isBlock(parent)) {
+      const following = parent.statements.slice(parent.statements.indexOf(current) + 1);
+      if (following.length > 0) return ts.isReturnStatement(following[0]) && !following[0].expression;
+      if (ts.isFunctionLike(parent.parent)) return true;
+      current = parent;
+    } else if (ts.isIfStatement(parent)) {
+      current = parent;
+    } else {
+      return false;
+    }
+  }
+}
+
 const RESPONSE_HELP =
   'a handler may call `status(code)`, `setHeader(name, value)`, `set(name, value)`, `header(name, value)`, `type(type)`, `cookie(name, value, options)` and `clearCookie(name, options)` on its `@Res()` object, and without `passthrough` send the response with `json(value)`, `send(value)`, `end(text)`, `redirect([status,] url)` or `sendStatus(status)`; the other methods (`sendFile`, `render`, `download`, streams, ...) are not supported yet';
 
@@ -891,6 +918,11 @@ class Compiler {
   statement(node) {
     if (ts.isEmptyStatement(node)) return [];
     if (ts.isBlock(node)) return [{ kind: 'block', body: this.statements(node.statements) }];
+    // `next()`, `next(err)` or `return next(...)` of an application middleware.
+    if ((ts.isExpressionStatement(node) || ts.isReturnStatement(node)) && node.expression && this.nextLocalOf(unwrap(node.expression))) {
+      const out = this.nextStatements(node, unwrap(node.expression));
+      return ts.isReturnStatement(node) ? [...out, { kind: 'return', value: null }] : out;
+    }
     if (ts.isReturnStatement(node)) {
       if (!node.expression) return [{ kind: 'return', value: null }];
       // Nest awaits what a route handler returns, and so does whoever awaits an async
@@ -899,7 +931,7 @@ class Compiler {
       this.observableOk = Boolean(this.fn.returnsObservable);
       // `return res.json(value)`: Nest ignores what a handler with `@Res()` returns.
       const call = unwrap(node.expression);
-      if (this.fn.response === 'owned' && this.depth === 0 && ts.isCallExpression(call) && this.responseRoot(call)) {
+      if (((this.fn.response === 'owned' && this.depth === 0) || this.fn.middleware) && ts.isCallExpression(call) && this.responseRoot(call)) {
         this.responseStatements.add(call);
       }
       return [{ kind: 'return', value: this.expression(node.expression) }];
@@ -1753,6 +1785,7 @@ class Compiler {
         request: 'reading and writing its properties (`request.user`)',
         response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
         function: 'calling it',
+        next: `calling it as the last thing the middleware does (\`${node.text}();\`, \`${node.text}(err);\`, \`return ${node.text}();\`)`,
         logger: `writing its lines (\`${node.text}.log(...)\`)`,
         dependency: `calling its methods (\`${node.text}.method()\`): it is an injected provider`,
         injected: `calling its methods (\`${node.text}.method()\`): it is the instance \`inject\` gives the factory`,
@@ -2426,6 +2459,9 @@ class Compiler {
     if (node.questionDotToken) throw new Unsupported(node, 'optional calls are not supported');
     for (const arg of node.arguments) {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
+    }
+    if (this.nextLocalOf(node)) {
+      throw new Unsupported(node, '`next()` of a middleware is supported as a statement here (`next();`, `next(err);`, `return next();`)', MIDDLEWARE_HELP);
     }
     // `NestFactory.create()` and the methods of the application (bootstrap code).
     if (this.recovered && this.readsPoisoned(node.expression)) throw POISONED;
@@ -3147,6 +3183,95 @@ class Compiler {
     return { kind: 'function', params: arrow.params, body: arrow.body, async: isAsync };
   }
 
+  /** The `next` parameter of the middleware `call` calls, if it is such a call. */
+  nextLocalOf(call) {
+    if (!ts.isCallExpression(call)) return null;
+    const callee = unwrap(call.expression);
+    const local = ts.isIdentifier(callee) ? this.localOf(callee) : null;
+    return local?.kind === 'next' ? local : null;
+  }
+
+  /**
+   * `next()` / `next(err)` (`statement`, possibly `return next(...)`): it must be the last
+   * thing the middleware does, since Express runs the rest of the stack inside `next()`,
+   * before any code after it. `err` is a caught error or `new X(...)` as `throw` takes it.
+   */
+  nextStatements(statement, call) {
+    const local = this.nextLocalOf(call);
+    const fail = (at, message) => {
+      throw new Unsupported(at, message, MIDDLEWARE_HELP);
+    };
+    if (local.depth !== this.depth) fail(call, '`next()` can only be called by the middleware itself here, not by a function inside it');
+    if (call.questionDotToken) fail(call, 'optional calls are not supported');
+    if (!isTail(statement)) {
+      fail(call, '`next()` must be the last thing the middleware does here (a statement followed by nothing or by `return;`, or `return next()`): Express runs the rest of the stack, routes included, inside `next()`, before the code after it');
+    }
+    const [arg, ...more] = call.arguments;
+    if (more.length > 0) fail(more[0], '`next()` takes at most one argument');
+    const next = (args) => ({ kind: 'expression', value: { kind: 'boot', call: { kind: 'next', error: args.length > 0 }, args } });
+    if (!arg) return [next([])];
+    const inner = unwrap(arg);
+    const caught = ts.isIdentifier(inner) ? this.localOf(inner) : null;
+    if (caught?.kind === 'caught' && !caught.testable) return [next([{ kind: 'local', name: this.useLocal(inner, resolveSymbol(this.checker, inner)).name }])];
+    if (ts.isNewExpression(inner)) {
+      // `next(new X(...))`: the error `throw new X(...)` makes, passed on.
+      const binding = this.hidden('e');
+      return [{ kind: 'try', body: [this.throwStatement({ expression: arg })], binding, handler: [next([{ kind: 'local', name: binding }])], finalizer: null }];
+    }
+    fail(arg, '`next(err)` takes `new X(...)` (an HttpException or a standard error, as `throw` takes it) or a caught error here: Express treats other values (`\'route\'`, `\'router\'`, a string) specially or as the error itself');
+  }
+
+  /**
+   * A middleware of `app.use()`: an arrow or function written there, or a function
+   * declared at the top level of a file of the application (`app.use(noindex)`). IR
+   * `function` and its parameter count (4: error middleware, `(err, req, res, next)`).
+   * `req` is the request object, `res` the response, `next` a call that ends it.
+   */
+  middlewareValue(node) {
+    let fn = unwrap(node);
+    if (ts.isIdentifier(fn)) {
+      const symbol = resolveSymbol(this.checker, fn);
+      const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+      const initializer = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && unwrap(declaration.initializer);
+      const topLevel = (d) => d && !d.getSourceFile().isDeclarationFile && !/[\\/]node_modules[\\/]/.test(d.getSourceFile().fileName);
+      if (declaration && ts.isFunctionDeclaration(declaration) && declaration.body && ts.isSourceFile(declaration.parent) && topLevel(declaration)) {
+        fn = declaration;
+      } else if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) && declaration.parent.flags & ts.NodeFlags.Const && ts.isSourceFile(declaration.parent.parent.parent) && topLevel(declaration)) {
+        fn = initializer;
+      } else {
+        throw new Unsupported(node, `\`${fn.text}\` is not a function nest-ultrafast reads as middleware here: ${MIDDLEWARE_FORMS}`, MIDDLEWARE_HELP);
+      }
+    } else if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) {
+      throw new Unsupported(node, `this middleware is not supported: ${MIDDLEWARE_FORMS}`, MIDDLEWARE_HELP);
+    }
+    if (fn.asteriskToken) throw new Unsupported(fn, 'a generator function is no middleware Express can run', MIDDLEWARE_HELP);
+    const count = fn.parameters.length;
+    for (const parameter of fn.parameters) {
+      if (parameter.dotDotDotToken || parameter.initializer || !ts.isIdentifier(parameter.name)) {
+        throw new Unsupported(parameter, 'a middleware\'s parameters must be plain names here: Express decides by `fn.length` whether it is error middleware', MIDDLEWARE_HELP);
+      }
+    }
+    if (count > 4) throw new Unsupported(fn.parameters[4], 'a function of more than four parameters is never called by Express (`fn.length` is neither below 4 nor 4)', MIDDLEWARE_HELP);
+    // A function written in the bootstrap code runs on a copy of its variables: it may read them, not assign them.
+    if (fn.getSourceFile() === node.getSourceFile() && fn.pos >= node.pos && fn.end <= node.end) {
+      const outside = (symbol) => !(symbol?.declarations ?? []).some((d) => d.pos >= fn.pos && d.end <= fn.end && d.getSourceFile() === fn.getSourceFile());
+      const visit = (child) => {
+        let target = null;
+        if (ts.isBinaryExpression(child) && ASSIGNMENT.has(child.operatorToken.kind)) target = child.left;
+        else if ((ts.isPrefixUnaryExpression(child) || ts.isPostfixUnaryExpression(child)) && UPDATE.has(child.operator)) target = child.operand;
+        if (target && ts.isIdentifier(unwrap(target)) && outside(resolveSymbol(this.checker, unwrap(target)))) {
+          throw new Unsupported(target, `\`${unwrap(target).text}\` is a variable of the enclosing function: a middleware cannot assign it yet`, MIDDLEWARE_HELP);
+        }
+        ts.forEachChild(child, visit);
+      };
+      if (fn.body) visit(fn.body);
+    }
+    const kinds = count === 4 ? ['caught', 'request', 'response', 'next'] : ['request', 'response', 'next'];
+    const { arrow } = this.arrow(fn, false, { stored: true, maxParams: 4, allowAsync: true, kinds, fnExtra: { middleware: true } });
+    const isAsync = (ts.getModifiers(fn) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword);
+    return { value: { kind: 'function', params: arrow.params, body: arrow.body, async: isAsync }, params: count };
+  }
+
   /** The helper id of a top-level function of the application passed as a callback. */
   callbackHelper(fn) {
     if (!ts.isIdentifier(fn)) return null;
@@ -3170,15 +3295,16 @@ class Compiler {
     return { kind: 'arrow', params, body: [{ kind: 'return', value: { kind: 'functionCall', function: helper, args: params.map((name) => ({ kind: 'local', name })) } }] };
   }
 
-  arrow(node, promiseCallback = false, { stored = false, maxParams = 3, allowAsync = false } = {}) {
-    const modifiers = ts.getModifiers(node) ?? [];
+  arrow(node, promiseCallback = false, { stored = false, maxParams = 3, allowAsync = false, kinds = null, fnExtra = null } = {}) {
+    // `export function f()` read as a function value: `export`/`default` say nothing about it.
+    const modifiers = (ts.getModifiers(node) ?? []).filter((m) => m.kind !== ts.SyntaxKind.ExportKeyword && m.kind !== ts.SyntaxKind.DefaultKeyword);
     const isAsync = allowAsync && modifiers.length === 1 && modifiers[0].kind === ts.SyntaxKind.AsyncKeyword;
     if (modifiers.length > 0 && !isAsync) throw new Unsupported(node, 'async callbacks are not supported yet', PROMISE_HELP);
     if (node.parameters.length > maxParams) {
       throw new Unsupported(node.parameters[maxParams], `a callback takes at most ${['one parameter', 'two parameters', 'three parameters', 'four parameters'][maxParams - 1] ?? `${maxParams} parameters`} here`);
     }
     const saved = { fn: this.fn, depth: this.depth };
-    this.fn = { async: isAsync, route: false, returnsPromise: promiseCallback };
+    this.fn = { async: isAsync, route: false, returnsPromise: promiseCallback, ...fnExtra };
     this.depth += 1;
     const frame = { depth: this.depth, names: new Set(), stored };
     this.captures.push(frame);
@@ -3193,7 +3319,7 @@ class Compiler {
           return hidden;
         }
         const name = asciiName(parameter.name);
-        this.declare(resolveSymbol(this.checker, parameter.name), name);
+        this.declare(resolveSymbol(this.checker, parameter.name), name, kinds?.[node.parameters.indexOf(parameter)] ?? 'value');
         return name;
       });
       const prologue = patterns.flatMap(([parameter, hidden]) => this.parameter(parameter, hidden));
