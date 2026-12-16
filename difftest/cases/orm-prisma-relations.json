@@ -1,0 +1,302 @@
+[
+ {
+  "name": "include _count with select of two relations (findUnique)",
+  "method": "GET",
+  "path": "/workspaces/o1"
+ },
+ {
+  "name": "include _count: an organization without members or projects",
+  "method": "GET",
+  "path": "/workspaces/o3"
+ },
+ {
+  "name": "findUnique with include of _count: no row -> 404",
+  "method": "GET",
+  "path": "/workspaces/nope"
+ },
+ {
+  "name": "findMany include to-one user with select, orderBy, skip/take from the page",
+  "method": "GET",
+  "path": "/workspaces/o1/members?page=1&limit=3"
+ },
+ {
+  "name": "findMany include: second page",
+  "method": "GET",
+  "path": "/workspaces/o1/members?page=2&limit=3"
+ },
+ {
+  "name": "findMany include: a page past the end",
+  "method": "GET",
+  "path": "/workspaces/o1/members?page=5&limit=3"
+ },
+ {
+  "name": "select a to-one relation and orderBy a relation field list",
+  "method": "GET",
+  "path": "/workspaces/o1/members-by-name"
+ },
+ {
+  "name": "where role in a spread list, select a relation's nullable field",
+  "method": "GET",
+  "path": "/workspaces/o1/administrators"
+ },
+ {
+  "name": "findUnique select with a to-many relation filtered by where and a to-one select, key order from select",
+  "method": "GET",
+  "path": "/workspaces/projects/p1?user=u2"
+ },
+ {
+  "name": "findUnique select: the filtered to-many relation is empty",
+  "method": "GET",
+  "path": "/workspaces/projects/p2?user=u2"
+ },
+ {
+  "name": "findMany with include spread in conditionally: relations with where/orderBy and to-one true",
+  "method": "GET",
+  "path": "/workspaces/o1/projects?members=yes"
+ },
+ {
+  "name": "findMany without the include spread",
+  "method": "GET",
+  "path": "/workspaces/o2/projects"
+ },
+ {
+  "name": "include to-many with select/orderBy/take, nested include, skip in a to-many",
+  "method": "GET",
+  "path": "/workspaces/accounts/u1"
+ },
+ {
+  "name": "include nested relations of a user with few rows",
+  "method": "GET",
+  "path": "/workspaces/accounts/u3"
+ },
+ {
+  "name": "include on a missing user is null",
+  "method": "GET",
+  "path": "/workspaces/accounts/zz"
+ },
+ {
+  "name": "three levels of include (member -> organization -> members -> user)",
+  "method": "GET",
+  "path": "/workspaces/owned/u2"
+ },
+ {
+  "name": "three levels of include for a user who owns nothing",
+  "method": "GET",
+  "path": "/workspaces/owned/u3"
+ },
+ {
+  "name": "findFirst with a some filter through a to-one relation: shared",
+  "method": "GET",
+  "path": "/workspaces/shares/u1/u4"
+ },
+ {
+  "name": "findFirst with a some filter: not shared",
+  "method": "GET",
+  "path": "/workspaces/shares/u3/u5"
+ },
+ {
+  "name": "none filter on a to-many relation",
+  "method": "GET",
+  "path": "/workspaces/filters/none"
+ },
+ {
+  "name": "every filter on a to-many relation (vacuous for an empty list)",
+  "method": "GET",
+  "path": "/workspaces/filters/every"
+ },
+ {
+  "name": "is filter on an optional to-one relation",
+  "method": "GET",
+  "path": "/workspaces/filters/is"
+ },
+ {
+  "name": "isNot filter on an optional to-one relation",
+  "method": "GET",
+  "path": "/workspaces/filters/isNot"
+ },
+ {
+  "name": "a null to-one relation filter and select of the relation with true",
+  "method": "GET",
+  "path": "/workspaces/filters/nullRelation"
+ },
+ {
+  "name": "nested some filters through two to-many relations",
+  "method": "GET",
+  "path": "/workspaces/filters/deep"
+ },
+ {
+  "name": "include an optional to-one relation with select; null relation",
+  "method": "GET",
+  "path": "/workspaces/o1/invitations"
+ },
+ {
+  "name": "include a to-one relation with true",
+  "method": "GET",
+  "path": "/workspaces/invitations/i1"
+ },
+ {
+  "name": "select scalars and two to-one relations, one of them null",
+  "method": "GET",
+  "path": "/workspaces/invitations/i2/brief"
+ },
+ {
+  "name": "groupBy by one field with a relation filter, _count of a field, orderBy",
+  "method": "GET",
+  "path": "/workspaces/o1/memberships"
+ },
+ {
+  "name": "groupBy by two fields with _count true, _min and _max",
+  "method": "GET",
+  "path": "/workspaces/role-stats"
+ },
+ {
+  "name": "cursor with skip 1 and take",
+  "method": "GET",
+  "path": "/workspaces/after/m2?take=2"
+ },
+ {
+  "name": "cursor at the last row",
+  "method": "GET",
+  "path": "/workspaces/after/m6"
+ },
+ {
+  "name": "cursor that matches no row",
+  "method": "GET",
+  "path": "/workspaces/after/zz"
+ },
+ {
+  "name": "cursor with a negative take",
+  "method": "GET",
+  "path": "/workspaces/after/m4?take=-2"
+ },
+ {
+  "name": "distinct on one field with orderBy (in memory)",
+  "method": "GET",
+  "path": "/workspaces/distinct-roles"
+ },
+ {
+  "name": "distinct with take",
+  "method": "GET",
+  "path": "/workspaces/distinct-page/1"
+ },
+ {
+  "name": "distinct with a larger take",
+  "method": "GET",
+  "path": "/workspaces/distinct-page/5"
+ },
+ {
+  "name": "_count in select with a filtered relation and a plain one",
+  "method": "GET",
+  "path": "/workspaces/counts"
+ },
+ {
+  "name": "take inside a to-many relation of findMany: per-parent pagination in memory",
+  "method": "GET",
+  "path": "/workspaces/latest-sessions"
+ },
+ {
+  "name": "cursor, skip and take inside a to-many relation of findMany",
+  "method": "GET",
+  "path": "/workspaces/member-pages/m2"
+ },
+ {
+  "name": "a relation cursor that matches no row",
+  "method": "GET",
+  "path": "/workspaces/member-pages/zz"
+ },
+ {
+  "name": "distinct inside a to-many relation, with a nested to-one select",
+  "method": "GET",
+  "path": "/workspaces/role-sets"
+ },
+ {
+  "name": "a to-one relation shared by several parents, with skip/take in its own to-many relation",
+  "method": "GET",
+  "path": "/workspaces/shared-users"
+ },
+ {
+  "name": "include _count: true (every to-many relation)",
+  "method": "GET",
+  "path": "/workspaces/count-all"
+ },
+ {
+  "name": "count and aggregate _sum with a deep some filter",
+  "method": "GET",
+  "path": "/boards/usage/u2"
+ },
+ {
+  "name": "aggregate _sum with no matching rows is null",
+  "method": "GET",
+  "path": "/boards/usage/u5"
+ },
+ {
+  "name": "aggregate _count/_avg/_min/_max/_sum",
+  "method": "GET",
+  "path": "/boards/stats"
+ },
+ {
+  "name": "aggregate over no rows",
+  "method": "GET",
+  "path": "/boards/empty-stats"
+ },
+ {
+  "name": "include a to-one relation with nested select and a to-many with where, and a to-many with orderBy",
+  "method": "GET",
+  "path": "/boards/1"
+ },
+ {
+  "name": "include: a board without files",
+  "method": "GET",
+  "path": "/boards/3"
+ },
+ {
+  "name": "include: no board -> 404",
+  "method": "GET",
+  "path": "/boards/99"
+ },
+ {
+  "name": "findUniqueOrThrow with a false field and a to-one select",
+  "method": "GET",
+  "path": "/boards/4/key"
+ },
+ {
+  "name": "findUniqueOrThrow without a row -> 500",
+  "method": "GET",
+  "path": "/boards/77/key"
+ },
+ {
+  "name": "findFirst select through two to-one levels",
+  "method": "GET",
+  "path": "/boards/shared/tok-4"
+ },
+ {
+  "name": "findFirst: a private board's token finds nothing",
+  "method": "GET",
+  "path": "/boards/shared/nope"
+ },
+ {
+  "name": "Decimal values serialize as decimal.js strings",
+  "method": "GET",
+  "path": "/ledger/amounts"
+ },
+ {
+  "name": "Bytes values serialize as Uint8Array objects",
+  "method": "GET",
+  "path": "/ledger/payloads"
+ },
+ {
+  "name": "BigInt values make JSON.stringify throw: 500",
+  "method": "GET",
+  "path": "/ledger/totals"
+ },
+ {
+  "name": "a Decimal filter and orderBy",
+  "method": "GET",
+  "path": "/ledger/labels"
+ },
+ {
+  "name": "omit of BigInt fields leaves Decimal and Bytes",
+  "method": "GET",
+  "path": "/ledger/4"
+ }
+]

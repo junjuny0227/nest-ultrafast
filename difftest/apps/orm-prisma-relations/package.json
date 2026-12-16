@@ -1,0 +1,28 @@
+{
+  "name": "orm-prisma-relations-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: Prisma 7.10.1 reads with relations through a PrismaService that extends PrismaClient (@prisma/adapter-pg on Postgres): nested select/include of to-one and to-many relations with where/orderBy/take/skip inside, relation filters (some/none/every/is/isNot), orderBy a relation field, cursor, distinct, _count in select/include, aggregate and groupBy, Decimal, BigInt and Bytes values. The pool has one connection: Node's assignment of concurrent join children to several connections depends on timing, so their statement log would not be stable. The prisma-client-js client is generated from prisma/schema.prisma by the harness; difftest/cases/orm-prisma-relations.db.json gives it a database (difftest/db.mjs).",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "prisma": "7.10.1",
+    "typescript": "6.0.3"
+  }
+}

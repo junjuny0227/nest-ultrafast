@@ -1,0 +1,142 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  OWNER  @map("owner")
+  ADMIN  @map("admin")
+  MEMBER @map("member")
+}
+
+model User {
+  id             String          @id
+  name           String
+  email          String          @unique
+  image          String?
+  createdAt      DateTime        @map("created_at")
+  sessions       Session[]
+  members        Member[]
+  projectMembers ProjectMember[]
+  invitations    Invitation[]
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id])
+  userAgent String?  @map("user_agent")
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @map("created_at")
+
+  @@map("session")
+}
+
+model Organization {
+  id          String       @id
+  name        String
+  slug        String       @unique
+  createdAt   DateTime     @map("created_at")
+  members     Member[]
+  projects    Project[]
+  invitations Invitation[]
+
+  @@map("organization")
+}
+
+model Member {
+  id             String       @id
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  userId         String       @map("user_id")
+  user           User         @relation(fields: [userId], references: [id])
+  role           Role
+  createdAt      DateTime     @map("created_at")
+
+  @@unique([organizationId, userId])
+  @@map("member")
+}
+
+model Invitation {
+  id             String       @id
+  organizationId String       @map("organization_id")
+  organization   Organization @relation(fields: [organizationId], references: [id])
+  email          String
+  role           Role
+  status         String
+  inviterId      String?      @map("inviter_id")
+  user           User?        @relation(fields: [inviterId], references: [id])
+  expiresAt      DateTime     @map("expires_at")
+  createdAt      DateTime     @map("created_at")
+
+  @@map("invitation")
+}
+
+model Project {
+  id             String          @id
+  name           String
+  organizationId String          @map("organization_id")
+  organization   Organization    @relation(fields: [organizationId], references: [id])
+  keyVersion     Int             @map("key_version")
+  members        ProjectMember[]
+  boards         Board[]
+
+  @@map("project")
+}
+
+model ProjectMember {
+  id                  String   @id
+  projectId           String   @map("project_id")
+  project             Project  @relation(fields: [projectId], references: [id])
+  userId              String   @map("user_id")
+  user                User     @relation(fields: [userId], references: [id])
+  role                Role
+  encryptedProjectKey String?  @map("encrypted_project_key")
+  createdAt           DateTime @map("created_at")
+
+  @@unique([projectId, userId])
+  @@map("project_member")
+}
+
+model Board {
+  id               Int         @id @default(autoincrement())
+  title            String
+  projectId        String      @map("project_id")
+  project          Project     @relation(fields: [projectId], references: [id])
+  revision         Int
+  payloadBytes     Int         @map("payload_bytes")
+  isPublic         Boolean     @map("is_public")
+  publicShareToken String?     @unique @map("public_share_token")
+  updatedAt        DateTime    @map("updated_at") @db.Timestamptz(3)
+  files            BoardFile[]
+
+  @@map("board")
+}
+
+model BoardFile {
+  id      Int    @id @default(autoincrement())
+  boardId Int    @map("board_id")
+  board   Board  @relation(fields: [boardId], references: [id])
+  fileId  String @map("file_id")
+  size    Int
+
+  @@unique([boardId, fileId])
+  @@map("board_file")
+}
+
+model Ledger {
+  id      Int      @id
+  label   String
+  amount  Decimal  @db.Decimal(20, 6)
+  rate    Decimal?
+  total   BigInt
+  serial  BigInt?
+  payload Bytes?
+
+  @@map("ledger")
+}
