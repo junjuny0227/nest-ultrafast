@@ -417,7 +417,7 @@ async function main() {
 function summarize(resolved, deps, pins, steps) {
   const failed = steps.filter((s) => !s.ok);
   const lines = [
-    `## Drift: ${failed.length === 0 && steps.length > 0 ? 'the newest in-range versions answer like the tested ones' : 'RED'}`,
+    `## Drift: ${failed.length === 0 && steps.length > 0 ? (Object.keys(pins).length > 0 ? 'the pinned versions answer like the tested ones, or are refused where they differ' : 'the newest in-range versions answer like the tested ones') : 'RED'}`,
     '',
     '| step | |',
     '| --- | --- |',
