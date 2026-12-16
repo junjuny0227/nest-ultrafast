@@ -919,6 +919,27 @@ the difftest's cases and by `difftest/startup.mjs`
   (which flushes them whether it succeeds or fails), `app.flushLogs()` or
   `Logger.flush()`; as in Nest, an HTTP application's `useLogger()` does not flush them.
   The lines go to stderr in the binary's own form ([known differences](#known-differences)).
+- **The application's own logger** (M15): `app.useLogger(logger)` where `logger` is a
+  provider of the application, `app.get(AppLogger)` or `await app.resolve(AppLogger)`
+  (default scope; a `const` of either). Nest's `Logger` then passes every line to its
+  methods as `Logger` of `@nestjs/common` does: `log(message, ...params, context)` of a
+  `new Logger(context)` (`error` without parameters gets `undefined` before the
+  context), the static `Logger.log(...)` arguments as they are, `debug`, `verbose` and
+  `fatal` only when the class has them, and `setLogLevels(levels)` (if it has one) for
+  a later `app.useLogger([...levels])`; the logger decides what to print. Nest's own
+  lines go to it too, with Nest's texts and contexts: `Starting Nest application...`
+  (`NestFactory`), `<Module> dependencies initialized` (`InstanceLoader`), `<Controller>
+  {/path}:` (`RoutesResolver`) and `Mapped {/path, GET} route` (`RouterExplorer`) for
+  every controller and route, modules in the container's order, with the global prefix,
+  and `Nest application successfully started` (`NestApplication`), in Nest's order.
+  Without `bufferLogs`, `NestFactory`'s and `InstanceLoader`'s lines are written by
+  Nest's default logger before `app.useLogger()` runs; with `bufferLogs: true`, the
+  buffer replays them into the application's logger at `init()`. What its methods throw
+  is thrown where Nest's `Logger` call was: by the application's own `Logger` lines, or
+  by `app.listen()` for a line of Nest's `init()` (also from the replayed buffer). Proven
+  by `difftest/apps/bootstrap-app-logger` (`bufferLogs`, one module, `app.resolve()`) and
+  `bootstrap-app-logger-routes` (two modules, a prefix with an excluded route, a
+  controller without routes), with `difftest/startup.mjs` and `logs.mjs` scenarios.
 - **CORS.** `app.enableCors()`, `app.enableCors(options)` and the `cors` option of
   `NestFactory.create()` (`true`, `false` or options), with the semantics of the `cors`
   middleware 2.8.6 that Nest mounts, before the body parsers: `origin` as `'*'`, a fixed
@@ -1071,9 +1092,19 @@ open), a chained `.catch()`, handler arguments that read the error or call appli
 Express middleware (`app.use()` of anything but a body parser),
 `app.useGlobalFilters()`, `app.get()` with options, of a controller, a value or an alias
 token, or after `app.listen()`, a provider method that is async or returns an Observable,
-`app.resolve()`, `app.select()`, `app.get(Logger)` (real Nest throws `Nest could not find
-Logger element` there, since no module provides `Logger`), a logger of the application or
-of another package (`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`),
+`app.resolve()` with a context id or options, or of a provider with a `scope` (Nest
+creates a new instance per context), `app.select()`, `app.get(Logger)` (real Nest throws
+`Nest could not find Logger element` there, since no module provides `Logger`), a logger
+of another package (`useLogger(app.get(PinoLogger))`), a logger object as the `logger`
+option (`logger: new AppLogger()`: Nest writes `InstanceLoader`'s lines through it, one
+per module in the order its injector settles each module's promises, which is not
+reproduced), `new AppLogger()` as the logger (classes with methods are created as
+providers), the application's own logger with `bufferLogs: true` in an application of
+more than one module (the buffer replays those `InstanceLoader` lines into it), an
+application logger that extends `ConsoleLogger` (`super.log()` prints Nest's own line
+format, which the binary writes in its own form, and its protected hooks such as
+`getTimestamp()` are not reproduced) or another package's class, and logger methods
+that are async or no methods,
 `new Logger(context, options)`, objects or errors as `Logger` arguments, a `Logger` line
 before `NestFactory.create()`, a RegExp or function `origin`, an options function, CORS
 options from `process.env`, unknown CORS keys, CORS enabled twice, a host that is not a
@@ -1183,7 +1214,7 @@ Other messages: ``` `app.listen()` takes exactly a port here ```,
 `the root module must be a class declared in this application`, `<n> is not a TCP port`,
 ``` `app.get()` takes a class here: `ConfigService`, or a class provider of the application ```,
 ``` `app.get()` after `app.listen()` is not supported yet: call it before ```,
-``` `app.useLogger()` takes `false`, an array of log levels or a `Logger` of @nestjs/common (`new Logger(context)`, or a `const` of one) here; ... ```,
+``` `app.useLogger()` takes `false`, an array of log levels or a `Logger` of @nestjs/common (`new Logger(context)`, or a `const` of one) here; ... ``` (the statement form; the bootstrap read as code also takes a provider of the application, above),
 ``a `.catch()` handler of `bootstrap()` that does not end with `process.exit()` is not supported yet: ...``.
 
 ## NU0007: unsupported class member
@@ -2287,7 +2318,20 @@ the source code does not show it:
   of providers and controllers ([NU0004](#nu0004-unsupported-method-body)), at startup
   and per request, compared by `difftest/logs.mjs` the same way; a `timestamp: true`
   logger's ` +<ms>ms` is there exactly when Nest's is, its number is the binary's own
-  timing.
+  timing. With the application's own logger set (M15, `app.useLogger(app.get(AppLogger))`),
+  Nest's lines go to its methods instead, as in Nest, and what it prints is the
+  application's own output, compared as written.
+- **Nest's `ExceptionsHandler` entry with the application's own logger** (M15). For an
+  error that is no HttpException, Nest calls the logger's `error(exception)` with the
+  error object itself; the binary does not hand an error object to it. It answers Nest's
+  500 as usual and writes ``nest-ultrafast: Nest's `ExceptionsHandler` entry for
+  `<error>` is not reproduced with the application's own logger, which Nest gives the
+  error object`` on stderr instead of calling the logger. Likewise, when the application's
+  logger throws for a line Nest writes while a request runs or the application stops,
+  the binary writes `nest-ultrafast: the application's logger threw ...: not reproduced`
+  and goes on (Nest's handler would fail with that error).
+- **The stack an application's logger gets** (M15): `logger.error(message, e.stack)` of
+  a caught error passes the stack without V8's frames, as the binary prints it.
 - **A start that fails while `NestFactory.create()` creates the instances, with a
   `.catch()` handler** (since 0.3.0, not difftested). Under Nest's default `abortOnError:
   true`, a constructor or factory that throws there makes Nest log the error and exit
