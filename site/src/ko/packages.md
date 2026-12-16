@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(`main`, 아직 배포 전) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -18,8 +18,9 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0`(jws와 jwa는 jsonwebtoken 자신의 범위를 따름) |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`. 전략 `passport-jwt` `>=4.0.1 <5.0.0`(`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`)과 `passport-local` `>=1.0.0 <2.0.0`(`passport-strategy` `>=1.0.0 <2.0.0`) |
 | `@nestjs/typeorm` | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` 또는 `>=1.1.3 <2.0.0`(둘이 다른 곳에서 바이너리는 설치된 메이저를 따름), `pg` `>=8.21.0 <9.0.0`(바이너리가 node-pg 8.23.1처럼 Postgres와 직접 통신) |
+| `@prisma/client` | 정확히 `7.10.1` | `prisma`와 생성된 클라이언트도 정확히 7.10.1(`clientVersion` 7.10.1, 엔진 `d1b3f37`), `@prisma/adapter-pg` 정확히 7.10.1, `pg` `>=8.21.0 <9.0.0`(바이너리가 Prisma의 쿼리 컴파일러를 실행하고, adapter-pg와 node-pg처럼 Postgres와 직접 통신) |
 
-그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma(`@prisma/client`)도 마찬가지입니다. 소유자가 Prisma의 쿼리 컴파일러를 네이티브 crate로 실행할지 정할 때까지 그 호출은 진단으로 남습니다([로드맵](./roadmap#m13)).
+그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
 ## 버전 정책 {#version-policy}
 
@@ -36,6 +37,8 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 **범위 안의 새 버전은 매일 차등 테스트합니다.** [drift 워크플로](./verification#the-drift-workflow)가 lockfile 없이 모든 범위의 최신 버전을 설치하고 두 빌드 모드로 차등 테스트를 실행합니다. 다르게 응답하는 릴리스가 나오면 그날 워크플로가 실패합니다. 그러면 새 동작을 지원하거나, 그 릴리스 아래로 상한을 낮춥니다.
 
 **정확히 고정한 두 개: `mime-types` 3.0.2와 `mime-db` 1.54.0.** 런타임의 Content-Type 표가 이 둘에서 생성되고, 새 `mime-db`는 차등 테스트가 요청하지 않는 확장자의 타입을 바꿉니다. 그래서 다른 버전은 옛 타입으로 응답하는 대신 빌드를 실패시킵니다(drift 워크플로도 릴리스 당일 실패합니다). 갱신은 표를 다시 생성하고 고정 버전을 옮기는 것입니다.
+
+**Prisma의 정확한 고정: `@prisma/client`, `prisma`, `@prisma/adapter-pg` 7.10.1**(M14부터). 바이너리는 7.10.1 클라이언트가 싣는 엔진 하나(`d1b3f37`)의 쿼리 컴파일러와 그 클라이언트 TypeScript의 포팅을 링크하고, Prisma는 릴리스마다 자기 엔진을 싣습니다. 그래서 빌드는 생성된 클라이언트의 버전과 엔진 해시도 확인합니다. 더 새로운 7.x는 새 고정을 뜻합니다.
 
 ::: warning 0.2.0에서 바뀐 점
 0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다.
@@ -198,6 +201,40 @@ export class AppModule {}
 **아직 지원하지 않는 것:** 다른 드라이버(MySQL, sql.js, ...), TLS(`ssl`), `false`가 아닌 `synchronize`와 `logging`, 이름 있는 데이터 소스, `relations`와 `leftJoinAndSelect`(조인한 관계의 엔티티), cascade, eager·lazy 관계, `@ManyToMany`, `@DeleteDateColumn`, 컬럼 `transformer`, `upsert`, `softDelete`, `remove`, `transaction()`, `DataSource.getRepository()`(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#typeorm)).
 
 차등 테스트 앱 여섯 개가 두 모드에서 확인합니다. `orm-typeorm-basic`(검사 27개), `-root`(7), `-read`(49), `-write`(39), `-migrate`(6), `-qb`(50)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다. typeorm 0.3.31과 pg 8.21.0은 저장소 밖의 짝 실행으로 확인했습니다.
+
+## @prisma/client {#prisma-client}
+
+M14부터(`main`, 아직 배포 전): prisma-client-js 생성기를 쓰는 Prisma 7.10.1, `@prisma/adapter-pg`를 거친 Postgres. 바이너리는 생성된 클라이언트가 WebAssembly로 싣는 Prisma 자체의 쿼리 컴파일러 Rust crate를 클라이언트의 엔진 해시 그대로 엔진에 링크해 쿼리마다 컴파일하고, 그 계획을 클라이언트와 adapter-pg처럼 런타임의 node-pg 클라이언트 위에서 실행합니다. 차등 테스트는 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블을 비교합니다([방법](./verification#a-database)). 그때부터 nest-ultrafast를 소스에서 빌드하려면 Rust 1.89가 필요합니다.
+
+```ts [difftest/apps/orm-prisma-read/src/prisma.service.ts]
+@Injectable()
+export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+  constructor(config: ConfigService) {
+    const connectionString = config.getOrThrow<string>('DATABASE_URL');
+    super({
+      adapter: new PrismaPg({ connectionString, max: 4 }),
+    });
+  }
+
+  async onModuleInit() {
+    await this.$connect();
+  }
+
+  async onModuleDestroy() {
+    await this.$disconnect();
+  }
+}
+```
+
+- `super({ adapter: new PrismaPg(options) })`(연결 문자열, 또는 `connectionString`, `host`, `port`, `user`, `password`, `database`, `max`)로 `PrismaClient`를 상속하는 애플리케이션 클래스, 인스턴스 하나, `$connect()`와 `$disconnect()`;
+- 모델 액션의 `await`, 또는 async 함수가 반환하는 쿼리: `findUnique`, `findUniqueOrThrow`, `findFirst`, `findFirstOrThrow`, `findMany`, `count`, `aggregate`, `groupBy`, `create`, `createMany`, `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete`, `deleteMany`. `where`(스칼라·관계 필터), `select`, `include`, `omit`, `orderBy`, `cursor`, `distinct`, `take`, `skip`, 중첩 쓰기와 `increment`/`decrement`/`multiply`/`divide`. 클라이언트의 값 생성기 `now()`, `@updatedAt`, `uuid()`, `cuid()`. Decimal과 Bytes 값;
+- `e.code`, `e.meta`, `e.clientVersion`, `e.name`과 함께 쓰는 `e instanceof Prisma.PrismaClientKnownRequestError`;
+- raw SQL: 태그로 쓰거나 `Prisma.sql` 값을 받는 `$queryRaw`와 `$executeRaw`, `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.sql`, `Prisma.join`, `Prisma.raw`;
+- 인터랙티브 트랜잭션: `$transaction(async (tx) => ..., { isolationLevel, maxWait, timeout })`. 콜백은 그 자리에 쓴 화살표 함수이고, `tx`는 `Prisma.TransactionClient` 타입의 다른 메서드로 넘길 수 있습니다.
+
+**아직 지원하지 않는 것:** `prisma-client`(TypeScript) 생성기, 다른 `PrismaClient` 옵션과 어댑터, `PrismaClient`를 직접 쓰는 것, `$extends`와 다른 `$` 메서드, `$transaction([...])`, 중첩 `tx.$transaction()`, `Promise.all([...])` 안의 쿼리나 await하지 않는 쿼리, BigInt 결과, Prisma 오류의 메시지를 읽거나 출력하기, Prisma 6 이하(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#prisma)).
+
+차등 테스트 앱 네 개가 두 모드에서 확인합니다. `orm-prisma-read`(검사 36개), `-relations`(62), `-write`(56), `-tx`(27)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

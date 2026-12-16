@@ -15,6 +15,8 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 0.7.0(M13)부터 [TypeORM을 통한 Postgres](#typeorm)는 `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3**, **node-pg 8.23.1**과 **PostgreSQL 18.7**(npm `embedded-postgres`, 로컬과 CI에서 같은 서버)에 대고 비교합니다. 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블 내용입니다. scrape-dojo가 설치하는 버전인 TypeORM 0.3.31과 pg 8.21.0도 저장소 밖의 짝 실행으로 비교했습니다.
 
+`main`의 M14부터 [Prisma 7](#prisma)은 **Prisma 7.10.1**(`@prisma/client`, `prisma`, `@prisma/adapter-pg`, prisma-client-js 생성기)과 node-pg 8.23.1로 같은 PostgreSQL 18.7에 대고 같은 세 가지로 비교합니다. 쿼리 컴파일러는 7.10.1 클라이언트가 싣는 엔진(`d1b3f37`)의 Prisma 자체 crate이므로 그 계획은 구조상 Prisma의 것입니다. 그 주변의 클라이언트 TypeScript는 포팅했고, 문장 로그가 그 포팅을 확인합니다.
+
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
 | 확인하는 것 | 범위 |
@@ -102,9 +104,16 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **쿼리 매개변수는 호출 뒤 마이크로태스크 하나 뒤에 읽습니다.** node-pg는 몇 마이크로태스크 뒤에 읽습니다. 그 사이에 다른 promise 체인이 바꾼 것만 다릅니다.
 - **typeorm 0.3.x와 1.x는 다섯 가지 형태에서 다르고, 바이너리는 설치된 메이저를 따릅니다**: `where` 안의 `undefined`나 `null`(1.x는 throw, 0.3.x는 조건을 뺌), id 하나의 `whereInIds()`(`= $1` 대 `IN ($1)`), 마이그레이션 전의 `hasTable()`(매개변수 대 이름을 넣은 문장), 빌더의 `select()`가 이름 붙인 컬럼의 순서, 선택 별칭에 대한 `ORDER BY`의 따옴표.
 
+`main`에서(M14, 아직 배포 전):
+
+- **범위 밖의 Prisma 쿼리는 문장을 실행하기 전에 로그를 남기는 500으로 응답합니다**: `include`나 `omit`과 함께 쓴 `select`, JSON 값이나 `Date`가 아닌 값(NaN, 잘못된 `Date`, 클래스 인스턴스), Prisma가 `relationJoins` 프리뷰 기능에서만 만드는 메모리 내 연산이 있는 계획, Prisma가 여러 덩어리로 나눌 문장(매개변수 32766개 초과), `cuid(2)`, `ulid()`, `nanoid()`, 그리고 쿼리 컴파일러가 거부하는 쿼리(호출 위치를 인용하는 텍스트를 가진 Prisma의 `PrismaClientValidationError`).
+- **쿼리 결과의 `BigInt`는 로그를 남기는 500으로 응답합니다.** 런타임에는 `bigint`가 없습니다. 그런 행을 그대로 반환하면 Node에서도 500입니다(`JSON.stringify`가 throw). 필드를 변환하거나 빼는 코드는 Node에서 200, 여기서는 500입니다. 그 필드를 select하지 않거나 `omit`하세요.
+- **Prisma 오류는 코드와 meta는 그대로, 텍스트는 아닙니다.** `PrismaClientKnownRequestError`의 `code`, `meta`, `clientVersion`, `name`과 `JSON.stringify`는 정확합니다. 메시지는 호출 위치를 밝히므로(``Invalid `prisma.user.update()` invocation``) `e.message`, `String(e)`, `e.stack`을 읽거나 오류를 출력하면 로그를 남기는 500으로 응답하고, 처리되지 않은 오류는 Nest의 500으로 응답하되 `ExceptionsHandler` 항목 대신 바이너리 자신의 로그 줄을 씁니다.
+- **raw SQL은 `bigint`와 배열에서 멈춥니다.** `int8` 컬럼(`COUNT(*)`), 배열 컬럼과 리스트 매개변수(`Prisma.join`을 쓰세요), `bigint`, `Decimal`, 바이트 매개변수, `Prisma.empty`는 로그를 남기는 500으로 응답합니다.
+- **트랜잭션의 타이머는 Node에서나 여기서나 벽시계 시간입니다.** timeout의 `ROLLBACK`이 가는 중에 `tx`로 보낸 쿼리는 즉시 P2028을 throw합니다. Node는 롤백을 먼저 기다립니다. 같은 오류가 더 일찍 나는 것입니다. 만료된 트랜잭션의 P2028은 시간 길이인 `timeTaken`을 담은 `meta`를 가지며, 그것을 읽으면 로그를 남기는 500으로 응답합니다.
 ## Postgres와 TypeORM {#typeorm}
 
-0.7.0(M13)부터, [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 소유자의 결정을 기다리며 전부 거부합니다([로드맵](./roadmap#m13)).
+0.7.0(M13)부터, [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 [따로 정리](#prisma)했습니다.
 
 | 영역 | 지원 | 거부 |
 | --- | --- | --- |
@@ -113,7 +122,20 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 | 엔티티 | `@Entity`, `@Column`(정수, numeric, 부동소수점, 텍스트, uuid, boolean, date, timestamp, JSON), `@PrimaryColumn`, `@PrimaryGeneratedColumn`(`increment`, `uuid`), `@CreateDateColumn`, `@UpdateDateColumn`, `@ManyToOne`/`@OneToMany`/`@OneToOne`, `@JoinColumn`, `@Index`/`@Unique`/`@Check` | 엔티티의 메서드·접근자·생성자·기반 클래스, eager·lazy 관계, `@ManyToMany`, `@DeleteDateColumn`, `@VersionColumn`, `@RelationId`, `transformer`, enum과 `simple-json` 컬럼, 리터럴이 아닌 기본값 |
 | 리포지토리 | `forFeature()`, `@InjectRepository()`. `select`, `where`와 그 연산자, `order`, `skip`, `take`를 받는 `find*`, `count*`, `exists*`. `create`, `merge`, `save`, `insert`, `update`, `delete` | `upsert`, `softDelete`, `restore`, `remove`, `increment`, `preload`(빌드). `relations`, cascade, `save()`의 배열과 복합 키(호출할 때) |
 | 쿼리 빌더 | `createQueryBuilder()`. `select`, `addSelect`, `:name`/`:...list`를 쓰는 `where`/`andWhere`/`orWhere` 문자열, `setParameter(s)`, 주 별칭의 관계에 대한 `innerJoin`/`leftJoin`, `orderBy`, `skip`/`take`/`limit`/`offset`, `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, `execute()`를 쓰는 빌더 `insert`/`update`/`delete` | `leftJoinAndSelect`, `innerJoinAndSelect`, `groupBy`, `having`, `getQuery`, `new Brackets()`(빌드). `where` 객체, 엔티티 클래스·테이블·조인한 별칭의 관계에 대한 조인, `getMany()`의 조인한 별칭(호출할 때) |
-| Prisma | 아직 없음 | 소유자가 정할 때까지 모든 형태 |
+
+## Prisma 7 {#prisma}
+
+M14부터 `main`에서(아직 배포 전), `@prisma/adapter-pg`를 거쳐 Postgres를 쓰는 [`@prisma/client`](./packages#prisma-client) 7.10.1. 모든 쿼리는 클라이언트의 엔진 해시 그대로 바이너리에 링크한 Prisma 자체의 쿼리 컴파일러가 컴파일하고, 7.10.1 클라이언트와 adapter-pg처럼 실행합니다. 다른 엔진으로 도는 Prisma 6.x와 5.x는 버전으로 거부합니다.
+
+| 영역 | 지원 | 거부 |
+| --- | --- | --- |
+| 클라이언트 | prisma-client-js 생성기의 클라이언트, datasource `postgresql`. `super({ adapter: new PrismaPg(options) })`로 `PrismaClient`를 상속하는 애플리케이션 클래스, 인스턴스 하나. `$connect()`, `$disconnect()` | `prisma-client` 생성기, 프리뷰 기능, 다른 `PrismaClient` 옵션(`log`, `omit`, ...)과 어댑터, `PrismaClient`를 직접 쓰는 것, `$extends`, `$on`과 다른 `$` 메서드, 다른 클라이언트 버전, Prisma 6 이하(빌드) |
+| 조회 | `findUnique`, `findFirst`(와 그 `OrThrow` 형태), `findMany`, `count`, `aggregate`, `groupBy`. 스칼라·관계 필터를 받는 `where`, 깊이에 상관없는 `select`, `include`, `omit`, `_count`, `orderBy`(관계의 필드도), `cursor`, `distinct`, `take`, `skip`. DateTime, Json, enum, Decimal, Bytes | `include`와 함께 쓴 `select`, BigInt 결과, `relationJoins`가 필요한 계획(호출할 때) |
+| 쓰기 | 중첩 쓰기, `increment`/`decrement`/`multiply`/`divide`, 클라이언트의 내부 트랜잭션, `now()`, `@updatedAt`, `uuid()`, `cuid()`를 포함한 `create`, `createMany`, `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete`, `deleteMany` | `cuid(2)`, `ulid()`, `nanoid()`, 덩어리로 나뉘는 문장(호출할 때) |
+| 쿼리 | 호출한 곳에서 await하거나 async 함수가 반환 | await하지 않음, `Promise.all([...])` 안, 펼침이나 더 많은 인자(빌드) |
+| 오류 | `e instanceof Prisma.PrismaClientKnownRequestError`, `e.code`, `e.meta`, `e.clientVersion`, `e.name` | 메시지, `String(e)`, `e.stack`, 출력(호출할 때). `'code' in e`(빌드) |
+| raw SQL | 태그로 쓰거나 `Prisma.sql`을 받는 `$queryRaw`/`$executeRaw`, `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.sql`, `Prisma.join`, `Prisma.raw` | `int8`과 배열 컬럼, 리스트·bigint·Decimal·바이트 매개변수, `Prisma.empty`(호출할 때) |
+| 트랜잭션 | await하거나 반환하는 `$transaction(callback, options)`, 콜백은 그 자리에 쓴 화살표 함수(`async`든 아니든, 매개변수 최대 하나), `isolationLevel`, `maxWait`, `timeout`. `Prisma.TransactionClient` 타입의 메서드로 넘기는 `tx` | `$transaction([...])`, `tx.$transaction()`, 자기 메서드의 변수에 대입하거나 메서드가 다시 대입하는 변수를 읽는 콜백(빌드). `Snapshot`과 잘못된 옵션(호출할 때) |
 
 ## JavaScript 표준 라이브러리 {#standard-library}
 
@@ -131,4 +153,4 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma, [위](#typeorm)에 없는 TypeORM, 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 아홉 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 열 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.

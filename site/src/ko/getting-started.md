@@ -139,13 +139,13 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 44개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
+결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 48개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
 
-**언제 쓰나.** [벤치마크](./benchmarks)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다.
+**언제 쓰나.** [벤치마크](./benchmarks)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다. Prisma를 호출하는 앱은 Prisma의 쿼리 컴파일러 crate도 컴파일합니다. `hello-world`의 생성된 프로젝트를 콜드 릴리스 빌드하면 그것 없이 18초, 그것과 함께 65초였습니다(Apple M5, `1cd787d`).
 
 ## 소스에서 빌드 {#from-source}
 
-기여자와 `--native`를 위한 방법입니다. 저장소를 클론하고, Node 쪽 의존성(프론트엔드용 TypeScript 6.0.3과 테스트 애플리케이션용 NestJS)을 설치한 뒤 CLI와 엔진을 빌드합니다. 이때 한 번 **Rust 1.88** 이상(워크스페이스의 `rust-version`이며 CI에서 확인합니다)이 필요합니다.
+기여자와 `--native`를 위한 방법입니다. 저장소를 클론하고, Node 쪽 의존성(프론트엔드용 TypeScript 6.0.3과 테스트 애플리케이션용 NestJS)을 설치한 뒤 CLI와 엔진을 빌드합니다. 이때 한 번 **Rust 1.89** 이상(워크스페이스의 `rust-version`이며, M14의 Prisma 쿼리 컴파일러 때문에 1.88에서 올라갔고, CI에서 확인합니다)이 필요합니다.
 
 ```bash
 git clone https://github.com/junjuny0227/nest-ultrafast.git
