@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(`main`, 아직 배포 전) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ export class AppModule {}
 
 ## @nestjs/typeorm {#nestjs-typeorm}
 
-`main`에서 완료, 아직 배포 전(M13), postgres 드라이버만. TypeORM은 node-pg 위에서 돌기 때문에, 런타임에는 node-pg 8이 보내는 것을 보내고 그 타입 파서처럼 값을 읽는 Postgres 클라이언트가 있고, 앱이 설치한 TypeORM 1.1.3이나 0.3.31이 만드는 그대로 TypeORM의 문장을 만듭니다. 차등 테스트는 응답, 각 쪽이 Postgres로 보낸 모든 문장, 끝난 뒤의 테이블 내용을 비교합니다([방법](./verification#a-database)).
+0.7.0(M13)부터, postgres 드라이버만. TypeORM은 node-pg 위에서 돌기 때문에, 런타임에는 node-pg 8이 보내는 것을 보내고 그 타입 파서처럼 값을 읽는 Postgres 클라이언트가 있고, 앱이 설치한 TypeORM 1.1.3이나 0.3.31이 만드는 그대로 TypeORM의 문장을 만듭니다. 차등 테스트는 응답, 각 쪽이 Postgres로 보낸 모든 문장, 끝난 뒤의 테이블 내용을 비교합니다([방법](./verification#a-database)).
 
 ```ts [difftest/apps/orm-typeorm-read/src/app.module.ts]
 @Module({

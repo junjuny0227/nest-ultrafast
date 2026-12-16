@@ -13,7 +13,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 0.6.0(M12)부터 nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
 
-`main`에서, 아직 배포 전(M13), [TypeORM을 통한 Postgres](#typeorm)는 `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3**, **node-pg 8.23.1**과 **PostgreSQL 18.7**(npm `embedded-postgres`, 로컬과 CI에서 같은 서버)에 대고 비교합니다. 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블 내용입니다. scrape-dojo가 설치하는 버전인 TypeORM 0.3.31과 pg 8.21.0도 저장소 밖의 짝 실행으로 비교했습니다.
+0.7.0(M13)부터 [TypeORM을 통한 Postgres](#typeorm)는 `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3**, **node-pg 8.23.1**과 **PostgreSQL 18.7**(npm `embedded-postgres`, 로컬과 CI에서 같은 서버)에 대고 비교합니다. 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블 내용입니다. scrape-dojo가 설치하는 버전인 TypeORM 0.3.31과 pg 8.21.0도 저장소 밖의 짝 실행으로 비교했습니다.
 
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
@@ -91,7 +91,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **바이너리가 담지 못하는 배열과 JSON**: 콜백이 배열을 줄인 `map()`(V8은 구멍을 남김), 1,000단계보다 깊게 중첩된 `flat()`과 `JSON.stringify`, 주입된 인스턴스의 `Object.keys`는 로그를 남기는 500입니다.
 - **nest-ultrafast가 재현하는 범위 밖의 Node 내장 기능**: md5, sha1, sha224, sha256, sha384, sha512 밖의 해시 알고리즘, 호스트에 IDNA가 필요한 URL과 모든 `file:` URL, `Buffer`·`URL`·`URLSearchParams`의 속성 대입, `URL`이나 `Hash`의 `console.log`, Node 자체 오류(`ERR_INVALID_ARG_TYPE`, 잡거나 `instanceof`로 확인하는 것은 됨)의 텍스트 읽기는 로그를 남기는 500입니다. 무작위 값(`randomBytes`, `randomUUID`)은 본래 다릅니다.
 
-`main`에서, 아직 배포 전(M13):
+0.7.0(M13)부터:
 
 - **시작할 때 닿지 않는 데이터베이스는 시작을 바로 끝냅니다.** @nestjs/typeorm은 드라이버 오류의 스택과 함께 `Unable to connect to the database. Retrying (1)...`을 로그로 남기고, `retryDelay`(3000) ms마다 `retryAttempts`(9)번 다시 시도한 뒤 실패합니다. 바이너리는 첫 연결 실패에서 자기 줄(`nest-ultrafast: creating DataSource threw ...: a database that cannot be reached at startup (...)`)과 종료 상태 1로 멈춥니다. 비밀번호가 설정되지 않았는데 서버가 비밀번호를 요구하는 경우(node-pg는 `~/.pgpass`를 읽음)와 trust, cleartext, MD5, SCRAM-SHA-256 밖의 인증 방식도 같은 식으로 거부합니다.
 - **빌드가 읽지 못한 TypeORM 옵션은 시작할 때 확인합니다.** `forRootAsync()` 팩토리가 돌려주는 것은 `DataSource`를 만들 때 확인합니다. 다른 `type`, `false`가 아닌 `synchronize`나 `logging`, TLS(`ssl`), `extra`, 쿼리 매개변수가 있는 URL(`?sslmode=require`), 소켓, 주소와 자격 증명 밖의 node-pg 변수(`disable`이 아닌 `PGSSLMODE`, `PGAPPNAME`, ...), 빌드가 읽지 않은 엔티티나 마이그레이션은 그 옵션을 밝히는 `nest-ultrafast: creating DataSource threw ...`와 종료 상태 1로 시작을 끝냅니다. Node라면 실행합니다.
@@ -104,7 +104,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## Postgres와 TypeORM {#typeorm}
 
-`main`에서, 아직 배포 전(M13), [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 소유자의 결정을 기다리며 전부 거부합니다([로드맵](./roadmap#m13)).
+0.7.0(M13)부터, [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 소유자의 결정을 기다리며 전부 거부합니다([로드맵](./roadmap#m13)).
 
 | 영역 | 지원 | 거부 |
 | --- | --- | --- |

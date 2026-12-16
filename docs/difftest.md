@@ -165,7 +165,7 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71), and the five of M12 (since 0.6.0), `stdlib-strings` (252/252), `stdlib-date`
 (317/317), `stdlib-collections` (387/387), `stdlib-arrays` (670/670) and `stdlib-node`
-(895/895), and the six of M13 (on `main`), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
+(895/895), and the six of M13 (since 0.7.0), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
 (6/6) and `orm-typeorm-qb` (50/50), each count with its statement log and table dump.
 (`difftest/apps/bootstrap-quiet`
@@ -674,7 +674,7 @@ and 895/895 in engine mode with Node 22.22.3 as the oracle).
   `randomUUID`) is compared by its shape with per-case masks. The cases use no URL that
   Node 22's URL parser (ada 2.9) reads differently.
 
-The M13 apps (on `main`, not released yet): Postgres through TypeORM. Each has a
+The M13 apps (since 0.7.0): Postgres through TypeORM. Each has a
 `package.json` of its own (`@nestjs/typeorm` 12.0.3, typeorm 1.1.3, pg 8.23.1; the root
 lockfile lists them), a seed and a database declaration ([above](#a-database)), and
 `TZ=UTC`; each count below includes `[db] statement log` and `[db] table dump`. typeorm

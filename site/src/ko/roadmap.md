@@ -84,7 +84,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## M13: Postgres와 TypeORM {#m13}
 
-소유자가 정한 다섯 실행 중 두 번째, 가능한 한 넓은 Prisma와 TypeORM입니다. TypeORM 쪽은 `main`에서 완료했고 아직 배포 전이며, Prisma는 소유자의 결정을 기다립니다.
+소유자가 정한 다섯 실행 중 두 번째, 가능한 한 넓은 Prisma와 TypeORM입니다. TypeORM 쪽은 완료해 0.7.0으로 배포했고, Prisma는 소유자의 결정을 기다립니다.
 
 31. **node-pg 8처럼 동작하는 런타임 안의 Postgres 클라이언트**: 프로토콜 선택(매개변수가 없으면 simple query, 있으면 `Parse`/`Bind`/`Describe`/`Execute`/`Sync`), SCRAM-SHA-256과 MD5, pg-pool의 재사용과 유휴 시간 제한, pg-types의 파서(`int8`은 문자열, 날짜, JSON, 배열). 서버와 같은 tokio 런타임 하나 위에서 돌기 때문에, 데이터베이스를 기다리는 요청이 있는 동안 다른 요청이 실행됩니다([동작 방식](./how-it-works)).
 32. **postgres 드라이버의 `TypeOrmModule`**(`orm-typeorm-basic`, `orm-typeorm-root`): `forRoot()`/`forRootAsync()`, 타입이나 `@InjectDataSource()`로 주입하는 `DataSource`, `dataSource.query()`, TypeORM의 시작 문장과 종료 시 닫는 풀.

@@ -94,15 +94,15 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `stdlib-collections`(`Map`, `Set`, 살아 있는 순회, `Array.from`) | M12, 0.6.0 | 387/387 |
 | `stdlib-arrays`(콜백을 받는 배열 메서드, V8의 정렬, `Object.*`, `JSON`) | M12, 0.6.0 | 670/670 |
 | `stdlib-node`(`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, 0.6.0 | 895/895 |
-| `orm-typeorm-basic`(`ConfigService`와 URL을 쓰는 `forRootAsync()`, `DataSource.query()`, node-pg의 값 타입) | M13, `main` | 27/27 |
-| `orm-typeorm-root`(`process.env`로 만든 `forRoot()`, `@InjectDataSource()`, 라이프사이클 훅의 쿼리, 종료 시 닫는 풀) | M13, `main` | 7/7 |
-| `orm-typeorm-read`(엔티티, `forFeature()`, `@InjectRepository()`, find 메서드와 연산자) | M13, `main` | 49/49 |
-| `orm-typeorm-write`(`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, `main` | 39/39 |
-| `orm-typeorm-migrate`(마이그레이션 클래스와 `__dirname` glob을 쓰는 `migrationsRun`) | M13, `main` | 6/6 |
-| `orm-typeorm-qb`(쿼리 빌더: select, 조인, 페이지 나누기, 개수, raw 결과, 빌더 쓰기) | M13, `main` | 50/50 |
+| `orm-typeorm-basic`(`ConfigService`와 URL을 쓰는 `forRootAsync()`, `DataSource.query()`, node-pg의 값 타입) | M13, 0.7.0 | 27/27 |
+| `orm-typeorm-root`(`process.env`로 만든 `forRoot()`, `@InjectDataSource()`, 라이프사이클 훅의 쿼리, 종료 시 닫는 풀) | M13, 0.7.0 | 7/7 |
+| `orm-typeorm-read`(엔티티, `forFeature()`, `@InjectRepository()`, find 메서드와 연산자) | M13, 0.7.0 | 49/49 |
+| `orm-typeorm-write`(`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, 0.7.0 | 39/39 |
+| `orm-typeorm-migrate`(마이그레이션 클래스와 `__dirname` glob을 쓰는 `migrationsRun`) | M13, 0.7.0 | 6/6 |
+| `orm-typeorm-qb`(쿼리 빌더: select, 조인, 페이지 나누기, 개수, raw 결과, 빌더 쓰기) | M13, 0.7.0 | 50/50 |
 | **합계** | | **4078/4078** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서 추가됐고, `main` 표시가 있는 앱은 `main`에 있으며 아직 배포 전입니다. `orm-typeorm-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 `4119e9d` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서 추가됐습니다. `orm-typeorm-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 `4119e9d` 기준입니다(macOS arm64, Apple M5, Node.js 26.13.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.

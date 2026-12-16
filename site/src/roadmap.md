@@ -84,7 +84,7 @@ Regular expressions, the scope's sixth part, were not built: they keep a precise
 
 ## M13: Postgres and TypeORM {#m13}
 
-The second of the owner's five runs, Prisma and TypeORM as wide as possible. The TypeORM half is done on `main` and not released yet; Prisma waits for the owner's decision:
+The second of the owner's five runs, Prisma and TypeORM as wide as possible. The TypeORM half is done and released in 0.7.0; Prisma waits for the owner's decision:
 
 31. **A Postgres client in the runtime that behaves like node-pg 8**: its protocol choice (a simple query without parameters, `Parse`/`Bind`/`Describe`/`Execute`/`Sync` with them), SCRAM-SHA-256 and MD5, pg-pool's reuse and idle timeout, pg-types' parsers (`int8` as a string, dates, JSON, arrays), on the one tokio runtime the server uses, so a request waiting for the database lets others run ([how it works](./how-it-works)).
 32. **`TypeOrmModule` with the postgres driver** (`orm-typeorm-basic`, `orm-typeorm-root`): `forRoot()`/`forRootAsync()`, `DataSource` injected by type or `@InjectDataSource()`, `dataSource.query()`, TypeORM's startup statements and the pool closed at shutdown.

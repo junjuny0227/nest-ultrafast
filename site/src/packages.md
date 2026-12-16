@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Nine are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), and `@nestjs/typeorm` with Postgres since M13 (on `main`, not released yet). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Nine are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), and `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -164,7 +164,7 @@ Since 0.5.0 (M11), with passport 0.7, passport-jwt 4 and passport-local 1. A str
 
 ## @nestjs/typeorm
 
-On `main`, not released yet (M13), with the postgres driver only. TypeORM runs on node-pg, so the runtime has a Postgres client that sends what node-pg 8 sends and reads values as its type parsers do, and builds TypeORM's statements as TypeORM 1.1.3 or 0.3.31 builds them, whichever the app installs. The difftest compares the responses, every statement each side sent to Postgres and the tables' contents afterwards ([how](./verification#a-database)).
+Since 0.7.0 (M13), with the postgres driver only. TypeORM runs on node-pg, so the runtime has a Postgres client that sends what node-pg 8 sends and reads values as its type parsers do, and builds TypeORM's statements as TypeORM 1.1.3 or 0.3.31 builds them, whichever the app installs. The difftest compares the responses, every statement each side sent to Postgres and the tables' contents afterwards ([how](./verification#a-database)).
 
 ```ts [difftest/apps/orm-typeorm-read/src/app.module.ts]
 @Module({

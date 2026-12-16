@@ -13,7 +13,7 @@ The [difftest](./verification) compares with **NestJS 12.6.3** on `@nestjs/platf
 
 Since 0.6.0 (M12), the [JavaScript standard library calls](#standard-library) nest-ultrafast runs are compared with **Node 26** (V8 14.6, Unicode 18.0), the Node the difftest's real Nest runs on, by generated inputs in Rust tests and by the `stdlib-*` difftest apps. Where V8 or Node behaves differently by version, the binary follows Node 26: `Array.prototype.sort` of fewer than 8 elements calls the comparator with the pairs of V8 14.6's binary insertion, where Node 22 and 24 (V8 12.4 and 13.6) run TimSort's runs and call it with other pairs (the order is the same for a consistent comparator); `toUpperCase`/`toLowerCase` use Unicode 18.0's mappings (Node 22 has Unicode 17.0's); `new URLSearchParams(null)` is `null=`. CI runs Node 22, so its tests and cases avoid those inputs.
 
-On `main`, not released yet (M13), [Postgres through TypeORM](#typeorm) is compared with `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3** and **node-pg 8.23.1** against **PostgreSQL 18.7** (npm `embedded-postgres`, the same server locally and in CI): the responses, every statement each side sent and the tables' contents afterwards. TypeORM 0.3.31 and pg 8.21.0, the versions scrape-dojo installs, were compared too, in pair runs outside the repository.
+Since 0.7.0 (M13), [Postgres through TypeORM](#typeorm) is compared with `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3** and **node-pg 8.23.1** against **PostgreSQL 18.7** (npm `embedded-postgres`, the same server locally and in CI): the responses, every statement each side sent and the tables' contents afterwards. TypeORM 0.3.31 and pg 8.21.0, the versions scrape-dojo installs, were compared too, in pair runs outside the repository.
 
 Since 0.2.1, the build checks Nest core where the app calls `NestFactory.create()`, the same way it checks a [supported package](./packages#version-policy): each accepts the tested version up to the next major (for a 0.x package, the next minor).
 
@@ -91,7 +91,7 @@ Since 0.6.0 (M12):
 - **Arrays and JSON past what the binary holds**: `map()` of an array its callback shortened (V8 leaves holes), `flat()` and `JSON.stringify` nested deeper than 1,000, `Object.keys` of an injected instance answer a logged 500.
 - **Node's built-ins past what nest-ultrafast reproduces**: hash algorithms other than md5, sha1, sha224, sha256, sha384 and sha512, URLs whose host needs IDNA and every `file:` URL, assigning a property of a `Buffer`, `URL` or `URLSearchParams`, `console.log` of a `URL` or `Hash`, and reading the text of Node's own errors (`ERR_INVALID_ARG_TYPE`, which can still be caught and tested with `instanceof`) answer a logged 500. Random values (`randomBytes`, `randomUUID`) differ by nature.
 
-On `main`, not released yet (M13):
+Since 0.7.0 (M13):
 
 - **A database that cannot be reached at startup ends the start at once.** @nestjs/typeorm logs `Unable to connect to the database. Retrying (1)...` with the driver error's stack, retries `retryAttempts` (9) times every `retryDelay` (3000) ms, and then fails. The binary stops at the first failed connection with its own line (`nest-ultrafast: creating DataSource threw ...: a database that cannot be reached at startup (...)`) and exit status 1. A server that asks for a password when none is configured (node-pg would read `~/.pgpass`), and an authentication method other than trust, cleartext, MD5 and SCRAM-SHA-256, are refused the same way.
 - **TypeORM options the build could not read are checked at startup.** What a `forRootAsync()` factory returns is checked when the `DataSource` is created: another `type`, `synchronize` or `logging` not `false`, TLS (`ssl`), `extra`, a URL with query parameters (`?sslmode=require`), a socket, node-pg variables beyond the address and credentials (`PGSSLMODE` other than `disable`, `PGAPPNAME`, ...), entities or migrations the build did not read: the start ends with `nest-ultrafast: creating DataSource threw ...` naming the option, exit status 1. Node would run them.
@@ -104,7 +104,7 @@ On `main`, not released yet (M13):
 
 ## Postgres and TypeORM {#typeorm}
 
-On `main`, not released yet (M13), with [`@nestjs/typeorm`](./packages#nestjs-typeorm) and the postgres driver. The binary talks to Postgres itself, as node-pg 8 does, and builds TypeORM's statements as the installed TypeORM (0.3.x or 1.x) does. Prisma is refused entirely, pending the owner's decision ([roadmap](./roadmap#m13)).
+Since 0.7.0 (M13), with [`@nestjs/typeorm`](./packages#nestjs-typeorm) and the postgres driver. The binary talks to Postgres itself, as node-pg 8 does, and builds TypeORM's statements as the installed TypeORM (0.3.x or 1.x) does. Prisma is refused entirely, pending the owner's decision ([roadmap](./roadmap#m13)).
 
 | Area | Supported | Refused |
 | --- | --- | --- |

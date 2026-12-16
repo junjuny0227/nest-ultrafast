@@ -94,15 +94,15 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `stdlib-collections` (`Map`, `Set`, live iteration, `Array.from`) | M12, 0.6.0 | 387/387 |
 | `stdlib-arrays` (array methods with callbacks, V8's sort, `Object.*`, `JSON`) | M12, 0.6.0 | 670/670 |
 | `stdlib-node` (`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, 0.6.0 | 895/895 |
-| `orm-typeorm-basic` (`forRootAsync()` with `ConfigService` and a URL, `DataSource.query()`, node-pg's value types) | M13, `main` | 27/27 |
-| `orm-typeorm-root` (`forRoot()` from `process.env`, `@InjectDataSource()`, queries in lifecycle hooks, the pool closed at shutdown) | M13, `main` | 7/7 |
-| `orm-typeorm-read` (entities, `forFeature()`, `@InjectRepository()`, the find methods and operators) | M13, `main` | 49/49 |
-| `orm-typeorm-write` (`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, `main` | 39/39 |
-| `orm-typeorm-migrate` (`migrationsRun` with migration classes and a `__dirname` glob) | M13, `main` | 6/6 |
-| `orm-typeorm-qb` (query builders: selects, joins, paging, counts, raw results, builder writes) | M13, `main` | 50/50 |
+| `orm-typeorm-basic` (`forRootAsync()` with `ConfigService` and a URL, `DataSource.query()`, node-pg's value types) | M13, 0.7.0 | 27/27 |
+| `orm-typeorm-root` (`forRoot()` from `process.env`, `@InjectDataSource()`, queries in lifecycle hooks, the pool closed at shutdown) | M13, 0.7.0 | 7/7 |
+| `orm-typeorm-read` (entities, `forFeature()`, `@InjectRepository()`, the find methods and operators) | M13, 0.7.0 | 49/49 |
+| `orm-typeorm-write` (`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, 0.7.0 | 39/39 |
+| `orm-typeorm-migrate` (`migrationsRun` with migration classes and a `__dirname` glob) | M13, 0.7.0 | 6/6 |
+| `orm-typeorm-qb` (query builders: selects, joins, paging, counts, raw results, builder writes) | M13, 0.7.0 | 50/50 |
 | **total** | | **4078/4078** |
 
-The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0; those marked `main` are on `main` and not released yet. Each `orm-typeorm-*` count includes its [statement log and table dump](#a-database). The numbers are at `4119e9d` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0. Each `orm-typeorm-*` count includes its [statement log and table dump](#a-database). The numbers are at `4119e9d` (macOS arm64, Apple M5, Node.js 26.13.0). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 16/16 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
