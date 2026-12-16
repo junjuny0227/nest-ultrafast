@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
-- **지금 실행하는 것.** 차등 테스트 앱 38개 모두가 엔진 모드에서 실제 Nest와 일치하고(`74bf5e1`에서 3900/3900 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개 포함), 연결 오류 16개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 51개, 애플리케이션 `Logger` 줄 비교 8개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
+- **지금 실행하는 것.** 차등 테스트 앱 44개 모두가 엔진 모드에서 실제 Nest와 일치하고(`4119e9d`에서 4078/4078 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개, `main`의 M13 Postgres·TypeORM 앱 여섯 개 포함), 연결 오류 16개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 51개, 애플리케이션 `Logger` 줄 비교 8개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
 - **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
@@ -153,6 +153,8 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 | `serializer.rs` | `ClassSerializerInterceptor`(class-transformer의 `instanceToPlain`) |
 | `middleware.rs`, `packages/` | 라우트 뒤의 Express 레이어 스택, 지원하는 패키지(M11부터 jsonwebtoken의 HMAC 이식과 passport의 전략, `packages::call`로 호출) |
 | `signal.rs` | `app.enableShutdownHooks()` |
+| `io.rs` | (M13, `main`) 서버와 함께 쓰는 프로세스의 tokio 런타임 하나, 번역된 코드가 realm 밖에서 기다리는 I/O |
+| `pg/` | (M13, `main`) node-pg 8.23.1처럼 동작하는 Postgres 클라이언트: 프로토콜 선택, SCRAM-SHA-256과 MD5, pg-pool, pg-types의 파서와 `prepareValue`. `packages/typeorm/`이 그 위에서 TypeORM의 문장을 만듭니다 |
 
 ### JavaScript 의미를 런타임에 두는 이유 {#why-javascript-semantics-live-in-the-runtime}
 
@@ -172,9 +174,9 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 
 M3부터 `await`은 실제로 실행을 멈춥니다. promise는 마이크로태스크 큐 위에서 ECMAScript의 작업 순서를 따릅니다. `Promise.all` 안의 비동기 호출 세 개는 Node에서처럼 각 `await`에서 교차하고, 그중 둘에서 읽고-await하고-쓰는 코드는 Node와 똑같이 갱신 하나를 잃으며, `return promise`는 `return await promise`보다 두 작업 늦게 settle됩니다.
 
-Node는 이벤트 루프 콜백 하나를 실행한 뒤 다음 콜백 전에 마이크로태스크 큐를 비웁니다. 번역된 핸들러가 await하는 것 중 I/O를 기다리는 것은 없으므로, **realm lock**은 이런 콜백 하나 동안 유지됩니다. 디스패처가 잠금을 잡고, 핸들러를 호출하고, 마이크로태스크 큐가 빌 때까지 실행하고, 응답을 직렬화합니다. Node에서처럼 서로 다른 연결의 요청은 끼어들지 않습니다. HTTP 파싱, 본문 파싱, 라우팅, 응답 쓰기는 여전히 tokio 런타임에서 병렬로 실행됩니다.
+Node는 이벤트 루프 콜백 하나를 실행한 뒤 다음 콜백 전에 마이크로태스크 큐를 비웁니다. **realm lock**은 이런 콜백 하나 동안 유지됩니다. 디스패처가 잠금을 잡고, 핸들러를 호출하고, 마이크로태스크 큐가 빌 때까지 실행하고, 응답을 직렬화합니다. Node에서처럼 서로 다른 연결의 요청은 끼어들지 않습니다. HTTP 파싱, 본문 파싱, 라우팅, 응답 쓰기는 여전히 tokio 런타임에서 병렬로 실행됩니다.
 
-지금까지 유일한 실제 대기는 타이머 `await new Promise(resolve => setTimeout(resolve, ms))`입니다. 타이머를 기다리는 핸들러는 잠금을 쥐고 있지 않으므로, Node의 이벤트 루프에서처럼 그동안 다른 요청이 실행됩니다.
+실제 대기는 타이머(`await new Promise(resolve => setTimeout(resolve, ms))`)와, M13(`main`)부터 데이터베이스 쿼리입니다. 어느 쪽을 기다리는 핸들러도 잠금을 쥐고 있지 않으므로, Node의 이벤트 루프에서처럼 그동안 다른 요청이 실행됩니다. 쿼리의 네트워크 부분은 realm 없이 tokio 런타임에서 돌고, 응답은 realm을 잡고 promise를 settle하고 마이크로태스크 큐를 비우는 이벤트 루프 콜백 하나로 돌아옵니다.
 
 ## 패키지 {#packages}
 

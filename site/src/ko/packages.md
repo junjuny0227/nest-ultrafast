@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 여덟 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 아홉 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(`main`, 아직 배포 전) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -17,8 +17,9 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/swagger` | `>=12.1.3 <13.0.0` | 없음: 데코레이터는 메타데이터만 기록하고, 빌드는 이를 빼고 만듭니다 |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0`(jws와 jwa는 jsonwebtoken 자신의 범위를 따름) |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`. 전략 `passport-jwt` `>=4.0.1 <5.0.0`(`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`)과 `passport-local` `>=1.0.0 <2.0.0`(`passport-strategy` `>=1.0.0 <2.0.0`) |
+| `@nestjs/typeorm` | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` 또는 `>=1.1.3 <2.0.0`(둘이 다른 곳에서 바이너리는 설치된 메이저를 따름), `pg` `>=8.21.0 <9.0.0`(바이너리가 node-pg 8.23.1처럼 Postgres와 직접 통신) |
 
-그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다.
+그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma(`@prisma/client`)도 마찬가지입니다. 소유자가 Prisma의 쿼리 컴파일러를 네이티브 crate로 실행할지 정할 때까지 그 호출은 진단으로 남습니다([로드맵](./roadmap#m13)).
 
 ## 버전 정책 {#version-policy}
 
@@ -160,6 +161,43 @@ export class AppModule {}
 **아직 지원하지 않는 것:** 다른 전략(OAuth, API 키, passport-anonymous), 이름 없는 `AuthGuard()`, 여러 전략의 `AuthGuard([...])`, `PassportModule.registerAsync()`, `'user'`가 아닌 `property`, `jwtFromRequest`로 쓰는 애플리케이션 함수, `getRequest()`, `getResponse()`, `getAuthenticateOptions()` 바꾸기, `handleRequest`의 `context` 읽기([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport 자신의 `session` 전략은 실행 시점에 거부합니다.
 
 `difftest/apps/passport`(케이스 121개, 두 모드)와 `difftest/startup.mjs` 시나리오 두 개가 이를 확인합니다.
+
+## @nestjs/typeorm {#nestjs-typeorm}
+
+`main`에서 완료, 아직 배포 전(M13), postgres 드라이버만. TypeORM은 node-pg 위에서 돌기 때문에, 런타임에는 node-pg 8이 보내는 것을 보내고 그 타입 파서처럼 값을 읽는 Postgres 클라이언트가 있고, 앱이 설치한 TypeORM 1.1.3이나 0.3.31이 만드는 그대로 TypeORM의 문장을 만듭니다. 차등 테스트는 응답, 각 쪽이 Postgres로 보낸 모든 문장, 끝난 뒤의 테이블 내용을 비교합니다([방법](./verification#a-database)).
+
+```ts [difftest/apps/orm-typeorm-read/src/app.module.ts]
+@Module({
+  imports: [
+    ConfigModule.forRoot(),
+    TypeOrmModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        type: 'postgres',
+        url: config.getOrThrow<string>('DATABASE_URL'),
+        entities: [Author, Book, BookTag],
+        synchronize: false,
+      }),
+    }),
+    TypeOrmModule.forFeature([Author, Book, BookTag]),
+    LibraryModule,
+  ],
+  controllers: [AuthorsController, BooksController, EdgeController],
+})
+export class AppModule {}
+```
+
+- `TypeOrmModule.forRoot(options)`와 `forRootAsync({ imports, inject, useFactory })`를 한 번, `type: 'postgres'`, `url`(쿼리 매개변수 없이) 또는 `host`, `port`, `username`, `password`, `database`(빠진 것은 node-pg의 기본값과 `PG*` 변수가 채움), `entities: [...]`, 마이그레이션 클래스나 `join(__dirname, '<glob>')`의 `migrations`를 쓰는 `migrationsRun`, `false`인 `synchronize`·`logging`·`autoLoadEntities`, `retryAttempts`/`retryDelay`;
+- 타입이나 `@InjectDataSource()`로 주입하는 `DataSource`와 `dataSource.query(sql, parameters)`;
+- 엔티티 클래스: `@Entity`, `@Column`(정수, numeric, 부동소수점, 텍스트, uuid, boolean, date, timestamp, JSON 타입), `@PrimaryColumn`, `@PrimaryGeneratedColumn`(`increment`, `uuid`), `@CreateDateColumn`, `@UpdateDateColumn`, `@JoinColumn`을 쓰는 `@ManyToOne`/`@OneToMany`/`@OneToOne`, 메타데이터로서의 `@Index`/`@Unique`/`@Check`;
+- `TypeOrmModule.forFeature([...])`와 `@InjectRepository(Entity)`, 그리고 `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy`(`select`, `In`, `Not`, `IsNull`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or`를 쓰는 `where`, `order`, `skip`, `take`)와 `create`, `merge`, `save`, `insert`, `update`, `delete`;
+- `createQueryBuilder(alias?)`와 `select`/`addSelect`, 문자열과 `:name`/`:...list` 매개변수를 쓰는 `where`/`andWhere`/`orWhere`, `setParameter(s)`, 주 별칭의 관계에 대한 `innerJoin`/`leftJoin`, `orderBy`/`addOrderBy`, `skip`/`take`/`limit`/`offset`, `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, 그리고 `execute()`로 끝나는 `insert().values().orIgnore()`, `update().set().where()`, `delete().where()`;
+- `QueryFailedError`, `EntityNotFoundError`와 TypeORM의 다른 오류는 정확히 읽히고(`message`, `name`) 출력되지는 않습니다.
+
+**아직 지원하지 않는 것:** 다른 드라이버(MySQL, sql.js, ...), TLS(`ssl`), `false`가 아닌 `synchronize`와 `logging`, 이름 있는 데이터 소스, `relations`와 `leftJoinAndSelect`(조인한 관계의 엔티티), cascade, eager·lazy 관계, `@ManyToMany`, `@DeleteDateColumn`, 컬럼 `transformer`, `upsert`, `softDelete`, `remove`, `transaction()`, `DataSource.getRepository()`(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#typeorm)).
+
+차등 테스트 앱 여섯 개가 두 모드에서 확인합니다. `orm-typeorm-basic`(검사 27개), `-root`(7), `-read`(49), `-write`(39), `-migrate`(6), `-qb`(50)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다. typeorm 0.3.31과 pg 8.21.0은 저장소 밖의 짝 실행으로 확인했습니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

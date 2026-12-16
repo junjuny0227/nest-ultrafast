@@ -13,6 +13,8 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 0.6.0(M12)부터 nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
 
+`main`에서, 아직 배포 전(M13), [TypeORM을 통한 Postgres](#typeorm)는 `@nestjs/typeorm` 12.0.3, **TypeORM 1.1.3**, **node-pg 8.23.1**과 **PostgreSQL 18.7**(npm `embedded-postgres`, 로컬과 CI에서 같은 서버)에 대고 비교합니다. 응답, 각 쪽이 보낸 모든 문장, 끝난 뒤의 테이블 내용입니다. scrape-dojo가 설치하는 버전인 TypeORM 0.3.31과 pg 8.21.0도 저장소 밖의 짝 실행으로 비교했습니다.
+
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
 | 확인하는 것 | 범위 |
@@ -89,6 +91,30 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **바이너리가 담지 못하는 배열과 JSON**: 콜백이 배열을 줄인 `map()`(V8은 구멍을 남김), 1,000단계보다 깊게 중첩된 `flat()`과 `JSON.stringify`, 주입된 인스턴스의 `Object.keys`는 로그를 남기는 500입니다.
 - **nest-ultrafast가 재현하는 범위 밖의 Node 내장 기능**: md5, sha1, sha224, sha256, sha384, sha512 밖의 해시 알고리즘, 호스트에 IDNA가 필요한 URL과 모든 `file:` URL, `Buffer`·`URL`·`URLSearchParams`의 속성 대입, `URL`이나 `Hash`의 `console.log`, Node 자체 오류(`ERR_INVALID_ARG_TYPE`, 잡거나 `instanceof`로 확인하는 것은 됨)의 텍스트 읽기는 로그를 남기는 500입니다. 무작위 값(`randomBytes`, `randomUUID`)은 본래 다릅니다.
 
+`main`에서, 아직 배포 전(M13):
+
+- **시작할 때 닿지 않는 데이터베이스는 시작을 바로 끝냅니다.** @nestjs/typeorm은 드라이버 오류의 스택과 함께 `Unable to connect to the database. Retrying (1)...`을 로그로 남기고, `retryDelay`(3000) ms마다 `retryAttempts`(9)번 다시 시도한 뒤 실패합니다. 바이너리는 첫 연결 실패에서 자기 줄(`nest-ultrafast: creating DataSource threw ...: a database that cannot be reached at startup (...)`)과 종료 상태 1로 멈춥니다. 비밀번호가 설정되지 않았는데 서버가 비밀번호를 요구하는 경우(node-pg는 `~/.pgpass`를 읽음)와 trust, cleartext, MD5, SCRAM-SHA-256 밖의 인증 방식도 같은 식으로 거부합니다.
+- **빌드가 읽지 못한 TypeORM 옵션은 시작할 때 확인합니다.** `forRootAsync()` 팩토리가 돌려주는 것은 `DataSource`를 만들 때 확인합니다. 다른 `type`, `false`가 아닌 `synchronize`나 `logging`, TLS(`ssl`), `extra`, 쿼리 매개변수가 있는 URL(`?sslmode=require`), 소켓, 주소와 자격 증명 밖의 node-pg 변수(`disable`이 아닌 `PGSSLMODE`, `PGAPPNAME`, ...), 빌드가 읽지 않은 엔티티나 마이그레이션은 그 옵션을 밝히는 `nest-ultrafast: creating DataSource threw ...`와 종료 상태 1로 시작을 끝냅니다. Node라면 실행합니다.
+- **실패하는 마이그레이션은 시작을 끝냅니다.** Node처럼 롤백하고, @nestjs/typeorm이 오류를 로그로 남기고 다시 시도할 곳에서 바이너리는 종료 상태 1로 끝납니다. 마이그레이션은 빌드가 컴파일한 파일에서 옵니다. Node는 디렉터리에 남은 오래된 컴파일 파일도 읽습니다.
+- **UTC 밖의 날짜는 거부합니다.** node-pg는 `date`와 `timestamp`(시간대 없음) 값을 프로세스의 로컬 시간대로 읽고, `Date` 매개변수를 로컬 오프셋으로 씁니다. `Date`의 로컬 시간처럼 둘 다 UTC 시간대에서만 재현하고, 그 밖에는 로그를 남기는 500입니다. `interval`, `point`, `circle` 값, escape 형식의 `bytea`, 클래스 인스턴스나 `Map`인 매개변수도 로그를 남기는 500입니다.
+- **`QueryFailedError`와 `EntityNotFoundError`는 정확히 읽히지만 출력되지 않습니다.** `message`(서버의 텍스트, TypeORM의 텍스트), `name`, `String(e)`는 Node와 같습니다. `Logger`나 `console`로 출력하면 로그를 남기는 500이고, 처리되지 않고 Nest에 닿으면 Nest의 500으로 답하되 `ExceptionsHandler` 항목 대신 바이너리 자신의 로그 줄을 씁니다.
+- **범위 밖의 TypeORM은 호출할 때 로그를 남기는 500으로 답합니다**: 조인이 필요한 find 옵션(`relations`, 관계에 대한 `select`나 `order`, 조인 컬럼에 대한 연산자가 아닌 관계의 `where`), `cache`, `lock`, `transaction`. 관계 값이 있는 쓰기(cascade), 엔티티 배열, 복합 기본 키. `where` 객체나 `Brackets`를 쓰는 빌더, 주 별칭의 관계가 아닌 조인, 조인한 별칭을 선택한 `getMany()`. Postgres의 63자를 넘는 별칭.
+- **쿼리 매개변수는 호출 뒤 마이크로태스크 하나 뒤에 읽습니다.** node-pg는 몇 마이크로태스크 뒤에 읽습니다. 그 사이에 다른 promise 체인이 바꾼 것만 다릅니다.
+- **typeorm 0.3.x와 1.x는 다섯 가지 형태에서 다르고, 바이너리는 설치된 메이저를 따릅니다**: `where` 안의 `undefined`나 `null`(1.x는 throw, 0.3.x는 조건을 뺌), id 하나의 `whereInIds()`(`= $1` 대 `IN ($1)`), 마이그레이션 전의 `hasTable()`(매개변수 대 이름을 넣은 문장), 빌더의 `select()`가 이름 붙인 컬럼의 순서, 선택 별칭에 대한 `ORDER BY`의 따옴표.
+
+## Postgres와 TypeORM {#typeorm}
+
+`main`에서, 아직 배포 전(M13), [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 소유자의 결정을 기다리며 전부 거부합니다([로드맵](./roadmap#m13)).
+
+| 영역 | 지원 | 거부 |
+| --- | --- | --- |
+| 모듈 | `TypeOrmModule.forRoot()`/`forRootAsync()` 한 번, `type: 'postgres'`, `url` 또는 `host`/`port`/`username`/`password`/`database`, `entities: [...]`, 마이그레이션 클래스나 `join(__dirname, '<glob>')`을 쓰는 `migrationsRun`, `false`인 `synchronize`/`logging`/`autoLoadEntities`, `retryAttempts`/`retryDelay` | 다른 드라이버, `ssl`, `extra`, `name`, 두 번째 `forRoot()`, `useClass`/`useExisting`, 엔티티 glob, 작업 디렉터리 기준 마이그레이션 경로(빌드). 팩토리가 돌려주는 목록 밖 옵션, 닿지 않는 데이터베이스(시작) |
+| `DataSource` | 타입이나 `@InjectDataSource()`로 주입, node-pg의 타입으로 `query(sql, parameters)` | `transaction()`, `manager`, `createQueryRunner()`, `getRepository()` |
+| 엔티티 | `@Entity`, `@Column`(정수, numeric, 부동소수점, 텍스트, uuid, boolean, date, timestamp, JSON), `@PrimaryColumn`, `@PrimaryGeneratedColumn`(`increment`, `uuid`), `@CreateDateColumn`, `@UpdateDateColumn`, `@ManyToOne`/`@OneToMany`/`@OneToOne`, `@JoinColumn`, `@Index`/`@Unique`/`@Check` | 엔티티의 메서드·접근자·생성자·기반 클래스, eager·lazy 관계, `@ManyToMany`, `@DeleteDateColumn`, `@VersionColumn`, `@RelationId`, `transformer`, enum과 `simple-json` 컬럼, 리터럴이 아닌 기본값 |
+| 리포지토리 | `forFeature()`, `@InjectRepository()`. `select`, `where`와 그 연산자, `order`, `skip`, `take`를 받는 `find*`, `count*`, `exists*`. `create`, `merge`, `save`, `insert`, `update`, `delete` | `upsert`, `softDelete`, `restore`, `remove`, `increment`, `preload`(빌드). `relations`, cascade, `save()`의 배열과 복합 키(호출할 때) |
+| 쿼리 빌더 | `createQueryBuilder()`. `select`, `addSelect`, `:name`/`:...list`를 쓰는 `where`/`andWhere`/`orWhere` 문자열, `setParameter(s)`, 주 별칭의 관계에 대한 `innerJoin`/`leftJoin`, `orderBy`, `skip`/`take`/`limit`/`offset`, `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, `execute()`를 쓰는 빌더 `insert`/`update`/`delete` | `leftJoinAndSelect`, `innerJoinAndSelect`, `groupBy`, `having`, `getQuery`, `new Brackets()`(빌드). `where` 객체, 엔티티 클래스·테이블·조인한 별칭의 관계에 대한 조인, `getMany()`의 조인한 별칭(호출할 때) |
+| Prisma | 아직 없음 | 소유자가 정할 때까지 모든 형태 |
+
 ## JavaScript 표준 라이브러리 {#standard-library}
 
 0.6.0(M12)부터. 호출은 이름이 아니라 TypeScript가 호출 대상에 대해 찾은 선언(TypeScript `lib.*.d.ts`의 `interface String` 메서드, `@types/node`의 `crypto` 모듈 함수)으로 찾고, V8과 Node 26이 실행하는 그대로 실행하거나, 그 호출을 이름으로 밝히는 위치가 표시된 [`NU0004`](./diagnostics#nu0004)로 빌드를 실패시킵니다. 실행 중에 대신 로그를 남기는 500으로 답하는 것은 [위](#behavior-that-is-not-reproduced)에 있습니다.
@@ -105,4 +131,4 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma와 TypeORM, 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 여덟 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma, [위](#typeorm)에 없는 TypeORM, 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 아홉 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.

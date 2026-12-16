@@ -82,16 +82,31 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 범위의 여섯 번째 부분인 정규식은 만들지 않았고, 정확한 거부로 남습니다. [지원하는 것과 거부하는 것](./compatibility#standard-library).
 
+## M13: Postgres와 TypeORM {#m13}
+
+소유자가 정한 다섯 실행 중 두 번째, 가능한 한 넓은 Prisma와 TypeORM입니다. TypeORM 쪽은 `main`에서 완료했고 아직 배포 전이며, Prisma는 소유자의 결정을 기다립니다.
+
+31. **node-pg 8처럼 동작하는 런타임 안의 Postgres 클라이언트**: 프로토콜 선택(매개변수가 없으면 simple query, 있으면 `Parse`/`Bind`/`Describe`/`Execute`/`Sync`), SCRAM-SHA-256과 MD5, pg-pool의 재사용과 유휴 시간 제한, pg-types의 파서(`int8`은 문자열, 날짜, JSON, 배열). 서버와 같은 tokio 런타임 하나 위에서 돌기 때문에, 데이터베이스를 기다리는 요청이 있는 동안 다른 요청이 실행됩니다([동작 방식](./how-it-works)).
+32. **postgres 드라이버의 `TypeOrmModule`**(`orm-typeorm-basic`, `orm-typeorm-root`): `forRoot()`/`forRootAsync()`, 타입이나 `@InjectDataSource()`로 주입하는 `DataSource`, `dataSource.query()`, TypeORM의 시작 문장과 종료 시 닫는 풀.
+33. **엔티티와 조회**(`orm-typeorm-read`): 빌드 시점에 읽는 엔티티 클래스, `forFeature()`, `@InjectRepository()`, `select`, `where`와 그 연산자, `order`, `skip`, `take`를 받는 `find*`/`count*`/`exists*`.
+34. **쓰기와 마이그레이션**(`orm-typeorm-write`, `orm-typeorm-migrate`): `create`, `merge`, `save`(TypeORM의 로드, 변경 감지, 트랜잭션 포함), `insert`, `update`, `delete`. 마이그레이션 클래스와 `join(__dirname, '<glob>')`을 쓰는 `migrationsRun`.
+35. **쿼리 빌더**(`orm-typeorm-qb`): select, where 문자열과 매개변수, 관계 조인, 정렬, 페이지 나누기(조인이 있을 때 TypeORM의 두 쿼리 방식), 개수, raw 결과, 빌더의 insert·update·delete.
+36. **typeorm 0.3.x와 1.x.** 코퍼스가 둘 다 설치합니다(0.3.31과 1.1.3). 슬라이스마다 두 버전의 Node oracle을 비교했고, 둘이 다른 곳에서 바이너리는 설치된 메이저를 따릅니다(다섯 가지 형태, [알려진 차이](./compatibility#typeorm)에 정리). pg의 하한은 scrape-dojo가 설치하는 8.21.0입니다.
+37. **차등 테스트가 데이터베이스도 비교합니다**: 앱마다 시드한 PostgreSQL 18.7을 각 쪽이 새로 복사해 받고, 응답뿐 아니라 각 쪽이 보낸 모든 문장과 끝난 뒤의 테이블 내용을 비교합니다([방법](./verification#a-database)). 차등 테스트는 앱 44개, 두 모드에서 4078/4078이 되었습니다.
+38. **실제 앱 코퍼스 재측정**(`4119e9d`): 앱 7개의 진단이 905개에서 836개로 줄었습니다. 범위 보고서가 찾은 TypeORM 위치 120곳이 모두 사라졌고(113곳이 풀리고 7곳은 같은 줄에서 정확한 메시지로 다시 보고됨), 51곳이 새로 드러났으며 그중 46곳은 정확한 TypeORM 거부입니다. 여전히 42개 중 0개가 빌드됩니다([수치](./verification#m13-the-7-apps)).
+
+**Prisma는 소유자의 결정을 기다립니다.** 스파이크에서 Prisma 자체의 쿼리 컴파일러를 네이티브 crate로 링크해, Prisma 7.10.1이 내장한 WebAssembly 빌드와 바이트까지 같은 쿼리 계획을 얻었습니다(12개 중 12개). 하지만 Rust 1.97이 필요하고(nest-ultrafast는 1.88로 빌드하며, 1.88은 `psl-core`에서 실패) 엔진이 약 6.5 MB 커집니다. 소유자가 정할 때까지 모든 Prisma 형태는 진단으로 남습니다.
+
 ## 다음 {#next}
 
-소유자가 정한 순서이고, M12 측정에서 나왔으며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)을 향합니다.
+소유자가 정한 순서이고, M13 측정에서 나왔으며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)을 향합니다.
 
-- **M13: Prisma와 TypeORM**, 가능한 한 넓게. 앱 7개의 진단 905개 중 앞자리입니다. Prisma 285(canvhq 87, openclockwork 198), TypeORM 125(scrape-dojo 100, pwa-rss-reader 25)이고, "this call is not supported yet" 397개 중 270개, 거부된 콜백 103개 중 79개(`$transaction(async (tx) => ...)`)입니다.
+- **Prisma**, M13의 나머지 절반, 소유자가 정하면: 앱 7개의 진단 836개 중 285개(Prisma 7.10.1의 canvhq 89, Prisma 6.19.3의 openclockwork 196)이고, 그중 168개가 "this call is not supported yet", 79개가 `$transaction(async (tx) => ...)` 콜백입니다.
 - **M14: 코어 부트스트랩 호출.** 대부분의 앱을 `main.ts`에서 멈추게 하는 것들입니다. `bootstrap()` 안의 다른 코드(앱 26개), Express의 `app.use()`/`app.set()`(12개), 진입 파일의 문장(10개).
 - **e-invoice-eu 끝까지.** 가장 가까운 앱(진단 29개, 외부 서비스 없음, 표준 라이브러리 호출 없음)은 `@nestjs/core` 12.5.0과 `@nestjs/swagger` 12.1.2를 설치해 하한 12.6.2와 12.1.3보다 낮습니다. 하한은 그 버전에서 차등 테스트와 drift 검사가 두 모드 모두 통과할 때만 낮출 수 있습니다.
 - **`@nestjs/schedule`과 `@nestjs/throttler`**, 가장 많은 앱을 막는 패키지(24개, 18개).
 
-그 밖에 열려 있는 것: **정규식**(앱 7개 중 4개에 34곳)과 Node I/O(29곳: `node:fs`, `fetch`), **값싼 인증 잔여 항목**(passport-anonymous, 여러 전략의 `AuthGuard([...])`, 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류), **M5가 남긴 것**(세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너), **`SwaggerModule.setup()`**(OpenAPI 문서를 제공하려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다).
+그 밖에 열려 있는 것: **TypeORM 잔여 항목**(51곳, 그중 50곳이 scrape-dojo: 설정이 고를 수 있는 sql.js·MySQL 옵션, 컬럼 `transformer`, `DataSource.getRepository()`. 호출할 때만 거부되는 것: 엔티티와 함께 읽는 관계, cascade), **정규식**(앱 7개 중 4개에 34곳)과 Node I/O(30곳: `node:fs`, `fetch`), **값싼 인증 잔여 항목**(passport-anonymous, 여러 전략의 `AuthGuard([...])`, 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류), **M5가 남긴 것**(세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너), **`SwaggerModule.setup()`**(OpenAPI 문서를 제공하려면 `SwaggerModule`이 메타데이터로 만드는 것을 재현해야 합니다).
 
 그 뒤: **예외 필터**와 코퍼스가 이제 보여 주는 코어 부트스트랩 호출(`app.use()` 미들웨어, `enableVersioning`, `rawBody`, `useStaticAssets`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), server-sent events, 독립 실행 애플리케이션 컨텍스트, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**.
 
