@@ -29,10 +29,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 4119e9d after M13, the file the M14 Prisma round
- * started from; results.json is the same at the 0.7.0 release).
+ * revision (measured at nest-ultrafast 969caaf, M15's first commits: the cache outside the
+ * repository; the file the M15 bootstrap round started from).
  */
-const BASELINE = 'ee40b12';
+const BASELINE = '03d825e';
 const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
 if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
 const baseline = JSON.parse(shown.stdout);
@@ -48,11 +48,15 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * that `super()` of a `PrismaClient` subclass takes (version-checked there); other code that
  * imports it is not reproduced. `@prisma/client` is (Prisma 7.10.1, the prisma-client-js
  * generator): apps on Prisma 5/6 or the `prisma-client` generator get diagnostics only once
- * the check reaches their modules.
+ * the check reaches their modules. Since M15 the bootstrap reads `helmet` 8.x and
+ * `cookie-parser` 1.4.x (`app.use(helmet(options))`, `app.use(cookieParser(secret))`) and
+ * `body-parser`'s `json()`/`urlencoded()`; their runtime dependencies (`cookie`,
+ * `cookie-signature`, `qs`, ...) are version-checked only and stay out.
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
-  'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm', '@prisma/client']);
+  'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm', '@prisma/client',
+  'helmet', 'cookie-parser', 'body-parser']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
@@ -178,19 +182,24 @@ const median = (list) => {
 const cell = (text) => String(text).replace(/\|/g, '\\|');
 
 /**
- * Diagnostics from reading the modules: anything but TypeScript, project, main.ts and
- * version ones, outside the files the bootstrap is read from (those with an NU0006).
+ * Diagnostics from reading the modules: the codes only the module reader reports (NU0001
+ * decorators, NU0002 routes, NU0003 parameters, NU0005 module wiring, NU0007 classes),
+ * outside the files the bootstrap is read from (those with an NU0006). NU0004 does not
+ * count: since M15 the bootstrap and every function it calls are compiled as application
+ * code, so an app whose bootstrap never reaches `NestFactory.create(RootModule)` has
+ * NU0004 in helper files without its modules having been read.
  */
 function hasModules(pass) {
   const diagnostics = pass.diagnostics ?? [];
   const bootstrapFiles = new Set(diagnostics.filter((d) => d.code === 'NU0006').map((d) => d.file));
-  return diagnostics.some((d) => !['NU0000', 'NU0006', 'NU0008', 'NU0010'].includes(d.code) && !bootstrapFiles.has(d.file));
+  return diagnostics.some((d) => ['NU0001', 'NU0002', 'NU0003', 'NU0005', 'NU0007'].includes(d.code) && !bootstrapFiles.has(d.file));
 }
 
 /**
  * Where a check stops, by the first kind of diagnostic (`pass`: default as-is), with a
- * sort prefix. The frontend reads the modules whenever it finds the root module in
- * main.ts, so "main.ts diagnostics only" includes apps whose modules were read without one.
+ * sort prefix. The frontend reads the modules whenever the bootstrap reaches
+ * `NestFactory.create(RootModule)`, so "bootstrap diagnostics only" includes apps whose
+ * modules were read without a module-reader diagnostic.
  */
 function stopOf(app, pass = app.asIs) {
   if (app.status === 'install_error') return '0 install failed';
@@ -204,7 +213,7 @@ function stopOf(app, pass = app.asIs) {
   if (pass.status === 'supported') return pass.build?.engine?.status === 'build_error' ? '7 check passes, build fails' : pass.build ? '8 builds' : '7 check passes';
   if (pass.stage === 'wiring') return '5 wiring check (NU0009)';
   if (pass.stage === 'lowering') return '6 lowering (NU0011)';
-  if (!hasModules(pass)) return '4 main.ts diagnostics only (NU0006, NU0010)';
+  if (!hasModules(pass)) return '4 bootstrap diagnostics only (main.ts and the functions it calls)';
   return '4 module diagnostics';
 }
 const stopName = (stop) => stop.replace(/^\S+ /, '');
