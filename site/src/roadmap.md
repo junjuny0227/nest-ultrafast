@@ -82,16 +82,31 @@ The owner decided on 2026-12-15 the next five runs, in order, each released on i
 
 Regular expressions, the scope's sixth part, were not built: they keep a precise refusal. [What is supported and refused](./compatibility#standard-library).
 
+## M13: Postgres and TypeORM {#m13}
+
+The second of the owner's five runs, Prisma and TypeORM as wide as possible. The TypeORM half is done on `main` and not released yet; Prisma waits for the owner's decision:
+
+31. **A Postgres client in the runtime that behaves like node-pg 8**: its protocol choice (a simple query without parameters, `Parse`/`Bind`/`Describe`/`Execute`/`Sync` with them), SCRAM-SHA-256 and MD5, pg-pool's reuse and idle timeout, pg-types' parsers (`int8` as a string, dates, JSON, arrays), on the one tokio runtime the server uses, so a request waiting for the database lets others run ([how it works](./how-it-works)).
+32. **`TypeOrmModule` with the postgres driver** (`orm-typeorm-basic`, `orm-typeorm-root`): `forRoot()`/`forRootAsync()`, `DataSource` injected by type or `@InjectDataSource()`, `dataSource.query()`, TypeORM's startup statements and the pool closed at shutdown.
+33. **Entities and finds** (`orm-typeorm-read`): entity classes read at build time, `forFeature()`, `@InjectRepository()`, `find*`/`count*`/`exists*` with `select`, `where` and its operators, `order`, `skip`, `take`.
+34. **Writes and migrations** (`orm-typeorm-write`, `orm-typeorm-migrate`): `create`, `merge`, `save` (with TypeORM's load, change detection and transaction), `insert`, `update`, `delete`; `migrationsRun` with migration classes and `join(__dirname, '<glob>')`.
+35. **Query builders** (`orm-typeorm-qb`): selects, where strings and parameters, joins of relations, ordering, paging (TypeORM's two-query form with joins), counts, raw results, builder inserts, updates and deletes.
+36. **typeorm 0.3.x and 1.x.** The corpus installs both (0.3.31 and 1.1.3); every slice compared their Node oracles, and the binary follows the installed major where they differ (five forms, listed under [Known differences](./compatibility#typeorm)). pg's floor is 8.21.0, the version scrape-dojo installs.
+37. **The difftest compares the database too**: each app gets a fresh copy of one seeded PostgreSQL 18.7 per side, and every statement each side sent and the tables' contents afterwards are compared, not only the responses ([how](./verification#a-database)). The difftest grew to 44 apps, 4078/4078 in both modes.
+38. **The real-app corpus measured again** at `4119e9d`: the 7 apps went from 905 to 836 diagnostics; all 120 TypeORM sites the scope found went (113 cleared, 7 reported again precisely) and 51 surfaced, 46 of them precise TypeORM refusals; still 0 of 42 build ([the numbers](./verification#m13-the-7-apps)).
+
+**Prisma is pending the owner's decision.** A spike linked Prisma's own query compiler as a native crate and got byte-identical query plans to the WebAssembly build Prisma 7.10.1 ships (12 of 12), but it needs Rust 1.97 (nest-ultrafast builds with 1.88, which fails in `psl-core`) and makes the engine about 6.5 MB larger. Until the owner decides, every Prisma form keeps its diagnostic.
+
 ## Next
 
-In the owner's order, from the M12 measurement, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far).
+In the owner's order, from the M13 measurement, toward the goal M9 opened: real applications that build unchanged (0 of 42 so far).
 
-- **M13: Prisma and TypeORM**, as wide as possible. They lead the 7 apps' 905 diagnostics: Prisma 285 (canvhq 87, openclockwork 198) and TypeORM 125 (scrape-dojo 100, pwa-rss-reader 25), 270 of the 397 "this call is not supported yet" and 79 of the 103 rejected callbacks (`$transaction(async (tx) => ...)`).
+- **Prisma**, the other half of M13, once the owner decides: 285 of the 7 apps' 836 diagnostics (canvhq 89 on Prisma 7.10.1, openclockwork 196 on Prisma 6.19.3), 168 of them "this call is not supported yet" and 79 `$transaction(async (tx) => ...)` callbacks.
 - **M14: the core bootstrap calls** that stop most apps at `main.ts`: other code in `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements (10).
 - **e-invoice-eu end to end**, the closest app (29 diagnostics, no services, no standard library call): it installs `@nestjs/core` 12.5.0 and `@nestjs/swagger` 12.1.2, below the floors 12.6.2 and 12.1.3; a floor may be lowered only if the difftest and the drift check pass at those versions in both modes.
 - **`@nestjs/schedule` and `@nestjs/throttler`**, the packages that block the most apps (24 and 18).
 
-Also open: **regular expressions** (34 sites in 4 of the 7 apps) and Node I/O (29: `node:fs`, `fetch`); **cheap auth leftovers** (passport-anonymous, `AuthGuard([...])` with several strategies, a caught error passed to an application helper or stored); **what M5 left out** (`forRootAsync()`/`registerAsync()` of its three packages, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners); **`SwaggerModule.setup()`** (serving the OpenAPI document means reproducing what `SwaggerModule` builds from the metadata).
+Also open: **the TypeORM leftovers** (51 sites, 50 of them in scrape-dojo: the sql.js and MySQL options its configuration can choose, column `transformer`s, `DataSource.getRepository()`; refused only when called: relations loaded with an entity and cascades); **regular expressions** (34 sites in 4 of the 7 apps) and Node I/O (30: `node:fs`, `fetch`); **cheap auth leftovers** (passport-anonymous, `AuthGuard([...])` with several strategies, a caught error passed to an application helper or stored); **what M5 left out** (`forRootAsync()`/`registerAsync()` of its three packages, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`, cache stores, wildcard or async listeners); **`SwaggerModule.setup()`** (serving the OpenAPI document means reproducing what `SwaggerModule` builds from the metadata).
 
 Later: **exception filters** and the core bootstrap calls the corpus now shows (`app.use()` middleware, `enableVersioning`, `rawBody`, `useStaticAssets`, `.then()` on `bootstrap()`, other HTTP adapters), server-sent events and standalone application contexts; growing the **corpus** of nestjs/nest sample apps that build and pass, and the **compat ledger** of nestjs/nest's own tests.
 

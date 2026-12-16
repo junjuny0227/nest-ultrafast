@@ -60,7 +60,13 @@ translates JavaScript standard library calls exactly like Node 26 or refuses the
 located diagnostic: string, number and `Math` methods, `Date`, `Map`/`Set` and their live
 iteration, array methods with callbacks (V8's sort), `Object.*`, `JSON` with replacers and
 indents, and Node's `crypto` hashes, `Buffer`, `node:path`, `URL` and `URLSearchParams`
-([what M12 changed](#roadmap)). If the app uses
+([what M12 changed](#roadmap)). On `main`, not released yet, **M13** runs Postgres through
+TypeORM exactly like Nest on Node (the responses, every statement sent to the server and
+the tables it leaves) or refuses the form precisely: `@nestjs/typeorm` with the postgres
+driver, entities, repositories with their find and write methods, query builders and
+migrations at startup, on a Postgres client in the binary that talks to the server as
+node-pg does ([what M13 changed](#roadmap)). Prisma stays refused until the owner decides
+how to run its query compiler. If the app uses
 something nest-ultrafast cannot translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -93,20 +99,24 @@ re-measured at `db01ad0`) took the 7 apps from **1,095 to 1,042**, and, with the
 `@nestjs/swagger` argument fix, the other 34 from 302 `NU0010` to 39; still 0 of 42 build.
 M12 (0.6.0, re-measured at `74bf5e1`) took the 7 apps from **1,042 to 905**: 265
 standard library sites cleared, and the bodies they stopped now reach Prisma and TypeORM,
-which lead what is left (410 of the 905).
+which lead what is left (410 of the 905). M13 (on `main`, re-measured at `4119e9d`) took
+them from **905 to 836**: all 120 TypeORM sites the scope report found went (113 cleared,
+7 reported again on the same line, precisely) and 51 surfaced, 46 of them precise TypeORM
+refusals; Prisma (285, pending the owner's decision) now leads what is left.
 Behind that, packages dominate: a median of **20** packages per app that nest-ultrafast does
 not reproduce (`@nestjs/schedule` in 24 of the 41 apps, `@nestjs/throttler` in 18). The
 real-app corpus and `check --json` are new in 0.3.0.
 
 The
-[differential test](docs/difftest.md) runs **38** apps written for it, the default
+[differential test](docs/difftest.md) runs **44** apps written for it, the default
 `nest new` app among them, against NestJS 12.6.3 on Express 5.3.0 and matches on
-**3900/3900** cases, plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
+**4078/4078** cases (the six TypeORM apps also on every statement sent to Postgres and on
+the tables' contents afterwards), plus **51/51** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
 shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **8/8** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **379** tests (all at `74bf5e1`,
+(`--native`). `cargo test --workspace` runs **392** tests (all at `4119e9d`,
 macOS arm64, Node.js 26.13.0).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
@@ -429,7 +439,7 @@ To check everything the way CI does:
 cargo test --workspace                                 # unit and end-to-end tests (needs npm ci)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-node difftest/run.mjs                                  # = npm run difftest; all 38 apps against real Nest, engine mode
+node difftest/run.mjs                                  # = npm run difftest; all 44 apps against real Nest, engine mode
 node difftest/run.mjs --native                         # the same with build --native
 node difftest/run.mjs hello-world                      # one app
 node difftest/wiring.mjs                               # NU0009 against Nest's startup errors (add --native for the native build)
@@ -750,7 +760,7 @@ written down.
 | [`crates/nest-ultrafast-translate`](crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
 | [`crates/nest-ultrafast-lir`](crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
 | [`crates/nest-ultrafast-engine`](crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of the default build: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
-| [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs` (the `cors` middleware of `app.enableCors()`), `server.rs` (hyper), `signal.rs`, `env.rs` (`process.env`), `log.rs` (Nest's `Logger` and its levels), `packages/` |
+| [`crates/nest-ultrafast-runtime`](crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs` (the `cors` middleware of `app.enableCors()`), `server.rs` (hyper), `io.rs` (the one tokio runtime, database I/O), `pg/` (a Postgres client that behaves like node-pg), `signal.rs`, `env.rs` (`process.env`), `log.rs` (Nest's `Logger` and its levels), `packages/` |
 | [`frontend/`](frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`, reads a TypeScript 5 app's tsconfig with TypeScript 5's rules), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
 | [`difftest/`](docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `startup.mjs` (what `main.ts` does at startup), `logs.mjs` (the application's `Logger` lines), `apps/<app>/` (31 unchanged Nest apps, 30 with cases), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
 | [`corpus/`](corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine\|native\|both`), `cases/`, generated `results.json` |
@@ -787,6 +797,7 @@ listed fails the build with a located diagnostic.
 | OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only; `SwaggerModule.setup()` stays a diagnostic). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+` |
 | Authentication (M11, since 0.5.0) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
 | JavaScript standard library (M12, since 0.6.0) | String, number and `Math` methods; `Date` (local time only in a UTC zone); `Map`, `Set`, their iterators and live iteration, `Array.from`; array methods with callbacks and V8's sort; `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse`, `JSON.stringify` with a replacer and an indent; Node's `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`. Matched by the callee's declaration; the rest is a located diagnostic |
+| Databases (M13, on `main`) | Postgres through `@nestjs/typeorm`: `TypeOrmModule.forRoot`/`forRootAsync` with the postgres driver, `DataSource.query()`, entities and their relations as metadata, `forFeature` and `@InjectRepository`, the find methods with their operators, `create`/`merge`/`save`/`insert`/`update`/`delete`, query builders with joins and paging, `migrationsRun`; typeorm 0.3.x and 1.x. Prisma stays a diagnostic (the owner's decision) |
 
 <details>
 <summary><b>The full list, milestone by milestone</b></summary>
@@ -1097,6 +1108,43 @@ Regular expressions, `Intl` and the locale-dependent methods, the `Math` functio
 computes with its own fdlibm port, and Node's I/O (`node:fs`, `fetch`) stay located
 diagnostics.
 
+**M13, on `main` (not released yet): Postgres and TypeORM.** The binary talks to Postgres
+itself, with a client that sends what node-pg 8 sends and reads values as node-pg's type
+parsers do, and the runtime builds TypeORM's SQL as TypeORM 1.1.3 or 0.3.31 builds it,
+whichever the app installs ([docs/architecture.md](docs/architecture.md#nestjstypeorm-and-postgres-m13)
+has the design, [docs/diagnostics.md](docs/diagnostics.md#nu0010-unsupported-package-api-or-version)
+the full list). Each slice has a difftest app that runs both servers against their own copy
+of one Postgres database and compares the responses, every statement each sent and the
+tables afterwards ([docs/difftest.md](docs/difftest.md#a-database)), in both modes:
+
+- **The module and raw SQL** (`orm-typeorm-basic`, `orm-typeorm-root`):
+  `TypeOrmModule.forRoot()` and `forRootAsync()` with `type: 'postgres'` and a URL or
+  host, port and credentials (`PG*` variables and node-pg's defaults fill the gaps),
+  `DataSource` injected by type or with `@InjectDataSource()`, `dataSource.query(sql,
+  parameters)` with node-pg's protocol choice, result types and parameter serialization,
+  `QueryFailedError` texts, the startup statements and the pool closed at shutdown.
+- **Entities and finds** (`orm-typeorm-read`): `@Entity`, `@Column` and the primary,
+  create-date and update-date columns, `@ManyToOne`/`@OneToMany`/`@OneToOne` with
+  `@JoinColumn`, `TypeOrmModule.forFeature()`, `@InjectRepository()`, and `find`, `findBy`,
+  `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`,
+  `existsBy` with `select`, `where` (`In`, `Not`, `IsNull`, `LessThan`, `MoreThan`, `Like`,
+  `ILike`, `Between`, `Equal`, `And`, `Or`, ...), `order`, `skip` and `take`.
+- **Writes and migrations** (`orm-typeorm-write`, `orm-typeorm-migrate`): `create`,
+  `merge`, `save` (load, compare, `START TRANSACTION`, `INSERT`/`UPDATE ... RETURNING`,
+  `COMMIT`), `insert`, `update`, `delete`; `migrationsRun` with migration classes and a
+  `join(__dirname, '<glob>')` read at build time.
+- **Query builders** (`orm-typeorm-qb`): `createQueryBuilder()` with selects, where
+  strings and `:name`/`:...list` parameters, inner and left joins of the main alias's
+  relations, ordering, `skip`/`take` (TypeORM's two-query form with joins), `getMany`,
+  `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, and builder inserts
+  (`orIgnore()`), updates and deletes.
+
+Other drivers, TLS, relations loaded with an entity (`relations`, `leftJoinAndSelect`),
+cascades, `transaction()`, column transformers and `DataSource.getRepository()` stay
+diagnostics or logged 500s. Prisma keeps its diagnostics: running its query compiler as a
+native crate would raise the Rust version nest-ultrafast builds with from 1.88 to about
+1.97 and the engine by about 6.5 MB, and that is the owner's decision.
+
 </details>
 
 ### Supported packages
@@ -1110,10 +1158,13 @@ diagnostics.
 | `@nestjs/swagger` `>=12.1.3 <13.0.0` (M10, since 0.4.0) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities; nothing reaches the binary. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s; since 0.5.0, also read through shorthand properties, spreads, array elements and `+`) | `SwaggerModule.setup()` and `DocumentBuilder` (`NU0006`: the document is not served), mapped types (`PartialType`, ...), `@ApiLink`, the compiler plugin under the tsc or webpack builder (`NU0010`; the swc builder is fine) | `difftest/apps/swagger` (35) |
 | `@nestjs/jwt` `>=12.0.5 <13.0.0` (M11, since 0.5.0; jsonwebtoken `>=9.0.2 <10.0.0`, ms `>=2.1.3 <3.0.0`) | `JwtModule.register(options)`, `registerAsync({ imports, inject, useFactory, global })` (a factory may call `config.get()`), `JwtModule` imported by itself or re-exported; `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of `JwtService` with HMAC secrets (HS256, HS384, HS512) and jsonwebtoken 9's options, claim order and error messages, ported and compared with jsonwebtoken in Node (`tests/jwt.rs`); `instanceof` its error classes | RSA, EC and PS keys (a PEM or `KeyObject` secret is refused at run time), `secretOrKeyProvider`, `useClass`/`useExisting` | `difftest/apps/jwt` (65), jsonwebtoken 9.0.2 checked with `drift.mjs --pin` |
 | `@nestjs/passport` `>=12.0.2 <13.0.0` (M11, since 0.5.0; passport `>=0.7.0 <0.8.0`, passport-jwt `>=4.0.1 <5.0.0`, passport-local `>=1.0.0 <2.0.0`) | `PassportModule` and `register({ defaultStrategy, session, property: 'user' })`; strategies `extends PassportStrategy(Strategy, name?)` of passport-jwt (`ExtractJwt` bearer, scheme, header, query parameter, body field, `fromExtractors`; `secretOrKey`, `ignoreExpiration`, `issuer`, `audience`, `algorithms`, `passReqToCallback`) and passport-local (field names, `passReqToCallback`), code before `super()`, `validate()` sync or async; `AuthGuard('name')` and classes extending it, with `canActivate` (`super.canActivate()`, `@Public()` via `Reflector`) and `handleRequest` overrides; `req.user`, `req.authInfo` | other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, replacing `getRequest()` and friends | `difftest/apps/passport` (86), `difftest/startup.mjs` (2) |
+| `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13, on `main`; typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`, pg `>=8.21.0 <9.0.0`) | `TypeOrmModule.forRoot()`/`forRootAsync()` once, `type: 'postgres'`, `url` or `host`/`port`/`username`/`password`/`database`, `entities: [...]`, `migrationsRun` with migration classes or a `join(__dirname, '<glob>')`; `DataSource` (by type or `@InjectDataSource()`) and its `query()`; entity classes with columns, primary and date columns and relations; `forFeature()`, `@InjectRepository()`; `find*`, `count*`, `exists*`, `create`, `merge`, `save`, `insert`, `update`, `delete`; `createQueryBuilder()` with selects, where strings and parameters, joins of relations, ordering, paging, `getMany`/`getOne`/`getCount`/`getManyAndCount`/`getRaw*` and builder writes. Statements, values and errors as TypeORM and node-pg give them, per installed major | Other drivers, TLS, `synchronize`/`logging`, named data sources, `relations` and `*JoinAndSelect`, cascades, `transaction()`, `upsert`/`softDelete`/`remove`, column `transformer`s, `DataSource.getRepository()` | `difftest/apps/orm-typeorm-basic` (25 cases), `-root` (5), `-read` (47), `-write` (37), `-migrate` (4), `-qb` (48), each plus the statement log and the table dump; typeorm 0.3.31 and pg 8.21.0 by pair runs |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
 
 Every other package fails the build (`NU0005`, or `NU0010` for an unsupported version or
-option of a supported one). How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
+option of a supported one). That includes Prisma (`@prisma/client`): its calls stay
+diagnostics until the owner decides whether to run its query compiler as a native crate
+([Roadmap](#roadmap)). How to add one: [docs/architecture.md](docs/architecture.md#adding-a-package).
 
 **Version policy** (owner decision; since 0.2.1;
 [docs/architecture.md](docs/architecture.md#version-policy)). Each package, each package
@@ -1181,6 +1232,14 @@ M12 adds: `Date` local time is reproduced only when the zone Node would use is U
 than 1,000, hash algorithms other than md5 to sha512, URLs whose host needs IDNA and
 `file:` URLs; and `sort` calls a comparator as Node 26 does, which differs from Node 22
 and 24 for fewer than 8 elements ([docs/diagnostics.md](docs/diagnostics.md#known-differences)).
+M13 adds: a database that cannot be reached at startup ends the start at once with exit
+status 1, where @nestjs/typeorm retries 9 times every 3 seconds; TypeORM options the build
+could not read are checked at startup and refused there; `date` and `timestamp` values and
+`Date` parameters are refused outside a UTC zone, as local time is; `interval`, `point` and
+`circle` values answer a logged 500; a `QueryFailedError` or `EntityNotFoundError` is read
+exactly but not printed; a failing migration ends the start without retries; find options,
+writes and query builders beyond the subset (`relations`, cascades, joined entities)
+answer a logged 500; and query parameters are read one microtask after the call.
 
 ### Differential test
 
@@ -1229,7 +1288,13 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `stdlib-collections` (`Map`, `Set`, live iteration, `Array.from`) | M12, 0.6.0 | 387/387 |
 | `stdlib-arrays` (array methods with callbacks, V8's sort, `Object.*`, `JSON`) | M12, 0.6.0 | 670/670 |
 | `stdlib-node` (`node:crypto`, `Buffer`, `node:path`, `URL`, `Promise.allSettled`/`race`) | M12, 0.6.0 | 895/895 |
-| **total** | | **3900/3900** |
+| `orm-typeorm-basic` (`forRootAsync()` with `ConfigService` and a URL, `DataSource.query()`, node-pg's value types) | M13, `main` | 27/27 |
+| `orm-typeorm-root` (`forRoot()` from `process.env`, `@InjectDataSource()`, queries in lifecycle hooks, the pool closed at shutdown) | M13, `main` | 7/7 |
+| `orm-typeorm-read` (entities, `forFeature()`, `@InjectRepository()`, the find methods and operators) | M13, `main` | 49/49 |
+| `orm-typeorm-write` (`create`, `merge`, `save`, `insert`, `update`, `delete`) | M13, `main` | 39/39 |
+| `orm-typeorm-migrate` (`migrationsRun` with migration classes and a `__dirname` glob) | M13, `main` | 6/6 |
+| `orm-typeorm-qb` (query builders: selects, joins, paging, counts, raw results, builder writes) | M13, `main` | 50/50 |
+| **total** | | **4078/4078** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
@@ -1242,22 +1307,30 @@ lines against real Nest's, and `node difftest/logs.mjs` (M10) the lines of the
 application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per request on
 **8/8** runs (four log-level settings of `logger-providers`, `exceptions`, and, since M11,
 `caught-errors`, the `@OnEvent` listener errors of `event-emitter` and the `ExceptionsHandler` lines of `passport`). All six give the same results in engine mode, the default, and with
-`--native` (3900/3900, 16/16, 3/3, 6/6, 51/51, 8/8 each, at `74bf5e1`, macOS arm64,
-Node.js 26.13.0). Each M10, M11 and M12 app came with negative controls: a behaviour broken on
+`--native` (4078/4078, 16/16, 3/3, 6/6, 51/51, 8/8 each, at `4119e9d`, macOS arm64,
+Node.js 26.13.0). Each app since M10 came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
 `res.send`, `swagger` 24/29 with `ValidationPipe` not defining a DTO's declared fields,
 `passport` 23/86 with the bearer scheme compared case-sensitively, `caught-errors` 70/71
 with an error's name split at the wrong `": "`, `stdlib-collections` 338/387 with iteration
 over a snapshot, `stdlib-arrays` 637/670 with TimSort's gallop threshold changed, `stdlib-node`
-869/895 with HMAC-SHA256 computed with SHA-224), and was restored
+869/895 with HMAC-SHA256 computed with SHA-224, `orm-typeorm-basic` 22/27 with `Date`
+parameters written with a `+01:00` offset, `orm-typeorm-write` 32/39 without the default
+columns in `RETURNING`, `orm-typeorm-qb` 49/50 without the primary key in the order of
+paginated joins), and was restored
 ([docs/difftest.md](docs/difftest.md#current-result)). Responses that carry a JSON Web
 Token are compared by verifying the token with the case's secret and comparing its header
 and claims, `iat` aside, and its lifetime (`exp - iat`), not by masking it
 ([docs/difftest.md](docs/difftest.md#json-web-tokens)). The config apps run both servers in the
 app's directory, with variables of the process from `difftest/cases/<app>.env.json`
-([docs/difftest.md](docs/difftest.md#variables-of-the-process)); `stdlib-date` runs both
-under `TZ=UTC`.
+([docs/difftest.md](docs/difftest.md#variables-of-the-process)); `stdlib-date` and the
+six `orm-typeorm-*` apps run both under `TZ=UTC`. Each `orm-typeorm-*` app declares a
+database (`difftest/cases/<app>.db.json`): the runner starts one PostgreSQL 18.7 per run
+(npm `embedded-postgres`, the same binaries locally and in CI), gives each server a fresh
+copy of the app's seeded database behind a recording proxy, and after the cases compares
+the two statement logs and a dump of the tables, which count as two more cases
+([docs/difftest.md](docs/difftest.md#a-database)).
 `crates/nest-ultrafast-runtime/tests/js_semantics.rs` compares the runtime's JavaScript
 semantics (number formatting, `JSON.parse` errors, property order, `+`, query and body
 parsing, `console.log` formatting) with a real Node.js process on thousands of generated
@@ -1315,14 +1388,47 @@ uses, to tell an app that does not type-check from one that type-checks with its
 TypeScript but not with nest-ultrafast's. It builds where the check passes. (The earlier
 second pass, `ts6-config`, which edited compiler options, is retired: the frontend now
 reads a TypeScript 5 tsconfig with TypeScript 5's rules itself.) Every result is in
-[`corpus/real/results.json`](corpus/real/results.json), measured at `74bf5e1` (M12, on
-`main`) on 2026-12-16 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (4.4 minutes with
-cached installs, about an hour cold).
+[`corpus/real/results.json`](corpus/real/results.json), measured at `4119e9d` (M13, on
+`main`) on 2026-12-16 on macOS arm64, Apple M5, 32 GB, Node.js 26.13.0 (4 minutes 45
+seconds with cached installs, about an hour cold).
 
 **0 of 42 build, as before.** 41 were measured and stop at `check` with located
 diagnostics, all from the frontend: none reached the wiring check or the lowering, so none
 was built or compared with real Nest. One (competition-factory-server) is an
 `install_error`: its pnpm overrides link to sibling checkouts of the author's.
+
+**M13: 905 → 836 diagnostics in the 7 apps that reach their modules (−69, −8%).**
+Before is `results.json` at `74bf5e1` (M12's measurement, the same file as 0.6.0's), after
+is `4119e9d`, counted by code, message and location
+([corpus/real/README.md](corpus/real/README.md#m13-postgres-and-typeorm-before--after)):
+
+| App | before | after |
+|---|---:|---:|
+| e-invoice-eu | 29 | 29 |
+| pwa-rss-reader | 44 | 20 |
+| veganify-api | 64 | 64 |
+| nestjs-boilerplate | 68 | 69 |
+| canvhq | 149 | 149 |
+| scrape-dojo | 272 | 226 |
+| openclockwork | 279 | 279 |
+| **total** | **905** | **836** |
+
+The scope report expected the four slices to clear the 120 TypeORM diagnostics it found
+(pwa-rss-reader 25, scrape-dojo 95). All 120 went and nothing else did; 7 of them are the
+same expression reported again on the same line with a precise message (6
+`DataSource.getRepository()`), so 113 were cleared. 51 sites surfaced (43%), 46 of them
+TypeORM forms the slices refuse precisely: 26 module options (scrape-dojo's factory picks
+sql.js, MySQL or Postgres options from `DB_TYPE`, and only the postgres driver is
+reproduced), 12 column `transformer`s, 6 `getRepository()`, 2 non-literal column defaults.
+So the net is −69 where the scope report expected about −88 to −94. scrape-dojo counts
+only because the pg floor went down to 8.21.0, the version it installs. The other 34 apps
+went from 629 to 633 (4 TypeORM values at a file's top level, now refused precisely), with
+the same first stops. What is left in the 7 apps, by what each diagnostic is about (a
+heuristic: attributed package, message and source line): Prisma 285 (canvhq 89,
+openclockwork 196; pending the owner), core language, Nest and app code 238, other
+packages 97, TypeORM leftovers 51, `main.ts` 46, regular expressions 34, Node I/O 30,
+function values passed to app methods 24, other built-ins and async forms 18, timers 10,
+`Intl` (refused) 3. Still no app reaches 0.
 
 **M12: 1,042 → 905 diagnostics in the 7 apps that reach their modules (−137, −13%).**
 Before is `results.json` at `db01ad0` (M11's measurement, the same file as 0.5.0's),
@@ -1481,7 +1587,9 @@ What the data says, from [corpus/real/README.md](corpus/real/README.md#results):
   ([the tables](corpus/real/README.md#if-we-fixed-blockers-in-that-order-every-known-blocker)).
   At `db01ad0` (M11): still 1 app by the 100th fix and 3 by the 150th; with any npm
   package callable, 1 after 1 fix, 2 after 12, 3 after 20, 3 after 30 and 11 after 50, the
-  same at `74bf5e1` (M12).
+  same at `74bf5e1` (M12). At `4119e9d` (M13): still 1 by the 100th fix and 3 by the 150th;
+  with any npm package callable, 1 after 1 fix, 2 after 8, 3 after 20, 3 after 30 and 10
+  after 50.
   That second estimate is an **upper bound** for interop: it assumes every npm package
   runs. The [JS-interop spike](docs/design/js-interop-spike.md) found that a JavaScript
   engine embedded in the binary runs only pure packages: of those 410 npm packages, 120
@@ -1545,7 +1653,7 @@ about 47 GB of disk, more than a GitHub runner has, and is run by hand.
     daily drift workflow on the newest in-range versions. Released in 0.3.0: the
     [real-app corpus](#corpus-real-nestjs-apps-from-github), 42 GitHub
     apps pinned by commit, with `check --json` for it, and the round below. None of
-    the 42 builds yet; making them build is what M10, M11, M12 and the next runs continue.
+    the 42 builds yet; making them build is what M10 to M13 and the next runs continue.
 
 **This round (owner decision of 2026-12-14, from the real-app data), done and released
 in 0.3.0:**
@@ -1632,14 +1740,29 @@ calls in `main.ts`, e-invoice-eu end to end, and `@nestjs/schedule` and `@nestjs
     went from 1,042 to 905 diagnostics; still 0 of 42 build
     ([the numbers](#corpus-real-nestjs-apps-from-github)). Regular expressions keep a
     precise refusal.
+16. **M13: Postgres and TypeORM.** Done on `main`, not released yet. A Postgres client
+    in the runtime that behaves like node-pg 8 (protocol choice, SCRAM, pg-pool, pg-types'
+    parsers) on the one tokio runtime, and TypeORM's SQL generation ported for both
+    majors the corpus installs, 0.3.31 and 1.1.3
+    ([docs/architecture.md](docs/architecture.md#nestjstypeorm-and-postgres-m13)):
+    `TypeOrmModule` with the postgres driver and `DataSource.query()`, entities,
+    repositories and their find methods, `save`/`insert`/`update`/`delete`, migrations at
+    startup and query builders ([the list](#supported-packages)). The difftest compares
+    every statement sent to Postgres and the tables' contents, not only the responses
+    ([docs/difftest.md](docs/difftest.md#a-database)). Six new difftest apps: 44 apps,
+    4078/4078 in both modes. On the real-app corpus the 7 apps went from 905 to 836
+    diagnostics; still 0 of 42 build ([the numbers](#corpus-real-nestjs-apps-from-github)).
+    Prisma was not built: it waits for the owner's decision (below).
 
-**Next, in the owner's order, from the M12 measurement, ranked by the goal M9 opened:
+**Next, in the owner's order, from the M13 measurement, ranked by the goal M9 opened:
 real applications that build unchanged (0 of 42 so far).**
 
-- M13: Prisma and TypeORM, as wide as possible. They lead the 7 apps' 905 diagnostics:
-  Prisma 285 (canvhq 87, openclockwork 198) and TypeORM 125 (scrape-dojo 100,
-  pwa-rss-reader 25), 270 of the 397 "this call is not supported yet" and 79 of the 103
-  rejected callbacks (`$transaction(async (tx) => ...)`).
+- Prisma, the other half of M13, pending the owner's decision. It is 285 of the 7 apps'
+  836 diagnostics (canvhq 89 on Prisma 7.10.1, openclockwork 196 on Prisma 6.19.3). A
+  spike linked Prisma's own query compiler as a native crate and got byte-identical query
+  plans to the WebAssembly build Prisma 7.10.1 ships (12 of 12), but it needs Rust 1.97
+  (nest-ultrafast builds with 1.88; 1.88 fails in `psl-core`) and adds about 6.5 MB to the
+  engine. Until the owner decides, every Prisma form keeps its diagnostic.
 - M14: the core bootstrap calls that stop most apps at `main.ts`: other code in
   `bootstrap()` (26 apps), Express's `app.use()`/`app.set()` (12), entry-file statements
   (10).
@@ -1651,8 +1774,12 @@ real applications that build unchanged (0 of 42 so far).**
 
 Also open:
 
+- TypeORM leftovers: 51 sites, 50 in scrape-dojo (options of the sql.js and MySQL drivers
+  its configuration can choose, column `transformer`s, `DataSource.getRepository()`), and,
+  refused only when called, relations loaded with an entity (`relations`,
+  `leftJoinAndSelect`) and cascades.
 - Regular expressions: 34 sites in 4 of the 7 apps (V8's `RegExp` semantics), and Node I/O
-  (29: `node:fs`, `fetch`).
+  (30: `node:fs`, `fetch`).
 - Cheap auth leftovers: passport-anonymous (registered by nestjs-boilerplate),
   `AuthGuard([...])` with several strategies (2 apps), and a caught error passed to an
   application helper or stored (`errorMessage(err)`, `{ error: e }`).

@@ -250,6 +250,15 @@ NestJS 12 app on `@nestjs/platform-express` (Express 5) on Node:
   if they throw (an ES module's `module.hot`), it prints the error and exits with 1, as
   Node does for the rejected `bootstrap()`, or with the status of the bootstrap's
   `.catch()` handler ([The bootstrap](#the-bootstrap-maints)).
+- `io.rs` (M13): the process's one tokio runtime, which the HTTP server runs on too, and
+  the I/O translated code waits for outside the realm. `io::spawn(work, complete)` runs a
+  database round trip as a task without the realm; its completion is one event-loop
+  callback that takes the realm, settles the promise and drains the microtask queue, as
+  a socket's `data` callback does on Node's loop. A request whose handler is still waiting
+  is answered when that callback settles it; container factories and lifecycle hooks wait
+  for theirs (`io::wait`).
+- `pg/` (M13): a Postgres client that behaves like node-pg 8.23.1
+  ([below](#nestjstypeorm-and-postgres-m13)).
 - `cors.rs`: the `cors` middleware (2.8) that Nest's Express adapter mounts for
   `app.enableCors()` and the `cors` option, before the body parsers.
 - `log.rs`: Nest's `Logger` as far as the binary writes its lines: `ConsoleLogger`'s
@@ -1268,6 +1277,151 @@ other strategies (OAuth, API keys), `AuthGuard()` without a name and `AuthGuard(
 `PassportModule.registerAsync()`, replacing `getRequest()` and friends, and reading
 `handleRequest`'s `context` ([diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version)).
 
+### @nestjs/typeorm and Postgres (M13)
+
+`@nestjs/typeorm` (`>=12.0.3 <13.0.0`) is the first package whose behaviour is mostly
+outside the process: what TypeORM sends to the database and what it makes of the replies.
+"Exactly like Nest on Node" therefore has three parts here: the responses, every message
+the server receives, and what the tables hold afterwards. The binary reproduces all three
+with two layers of its own, and the difftest checks all three.
+
+**1. A Postgres client that is node-pg** (`runtime/src/pg/`). TypeORM's postgres driver
+runs on node-pg (`pg`), so the client reproduces node-pg 8.23.1 rather than speaking
+Postgres in some other valid way:
+
+- **Wire** (`pg/wire.rs`): protocol 3.0 over TCP, no TLS (a TLS option is refused before
+  anything connects). The startup message carries `user`, `database` and node-pg's
+  `client_encoding: UTF8`; authentication is trust, cleartext, MD5 or SCRAM-SHA-256
+  (node-pg's `sasl.js`). A query without parameters (none, `[]`, or empty text) is one
+  simple `Query`; with parameters it is node-pg's extended sequence: `Parse` (unnamed, no
+  parameter types), `Bind` (text values, a `Buffer` in binary, `null`/`undefined` as
+  NULL), `Describe` of the portal, `Execute` without a row limit, `Sync`.
+- **Values** (`pg/types.rs`): results in text format through ports of pg-types 2.2.0's
+  default parsers (`int8` and `numeric` stay strings, `numeric[]` become numbers, dates,
+  JSON, `bytea` as a `Buffer`, arrays by a port of postgres-array, timestamps by a port of
+  postgres-date with years 0 to 99, BC and infinity), and parameters through node-pg's
+  `prepareValue` (arrays as array literals, plain objects as `JSON.stringify`, a `Date`
+  in UTC as `dateToString` writes it).
+- **Pool** (`pg/mod.rs`): pg-pool 3: connections opened lazily up to `max` (10), the most
+  recently released idle connection reused first, an idle one closed after 10 s, `end()`
+  closing every idle one (`Terminate`) when the application shuts down.
+- **I/O.** The client runs on the runtime's one tokio runtime (`io.rs`, above): a query's
+  network part runs without the realm and its reply comes back as one event-loop
+  callback, so other requests run while one waits for the server, as on Node.
+
+**2. TypeORM's SQL, ported** (`runtime/src/packages/typeorm/`). The frontend reads the
+entity classes at build time (`frontend/lib/packages/typeorm.mjs`: tables, columns, types,
+defaults, primary and date columns, relations and join columns, with TypeORM's naming
+strategy) and hands that metadata to the runtime as the data source's factory data; the
+runtime then builds statements as TypeORM's own code does:
+
+- **Startup** (`mod.rs`): `new DataSource(options).initialize()` for the postgres driver:
+  one connection taken and released, `SELECT version()`, `SELECT * FROM
+  current_database()` when no database is named, `SELECT * FROM current_schema()`, and
+  `afterConnect()` (`CREATE EXTENSION IF NOT EXISTS "uuid-ossp"` when an entity has a
+  uuid-generated column). Options the runtime does not reproduce are refused before
+  anything connects, naming the option.
+- **Finds** (`find.rs`, `entity.rs`): the `SelectQueryBuilder` statement TypeORM builds for
+  find options without joins (its select list and `"Alias"."col" AS "Alias_col"`
+  aliases, the parenthesization of `buildWhere`, `$n` in order of appearance, `ORDER BY`
+  through the selection alias, `LIMIT`/`OFFSET`, `COUNT(1) AS "cnt"`, the `EXISTS` form),
+  and hydration as `RawSqlResultsToEntityTransformer` does it: rows grouped by primary key,
+  entities made with `Object.create(prototype)` holding only the selected columns, no
+  entity when every selected value is null.
+- **Writes** (`persist.rs`): `save()` holds one pooled connection for its whole sequence:
+  with a primary key it loads the row (`SELECT ... WHERE "Alias"."id" = $1`), computes
+  the changed columns as `SubjectChangedColumnsComputer` does (dates, timestamps and JSON
+  compared TypeORM's way), sends nothing when nothing changed, and otherwise `START
+  TRANSACTION`, an `INSERT ... RETURNING` or `UPDATE ... RETURNING` of the generated,
+  default and date columns, and `COMMIT` (`ROLLBACK` and a `QueryFailedError` on failure),
+  then merges the returned values into the same object. `insert()`, `update()` and
+  `delete()` send one statement without a transaction and return TypeORM's result objects.
+- **Migrations** (`migrate.rs`): with `migrationsRun`, after `afterConnect()` and on one
+  query runner: `hasTable` for `migrations`, `CREATE TABLE "migrations"` if it is missing,
+  `SELECT * FROM "migrations" "migrations" ORDER BY "id" DESC`, the pending migrations
+  by name sorted by timestamp, then one transaction with each `up()` statement followed by
+  `INSERT INTO "migrations"("timestamp", "name") VALUES ($1, $2)`, and `COMMIT`. The
+  migration classes are read at build time: `up()` must be `await
+  queryRunner.query('<SQL>')` statements, and `join(__dirname, '<glob>')` is resolved
+  against the compiled paths of the program's files.
+- **Query builders** (`qb.rs`): ports of `createSelectExpression`,
+  `buildEscapedEntityColumnSelects`, `createJoinExpression`, `createWhereExpression`,
+  `createOrderByExpression`, `createLimitOffsetExpression` and
+  `replacePropertyNamesForTheWholeQuery` (a character-level port of its regular
+  expression, unit-tested against TypeORM 1.1.3's output on Node), the postgres driver's
+  `escapeQueryWithParameters` (`:name` and `:...list`), and the two-query form of
+  `skip`/`take` with joins (`SELECT DISTINCT "distinctAlias"...`, then the page's ids).
+  A builder is a runtime object holding TypeORM's expression map; each method is an IR
+  `package` call (`typeorm.qb`), so no new IR or LIR node was needed (IR 22, LIR 16).
+
+**Versions.** The corpus installs both majors (scrape-dojo 0.3.31, pwa-rss-reader 1.1.3),
+so the range is `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`, with pg `>=8.21.0 <9.0.0` (with
+scrape-dojo's pg 8.21.0 installed, the binary matched the Node oracle on
+`orm-typeorm-basic` and `orm-typeorm-read`). Every slice ran its apps' Node oracle with
+0.3.31 as well (a copy outside the repository, since npm workspaces hoist one typeorm for
+all apps) and diffed the responses and statement logs with 1.1.3's: those of
+`orm-typeorm-basic` and `orm-typeorm-root` were line-identical, and the binary built
+against 0.3.31 matched it on `orm-typeorm-read`, `-write`, `-migrate` and `-qb` in pair
+runs. The differences found, each followed by the installed major:
+
+| Form | TypeORM 1.1.3 | TypeORM 0.3.31 |
+| --- | --- | --- |
+| An `undefined` or `null` value in a `where` | throws a `TypeORMError` | leaves the condition out |
+| `whereInIds()` of one id (the row `save()` loads and updates, `update(id)`, `delete(id)`) | `"id" = $1` | `"id" IN ($1)` |
+| `hasTable()` before migrations | parameters (`Parse`/`Bind`) | the names written into a simple query |
+| Columns a builder's `select()` names | in the order they were named | in the entity's column order |
+| `ORDER BY` of a selection's alias in a builder | quoted | unquoted |
+
+Joins from a joined alias differ too (1.x nests them, 0.3.x lists them flat); they are
+refused in both until that split is built.
+
+**The test oracle.** A response can match while the database got something else: another
+statement, a missing transaction, an extra column written. So a database app's difftest
+compares three things ([difftest.md](difftest.md#a-database)): the responses, the
+**statement log** (every message each side's client sent, recorded by a proxy between it
+and the server, per connection in order: startup parameters, `Query`, `Parse`/`Bind` with
+their values, `Describe`, `Execute`, `Sync`, `Close`, `Terminate`) and a **dump of the
+tables** after both servers stopped. One PostgreSQL 18.7 (npm `embedded-postgres`, pinned
+exactly) runs per difftest run; each app's seeded template database is cloned once per
+side, so the two servers start from the same rows and cannot see each other's writes.
+Values the server's clock writes (`DEFAULT now()`, `CURRENT_TIMESTAMP`) are masked by
+name, in the dump and per case; nothing else is relaxed. Several negative controls failed
+only the statement log: `Describe` of the statement instead of the portal, `BEGIN` for
+`START TRANSACTION`, `COUNT(*)` for `COUNT(1)`, a `WHERE` without TypeORM's outer
+parentheses.
+
+Rejected:
+
+- **Running Node and TypeORM beside the binary** and sending it the queries. The binary
+  would need Node at run time (a Node single-executable application was measured at
+  148 MB in the [interop spike](design/js-interop-spike.md)), two processes would share
+  one application's state, and it would no longer be one file that starts in
+  milliseconds.
+- **A general-purpose Rust client** (`tokio-postgres`, `sqlx`) under the ported SQL. It
+  prepares statements and reads values its own way, so the server would see other
+  messages and the application other values (an `int8` as a number, a `Date` read with
+  another rule) than with node-pg; the port is node-pg's choices, checked by the
+  statement log.
+- **Postgres from Docker or GitHub Actions' `services`.** Docker's daemon is not there on
+  every development machine, and a CI service would make local runs and CI use two
+  different servers. `embedded-postgres` gives the same PostgreSQL binaries everywhere,
+  from the npm cache, offline (in the M13 spike: `initdb` about 0.4 s, start about 30 ms,
+  a template clone 32 to 44 ms on an Apple M5).
+- **Comparing responses only**: the controls above would have passed.
+- **Prisma through its WebAssembly query compiler**, the form Prisma 7 ships. The binary
+  would need a WebAssembly engine, and the client's own TypeScript (its parameterization
+  changes the SQL) would still have to be ported. Prisma's compiler crate links natively
+  instead and gave byte-identical plans to the shipped WebAssembly in the spike (12 of 12),
+  but it needs Rust 1.97 where nest-ultrafast builds with 1.88 and adds about 6.5 MB to the
+  engine: the owner decides, and until then Prisma's forms keep their diagnostics.
+
+What stays a diagnostic or a logged 500 is listed in
+[diagnostics.md](diagnostics.md#nu0010-unsupported-package-api-or-version) and its
+[known differences](diagnostics.md#known-differences): other drivers and TLS, relations
+loaded with an entity and cascades, `transaction()`, column transformers,
+`DataSource.getRepository()`, an unreachable database at startup (refused at once where
+@nestjs/typeorm retries), and local-time dates outside UTC.
+
 ### Options of `NestFactory.create()`
 
 `bootstrap.mjs` reads the options object property by property, and nothing is
@@ -1441,6 +1595,8 @@ loads it itself, not through dotenv). Per dependency, the choice and why:
 | `@nestjs/cache-manager` `>=12.0.5 <13.0.0` | `cache-manager`, `keyv` | `>=7.2.9 <8.0.0`, `>=5.6.0 <6.0.0` | range: expiry and by-reference values are hand-written; the cache-manager difftest app (60 cases) checks them against the newest |
 | `@nestjs/event-emitter` `>=12.0.3 <13.0.0` | `eventemitter2` | `>=6.4.9 <7.0.0` | range: unchanged since 2022, and the package itself pins 6.4.9 |
 | `@nestjs/config` `>=12.1.1 <13.0.0` | `dotenv`, `es-toolkit` | `>=18.0.3 <19.0.0`, `>=1.53.1 <2.0.0` | range: dotenv's parser is ported as a matcher of its regular expression and es-toolkit's `toPath` by hand, both compared with the installed packages by `tests/config.rs`. 12.1.1 pins them exactly; a later @nestjs/config may bring dotenv 18.0.10 and es-toolkit 1.54.0 (newest in range on 2026-12-14): dotenv 18.0.3 and 18.0.10 parsed 200,000 generated inputs alike, and es-toolkit's `compat/util/toPath.js` is byte-identical in 1.53.1 and 1.54.0. That is evidence, not proof; the drift workflow is the guard |
+| `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13) | `typeorm` | `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` | two ranges: the corpus installs both majors; every slice compared 0.3.31's Node oracle with 1.1.3's, and the binary follows the installed major where they differ ([above](#nestjstypeorm-and-postgres-m13)) |
+| | `pg` (loaded by typeorm) | `>=8.21.0 <9.0.0` | range: the client is a port of node-pg 8.23.1; 8.21.0 (scrape-dojo's) matched its Node oracle on two apps |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | nothing it sends | | reproduced unconnected; `difftest/observe.mjs` compares the notice texts and trace-id rules, and `nest-new.yml` scaffolds with the newest `@nestjs/cli` 12.x daily |
 
 The translator checks a package module call's `package.version` from the IR against the
@@ -1888,10 +2044,11 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 38 apps match real Nest in engine
-mode (3900/3900 cases at `74bf5e1`, the default `nest new` app, the three
+Everything the native backend runs: in difftest, all 44 apps match real Nest in engine
+mode (4078/4078 cases at `4119e9d`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
-apps, since 0.5.0 the three M11 apps and, since 0.6.0, the five M12 apps included), and so do the 16 wiring errors, the 3
+apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps and, on `main`, the
+six M13 apps with their statement logs and table dumps included), and so do the 16 wiring errors, the 3
 shutdown signals, the 6 checks of Observe's log lines, the 51 startup scenarios and the 8
 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
@@ -1899,7 +2056,7 @@ default; `--native` runs the same checks on the native build). In the corpus, th
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, also measured again at `74bf5e1` (after M12)
+in the frontend, also measured again at `4119e9d` (after M13)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an

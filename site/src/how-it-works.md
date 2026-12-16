@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
 - **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
-- **What it runs today.** All 38 difftest apps match real Nest in engine mode (3900/3900 cases at `74bf5e1`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10, since 0.5.0 the three of M11 and, since 0.6.0, the five of M12 included), and so do the 16 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 51 startup scenarios and the 8 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
+- **What it runs today.** All 44 difftest apps match real Nest in engine mode (4078/4078 cases at `4119e9d`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10, since 0.5.0 the three of M11, since 0.6.0 the five of M12 and, on `main`, the six Postgres and TypeORM apps of M13 included), and so do the 16 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 51 startup scenarios and the 8 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
 - **What it costs.** An engine build takes about as long as the TypeScript frontend (0.51 to 0.57 s for the four apps of the [benchmark](./benchmarks)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches. It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the benchmark, the most on the route with the most application code per request.
 
 ::: info Opt-in in M6, the default since M7
@@ -153,6 +153,8 @@ M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; th
 | `serializer.rs` | `ClassSerializerInterceptor` (class-transformer's `instanceToPlain`) |
 | `middleware.rs`, `packages/` | Express's layer stack after the routes; the supported packages (since M11 jsonwebtoken's HMAC port and passport's strategies, reached through `packages::call`) |
 | `signal.rs` | `app.enableShutdownHooks()` |
+| `io.rs` | (M13, on `main`) the process's one tokio runtime, shared with the server, and the I/O translated code waits for outside the realm |
+| `pg/` | (M13, on `main`) a Postgres client that behaves like node-pg 8.23.1: its protocol choice, SCRAM-SHA-256 and MD5, pg-pool, pg-types' parsers and `prepareValue`; `packages/typeorm/` builds TypeORM's statements on it |
 
 ### Why JavaScript semantics live in the runtime
 
@@ -172,9 +174,9 @@ The generated code only removes boilerplate: tokens, visibility, instance identi
 
 Since M3 an `await` is a real suspension. Promises follow the ECMAScript job order on a microtask queue: three async calls in `Promise.all` interleave at each `await` as in Node, a read-await-write in two of them loses an update exactly as in Node, and `return promise` settles two jobs later than `return await promise`.
 
-Node runs each event-loop callback and then drains the microtask queue before it runs the next callback. Nothing a translated handler awaits waits for I/O, so the **realm lock** is held for one such callback: the dispatcher takes it, calls the handler, runs the microtask queue until it is empty and serializes the reply. Requests on different connections never interleave, as in Node. HTTP parsing, body parsing, routing and writing the response still run in parallel on the tokio runtime.
+Node runs each event-loop callback and then drains the microtask queue before it runs the next callback. The **realm lock** is held for one such callback: the dispatcher takes it, calls the handler, runs the microtask queue until it is empty and serializes the reply. Requests on different connections never interleave, as in Node. HTTP parsing, body parsing, routing and writing the response still run in parallel on the tokio runtime.
 
-The one real wait so far is a timer: `await new Promise(resolve => setTimeout(resolve, ms))`. A handler waiting for a timer does not hold the lock, so other requests run meanwhile, as on Node's event loop.
+The real waits are a timer (`await new Promise(resolve => setTimeout(resolve, ms))`) and, since M13 (on `main`), a database query. A handler waiting for either does not hold the lock, so other requests run meanwhile, as on Node's event loop: a query's network part runs on the tokio runtime without the realm, and its reply comes back as one event-loop callback that takes the realm, settles the promise and drains the microtask queue.
 
 ## Packages
 

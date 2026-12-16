@@ -70,12 +70,67 @@ strings; the runner adds them to both servers' environment, oracle and candidate
 ```
 
 (`difftest/cases/config.env.json`.) The file is optional; `config`, `config-override`,
-`config-ignore`, `jwt` and `passport` have one, and since M12 `stdlib-date` has
-`{ "TZ": "UTC" }`: Node computes a `Date`'s local time in the zone `TZ` names, and the
+`config-ignore`, `jwt` and `passport` have one, and since M12 `stdlib-date` (since M13 also
+the six `orm-typeorm-*` apps, whose `date` and `timestamp` columns node-pg reads in local
+time) has `{ "TZ": "UTC" }`: Node computes a `Date`'s local time in the zone `TZ` names, and the
 binary reproduces local time only in UTC ([known differences](diagnostics.md#known-differences)),
 so both servers run under `TZ=UTC` whatever the machine's zone. A file name ending in `.env.json` is never taken for an
 app's cases. The app's env files themselves (`.env`, `.env.local`) live in its
 directory, as in a real project, and both servers read them from there.
+
+### A database
+
+Since M13 an app may declare a Postgres database in `difftest/cases/<app>.db.json`
+(`difftest/db.mjs`); the six `orm-typeorm-*` apps do:
+
+```json
+{
+  "seed": "db/seed.sql",
+  "env": {
+    "DATABASE_URL": "postgres://{user}:{password}@{host}:{port}/{database}"
+  },
+  "masks": ["note.createdAt", "note.updatedAt"]
+}
+```
+
+(`difftest/cases/orm-typeorm-write.db.json`.)
+
+- **One server per run.** On the first app that needs it, the runner starts one
+  PostgreSQL 18.7 from npm `embedded-postgres` (`18.7.0-beta.19`, an exact root
+  devDependency, so local runs and CI run the same binaries) in `target/difftest-postgres`:
+  C locale, the server's `TimeZone` UTC, `fsync` off, `127.0.0.1` on a free port. It is
+  stopped and its directory removed when the run ends; a stale `postmaster.pid` from an
+  interrupted run is cleaned up first.
+- **One copy per side.** Each app gets a template database with its `seed` SQL applied,
+  and the oracle and the candidate each get a fresh copy of it (`CREATE DATABASE ...
+  TEMPLATE ...`), so both start from the same rows and neither sees the other's writes.
+  `env` is added to each server's environment with `{user}`, `{password}`, `{host}`,
+  `{port}` and `{database}` naming that side's own copy behind its proxy.
+- **A recording proxy per side** writes down every message the client sends, per
+  connection in the order the connections were opened: the startup parameters, simple
+  `Query`s, `Parse`/`Bind` (with the values; binary ones as hex)/`Describe`/`Execute`/
+  `Sync`, `Close` and `Terminate`. The password exchange is written only as `auth`
+  (SCRAM's nonces are random), and each side's database name as `{database}`.
+- **Two more cases.** After the cases, with both servers stopped, the runner compares
+  `[db] statement log` (the two sides' messages) and `[db] table dump` (every table of the
+  `public` schema with its columns, types and defaults, its rows in the text format
+  ordered by every column, and every sequence's last value). Both count as cases of the
+  app: `orm-typeorm-basic`'s 25 cases are 27 checks.
+- **Masks.** A timestamp column the server's clock fills (`DEFAULT now()`,
+  `CURRENT_TIMESTAMP`, TypeORM's create and update dates) is listed in `masks`
+  (`table.column`): in the dump its values within a day of the dump read `<now>`; other
+  values are compared as they are. Responses that carry such a value mask it per case, as
+  for any random value ([masks](#masks-for-random-values)). Nothing else is relaxed.
+- **Sequential.** A database app's cases must not be `concurrent`: the order in which two
+  connections' messages arrive is the server's and the network's, while sequential cases
+  give a deterministic log per connection. Two harness runs must not run at once either
+  (they share `target/difftest-postgres`).
+- **CI.** Root `npm ci` installs the platform's `@embedded-postgres/*` package, so the CI
+  jobs that run `difftest/run.mjs` in each mode run the database apps with nothing else
+  set up. A file name ending in `.db.json` is never taken for an app's cases.
+
+Why the log and the dump and not only the responses, and why not Docker or a CI service:
+[architecture.md](architecture.md#nestjstypeorm-and-postgres-m13).
 
 ## Engine mode and native mode
 
@@ -96,8 +151,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 38 apps match in both modes (3900/3900 each, at
-`74bf5e1`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 44 apps match in both modes (4078/4078 each, at
+`4119e9d`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -110,13 +165,16 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71), and the five of M12 (since 0.6.0), `stdlib-strings` (252/252), `stdlib-date`
 (317/317), `stdlib-collections` (387/387), `stdlib-arrays` (670/670) and `stdlib-node`
-(895/895). (`difftest/apps/bootstrap-quiet`
+(895/895), and the six of M13 (on `main`), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
+(7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
+(6/6) and `orm-typeorm-qb` (50/50), each count with its statement log and table dump.
+(`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 51/51 and 8/8 in both modes (at `74bf5e1`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 51/51 and 8/8 in both modes (at `4119e9d`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -207,7 +265,7 @@ Then each token is replaced by `<jwt #n>` and the rest of the response is compar
 usual, byte for byte; an `etag` header is checked to be Express's weak ETag of that side's
 own body and left out, since it hashes the token. Nothing else is relaxed: a token whose
 signature does not verify, a claim of another value or order, or a different lifetime is
-a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `74bf5e1`) checks the comparison and its
+a difference. `node --test difftest/jwt.test.mjs` (in CI; 9/9 at `4119e9d`) checks the comparison and its
 negative controls: a changed claim, another `exp - iat`, claims reordered, a wrong secret,
 an `iat` outside the request, another header, a missing token and a stale ETag are each
 reported.
@@ -616,6 +674,51 @@ and 895/895 in engine mode with Node 22.22.3 as the oracle).
   `randomUUID`) is compared by its shape with per-case masks. The cases use no URL that
   Node 22's URL parser (ada 2.9) reads differently.
 
+The M13 apps (on `main`, not released yet): Postgres through TypeORM. Each has a
+`package.json` of its own (`@nestjs/typeorm` 12.0.3, typeorm 1.1.3, pg 8.23.1; the root
+lockfile lists them), a seed and a database declaration ([above](#a-database)), and
+`TZ=UTC`; each count below includes `[db] statement log` and `[db] table dump`. typeorm
+0.3.31 was checked outside the repository, where another version can be installed (npm
+workspaces hoist one typeorm for all apps): the Node oracle with 0.3.31 against 1.1.3's
+(responses and statement logs), then the binary built against 0.3.31 in a pair run
+(`db.prepare`, the oracle and `lib.runCases` of this harness).
+
+- `difftest/apps/orm-typeorm-basic`: **27/27 matched** (25 cases). `TypeOrmModule.forRootAsync()`
+  with `ConfigService` and a URL, `DataSource` injected by type, `dataSource.query()` with
+  and without parameters (node-pg's simple and extended protocol), node-pg's result types
+  (`int8` and `numeric` as strings, dates, JSON, `bytea`, arrays) and parameter
+  serialization, `UPDATE`/`DELETE` results, several statements in one query, server
+  errors as `QueryFailedError`. With pg 8.21.0 installed 27/27 in both modes; with typeorm
+  0.3.31 the Node oracle's responses and log were line-identical to 1.1.3's.
+- `difftest/apps/orm-typeorm-root`: **7/7 matched** (5 cases). `TypeOrmModule.forRoot()`
+  with fields from `process.env`, `@InjectDataSource()`, queries in `onModuleInit`, and
+  `enableShutdownHooks()` with a query in `onApplicationShutdown` before the pool's
+  `Terminate`.
+- `difftest/apps/orm-typeorm-read`: **49/49 matched** (47 cases). Three entities with
+  integer, uuid and string primary keys, numeric, bigint, jsonb, date, double and
+  timestamptz columns, a named table and column, `@ManyToOne` with and without
+  `@JoinColumn`, `@OneToMany`; `forFeature()` in two modules, `@InjectRepository()` in a
+  service, and every find method with `select`, `where` (objects, arrays, operators,
+  relation join columns), `order`, `skip` and `take`, `EntityNotFoundError` and TypeORM's
+  other errors. With typeorm 0.3.31 and pg 8.21.0 (scrape-dojo's pair) 49/49 in engine
+  mode; the 0.3.31 oracle differed from 1.1.3's only where `undefined`/`null` is in a
+  `where`.
+- `difftest/apps/orm-typeorm-write` (ES modules): **39/39 matched** (37 cases). `create`,
+  `merge`, `save` of new, loaded, unchanged and changed entities (the transaction, the
+  `RETURNING` columns, nullable columns set to `null`, booleans, JSON compared by value),
+  `insert`, `update` and `delete` with ids, id lists and column criteria, and their
+  errors. Its `masks` cover the create and update dates the server's clock writes.
+- `difftest/apps/orm-typeorm-migrate` (CommonJS): **6/6 matched** (4 cases).
+  `migrationsRun` with options from a helper function, a migration class and a
+  `join(__dirname, ...)` glob of two files. With 0.3.31, 6/6 on an empty database and on
+  one that already has the `migrations` table and one migration run.
+- `difftest/apps/orm-typeorm-qb` (ES modules): **50/50 matched** (48 cases). Six
+  entities, and the builder calls of the corpus's pwa-rss-reader `ArticleService` and of
+  scrape-dojo: selects with aliases, where strings with `:name` and `:...list`, inner and
+  left joins, ordering with `NULLS FIRST`/`LAST`, `skip`/`take` with and without joins,
+  `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, builder
+  inserts with `orIgnore()`, updates and deletes. With 0.3.31, 50/50 in engine mode.
+
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
 init-hook log over HTTP, sends the signal, and compares the hook lines each prints
@@ -686,7 +789,22 @@ iterator not staying done and pattern holes not stepping the iterator; `stdlib-a
 637/670 with TimSort's gallop threshold 7 → 8, `toSorted` given the short-array shortcut,
 `forEach` visiting removed indices, default sorts by code points and no space after `:`
 under an indent; `stdlib-node` 869/895 with HMAC-SHA256 computed with SHA-224 and other
-breaks. All changes were reverted afterwards.
+breaks. At M13 (engine mode): `orm-typeorm-basic` 26/27 with `Describe` of the statement
+instead of the portal, with an empty parameter list sent through the extended protocol,
+or without `SELECT version()` at startup (each only the statement log), 25/27 with `int8`
+parsed as a number and 22/27 with `Date` parameters written with a `+01:00` offset;
+`orm-typeorm-read` 48/49 with a `WHERE` without its outer parentheses, `ORDER BY` never
+through the selection alias or `COUNT(*)` for `COUNT(1)` (the statement log), 45/49 with
+`date` columns not read as strings and 48/49 with an entity built from a row whose
+selected values are all null; `orm-typeorm-write` 38/39 with one id as `IN` under 1.x,
+booleans written as `true`/`false`, JSON always changed or `BEGIN` for `START
+TRANSACTION` (the statement log), 34/39 with nullable columns not set to `null` and 32/39
+without the default columns in `RETURNING`; `orm-typeorm-migrate` 5/6 with `BEGIN`;
+`orm-typeorm-qb` 49/50 without the primary key in the order of paginated joins, and a
+failed statement log with `lazyCount` never skipping the count, a repeated parameter
+given a new number, `ON CONFLICT DO NOTHING` without its trailing space and 0.3.x's
+column order under 1.x, and a failed response with a partial select hydrating every
+column. All changes were reverted afterwards.
 
 ## Startup: `main.ts`
 
@@ -737,7 +855,7 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
 `passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
 passport-jwt's constructor throw, and the start fails with status 1). **51/51 matched**
-in engine mode and with `--native` (at `74bf5e1`, macOS arm64).
+in engine mode and with `--native` (at `4119e9d`, macOS arm64).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -771,7 +889,7 @@ compared. `util.inspect` ends the last frame with the ` {` that opens those prop
 the mask keeps that ` {` at the end of the line before the frames, where the binary
 writes it.
 
-Eight scenarios, **8/8 matched** in both modes (at `74bf5e1`): `logger-providers` with every
+Eight scenarios, **8/8 matched** in both modes (at `4119e9d`): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
 `>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
 `ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
@@ -833,7 +951,7 @@ gitignored `corpus/.cache/real`, are installed and checked with `nest-ultrafast 
 --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `74bf5e1` after M12; 41 stop with located diagnostics, one cannot be
+42, measured again at `4119e9d` after M13; 41 stop with located diagnostics, one cannot be
 installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.

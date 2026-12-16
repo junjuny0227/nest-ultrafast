@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Eight are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), and `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Nine are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), and `@nestjs/typeorm` with Postgres since M13 (on `main`, not released yet). Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -17,8 +17,9 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/swagger` | `>=12.1.3 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`) and `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`) |
+| `@nestjs/typeorm` | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (the binary follows the installed major where they differ), `pg` `>=8.21.0 <9.0.0` (the binary talks to Postgres itself, as node-pg 8.23.1 does) |
 
-Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used.
+Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. That includes Prisma (`@prisma/client`): its calls keep their diagnostics until the owner decides whether to run Prisma's query compiler as a native crate ([roadmap](./roadmap#m13)).
 
 ## Version policy
 
@@ -160,6 +161,43 @@ Since 0.5.0 (M11), with passport 0.7, passport-jwt 4 and passport-local 1. A str
 **Not yet:** other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])` with several strategies, `PassportModule.registerAsync()`, a `property` other than `'user'`, an application function as `jwtFromRequest`, replacing `getRequest()`, `getResponse()` or `getAuthenticateOptions()`, and reading `handleRequest`'s `context` ([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport's own `session` strategy is refused at run time.
 
 `difftest/apps/passport` (121 cases, both modes) and two `difftest/startup.mjs` scenarios check it.
+
+## @nestjs/typeorm
+
+On `main`, not released yet (M13), with the postgres driver only. TypeORM runs on node-pg, so the runtime has a Postgres client that sends what node-pg 8 sends and reads values as its type parsers do, and builds TypeORM's statements as TypeORM 1.1.3 or 0.3.31 builds them, whichever the app installs. The difftest compares the responses, every statement each side sent to Postgres and the tables' contents afterwards ([how](./verification#a-database)).
+
+```ts [difftest/apps/orm-typeorm-read/src/app.module.ts]
+@Module({
+  imports: [
+    ConfigModule.forRoot(),
+    TypeOrmModule.forRootAsync({
+      imports: [ConfigModule],
+      inject: [ConfigService],
+      useFactory: (config: ConfigService) => ({
+        type: 'postgres',
+        url: config.getOrThrow<string>('DATABASE_URL'),
+        entities: [Author, Book, BookTag],
+        synchronize: false,
+      }),
+    }),
+    TypeOrmModule.forFeature([Author, Book, BookTag]),
+    LibraryModule,
+  ],
+  controllers: [AuthorsController, BooksController, EdgeController],
+})
+export class AppModule {}
+```
+
+- `TypeOrmModule.forRoot(options)` and `forRootAsync({ imports, inject, useFactory })`, once, with `type: 'postgres'`, `url` (no query parameters) or `host`, `port`, `username`, `password`, `database` (node-pg's defaults and `PG*` variables fill what is missing), `entities: [...]`, `migrationsRun` with `migrations` of migration classes or `join(__dirname, '<glob>')`, `synchronize`, `logging` and `autoLoadEntities` `false`, `retryAttempts`/`retryDelay`;
+- `DataSource` injected by type or with `@InjectDataSource()`, and `dataSource.query(sql, parameters)`;
+- entity classes: `@Entity`, `@Column` (integer, numeric, floating-point, text, uuid, boolean, date, timestamp and JSON types), `@PrimaryColumn`, `@PrimaryGeneratedColumn` (`increment`, `uuid`), `@CreateDateColumn`, `@UpdateDateColumn`, `@ManyToOne`/`@OneToMany`/`@OneToOne` with `@JoinColumn`, and `@Index`/`@Unique`/`@Check` as metadata;
+- `TypeOrmModule.forFeature([...])` and `@InjectRepository(Entity)`, with `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy` (`select`, `where` with `In`, `Not`, `IsNull`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or`, `order`, `skip`, `take`), and `create`, `merge`, `save`, `insert`, `update`, `delete`;
+- `createQueryBuilder(alias?)` with `select`/`addSelect`, `where`/`andWhere`/`orWhere` with strings and `:name`/`:...list` parameters, `setParameter(s)`, `innerJoin`/`leftJoin` of the main alias's relations, `orderBy`/`addOrderBy`, `skip`/`take`/`limit`/`offset`, `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`, and `insert().values().orIgnore()`, `update().set().where()`, `delete().where()` with `execute()`;
+- `QueryFailedError`, `EntityNotFoundError` and TypeORM's other errors, read exactly (`message`, `name`), not printed.
+
+**Not yet:** other drivers (MySQL, sql.js, ...), TLS (`ssl`), `synchronize` and `logging` other than `false`, named data sources, `relations` and `leftJoinAndSelect` (entities of joined relations), cascades, eager and lazy relations, `@ManyToMany`, `@DeleteDateColumn`, column `transformer`s, `upsert`, `softDelete`, `remove`, `transaction()`, `DataSource.getRepository()` ([`NU0010`](./diagnostics#nu0010) at build, or a logged 500 when called: [what is supported](./compatibility#typeorm)).
+
+Six difftest apps check it in both modes: `orm-typeorm-basic` (27 checks), `-root` (7), `-read` (49), `-write` (39), `-migrate` (6) and `-qb` (50), each count with its statement log and table dump; typeorm 0.3.31 and pg 8.21.0 were checked in pair runs outside the repository.
 
 ## One module per package, in each half
 
