@@ -45,6 +45,12 @@ export class UsersController {
     });
   }
 
+  @Patch(':id/touch')
+  async touch(@Param('id') id: string) {
+    // Returned, not awaited: the async method's promise adopts Prisma's and runs it.
+    return this.prisma.user.update({ where: { id }, data: { credits: { increment: 1 } }, select: { id: true, credits: true } });
+  }
+
   @Patch(':id')
   async rename(@Param('id') id: string, @Body() body: { name: string }) {
     const updated = await this.prisma.user.update({

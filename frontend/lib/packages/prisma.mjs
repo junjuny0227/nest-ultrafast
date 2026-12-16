@@ -151,11 +151,26 @@ function clientOf(checker, receiver) {
   return undefined;
 }
 
-/** `X(...)` awaited where it is called (`await X(...)`, parentheses aside). */
+/**
+ * `X(...)` awaited where it is called: `await X(...)`, or returned by an async function
+ * (`return X(...)`, an async arrow's body), whose promise adopts it and so calls its
+ * `then()` (parentheses aside).
+ */
 function isAwaited(node) {
   let parent = node.parent;
-  while (parent && ts.isParenthesizedExpression(parent)) parent = parent.parent;
-  return Boolean(parent && ts.isAwaitExpression(parent));
+  let inner = node;
+  while (parent && ts.isParenthesizedExpression(parent)) {
+    inner = parent;
+    parent = parent.parent;
+  }
+  if (!parent) return false;
+  if (ts.isAwaitExpression(parent)) return true;
+  const isAsync = (fn) => Boolean(fn && (ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Async));
+  if (ts.isArrowFunction(parent) && parent.body === inner) return isAsync(parent);
+  if (!ts.isReturnStatement(parent)) return false;
+  let fn = parent.parent;
+  while (fn && !ts.isFunctionLike(fn)) fn = fn.parent;
+  return isAsync(fn);
 }
 
 /** The `PrismaClient` base of `class X extends PrismaClient` (`readPackageBase`). */
@@ -233,7 +248,7 @@ function memberCall(context, node, callee) {
     if (!client) return undefined;
     if (client.problem) return { problem: client.problem, node: receiver };
     if (RAW.includes(name)) {
-      if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is called (\`await ${callee.getText()}(...)\`): Prisma runs it only when its promise is awaited`, node };
+      if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is called (\`await ${callee.getText()}(...)\`) or returned by an async function: Prisma runs it only when its promise is awaited`, node };
       const spread = node.arguments.find((arg) => ts.isSpreadElement(arg));
       if (spread) return { problem: 'spread arguments are not supported yet', node: spread };
       const action = name.replace('Unsafe', '').slice(1);
@@ -260,7 +275,7 @@ function memberCall(context, node, callee) {
   const model = Object.keys(read.config.runtimeDataModel.models).find((m) => m[0].toLowerCase() + m.slice(1) === delegate);
   if (!model) return { problem: `\`${delegate}\` of a PrismaClient is not supported yet`, node: receiver.name };
   if (!ACTIONS.includes(name)) return { problem: `\`${delegate}.${name}()\` of Prisma is not supported yet: nest-ultrafast supports ${ACTIONS.map((a) => `\`${a}()\``).join(', ')}`, node: callee.name };
-  if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is called (\`await ${callee.getText()}(...)\`): Prisma runs it only when its promise is awaited`, node };
+  if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is called (\`await ${callee.getText()}(...)\`) or returned by an async function: Prisma runs it only when its promise is awaited`, node };
   if (node.arguments.length > 1) return { problem: `\`${name}()\` takes one arguments object`, node: node.arguments[1] };
   const arg = node.arguments[0];
   if (arg && ts.isSpreadElement(arg)) return { problem: 'spread arguments are not supported yet', node: arg };
@@ -296,7 +311,7 @@ function taggedTemplate(context, node) {
     const client = clientOf(checker, unwrap(tag.expression));
     if (!client) return undefined;
     if (client.problem) return { problem: client.problem, node: tag.expression };
-    if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is used (\`await ${tag.getText()}\`...\`\`): Prisma runs it only when its promise is awaited`, node };
+    if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is used (\`await ${tag.getText()}\`...\`\`) or returned by an async function: Prisma runs it only when its promise is awaited`, node };
     const query = sql();
     if (!query) return { problem: 'a template with an invalid escape sequence is not supported', node };
     return { ir: { kind: 'package', function: 'prisma.raw', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: tag.name.text.slice(1) }, query] } };

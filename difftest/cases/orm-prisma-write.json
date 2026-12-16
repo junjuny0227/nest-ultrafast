@@ -215,6 +215,11 @@
   "path": "/users/u1/spend?by=2"
  },
  {
+  "name": "update returned (not awaited) by an async method",
+  "method": "PATCH",
+  "path": "/users/u2/touch"
+ },
+ {
   "name": "update a scalar, select",
   "method": "PATCH",
   "path": "/users/u2",
