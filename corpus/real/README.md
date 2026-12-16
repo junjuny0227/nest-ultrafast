@@ -8,7 +8,8 @@ block the most real apps, and whether supporting Nest 11 is worth a milestone.
 
 Nothing here is committed from those repositories. `apps.toml` holds the repository URL,
 the commit SHA, the license and what the app uses; `run.mjs` fetches each app into
-`corpus/.cache/real/<name>` (gitignored) and writes what it measured to `results.json`.
+`<cache>/<name>`, a cache directory outside this repository (see "Cache outside the
+repository"), and writes what it measured to `results.json`.
 
 ## The apps
 
@@ -52,6 +53,7 @@ node corpus/real/run.mjs                 # every app (5-6 min with checkouts and
                                          # about an hour from scratch, network-bound)
 node corpus/real/run.mjs --app kan       # one app (repeat --app for more); other results are kept
 node corpus/real/run.mjs --no-build      # check only
+node corpus/real/run.mjs --cache <dir>   # another cache directory
 node corpus/real/analyze.mjs             # the blocker tables below, from results.json (and,
                                          # for before -> after, the previous one from git)
 node corpus/real/analyze.mjs --write     # ... written into this README
@@ -61,18 +63,64 @@ node --test corpus/real/test.mjs         # the harness's own tests and negative 
 Prerequisites: `git`, `npm`, Node.js with `corepack` (pnpm and yarn come through it), `bun`
 for the one bun app, the Rust toolchain, `npm install` at the repository root, network
 access (GitHub and the npm registry) and disk: the checkouts with their `node_modules`
-take about 47 GB for the 42 apps. Delete `corpus/.cache/real` to start over; delete one
+take about 47 GB for the 42 apps. Delete the cache directory to start over; delete one
 app's directory to refetch it. This corpus is not part of per-push CI (42 external repositories, network-bound
 installs, about an hour). CI runs only `node --test corpus/real/test.mjs` (the harness's
 tests and negative controls, no network) in the `tests, rustfmt, clippy` job; there is no
 scheduled workflow for the corpus itself, because a GitHub runner has about 14 GB of free
 disk and the checkouts with their dependencies need about 47.
 
+## Cache outside the repository
+
+The cache is `$NEST_ULTRAFAST_REAL_CACHE`, else `nest-ultrafast/corpus-real` in the XDG
+cache directory (`$XDG_CACHE_HOME`, else `~/.cache`); `--cache <dir>` overrides both, and
+`results.json` writes it as `<cache>`. Until M15 it was `corpus/.cache/real`, inside this
+repository, and that measured the repository too: TypeScript and Node look for a package in
+every ancestor `node_modules` of an app, so a package an app does not install (or installs
+without types) was found in the repository's own `node_modules`, and whatever
+nest-ultrafast's difftest workspaces installed there changed the apps' results (M14: 4
+NU0000 in dyrectorio, tooljet and hoppscotch).
+
+Before it measures, `run.mjs` walks the cache's real path and its ancestors: a
+`node_modules` there that holds `@types/*` or a package any app imports (`imports.packages`
+in `results.json`) stops the run; one with other packages is a warning. On the measuring
+machine the only one is an empty `~/node_modules`.
+
+### Before → after the move
+
+Before: the M14 measurement (`57473f4`, cache inside the repository). After: `969caaf`, the
+cache moved with `mv` to `~/.cache/nest-ultrafast/corpus-real` (same disk; nothing was
+reinstalled: every app's installed versions and `install.cached` are the same in both
+files). Two code changes ship with the move. The version check (`frontend/lib/versions.mjs`)
+now follows a package's dependencies from its real path, as Node does: under pnpm,
+`node_modules/<pkg>` links to `node_modules/.pnpm/<pkg>@<version>/node_modules/<pkg>`, whose
+siblings are its dependencies; the walk from the link missed them and found whatever an
+ancestor `node_modules` held, the repository's own while the cache was inside it. And a rerun
+removes incremental build state (git-ignored `*.tsbuildinfo` and `.rollup.cache`), so
+workspace packages are built as in a fresh checkout (e-invoice-eu below).
+
+40 apps without twenty: 1,202 → 1,211 diagnostics; NU0000 137 → 140, NU0010 272 → 273.
+twenty is unchanged (70,717 NU0000). The same apps reach their modules (7). Changed apps:
+
+| app | before → after | what changed |
+|---|---:|---|
+| dyrectorio | 2 → 1 | **gone** NU0000 `src/domain/utils.ts:4` TS2305 (`JsonNull` of the repository's typed `prisma` 7.10.1 over the app's untyped 5.1.0). Its own `tsc` now passes; the NU0000 left is the TS 5 → 6 checker difference. |
+| hoppscotch | 8 → 7 | **gone** NU0000 `src/prisma/prisma.service.ts:34` TS2345 (two `@types/pg`, one the repository's) |
+| tooljet | 20 → 18 | **gone** 2 NU0000 TS2617 in `src/modules/roles/{service,util.service}.ts` (the repository's `@types/lodash`) |
+| ghostfolio | 2 → 9 | **new** 7 NU0000 TS2339 in `src/services/redis-cache/redis-cache.service.ts` (`stores`, `get`, `set`, `del`, `mdel`, `clear` on `Cache`). True: the Nest 12 bump installs `@nestjs/cache-manager` 12 without its `cache-manager` peer, and the repository's `cache-manager` 7.2.9 had filled the gap. The bump adds no packages, so this stays. |
+| bookorbit, lemuria, nest-admin | +1 each | **new** NU0010 at `NestFactory.create()`: `@nestjs/core needs @nestjs/platform-express, which is not installed where Node would load it from`. True: Fastify / `@nestjs/platform-node` apps that do not install it; the repository's copy hid it. |
+| orderrestro, scrape-dojo | 15 → 14, 226 → 225 | **gone, false before** NU0010 `@nestjs/core runs express 5.2.1`: Node loads express 5.3.0 beside `@nestjs/platform-express`'s real path (checked with `createRequire` from there); the walk from the link found the express 5.2.1 that the app installs for itself. Fixed by the real-path change. |
+| e-invoice-eu | 29 → 34 | Its workspace package `@e-invoice-eu/core` (`rimraf dist && rollup -c`, `incremental: true`) is now built cold and has declarations: 3 NU0004 ``new` is supported for classes of this application only`` became 2 NU0004 on `this.logger` and 6 NU0007 "methods of `FormatFactoryService`/`MappingService`/`InvoiceService` are not supported yet" (located in `packages/core/dist/*.d.ts`). Before, the previous run's tsbuildinfo made the rebuild emit nothing it took as unchanged (no `.d.ts`: 0 warm, 37 cold, measured), so the package was untyped; after the move, the path-keyed `.rollup.cache` made the build fail (rollup parsed raw TypeScript) and the app stopped at 6 NU0000 TS2307 in a first run. |
+
+Not there: the false `passport-jwt needs jsonwebtoken` / `passport-local needs passport-strategy`
+NU0010 that the move alone produced in scrape-dojo and openclockwork (measured on clones
+before the real-path fix): Node finds both beside the strategies' real paths.
+
 ## What `run.mjs` does
 
 For each app:
 
-1. **Fetch** `repo@commit` into `corpus/.cache/real/<name>`: `git init`, a depth-1 fetch of
+1. **Fetch** `repo@commit` into `<cache>/<name>`: `git init`, a depth-1 fetch of
    the pinned commit, checkout; no submodules (ToolJet's private `server/ee` submodule is
    not fetched). A rerun resets the tracked files to the commit and keeps `node_modules`.
 2. **Bump** (Nest 11 apps only): in every tracked `package.json` under the app's
@@ -171,10 +219,12 @@ package that nest-ultrafast does not reproduce as a blocker of that app.
 
 ## Results
 
-**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `57473f4` (after
-M14: Prisma 7), on 2026-12-16 at 18:31 KST (`results.json` records the UTC date, also
-2026-12-16) with Node.js v26.13.0 (`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5,
-32 GB); the full `node corpus/real/run.mjs` took 4 minutes 18 seconds with checkouts and
+**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `969caaf` (M15's
+first commits: the cache outside the repository, see "Cache outside the repository"; the
+frontend change in it is the real-path fix of the version check), on 2026-12-16 at 23:13 KST
+(`results.json` records the UTC date, also 2026-12-16) with Node.js v26.13.0
+(`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5, 32 GB); the full `node
+corpus/real/run.mjs` took 3 minutes 55 seconds with checkouts and
 installs cached (check and build only, no port bound). 41 apps
 were measured (one could not be installed from its repository,
 see above); every one stops at `check` with located diagnostics, all from the frontend: no
@@ -185,8 +235,8 @@ without services, e-invoice-eu, lemuria and wikidocs, do not pass the check eith
 ### M14 (Prisma 7): before → after
 
 Before: `results.json` measured at `4119e9d` (the M13 file, committed at `ee40b12`, which is
-`analyze.mjs`'s `BASELINE` now; the 0.7.0 release has the same file). After: this measurement
-at `57473f4`, a clean tree (no `changed-during-run`). Counted from every diagnostic in the two
+`analyze.mjs`'s `BASELINE` now; the 0.7.0 release has the same file). After: the M14 measurement
+at `57473f4` (committed at `1c4385b`), a clean tree (no `changed-during-run`). Counted from every diagnostic in the two
 files (code, message and location); a "site" is a file, line and column, and a site that went
 is "re-reported on the same line" when a new diagnostic sits on its file and line.
 
@@ -387,7 +437,8 @@ a package nest-ultrafast reads: values of it at the top level of a file are refu
 generated `runtime.makeStrictEnum()` (2, output of its `prisma-client` generator) and
 orderrestro's `new PrismaClient()` in `prisma/seed.ts`. The other 4 are TypeScript errors
 (NU0000) that come from where the cache lives, not from nest-ultrafast: `corpus/.cache/real`
-is inside this repository, and TypeScript prefers a typed package in a parent `node_modules`
+was inside this repository (M15 moved it out, which removed them), and TypeScript prefers a
+typed package in a parent `node_modules`
 over an untyped one next to the app. The M14 difftest apps added `prisma` 7.10.1, `@types/pg`,
 `lodash` and `@types/lodash` to the repository's `node_modules`, so dyrectorio's
 `import { JsonNull } from 'prisma'` (its own `prisma` 5.1.0 has no types) now fails (TS2305),
@@ -1215,7 +1266,7 @@ release):
   TypeScript's own errors past the first 200: an app that does not type-check can have
   tens of thousands (twenty: about 70,700, one cause repeated). For those
   `typescriptErrors` counts them per TS code, and the full list is in
-  `corpus/.cache/real/<app>.as-is.diagnostics.json`.
+  `<cache>/<app>.as-is.diagnostics.json`.
 - Workspace packages are built with pnpm where the app needs their build output, and with
   `apps.toml`'s `prepare` where the package manager cannot (shipkeep); native addons are not
   built (immich's `@immich/native-core`, a Rust napi module, so immich stops at NU0000 on its
@@ -1232,11 +1283,12 @@ release):
 - How diagnostics were attributed to packages is in the "Attribution" line under the Apps
   table. A diagnostic that names no package (the application's own code, statements in
   `main.ts`) is grouped as a core feature by code and message.
-- The cache (`corpus/.cache/real`) is inside this repository, so TypeScript can resolve a
-  package the app does not install (or installs without types) from the repository's own
-  `node_modules`. A package that nest-ultrafast's workspaces add there can change an app's
-  NU0000 errors without any change to nest-ultrafast or the app (M14: 4 errors in dyrectorio,
-  tooljet and hoppscotch); the app's own `tsc` run here sees the same.
+- Until M15 the cache (`corpus/.cache/real`) was inside this repository, so TypeScript could
+  resolve a package the app does not install (or installs without types) from the
+  repository's own `node_modules`, and a package that nest-ultrafast's workspaces added there
+  changed an app's NU0000 errors without any change to nest-ultrafast or the app (M14: 4
+  errors in dyrectorio, tooljet and hoppscotch). The cache now lives outside the repository
+  behind an ancestor guard ("Cache outside the repository").
 - "Where it stops" is read from the diagnostics: the frontend reads the modules whenever
   `main.ts` names the root module, so an app counted as "main.ts diagnostics only" may have
   had its modules read without a diagnostic; module diagnostics count only outside the
@@ -1253,7 +1305,7 @@ where the check stopped at NU0000). "nest build" is the builder in the app's
 blockers per group.
 
 <!-- analysis:start (generated by node corpus/real/analyze.mjs --write) -->
-Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `57473f453914`; Nest 12 bump target `12.6.3`.
+Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `969caaf11557`; Nest 12 bump target `12.6.3`.
 
 #### Status
 
@@ -1265,33 +1317,35 @@ Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ult
 
 #### Before → after
 
-Before: `results.json` at ee40b12 (measured 2026-12-16 at nest-ultrafast `4119e9d`). After: this measurement (`57473f4`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
+Before: `results.json` at ee40b12 (measured 2026-12-16 at nest-ultrafast `4119e9d`). After: this measurement (`969caaf`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
 
 | | before | after |
 | --- | --- | --- |
 | where it stops: install failed | 1 | 1 |
-| where it stops: NU0000, the app's own tsc fails too | 12 | 13 |
-| where it stops: NU0000, the app's own tsc passes | 1 | 0 |
+| where it stops: NU0000, the app's own tsc fails too | 12 | 12 |
+| where it stops: NU0000, the app's own tsc passes | 1 | 1 |
 | where it stops: main.ts diagnostics only (NU0006, NU0010) | 21 | 21 |
 | where it stops: module diagnostics | 7 | 7 |
 | apps with NU0000 | 13 | 13 |
-| of them the app's own tsc passes | 1 | 0 |
+| of them the app's own tsc passes | 1 | 1 |
 | apps with main.ts diagnostics (NU0006) | 28 | 28 |
 | NU0006 diagnostics | 301 | 301 |
 | apps with module diagnostics (the modules were read) | 7 | 7 |
 | apps past the frontend (wiring, lowering, check passes) | 0 | 0 |
 | builds | 0 | 0 |
 
-#### Blockers diagnosed now that the drop-in check did not report before: 15
+#### Blockers diagnosed now that the drop-in check did not report before: 17
 
 What the fixes uncovered (behind diagnostics that hid the rest of a method, route or file), and new or more precise messages for the same code.
 
 | Blocker | apps | which |
 | --- | --- | --- |
+| @nestjs/core: installed version outside the tested range | 3 | bookorbit, nest-admin, lemuria |
 | @prisma/client: `…` of @prisma/client at the top level of a file is not supported yet | 2 | shipkeep, orderrestro |
 | @prisma/client: installed version outside the tested range | 1 | openclockwork |
 | class-validator: this call is not supported yet | 1 | openclockwork |
 | NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 1 | openclockwork |
+| NU0004 `…` is a `…` of @nestjs/common: only its lines can be written here (`…`) | 1 | e-invoice-eu |
 | NU0004 `…` is a variable of the enclosing function: the callback of `…` cannot assign it yet (the value it returns can carry it out) | 1 | openclockwork |
 | NU0004 `…` is an injected provider: only its methods can be called (`…`) | 1 | canvhq |
 | NU0004 `…` is assigned in this method: a function stored for later may only use variables that are never reassigned | 1 | canvhq |
@@ -1299,29 +1353,31 @@ What the fixes uncovered (behind diagnostics that hid the rest of a method, rout
 | NU0004 only `…`, `…` and `…` of a caught error are supported yet | 1 | canvhq |
 | NU0004 the `…` operator is not supported yet | 1 | canvhq |
 | NU0004 these statements are not supported yet | 1 | canvhq |
+| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 1 | e-invoice-eu |
 | NU0010 a Prisma query must be awaited where it is called (`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 1 | canvhq |
 | NU0010 a Prisma query must be awaited where it is used (`…`...`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 1 | canvhq |
 | NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | openclockwork |
-| TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 1 | dyrectorio |
 
-#### Blockers the drop-in check reported before and no longer reports: 3
+#### Blockers the drop-in check reported before and no longer reports: 4
 
 | Blocker | apps | which |
 | --- | --- | --- |
+| express (as @nestjs/core loads it): installed version outside the tested range | 2 | orderrestro, scrape-dojo |
 | NU0007 extending `…` of a package is not supported yet | 2 | canvhq, openclockwork |
 | @prisma/client: the right side of `…` must be a class of this application, `…`, `…`, `…`, `…`, `…` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here | 1 | openclockwork |
-| TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes) | 1 | dyrectorio |
+| NU0004 `…` is supported for classes of this application only | 1 | e-invoice-eu |
 
 #### Where the drop-in check stops
 
 | first stop | Nest 12 apps | upgraded apps |
 | --- | --- | --- |
 | install failed | 1 | 0 |
-| NU0000, the app's own tsc fails too | 2 | 11 |
+| NU0000, the app's own tsc fails too | 2 | 10 |
+| NU0000, the app's own tsc passes | 0 | 1 |
 | main.ts diagnostics only (NU0006, NU0010) | 13 | 8 |
 | module diagnostics | 4 | 3 |
 
-The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own TypeScript (`tsc --noEmit` on the tsconfig `nest build` uses, after the bump for upgraded apps) passes on 0 of them and fails on 13. Their own TypeScript versions: 5.8.3 1, 5.9.3 10, 6.0.2 1, 6.0.3 1. TypeScript installed by all measured apps: 5.x 24, 6.x 16, 7.x 1.
+The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own TypeScript (`tsc --noEmit` on the tsconfig `nest build` uses, after the bump for upgraded apps) passes on 1 of them (dyrectorio) and fails on 12. Their own TypeScript versions: 5.8.3 1, 5.9.3 10, 6.0.2 1, 6.0.3 1. TypeScript installed by all measured apps: 5.x 24, 6.x 16, 7.x 1.
 
 #### Apps
 
@@ -1329,7 +1385,7 @@ The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own Typ
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [immich](https://github.com/immich-app/immich/tree/a24ee80125fa0450527b52065fc80d4c57e82e19) | 12 |  | express | L | 6.0.2 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 67 / 0 / 1 |
 | [twenty](https://github.com/twentyhq/twenty/tree/68df7f825b41540ac5f205722f3814405563ccb5) | 12 |  | express | XL | 5.9.3 fails | swc, no type check | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 131 / 0 / 1 |
-| [bookorbit](https://github.com/bookorbit/bookorbit/tree/db95b854e2d430ec2ff020acc834b2b98193466f) | 12 |  | fastify | XL | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 37 / 4 / 0 |
+| [bookorbit](https://github.com/bookorbit/bookorbit/tree/db95b854e2d430ec2ff020acc834b2b98193466f) | 12 |  | fastify | XL | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 37 / 4 / 1 |
 | [swetrix](https://github.com/Swetrix/swetrix/tree/a9c96899f208afe53fb8d855813d06971bd7a7d4) | 12 |  | express | L | 6.0.3 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 29 / 4 / 0 |
 | [invoicerr](https://github.com/invoicerr-app/invoicerr/tree/592a3dbb498f0a4d69c39d173209c9b51ac19730) | 12 |  | express | XL | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 38 / 4 / 1 |
 | [idenplane](https://github.com/idenplane/idenplane/tree/a5a8f16ed1b900f52bb54bfb68534de75231363e) | 12 |  | express | XL | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 28 / 11 / 0 |
@@ -1339,26 +1395,26 @@ The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own Typ
 | [mdm-api](https://github.com/UK-Export-Finance/mdm-api/tree/86def9e139b5c0913e5748c170efcc2c1d866d86) | 12 |  | express | M | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 9 / 2 / 0 |
 | [bloom-backend](https://github.com/chaynHQ/bloom-backend/tree/5fd1bbe4a159313b976f67a4c4fc23b1c86479f1) | 12 |  | express | M | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 21 / 7 / 0 |
 | [kan](https://github.com/kanbn/kan/tree/17b6689245d74b7e7b483f98f91b7e55fd7b41c4) | 12 |  | express | M | 5.9.2 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 6 / 5 / 1 |
-| [nest-admin](https://github.com/buqiyuan/nest-admin/tree/40be7066d14141783a952c9b24693bb428fee15f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 21 / 7 / 0 |
+| [nest-admin](https://github.com/buqiyuan/nest-admin/tree/40be7066d14141783a952c9b24693bb428fee15f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 21 / 7 / 1 |
 | [report-daily](https://github.com/daetojecactus/report-daily/tree/0f9ba7ce7b64b11ab98d958042432bacd658cd8d) | 12 |  | fastify | M | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 18 / 2 / 0 |
 | [canvhq](https://github.com/qaribhaider/canvhq/tree/1003f17224a27a65bb997b39353468a60d1f989f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 10 / 31 / 1 |
 | [currencyinfo](https://github.com/Adamant-im/currencyinfo/tree/e9cf32e21d5db6a42dea6042bb7923155c99fb54) | 12 |  | express | M | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 8 / 5 / 2 |
 | [veganify-api](https://github.com/frontendnetwork/Veganify-API/tree/d47f67208890bce934cde94e9a9bc2378dcf84a8) | 12 |  | express | S | 7.0.2 | - | unsupported | module diagnostics | module diagnostics | 7 / 16 / 0 |
 | [pwa-rss-reader](https://github.com/dsyncerek/pwa-rss-reader/tree/c2126c7c900ef2c6ed68e869ec8c36b8e81698e7) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 4 / 13 / 0 |
-| [e-invoice-eu](https://github.com/gflohr/e-invoice-eu/tree/849848c6203b5191d45b4b09f1005dd7c6e30484) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 3 / 13 / 2 |
-| [lemuria](https://github.com/7185/lemuria/tree/5dc2deef38fdeca55a87354137fb4e4e0d80c583) | 12 |  | express | S | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 9 / 2 / 0 |
+| [e-invoice-eu](https://github.com/gflohr/e-invoice-eu/tree/849848c6203b5191d45b4b09f1005dd7c6e30484) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 3 / 14 / 2 |
+| [lemuria](https://github.com/7185/lemuria/tree/5dc2deef38fdeca55a87354137fb4e4e0d80c583) | 12 |  | express | S | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 9 / 2 / 1 |
 | [ghostfolio](https://github.com/ghostfolio/ghostfolio/tree/e078f713b1650ea033b684b6fba64b1a0c3578c0) | 11 | yes | express | L | 6.0.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 37 / 0 / 1 |
 | [hoppscotch](https://github.com/hoppscotch/hoppscotch/tree/f690151d3f262c97305f87ddf141c6c39699b21e) | 11 | yes | express | M | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 19 / 0 / 1 |
 | [tooljet](https://github.com/ToolJet/ToolJet/tree/62ca4eb4df2335f8cfd2db4bb8237c30edc8941e) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 74 / 0 / 1 |
 | [abc-user-feedback](https://github.com/line/abc-user-feedback/tree/25abd1c02b4afabe894e3e66fb0fa68fb7c28697) | 11 | yes | fastify | L | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 27 / 0 / 1 |
 | [ever-traduora](https://github.com/ever-co/ever-traduora/tree/70e86b5a3b28365c56109336ab19a4b557b3ded6) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 29 / 4 / 0 |
-| [dyrectorio](https://github.com/dyrector-io/dyrectorio/tree/8e801e937088e75329575e0abdd97054fe1b697c) | 11 | yes | express | L | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc passes | NU0000, the app's own tsc fails too | 20 / 0 / 1 |
+| [dyrectorio](https://github.com/dyrector-io/dyrectorio/tree/8e801e937088e75329575e0abdd97054fe1b697c) | 11 | yes | express | L | 5.9.3 ok | tsc | unsupported | NU0000, the app's own tsc passes | NU0000, the app's own tsc passes | 20 / 0 / 1 |
 | [siftgate](https://github.com/seanbabalala/SiftGate/tree/aa0b312432bcf9e731b6c955adec906c17421037) | 11 | yes | express | XL | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 6 / 6 / 0 |
 | [corvo-nfse](https://github.com/corvo-technology/corvo-nfse/tree/f2b8b1be0e40e8abc38315cb24cc2876eb734df0) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 45 / 0 / 1 |
 | [wikidocs](https://github.com/Zavy86/WikiDocs/tree/0f3f8b14328c613d1b7ac2e6bc9c745660019a3f) | 11 | yes | express | S | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 5 / 5 / 0 |
 | [libre-closet](https://github.com/Lazztech/Libre-Closet/tree/08f66dd9fe071e3b62e529d0ca4050169d31532d) | 11 | yes | fastify | M | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 24 / 0 / 1 |
 | [uhq-panel-os](https://github.com/BloumeSAS/UHQ-Panel-OS/tree/0e97c621db5a511b271a429b3eef5353e018439a) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 15 / 8 / 0 |
-| [orderrestro](https://github.com/Raktim94/orderrestro/tree/90dfac63914dd0294bc46142336639bb5d2279c9) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 17 / 6 / 1 |
+| [orderrestro](https://github.com/Raktim94/orderrestro/tree/90dfac63914dd0294bc46142336639bb5d2279c9) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 17 / 6 / 0 |
 | [openathlete](https://github.com/openathleteorg/openathlete/tree/d0abed287eeb54464c56e9d70ddc08f2cb9dabc5) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 35 / 0 / 1 |
 | [daily-hot-api](https://github.com/HelTi/daily-hot-api/tree/365b40c708b651e23f4079002e37d9447f0a63c5) | 11 | yes | express | L | 5.8.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 20 / 0 / 1 |
 | [vela-server](https://github.com/VelaPayments/vela-server/tree/9b869afa6ccc12d8f20ad712dc0610e94cae6a15) | 11 | yes | express | S | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 6 / 0 / 1 |
@@ -1366,11 +1422,11 @@ The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own Typ
 | [ratingo](https://github.com/eurusik/ratingo/tree/12ad46a39a2a1a9dde99b470d097cb35255e0c70) | 11 | yes | fastify | L | 5.9.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 30 / 0 / 1 |
 | [multiwa](https://github.com/ribato22/MultiWA/tree/06fa9146c08c81eb7ea6264b7c732abbd78b7d63) | 11 | yes | fastify | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 14 / 4 / 0 |
 | [openclockwork](https://github.com/patrickschiller/openclockwork/tree/61d929564c143125fe143ad9cda76826177de097) | 11 | yes | express | M | 5.9.3 | - | unsupported | module diagnostics | module diagnostics | 4 / 30 / 2 |
-| [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 14 / 52 / 2 |
+| [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 14 / 52 / 1 |
 | [nestjs-boilerplate](https://github.com/brocoders/nestjs-boilerplate/tree/9620f159eefe38f47747d02ab162852367c5472c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 17 / 20 / 0 |
 | [dx-desk](https://github.com/TLU-OpenCoreSQN/dx-desk/tree/7c2c259dcbb1859dfc530a1ad9a7f199ee0b6246) | 11 | yes | express | M | 5.9.2 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 3 / 1 / 0 |
 
-Attribution: 1065 diagnostics other than NU0000; 257 name a package (223 by the import of the symbol at the location, 34 by the message, 0 by the file), 603 point at the application's own code and 205 at nothing resolvable.
+Attribution: 1071 diagnostics other than NU0000; 255 name a package (220 by the import of the symbol at the location, 35 by the message, 0 by the file), 609 point at the application's own code and 207 at nothing resolvable.
 
 Unsupported packages each measured app imports at run time: median 19, min 3, max 131; of them `@nestjs/*`: median 3; other npm packages (not Nest integrations): median 14.
 
@@ -1471,7 +1527,7 @@ Unsupported packages each measured app imports at run time: median 19, min 3, ma
 
 41 of 41 measured apps import at least one such npm package at run time; 407 different ones in total.
 
-#### (b) Core features: 133 blockers
+#### (b) Core features: 134 blockers
 
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
@@ -1504,10 +1560,10 @@ Unsupported packages each measured app imports at run time: median 19, min 3, ma
 | bootstrap: `app.enableVersioning()` | 3 | 1 | 3 | swetrix, idenplane, nestjs-boilerplate |
 | bootstrap: `app.useLogger()` | 3 | 1 | 3 | bloom-backend, currencyinfo, scrape-dojo |
 | NU0010 `…` is not supported yet: nest-ultrafast does not validate the environment | 3 | 0 | 3 | canvhq, pwa-rss-reader, e-invoice-eu |
+| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 2 | 1 | 19 | e-invoice-eu, scrape-dojo |
 | NU0004 `…` is supported only as `…` or `…` here, a read of one variable | 2 | 2 | 9 | scrape-dojo, nestjs-boilerplate |
 | NU0004 `…` is async: its promise must be awaited or returned here | 2 | 2 | 5 | openclockwork, scrape-dojo |
 | NU0004 `…` is not a parameter or a local of this method | 2 | 1 | 4 | e-invoice-eu, scrape-dojo |
-| NU0004 `…` is supported for classes of this application only | 2 | 1 | 4 | e-invoice-eu, scrape-dojo |
 | NU0007 module classes with members other than static methods are not supported yet | 2 | 1 | 4 | veganify-api, scrape-dojo |
 | typeorm: `…` of typeorm at the top level of a file is not supported yet | 2 | 1 | 4 | bloom-backend, ever-traduora |
 | @prisma/client: `…` of @prisma/client at the top level of a file is not supported yet | 2 | 1 | 3 | shipkeep, orderrestro |
@@ -1523,7 +1579,6 @@ Unsupported packages each measured app imports at run time: median 19, min 3, ma
 | NU0004 this expression is not supported yet | 2 | 1 | 2 | canvhq, openclockwork |
 | NU0007 extending `…` of a package is not supported yet | 2 | 1 | 2 | e-invoice-eu, scrape-dojo |
 | NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | 1 | 159 | openclockwork |
-| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 1 | 1 | 13 | scrape-dojo |
 | NU0010 the column option `…` is not supported yet (entity `…`) | 1 | 1 | 12 | scrape-dojo |
 | `SerializeOptions` (@nestjs/common): `…` is not supported yet | 1 | 1 | 11 | nestjs-boilerplate |
 | NU0010 `…` of `…` (typeorm) is not supported yet | 1 | 1 | 6 | scrape-dojo |
@@ -1557,6 +1612,7 @@ Unsupported packages each measured app imports at run time: median 19, min 3, ma
 | NU0002 wildcards, optional parts and parameters inside a segment are not supported yet | 1 | 0 | 2 | veganify-api |
 | NU0003 `…` cannot validate `…` yet: it has class inheritance | 1 | 0 | 2 | pwa-rss-reader |
 | NU0003 `…` is inherited from a JavaScript prototype; reading it is not supported | 1 | 0 | 2 | canvhq |
+| NU0004 `…` is a `…` of @nestjs/common: only its lines can be written here (`…`) | 1 | 0 | 2 | e-invoice-eu |
 | NU0004 `…` is not supported: it takes a regular expression, and nest-ultrafast has no engine with V8's `…` semantics yet | 1 | 1 | 2 | scrape-dojo |
 | NU0004 setting `…` is not supported: it changes how the body is framed | 1 | 0 | 2 | canvhq |
 | NU0010 a column `…` must be a literal or a function here (entity `…`) | 1 | 1 | 2 | scrape-dojo |
@@ -1590,6 +1646,7 @@ Unsupported packages each measured app imports at run time: median 19, min 3, ma
 | NU0004 `…` is assigned in this method: a function stored for later may only use variables that are never reassigned | 1 | 0 | 1 | canvhq |
 | NU0004 `…` is not an HttpException of @nestjs/common | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` is not supported: write `…` instead | 1 | 1 | 1 | openclockwork |
+| NU0004 `…` is supported for classes of this application only | 1 | 1 | 1 | scrape-dojo |
 | NU0004 `…` must be set to a string literal here | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` of binary data is not supported yet | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` statements are not supported yet | 1 | 0 | 1 | canvhq |
@@ -1613,15 +1670,15 @@ Unsupported packages each measured app imports at run time: median 19, min 3, ma
 
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
-| TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 11 | 11 | 134 | ghostfolio, hoppscotch, tooljet, abc-user-feedback, dyrectorio, corvo-nfse, libre-closet, openathlete, daily-hot-api, vela-server, ratingo |
-| @nestjs/core: installed version outside the tested range | 4 | 0 | 4 | kan, canvhq, currencyinfo, e-invoice-eu |
+| TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 10 | 10 | 136 | ghostfolio, hoppscotch, tooljet, abc-user-feedback, corvo-nfse, libre-closet, openathlete, daily-hot-api, vela-server, ratingo |
+| @nestjs/core: installed version outside the tested range | 7 | 0 | 7 | bookorbit, kan, nest-admin, canvhq, currencyinfo, e-invoice-eu, lemuria |
 | @nestjs/swagger: installed version outside the tested range | 3 | 0 | 3 | invoicerr, shipkeep, e-invoice-eu |
 | TypeScript errors that the app's own TypeScript reports too (setup incomplete here, or the app is built without a type check) | 2 | 0 | 203 | immich, twenty |
-| express (as @nestjs/core loads it): installed version outside the tested range | 2 | 2 | 2 | orderrestro, scrape-dojo |
 | @prisma/client: installed version outside the tested range | 1 | 1 | 2 | openclockwork |
 | @nestjs/config: installed version outside the tested range | 1 | 0 | 1 | currencyinfo |
 | class-validator (as @nestjs/common loads it): installed version outside the tested range | 1 | 1 | 1 | scrape-dojo |
 | rxjs (as @nestjs/core loads it): installed version outside the tested range | 1 | 1 | 1 | openclockwork |
+| TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes) | 1 | 1 | 1 | dyrectorio |
 | install failed: dependencies linked to repositories next to the author's checkout | 1 | 0 | 0 | competition-factory-server |
 
 #### If we fixed blockers in that order: every known blocker
@@ -1643,18 +1700,18 @@ Before any fix: 0 apps at 0 known blockers, 0 at most 1, 0 at most 3 (of 41 meas
 | 11 | @nestjs/websockets | 0 | 0 | 1 |
 | 12 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 0 | 0 | 1 |
 | 13 | bcrypt | 0 | 0 | 1 |
-| 14 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 0 | 0 | 1 |
-| 15 | @nestjs/terminus | 0 | 0 | 1 |
+| 14 | @nestjs/terminus | 0 | 0 | 1 |
+| 15 | uuid | 0 | 0 | 1 |
 | 20 | axios | 0 | 0 | 1 |
-| 30 | @aws-sdk/s3-request-presigner | 0 | 0 | 1 |
-| 50 | @fastify/multipart | 0 | 1 | 4 |
+| 30 | qrcode | 0 | 0 | 1 |
+| 50 | @aws-sdk/lib-storage | 0 | 1 | 4 |
 | 75 | @opentelemetry/sdk-node | 0 | 2 | 6 |
 | 100 | @casl/ability | 1 | 3 | 6 |
-| 150 | @modelcontextprotocol/server | 3 | 5 | 11 |
-| 200 | xml-crypto | 3 | 8 | 12 |
-| 300 | @ai-sdk/groq | 7 | 16 | 20 |
-| 400 | addressparser | 9 | 17 | 24 |
-| 590 | yup | 41 | 41 | 41 |
+| 150 | @nestjs/bull | 3 | 5 | 11 |
+| 200 | NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 3 | 8 | 12 |
+| 300 | @ai-sdk/google | 7 | 16 | 20 |
+| 400 | adamant-api | 9 | 17 | 24 |
+| 591 | yup | 41 | 41 | 41 |
 
 #### The same, if application code could call any npm package (the (a3) packages gone)
 
@@ -1668,22 +1725,22 @@ Before any fix: 0 apps at 0 known blockers, 1 at most 1, 2 at most 3 (of 41 meas
 | 4 | nestjs-pino | 1 | 2 | 3 |
 | 5 | @nestjs/websockets | 1 | 2 | 3 |
 | 6 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 1 | 2 | 3 |
-| 7 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 2 | 2 | 7 |
-| 8 | @nestjs/terminus | 2 | 2 | 8 |
+| 7 | @nestjs/terminus | 1 | 2 | 3 |
+| 8 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 2 | 2 | 7 |
 | 9 | entry file: statements besides `bootstrap()` (imports for side effects aside) | 2 | 2 | 10 |
 | 10 | @nestjs/bullmq | 2 | 2 | 11 |
 | 11 | NU0004 this call is not supported yet | 2 | 2 | 11 |
 | 12 | @nestjs/axios | 2 | 3 | 13 |
-| 13 | bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger) | 2 | 3 | 15 |
-| 14 | @nestjs/platform-fastify | 2 | 3 | 17 |
-| 15 | nestjs-cls | 2 | 3 | 20 |
-| 20 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 3 | 6 | 22 |
-| 30 | @nestjs/core: installed version outside the tested range | 3 | 8 | 28 |
+| 13 | bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger) | 2 | 3 | 14 |
+| 14 | @nestjs/core: installed version outside the tested range | 2 | 3 | 15 |
+| 15 | @nestjs/platform-fastify | 2 | 3 | 17 |
+| 20 | NU0004 `…` is not supported yet | 3 | 6 | 22 |
+| 30 | NU0004 `…` can only be used for reading and writing its properties (`…`) here | 3 | 9 | 28 |
 | 50 | @nestjs/platform-ws | 8 | 17 | 31 |
-| 75 | @nestjs/platform-node | 15 | 24 | 33 |
-| 100 | `HttpException` (@nestjs/common): `…` is supported for classes of this application only | 19 | 29 | 34 |
-| 150 | NU0004 `…` is not an HttpException of @nestjs/common | 25 | 33 | 39 |
-| 183 | nestjs-typeorm-paginate | 41 | 41 | 41 |
+| 75 | @nestjs/platform-socket.io | 15 | 24 | 33 |
+| 100 | NU0010 `…` is not supported: nest-ultrafast reproduces TypeORM's `…` driver only | 18 | 29 | 34 |
+| 150 | NU0004 `…` is not supported: write `…` instead | 24 | 33 | 38 |
+| 184 | nestjs-typeorm-paginate | 41 | 41 | 41 |
 
 #### The closest apps
 
@@ -1693,9 +1750,9 @@ Before any fix: 0 apps at 0 known blockers, 1 at most 1, 2 at most 3 (of 41 meas
 | vela-server | 7 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump; @nestjs/throttler; @simplewebauthn/server; @stellar/stellar-sdk; compression; helmet; joi |
 | wikidocs | 10 | entry file: statements besides `bootstrap()` (imports for side effects aside); bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger); NU0010 the compiler plugin `…` is not supported: with the tsc builder it rewrites the JavaScript that `…` emits, which the build does not reproduce; NU0010 `…`: `…` is `…` when this decorator runs: its file is still loading (a circular import); @nestjs/schedule; date-fns; gray-matter; ip; unzipper |
 | mdm-api | 11 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); NU0010 `…`: `…` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `…`s and functions (which it does not call) here; axios; @nestjs/axios; @nestjs/terminus; compression; dotenv; express-basic-auth; lodash; nestjs-pino; notifications-node-client |
-| lemuria | 11 | bootstrap: another HTTP adapter (Fastify, a custom adapter); nestjs-pino; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/axios; @nestjs/platform-node; @nestjs/platform-ws; @nestjs/terminus; @nestjs/websockets; better-sqlite3; drizzle-orm; ws |
 | goat-it-api | 12 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/config: `…` of @nestjs/config at the top level of a file is not supported yet; @nestjs/mongoose; @nestjs/platform-fastify; @nestjs/terminus; @nestjs/throttler; @sentry/nestjs; mongoose; nestjs-pino; nestjs-zod; radashi; zod |
 | kan | 12 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/core: installed version outside the tested range; bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger); bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance); bootstrap: microservices; NU0004 this call is not supported yet; @nestjs/microservices; @rekog/mcp-nest; drizzle-orm; nestjs-zod; rate-limiter-flexible; zod |
+| lemuria | 12 | @nestjs/core: installed version outside the tested range; bootstrap: another HTTP adapter (Fastify, a custom adapter); nestjs-pino; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/axios; @nestjs/platform-node; @nestjs/platform-ws; @nestjs/terminus; @nestjs/websockets; better-sqlite3; drizzle-orm; ws |
 | siftgate | 12 | bootstrap: another HTTP adapter (Fastify, a custom adapter); bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger); bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance); bootstrap: own signal and shutdown handling; bootstrap: listen port (or host) from configuration or a variable; @opentelemetry/api; bcryptjs; helmet; js-yaml; undici; uuid |
 
 #### The Nest 11 → 12 bump
@@ -1709,7 +1766,7 @@ Before any fix: 0 apps at 0 known blockers, 1 at most 1, 2 at most 3 (of 41 meas
 | of them npm `--legacy-peer-deps` | 11 | 0 |
 | of them the engines.node check off | 4 | 1 |
 | a direct dependency's peer range excludes the installed Nest or TypeScript | 20 | 7 |
-| own TypeScript fails (after the bump for upgraded apps) | 11 | 2 |
+| own TypeScript fails (after the bump for upgraded apps) | 10 | 2 |
 
 | Peer range that excludes the installed version | apps |
 | --- | --- |
