@@ -112,7 +112,7 @@ Since 0.8.0 (M14):
 - **Raw SQL stops at `bigint` and arrays.** An `int8` column (`COUNT(*)`), array columns and list parameters (use `Prisma.join`), `bigint`, `Decimal` and bytes parameters and `Prisma.empty` answer a logged 500.
 - **A transaction's timers are wall time, in Node and here alike.** While a timeout's `ROLLBACK` is on the way, a query on `tx` throws P2028 at once, where Node waits for the rollback first: the same error, earlier. The P2028 of an expired transaction has a `meta` with `timeTaken`, a duration: reading it answers a logged 500.
 
-Since M15 (on `main`, not released yet):
+Since 0.9.0 (M15):
 
 - **What shapes the routes must run exactly once.** `app.useGlobalPipes/Guards/Interceptors()`, `app.setGlobalPrefix()` and `app.enableShutdownHooks()` are fixed when the binary is built. A call inside a branch that does not run, or one that runs twice, ends the start with status 1 and a line naming the call, where Nest would start with other routes or enhancers.
 - **A setting value Express refuses ends the start with the binary's own line.** A `trust proxy` address proxy-addr refuses, a body `limit` bytes cannot read, a `parameterLimit`, `depth` or `defaultCharset` body-parser refuses: both exit with status 1; Nest logs `ExceptionHandler`'s entry with a stack, the binary writes its own line.
@@ -148,7 +148,7 @@ Since 0.8.0 (M14), with [`@prisma/client`](./packages#prisma-client) 7.10.1 on P
 
 ## The bootstrap in `main.ts` {#bootstrap}
 
-Since M15 (on `main`, not released yet), the bootstrap is translated as application code: the entry file's statements are one async function, the functions it calls are ordinary functions, and the application `NestFactory.create()` returns is a value. Each form is compared with real Nest 12.6.3 in both build modes by the difftest apps `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes` and `middleware`, and by `difftest/startup.mjs` scenarios ([Verification](./verification#current-result)). Everything refused is a located [`NU0006`](./diagnostics#nu0006) (or `NU0004`, `NU0010`) with its reason.
+Since 0.9.0 (M15), the bootstrap is translated as application code: the entry file's statements are one async function, the functions it calls are ordinary functions, and the application `NestFactory.create()` returns is a value. Each form is compared with real Nest 12.6.3 in both build modes by the difftest apps `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes` and `middleware`, and by `difftest/startup.mjs` scenarios ([Verification](./verification#current-result)). Everything refused is a located [`NU0006`](./diagnostics#nu0006) (or `NU0004`, `NU0010`) with its reason.
 
 | Area | Supported | Refused |
 | --- | --- | --- |

@@ -110,7 +110,7 @@ The other half of the owner's second run. On 2026-12-16 the owner decided how to
 
 ## M15: the bootstrap as application code {#m15}
 
-The third of the owner's five runs, the core bootstrap calls in `main.ts`, which stopped 21 of the 41 measured apps. Done on `main`, not released yet (0.9.0 once verified):
+The third of the owner's five runs, the core bootstrap calls in `main.ts`, which stopped 21 of the 41 measured apps. Done and released in 0.9.0:
 
 47. **The corpus cache moved outside the repository**, to `~/.cache/nest-ultrafast/corpus-real` (`NEST_ULTRAFAST_REAL_CACHE` or `run.mjs --cache` move it), behind a guard that refuses a cache under a `node_modules` holding types or packages the apps import; the version check now reads a package's dependencies from its real path, as Node loads them (pnpm layouts). The 4 `NU0000` the in-repository cache had caused went away.
 48. **The bootstrap is application code** (`bootstrap-code`): the entry file's statements are one async function, `bootstrap()` and the functions it calls are ordinary functions, and the application `NestFactory.create()` returns is a **value** that helpers take and return; `NestFactory.create()` and the methods of `app` run where the code calls them. What shapes the routes (`useGlobal*()`, `setGlobalPrefix()`, `enableShutdownHooks()`) stays fixed when the binary is built, and the binary checks at `listen()` that each such call ran exactly once, in source order, or refuses the start naming it ([how it works](./how-it-works)). IR 24 / LIR 18.

@@ -2476,7 +2476,7 @@ Everything the native backend runs: in difftest, all 54 apps match real Nest in 
 mode (4383/4383 cases at `920252b`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
-M13 apps, since 0.8.0 the four Prisma apps of M14 and, on `main`, the six bootstrap apps
+M13 apps, since 0.8.0 the four Prisma apps of M14 and, since 0.9.0, the six bootstrap apps
 of M15, the database apps with their statement logs and table dumps included), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 68
 startup scenarios and the 10 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,

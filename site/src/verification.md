@@ -104,15 +104,15 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `orm-prisma-relations` (`include`, nested `select`, relation filters, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, 0.8.0 | 62/62 |
 | `orm-prisma-write` (writes, nested writes, value generators, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
 | `orm-prisma-tx` (interactive transactions: isolation levels, `maxWait`, `timeout`, rollbacks) | M14, 0.8.0 | 27/27 |
-| `bootstrap-code` (the bootstrap as code: `setupApp(app)`, `createApp()`, a global interceptor in a branch, CORS computed at startup) | M15, `main` | 14/14 |
-| `express-settings` (`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, parsers under paths, `useStaticAssets()`) | M15, `main` | 47/47 |
-| `express-defaults` (settings on the Express instance, `query parser` off, the application's own JSON parser replacing Nest's) | M15, `main` | 16/16 |
-| `bootstrap-app-logger` (the application's own logger with `bufferLogs`, `app.resolve()`) | M15, `main` | 4/4 |
-| `bootstrap-app-logger-routes` (the application's own logger in two modules, Nest's route lines with a prefix) | M15, `main` | 5/5 |
-| `middleware` (`app.use()` of functions, path mounts, `next(err)`, error middleware, helmet, cookie-parser) | M15, `main` | 38/38 |
+| `bootstrap-code` (the bootstrap as code: `setupApp(app)`, `createApp()`, a global interceptor in a branch, CORS computed at startup) | M15, 0.9.0 | 14/14 |
+| `express-settings` (`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, parsers under paths, `useStaticAssets()`) | M15, 0.9.0 | 47/47 |
+| `express-defaults` (settings on the Express instance, `query parser` off, the application's own JSON parser replacing Nest's) | M15, 0.9.0 | 16/16 |
+| `bootstrap-app-logger` (the application's own logger with `bufferLogs`, `app.resolve()`) | M15, 0.9.0 | 4/4 |
+| `bootstrap-app-logger-routes` (the application's own logger in two modules, Nest's route lines with a prefix) | M15, 0.9.0 | 5/5 |
+| `middleware` (`app.use()` of functions, path mounts, `next(err)`, error middleware, helmet, cookie-parser) | M15, 0.9.0 | 38/38 |
 | **total** | | **4383/4383** |
 
-The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0; those marked `main` are M15's, on `main` and not released yet. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `920252b`, M15's last build commit (macOS arm64, Apple M5, Node.js 26.15.0; M15's six apps also under Node.js 22.24.0, CI's Node). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0, those marked 0.9.0 in 0.9.0. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `920252b`, M15's last build commit (macOS arm64, Apple M5, Node.js 26.15.0; M15's six apps also under Node.js 22.24.0, CI's Node). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 16/16 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
@@ -179,7 +179,7 @@ For each app the runner fetches the pinned commit, applies the Nest 11 bump, ins
 
 ### M15: the bootstrap {#m15-the-bootstrap}
 
-M15 (on `main`) read the bootstrap as application code, then Express's settings and parsers, the application's own logger and its middleware. From `results.json` at `969caaf` (the cache moved outside the repository) to `920252b`, with the same installed versions, counted by code, message and location; a "bootstrap-stage" diagnostic is an `NU0006` or any diagnostic in `main.ts`:
+M15 (0.9.0) read the bootstrap as application code, then Express's settings and parsers, the application's own logger and its middleware. From `results.json` at `969caaf` (the cache moved outside the repository) to `920252b`, with the same installed versions, counted by code, message and location; a "bootstrap-stage" diagnostic is an `NU0006` or any diagnostic in `main.ts`:
 
 | App | first stop | diagnostics | bootstrap-stage |
 | --- | --- | ---: | ---: |

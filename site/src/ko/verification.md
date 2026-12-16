@@ -104,15 +104,15 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `orm-prisma-relations`(`include`, 중첩 `select`, 관계 필터, `_count`, `aggregate`, `groupBy`, Decimal, Bytes) | M14, 0.8.0 | 62/62 |
 | `orm-prisma-write`(쓰기, 중첩 쓰기, 값 생성기, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
 | `orm-prisma-tx`(인터랙티브 트랜잭션: 격리 수준, `maxWait`, `timeout`, 롤백) | M14, 0.8.0 | 27/27 |
-| `bootstrap-code`(코드로서의 부트스트랩: `setupApp(app)`, `createApp()`, 분기 안의 전역 인터셉터, 시작할 때 계산한 CORS) | M15, `main` | 14/14 |
-| `express-settings`(`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, 경로 아래의 파서, `useStaticAssets()`) | M15, `main` | 47/47 |
-| `express-defaults`(Express 인스턴스의 설정, 꺼진 `query parser`, Nest의 것을 대신하는 애플리케이션 자체의 JSON 파서) | M15, `main` | 16/16 |
-| `bootstrap-app-logger`(`bufferLogs`와 함께 쓰는 애플리케이션 자체의 로거, `app.resolve()`) | M15, `main` | 4/4 |
-| `bootstrap-app-logger-routes`(모듈 두 개에서 쓰는 애플리케이션 자체의 로거, 접두사가 붙은 Nest의 라우트 줄) | M15, `main` | 5/5 |
-| `middleware`(함수의 `app.use()`, 경로 마운트, `next(err)`, 오류 미들웨어, helmet, cookie-parser) | M15, `main` | 38/38 |
+| `bootstrap-code`(코드로서의 부트스트랩: `setupApp(app)`, `createApp()`, 분기 안의 전역 인터셉터, 시작할 때 계산한 CORS) | M15, 0.9.0 | 14/14 |
+| `express-settings`(`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, 경로 아래의 파서, `useStaticAssets()`) | M15, 0.9.0 | 47/47 |
+| `express-defaults`(Express 인스턴스의 설정, 꺼진 `query parser`, Nest의 것을 대신하는 애플리케이션 자체의 JSON 파서) | M15, 0.9.0 | 16/16 |
+| `bootstrap-app-logger`(`bufferLogs`와 함께 쓰는 애플리케이션 자체의 로거, `app.resolve()`) | M15, 0.9.0 | 4/4 |
+| `bootstrap-app-logger-routes`(모듈 두 개에서 쓰는 애플리케이션 자체의 로거, 접두사가 붙은 Nest의 라우트 줄) | M15, 0.9.0 | 5/5 |
+| `middleware`(함수의 `app.use()`, 경로 마운트, `next(err)`, 오류 미들웨어, helmet, cookie-parser) | M15, 0.9.0 | 38/38 |
 | **합계** | | **4383/4383** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서 추가됐고, `main` 표시가 있는 앱은 `main`에 있고 아직 배포 전인 M15의 앱입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M15의 마지막 빌드 커밋인 `920252b` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M15의 앱 여섯 개는 CI의 Node인 Node.js 22.24.0으로도). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서 추가됐습니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M15의 마지막 빌드 커밋인 `920252b` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M15의 앱 여섯 개는 CI의 Node인 Node.js 22.24.0으로도). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
@@ -179,7 +179,7 @@ node --test corpus/real/test.mjs      # the harness's own tests, no network (als
 
 ### M15: 부트스트랩 {#m15-the-bootstrap}
 
-M15(`main`)는 부트스트랩을 애플리케이션 코드로 읽고, 이어서 Express의 설정과 파서, 애플리케이션 자체의 로거, 그 미들웨어를 다뤘습니다. `969caaf`의 `results.json`(캐시를 저장소 밖으로 옮긴 뒤)에서 `920252b`까지, 설치된 버전은 같고, 코드와 메시지와 위치로 센 수입니다. "부트스트랩 단계" 진단은 `NU0006`이거나 `main.ts` 안의 모든 진단입니다.
+M15(0.9.0)는 부트스트랩을 애플리케이션 코드로 읽고, 이어서 Express의 설정과 파서, 애플리케이션 자체의 로거, 그 미들웨어를 다뤘습니다. `969caaf`의 `results.json`(캐시를 저장소 밖으로 옮긴 뒤)에서 `920252b`까지, 설치된 버전은 같고, 코드와 메시지와 위치로 센 수입니다. "부트스트랩 단계" 진단은 `NU0006`이거나 `main.ts` 안의 모든 진단입니다.
 
 | 앱 | 처음 멈추는 곳 | 진단 | 부트스트랩 단계 |
 | --- | --- | ---: | ---: |

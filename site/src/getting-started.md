@@ -20,7 +20,7 @@ nest-ultrafast is a devDependency of your NestJS application. Its CLI, `nest-ult
 npm i -D nest-ultrafast
 ```
 
-The current release is 0.8.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. 0.4.0 adds M10: the core blockers of the real apps that reach their modules, and `@nestjs/swagger`'s decorators. 0.5.0 adds M11: authentication with `@nestjs/jwt` and `@nestjs/passport`, and caught errors. 0.6.0 adds M12: the JavaScript standard library, run exactly like Node 26 or refused. 0.7.0 adds M13: Postgres through `@nestjs/typeorm` (entities, repositories, query builders and migrations at startup, typeorm 0.3.x and 1.x) on a Postgres client in the binary that behaves like node-pg, run exactly like Nest on Node or refused. 0.8.0 adds M14: Prisma 7.10.1 on Postgres through `@prisma/adapter-pg` (reads with relations and aggregates, writes and nested writes, raw SQL, `PrismaClientKnownRequestError` and interactive transactions), each query compiled by Prisma's own query compiler linked into the binary, run exactly like Nest on Node or refused. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
+The current release is 0.9.0; the first, 0.1.0, was published on npm on 2026-12-14. Since 0.2.0 the default `nest new` app and `@nestjs/config` (M9) are supported, and 0.3.0 adds `check --json`, tsconfigs written for TypeScript 5, the project layout read the way `nest build` reads it and the `main.ts` forms real apps use. 0.4.0 adds M10: the core blockers of the real apps that reach their modules, and `@nestjs/swagger`'s decorators. 0.5.0 adds M11: authentication with `@nestjs/jwt` and `@nestjs/passport`, and caught errors. 0.6.0 adds M12: the JavaScript standard library, run exactly like Node 26 or refused. 0.7.0 adds M13: Postgres through `@nestjs/typeorm` (entities, repositories, query builders and migrations at startup, typeorm 0.3.x and 1.x) on a Postgres client in the binary that behaves like node-pg, run exactly like Nest on Node or refused. 0.8.0 adds M14: Prisma 7.10.1 on Postgres through `@prisma/adapter-pg` (reads with relations and aggregates, writes and nested writes, raw SQL, `PrismaClientKnownRequestError` and interactive transactions), each query compiled by Prisma's own query compiler linked into the binary, run exactly like Nest on Node or refused. 0.9.0 adds M15: the bootstrap in `main.ts` read as application code (`app` a value that helpers take and return), Express settings, body parsers, `rawBody` and static files, the application's own LoggerService, and middleware mounted with `app.use()`, helmet 8 and cookie-parser 1.4 among it, run exactly like Nest on Node or refused. npm installs `nest-ultrafast` (a small launcher, the TypeScript frontend and the `typescript` 6.0.3 it is tested with) and one `@nest-ultrafast/<platform>` package, the one whose `os`, `cpu` and `libc` match the machine, with the CLI and the prebuilt engine. Then swap the two scripts of the Nest starter's `package.json`, `nest build` and `node dist/main`:
 
 ```json [package.json]
 {
@@ -157,7 +157,7 @@ cargo build --release --locked -p nest-ultrafast-engine   # ./target/release/nes
 
 ```bash
 $ ./target/debug/nest-ultrafast --version
-nest-ultrafast 0.8.0
+nest-ultrafast 0.9.0
 ```
 
 Building the engine compiles the runtime in release mode, once. Every application is then built by attaching its program to a copy of it:
@@ -171,7 +171,7 @@ nest-ultrafast: listening on port 3000
 
 ## When the build fails
 
-An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `4582fe2`, M15 on `main`):
+An application that uses something nest-ultrafast cannot translate does not get a binary, in either mode. The build (and `check`, word for word) prints one rustc-style diagnostic per problem and exits with status 1. These are the first diagnostics of a real run on the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported` (at `4582fe2`, M15):
 
 ```txt
 error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet

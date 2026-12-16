@@ -182,7 +182,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
-(27/27), each count with its statement log and table dump, and the six of M15 (on `main`),
+(27/27), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
 `bootstrap-code` (14/14), `express-settings` (47/47), `express-defaults` (16/16),
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
 (38/38).
@@ -783,7 +783,7 @@ differed), so the ordered per-connection log would flake.
   and a committed `tx` used again (each P2028). The statement log (373 lines) holds every
   `BEGIN`, `SET TRANSACTION`, `COMMIT` and `ROLLBACK`.
 
-M15 (on `main`, not released yet) added six apps for the bootstrap read as application
+M15 (0.9.0) added six apps for the bootstrap read as application
 code, each also run under Node 22.24.0, CI's Node, in both modes:
 
 - `difftest/apps/bootstrap-code` (`cases/bootstrap-code.env.json`): **14/14 matched**. A
@@ -987,8 +987,8 @@ number or out of range, the port taken), `bootstrap-imported` 5, `cors-continue`
 `bootstrap-quiet` 2 (`logger: false` with `bufferLogs`, `useLogger()` and `flushLogs()`)
 `cors-fixed` 2 (no handler: Node's unhandled rejection, status 1) and, since M11,
 `passport` 2 (the strategies register at startup; an empty `secretOrKey` makes
-passport-jwt's constructor throw, and the start fails with status 1), and, since M15 (on
-`main`), `bootstrap-code` 7 (a `Logger` before `NestFactory.create()`, the listen callback
+passport-jwt's constructor throw, and the start fails with status 1), and, since 0.9.0
+(M15), `bootstrap-code` 7 (a `Logger` before `NestFactory.create()`, the listen callback
 before the code after `await app.listen()` and the `.then()` handler, a call before
 `bootstrap()`, `createApp()` throwing into a `catch` that rethrows (status 1), a hook
 throwing inside `listen()`, a throw after `listen()`, `Number.parseInt(PORT)` giving `NaN`,
@@ -1045,7 +1045,7 @@ level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has 
 and `event-emitter` (49 lines in 43 groups: the `ERROR [Event]` lines of `@OnEvent`
 listeners that throw, as `@nestjs/event-emitter` logs them) and `passport` (the
 `ERROR [ExceptionsHandler]` lines of errors jsonwebtoken and passport-local throw past
-their callbacks: 15 lines), and, since M15 (on `main`), `bootstrap-app-logger` (the
+their callbacks: 15 lines), and, since 0.9.0 (M15), `bootstrap-app-logger` (the
 application's own logger with `bufferLogs`: Nest's lines and every `Logger` line, at
 startup and per request, go to its methods, which print them in the application's own
 form) and `middleware` (a `Logger` line inside a middleware, the `ExceptionsHandler` line

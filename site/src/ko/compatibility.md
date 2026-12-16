@@ -112,7 +112,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **raw SQL은 `bigint`와 배열에서 멈춥니다.** `int8` 컬럼(`COUNT(*)`), 배열 컬럼과 리스트 매개변수(`Prisma.join`을 쓰세요), `bigint`, `Decimal`, 바이트 매개변수, `Prisma.empty`는 로그를 남기는 500으로 응답합니다.
 - **트랜잭션의 타이머는 Node에서나 여기서나 벽시계 시간입니다.** timeout의 `ROLLBACK`이 가는 중에 `tx`로 보낸 쿼리는 즉시 P2028을 throw합니다. Node는 롤백을 먼저 기다립니다. 같은 오류가 더 일찍 나는 것입니다. 만료된 트랜잭션의 P2028은 시간 길이인 `timeTaken`을 담은 `meta`를 가지며, 그것을 읽으면 로그를 남기는 500으로 응답합니다.
 
-M15부터(`main`에 있고 아직 배포 전):
+0.9.0(M15)부터:
 
 - **라우트를 정하는 호출은 정확히 한 번 실행되어야 합니다.** `app.useGlobalPipes/Guards/Interceptors()`, `app.setGlobalPrefix()`, `app.enableShutdownHooks()`는 바이너리를 빌드할 때 고정됩니다. 실행되지 않는 분기 안의 호출이나 두 번 실행되는 호출은 그 호출을 짚는 줄과 함께 상태 1로 시작을 끝냅니다. Nest라면 다른 라우트나 enhancer로 시작합니다.
 - **Express가 거부하는 설정 값은 바이너리 고유의 줄로 시작을 끝냅니다.** proxy-addr가 거부하는 `trust proxy` 주소, bytes가 읽지 못하는 바디 `limit`, body-parser가 거부하는 `parameterLimit`, `depth`, `defaultCharset`: 둘 다 상태 1로 끝나며, Nest는 `ExceptionHandler` 항목을 스택과 함께 남기고 바이너리는 자기 줄을 씁니다.
@@ -148,7 +148,7 @@ M15부터(`main`에 있고 아직 배포 전):
 
 ## `main.ts`의 부트스트랩 {#bootstrap}
 
-M15부터(`main`에 있고 아직 배포 전) 부트스트랩은 애플리케이션 코드로 번역됩니다. 진입 파일의 문장은 async 함수 하나가 되고, 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`가 돌려주는 애플리케이션은 값입니다. 각 형태는 차등 테스트 앱 `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes`, `middleware`와 `difftest/startup.mjs` 시나리오가 두 빌드 모드 모두에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)). 거부되는 것은 모두 이유와 위치가 붙은 [`NU0006`](./diagnostics#nu0006)(또는 `NU0004`, `NU0010`)입니다.
+0.9.0(M15)부터 부트스트랩은 애플리케이션 코드로 번역됩니다. 진입 파일의 문장은 async 함수 하나가 되고, 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`가 돌려주는 애플리케이션은 값입니다. 각 형태는 차등 테스트 앱 `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes`, `middleware`와 `difftest/startup.mjs` 시나리오가 두 빌드 모드 모두에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)). 거부되는 것은 모두 이유와 위치가 붙은 [`NU0006`](./diagnostics#nu0006)(또는 `NU0004`, `NU0010`)입니다.
 
 | 영역 | 지원 | 거부 |
 | --- | --- | --- |

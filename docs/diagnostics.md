@@ -1803,8 +1803,8 @@ shapes:
 - `"status": "error"` (exit 2) with `error`, the message the text output prints after
   `error:`.
 
-Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `4582fe2`, M15 on
-`main`, macOS arm64, 2026-12-17); the unsupported one is a single line with all 9 diagnostics of the test
+Real output of this checkout's CLI (`./target/debug/nest-ultrafast` at `4582fe2`, M15,
+macOS arm64, 2026-12-17); the unsupported one is a single line with all 9 diagnostics of the test
 fixture, shortened here to two and with its help text cut:
 
 ```

@@ -69,5 +69,5 @@ error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerServ
 | Module classes with members other than static methods, module inheritance | [NU0007](../diagnostics#nu0007) |
 
 ::: info
-A module class may only have static methods (its dynamic modules), so the application's own middleware, set up in `NestModule.configure()`, does not translate yet. Express middleware is a runtime extension point since M5, used by `@nestjs/serve-static`; see [How it works](../how-it-works#packages). Since M15 (on `main`), middleware mounted in `main.ts` with `app.use()` translates: [the bootstrap](../compatibility#bootstrap).
+A module class may only have static methods (its dynamic modules), so the application's own middleware, set up in `NestModule.configure()`, does not translate yet. Express middleware is a runtime extension point since M5, used by `@nestjs/serve-static`; see [How it works](../how-it-works#packages). Since 0.9.0 (M15), middleware mounted in `main.ts` with `app.use()` translates: [the bootstrap](../compatibility#bootstrap).
 :::
