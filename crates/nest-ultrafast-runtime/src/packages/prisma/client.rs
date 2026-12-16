@@ -339,6 +339,278 @@ pub fn query(args: Vec<Value>) -> Outcome {
     Ok(Value::Promise(promise))
 }
 
+/// `prisma.sql(strings, values)`: `new Sql(strings, values)` (`Prisma.sql\`...\`` and
+/// the template of a tagged `$queryRaw`).
+pub fn sql(args: Vec<Value>) -> Outcome {
+    let strings = string_list(args.first(), "the strings of a Prisma `Sql`")?;
+    let values = match args.get(1) {
+        Some(Value::Array(items)) => items.borrow().clone(),
+        _ => Vec::new(),
+    };
+    Ok(js::node::sql_value(js::node::SqlState::new(
+        &strings, &values,
+    )?))
+}
+
+/// `Prisma.join(values, separator = ",", prefix = "", suffix = "")`.
+pub fn join(args: Vec<Value>) -> Outcome {
+    let values = match args.first() {
+        Some(Value::Array(items)) => items.borrow().clone(),
+        _ => return Err(refuse("`Prisma.join()` of a value that is no array")),
+    };
+    let text = |index: usize, default: &str| match args.get(index) {
+        None | Some(Value::Undefined) => Ok(default.to_owned()),
+        Some(Value::String(text)) => Ok(text.to_string_lossy()),
+        Some(_) => Err(refuse(
+            "a `Prisma.join()` separator, prefix or suffix that is no string",
+        )),
+    };
+    let (separator, prefix, suffix) = (text(1, ",")?, text(2, "")?, text(3, "")?);
+    if values.is_empty() {
+        return Err(Thrown::exact_error(
+            "TypeError: Expected `join([])` to be called with an array of multiple elements, but got an empty array",
+        ));
+    }
+    let mut strings = vec![prefix];
+    strings.extend(std::iter::repeat_n(separator, values.len() - 1));
+    strings.push(suffix);
+    Ok(js::node::sql_value(js::node::SqlState::new(
+        &strings, &values,
+    )?))
+}
+
+/// `Prisma.raw(text)`: `new Sql([text], [])`.
+pub fn raw_sql(args: Vec<Value>) -> Outcome {
+    match args.first() {
+        Some(Value::String(text)) => Ok(js::node::sql_value(js::node::SqlState {
+            values: Vec::new(),
+            strings: vec![text.to_string_lossy()],
+        })),
+        _ => Err(refuse("`Prisma.raw()` of a value that is no string")),
+    }
+}
+
+fn string_list(value: Option<&Value>, what: &str) -> Result<Vec<String>, Thrown> {
+    match value {
+        Some(Value::Array(items)) => items
+            .borrow()
+            .iter()
+            .map(|item| match item {
+                Value::String(text) => Ok(text.to_string_lossy()),
+                _ => Err(refuse(format!("{what} that are no strings"))),
+            })
+            .collect(),
+        _ => Err(refuse(format!("{what} that are no list"))),
+    }
+}
+
+/// `prisma.raw(key, action, sql)`: `$queryRaw` / `$executeRaw` of a `Sql` (a tagged
+/// template becomes one first): its `text` and `values`.
+pub fn raw(args: Vec<Value>) -> Outcome {
+    let client = client_of(&string_arg(&args, 0))?;
+    let action = string_arg(&args, 1);
+    let Some(sql) = args.get(2).and_then(js::node::sql_of) else {
+        return Err(refuse(format!(
+            "`${action}()` of a value that is no `Prisma.sql` (Prisma throws a validation error whose text is not reproduced)"
+        )));
+    };
+    run_raw(client, &action, sql.text(), &sql.values)
+}
+
+/// `prisma.rawUnsafe(key, action, text, values)`: `$queryRawUnsafe(text, ...values)` /
+/// `$executeRawUnsafe`.
+pub fn raw_unsafe(args: Vec<Value>) -> Outcome {
+    let client = client_of(&string_arg(&args, 0))?;
+    let action = string_arg(&args, 1);
+    let Some(Value::String(text)) = args.get(2) else {
+        return Err(refuse(format!(
+            "`${action}Unsafe()` of SQL text that is no string"
+        )));
+    };
+    let values = match args.get(3) {
+        Some(Value::Array(items)) => items.borrow().clone(),
+        _ => Vec::new(),
+    };
+    run_raw(client, &action, text.to_string_lossy(), &values)
+}
+
+/// `serializeRawParameters` then `deserializeRawParameters` of one parameter: the
+/// value the plan passes and its argument type.
+fn raw_parameter(value: &Value) -> Result<(J, &'static str), Thrown> {
+    Ok(match value {
+        // `JSON.stringify([undefined])` is `[null]`.
+        Value::Undefined | Value::Null => (J::Null, "unknown"),
+        Value::Bool(b) => (J::Bool(*b), "unknown"),
+        Value::Number(n) if n.is_finite() => (super::js_number(*n), "decimal"),
+        Value::Number(_) => (J::Null, "unknown"),
+        Value::String(text) => (J::String(text.to_string_lossy()), "string"),
+        Value::Array(_) => {
+            return Err(refuse(
+                "a list as a raw SQL parameter (use `Prisma.join()`)",
+            ));
+        }
+        Value::Object(_) => {
+            if let Some(time) = value.date_value() {
+                if !time.is_finite() {
+                    return Err(refuse(
+                        "an invalid Date as a raw SQL parameter (Prisma throws a validation error whose text is not reproduced)",
+                    ));
+                }
+                return Ok((J::String(js::date::iso_string(time)), "datetime"));
+            }
+            let plain = match value {
+                Value::Object(object) => {
+                    let object = object.borrow();
+                    object.node().is_none() && object.is_plain()
+                }
+                _ => false,
+            };
+            if !plain {
+                return Err(refuse(
+                    "a raw SQL parameter that is no string, number, boolean, null, Date or plain object",
+                ));
+            }
+            // A plain object: its JSON text.
+            match js::json::stringify(value) {
+                Ok(Some(text)) => (J::String(text.to_string_lossy()), "unknown"),
+                _ => return Err(refuse("a raw SQL parameter whose JSON is not reproduced")),
+            }
+        }
+        Value::Promise(_) | Value::Observable(_) => {
+            return Err(refuse("a promise or observable as a raw SQL parameter"));
+        }
+    })
+}
+
+/// The raw query as `ClientEngine.request()` runs it: `compileRawQuery()`'s plan (one
+/// `query` or `execute` of `rawSql`), then `deserializeRawResult()` of the rows or the
+/// count.
+fn run_raw(client: Arc<Client>, action: &str, text: String, values: &[Value]) -> Outcome {
+    let query = match action {
+        "queryRaw" => true,
+        "executeRaw" => false,
+        _ => return Err(refuse(format!("the Prisma raw action `{action}`"))),
+    };
+    // `checkAlter`: `ALTER` with parameters throws a plain Error.
+    // `/^(\s*alter\s)/i`.
+    let rest = text.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+    let alter = rest
+        .get(..5)
+        .is_some_and(|head| head.eq_ignore_ascii_case("alter"))
+        && rest[5..]
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_whitespace() || c == '\u{feff}');
+    if !query && !values.is_empty() && alter {
+        return Err(refuse(
+            "`ALTER` with parameters through `$executeRaw` (Prisma throws an Error whose text is not reproduced)",
+        ));
+    }
+    let mut params = Vec::with_capacity(values.len());
+    let mut types = Vec::with_capacity(values.len());
+    for value in values {
+        let (param, scalar) = raw_parameter(value)?;
+        params.push(param);
+        types.push(json!({ "scalarType": scalar, "arity": "scalar" }));
+    }
+    let plan = json!({
+        "type": if query { "query" } else { "execute" },
+        "args": { "type": "rawSql", "sql": text, "args": params, "argTypes": types },
+    });
+    let pool = Arc::clone(
+        client
+            .pool
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(|| Pool::with_max(client.config.clone(), client.max)),
+    );
+    let promise = Promise::pending();
+    let settle = Arc::clone(&promise);
+    io::spawn(
+        async move {
+            let queryable = PgQueryable::new(pool);
+            plan::run(&plan, HashMap::new(), &queryable).await
+        },
+        move |result: Result<J, Failure>| {
+            settle.settle(
+                result
+                    .map_err(|error| failure(&client, None, error))
+                    .and_then(|data| {
+                        if query {
+                            deserialize_raw(&data)
+                        } else {
+                            Ok(Value::Number(data.as_f64().unwrap_or(0.0)))
+                        }
+                    }),
+            );
+        },
+    );
+    Ok(Value::Promise(promise))
+}
+
+/// `deserializeRawResult(response)`: one object per row, every column first `null`,
+/// each value by its column type.
+fn deserialize_raw(response: &J) -> Outcome {
+    let columns: Vec<&str> = response["columns"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| c.as_str().unwrap_or_default())
+        .collect();
+    let types: Vec<&str> = response["types"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| t.as_str().unwrap_or_default())
+        .collect();
+    let mut rows = Vec::new();
+    for row in response["rows"].as_array().into_iter().flatten() {
+        let mut object = Object::new();
+        for column in &columns {
+            object.set(JsString::from(*column), Value::Null);
+        }
+        for (i, value) in row.as_array().into_iter().flatten().enumerate() {
+            let kind = types.get(i).copied().unwrap_or_default();
+            object.set(JsString::from(columns[i]), raw_value(kind, value)?);
+        }
+        rows.push(Value::from_object(object));
+    }
+    Ok(Value::array(rows))
+}
+
+/// `deserializeValue(type, value)`.
+fn raw_value(kind: &str, value: &J) -> Outcome {
+    if value.is_null() {
+        return Ok(Value::Null);
+    }
+    let text = || value.as_str().unwrap_or_default();
+    Ok(match kind {
+        "bigint" => {
+            return Err(refuse(
+                "a raw SQL bigint column (Prisma returns a JavaScript bigint, which is not supported: returning one answers 500 as `JSON.stringify` does)",
+            ));
+        }
+        "bytes" => match super::records::bytes_of(value) {
+            Some(bytes) => js::node::uint8_array(bytes),
+            None => return Err(refuse("a raw SQL bytea value that is no byte list")),
+        },
+        "decimal" => js::node::decimal(text())
+            .ok_or_else(|| refuse(format!("the raw SQL numeric value {:?}", text())))?,
+        "datetime" | "date" => Value::date(js::date::parse_value(text()).unwrap_or(f64::NAN)),
+        "time" => Value::date(
+            js::date::parse_value(&format!("1970-01-01T{}Z", text())).unwrap_or(f64::NAN),
+        ),
+        _ => match value {
+            J::Object(map) if map.contains_key(super::plan::RAW_JSON) => {
+                let source = map[super::plan::RAW_JSON].as_str().unwrap_or_default();
+                js::json::parse(&JsString::from(source))
+                    .map_err(|_| refuse("a json column that is no JSON text"))?
+            }
+            other => deserialize(other)?,
+        },
+    })
+}
+
 /// The version the generated client reports (`clientVersion`).
 const CLIENT_VERSION: &str = "7.10.1";
 

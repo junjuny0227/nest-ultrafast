@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageTaggedTemplate, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
@@ -1527,6 +1527,13 @@ class Compiler {
     if (ts.isIdentifier(node)) return this.identifier(node);
     if (ts.isPropertyAccessExpression(node)) return this.member(node);
     if (ts.isElementAccessExpression(node)) return this.element(node);
+    if (ts.isTaggedTemplateExpression(node)) {
+      // A tag a registered package recognizes (Prisma's `this.prisma.$queryRaw\`...\``).
+      const tagged = packageTaggedTemplate({ checker: this.checker, expression: (n) => this.expression(n) }, node);
+      if (tagged?.problem) throw new Unsupported(tagged.node ?? node, tagged.problem, tagged.help, Code.PACKAGE);
+      if (tagged) return tagged.ir;
+      throw new Unsupported(node, 'tagged templates are not supported yet', SUBSET_HELP);
+    }
     if (ts.isTemplateExpression(node)) {
       return {
         kind: 'template',

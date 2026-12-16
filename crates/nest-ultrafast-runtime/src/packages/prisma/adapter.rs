@@ -217,6 +217,7 @@ fn result_set(results: Results) -> Result<ResultSet, Failure> {
         .iter()
         .map(|(name, _)| name.clone())
         .collect();
+    let oids = results.fields.iter().map(|(_, oid)| *oid).collect();
     let mut rows = Vec::with_capacity(results.rows.len());
     for row in &results.rows {
         let mut values = Vec::with_capacity(row.len());
@@ -228,7 +229,11 @@ fn result_set(results: Results) -> Result<ResultSet, Failure> {
         }
         rows.push(values);
     }
-    Ok(ResultSet { columns, rows })
+    Ok(ResultSet {
+        columns,
+        oids,
+        rows,
+    })
 }
 
 /// One text-format value: adapter-pg's `customParsers`, else pg-types' parser.

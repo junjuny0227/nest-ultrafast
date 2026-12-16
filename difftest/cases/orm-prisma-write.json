@@ -65,6 +65,104 @@
   "path": "/errors/find/nobody"
  },
  {
+  "name": "$queryRaw`SELECT 1` in try/catch (health check)",
+  "method": "GET",
+  "path": "/raw/health"
+ },
+ {
+  "name": "$queryRaw column types: int2/int4/float/numeric/text/char/varchar/bool/jsonb/json/date/time/timetz/timestamp/timestamptz/uuid/null/bytea",
+  "method": "GET",
+  "path": "/raw/types"
+ },
+ {
+  "name": "$queryRaw<T[]> with a number parameter, rows mapped",
+  "method": "GET",
+  "path": "/raw/rows?min=1"
+ },
+ {
+  "name": "$queryRaw parameters: string, number (typed and untyped), Date, boolean, null, object (JSON text)",
+  "method": "POST",
+  "path": "/raw/params",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"text\": \"hello\", \"n\": 7, \"when\": \"2025-03-04T05:06:07.890Z\", \"flag\": true, \"doc\": {\"a\": 1}}"
+ },
+ {
+  "name": "$queryRaw with Prisma.join in IN (...)",
+  "method": "POST",
+  "path": "/raw/in",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"ids\": [\"u2\", \"u1\", \"zz\"]}"
+ },
+ {
+  "name": "Prisma.sql nested in Prisma.sql, Prisma.join with a separator, Prisma.raw; the Sql's text/sql/statement/values",
+  "method": "POST",
+  "path": "/raw/compose",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"ids\": [\"u1\", \"u3\"], \"column\": \"email\"}"
+ },
+ {
+  "name": "Prisma.join([]) throws its TypeError: 500",
+  "method": "POST",
+  "path": "/raw/compose",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"ids\": [], \"column\": \"email\"}"
+ },
+ {
+  "name": "$executeRaw counts",
+  "method": "POST",
+  "path": "/raw/execute",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"ids\": [\"u1\", \"u2\"], \"by\": 3}"
+ },
+ {
+  "name": "$executeRawUnsafe and $queryRawUnsafe with $n parameters",
+  "method": "POST",
+  "path": "/raw/unsafe",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": \"u3\", \"by\": 2}"
+ },
+ {
+  "name": "$queryRaw UPDATE .. RETURNING with make_interval and LIMIT parameters",
+  "method": "POST",
+  "path": "/raw/returning",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"seconds\": 90}"
+ },
+ {
+  "name": "$queryRaw COUNT(*) is a bigint: 500 (JSON.stringify of a BigInt)",
+  "method": "GET",
+  "path": "/raw/count"
+ },
+ {
+  "name": "$queryRaw COUNT(*)::int",
+  "method": "GET",
+  "path": "/raw/count-int"
+ },
+ {
+  "name": "P2010 of a raw query caught: meta.driverAdapterError of a missing table, no modelName",
+  "method": "GET",
+  "path": "/raw/missing/nope"
+ },
+ {
+  "name": "P2010 of $executeRaw: a duplicate key is a raw query failure",
+  "method": "POST",
+  "path": "/raw/duplicate"
+ },
+ {
   "name": "create with nested create of a to-one and to-many (client cuid/uuid/now, BEGIN..COMMIT, include)",
   "method": "POST",
   "path": "/users",

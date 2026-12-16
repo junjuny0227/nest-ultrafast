@@ -17,6 +17,8 @@
 //     onModuleInit() { return this.$connect(); }                      // `prisma.connect`
 //   }
 //   await this.prisma.user.findMany({ where, select, orderBy, take }) // `prisma.query`
+//   await this.prisma.$queryRaw`SELECT ... ${value}`                // `prisma.raw` of `prisma.sql`
+//   await this.prisma.$executeRawUnsafe('UPDATE ... $1', value)      // `prisma.rawUnsafe`
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,7 +58,7 @@ const ACTIONS = [
 const MEMBERS = ['$connect', '$disconnect', '$on', '$transaction', '$queryRaw', '$executeRaw', '$queryRawUnsafe', '$executeRawUnsafe', '$extends', '$use'];
 
 const HELP =
-  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany, count, aggregate and groupBy with `where` filters (relation filters included), `select`, `include` and `omit` (relations and `_count` nested), `orderBy`, `cursor`, `distinct`, `take` and `skip`, and for create, createMany, createManyAndReturn, update, updateMany, updateManyAndReturn, upsert, delete and deleteMany with nested writes';
+  'nest-ultrafast supports Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the prisma-client-js generator) through a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, its `$connect()` and `$disconnect()`, and `await <client>.<model>.<action>(args)` for findUnique, findUniqueOrThrow, findFirst, findFirstOrThrow, findMany, count, aggregate and groupBy with `where` filters (relation filters included), `select`, `include` and `omit` (relations and `_count` nested), `orderBy`, `cursor`, `distinct`, `take` and `skip`, and for create, createMany, createManyAndReturn, update, updateMany, updateManyAndReturn, upsert, delete and deleteMany with nested writes; `e instanceof Prisma.PrismaClientKnownRequestError` with `e.code`, `e.meta`, `e.clientVersion` and `e.name`; and raw SQL: `await <client>.$queryRaw\`...\`` / `$executeRaw\`...\`` (with `Prisma.sql`, `Prisma.join` and `Prisma.raw`) and `$queryRawUnsafe(text, ...values)` / `$executeRawUnsafe`';
 
 /** The directory of the generated client a declaration file belongs to, or null. */
 function generatedDirOf(fileName) {
@@ -230,6 +232,20 @@ function memberCall(context, node, callee) {
     const client = clientOf(checker, receiver);
     if (!client) return undefined;
     if (client.problem) return { problem: client.problem, node: receiver };
+    if (RAW.includes(name)) {
+      if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is called (\`await ${callee.getText()}(...)\`): Prisma runs it only when its promise is awaited`, node };
+      const spread = node.arguments.find((arg) => ts.isSpreadElement(arg));
+      if (spread) return { problem: 'spread arguments are not supported yet', node: spread };
+      const action = name.replace('Unsafe', '').slice(1);
+      if (name.endsWith('Unsafe')) {
+        if (node.arguments.length === 0) return { problem: `\`${name}()\` takes the SQL text`, node };
+        const [text, ...values] = node.arguments.map((arg) => context.expression(arg));
+        return { ir: { kind: 'package', function: 'prisma.rawUnsafe', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: action }, text, { kind: 'array', items: values }] } };
+      }
+      // `$queryRaw(sql)` of a `Prisma.sql` value (the tagged form is `taggedTemplate`).
+      if (node.arguments.length !== 1) return { problem: `\`${name}()\` called as a function takes one \`Prisma.sql\` value here (or use it as a tag: \`${name}\`...\`\`)`, node };
+      return { ir: { kind: 'package', function: 'prisma.raw', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: action }, context.expression(node.arguments[0])] } };
+    }
     if (name !== '$connect' && name !== '$disconnect') return { problem: `\`${name}()\` of a PrismaClient is not supported yet`, node: callee.name };
     if (node.arguments.length > 0) return { problem: `\`${name}()\` takes no arguments`, node };
     return { ir: { kind: 'package', function: name === '$connect' ? 'prisma.connect' : 'prisma.disconnect', args: [{ kind: 'string', value: client.key }] } };
@@ -252,6 +268,46 @@ function memberCall(context, node, callee) {
   return { ir: { kind: 'package', function: 'prisma.query', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: model }, { kind: 'string', value: name }, args] } };
 }
 
+/** The raw SQL methods of a client. */
+const RAW = ['$queryRaw', '$executeRaw', '$queryRawUnsafe', '$executeRawUnsafe'];
+
+/** Whether `node` names a function of `@prisma/client-runtime-utils` (`Prisma.sql`). */
+function isRuntimeUtil(checker, node, name) {
+  const symbol = resolveSymbol(checker, node);
+  return symbol?.name === name && (symbol.declarations ?? []).some((d) => d.getSourceFile().fileName.split(path.sep).join('/').includes('/node_modules/@prisma/client-runtime-utils/'));
+}
+
+/**
+ * `<client>.$queryRaw\`...\`` / `$executeRaw\`...\`` (the template becomes a `Sql`
+ * whose values are the parameters) and `Prisma.sql\`...\``: `{ ir }`, `{ problem,
+ * node }`, or undefined for another tag.
+ */
+function taggedTemplate(context, node) {
+  const { checker } = context;
+  const tag = unwrap(node.tag);
+  const template = node.template;
+  const strings = ts.isNoSubstitutionTemplateLiteral(template) ? [template.text] : [template.head.text, ...template.templateSpans.map((span) => span.literal.text)];
+  const sql = () => {
+    if (strings.some((s) => s === undefined)) return null;
+    const values = ts.isNoSubstitutionTemplateLiteral(template) ? [] : template.templateSpans.map((span) => context.expression(span.expression));
+    return { kind: 'package', function: 'prisma.sql', args: [{ kind: 'array', items: strings.map((s) => ({ kind: 'string', value: s })) }, { kind: 'array', items: values }] };
+  };
+  if (ts.isPropertyAccessExpression(tag) && ts.isIdentifier(tag.name) && ['$queryRaw', '$executeRaw'].includes(tag.name.text)) {
+    const client = clientOf(checker, unwrap(tag.expression));
+    if (!client) return undefined;
+    if (client.problem) return { problem: client.problem, node: tag.expression };
+    if (!isAwaited(node)) return { problem: `a Prisma query must be awaited where it is used (\`await ${tag.getText()}\`...\`\`): Prisma runs it only when its promise is awaited`, node };
+    const query = sql();
+    if (!query) return { problem: 'a template with an invalid escape sequence is not supported', node };
+    return { ir: { kind: 'package', function: 'prisma.raw', args: [{ kind: 'string', value: client.key }, { kind: 'string', value: tag.name.text.slice(1) }, query] } };
+  }
+  if (isRuntimeUtil(checker, tag, 'sql')) {
+    const query = sql();
+    return query ? { ir: query } : { problem: 'a template with an invalid escape sequence is not supported', node };
+  }
+  return undefined;
+}
+
 export default {
   specifier: SPECIFIER,
   versions: [VERSION],
@@ -272,6 +328,9 @@ export default {
   },
   classBases: { PrismaClient: readClientBase },
   memberCall,
+  taggedTemplate,
+  // `Prisma.join(values, separator?, prefix?, suffix?)` and `Prisma.raw(text)`.
+  functions: { join: 'prisma.join', raw: 'prisma.rawSql' },
   // `e instanceof Prisma.PrismaClientKnownRequestError`; `e.code`, `e.meta` and
   // `e.clientVersion` (and `e.name`) of one caught (its message names the call site
   // and stays refused).

@@ -46,10 +46,11 @@ pub struct SqlQuery {
     pub arg_types: Vec<J>,
 }
 
-/// `SqlResultSet`: column names and rows of adapter-pg values.
+/// `SqlResultSet`: column names, their Postgres type oids and rows of adapter-pg values.
 #[derive(Debug, Default)]
 pub struct ResultSet {
     pub columns: Vec<String>,
+    pub oids: Vec<u32>,
     pub rows: Vec<Vec<J>>,
 }
 
@@ -827,10 +828,86 @@ fn serialize_sql(result: ResultSet) -> J {
     )
 }
 
-/// `serializeRawSql(resultSet)`: refused until raw SQL is reproduced.
-fn serialize_raw_sql(_result: ResultSet) -> Result<J, Failure> {
-    Err(Failure::Unsupported("Prisma raw SQL".into()))
+/// `serializeRawSql(resultSet)`: `{ columns, types, rows }` with each column's type
+/// from adapter-pg's `fieldToColumnType(oid)` and the values `serializeRawValue` makes.
+fn serialize_raw_sql(result: ResultSet) -> Result<J, Failure> {
+    let types = result
+        .oids
+        .iter()
+        .map(|&oid| raw_column_type(oid))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut rows = Vec::with_capacity(result.rows.len());
+    for row in result.rows {
+        let mut values = Vec::with_capacity(row.len());
+        for (value, kind) in row.into_iter().zip(&types) {
+            values.push(serialize_raw_value(value, kind)?);
+        }
+        rows.push(J::Array(values));
+    }
+    Ok(json!({ "columns": result.columns, "types": types, "rows": rows }))
 }
+
+/// `serializeColumnType(fieldToColumnType(oid))` for the scalar types (arrays are
+/// refused by the adapter's parsers before this).
+fn raw_column_type(oid: u32) -> Result<&'static str, Failure> {
+    Ok(match oid {
+        21 | 23 => "int",
+        20 | 26 => "bigint",
+        700 => "float",
+        701 => "double",
+        16 => "bool",
+        1082 => "date",
+        1083 | 1266 => "time",
+        1114 | 1184 => "datetime",
+        1700 | 790 => "decimal",
+        114 | 3802 => "json",
+        2950 => "uuid",
+        1042 | 25 | 1043 | 1560 | 1562 | 869 | 650 | 142 | 19 => "string",
+        17 => "bytes",
+        oid if oid >= 16384 => "string",
+        oid => {
+            return Err(Failure::Unsupported(format!(
+                "a raw SQL column of the Postgres type oid {oid} (adapter-pg answers UnsupportedNativeDataType)"
+            )));
+        }
+    })
+}
+
+/// `serializeRawValue(value, type)`.
+fn serialize_raw_value(value: J, kind: &str) -> Result<J, Failure> {
+    if value.is_null() {
+        return Ok(J::Null);
+    }
+    match kind {
+        "int" => match &value {
+            J::Number(_) | J::String(_) => Ok(number(as_number(&value)?.trunc())),
+            _ => Err(Failure::Other("Cannot serialize value as Int32".into())),
+        },
+        // `BigInt(Math.trunc(n))` of a number; a string (pg-types' int8) stays.
+        "bigint" => match &value {
+            J::String(_) => Ok(value),
+            _ => Err(Failure::Unsupported(
+                "a raw SQL bigint column read as a number".into(),
+            )),
+        },
+        // `JSON.parse(value)`, done by the client's side ([`RAW_JSON`]) so the object
+        // is JavaScript's (its integer-like keys first).
+        "json" => match &value {
+            J::String(text) => Ok(json!({ RAW_JSON: text })),
+            _ => Err(Failure::Other("Cannot serialize value as Json".into())),
+        },
+        "bool" => Ok(match &value {
+            J::Bool(_) => value,
+            J::String(text) => J::Bool(text == "true" || text == "1"),
+            J::Number(n) => J::Bool(n.as_f64() == Some(1.0)),
+            _ => return Err(Failure::Other("Cannot serialize value as Boolean".into())),
+        }),
+        _ => Ok(value),
+    }
+}
+
+/// The marker of a `json` column's text in a raw result, which the client parses.
+pub const RAW_JSON: &str = "prisma__rawJson";
 
 /// The marker of a JavaScript `undefined` in a value the client builds (a key that is
 /// there with no value: `{ table: error.table }` of a driver error without a table).

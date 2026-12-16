@@ -355,6 +355,7 @@ impl Object {
                             | super::node::NodeObject::Hash(_)
                             | super::node::NodeObject::Decimal(_)
                             | super::node::NodeObject::Uint8Array(_)
+                            | super::node::NodeObject::Sql(_)
                     )
             )
         )

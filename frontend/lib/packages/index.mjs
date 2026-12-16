@@ -62,6 +62,9 @@
 //                  // declaration files outside the package's directory that are its
 //                  // own (the generated `.prisma/client` of `@prisma/client`)
 //     memberCall(context, call, callee) => { ir } | { problem, node } | undefined,
+//     taggedTemplate(context, node) => { ir } | { problem, node } | undefined,
+//                  // tagged templates the package recognizes by their tag (Prisma's
+//                  // `<client>.$queryRaw\`...\`` and `Prisma.sql\`...\``)
 //                  // method calls the package recognizes by their receiver's type
 //                  // (Prisma's `<client>.<model>.findMany(args)`): `context` has the
 //                  // checker and `expression(node)` to compile an argument
@@ -332,6 +335,14 @@ export function readPackageEnhancer(checker, bag, node, reference, kind, { isNew
  * A method call a registered package recognizes by its receiver (`memberCall`: Prisma's
  * model delegates): `{ ir }`, `{ problem, node, help }`, or undefined.
  */
+export function packageTaggedTemplate(context, node) {
+  for (const pkg of PACKAGES) {
+    const found = pkg.taggedTemplate?.(context, node);
+    if (found) return found.problem ? { ...found, help: pkg.help } : found;
+  }
+  return undefined;
+}
+
 export function packageMemberCall(context, call, callee) {
   if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return undefined;
   for (const pkg of PACKAGES) {

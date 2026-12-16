@@ -28,6 +28,11 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         "connect" => client::connect(args),
         "disconnect" => client::disconnect(args),
         "query" => client::query(args),
+        "sql" => client::sql(args),
+        "join" => client::join(args),
+        "rawSql" => client::raw_sql(args),
+        "raw" => client::raw(args),
+        "rawUnsafe" => client::raw_unsafe(args),
         other => Err(Thrown::unsupported(format!(
             "the package function `prisma.{other}`"
         ))),

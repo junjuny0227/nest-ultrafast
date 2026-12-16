@@ -35,6 +35,86 @@ pub enum NodeObject {
     Decimal(String),
     /// A `Uint8Array` (Prisma's `Bytes`): its bytes.
     Uint8Array(Vec<u8>),
+    /// A `Sql` of Prisma (`@prisma/client-runtime-utils`, sql-template-tag): its own
+    /// properties `values` and `strings`; `text`, `sql` and `statement` are getters.
+    Sql(Box<SqlState>),
+}
+
+/// The fields of a Prisma `Sql`.
+#[derive(Clone, Debug)]
+pub struct SqlState {
+    pub values: Vec<Value>,
+    pub strings: Vec<String>,
+}
+
+impl SqlState {
+    /// `new Sql(rawStrings, rawValues)`: a value that is a `Sql` itself is spliced in.
+    pub fn new(raw_strings: &[String], raw_values: &[Value]) -> Result<SqlState, Thrown> {
+        if raw_strings.len() != raw_values.len() + 1 {
+            return Err(Thrown::exact_error(if raw_strings.is_empty() {
+                "TypeError: Expected at least 1 string".to_owned()
+            } else {
+                format!(
+                    "TypeError: Expected {} strings to have {} values",
+                    raw_strings.len(),
+                    raw_strings.len() - 1
+                )
+            }));
+        }
+        let mut values = Vec::new();
+        let mut strings = vec![raw_strings[0].clone()];
+        for (i, child) in raw_values.iter().enumerate() {
+            let raw = &raw_strings[i + 1];
+            match sql_of(child) {
+                Some(child) => {
+                    strings
+                        .last_mut()
+                        .expect("one string")
+                        .push_str(&child.strings[0]);
+                    for (k, value) in child.values.iter().enumerate() {
+                        values.push(value.clone());
+                        strings.push(child.strings[k + 1].clone());
+                    }
+                    strings.last_mut().expect("one string").push_str(raw);
+                }
+                None => {
+                    values.push(child.clone());
+                    strings.push(raw.clone());
+                }
+            }
+        }
+        Ok(SqlState { values, strings })
+    }
+
+    /// The `text` getter: the strings joined by `$1`, `$2`, ...
+    pub fn text(&self) -> String {
+        self.joined(|i| format!("${i}"))
+    }
+
+    fn joined(&self, placeholder: impl Fn(usize) -> String) -> String {
+        let mut text = self.strings[0].clone();
+        for (i, string) in self.strings.iter().enumerate().skip(1) {
+            text.push_str(&placeholder(i));
+            text.push_str(string);
+        }
+        text
+    }
+}
+
+/// The `Sql` a value is, if it is one.
+pub fn sql_of(value: &Value) -> Option<SqlState> {
+    match value {
+        Value::Object(object) => match object.borrow().node() {
+            Some(NodeObject::Sql(state)) => Some((**state).clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A Prisma `Sql` value.
+pub fn sql_value(state: SqlState) -> Value {
+    Value::from_object(Object::node_object(NodeObject::Sql(Box::new(state))))
 }
 
 /// `new Decimal(text)` of Prisma's decimal.js (precision 20, `toExpNeg` -7, `toExpPos`
@@ -298,7 +378,7 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
         Some(NodeObject::Hash(_)) => Kind::Hash,
         Some(NodeObject::Url(_)) => Kind::Url,
         Some(NodeObject::Params(_)) => Kind::Params,
-        Some(NodeObject::Decimal(_) | NodeObject::Uint8Array(_)) => {
+        Some(NodeObject::Decimal(_) | NodeObject::Uint8Array(_) | NodeObject::Sql(_)) => {
             return Err(Thrown::unsupported(format!(
                 "`{name}()` of a {}",
                 what(&object.borrow())
@@ -342,6 +422,7 @@ fn what(object: &Object) -> &'static str {
         Some(NodeObject::Params(_)) => "`URLSearchParams`",
         Some(NodeObject::Decimal(_)) => "Prisma `Decimal`",
         Some(NodeObject::Uint8Array(_)) => "`Uint8Array`",
+        Some(NodeObject::Sql(_)) => "Prisma `Sql`",
         None => "value",
     }
 }
@@ -577,6 +658,21 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
                 what(object)
             ))));
         }
+        NodeObject::Sql(state) => match name.as_str() {
+            "values" => Some(Value::array(state.values.clone())),
+            "strings" => Some(Value::array(
+                state.strings.iter().map(|s| Value::str(s)).collect(),
+            )),
+            "text" => Some(Value::str(&state.text())),
+            "sql" => Some(Value::str(&state.joined(|_| "?".to_owned()))),
+            "statement" => Some(Value::str(&state.joined(|i| format!(":{i}")))),
+            "inspect" | "constructor" => {
+                return Some(Err(Thrown::unsupported(format!(
+                    "reading `{name}` of a Prisma `Sql`"
+                ))));
+            }
+            _ => None,
+        },
         NodeObject::Url(state) => url::url_property(state, &name),
         NodeObject::Params(state) => (name == "size").then(|| Value::Number(state.len() as f64)),
     };
@@ -603,6 +699,7 @@ pub fn to_string(object: &Object) -> Option<JsString> {
         NodeObject::Url(state) => JsString::from(state.href()),
         NodeObject::Params(state) => JsString::from(state.serialize().as_str()),
         NodeObject::Decimal(text) => JsString::from(text.as_str()),
+        NodeObject::Sql(_) => JsString::from("[object Object]"),
         // `%TypedArray%.prototype.toString` is `join()`.
         NodeObject::Uint8Array(bytes) => JsString::from(
             bytes
@@ -625,6 +722,14 @@ pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
         NodeObject::Url(state) => Ok(Value::str(&state.href())),
         NodeObject::Params(_) => Ok(Value::from_object(Object::new())),
         NodeObject::Decimal(text) => Ok(Value::str(text)),
+        // Its own enumerable properties.
+        NodeObject::Sql(state) => Ok(Value::object(vec![
+            ("values", Value::array(state.values.clone())),
+            (
+                "strings",
+                Value::array(state.strings.iter().map(|s| Value::str(s)).collect()),
+            ),
+        ])),
         // A `Uint8Array` has no `toJSON()`: its indices are its enumerable properties.
         NodeObject::Uint8Array(bytes) => {
             let mut out = Object::new();
