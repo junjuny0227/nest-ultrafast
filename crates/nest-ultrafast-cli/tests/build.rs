@@ -1378,7 +1378,7 @@ fn nest_factory_create_options_are_read_by_name() {
                 "src/main.ts:6:17",
             ),
             (
-                "the `logger` option of `NestFactory.create()` is not supported yet",
+                "a logger object as the `logger` option of `NestFactory.create()` is not supported",
                 "src/main.ts:9:5",
             ),
             (

@@ -272,7 +272,7 @@ fn main() -> ExitCode {
     let factories: Vec<di::FactoryFn> = vec![
     ];
     let code = Code { classes, values, factories };
-    nest_ultrafast_runtime::log::start(None, false);
+    let _ = nest_ultrafast_runtime::log::start(None, false);
     let container = match Container::start(&graph, code) {
         Ok(container) => container,
         Err(message) => {
