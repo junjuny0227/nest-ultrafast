@@ -399,7 +399,11 @@ Node runs once.
   logged by `ExceptionHandler` and ends the process with status 1, or is rethrown under
   `abortOnError: false` (`createExceptionZone` in `nest-factory.js`). In the subset only
   values computed at startup can throw there (a `trust proxy` address proxy-addr refuses, a
-  `limit` bytes cannot read); the binary ends the start with status 1 and its own line.
+  `limit` bytes cannot read); the binary refuses the start with its own line as a rejection
+  of the bootstrap, not through an ExceptionsZone: status 1 without a `.catch()` handler as
+  in Nest, but a `.catch()` handler still runs, and an application `try`/`catch` under
+  `abortOnError: false` does not continue. Moving these refusals (and a provider that throws
+  in `NestFactory.create()`) into an ExceptionsZone-like exit 1 is open work.
 - **Failed starts.** A rejection of the entry function is Node's unhandled rejection
   (status 1), or what the `.catch()` handler does.
 

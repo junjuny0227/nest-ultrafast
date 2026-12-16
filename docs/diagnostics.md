@@ -1107,8 +1107,12 @@ throws is logged by `ExceptionHandler` and ends the process (or is rethrown with
 `abortOnError: false`). Among the methods above, only values computed at startup throw:
 a `trust proxy` address or range proxy-addr refuses, a `limit` bytes cannot read, a
 `parameterLimit`/`depth`/`defaultCharset` body-parser refuses, an `etag` or `query parser`
-value Express does not know. The binary ends the start with status 1 there too, with its
-own line naming the error (difftest/startup.mjs). `app.get()` of a token no module
+value Express does not know. The binary refuses the start there with its own line naming
+the error, but not through Nest's ExceptionsZone: the refusal rejects the bootstrap, so
+without a `.catch()` handler the start ends with status 1 as in Nest, while a `.catch()`
+handler runs (Nest exits 1 without running it), and under `abortOnError: false` an
+application `try`/`catch` around the call does not get to continue (Nest rethrows to it).
+Both are known differences of a failed start (see Known differences). `app.get()` of a token no module
 provides is NU0009 at build time.
 
 The first one's help says why: ``only `const`s of literals and `process.env` reads (and
@@ -2389,6 +2393,14 @@ the source code does not show it:
   with status 1 without running the handler; the binary runs the handler and exits with
   its status and its lines. Starts that fail later (a lifecycle hook, the port, the host,
   the statements after `listen()`) are the same in both and difftested.
+- **An application method that throws at startup** (M15). A value computed at startup that
+  Express or a parser refuses (a `trust proxy` address, a `limit`, a parser option, an
+  `etag` or `query parser` value) makes the synchronous `app.*` call throw in Nest, where
+  its ExceptionsZone logs `ExceptionHandler` and exits with status 1 without running a
+  `.catch()` handler, or rethrows to the application under `abortOnError: false`. The
+  binary refuses the start with its own line as a rejection of the bootstrap: the same
+  status 1 without a handler, but a `.catch()` handler runs, and under `abortOnError: false`
+  the application's `try`/`catch` does not continue the start.
 - **What a failed start writes besides the application's lines** (since 0.3.0). The binary
   writes its own lines on stderr: `nest-ultrafast: listening on port <n>` when it listens,
   and a line saying why a start failed (`nest-ultrafast: Address already in use (os error
