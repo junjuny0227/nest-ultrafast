@@ -85,6 +85,25 @@ fn check(node: &J) -> Result<(), Failure> {
             check(&args["expr"])
         }
         "unique" | "required" | "reverse" => check(args),
+        // `processRecords` with only `reverse` (a negative `take`); pagination, distinct
+        // and nested operations are refused.
+        "process" => {
+            let ops = args["operations"].as_object();
+            let only_reverse = ops.is_some_and(|ops| {
+                ops.iter().all(|(key, value)| match key.as_str() {
+                    "reverse" => value.is_boolean(),
+                    "pagination" | "distinct" | "linkingFields" => value.is_null(),
+                    "nested" => value.as_object().is_some_and(Map::is_empty),
+                    _ => false,
+                })
+            });
+            if !only_reverse {
+                return Err(Failure::Unsupported(
+                    "a Prisma query whose plan processes records in memory (cursors, distinct and relations are not supported yet)".into(),
+                ));
+            }
+            check(&args["expr"])
+        }
         "mapField" => check(&args["records"]),
         "dataMap" | "validate" => check(&args["expr"]),
         "if" => {
@@ -164,6 +183,21 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
                 let query = render(args, scope)?;
                 let result = queryable.query_raw(query).await?;
                 Ok(serialize_sql(result))
+            }
+            "process" => {
+                let reverse = args["operations"]["reverse"].as_bool() == Some(true);
+                Ok(match interpret(&args["expr"], scope, queryable).await? {
+                    J::Array(mut items) if reverse => {
+                        items.reverse();
+                        J::Array(items)
+                    }
+                    J::String(_) => {
+                        return Err(Failure::Unsupported(
+                            "records Prisma processes from JSON text".into(),
+                        ));
+                    }
+                    other => other,
+                })
             }
             "reverse" => Ok(match interpret(args, scope, queryable).await? {
                 J::Array(mut items) => {

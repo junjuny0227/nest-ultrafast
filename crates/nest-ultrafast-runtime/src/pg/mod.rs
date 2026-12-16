@@ -66,13 +66,21 @@ struct State {
 /// A pool of connections (`new pg.Pool(options)`).
 pub struct Pool {
     config: Config,
+    /// node-pg's `max` option.
+    max: usize,
     state: Mutex<State>,
 }
 
 impl Pool {
     pub fn new(config: Config) -> Arc<Pool> {
+        Pool::with_max(config, MAX)
+    }
+
+    /// `new pg.Pool({ ...options, max })`.
+    pub fn with_max(config: Config, max: usize) -> Arc<Pool> {
         Arc::new(Pool {
             config,
+            max,
             state: Mutex::new(State {
                 idle: Vec::new(),
                 count: 0,
@@ -100,7 +108,7 @@ impl Pool {
             if let Some(idle) = state.idle.pop() {
                 return Ok(idle.connection);
             }
-            if state.count < MAX {
+            if state.count < self.max {
                 state.count += 1;
                 None
             } else {

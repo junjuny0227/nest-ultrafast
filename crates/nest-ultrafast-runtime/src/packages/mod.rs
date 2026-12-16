@@ -56,6 +56,8 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         "passport.strategy" => passport::strategy(args),
         "passport.authenticate" => passport::authenticate(args),
         other if other.starts_with("typeorm.") => typeorm::call(&other["typeorm.".len()..], args),
+        #[cfg(feature = "prisma")]
+        other if other.starts_with("prisma.") => prisma::call(&other["prisma.".len()..], args),
         other => Err(Thrown::unsupported(format!(
             "the package function `{other}`"
         ))),

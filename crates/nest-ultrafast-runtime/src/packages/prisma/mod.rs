@@ -9,12 +9,28 @@
 //! client ([`adapter`]).
 
 pub mod adapter;
+pub mod client;
 pub mod compiler;
 pub mod graph;
 pub mod parameterize;
 pub mod plan;
 
 use serde_json::Value as J;
+
+use crate::{Outcome, Thrown, Value};
+
+/// A function of the Prisma support that translated code calls ([`client`]).
+pub fn call(function: &str, args: Vec<Value>) -> Outcome {
+    match function {
+        "client" => client::client(args),
+        "connect" => client::connect(args),
+        "disconnect" => client::disconnect(args),
+        "query" => client::query(args),
+        other => Err(Thrown::unsupported(format!(
+            "the package function `prisma.{other}`"
+        ))),
+    }
+}
 
 /// A JavaScript number as a JSON value: an integer when it is one (so `JSON.stringify`
 /// and node-pg's `String(n)` read the same text), else a float; NaN and the infinities

@@ -232,6 +232,39 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
         }
         Some(_) => return Err(refuse("TypeORM `entities` that are no array")),
     };
+    let port: Option<String> = match option(options, "port")? {
+        None => None,
+        Some(Value::Number(n)) => Some(js::number::to_string(n)),
+        Some(Value::String(s)) => Some(s.to_string_lossy()),
+        Some(_) => return Err(refuse("a TypeORM `port` option that is no number")),
+    };
+    let (config, database_known) = pg_config(
+        string_option(options, "url")?,
+        string_option(options, "username")?,
+        string_option(options, "password")?,
+        string_option(options, "host")?,
+        port,
+        string_option(options, "database")?,
+    )?;
+    Ok(Settings {
+        config,
+        database_known,
+        entities,
+        migrations,
+    })
+}
+
+/// node-pg 8.23.1's connection parameters (`ConnectionParameters`) from a connection
+/// string and the separate options, with its environment fallbacks and defaults, and
+/// whether the options named a database. Also `@prisma/adapter-pg`'s pool options.
+pub(crate) fn pg_config(
+    url: Option<String>,
+    mut user: Option<String>,
+    mut password: Option<String>,
+    mut host: Option<String>,
+    mut port: Option<String>,
+    mut database: Option<String>,
+) -> Result<(Config, bool), Thrown> {
     // Environment variables node-pg reads besides the connection's address.
     for name in [
         "PGSSLMODE",
@@ -249,18 +282,8 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
         }
     }
     // `connectionString: url` first, its parts over the other options.
-    let mut user = string_option(options, "username")?;
-    let mut password = string_option(options, "password")?;
-    let mut host = string_option(options, "host")?;
-    let mut database = string_option(options, "database")?;
-    let mut port: Option<String> = match option(options, "port")? {
-        None => None,
-        Some(Value::Number(n)) => Some(js::number::to_string(n)),
-        Some(Value::String(s)) => Some(s.to_string_lossy()),
-        Some(_) => return Err(refuse("a TypeORM `port` option that is no number")),
-    };
     let mut database_known = database.as_deref().is_some_and(|d| !d.is_empty());
-    if let Some(url) = string_option(options, "url")? {
+    if let Some(url) = url {
         let parts = parse_url(&url)?;
         user = Some(parts.user);
         password = Some(parts.password);
@@ -295,8 +318,8 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
         return Err(refuse("a database on a Unix socket"));
     }
     let password = truthy(password).or_else(|| env("PGPASSWORD"));
-    Ok(Settings {
-        config: Config {
+    Ok((
+        Config {
             host,
             port,
             user,
@@ -304,9 +327,7 @@ fn settings(options: &Value) -> Result<Settings, Thrown> {
             database,
         },
         database_known,
-        entities,
-        migrations,
-    })
+    ))
 }
 
 struct UrlParts {
