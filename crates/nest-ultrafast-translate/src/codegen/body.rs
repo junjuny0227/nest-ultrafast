@@ -1191,6 +1191,25 @@ impl<'p> Printer<'p> {
             Op::FlushLogs => b.stack.push(Operand::expr(
                 "{ nest_ultrafast_runtime::log::flush(); Value::Undefined }".to_owned(),
             )),
+            Op::Boot { call } => {
+                let args = Self::pop_n(b, call.arity())?;
+                let call = match *call {
+                    lir::BootCall::Create { cors } => format!("Create {{ cors: {cors} }}"),
+                    lir::BootCall::Get { provider } => format!("Get {{ provider: {provider} }}"),
+                    lir::BootCall::Site { site } => format!("Site {{ site: {site} }}"),
+                    lir::BootCall::EnableCors { options } => {
+                        format!("EnableCors {{ options: {options} }}")
+                    }
+                    lir::BootCall::Listen { host, callback } => {
+                        format!("Listen {{ host: {host}, callback: {callback} }}")
+                    }
+                    lir::BootCall::Url => "Url".to_owned(),
+                };
+                b.stack.push(Operand::expr(format!(
+                    "nest_ultrafast_runtime::boot::call(nest_ultrafast_runtime::boot::Call::{call}, vec![{}])?",
+                    Self::values(&args)
+                )));
+            }
             // `'l<n>: loop { 'c<n>: { body } next }`: `continue` leaves the body's block.
             Op::Loop { body, next } => {
                 self.flush(b);
@@ -1669,6 +1688,8 @@ mod tests {
                 logger: None,
                 buffer_logs: false,
                 failure_handler: None,
+                entry: None,
+                sites: Vec::new(),
             },
             graph: lir::Graph {
                 classes: vec![],

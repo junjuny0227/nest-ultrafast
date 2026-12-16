@@ -26,6 +26,7 @@
 
 mod app;
 pub mod body;
+pub mod boot;
 pub mod cors;
 pub mod di;
 mod dispatch;

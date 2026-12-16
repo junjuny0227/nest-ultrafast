@@ -242,7 +242,7 @@ const NEST_METADATA_KEYS = new Set([
 const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'error', 'warn']);
 const LOG_LEVELS = ['log', 'error', 'warn', 'debug', 'verbose', 'fatal'];
 
-class Unsupported extends Error {
+export class Unsupported extends Error {
   constructor(node, message, help, code = Code.HANDLER_BODY) {
     super(message);
     this.node = node;
@@ -257,6 +257,39 @@ class Unsupported extends Error {
  * Nest calls the method as a route handler (it awaits what the handler returns).
  * Returns the IR statements, or null after reporting diagnostics.
  */
+/**
+ * The bootstrap read as application code (bootstrap.mjs `readBootstrapCode`): what
+ * `NestFactory.create()` and the methods of the application compile to, wherever the
+ * code that calls them is (`bootstrap()`, `setupApp(app)`, `createApp()`). Null while no
+ * such bootstrap is read: then they are not supported in translated code.
+ */
+let bootRegistry = null;
+export function setBoot(registry) {
+  bootRegistry = registry;
+}
+/** Thrown after the bootstrap reader reported a diagnostic itself. */
+export const BOOT_REPORTED = Symbol('boot-reported');
+/** The entry functions compiled from entry files, for the IR's `functions`. */
+const entryFunctions = [];
+
+/**
+ * The executable statements of the entry file as one async function (IR `functions`,
+ * id `#entry`): `{ id }`, or null after diagnostics. `invocations` are the statements
+ * that call the bootstrap function, compiled as `await f(...)` (and their `.then()`
+ * handler's statements after it): a rejection is Node's unhandled rejection.
+ */
+export function compileEntry({ program, checker }, entryFile, statements, bag, { invocations }) {
+  const compiler = new Compiler(program, checker, null, { async: true, route: false, returnsPromise: false });
+  compiler.assigned = assignedSymbols(checker, entryFile);
+  compiler.entry = true;
+  compiler.invocations = invocations;
+  const body = compiler.run(bag, () => compiler.statements(statements));
+  if (!body) return null;
+  const id = '#entry';
+  entryFunctions.push({ id, name: 'main', source: bag.source(statements[0] ?? entryFile), params: [], async: true, body });
+  return { id };
+}
+
 export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
@@ -807,6 +840,7 @@ class Compiler {
     try {
       return read();
     } catch (error) {
+      if (error === BOOT_REPORTED) return null;
       if (!(error instanceof Unsupported)) throw error;
       bag.at(error.node, error.code, error.message, error.help ? { help: error.help } : undefined);
       return null;
@@ -865,6 +899,15 @@ class Compiler {
     }
     if (ts.isThrowStatement(node)) return [this.throwStatement(node)];
     if (ts.isTryStatement(node)) return [this.tryStatement(node)];
+    if (ts.isExpressionStatement(node) && this.invocations?.has(node)) {
+      // The entry file's call of the bootstrap function (`bootstrap();`): awaited, so
+      // that its rejection is the start's failure, as Node's unhandled rejection is.
+      const invocation = this.invocations.get(node);
+      this.promiseOk = true;
+      const out = [{ kind: 'expression', value: { kind: 'await', value: this.expression(invocation.call) } }];
+      if (invocation.then) out.push({ kind: 'block', body: this.statements(invocation.then) });
+      return out;
+    }
     if (ts.isExpressionStatement(node)) {
       const call = unwrap(node.expression);
       if (ts.isCallExpression(call) && this.responseRoot(call)) this.responseStatements.add(call);
@@ -910,10 +953,40 @@ class Compiler {
         this.declare(symbol, name, 'request');
         return [{ kind, name, value }];
       }
+      // `const logger = new Logger(context)`: its lines are written where it is called.
+      if (kind === 'const' && initializer && newNestLogger(this.checker, initializer)) {
+        this.newLogger(initializer);
+        this.declare(symbol, name, 'logger');
+        return [];
+      }
+      // `const config = app.get(ConfigService)`: its methods are called by name.
+      const got = kind === 'const' && initializer && bootRegistry?.gotProvider(this, initializer);
+      if (got) {
+        const value = this.expression(declaration.initializer);
+        this.locals.set(symbol, { name, depth: this.depth, kind: 'injected', target: got.target, classId: got.classId, packageType: got.packageType });
+        return [{ kind, name, value }];
+      }
       const value = declaration.initializer ? this.expression(declaration.initializer) : null;
       this.declare(symbol, name);
       return [{ kind, name, value }];
     });
+  }
+
+  /**
+   * `NestFactory.create(...)` or `app.method(...)` on a value whose type is Nest's
+   * application: the IR the bootstrap reader gives it, or null for any other call.
+   */
+  bootCall(node) {
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return null;
+    const receiver = unwrap(callee.expression);
+    const create = callee.name.text === 'create' && packageExport(this.checker, receiver, ['@nestjs/core'])?.name === 'NestFactory';
+    const app = !create && isNestApplication(this.checker, receiver);
+    if (!create && !app) return null;
+    if (!bootRegistry) {
+      throw new Unsupported(node, `\`${firstLineOf(node)}\` is supported in the bootstrap's code only`, undefined, Code.BOOTSTRAP);
+    }
+    return create ? bootRegistry.create(this, node) : bootRegistry.appCall(this, node, receiver, callee.name.text);
   }
 
   /** A name no identifier can have, for a value the desugared code keeps. */
@@ -1512,6 +1585,12 @@ class Compiler {
     }
     if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return this.string(node, node.text);
     if (ts.isNumericLiteral(node)) return { kind: 'number', value: String(Number(node.text)) };
+    // `require.main === module`: true in the entry file, which Node runs as the main module.
+    const main = requireMainTest(this.checker, node);
+    if (main) {
+      if (!this.entry) throw new Unsupported(node, '`require.main === module` is supported in the entry file only', SUBSET_HELP);
+      return { kind: 'bool', value: main === '===' };
+    }
     if (ts.isBigIntLiteral(node)) throw new Unsupported(node, 'BigInt values cannot be serialized by Nest');
     switch (node.kind) {
       case ts.SyntaxKind.TrueKeyword:
@@ -1638,6 +1717,7 @@ class Compiler {
         request: 'reading and writing its properties (`request.user`)',
         response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
         function: 'calling it',
+        logger: `writing its lines (\`${node.text}.log(...)\`)`,
         dependency: `calling its methods (\`${node.text}.method()\`): it is an injected provider`,
         injected: `calling its methods (\`${node.text}.method()\`): it is the instance \`inject\` gives the factory`,
         depValue: `nothing yet: a constructor parameter that holds a value can be read as a parameter property (\`private readonly ${node.text}\`, then \`this.${node.text}\`)`,
@@ -1812,6 +1892,9 @@ class Compiler {
 
   member(node) {
     if (node.questionDotToken && !this.chainLinks.has(node)) throw new Unsupported(node, 'optional chaining is not supported here', SUBSET_HELP);
+    if (ts.isIdentifier(node.name) && node.name.text === 'argv' && ts.isIdentifier(unwrap(node.expression)) && unwrap(node.expression).text === 'process' && this.isNodeGlobal(resolveSymbol(this.checker, unwrap(node.expression)))) {
+      throw new Unsupported(node, '`process.argv` is not supported: the binary is started with its own command line, not `node dist/main.js ...`, so a dispatch on the arguments would see other values', undefined, Code.BOOTSTRAP);
+    }
     if (!ts.isIdentifier(node.name)) throw new Unsupported(node.name, 'private names are not supported');
     if (this.isProcessEnv(node.expression)) return this.processEnv(node.name, node.name.text);
     if (this.isProcessEnv(node)) throw new Unsupported(node, PROCESS_ENV_USE, SUBSET_HELP);
@@ -2301,6 +2384,11 @@ class Compiler {
     for (const arg of node.arguments) {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
+    // `NestFactory.create()` and the methods of the application (bootstrap code).
+    const booted = this.bootCall(node);
+    if (booted) return booted;
+    const refused = startupRefusal(this.checker, this.program, node);
+    if (refused) throw new Unsupported(refused.at, refused.message, undefined, Code.BOOTSTRAP);
     // A call a package reads as a value of its own (typeorm's `join(__dirname, glob)` in `migrations`).
     const packaged = packageValueOf(this.checker, node, this.program);
     if (packaged?.problem) throw new Unsupported(node, packaged.problem, undefined, Code.PACKAGE);
@@ -2346,6 +2434,9 @@ class Compiler {
       }
       // `Logger.log(...)`
       if (isNestLogger(this.checker, receiver)) return this.logCall(node, name, null);
+      // `logger.log(...)` of `const logger = new Logger(context)`, local or module-level
+      const created = ts.isIdentifier(receiver) ? this.loggerConst(receiver) : null;
+      if (created) return this.logCall(node, name, this.newLogger(created));
       // `this.dependency.method(...)`, or `dependency.method(...)` of a constructor's parameter
       const parameter = ts.isIdentifier(receiver) ? this.localOf(receiver) : null;
       // `config.get('X')` in `useFactory: (config: ConfigService) => ...`
@@ -2806,6 +2897,14 @@ class Compiler {
     return { kind: 'log', level: method, logger: logger.context, timestamp: logger.timestamp, args };
   }
 
+  /** The `new Logger(...)` a `const` holds (a local or a module-level one), else null. */
+  loggerConst(identifier) {
+    const declaration = resolveSymbol(this.checker, identifier)?.declarations?.[0];
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer || isFromPackage(declaration)) return null;
+    if (!(declaration.parent.flags & ts.NodeFlags.Const)) return null;
+    return newNestLogger(this.checker, declaration.initializer);
+  }
+
   /** `new Logger(context, options)` of @nestjs/common: `{ context, timestamp }`. */
   newLogger(created) {
     const [context, options, ...rest] = created.arguments ?? [];
@@ -3122,7 +3221,7 @@ export function compileEntities(project, bag) {
       if (done.has(declaration)) continue;
       done.add(declaration);
       progress = true;
-      const helper = compileHelper(project, declaration, id, bag);
+      const helper = helperCache.has(declaration) ? helperCache.get(declaration) : compileHelper(project, declaration, id, bag);
       if (helper) functions.push(helper);
       else ok = false;
     }
@@ -3137,7 +3236,7 @@ export function compileEntities(project, bag) {
   }
   if (!checkLoadOrder(project, scope, functions, bag)) ok = false;
   compiledScope.scope = scope.map(({ id, name, source, value }) => ({ id, name, source, value }));
-  compiledScope.functions = functions.map(({ id, name, source, params, async, body }) => ({ id, name, source, params, async, body }));
+  compiledScope.functions = [...functions.map(({ id, name, source, params, async, body }) => ({ id, name, source, params, async, body })), ...entryFunctions];
   return ok ? entities : null;
 }
 
@@ -3146,6 +3245,25 @@ export function compileEntities(project, bag) {
  * (`scope`, in the order Node evaluates them while the files load) and every top-level
  * function it calls (`functions`). Empty lists are left out of the IR.
  */
+/** Helpers compiled ahead by [`compileHelpersNow`]: declaration -> helper (null after diagnostics). */
+const helperCache = new Map();
+
+/**
+ * Compiles every top-level function translated code calls so far, and those they call:
+ * what the bootstrap's code reaches (`bootstrap()`, `setupApp(app)`), so that its
+ * `NestFactory.create()` and `app` calls are known before the modules are read.
+ */
+export function compileHelpersNow(project, bag) {
+  for (let progress = true; progress; ) {
+    progress = false;
+    for (const [declaration, id] of helperIds) {
+      if (helperCache.has(declaration)) continue;
+      progress = true;
+      helperCache.set(declaration, compileHelper(project, declaration, id, bag));
+    }
+  }
+}
+
 export function moduleScope() {
   return {
     ...(compiledScope.scope.length > 0 ? { scope: compiledScope.scope } : {}),
@@ -3316,7 +3434,8 @@ function checkLoadOrder(project, scope, functions, bag) {
         todo.push(...helper.reads.keys());
       }
     }
-    if (readsEnv && loadsEnvFiles) {
+    // The entry file's own values are computed once every file it imports has loaded.
+    if (readsEnv && loadsEnvFiles && value.declaration.getSourceFile() !== project.entryFile) {
       bag.at(value.declaration.name, Code.HANDLER_BODY, `\`${value.name}\` reads \`process.env\` while its file loads: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet`, { help: MODULE_HELP });
       ok = false;
     }
@@ -3892,4 +4011,68 @@ function describeStatement(node) {
   if (ts.isForOfStatement(node) && node.awaitModifier) return '`for await...of`';
   const name = STATEMENT_NAMES.get(node.kind);
   return name ? `\`${name}\`` : 'these';
+}
+
+/**
+ * Whether `node` is Nest's application (`INestApplication`, `NestExpressApplication`, the
+ * value `NestFactory.create()` resolves to), by its declared type.
+ */
+export function isNestApplication(checker, node) {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const symbol = type.aliasSymbol ?? type.getSymbol();
+  if (!symbol || !['INestApplication', 'NestExpressApplication', 'NestApplication'].includes(symbol.name)) return false;
+  return (symbol.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/'));
+}
+
+/** `require.main === module` (or `!==`) of CommonJS's ambient names: the operator, else null. */
+function requireMainTest(checker, node) {
+  if (!ts.isBinaryExpression(node)) return null;
+  const operator = { [ts.SyntaxKind.EqualsEqualsEqualsToken]: '===', [ts.SyntaxKind.EqualsEqualsToken]: '===', [ts.SyntaxKind.ExclamationEqualsEqualsToken]: '!==', [ts.SyntaxKind.ExclamationEqualsToken]: '!==' }[node.operatorToken.kind];
+  if (!operator) return null;
+  const ambient = (n, name) => ts.isIdentifier(n) && n.text === name && (resolveSymbol(checker, n)?.declarations ?? []).every(isAmbient);
+  const requireMain = (n) => {
+    n = unwrap(n);
+    return ts.isPropertyAccessExpression(n) && n.name.text === 'main' && ambient(unwrap(n.expression), 'require');
+  };
+  const [left, right] = [unwrap(node.left), unwrap(node.right)];
+  return (requireMain(left) && ambient(right, 'module')) || (requireMain(right) && ambient(left, 'module')) ? operator : null;
+}
+
+function firstLineOf(node) {
+  const text = node.getText().split('\n')[0].trim();
+  return text.length > 60 ? `${text.slice(0, 57)}...` : text;
+}
+
+/**
+ * A call of startup code the binary refuses for a known reason (M15): `process.on()`,
+ * Sentry and OpenTelemetry setup, undici's `setGlobalDispatcher()`, worker threads and
+ * cluster, `dotenv.config()`. `{ at, message }`, or null.
+ */
+function startupRefusal(checker, program, node) {
+  const callee = unwrap(node.expression);
+  const target = ts.isPropertyAccessExpression(callee) ? unwrap(callee.expression) : callee;
+  const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : null;
+  if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(target) && target.text === 'process') {
+    const declared = (resolveSymbol(checker, target)?.declarations ?? []).some((d) => program.isSourceFileDefaultLibrary(d.getSourceFile()) || d.getSourceFile().fileName.includes('/node_modules/@types/node/'));
+    if (declared && ['on', 'once', 'addListener', 'prependListener'].includes(name)) {
+      return { at: node, message: `\`process.${name}()\` is not supported: the binary has no \`process\` events (\`unhandledRejection\`, \`uncaughtException\`, \`warning\`, signals other than \`app.enableShutdownHooks()\`'s), so the handler would never run` };
+    }
+  }
+  const symbol = ts.isIdentifier(target) || ts.isPropertyAccessExpression(target) ? resolveSymbol(checker, ts.isIdentifier(target) ? target : target.name) : null;
+  const file = (symbol?.declarations ?? [])[0]?.getSourceFile().fileName.split('\\').join('/') ?? '';
+  const pkg = /\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(file)?.[1] ?? null;
+  if (!pkg) return null;
+  if (pkg.startsWith('@sentry/') || pkg.startsWith('@opentelemetry/')) {
+    return { at: node, message: `\`${firstLineOf(node)}\` (${pkg}) is not supported: error tracking and tracing set up hooks into Node's modules and I/O, which the binary does not have` };
+  }
+  if (pkg === 'undici' && name === 'setGlobalDispatcher') {
+    return { at: node, message: "undici's `setGlobalDispatcher()` is not supported: it replaces Node's HTTP client, which the binary does not have" };
+  }
+  if (pkg === '@types/node' && /\/(worker_threads|cluster)\.d\.ts$/.test(file)) {
+    return { at: node, message: 'worker threads and cluster are not supported: the binary is one process with its own threads' };
+  }
+  if (pkg === 'dotenv' && name === 'config') {
+    return { at: node, message: '`dotenv.config()` in the bootstrap is not supported yet: env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application' };
+  }
+  return null;
 }

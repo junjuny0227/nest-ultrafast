@@ -9,7 +9,7 @@ use std::{process::ExitCode, sync::Arc};
 
 use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
-    App, Host, Method, Port, Request, Route, Value, cors,
+    App, Host, Method, Port, Request, Route, Value, boot, cors,
     di::{self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Graph, ModuleDef},
     log,
     pipeline::{
@@ -27,6 +27,9 @@ use crate::{
 /// Starts the application and serves until the process is stopped, like the
 /// `bootstrap()` of the native backend's `main()`.
 pub fn run(program: &'static lir::Program) -> ExitCode {
+    if let Some(entry) = program.bootstrap.entry {
+        return run_entry(program, entry);
+    }
     match build(program) {
         Ok(app) => app.run(),
         Err(message) => {
@@ -42,9 +45,64 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
     }
 }
 
-/// The application, with its container started (instances created, `onModuleInit` and
-/// `onApplicationBootstrap` run). An error is what the process prints before exiting.
-pub fn build(program: &'static lir::Program) -> Result<App, String> {
+/// The bootstrap read as application code ([`lir::Bootstrap::entry`]): the entry
+/// function runs, and its `NestFactory.create()` and `app.listen()` create the container
+/// and build the routes when it calls them ([`nest_ultrafast_runtime::boot`]).
+fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
+    let (vm, instances) = match prelude(program) {
+        Ok(started) => started,
+        Err(message) => {
+            eprintln!("nest-ultrafast: {message}");
+            return program
+                .bootstrap
+                .start_failure
+                .map_or(ExitCode::FAILURE, |failure| ExitCode::from(failure.status));
+        }
+    };
+    let bootstrap = &program.bootstrap;
+    boot::plan(boot::Plan {
+        create: Box::new(move || {
+            let container = Container::create(&graph(&program.graph), code(vm)?)?;
+            let providers = bootstrap
+                .providers
+                .iter()
+                .map(|p| container.provided(p.module as usize, p.class as usize))
+                .collect();
+            Ok((container, providers))
+        }),
+        routes: Box::new(move |container| {
+            let app = routes(program, vm, container, &instances, App::new(Port::fixed(0)))?;
+            Ok(match &bootstrap.global_prefix {
+                Some(prefix) => {
+                    let excluded: Vec<&str> = prefix.excluded.iter().map(String::as_str).collect();
+                    app.global_prefix(&prefix.prefix, &excluded)
+                }
+                None => app,
+            })
+        }),
+        logger: bootstrap.logger.as_ref().map(setting),
+        buffer_logs: bootstrap.buffer_logs,
+        sites: bootstrap
+            .sites
+            .iter()
+            .map(|site| (site.call.as_str(), site.at.as_str()))
+            .collect(),
+        shutdown_signals: bootstrap
+            .shutdown_signals
+            .as_ref()
+            .map(|signals| signals.iter().map(String::as_str).collect()),
+        start_failure: bootstrap.start_failure.map(|failure| failure.status),
+    });
+    let outcome = {
+        let _realm = nest_ultrafast_runtime::realm::enter();
+        boot::settle(vm.call(entry, None, Vec::new()))
+    };
+    boot::finish(outcome)
+}
+
+/// What runs before `bootstrap()`: the packages' start, the module-level values, the
+/// `new X()` enhancers and the dynamic modules' arguments; and the `.catch()` handler.
+fn prelude(program: &'static lir::Program) -> Result<(&'static Vm, Vec<Arc<Instance>>), String> {
     let vm: &'static Vm = Box::leak(Box::new(Vm::new(program)));
     // What the packages do while the application's modules load (env files), before
     // any of its code runs, as in the native `main()`.
@@ -82,6 +140,13 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
             }
         });
     }
+    Ok((vm, instances))
+}
+
+/// The application, with its container started (instances created, `onModuleInit` and
+/// `onApplicationBootstrap` run). An error is what the process prints before exiting.
+pub fn build(program: &'static lir::Program) -> Result<App, String> {
+    let (vm, instances) = prelude(program)?;
     // `NestFactory.create()`: the logger options, then every instance. The lifecycle
     // hooks wait for `app.listen()` (below), as in the native `main()`.
     log::start(
@@ -89,14 +154,6 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         program.bootstrap.buffer_logs,
     );
     let container = Container::create(&graph(&program.graph), code(vm)?)?;
-    let dtos: Vec<Arc<Dto>> = program.dtos.iter().map(dto).collect();
-    let enhancers = Enhancers {
-        vm,
-        container: &container,
-        instances: &instances,
-    };
-
-    let mut app = App::new(port(&program.bootstrap.port));
     let bootstrap = &program.bootstrap;
     // What `app.get()` returns, then the statements before `app.listen()`, then
     // `init()`: the hooks, and the lines `bufferLogs` kept.
@@ -117,9 +174,64 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         None => Value::Undefined,
     };
     container.init()?;
+    let mut app = App::new(port(&program.bootstrap.port));
     if let lir::Port::Value = bootstrap.port {
         app = app.port(Port::value(nth(&listen_args, 0)?));
     }
+    app = routes(program, vm, &container, &instances, app)?;
+    if let Some(function) = bootstrap.after_listen {
+        app = app.after_listen(move |url| vm.call(function, None, vec![Value::str(url)]));
+    }
+    if let Some(prefix) = &bootstrap.global_prefix {
+        let excluded: Vec<&str> = prefix.excluded.iter().map(String::as_str).collect();
+        app = app.global_prefix(&prefix.prefix, &excluded);
+    }
+    if let Some(host) = &bootstrap.host {
+        app = app.host(match host {
+            lir::Host::Fixed { value } => Host::fixed(value),
+            lir::Host::Env {
+                name,
+                default,
+                empty_falls_back,
+            } => Host::env(name, default.as_deref(), *empty_falls_back),
+            lir::Host::Value => Host::value(nth(&listen_args, 1)?),
+        });
+    }
+    if let Some(options) = &bootstrap.cors {
+        app = app.cors(cors_of(options));
+    }
+    if let Some(failure) = bootstrap.start_failure {
+        app = app.on_start_failure(failure.status);
+    }
+    match &bootstrap.shutdown_signals {
+        Some(signals) => {
+            let signals: Vec<&'static str> = signals.iter().map(String::as_str).collect();
+            app = app.enable_shutdown_hooks(container, &signals);
+        }
+        // The instances live as long as the process, as in the native `main()`.
+        None => {
+            Box::leak(Box::new(container));
+        }
+    }
+    Ok(app)
+}
+
+/// The routes, in Nest's registration order, then what package modules mount in
+/// `onModuleInit`: what `app.listen()` mounts once `init()` ran.
+fn routes(
+    program: &'static lir::Program,
+    vm: &'static Vm,
+    container: &Container,
+    instances: &[Arc<Instance>],
+    mut app: App,
+) -> Result<App, String> {
+    let bootstrap = &program.bootstrap;
+    let dtos: Vec<Arc<Dto>> = program.dtos.iter().map(dto).collect();
+    let enhancers = Enhancers {
+        vm,
+        container,
+        instances,
+    };
     for route in &program.routes {
         let controller =
             container.controller::<Instance>(route.module as usize, route.class as usize);
@@ -201,40 +313,6 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
     // What package modules mount in `onModuleInit`: after the routes, in hook order.
     for layers in &bootstrap.layers {
         app = app.layers(packages::of(program, layers.package)?.layers(&layers.config)?);
-    }
-    if let Some(function) = bootstrap.after_listen {
-        app = app.after_listen(move |url| vm.call(function, None, vec![Value::str(url)]));
-    }
-    if let Some(prefix) = &bootstrap.global_prefix {
-        let excluded: Vec<&str> = prefix.excluded.iter().map(String::as_str).collect();
-        app = app.global_prefix(&prefix.prefix, &excluded);
-    }
-    if let Some(host) = &bootstrap.host {
-        app = app.host(match host {
-            lir::Host::Fixed { value } => Host::fixed(value),
-            lir::Host::Env {
-                name,
-                default,
-                empty_falls_back,
-            } => Host::env(name, default.as_deref(), *empty_falls_back),
-            lir::Host::Value => Host::value(nth(&listen_args, 1)?),
-        });
-    }
-    if let Some(options) = &bootstrap.cors {
-        app = app.cors(cors_of(options));
-    }
-    if let Some(failure) = bootstrap.start_failure {
-        app = app.on_start_failure(failure.status);
-    }
-    match &bootstrap.shutdown_signals {
-        Some(signals) => {
-            let signals: Vec<&'static str> = signals.iter().map(String::as_str).collect();
-            app = app.enable_shutdown_hooks(container, &signals);
-        }
-        // The instances live as long as the process, as in the native `main()`.
-        None => {
-            Box::leak(Box::new(container));
-        }
     }
     Ok(app)
 }
@@ -825,6 +903,8 @@ mod tests {
                 logger: None,
                 buffer_logs: false,
                 failure_handler: None,
+                entry: None,
+                sites: Vec::new(),
             },
             graph: lir::Graph {
                 classes: vec![

@@ -25,7 +25,7 @@ use tokio::{sync::watch, task::JoinSet};
 
 use crate::{
     App, Route,
-    app::{Listening, Shutdown, StartFailure},
+    app::{Shutdown, StartFailure},
     cors::{self, Cors},
     di::ShutdownPhase,
     dispatch::{self, Dispatched, NotFound},
@@ -36,39 +36,77 @@ use crate::{
 };
 
 pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()> {
-    crate::io::runtime().block_on(accept_loop(
+    crate::io::runtime().block_on(async move {
+        let listener = bind(port, host.as_deref()).await?;
+        eprintln!("nest-ultrafast: listening on port {port}");
+        if let Some(listening) = app.listening {
+            let url = format!("http://{}", url_host(listener.local_addr()?));
+            let _realm = crate::realm::enter();
+            let outcome = listening(&url);
+            crate::js::run_microtasks();
+            if let Err(thrown) = outcome {
+                eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.report());
+                // Without a `.catch()` handler nothing handles the rejection: Node prints
+                // it and exits with status 1; the handler's `process.exit()` otherwise.
+                crate::app::run_failure_handler();
+                std::process::exit(
+                    app.start_failure
+                        .map_or(1, |StartFailure { status }| status.into()),
+                );
+            }
+        }
+        accept_loop(
+            Arc::new((app.routes, app.layers, app.not_found, app.cors)),
+            listener,
+            app.shutdown,
+        )
+        .await
+    })
+}
+
+/// The server a bootstrap run as application code started (`app.listen()`), until the
+/// process ends.
+static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<()>>>> =
+    std::sync::Mutex::new(None);
+
+/// `server.listen(port, host)` from `app.listen()` in bootstrap code: binds, then serves
+/// on the runtime while that code goes on. The URL `app.getUrl()` resolves to.
+pub(crate) fn start(app: App, port: u16, host: Option<String>) -> io::Result<String> {
+    let listener = crate::io::block_on(bind(port, host.as_deref()))?;
+    eprintln!("nest-ultrafast: listening on port {port}");
+    let url = format!("http://{}", url_host(listener.local_addr()?));
+    let task = crate::io::runtime().spawn(accept_loop(
         Arc::new((app.routes, app.layers, app.not_found, app.cors)),
-        (port, host),
-        app.listening,
+        listener,
         app.shutdown,
-        app.start_failure,
-    ))
+    ));
+    *SERVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(task);
+    Ok(url)
+}
+
+/// Serves what [`start`] started until the process is stopped; `None` when nothing
+/// listens.
+pub(crate) fn served() -> Option<io::Result<()>> {
+    let task = SERVED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take()?;
+    Some(
+        crate::io::runtime()
+            .block_on(task)
+            .unwrap_or_else(|error| Err(io::Error::other(error))),
+    )
 }
 
 type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound, Option<Cors>);
 
 async fn accept_loop(
     routes: Arc<Routes>,
-    (port, host): (u16, Option<String>),
-    listening: Option<Listening>,
+    listener: TcpListener,
     shutdown: Option<Shutdown>,
-    start_failure: Option<StartFailure>,
 ) -> io::Result<()> {
-    let listener = bind(port, host.as_deref()).await?;
-    eprintln!("nest-ultrafast: listening on port {port}");
-    if let Some(listening) = listening {
-        let url = format!("http://{}", url_host(listener.local_addr()?));
-        let _realm = crate::realm::enter();
-        let outcome = listening(&url);
-        crate::js::run_microtasks();
-        if let Err(thrown) = outcome {
-            eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.report());
-            // Without a `.catch()` handler nothing handles the rejection: Node prints
-            // it and exits with status 1; the handler's `process.exit()` otherwise.
-            crate::app::run_failure_handler();
-            std::process::exit(start_failure.map_or(1, |StartFailure { status }| status.into()));
-        }
-    }
     let mut signals = match &shutdown {
         Some(shutdown) => Some(signal::listen(&shutdown.signals)?),
         None => None,

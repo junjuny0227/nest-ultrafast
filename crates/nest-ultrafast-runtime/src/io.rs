@@ -90,26 +90,27 @@ pub fn anything_pending() -> bool {
 }
 
 /// Waits, without the realm, until `promise` has settled or nothing can settle it any
-/// more; `realm` is the caller's hold of the realm, held again when this returns.
-pub fn wait(promise: &Arc<Promise>, realm: &mut Option<MutexGuard<'static, ()>>) {
+/// more; the realm is held again when this returns. `_realm` is the caller's hold of
+/// it (the thread may hold it more than once: [`crate::realm::released`]).
+pub fn wait(promise: &Arc<Promise>, _realm: &mut Option<crate::realm::Guard>) {
     while promise.result().is_none() && anything_pending() {
-        drop(realm.take());
-        let sleep = || {
-            let count = pending_count();
-            if *count > 0 {
-                let _ = DONE
-                    .wait_timeout(count, Duration::from_millis(5))
-                    .unwrap_or_else(PoisonError::into_inner);
+        crate::realm::released(|| {
+            let sleep = || {
+                let count = pending_count();
+                if *count > 0 {
+                    let _ = DONE
+                        .wait_timeout(count, Duration::from_millis(5))
+                        .unwrap_or_else(PoisonError::into_inner);
+                } else {
+                    drop(count);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            if tokio::runtime::Handle::try_current().is_ok() {
+                tokio::task::block_in_place(sleep);
             } else {
-                drop(count);
-                std::thread::sleep(Duration::from_millis(1));
+                sleep();
             }
-        };
-        if tokio::runtime::Handle::try_current().is_ok() {
-            tokio::task::block_in_place(sleep);
-        } else {
-            sleep();
-        }
-        *realm = Some(crate::realm::enter());
+        });
     }
 }

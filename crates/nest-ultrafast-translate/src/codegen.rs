@@ -450,23 +450,11 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     let bootstrap = &program.bootstrap;
     // `NestFactory.create()`: the logger options, then every instance. The lifecycle
     // hooks wait for `app.listen()`, after the statements before it.
-    let setting = match &bootstrap.logger {
-        None => "None".to_owned(),
-        Some(lir::LoggerSetting::Levels { levels }) => format!(
-            "Some(nest_ultrafast_runtime::log::Setting::Levels(vec![{}]))",
-            levels
-                .iter()
-                .map(|l| body::log_level(*l))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-        Some(lir::LoggerSetting::Disabled) => {
-            "Some(nest_ultrafast_runtime::log::Setting::Disabled)".to_owned()
-        }
-        Some(lir::LoggerSetting::Logger) => {
-            "Some(nest_ultrafast_runtime::log::Setting::Logger(None))".to_owned()
-        }
-    };
+    let setting = logger_setting(bootstrap.logger.as_ref());
+    if let Some(entry) = bootstrap.entry {
+        entry_main(w, program, &names, &functions, entry, &setting)?;
+        return Ok(out);
+    }
     line(
         w,
         &format!(
@@ -689,6 +677,204 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, "        .run()");
     line(w, "}");
     Ok(out)
+}
+
+/// The runtime's `log::Setting` for the `logger` option of `NestFactory.create()`.
+fn logger_setting(logger: Option<&lir::LoggerSetting>) -> String {
+    match logger {
+        None => "None".to_owned(),
+        Some(lir::LoggerSetting::Levels { levels }) => format!(
+            "Some(nest_ultrafast_runtime::log::Setting::Levels(vec![{}]))",
+            levels
+                .iter()
+                .map(|l| body::log_level(*l))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(lir::LoggerSetting::Disabled) => {
+            "Some(nest_ultrafast_runtime::log::Setting::Disabled)".to_owned()
+        }
+        Some(lir::LoggerSetting::Logger) => {
+            "Some(nest_ultrafast_runtime::log::Setting::Logger(None))".to_owned()
+        }
+    }
+}
+
+/// The rest of `main()` for a bootstrap read as application code
+/// ([`lir::Bootstrap::entry`]): the runtime's `boot` plan (how `NestFactory.create()`
+/// creates the container and `app.listen()` builds the routes), then the entry function.
+fn entry_main(
+    w: &mut String,
+    program: &lir::Program,
+    names: &Names,
+    functions: &Functions<'_>,
+    entry: lir::FuncId,
+    setting: &str,
+) -> Result<(), String> {
+    let bootstrap = &program.bootstrap;
+    if let Some(handler) = bootstrap.failure_handler {
+        line(w, &format!("    // {}", functions.doc(handler)));
+        line(
+            w,
+            "    nest_ultrafast_runtime::on_failed_start(|| { if let Err(thrown) = (|| -> Result<Value, Thrown> {",
+        );
+        for body_line in functions.body(handler, 8)? {
+            line(w, &body_line);
+        }
+        line(
+            w,
+            "    })() { eprintln!(\"nest-ultrafast: the .catch() handler of bootstrap() threw {}\", thrown.report()); } });",
+        );
+    }
+    line(
+        w,
+        "    nest_ultrafast_runtime::boot::plan(nest_ultrafast_runtime::boot::Plan {",
+    );
+    line(w, "        create: Box::new(move || {");
+    line(
+        w,
+        "            let container = Container::create(&graph, code)?;",
+    );
+    let provided: Vec<String> = bootstrap
+        .providers
+        .iter()
+        .map(|p| format!("container.provided({}, {})", p.module, p.class))
+        .collect();
+    line(
+        w,
+        &format!("            let providers = vec![{}];", provided.join(", ")),
+    );
+    line(w, "            Ok((container, providers))");
+    line(w, "        }),");
+    line(
+        w,
+        "        routes: Box::new(move |container: &Container| -> Result<App, String> {",
+    );
+    let mut controllers: Vec<(u32, u32)> = Vec::new();
+    for route in &program.routes {
+        if !controllers.contains(&(route.module, route.class)) {
+            controllers.push((route.module, route.class));
+        }
+    }
+    let controller_var = |module: u32, class: u32| {
+        let base = instance_name(&names.types[class as usize]);
+        if controllers.iter().filter(|(_, c)| *c == class).count() > 1 {
+            format!(
+                "{base}_in_{}",
+                instance_name(&program.graph.modules[module as usize].name)
+            )
+        } else {
+            base
+        }
+    };
+    for &(module, class) in &controllers {
+        line(
+            w,
+            &format!(
+                "    let {} = container.controller::<{}>({module}, {class});",
+                controller_var(module, class),
+                names.types[class as usize]
+            ),
+        );
+    }
+    let mut enhancers = Enhancers {
+        names,
+        program,
+        made: Vec::new(),
+        lines: Vec::new(),
+    };
+    let mut routes = Vec::new();
+    for route in &program.routes {
+        routes.push(route_code(
+            route,
+            &mut enhancers,
+            &controller_var(route.module, route.class),
+            names,
+            functions,
+        )?);
+    }
+    for enhancer in &enhancers.lines {
+        line(w, enhancer);
+    }
+    line(w, "    Ok(App::new(nest_ultrafast_runtime::Port::fixed(0))");
+    for route in &routes {
+        line(w, &format!("        .route({route})"));
+    }
+    for layers in &bootstrap.layers {
+        let package = &program.packages[layers.package as usize];
+        line(
+            w,
+            &format!("        // `onModuleInit` of {}", package.specifier),
+        );
+        line(
+            w,
+            &format!(
+                "        .layers({})",
+                support(&package.specifier)?.rust_layers(&layers.config)?
+            ),
+        );
+    }
+    if let Some(prefix) = &bootstrap.global_prefix {
+        let mounts: Vec<String> = prefix.excluded.iter().map(|m| format!("{m:?}")).collect();
+        line(
+            w,
+            &format!(
+                "        .global_prefix({:?}, &[{}])",
+                prefix.prefix,
+                mounts.join(", ")
+            ),
+        );
+    }
+    line(w, "    )");
+    line(w, "        }),");
+    line(w, &format!("        logger: {setting},"));
+    line(
+        w,
+        &format!("        buffer_logs: {},", bootstrap.buffer_logs),
+    );
+    let sites: Vec<String> = bootstrap
+        .sites
+        .iter()
+        .map(|site| format!("({:?}, {:?})", site.call, site.at))
+        .collect();
+    line(w, &format!("        sites: vec![{}],", sites.join(", ")));
+    let signals = match &bootstrap.shutdown_signals {
+        None => "None".to_owned(),
+        Some(signals) => format!(
+            "Some(vec![{}])",
+            signals
+                .iter()
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    };
+    line(w, &format!("        shutdown_signals: {signals},"));
+    line(
+        w,
+        &format!(
+            "        start_failure: {:?},",
+            bootstrap.start_failure.map(|f| f.status)
+        ),
+    );
+    line(w, "    });");
+    line(w, &format!("    // {}", functions.doc(entry)));
+    line(w, "    let outcome = {");
+    line(
+        w,
+        "        let _realm = nest_ultrafast_runtime::realm::enter();",
+    );
+    line(
+        w,
+        &format!(
+            "        nest_ultrafast_runtime::boot::settle({}())",
+            body::function_name(entry)
+        ),
+    );
+    line(w, "    };");
+    line(w, "    nest_ultrafast_runtime::boot::finish(outcome)");
+    line(w, "}");
+    Ok(())
 }
 
 /// `cors::Cors` with the options of `app.enableCors()`.
@@ -918,6 +1104,8 @@ fn helpers_code(
     functions: &Functions<'_>,
 ) -> Result<(), String> {
     let mut called = std::collections::BTreeSet::new();
+    // The entry file's code, which `main()` calls ([`lir::Bootstrap::entry`]).
+    called.extend(program.bootstrap.entry);
     for function in &program.functions {
         let mut each = |op: &lir::Op| {
             if let lir::Op::CallFunction { function, .. } = op {

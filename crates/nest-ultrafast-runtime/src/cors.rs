@@ -36,6 +36,156 @@ pub struct Cors {
     options_success_status: u16,
 }
 
+/// The options of `app.enableCors(options)` or the `cors` option of
+/// `NestFactory.create()` computed at startup, read as the middleware reads them
+/// (`Object.assign({}, defaults, options)`, then each `configure*()`). A value whose
+/// behaviour is not reproduced (a RegExp or function `origin`, an options function)
+/// refuses the start.
+pub fn from_options(options: &crate::Value) -> Result<Option<Cors>, crate::Thrown> {
+    use crate::{Thrown, Value};
+    let refuse = |message: String| Err(Thrown::unsupported(message));
+    let object = match options {
+        // `Object.assign({}, defaults, options)` copies nothing from these.
+        Value::Undefined | Value::Null => return Ok(Some(Cors::new(Some(Origin::Any)))),
+        Value::Object(object)
+            if object.borrow().is_plain() && object.borrow().function().is_none() =>
+        {
+            object.clone()
+        }
+        other => {
+            return refuse(format!(
+                "CORS options that are no plain object ({}) are not supported yet",
+                crate::js::inspect::inspect(other).to_string_lossy()
+            ));
+        }
+    };
+    let entries: Vec<(String, Value)> = object
+        .borrow()
+        .entries()
+        .map(|(key, value)| (key.to_string_lossy(), value.clone()))
+        .collect();
+    let text = |value: &Value| -> Option<String> {
+        match value {
+            Value::String(s) => Some(s.to_string_lossy()),
+            _ => None,
+        }
+    };
+    let strings = |value: &Value| -> Option<Vec<String>> {
+        match value {
+            Value::Array(items) => items.borrow().iter().map(text).collect(),
+            _ => None,
+        }
+    };
+    let mut cors = Cors::new(Some(Origin::Any));
+    let mut allowed: Option<Value> = None;
+    let mut headers: Option<Value> = None;
+    for (key, value) in &entries {
+        let shown = || crate::js::inspect::inspect(value).to_string_lossy();
+        match key.as_str() {
+            "origin" => {
+                cors.origin = if !value.truthy() {
+                    None
+                } else if let Some(origin) = text(value) {
+                    Some(if origin == "*" {
+                        Origin::Any
+                    } else {
+                        Origin::Fixed(origin)
+                    })
+                } else if matches!(value, Value::Bool(true)) {
+                    Some(Origin::Allowed(None))
+                } else if let Some(list) = strings(value) {
+                    Some(Origin::Allowed(Some(list)))
+                } else {
+                    return refuse(format!(
+                        "`origin` of the CORS options is {}: only a string, a boolean or an array of strings is supported yet",
+                        shown()
+                    ));
+                }
+            }
+            "methods" => {
+                cors.methods = match (text(value), strings(value)) {
+                    (Some(methods), _) => methods,
+                    (_, Some(list)) => list.join(","),
+                    _ => {
+                        return refuse(format!(
+                            "`methods` of the CORS options is {}: a string or an array of strings is supported",
+                            shown()
+                        ));
+                    }
+                }
+            }
+            "allowedHeaders" => allowed = Some(value.clone()),
+            "headers" => headers = Some(value.clone()),
+            "exposedHeaders" => {
+                cors.exposed_headers = if !value.truthy() {
+                    String::new()
+                } else if let Some(list) =
+                    text(value).or_else(|| strings(value).map(|l| l.join(",")))
+                {
+                    list
+                } else {
+                    return refuse(format!(
+                        "`exposedHeaders` of the CORS options is {}: a string or an array of strings is supported",
+                        shown()
+                    ));
+                }
+            }
+            "credentials" => cors.credentials = matches!(value, Value::Bool(true)),
+            "maxAge" => {
+                cors.max_age = match value {
+                    Value::Number(_) | Value::String(_) => value
+                        .to_js_string()
+                        .map_err(|_| {
+                            Thrown::unsupported("`maxAge` of the CORS options".to_owned())
+                        })?
+                        .to_string_lossy(),
+                    v if !v.truthy() => String::new(),
+                    _ => {
+                        return refuse(format!(
+                            "`maxAge` of the CORS options is {}: a number or a string is supported",
+                            shown()
+                        ));
+                    }
+                }
+            }
+            "preflightContinue" => cors.preflight_continue = value.truthy(),
+            "optionsSuccessStatus" => match value {
+                Value::Number(n) if n.fract() == 0.0 && (100.0..=999.0).contains(n) => {
+                    cors.options_success_status = *n as u16;
+                }
+                _ => {
+                    return refuse(format!(
+                        "`optionsSuccessStatus` of the CORS options is {}: an integer from 100 to 999 is supported",
+                        shown()
+                    ));
+                }
+            },
+            other => {
+                return refuse(format!(
+                    "`{other}` is not an option of the `cors` middleware that nest-ultrafast supports"
+                ));
+            }
+        }
+    }
+    // `allowedHeaders || headers`: falsy reflects the request's headers.
+    let chosen = allowed
+        .filter(Value::truthy)
+        .or_else(|| headers.filter(Value::truthy));
+    cors.allowed_headers = match chosen {
+        None => None,
+        Some(value) => match text(&value).or_else(|| strings(&value).map(|l| l.join(","))) {
+            Some(list) => Some(list),
+            None => {
+                return refuse(format!(
+                    "`allowedHeaders` of the CORS options is {}: a string or an array of strings is supported",
+                    crate::js::inspect::inspect(&value).to_string_lossy()
+                ));
+            }
+        },
+    };
+    Ok(Some(cors))
+}
+
 impl Cors {
     /// The middleware's defaults (`cors()`) with `origin`.
     pub fn new(origin: Option<Origin>) -> Self {

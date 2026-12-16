@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 17;
+pub const LIR_VERSION: u32 = 18;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -185,6 +185,62 @@ pub struct Bootstrap {
     /// a function without parameters, called when the start fails, before the exit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failure_handler: Option<FuncId>,
+    /// The bootstrap read as application code: the entry file's statements, a function
+    /// without parameters whose `NestFactory.create()` and `app` methods are
+    /// [`Op::Boot`]. With it, [`Bootstrap::port`], [`Bootstrap::host`],
+    /// [`Bootstrap::cors`], [`Bootstrap::before_listen`] and [`Bootstrap::after_listen`]
+    /// are unused: the code computes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<FuncId>,
+    /// The calls of the entry's code whose effect the build fixed
+    /// (`app.useGlobalPipes()`, `app.setGlobalPrefix()`, `app.enableShutdownHooks()`), in
+    /// source order: each must run once, in this order, before `app.listen()`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sites: Vec<BootSite>,
+}
+
+/// A call of the bootstrap's code whose effect the build fixed ([`Bootstrap::sites`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BootSite {
+    /// The call, `app.useGlobalPipes()`, for messages.
+    pub call: String,
+    /// `file:line:column`.
+    pub at: String,
+}
+
+/// What an [`Op::Boot`] does ([`Bootstrap::entry`]). Each pops what it says, then pushes
+/// its result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BootCall {
+    /// `NestFactory.create(M, options)`; with `cors`, pops the `cors` option computed
+    /// at startup. Pushes the application.
+    Create { cors: bool },
+    /// `app.get(token)`: pops the application; pushes [`Bootstrap::providers`]`[provider]`.
+    Get { provider: u32 },
+    /// A call of [`Bootstrap::sites`]`[site]`: pops the application.
+    Site { site: u32 },
+    /// `app.enableCors(options)`: pops the options (with `options`), then the
+    /// application.
+    EnableCors { options: bool },
+    /// `app.listen(port, host, callback)`: pops the callback (a function value, with
+    /// `callback`), the host (with `host`), the port and the application.
+    Listen { host: bool, callback: bool },
+    /// `app.getUrl()`: pops the application.
+    Url,
+}
+
+impl BootCall {
+    /// How many values the call pops.
+    pub fn arity(&self) -> usize {
+        match *self {
+            BootCall::Create { cors } => usize::from(cors),
+            BootCall::Get { .. } | BootCall::Site { .. } | BootCall::Url => 1,
+            BootCall::EnableCors { options } => 1 + usize::from(options),
+            BootCall::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
+        }
+    }
 }
 
 /// The instance `app.get(token)` returns: the provider of class `class` (an index of
@@ -1139,6 +1195,11 @@ pub enum Op {
     },
     /// `app.flushLogs()`: the buffered lines.
     FlushLogs,
+    /// `NestFactory.create()` or a method of the application in bootstrap code read as
+    /// application code ([`Bootstrap::entry`]).
+    Boot {
+        call: BootCall,
+    },
     /// Runs `body` again and again, then `next` after each run of it (a `for` loop's
     /// update, a `do...while` loop's test). [`Op::Break`] leaves it, [`Op::Continue`]
     /// ends the current run of `body` and goes on with `next`.

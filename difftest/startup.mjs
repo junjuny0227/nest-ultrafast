@@ -117,6 +117,15 @@ const SCENARIOS = [
   // `logger: false` with `bufferLogs: true`, then `app.useLogger()`.
   { name: 'logger: false, useLogger(levels) then useLogger(logger), flushLogs()', app: 'bootstrap-quiet' },
   { name: 'logger: false: a hook throws, the handler writes through the named logger', app: 'bootstrap-quiet', env: { FAIL_INIT: '1' } },
+  // The bootstrap as application code (M15): `createApp()`, a helper, a listen callback,
+  // `require.main === module`, `.then()`.
+  { name: 'app code: Logger before create, the listen callback, then the code after listen and .then()', app: 'bootstrap-code' },
+  { name: 'app code: a call before bootstrap() writes first', app: 'bootstrap-code', env: { MODE: 'loud' } },
+  { name: 'app code: createApp() throws, the catch writes and rethrows: status 1', app: 'bootstrap-code', env: { FAIL_CREATE: '1' }, fails: true },
+  { name: 'app code: a hook throws inside listen(): status 1', app: 'bootstrap-code', env: { FAIL_INIT: '1' } },
+  { name: 'app code: a throw after listen ends the process', app: 'bootstrap-code', env: { FAIL_AFTER: '1' }, fails: true },
+  { name: 'app code: Number.parseInt(PORT) is NaN: listen() rejects, status 1', app: 'bootstrap-code', port: 'abc' },
+  { name: 'app code: the port is taken: listen() rejects, status 1', app: 'bootstrap-code', taken: '127.0.0.1' },
 ];
 
 const QUIET_MS = 300;

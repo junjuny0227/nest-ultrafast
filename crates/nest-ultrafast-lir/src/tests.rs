@@ -79,6 +79,8 @@ fn program() -> Program {
             logger: None,
             buffer_logs: false,
             failure_handler: None,
+            entry: None,
+            sites: Vec::new(),
         },
         graph: Graph {
             classes: vec![ClassDef {

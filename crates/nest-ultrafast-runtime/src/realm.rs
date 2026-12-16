@@ -18,12 +18,63 @@
 //! lock has to be released where Node's event loop would run other callbacks: while
 //! that I/O is pending, not at every `await`.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    cell::RefCell,
+    marker::PhantomData,
+    sync::{Mutex, MutexGuard, PoisonError},
+};
 
 static REALM: Mutex<()> = Mutex::new(());
 
-/// Holds the realm until the guard is dropped. A panic while holding it (a bug in
-/// nest-ultrafast, never a JavaScript exception) does not poison it for later requests.
-pub fn enter() -> MutexGuard<'static, ()> {
-    REALM.lock().unwrap_or_else(PoisonError::into_inner)
+thread_local! {
+    /// How many [`Guard`]s this thread holds, and the lock while it holds any. The
+    /// bootstrap's code holds the realm while it runs, and `NestFactory.create()` and
+    /// `app.listen()` inside it create instances and run hooks, which enter it again.
+    static HELD: RefCell<(usize, Option<MutexGuard<'static, ()>>)> = const { RefCell::new((0, None)) };
+}
+
+/// A hold of the realm; the lock is released when the thread's last one is dropped.
+pub struct Guard {
+    _thread: PhantomData<*const ()>,
+}
+
+/// Holds the realm until the guard is dropped. A thread that already holds it holds it
+/// once more. A panic while holding it (a bug in nest-ultrafast, never a JavaScript
+/// exception) does not poison it for later requests.
+pub fn enter() -> Guard {
+    HELD.with(|held| {
+        let mut held = held.borrow_mut();
+        if held.0 == 0 {
+            held.1 = Some(REALM.lock().unwrap_or_else(PoisonError::into_inner));
+        }
+        held.0 += 1;
+    });
+    Guard {
+        _thread: PhantomData,
+    }
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        HELD.with(|held| {
+            let mut held = held.borrow_mut();
+            held.0 -= 1;
+            if held.0 == 0 {
+                held.1 = None;
+            }
+        });
+    }
+}
+
+/// Runs `f` with the realm free, however often this thread holds it, and holds it again
+/// afterwards: what Node's event loop does while the code that runs waits for I/O.
+pub fn released<T>(f: impl FnOnce() -> T) -> T {
+    let saved = HELD.with(|held| held.borrow_mut().1.take());
+    let out = f();
+    if saved.is_some() {
+        drop(saved);
+        let lock = REALM.lock().unwrap_or_else(PoisonError::into_inner);
+        HELD.with(|held| held.borrow_mut().1 = Some(lock));
+    }
+    out
 }

@@ -1123,6 +1123,16 @@ impl<'a> Lowering<'a> {
             logger: b.logger.clone(),
             buffer_logs: b.buffer_logs,
             failure_handler,
+            entry: match &b.entry {
+                Some(id) => Some(
+                    *self
+                        .helpers
+                        .get(id)
+                        .ok_or_else(|| format!("unknown entry function `{id}`"))?,
+                ),
+                None => None,
+            },
+            sites: b.sites.clone(),
         })
     }
 
@@ -2048,6 +2058,13 @@ impl Builder<'_, '_> {
             Expr::Scope { id } => {
                 let index = self.scope_index(id)?;
                 code.push(Op::LoadScope { index });
+            }
+            Expr::Boot { call, args } => {
+                if args.len() != call.arity() {
+                    return Err(format!("`{call:?}` with {} values", args.len()));
+                }
+                self.exprs(args, code)?;
+                code.push(Op::Boot { call: call.clone() });
             }
             Expr::FunctionCall { function, args } => {
                 let id = *self

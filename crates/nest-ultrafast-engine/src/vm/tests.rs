@@ -66,6 +66,8 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
             logger: None,
             buffer_logs: false,
             failure_handler: None,
+            entry: None,
+            sites: Vec::new(),
         },
         graph: lir::Graph {
             classes: vec![lir::ClassDef {

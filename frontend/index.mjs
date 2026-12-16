@@ -21,7 +21,7 @@ import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 
-export const IR_VERSION = 23;
+export const IR_VERSION = 24;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -59,6 +59,7 @@ function main() {
               ...(bootstrap.hostValue ? { hostValue: bootstrap.hostValue } : {}),
               ...(bootstrap.logger ? { logger: bootstrap.logger } : {}),
               ...(bootstrap.bufferLogs ? { bufferLogs: true } : {}),
+              ...(bootstrap.entry ? { entry: bootstrap.entry, sites: bootstrap.sites } : {}),
             },
             modules,
             controllers,

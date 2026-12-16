@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 23;
+pub const IR_VERSION: u32 = 24;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -199,6 +199,15 @@ pub struct Bootstrap {
     /// The `Logger` lines of the `.catch()` handler of `bootstrap()`.
     #[serde(default)]
     pub failure_handler: Vec<Stmt>,
+    /// The bootstrap read as application code (M15): the id of the function of
+    /// [`Program::functions`] that holds the entry file's statements, whose
+    /// `NestFactory.create()` and `app` methods are [`Expr::Boot`]. The fields of the
+    /// statement form (`port`, `beforeListen`, ...) are then unused.
+    #[serde(default)]
+    pub entry: Option<String>,
+    /// The calls of that code whose effect the build fixed, in source order.
+    #[serde(default)]
+    pub sites: Vec<nest_ultrafast_lir::BootSite>,
 }
 
 /// `app.get(token)` in `bootstrap()`.
@@ -1077,6 +1086,13 @@ pub enum Expr {
         body: Vec<Stmt>,
         #[serde(rename = "async")]
         is_async: bool,
+    },
+    /// `NestFactory.create()` or a method of the application in bootstrap code read as
+    /// application code ([`Bootstrap::entry`]): `args` are what the call pops, the
+    /// application first.
+    Boot {
+        call: nest_ultrafast_lir::BootCall,
+        args: Vec<Expr>,
     },
     /// `target = value`, `target += value`, ...
     Assign {

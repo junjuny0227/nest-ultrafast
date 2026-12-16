@@ -8,8 +8,8 @@
 
 import ts from 'typescript';
 
-import { Code } from './diagnostics.mjs';
-import { compileBootstrapTail, compileExpression, findMethod, isAsync } from './handler.mjs';
+import { Code, DiagnosticBag } from './diagnostics.mjs';
+import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, findMethod, isAsync, isNestApplication, setBoot } from './handler.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { Problem, literal, objectEntries } from './packages/values.mjs';
@@ -56,8 +56,19 @@ const OTHER_OPTIONS = {
 const OPTIONS_HELP =
   "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
-/** @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null} */
+/**
+ * The bootstrap: in the statement form below when it is one (the IR the existing apps
+ * are proven with), else as application code (`readBootstrapCode`).
+ * @returns {{ rootModule: ts.ClassDeclaration, port: object, source: object } | null}
+ */
 export function readBootstrap(project, bag) {
+  const probe = new DiagnosticBag(bag.appDir);
+  const read = readBootstrapStatements(project, probe);
+  if (read && !probe.hasErrors()) return read;
+  return readBootstrapCode(project, bag);
+}
+
+function readBootstrapStatements(project, bag) {
   const { checker, entryFile } = project;
   const context = {
     project,
@@ -746,7 +757,7 @@ function bodyStatementProblem(project, statement, appSymbol, context) {
  * supported package, or one of Nest's with its default value; anything else is
  * reported by name.
  */
-function readCreateOptions(project, node, bag) {
+function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
   const fail = (at, message) => {
     bag.at(at, Code.BOOTSTRAP, message, { help: OPTIONS_HELP });
     return null;
@@ -760,6 +771,7 @@ function readCreateOptions(project, node, bag) {
   let cors = null;
   let logger = null;
   let bufferLogs = false;
+  let corsNode = null;
   let ok = true;
   for (const { key, keyNode, node: valueNode } of entries) {
     if (key === 'logger') {
@@ -778,6 +790,9 @@ function readCreateOptions(project, node, bag) {
       if (value instanceof Problem || typeof value !== 'boolean') {
         ok = fail(valueNode, '`bufferLogs` of `NestFactory.create()` must be `true` or `false` here') ?? false;
       } else bufferLogs = value;
+    } else if (key === 'cors' && dynamicCors) {
+      // Read where the code computes it; `applyOptions()` mounts it in `init()`.
+      corsNode = valueNode;
     } else if (key === 'cors') {
       // `applyOptions()`: `enableCors()` for `true`, `enableCors(options)` for an object.
       const value = unwrap(valueNode);
@@ -814,7 +829,7 @@ function readCreateOptions(project, node, bag) {
       ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
     }
   }
-  return ok ? { instrument, cors, logger, bufferLogs } : null;
+  return ok ? { instrument, cors, logger, bufferLogs, corsNode } : null;
 }
 
 const CORS_HELP =
@@ -1718,6 +1733,388 @@ class BootCode {
     if (get) this.appGet(get);
     throw new BootError(arg, '`app.useLogger()` is supported with `false`, an array of log levels or a `Logger` of @nestjs/common here', help);
   }
+}
+
+
+const ENTRY_HELP =
+  "the entry file runs as code: declarations (functions, `const`s, classes), statements such as `dotenv`-free setup calls and `if (require.main === module) { ... }`, and one call of the bootstrap function (`bootstrap();`, `void bootstrap();`, `await bootstrap();`, `bootstrap().then(() => { ... })` or `.catch(handler)`), with nothing after it: Node runs what follows while the bootstrap waits";
+const APP_HELP =
+  'the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them';
+/** Why a method of the application is not supported, for the slices of M15 that add them. */
+const LATER = {
+  use: 'Express middleware (`app.use()`) is not supported yet: it runs code of npm packages or of the application (M15 B4: application functions, helmet, cookie-parser)',
+  set: 'Express settings (`app.set()`) are not reproduced yet (M15 B2)',
+  enable: 'Express settings (`app.enable()`) are not reproduced yet (M15 B2)',
+  disable: 'Express settings (`app.disable()`) are not reproduced yet (M15 B2)',
+  useBodyParser: '`app.useBodyParser()` is not supported yet (M15 B2)',
+  useStaticAssets: '`app.useStaticAssets()` is not supported yet (M15 B2; `ServeStaticModule` of @nestjs/serve-static is)',
+  getHttpAdapter: 'the Express instance (`app.getHttpAdapter()`) is not exposed: nest-ultrafast reproduces what Nest does with it, not Express itself (its settings: M15 B2)',
+  getHttpServer: 'the HTTP server (`app.getHttpServer()`) is not exposed',
+  resolve: '`app.resolve()` of a provider is not supported yet (the application\'s own LoggerService: M15 B3)',
+};
+
+/**
+ * The bootstrap as application code (M15): the entry file's statements become one
+ * async function, and `NestFactory.create()` and the methods of the application, in
+ * whatever function they are, are runtime operations (`setBoot`). Null after
+ * diagnostics.
+ */
+function readBootstrapCode(project, bag) {
+  const { checker, entryFile, program } = project;
+  const context = { project, pure: new Map(), functions: new Map(), loggers: new Map(), appGets: [], providerLocals: new Map(), values: new Map() };
+  const state = {
+    createNode: null,
+    rootModule: null,
+    instrument: null,
+    logger: null,
+    bufferLogs: false,
+    globals: [],
+    sites: [],
+    siteOf: new Map(),
+    globalPrefix: null,
+    shutdownHooks: [],
+    appGets: context.appGets,
+    getOf: new Map(),
+  };
+  setBoot(bootRegistry(project, bag, state));
+  const statements = [];
+  const invocations = new Map();
+  let startFailure = null;
+  let executable = false;
+  let invoked = null;
+  const fail = (node, message, help = ENTRY_HELP) => bag.at(node, Code.BOOTSTRAP, message, { help });
+  for (const statement of entryFile.statements) {
+    if (ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement)) continue;
+    if ((ts.getModifiers(statement) ?? []).some((m) => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
+    if (ts.isTypeAliasDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isFunctionDeclaration(statement)) continue;
+    if (ts.isClassDeclaration(statement)) {
+      if ((ts.getDecorators(statement) ?? []).length > 0) fail(statement, 'a decorated class in the entry file is not supported yet');
+      continue;
+    }
+    if (ts.isVariableStatement(statement)) {
+      if (!(statement.declarationList.flags & ts.NodeFlags.Const)) {
+        fail(statement, 'a top-level `let` or `var` in the entry file is not supported yet');
+        continue;
+      }
+      const values = statement.declarationList.declarations.filter((d) => {
+        const init = d.initializer && unwrap(d.initializer);
+        return !(init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)));
+      });
+      // Module-level values: computed as the files load, before the entry file's
+      // statements; a value computed after one of them would see what it did.
+      if (executable && values.some((d) => !d.initializer || !isPure(context, d.initializer))) {
+        fail(statement, 'a module-level `const` of the entry file computed after other top-level code is not supported yet: nest-ultrafast computes module-level values before the entry file\'s statements run');
+      }
+      continue;
+    }
+    if (invoked) {
+      fail(statement, 'a statement after the call of the bootstrap function is not supported: Node runs it while the bootstrap waits, at its first `await`');
+      continue;
+    }
+    const found = entryInvocations(project, statement, bag, context);
+    if (found === null) continue;
+    for (const invocation of found) {
+      invocations.set(invocation.statement, invocation);
+      if (invocation.handler) startFailure = readCatchHandler(context, invocation.handler, bag) ?? startFailure;
+    }
+    if (found.length > 0) invoked = statement;
+    statements.push(statement);
+    executable = true;
+  }
+  // Without a call of a bootstrap function, the entry file's statements are the bootstrap.
+  const entry = compileEntry(project, entryFile, statements, bag, { invocations });
+  // `bootstrap()` and what it calls: their `NestFactory.create()` and `app` calls.
+  compileHelpersNow(project, bag);
+  if (!entry || bag.hasErrors()) return null;
+  if (!state.rootModule) {
+    fail(invoked ?? entryFile, 'the bootstrap code never calls `NestFactory.create()`', APP_HELP);
+    return null;
+  }
+  return {
+    rootModule: state.rootModule,
+    port: { kind: 'fixed', value: 0 },
+    source: bag.source(invoked ?? statements[0] ?? entryFile),
+    globals: state.globals,
+    afterListen: [],
+    globalPrefix: state.globalPrefix,
+    shutdownHooks: state.shutdownHooks,
+    instrument: state.instrument,
+    ...(state.logger ? { logger: state.logger } : {}),
+    ...(state.bufferLogs ? { bufferLogs: true } : {}),
+    ...(startFailure ? { startFailure: { status: startFailure.status } } : {}),
+    ...(startFailure?.handler.length > 0 ? { failureHandler: startFailure.handler } : {}),
+    appGets: state.appGets,
+    entry: entry.id,
+    sites: state.sites,
+  };
+}
+
+/**
+ * The calls of the bootstrap function in a statement of the entry file (`bootstrap();`
+ * or inside `if (require.main === module) { ... }`): `[{ statement, call, then, handler }]`,
+ * where `call` is the call of an async function of the application. Each must be the
+ * last statement of its block. Null after a diagnostic.
+ */
+function entryInvocations(project, statement, bag, context) {
+  const { checker } = project;
+  const found = [];
+  let ok = true;
+  const visitBlock = (list) => {
+    list.forEach((child, index) => {
+      const before = found.length;
+      visit(child);
+      if (found.length > before && index < list.length - 1) {
+        bag.at(list[index + 1], Code.BOOTSTRAP, 'a statement after the call of the bootstrap function is not supported: Node runs it while the bootstrap waits, at its first `await`', { help: ENTRY_HELP });
+        ok = false;
+      }
+    });
+  };
+  const visit = (node) => {
+    if (ts.isBlock(node)) return visitBlock(node.statements);
+    if (ts.isIfStatement(node)) {
+      visit(node.thenStatement);
+      if (node.elseStatement) visit(node.elseStatement);
+      return;
+    }
+    if (!ts.isExpressionStatement(node)) return;
+    const invocation = invocationOf(checker, node.expression);
+    if (!invocation) return;
+    if (invocation.problem) {
+      bag.at(invocation.at, Code.BOOTSTRAP, invocation.problem, { help: ENTRY_HELP });
+      ok = false;
+      return;
+    }
+    found.push({ statement: node, ...invocation });
+  };
+  visit(statement);
+  void context;
+  return ok ? found : null;
+}
+
+/**
+ * `f(...)`, `void f(...)`, `await f(...)`, `f(...).then(() => { ... })`,
+ * `f(...).catch(handler)` and `f(...).then(...).catch(handler)` where `f(...)` returns a
+ * promise: `{ call, then, handler }` (`then`: the handler's statements), `{ problem, at }`
+ * for another chain, null for no such call.
+ */
+function invocationOf(checker, expression) {
+  let node = unwrap(ts.isVoidExpression(expression) || ts.isAwaitExpression(expression) ? expression.expression : expression);
+  const chain = [];
+  while (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ['then', 'catch', 'finally'].includes(node.expression.name.text)) {
+    chain.unshift({ name: node.expression.name.text, args: node.arguments, at: node.expression.name });
+    node = unwrap(node.expression.expression);
+  }
+  if (!ts.isCallExpression(node) || !isPromiseLike(checker, node)) return null;
+  const callee = unwrap(node.expression);
+  if (!ts.isIdentifier(callee)) return chain.length > 0 ? { problem: 'only a call of a function of this application can be the bootstrap here', at: node } : null;
+  let then = null;
+  let handler = null;
+  for (const [index, link] of chain.entries()) {
+    const fn = link.args.length === 1 ? unwrap(link.args[0]) : null;
+    if (link.name === 'catch' && index === chain.length - 1 && fn) {
+      handler = link.args[0];
+    } else if (link.name === 'then' && index === 0 && fn && (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && fn.parameters.length === 0 && !fn.asteriskToken) {
+      then = ts.isBlock(fn.body) ? [...fn.body.statements] : [ts.factory.createExpressionStatement(fn.body)];
+      if (!ts.isBlock(fn.body)) return { problem: '`.then()` takes a function with a block body here (`() => { ... }`)', at: link.at };
+      if ((ts.getModifiers(fn) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) return { problem: 'an async `.then()` handler is not supported yet', at: link.at };
+    } else {
+      return { problem: `\`.${link.name}()\` is supported here as \`.then(() => { ... })\` without parameters and \`.catch(handler)\` last`, at: link.at };
+    }
+  }
+  return { call: node, then, handler };
+}
+
+function isPromiseLike(checker, node) {
+  const symbol = checker.getTypeAtLocation(node).getSymbol();
+  return ['Promise', 'PromiseLike'].includes(symbol?.name);
+}
+
+/**
+ * What `NestFactory.create()` and the methods of the application compile to (the
+ * handler compiler asks, `bootCall`), recording what the build fixes in `state`.
+ */
+function bootRegistry(project, bag, state) {
+  const { checker } = project;
+  const refuse = (node, message, help = APP_HELP) => new Unsupported(node, message, help, Code.BOOTSTRAP);
+  const site = (node, call) => {
+    if (!state.siteOf.has(node)) {
+      const at = bag.source(node);
+      state.siteOf.set(node, state.sites.length);
+      state.sites.push({ call, at: `${at.file}:${at.line}:${at.column}` });
+    }
+    return state.siteOf.get(node);
+  };
+  const appGet = (call) => {
+    if (state.getOf.has(call)) return state.getOf.get(call);
+    const [tokenNode, ...rest] = call.arguments;
+    if (!tokenNode || rest.length > 0) throw refuse(rest[0] ?? call, '`app.get()` takes exactly a token here (no options such as `{ strict: true }`)');
+    let token = unwrap(tokenNode);
+    if (ts.isExpressionWithTypeArguments(token)) token = unwrap(token.expression);
+    const name = firstLine(token);
+    if (isNestLogger(checker, token)) {
+      throw refuse(call, 'Nest could not find Logger element (this provider does not exist in the current context): `app.get(Logger)` throws in Nest unless a module provides `Logger` of @nestjs/common', LOGGER_HELP);
+    }
+    const packaged = readPackageToken(checker, bag, token);
+    if (packaged === null) throw BOOT_REPORTED;
+    const source = bag.source(call);
+    let got;
+    if (packaged) {
+      const packageType = packageTypeMethods(checker, token) ?? null;
+      const index = state.appGets.push({ ir: { token: packaged, name, source }, declaration: null, methods: packageType?.methods ?? [] }) - 1;
+      got = { index, packageType };
+    } else {
+      const declaration = classDeclarationOf(checker, token);
+      if (!declaration || !declaration.name) throw refuse(tokenNode, '`app.get()` takes a class here: `ConfigService`, or a class provider of the application');
+      if (isFromPackage(declaration)) {
+        throw refuse(tokenNode, `\`app.get(${name})\`: \`${name}\` is a class of a package nest-ultrafast does not support in \`app.get()\` (it supports \`ConfigService\` of @nestjs/config)`);
+      }
+      const index = state.appGets.push({ ir: { token: { kind: 'class', id: null, name: declaration.name.text }, name, source }, declaration, call, methods: null }) - 1;
+      got = { index, packageType: null };
+    }
+    state.getOf.set(call, got);
+    return got;
+  };
+  const isAppGet = (node) => {
+    node = unwrap(node);
+    if (ts.isAwaitExpression(node)) node = unwrap(node.expression);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return null;
+    const receiver = unwrap(node.expression.expression);
+    return node.expression.name.text === 'get' && isNestApplication(checker, receiver) ? node : null;
+  };
+  return {
+    create(compiler, node) {
+      if (state.createNode && state.createNode !== node) {
+        throw refuse(node, 'a second `NestFactory.create()` is not supported: the binary runs one application, whose modules it reads from the root module when it is built');
+      }
+      state.createNode = node;
+      const receiver = unwrap(node.expression.expression);
+      const coreDir = packageDirOf(resolveSymbol(checker, receiver).declarations[0].getSourceFile().fileName, '@nestjs/core');
+      const versionProblem = checkVersions(NEST_CORE, coreDir);
+      // Reported, and the rest still read (its own diagnostics count too).
+      if (versionProblem) bag.at(node, Code.PACKAGE, versionProblem, { help: NEST_HELP });
+      let [moduleArg, second, third, ...extra] = node.arguments;
+      let options = second;
+      if (second && isExpressAdapter(checker, second)) {
+        options = third;
+        third = undefined;
+      }
+      if (!moduleArg || third || extra.length > 0 || (options && ts.isNewExpression(unwrap(options)))) {
+        throw refuse(node, (options && ts.isNewExpression(unwrap(options))) || third
+          ? 'an HTTP adapter other than `new ExpressAdapter()` (`NestFactory.create(AppModule, adapter, options)`) is not supported: nest-ultrafast reproduces Nest on Express, its default adapter'
+          : '`NestFactory.create()` takes the root module and, optionally, `new ExpressAdapter()` and options here', OPTIONS_HELP);
+      }
+      const rootModule = classDeclarationOf(checker, moduleArg);
+      if (!rootModule || isFromPackage(rootModule)) throw refuse(moduleArg, 'the root module must be a class declared in this application, known when the application is built');
+      state.rootModule = rootModule;
+      let corsNode = null;
+      if (options) {
+        const read = readCreateOptions(project, options, bag, { dynamicCors: true });
+        if (!read) throw BOOT_REPORTED;
+        state.instrument = read.instrument;
+        state.logger = read.logger;
+        state.bufferLogs = read.bufferLogs;
+        corsNode = read.corsNode;
+      }
+      return { kind: 'boot', call: { kind: 'create', cors: Boolean(corsNode) }, args: corsNode ? [compiler.expression(corsNode)] : [] };
+    },
+    gotProvider(compiler, initializer) {
+      const call = isAppGet(initializer);
+      if (!call) return null;
+      const { packageType } = appGet(call);
+      return { target: null, classId: null, packageType };
+    },
+    appCall(compiler, node, receiver, method) {
+      const app = () => compiler.expression(receiver);
+      const args = node.arguments;
+      for (const arg of args) if (ts.isSpreadElement(arg)) throw refuse(arg, 'spread arguments are not supported in a call of the application');
+      const boot = (call, values) => ({ kind: 'boot', call, args: [app(), ...values] });
+      if (GLOBALS[method]) {
+        for (const arg of args) {
+          if (!ts.isNewExpression(unwrap(arg))) throw refuse(arg, `\`app.${method}()\` takes \`new X(...)\` here: what it registers is fixed when the application is built`);
+        }
+        const index = site(node, `app.${method}()`);
+        if (!state.globals.some((g) => g.site === node)) for (const arg of args) state.globals.push({ kind: GLOBALS[method], node: arg, site: node });
+        return boot({ kind: 'site', site: index }, []);
+      }
+      switch (method) {
+        case 'setGlobalPrefix': {
+          const read = readGlobalPrefix(checker, node, bag);
+          if (!read) throw BOOT_REPORTED;
+          state.globalPrefix = { prefix: read.prefix, exclude: read.exclude ?? state.globalPrefix?.exclude ?? [] };
+          return boot({ kind: 'site', site: site(node, 'app.setGlobalPrefix()') }, []);
+        }
+        case 'enableShutdownHooks': {
+          const signals = readSignals(node, bag);
+          if (!signals) throw BOOT_REPORTED;
+          if (!state.siteOf.has(node)) state.shutdownHooks.push(signals.list);
+          return boot({ kind: 'site', site: site(node, 'app.enableShutdownHooks()') }, []);
+        }
+        case 'enableCors': {
+          if (args.length > 1) throw refuse(args[1], '`app.enableCors()` takes one options object here', CORS_HELP);
+          const options = args[0] && unwrap(args[0]);
+          if (options && (ts.isArrowFunction(options) || ts.isFunctionExpression(options))) throw refuse(options, 'an options function of `app.enableCors()` is not supported yet', CORS_HELP);
+          const originFunction = options && ts.isObjectLiteralExpression(options) && options.properties.find((p) => ts.isPropertyAssignment(p) && p.name.getText() === 'origin' && (ts.isArrowFunction(unwrap(p.initializer)) || ts.isFunctionExpression(unwrap(p.initializer))));
+          if (originFunction) throw refuse(originFunction, 'an `origin` function of the CORS options is not supported yet: the `cors` middleware calls it per request with a callback', CORS_HELP);
+          return boot({ kind: 'enableCors', options: args.length === 1 }, args.length === 1 ? [compiler.expression(args[0])] : []);
+        }
+        case 'get': {
+          const { index } = appGet(node);
+          return boot({ kind: 'get', provider: index }, []);
+        }
+        case 'listen': {
+          let parent = node.parent;
+          while (parent && (ts.isParenthesizedExpression(parent) || ts.isAwaitExpression(parent) || ts.isVoidExpression(parent))) parent = parent.parent;
+          if (!parent || !ts.isExpressionStatement(parent)) {
+            throw refuse(node, 'what `app.listen()` resolves to (the HTTP server) is not supported: call it as a statement (`await app.listen(port)`)', PORT_HELP);
+          }
+          const [port, ...rest] = args;
+          if (!port) throw refuse(node, '`app.listen()` takes a port here', PORT_HELP);
+          const last = rest.at(-1) && unwrap(rest.at(-1));
+          const callback = last && (ts.isArrowFunction(last) || ts.isFunctionExpression(last)) ? rest.pop() : null;
+          if (rest.length > 1) throw refuse(rest[1], '`app.listen()` takes a port, a host and a callback here', PORT_HELP);
+          const values = [compiler.expression(port)];
+          if (rest[0]) values.push(compiler.expression(rest[0]));
+          if (callback) values.push(compiler.functionValue(callback, { maxParams: 0, what: 'the callback of `app.listen()`' }));
+          return boot({ kind: 'listen', host: Boolean(rest[0]), callback: Boolean(callback) }, values);
+        }
+        case 'getUrl':
+          if (args.length > 0) throw refuse(args[0], '`app.getUrl()` takes no arguments');
+          return boot({ kind: 'url' }, []);
+        case 'useLogger': {
+          const help = '`app.useLogger()` takes `false`, an array of log levels or `new Logger(context)` of @nestjs/common here; the application\'s own LoggerService is M15 B3';
+          const [arg, ...more] = args;
+          if (!arg || more.length > 0) throw refuse(node, '`app.useLogger()` takes one logger here', help);
+          const value = unwrap(arg);
+          if (value.kind === ts.SyntaxKind.FalseKeyword) return { kind: 'useLogger', setting: { kind: 'disabled' } };
+          if (ts.isArrayLiteralExpression(value)) {
+            const levels = logLevels(value, bag, help);
+            if (!levels) throw BOOT_REPORTED;
+            return { kind: 'useLogger', setting: { kind: 'levels', levels } };
+          }
+          const created = newLogger(checker, value);
+          if (created) {
+            const [ctx, opts] = created.arguments ?? [];
+            if (opts) throw refuse(opts, 'the options of `new Logger(context, options)` (`timestamp`) are not supported yet', LOGGER_HELP);
+            return { kind: 'useLogger', setting: { kind: 'logger' }, context: ctx ? compiler.expression(ctx) : { kind: 'undefined' } };
+          }
+          throw refuse(arg, 'an application\'s own logger in `app.useLogger()` is not supported yet: it runs code of the application for Nest\'s own lines (M15 B3)', help);
+        }
+        case 'flushLogs':
+          if (args.length > 0) throw refuse(args[0], '`app.flushLogs()` takes no arguments');
+          return { kind: 'flushLogs' };
+        default: {
+          const why = LATER[method] ?? APP_METHODS[method];
+          throw refuse(node, why ? `\`app.${method}()\`: ${why}` : `\`app.${method}()\` is not supported yet`);
+        }
+      }
+    },
+  };
+}
+
+/** `new ExpressAdapter()` of @nestjs/platform-express without arguments: Nest's default adapter. */
+function isExpressAdapter(checker, node) {
+  node = unwrap(node);
+  return ts.isNewExpression(node) && (node.arguments?.length ?? 0) === 0 && packageExport(checker, unwrap(node.expression), ['@nestjs/platform-express'])?.name === 'ExpressAdapter';
 }
 
 /**

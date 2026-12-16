@@ -982,8 +982,32 @@ impl Vm {
                     log::flush();
                     stack.push(Value::Undefined);
                 }
+                Op::Boot { call } => {
+                    let value = boot_call(call, &mut stack)?;
+                    stack.push(value);
+                }
             }
         }
+    }
+}
+
+/// [`Op::Boot`]: pops what the call takes, runs it ([`nest_ultrafast_runtime::boot`]).
+fn boot_call(call: &lir::BootCall, stack: &mut Vec<Value>) -> Result<Value, Thrown> {
+    let call = boot_of(call);
+    let args = pop_n(stack, call.arity())?;
+    nest_ultrafast_runtime::boot::call(call, args)
+}
+
+/// The runtime's form of a [`lir::BootCall`].
+pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
+    use nest_ultrafast_runtime::boot::Call;
+    match *call {
+        lir::BootCall::Create { cors } => Call::Create { cors },
+        lir::BootCall::Get { provider } => Call::Get { provider },
+        lir::BootCall::Site { site } => Call::Site { site },
+        lir::BootCall::EnableCors { options } => Call::EnableCors { options },
+        lir::BootCall::Listen { host, callback } => Call::Listen { host, callback },
+        lir::BootCall::Url => Call::Url,
     }
 }
 

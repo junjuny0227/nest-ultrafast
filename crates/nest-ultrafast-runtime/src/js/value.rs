@@ -131,6 +131,9 @@ pub enum ClassRef {
     Node(super::node::NodeObject),
     /// A function of the application passed to a package ([`super::function`]).
     Function(super::function::Function),
+    /// The application `NestFactory.create()` returned ([`crate::boot`]): the frontend
+    /// lets code only call its methods, which are operations of the runtime.
+    App,
 }
 
 impl Object {
@@ -194,7 +197,8 @@ impl Object {
                 | ClassRef::Collection { .. }
                 | ClassRef::Iterator(_)
                 | ClassRef::Node(_)
-                | ClassRef::Function(_),
+                | ClassRef::Function(_)
+                | ClassRef::App,
             )
             | None => None,
         }
@@ -386,6 +390,15 @@ impl Object {
     /// of a class, whose prototype could have methods of any name.
     pub fn is_plain(&self) -> bool {
         self.class.is_none()
+    }
+
+    /// The application object `NestFactory.create()` resolves to.
+    pub fn app() -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::App),
+        }
     }
 
     /// The object a factory's parameter holds for a class instance it injects.

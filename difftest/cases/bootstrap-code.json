@@ -1,0 +1,16 @@
+[
+  {"name": "the global interceptor registered in a branch wraps the result, under the prefix from setupApp(app)", "method": "GET", "path": "/api/code"},
+  {"name": "a route parameter, wrapped", "method": "GET", "path": "/api/code/42"},
+  {"name": "the excluded route has no prefix and is wrapped too", "method": "GET", "path": "/health"},
+  {"name": "the unprefixed route is a 404", "method": "GET", "path": "/code"},
+  {"name": "the excluded route under the prefix is a 404", "method": "GET", "path": "/api/health"},
+  {"name": "the global ValidationPipe validates and strips (whitelist)", "method": "POST", "path": "/api/code/items", "headers": {"content-type": "application/json"}, "body": "{\"name\":\"pen\",\"count\":2,\"extra\":true}"},
+  {"name": "the global ValidationPipe refuses a bad item", "method": "POST", "path": "/api/code/items", "headers": {"content-type": "application/json"}, "body": "{\"name\":3,\"count\":0}"},
+  {"name": "CORS from the environment: an allowed origin is reflected with credentials", "method": "GET", "path": "/api/code", "headers": {"origin": "https://a.example"}},
+  {"name": "CORS: the second allowed origin (trimmed from the list)", "method": "GET", "path": "/api/code", "headers": {"origin": "https://b.example"}},
+  {"name": "CORS: another origin gets no Access-Control-Allow-Origin", "method": "GET", "path": "/api/code", "headers": {"origin": "https://evil.example"}},
+  {"name": "CORS preflight: methods from the computed array, maxAge from Number()", "method": "OPTIONS", "path": "/api/code/items", "headers": {"origin": "https://a.example", "access-control-request-method": "POST", "access-control-request-headers": "content-type,x-custom"}},
+  {"name": "CORS preflight from another origin", "method": "OPTIONS", "path": "/api/code", "headers": {"origin": "https://evil.example", "access-control-request-method": "GET"}},
+  {"name": "CORS on a 404", "method": "GET", "path": "/nothing", "headers": {"origin": "https://a.example"}},
+  {"name": "HEAD of a wrapped route", "method": "HEAD", "path": "/api/code"}
+]
