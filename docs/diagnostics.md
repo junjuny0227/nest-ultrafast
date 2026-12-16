@@ -470,7 +470,9 @@ type (`crates/nest-ultrafast-runtime/src/js`):
 - the request and the response (M10): the request object of `@Req()` and of
   `getRequest()` has `method`, `url`, `originalUrl`, `path` (Express's getter),
   `headers`, `params`, `query`, `body`, `get(name)`/`header(name)` with a string literal
-  (`req.headers[name]`, `referer` and `referrer` both ways, as Express) and the
+  (`req.headers[name]`, `referer` and `referrer` both ways, as Express), Express's
+  getters `ip`, `ips`, `protocol`, `secure` and `hostname` (M15 B2, under the
+  application's `trust proxy`; `@Ip()` is `req.ip`) and the
   properties the application sets (`req.user`). The response object of `@Res()` may
   only be the receiver of its methods, called as a statement (also chained:
   `res.status(201).json(value);`): `status(code)` (Express's `TypeError`/`RangeError`
@@ -728,7 +730,7 @@ Other messages:
 - `BigInt values cannot be serialized by Nest`, `strings with lone surrogates are not supported`,
   `invalid escape sequence in a template literal`, `non-ASCII identifiers are not supported yet`
 - `generator methods are not supported`
-- request and response (M10): ``` `request.ip` is not supported yet ``` (any Express
+- request and response (M10): ``` `request.subdomains` is not supported yet ``` (any Express
   name besides the ones above), ``` `request.get()` takes a header name as a string literal here ```,
   ``` `res` can only be used for calling its methods as a statement (`res.status(201).json(value);`) here ```,
   ``` the methods of `res` can only be called as a statement here (...) ```,
@@ -969,19 +971,49 @@ real Nest in both build modes by `difftest/apps/bootstrap-code` and its
 - **Diagnostics** of bootstrap code are reported statement by statement (not only the
   first of a function, as in method bodies), and a statement that reads a name a failed
   statement declared is left out.
+- **Express's layer** (M15 B2, `difftest/apps/express-settings` and `express-defaults`,
+  both build modes). What the application mounts on Express runs before the router in
+  the order it was called, then what `init()` mounts (the `cors` option, Nest's default
+  parsers):
+  - `app.set(name, value)`, `app.enable(name)`, `app.disable(name)`, also on
+    `app.getHttpAdapter().getInstance()` (in a call chain, a `const` used only so, or
+    passed to a parameter typed `Express`): `trust proxy` (`true`, a hop count, an
+    address list or comma-separated string with proxy-addr's `loopback`/`linklocal`/
+    `uniquelocal`, CIDR and netmask forms), `x-powered-by`, `etag` (`true`, `false`,
+    `'weak'`, `'strong'`) and `query parser` (`true`, `false`, `'simple'`). Express reads
+    them per request: `@Ip()`, `req.ip`, `req.ips`, `req.protocol`, `req.secure`,
+    `req.hostname`, the `X-Powered-By` header (404s included), `res.send`'s ETag,
+    `req.query`.
+  - `bodyParser: false` and `rawBody: true` of `NestFactory.create()`;
+    `app.useBodyParser('json' | 'urlencoded' | 'text' | 'raw', options)`; `app.use([path
+    or paths, ]json(options))` with `json`/`urlencoded`/`text`/`raw` of express or
+    body-parser. body-parser 2.4's options are read where the code computes them
+    (`limit` as bytes 3.1 parses it, `inflate`, `strict`, `extended`, `parameterLimit`,
+    `depth`, `defaultCharset`); with `rawBody: true`, the parsers Nest creates
+    (`useBodyParser`, its defaults) keep `req.rawBody`; `init()` skips its JSON or
+    urlencoded parser when one of that name is mounted (also under another path); a
+    parser that read the body leaves it to no later one. Errors are body-parser's
+    http-errors as Nest answers them (413, 415, 400).
+  - `app.useStaticAssets(path, { prefix, ...options })`: `express.static` (serve-static
+    2.2 over send 1.2) with the options `ServeStaticModule` takes, mounted at `prefix`.
 
 What is still not supported gets a located diagnostic with the reason. A probe app (a copy
-of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B1; help lines left
-out):
+of `difftest/apps/bootstrap-config` with this `main.ts`, checked at M15 B2; help lines left
+out; `rawBody: true` is accepted since B2):
 
 ```ts
+import { ConfigService } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { AppModule } from './app.module.js';
+
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const config = app.get(ConfigService);
   app.enableCors({ origin: (origin, done) => done(null, true) });
   app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
   app.enableVersioning();
-  app.set('trust proxy', 1);
+  app.set('query parser', 'extended');
   process.on('SIGTERM', () => void app.close());
   await app.listen(process.argv[2] ?? 3000);
 }
@@ -991,22 +1023,20 @@ bootstrap().then((value) => console.log('started', value));
 
 ```
 error[NU0006]: `.then()` is supported here as `.then(() => { ... })` without parameters and `.catch(handler)` last
-  --> src/main.ts:18:13
-error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:77
+  --> src/main.ts:17:13
 error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
-  --> src/main.ts:11:23
+  --> src/main.ts:10:23
 error[NU0006]: an `origin` function of the CORS options is not supported yet: the `cors` middleware calls it per request with a callback
-  --> src/main.ts:10:20
+  --> src/main.ts:9:20
 error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
-  --> src/main.ts:12:3
-error[NU0006]: `app.set()`: Express settings (`app.set()`) are not reproduced yet (M15 B2)
-  --> src/main.ts:13:3
+  --> src/main.ts:11:3
+error[NU0006]: `query parser` 'extended' is not supported yet: Express then parses `req.query` with qs (nested objects and arrays), which is not reproduced; its default 'simple' and `false` are
+  --> src/main.ts:12:27
 error[NU0006]: `process.on()` is not supported: the binary has no `process` events (`unhandledRejection`, `uncaughtException`, `warning`, signals other than `app.enableShutdownHooks()`'s), so the handler would never run
-  --> src/main.ts:14:3
+  --> src/main.ts:13:3
 error[NU0006]: `process.argv` is not supported: the binary is started with its own command line, not `node dist/main.js ...`, so a dispatch on the arguments would see other values
-  --> src/main.ts:15:20
-error: could not translate /path/to/app (8 errors)
+  --> src/main.ts:14:20
+error: could not translate /path/to/app (7 errors)
 ```
 
 Other refusals of bootstrap code, each with its reason: Sentry and OpenTelemetry setup
@@ -1015,12 +1045,22 @@ and cluster, `dotenv.config()` (env files load through `ConfigModule.forRoot()`)
 `NestFactory.create()`, an adapter other than `new ExpressAdapter()`, what `app.listen()`
 resolves to (the HTTP server), a module-level `const` of the entry file computed after
 other top-level code, a statement after the call of the bootstrap function, and the
-methods of the application that later slices add (`use`, `set`, `enable`/`disable`,
-`useBodyParser`, `useStaticAssets`, `getHttpAdapter`, `resolve`; Swagger setup). In Nest,
-a synchronous method of the application that throws is logged by `ExceptionHandler` and
-ends the process (or is rethrown with `abortOnError: false`); none of the methods above
-throws for the input the build accepts, and `app.get()` of a token no module provides is
-NU0009 at build time.
+methods of the application that later slices add (`use` with anything but a body parser,
+`resolve`; Swagger setup). Of Express's layer (B2), each with its reason: other Express
+settings (`json spaces`, `strict routing`, views, ...; reading one with `app.set(name)`),
+`query parser` 'extended' (qs), a function as a setting, the Express instance used other
+than for its settings (`typeof instance.set`, `instance.use()`, `instance.get()`), the
+HTTP adapter itself (`const adapter = app.getHttpAdapter()`, `getHttpServer()`), a parser
+type other than the four, a `type`, `verify` or `reviver` option, a static path not known
+when the application is built, a `prefix` with path-to-regexp syntax, and Fastify's
+`useStaticAssets(options)` form. In Nest, a synchronous method of the application that
+throws is logged by `ExceptionHandler` and ends the process (or is rethrown with
+`abortOnError: false`). Among the methods above, only values computed at startup throw:
+a `trust proxy` address or range proxy-addr refuses, a `limit` bytes cannot read, a
+`parameterLimit`/`depth`/`defaultCharset` body-parser refuses, an `etag` or `query parser`
+value Express does not know. The binary ends the start with status 1 there too, with its
+own line naming the error (difftest/startup.mjs). `app.get()` of a token no module
+provides is NU0009 at build time.
 
 The first one's help says why: ``only `const`s of literals and `process.env` reads (and
 of functions) are supported yet: this value is computed by code nest-ultrafast does not
@@ -1028,7 +1068,7 @@ run here``. Also diagnosed, each with its reason: a `.catch()` handler that does
 with `process.exit()` (whether Node then exits depends on what the failed start left
 open), a chained `.catch()`, handler arguments that read the error or call application code,
 `process.on()`/`process.once()`, `let` and `var`, `const`s computed by helper functions,
-Express middleware and settings (`app.use()`, `app.set()`), `app.useStaticAssets()`,
+Express middleware (`app.use()` of anything but a body parser),
 `app.useGlobalFilters()`, `app.get()` with options, of a controller, a value or an alias
 token, or after `app.listen()`, a provider method that is async or returns an Observable,
 `app.resolve()`, `app.select()`, `app.get(Logger)` (real Nest throws `Nest could not find
@@ -1085,8 +1125,6 @@ value is a diagnostic at the option. The fixture
 ```
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
-error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:5
 error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
   --> src/main.ts:9:5
 error[NU0006]: `snapshot` of `NestFactory.create()` must be `true` or `false` here
@@ -1096,12 +1134,13 @@ error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that n
 ```
 
 (At `f2f7bd3`; since 0.3.0 the fixture's `logger` is `console as never`, since
-`logger: false` is supported now.) Each carries the help ``` `NestFactory.create(AppModule,
-options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and
-`bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`),
+`logger: false` is supported now; since M15 B2 its `rawBody: true` is too, and
+`bodyParser` takes either value: see the bootstrap as application code above.) Each
+carries the help ``` `NestFactory.create(AppModule, options)` supports `instrument:
+ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and
+`rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`),
 `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values
-of ... ```. The other values of the defaulted options say why (`bodyParser: false`:
-``the JSON and urlencoded body parsers always run``; `forceCloseConnections: true`:
+of ... ```. The other values of the defaulted options say why (`forceCloseConnections: true`:
 ``busy connections always get to finish their response``; `autoFlushLogs: false`,
 `preview: true`, `return503OnClosing: true`, `snapshot: true` likewise), and so do
 `httpsOptions` (``the binary serves HTTP only``), `cookies`, `forceConsole`,
@@ -1793,7 +1832,8 @@ to stderr (`nest-ultrafast: answered POST /x with a 500: nest-ultrafast does not
 ... yet`). These are:
 
 - urlencoded bodies with bracket keys (`a[b]=c`, `a[]=1`), which `qs` turns into nested
-  objects and arrays;
+  objects and arrays (with `extended: false`, which qs reads with depth 0, only a key that
+  starts with a bracket: `[a]=b`; other bracket keys stay flat, as there);
 - request bodies with `Content-Encoding: gzip`, `deflate`, `br` or `zstd`;
 - JSON bodies in a UTF-16 or UTF-32 (or UTF-7) charset;
 - (M3b) a JSON array body reaching a `ValidationPipe` with `whitelist` that no earlier

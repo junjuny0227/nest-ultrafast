@@ -261,7 +261,7 @@ fn unsupported_parameter_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/decorators.ts:5:89",
-            "`request.ip` is not supported yet",
+            "`request.subdomains` is not supported yet",
         ),
         (
             "NU0003",
@@ -677,7 +677,7 @@ fn unsupported_request_and_response_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/files.controller.ts:26:12",
-            "`request.ip` is not supported yet",
+            "`request.subdomains` is not supported yet",
         ),
         (
             "NU0004",
@@ -1378,10 +1378,6 @@ fn nest_factory_create_options_are_read_by_name() {
                 "src/main.ts:6:17",
             ),
             (
-                "`rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept",
-                "src/main.ts:8:5",
-            ),
-            (
                 "the `logger` option of `NestFactory.create()` is not supported yet",
                 "src/main.ts:9:5",
             ),
@@ -1395,7 +1391,7 @@ fn nest_factory_create_options_are_read_by_name() {
             ),
         ],
     );
-    assert!(stderr.contains("(5 errors)"), "{stderr}");
+    assert!(stderr.contains("(4 errors)"), "{stderr}");
 
     let tsconfig = include_str!("fixtures/unsupported-create-options/tsconfig.json");
     let module = include_str!("fixtures/unsupported-create-options/src/app.module.ts");

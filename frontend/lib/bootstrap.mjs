@@ -58,7 +58,7 @@ const OTHER_OPTIONS = {
   routeResolutionStrategy: "only Nest's default route resolution is reproduced",
 };
 const OPTIONS_HELP =
-  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError` and `bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `bodyParser` (true), `forceCloseConnections` (false), `preview` (false), `rawBody` (false), `return503OnClosing` (false) and `snapshot` (false)";
+  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and `rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `forceCloseConnections` (false), `preview` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
 /**
  * The bootstrap: in the statement form below when it is one (the IR the existing apps

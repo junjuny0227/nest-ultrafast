@@ -23,7 +23,7 @@ export class FilesController {
 
   @Get('ip')
   ip(@Req() req: Request) {
-    return req.ip;
+    return req.subdomains;
   }
 
   @Get('pass-on')
