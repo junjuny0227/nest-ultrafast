@@ -33,8 +33,11 @@ impl Package for ServeStatic {
     }
 }
 
-/// The runtime's options: what the application gave, the package's defaults otherwise.
-fn options(given: Options) -> runtime::Options {
+/// The runtime's options: what the application gave, the package's defaults otherwise
+/// (also for `app.useStaticAssets()`, [`lir::Bootstrap::static_assets`]).
+///
+/// [`lir::Bootstrap::static_assets`]: nest_ultrafast_lir::Bootstrap::static_assets
+pub(crate) fn options(given: Options) -> runtime::Options {
     let defaults = runtime::Options::default();
     runtime::Options {
         root_path: match given.root_path {

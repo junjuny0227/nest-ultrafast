@@ -18,6 +18,9 @@ pub struct RequestHead {
     pub original_url: String,
     /// Every header line in arrival order: lower-case name, value read as Latin-1.
     pub headers: Vec<(String, JsString)>,
+    /// `req.socket.remoteAddress` as Node writes it (`::ffff:127.0.0.1` for an IPv4
+    /// client of a dual-stack server).
+    pub remote_address: Option<String>,
 }
 
 /// How Node's `IncomingMessage` combines a repeated header in `req.headers`.
@@ -180,8 +183,8 @@ pub fn final_handler_not_found(request: &RequestHead) -> Outgoing {
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{escaped}</pre>\n</body>\n</html>\n"
     );
-    let headers = vec![
-        ("X-Powered-By".to_owned(), "Express".to_owned()),
+    let mut headers = crate::settings::init_headers();
+    headers.extend([
         (
             "Content-Security-Policy".to_owned(),
             "default-src 'none'".to_owned(),
@@ -192,7 +195,7 @@ pub fn final_handler_not_found(request: &RequestHead) -> Outgoing {
             "text/html; charset=utf-8".to_owned(),
         ),
         ("Content-Length".to_owned(), body.len().to_string()),
-    ];
+    ]);
     Outgoing {
         status: 404,
         headers,
@@ -252,7 +255,7 @@ pub fn send(
     payload: Option<Payload>,
 ) -> Outgoing {
     // `expressInit` sets X-Powered-By before any route runs.
-    let mut headers = Headers(vec![("X-Powered-By".to_owned(), "Express".to_owned())]);
+    let mut headers = Headers(crate::settings::init_headers());
     for (name, value) in preset {
         headers.set(name, value.clone());
     }
@@ -261,9 +264,16 @@ pub fn send(
     if let Some(payload) = payload {
         headers.set("Content-Type", payload.content_type.into_owned());
         headers.set("Content-Length", payload.body.len().to_string());
-        // `res.send` generates an ETag only if no one set one.
+        // `res.send` generates an ETag only if no one set one (and the `etag` setting
+        // has a generator).
         if headers.get("ETag").is_none() {
-            headers.set("ETag", weak_etag(&payload.body));
+            match crate::settings::etag() {
+                crate::settings::Etag::Weak => headers.set("ETag", weak_etag(&payload.body)),
+                crate::settings::Etag::Strong => {
+                    headers.set("ETag", weak_etag(&payload.body)[2..].to_owned());
+                }
+                crate::settings::Etag::Off => {}
+            }
         }
         body = payload.body;
     }
@@ -477,6 +487,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| (k.to_string(), JsString::from(*v)))
                 .collect(),
+            remote_address: None,
         }
     }
 

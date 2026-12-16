@@ -126,6 +126,22 @@ const SCENARIOS = [
   { name: 'app code: a throw after listen ends the process', app: 'bootstrap-code', env: { FAIL_AFTER: '1' }, fails: true },
   { name: 'app code: Number.parseInt(PORT) is NaN: listen() rejects, status 1', app: 'bootstrap-code', port: 'abc' },
   { name: 'app code: the port is taken: listen() rejects, status 1', app: 'bootstrap-code', taken: '127.0.0.1' },
+  { name: 'express settings: settings, body parsers and static files mount quietly', app: 'express-settings', env: { TEXT_LIMIT: '40b' } },
+  {
+    name: "express settings: a `trust proxy` address proxy-addr refuses ends the start (ExceptionsZone), status 1",
+    app: 'express-settings',
+    env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' },
+    fails: true,
+    own: "nest-ultrafast: bootstrap() threw nest-ultrafast does not support a `trust proxy` address that proxy-addr refuses (`TypeError: invalid IP address: 10.0.0.300`, which fails Nest's start too) yet",
+  },
+  {
+    name: "express settings: a `limit` body-parser refuses ends the start (ExceptionsZone), status 1",
+    app: 'express-settings',
+    env: { TEXT_LIMIT: 'lots' },
+    fails: true,
+    own: 'nest-ultrafast: bootstrap() threw nest-ultrafast does not support a body parser `limit` that body-parser refuses (`TypeError: option limit "lots" is invalid`, which fails Nest\'s start too) yet',
+  },
+  { name: 'express settings: on the Express instance, x-powered-by off by a branch', app: 'express-defaults', env: { HIDE_POWERED_BY: 'yes' } },
 ];
 
 const QUIET_MS = 300;

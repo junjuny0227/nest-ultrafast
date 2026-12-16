@@ -23,10 +23,14 @@ use std::{
 
 use crate::{
     App, Host, Port, Thrown, Value,
+    body::{self, Kind},
     cors::Cors,
     di::{Container, Injected},
+    dispatch::Stage,
     js::{self, Object},
     log,
+    packages::serve_static,
+    settings::{self, Setting},
 };
 
 /// `NestFactory.create()` after the logger options: the container with every instance,
@@ -49,6 +53,12 @@ pub struct Plan {
     pub shutdown_signals: Option<Vec<&'static str>>,
     /// The status a `.catch()` handler of the bootstrap exits with.
     pub start_failure: Option<u8>,
+    /// `rawBody: true` of `NestFactory.create()`: Nest's parsers keep `req.rawBody`.
+    pub raw_body: bool,
+    /// `bodyParser` of `NestFactory.create()` (`false`: `init()` mounts no parsers).
+    pub body_parser: bool,
+    /// The `app.useStaticAssets()` calls the build read, by [`Call::Static`]'s index.
+    pub static_assets: Vec<serve_static::Options>,
 }
 
 struct State {
@@ -61,10 +71,15 @@ struct State {
     providers: Vec<Injected>,
     /// The sites that ran, in order.
     ran: Vec<u32>,
-    /// `app.enableCors()`, then the `cors` option of `NestFactory.create()` (mounted by
-    /// `init()`), each as the `cors` middleware reads its options.
-    cors: Vec<Cors>,
+    /// What the application mounted on Express, in call order (`app.enableCors()`,
+    /// body parsers, static files).
+    stages: Vec<Stage>,
+    /// The `cors` option of `NestFactory.create()` (mounted by `init()`), as the `cors`
+    /// middleware reads its options.
     cors_option: Option<Cors>,
+    raw_body: bool,
+    body_parser: bool,
+    static_assets: Vec<serve_static::Options>,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
 }
@@ -106,8 +121,11 @@ pub fn plan(plan: Plan) {
         container: None,
         providers: Vec::new(),
         ran: Vec::new(),
-        cors: Vec::new(),
+        stages: Vec::new(),
         cors_option: None,
+        raw_body: plan.raw_body,
+        body_parser: plan.body_parser,
+        static_assets: plan.static_assets,
         url: None,
     });
 }
@@ -206,14 +224,105 @@ pub fn enable_cors(options: Option<Value>) -> Result<Value, Thrown> {
                     .to_owned(),
             ));
         }
-        if let Some(cors) = cors {
-            state.cors.push(cors);
-        } else {
-            // A falsy `origin`: the middleware lets every request through unchanged.
-            state.cors.push(Cors::new(None));
-        }
+        // A falsy `origin`: the middleware lets every request through unchanged.
+        state
+            .stages
+            .push(Stage::Cors(cors.unwrap_or_else(|| Cors::new(None))));
         Ok(Value::Undefined)
     })
+}
+
+/// A layer the application mounts on Express: it runs before the router only when
+/// mounted before `app.listen()`.
+fn mount(what: &str, stage: Stage) -> Result<Value, Thrown> {
+    with(|state| {
+        if state.url.is_some() {
+            return Err(Thrown::unsupported(format!(
+                "{what} after `app.listen()` (Express mounts it after the router then)"
+            )));
+        }
+        state.stages.push(stage);
+        // Nest's `use*()` methods return the application.
+        Ok(app_value())
+    })
+}
+
+/// `app.set(setting, value)` (`enable`/`disable`: `true`/`false`), also on the Express
+/// instance.
+pub fn set(setting: Setting, value: &Value) -> Result<Value, Thrown> {
+    settings::set(setting, value)?;
+    // Express returns its application: the same value here.
+    Ok(app_value())
+}
+
+/// `app.useBodyParser(kind, options)` (`nest`: with Nest's `rawBody` option) or
+/// `app.use([mounts, ]express[kind](options))`.
+pub fn body_parser(
+    kind: Kind,
+    nest: bool,
+    mounts: Option<Value>,
+    options: Option<Value>,
+) -> Result<Value, Thrown> {
+    let raw_body = nest && with(|state| Ok(state.raw_body))?;
+    let parser = body::Parser::with_options(kind, &options.unwrap_or(Value::Undefined), raw_body)?;
+    let mounts = match mounts {
+        None => None,
+        Some(value) => Some(mount_paths(&value)?),
+    };
+    let what = if nest {
+        "`app.useBodyParser()`".to_owned()
+    } else {
+        format!("`app.use({}())`", kind.function_name())
+    };
+    mount(&what, Stage::Parser { parser, mounts })
+}
+
+/// The path (or paths) of `app.use(path, fn)`: plain paths only (no path-to-regexp
+/// syntax), which match as Express matches them.
+fn mount_paths(value: &Value) -> Result<Vec<String>, Thrown> {
+    let paths = match value {
+        Value::String(path) => vec![path.to_string_lossy()],
+        Value::Array(items) => {
+            let mut paths = Vec::new();
+            for item in items.borrow().iter() {
+                match item {
+                    Value::String(path) => paths.push(path.to_string_lossy()),
+                    _ => {
+                        return Err(Thrown::unsupported(
+                            "a path of `app.use()` that is no string".to_owned(),
+                        ));
+                    }
+                }
+            }
+            paths
+        }
+        _ => {
+            return Err(Thrown::unsupported(
+                "a path of `app.use()` that is no string".to_owned(),
+            ));
+        }
+    };
+    for path in &paths {
+        let plain = path.starts_with('/')
+            && path
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"/._~-".contains(&b));
+        if !plain {
+            return Err(Thrown::unsupported(format!(
+                "the path `{path}` of `app.use()`: only plain paths (no path-to-regexp syntax) are reproduced"
+            )));
+        }
+    }
+    Ok(paths)
+}
+
+/// `app.useStaticAssets(path, options)` (the build read it: `index`).
+pub fn static_assets(index: u32) -> Result<Value, Thrown> {
+    let options = with(|state| Ok(state.static_assets[index as usize].clone()))?;
+    mount(
+        "`app.useStaticAssets()`",
+        Stage::Layer(serve_static::express_static(&options)),
+    )
 }
 
 /// Whether the sites that ran are the build's, each once, in order; else the refusal.
@@ -252,7 +361,7 @@ pub fn listen(
     host: Option<Value>,
     callback: Option<js::function::Function>,
 ) -> Result<Value, Thrown> {
-    let (container, cors, signals) = with(|state| {
+    let (container, stages, signals) = with(|state| {
         if state.url.is_some() {
             return Err(Thrown::unsupported("a second `app.listen()`".to_owned()));
         }
@@ -260,12 +369,32 @@ pub fn listen(
             Thrown::unsupported("`app.listen()` before `NestFactory.create()`".to_owned())
         })?;
         check_sites(state).map_err(Thrown::unsupported)?;
-        let mut cors: Vec<Cors> = std::mem::take(&mut state.cors);
-        cors.extend(state.cors_option.take());
-        Ok((container, cors, state.shutdown_signals.take()))
+        let mut stages: Vec<Stage> = std::mem::take(&mut state.stages);
+        // `init()`: `applyOptions()` (the `cors` option), then, unless `bodyParser:
+        // false`, `registerParserMiddleware()`: Nest's JSON and urlencoded parsers, each
+        // unless a parser of that name (`jsonParser`, `urlencodedParser`) is mounted.
+        stages.extend(state.cors_option.take().map(Stage::Cors));
+        if state.body_parser {
+            for kind in [Kind::Json, Kind::Urlencoded] {
+                let applied = stages.iter().any(
+                    |stage| matches!(stage, Stage::Parser { parser, .. } if parser.kind == kind),
+                );
+                if !applied {
+                    stages.push(Stage::Parser {
+                        parser: body::Parser::new(kind, state.raw_body),
+                        mounts: None,
+                    });
+                }
+            }
+        }
+        Ok((container, stages, state.shutdown_signals.take()))
     })?;
     let routes = hook(|hooks| hooks.1.take(), "`app.listen()`")?;
-    if cors.len() > 1 {
+    let cors = stages
+        .iter()
+        .filter(|stage| matches!(stage, Stage::Cors(_)))
+        .count();
+    if cors > 1 {
         return Err(Thrown::unsupported(
             "CORS enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`)".to_owned(),
         ));
@@ -274,10 +403,9 @@ pub fn listen(
     if let Err(message) = container.init() {
         return Err(Thrown::error(message));
     }
-    let mut app = routes(&container).map_err(Thrown::unsupported)?;
-    if let Some(cors) = cors.into_iter().next() {
-        app = app.cors(cors);
-    }
+    let mut app = routes(&container)
+        .map_err(Thrown::unsupported)?
+        .stages(stages);
     // As the statement form: the line, then the start fails.
     let port = match Port::value(port).resolve() {
         Ok(port) => port,
@@ -381,6 +509,22 @@ pub enum Call {
         callback: bool,
     },
     Url,
+    /// `app.set(setting, value)`, `app.enable/disable(setting)` (the value `true` or
+    /// `false`), also on `app.getHttpAdapter().getInstance()`.
+    Set {
+        setting: Setting,
+    },
+    /// `app.useBodyParser(kind, options)` (`nest`) or `app.use([mounts, ]kind(options))`.
+    BodyParser {
+        kind: Kind,
+        nest: bool,
+        mounts: bool,
+        options: bool,
+    },
+    /// `app.useStaticAssets(path, options)`: [`Plan::static_assets`]`[index]`.
+    Static {
+        index: u32,
+    },
 }
 
 impl Call {
@@ -389,9 +533,13 @@ impl Call {
     pub fn arity(self) -> usize {
         match self {
             Call::Create { cors } => usize::from(cors),
-            Call::Get { .. } | Call::Site { .. } | Call::Url => 1,
+            Call::Get { .. } | Call::Site { .. } | Call::Url | Call::Static { .. } => 1,
             Call::EnableCors { options } => 1 + usize::from(options),
             Call::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
+            Call::Set { .. } => 2,
+            Call::BodyParser {
+                mounts, options, ..
+            } => 1 + usize::from(mounts) + usize::from(options),
         }
     }
 }
@@ -431,6 +579,25 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
         Call::Url => {
             next();
             url()
+        }
+        Call::Set { setting } => {
+            next();
+            set(setting, &next())
+        }
+        Call::BodyParser {
+            kind,
+            nest,
+            mounts,
+            options,
+        } => {
+            next();
+            let mounts = mounts.then(&mut next);
+            let options = options.then(&mut next);
+            body_parser(kind, nest, mounts, options)
+        }
+        Call::Static { index } => {
+            next();
+            static_assets(index)
         }
     }
 }

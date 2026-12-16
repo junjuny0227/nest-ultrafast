@@ -45,7 +45,7 @@ mod event_emitter;
 mod jwt;
 mod observe;
 mod passport;
-mod serve_static;
+pub(crate) mod serve_static;
 mod typeorm;
 
 use crate::{

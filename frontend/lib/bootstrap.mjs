@@ -6,13 +6,17 @@
 // values, see `isPure`), which the listen port and the statements after
 // `app.listen()` may read.
 
+import { createRequire } from 'node:module';
+import path from 'node:path';
+
 import ts from 'typescript';
 
 import { Code, DiagnosticBag } from './diagnostics.mjs';
-import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, findMethod, isAsync, isNestApplication, setBoot } from './handler.mjs';
+import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
-import { Problem, literal, objectEntries } from './packages/values.mjs';
+import { readStaticOptions } from './packages/serve-static.mjs';
+import { FsPathValue, Problem, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
 import { NEST_CORE, NEST_HELP, checkVersions, packageDirOf } from './versions.mjs';
 
@@ -758,6 +762,9 @@ function bodyStatementProblem(project, statement, appSymbol, context) {
  * reported by name.
  */
 function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
+  // `bodyParser` and `rawBody` are read where the bootstrap runs as application code,
+  // whose runtime mounts the parsers (`dynamicCors`).
+  const appOptions = {};
   const fail = (at, message) => {
     bag.at(at, Code.BOOTSTRAP, message, { help: OPTIONS_HELP });
     return null;
@@ -810,6 +817,11 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
       } else {
         instrument = read;
       }
+    } else if (dynamicCors && (key === 'bodyParser' || key === 'rawBody')) {
+      const value = literal(project, valueNode);
+      if (value instanceof Problem || typeof value !== 'boolean') {
+        ok = fail(valueNode, `\`${key}\` of \`NestFactory.create()\` must be \`true\` or \`false\` here`) ?? false;
+      } else appOptions[key] = value;
     } else if (Object.hasOwn(EITHER_VALUE, key)) {
       const value = literal(project, valueNode);
       if (value instanceof Problem || typeof value !== 'boolean') {
@@ -829,7 +841,7 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
       ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
     }
   }
-  return ok ? { instrument, cors, logger, bufferLogs, corsNode } : null;
+  return ok ? { instrument, cors, logger, bufferLogs, corsNode, ...appOptions } : null;
 }
 
 const CORS_HELP =
@@ -1742,13 +1754,8 @@ const APP_HELP =
   'the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them';
 /** Why a method of the application is not supported, for the slices of M15 that add them. */
 const LATER = {
-  use: 'Express middleware (`app.use()`) is not supported yet: it runs code of npm packages or of the application (M15 B4: application functions, helmet, cookie-parser)',
-  set: 'Express settings (`app.set()`) are not reproduced yet (M15 B2)',
-  enable: 'Express settings (`app.enable()`) are not reproduced yet (M15 B2)',
-  disable: 'Express settings (`app.disable()`) are not reproduced yet (M15 B2)',
-  useBodyParser: '`app.useBodyParser()` is not supported yet (M15 B2)',
-  useStaticAssets: '`app.useStaticAssets()` is not supported yet (M15 B2; `ServeStaticModule` of @nestjs/serve-static is)',
-  getHttpAdapter: 'the Express instance (`app.getHttpAdapter()`) is not exposed: nest-ultrafast reproduces what Nest does with it, not Express itself (its settings: M15 B2)',
+  use: 'Express middleware (`app.use()`) is not supported yet: it runs code of npm packages or of the application (M15 B4: application functions, helmet, cookie-parser); the body parsers of express and body-parser (`app.use([path, ]json(options))`) are',
+  getHttpAdapter: 'the HTTP adapter is supported as `app.getHttpAdapter().getInstance()`, the Express instance, for its settings (`set`, `enable`, `disable`); nest-ultrafast reproduces what Nest does with it, not the adapter itself',
   getHttpServer: 'the HTTP server (`app.getHttpServer()`) is not exposed',
   resolve: '`app.resolve()` of a provider is not supported yet (the application\'s own LoggerService: M15 B3)',
 };
@@ -1775,6 +1782,11 @@ function readBootstrapCode(project, bag) {
     shutdownHooks: [],
     appGets: context.appGets,
     getOf: new Map(),
+    rawBody: false,
+    bodyParser: true,
+    staticAssets: [],
+    staticOf: new Map(),
+    expressChecked: new Set(),
   };
   setBoot(bootRegistry(project, bag, state));
   const statements = [];
@@ -1849,6 +1861,9 @@ function readBootstrapCode(project, bag) {
     appGets: state.appGets,
     entry: entry?.id ?? '#entry',
     sites: state.sites,
+    rawBody: state.rawBody,
+    bodyParser: state.bodyParser,
+    staticAssets: state.staticAssets,
   };
 }
 
@@ -1935,6 +1950,47 @@ function isPromiseLike(checker, node) {
   return ['Promise', 'PromiseLike'].includes(symbol?.name);
 }
 
+const EXPRESS_HELP =
+  "nest-ultrafast reproduces the Express settings `trust proxy` (`true`, a hop count, an address list), `x-powered-by`, `etag` (`true`, `false`, 'weak', 'strong') and `query parser` (`true`, `false`, 'simple') set with `app.set(name, value)`, `app.enable(name)` or `app.disable(name)`, also on `app.getHttpAdapter().getInstance()`";
+const BODY_HELP =
+  "`app.useBodyParser(type, options)` takes 'json', 'urlencoded', 'text' or 'raw', and `app.use([path, ]parser)` a parser of express or body-parser (`json()`, `urlencoded()`, `text()`, `raw()`); their options `limit`, `inflate`, `strict`, `extended`, `parameterLimit`, `depth` and `defaultCharset` are read where the code computes them";
+const STATIC_HELP =
+  '`app.useStaticAssets(path, { prefix, ...options })` takes a path known when the application is built (a string, or `join`/`resolve` of `__dirname` or `process.cwd()`), a plain `prefix`, and the options of `express.static` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge` in milliseconds, `immutable`, `acceptRanges`)';
+/** The settings `settings.rs` reproduces, by Express's name. */
+const EXPRESS_SETTINGS = { 'trust proxy': 'trustProxy', 'x-powered-by': 'xPoweredBy', etag: 'etag', 'query parser': 'queryParser' };
+/** Why other settings Express reads are not reproduced. */
+const SETTING_WHY = {
+  'case sensitive routing': 'routes are matched as Nest registers them by default, which the binary fixes when it is built',
+  'strict routing': 'routes are matched as Nest registers them by default, which the binary fixes when it is built',
+  'json spaces': "`res.json()`'s formatting is Express's default in the binary",
+  'json replacer': "`res.json()`'s formatting is Express's default in the binary",
+  'json escape': "`res.json()`'s formatting is Express's default in the binary",
+  'jsonp callback name': '`res.jsonp()` is not supported',
+  'subdomain offset': '`req.subdomains` is not supported',
+  env: "Express's `env` changes its own error pages, which Nest's handlers replace, and nothing else the binary reproduces; it is not supported",
+  views: 'views (`res.render()`) are not supported',
+  'view engine': 'views (`res.render()`) are not supported',
+  'view cache': 'views (`res.render()`) are not supported',
+};
+const BODY_PARSERS = ['json', 'urlencoded', 'text', 'raw'];
+/** What the body parsers of Express 5 and the `trust proxy` setting run: ported in the runtime (body.rs, settings.rs). */
+const EXPRESS_LAYER = [
+  ['body-parser', '>=2.4.0 <3.0.0', 'express'],
+  ['bytes', '>=3.1.2 <4.0.0', 'body-parser'],
+  ['raw-body', '>=3.0.2 <4.0.0', 'body-parser'],
+  ['qs', '>=6.17.2 <7.0.0', 'body-parser'],
+  ['proxy-addr', '>=2.0.8 <3.0.0', 'express'],
+  ['forwarded', '>=0.2.0 <0.3.0', 'proxy-addr'],
+  ['ipaddr.js', '>=1.9.1 <2.0.0', 'proxy-addr'],
+];
+/** What `express.static` runs: serve-static over send (runtime packages/serve_static). */
+const EXPRESS_STATIC = [
+  ['serve-static', '>=2.2.1 <3.0.0', 'express'],
+  ['send', '>=1.2.1 <2.0.0', 'serve-static'],
+  ['mime-types', '3.0.2', 'send'],
+  ['mime-db', '1.54.0', 'mime-types'],
+];
+
 /**
  * What `NestFactory.create()` and the methods of the application compile to (the
  * handler compiler asks, `bootCall`), recording what the build fixes in `state`.
@@ -1980,6 +2036,141 @@ function bootRegistry(project, bag, state) {
     state.getOf.set(call, got);
     return got;
   };
+  // M15 B2: Express's settings, body parsers and static files.
+  /** The versions of what Express runs for these, from `from` (a file): checked once per package. */
+  const checkExpress = (node, pkg, list, from = null) => {
+    let dir;
+    try {
+      // Nest's own Express (`from` null), or the package a file of the application imports.
+      const start = from ?? createRequire(project.entryFile.fileName).resolve('@nestjs/platform-express/package.json');
+      dir = path.dirname(createRequire(start).resolve(`${pkg}/package.json`));
+    } catch {
+      throw refuse(node, `\`${pkg}\` is not installed where Node would load it from`, NEST_HELP);
+    }
+    const key = `${dir}:${list === EXPRESS_STATIC ? 'static' : 'layer'}`;
+    if (state.expressChecked.has(key)) return;
+    state.expressChecked.add(key);
+    const runtime = pkg === 'body-parser' ? list.filter(([name]) => !['body-parser', 'proxy-addr', 'forwarded', 'ipaddr.js'].includes(name)) : list;
+    const problem = checkVersions({ specifier: pkg, versions: [pkg === 'express' ? '>=5.3.0 <6.0.0' : '>=2.4.0 <3.0.0'], runtime }, dir);
+    if (problem) throw refuse(node, problem, NEST_HELP);
+  };
+  /** `app.getHttpAdapter()`: the application it is called on, else null. */
+  const adapterOfApp = (node) => {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'getHttpAdapter' || node.arguments.length > 0) return null;
+    const app = unwrap(node.expression.expression);
+    return isNestApplication(checker, app) ? app : null;
+  };
+  /** `app.getHttpAdapter().getInstance()`: the application, else null. */
+  const instanceCall = (node) => {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== 'getInstance') return null;
+    return adapterOfApp(node.expression.expression);
+  };
+  /** A function's parameter that takes the Express instance (`server: Express`). */
+  const expressParameter = (call, index) => {
+    const declaration = checker.getResolvedSignature(call)?.getDeclaration();
+    const parameter = declaration?.parameters?.[index];
+    return Boolean(parameter && isExpressApplication(checker, parameter.name));
+  };
+  const INSTANCE_USES = 'the Express instance (`app.getHttpAdapter().getInstance()`) is supported as the receiver of `set()`, `enable()` and `disable()`, in a `const` used so, and as an argument for a parameter typed `Express`';
+  /** Every use of `symbol` in `scope` is one the binary reproduces (`instance.set(...)`, an argument for an `Express` parameter). */
+  const checkUses = (symbol, scope, declared) => {
+    if (state.expressChecked.has(symbol)) return;
+    state.expressChecked.add(symbol);
+    const visit = (n) => {
+      if (ts.isIdentifier(n) && n !== declared && resolveSymbol(checker, n) === symbol) {
+        let use = n;
+        while (ts.isParenthesizedExpression(use.parent) || ts.isAsExpression(use.parent) || ts.isNonNullExpression(use.parent)) use = use.parent;
+        const parent = use.parent;
+        const called = ts.isPropertyAccessExpression(parent) && parent.expression === use && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+        const passed = ts.isCallExpression(parent) && parent.arguments.includes(use) && expressParameter(parent, parent.arguments.indexOf(use));
+        if (!called && !passed) throw refuse(n, INSTANCE_USES, EXPRESS_HELP);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(scope);
+  };
+  /** Whether `node` is the Express instance; checks the uses of the name it is read from. */
+  const isInstance = (node) => {
+    node = unwrap(node);
+    if (instanceCall(node)) return true;
+    if (!ts.isIdentifier(node)) return false;
+    const symbol = resolveSymbol(checker, node);
+    const declaration = symbol?.valueDeclaration;
+    if (!declaration) return false;
+    if (ts.isVariableDeclaration(declaration) && declaration.initializer && instanceCall(declaration.initializer)) return true;
+    if (ts.isParameter(declaration) && isExpressApplication(checker, declaration.name)) {
+      checkUses(symbol, declaration.parent, declaration.name);
+      return true;
+    }
+    return false;
+  };
+  /** `app.set(name, value)`, `app.enable(name)`, `app.disable(name)` on `app` (IR). */
+  const setting = (compiler, node, method, app) => {
+    const args = node.arguments;
+    const [nameNode, valueNode] = args;
+    if (!nameNode) throw refuse(node, `\`${method}()\` takes the name of a setting`, EXPRESS_HELP);
+    const name = constantString(checker, nameNode);
+    if (name === null) throw refuse(nameNode, `the name of an Express setting must be known when the application is built here`, EXPRESS_HELP);
+    if (method === 'set' && args.length === 1) throw refuse(node, `\`set('${name}')\` reads the setting: reading Express settings is not supported`, EXPRESS_HELP);
+    if (args.length > (method === 'set' ? 2 : 1)) throw refuse(args[method === 'set' ? 2 : 1], `\`${method}()\` takes ${method === 'set' ? 'a name and a value' : 'the name of a setting'}`, EXPRESS_HELP);
+    const id = EXPRESS_SETTINGS[name];
+    if (!id) throw refuse(nameNode, `the Express setting '${name}' is not reproduced: ${SETTING_WHY[name] ?? 'Express reads only its own settings, and nest-ultrafast reproduces `trust proxy`, `x-powered-by`, `etag` and `query parser`'}`, EXPRESS_HELP);
+    let value;
+    if (method === 'set') {
+      const raw = unwrap(valueNode);
+      if (ts.isArrowFunction(raw) || ts.isFunctionExpression(raw)) {
+        throw refuse(valueNode, `a function as the Express setting '${name}' is not supported: Express would call it for every request`, EXPRESS_HELP);
+      }
+      if (id === 'queryParser' && constantString(checker, valueNode) === 'extended') {
+        throw refuse(valueNode, "`query parser` 'extended' is not supported yet: Express then parses `req.query` with qs (nested objects and arrays), which is not reproduced; its default 'simple' and `false` are", EXPRESS_HELP);
+      }
+      value = compiler.expression(valueNode);
+    } else value = { kind: 'bool', value: method === 'enable' };
+    checkExpress(node, 'express', EXPRESS_LAYER);
+    return { kind: 'boot', call: { kind: 'set', setting: id }, args: [app, value] };
+  };
+  /** `json(options)` of express or body-parser (also `express.json`, `bodyParser.json`): `{ call, kind, pkg }`, else null. */
+  const bodyParserCall = (node) => {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node)) return null;
+    const exported = packageExport(checker, unwrap(node.expression), ['@types/express', '@types/body-parser', '@types/express-serve-static-core']);
+    if (!exported || !BODY_PARSERS.includes(exported.name)) return null;
+    return { call: node, kind: exported.name, pkg: exported.pkg === '@types/body-parser' ? 'body-parser' : 'express' };
+  };
+  /** `app.useStaticAssets(path, options)`: its index in `state.staticAssets`. */
+  const staticAssets = (node) => {
+    if (state.staticOf.has(node)) return state.staticOf.get(node);
+    const [pathNode, optionsNode, ...more] = node.arguments;
+    if (!pathNode || more.length > 0) throw refuse(more[0] ?? node, '`app.useStaticAssets()` takes a path and an options object here', STATIC_HELP);
+    if (ts.isObjectLiteralExpression(unwrap(pathNode))) {
+      throw refuse(pathNode, "`app.useStaticAssets(options)` with one options object is the Fastify adapter's form: nest-ultrafast reproduces Nest on Express", STATIC_HELP);
+    }
+    const root = literal(project, pathNode);
+    if (root instanceof Problem) throw refuse(root.node, `the path of \`app.useStaticAssets()\`: ${root.message} (it must be known when the application is built)`, STATIC_HELP);
+    if (!(typeof root === 'string' || root instanceof FsPathValue) || root === '') throw refuse(pathNode, 'the path of `app.useStaticAssets()` must be a non-empty string or path here', STATIC_HELP);
+    const options = { rootPath: fsPath(project, root), useGlobalPrefix: false, exclude: [] };
+    if (optionsNode) {
+      const entries = objectEntries(project, optionsNode);
+      if (entries instanceof Problem) throw refuse(entries.node, `the options of \`app.useStaticAssets()\` ${entries.message}`, STATIC_HELP);
+      for (const entry of entries.filter((e) => e.key === 'prefix')) {
+        const prefix = literal(project, entry.node);
+        if (prefix instanceof Problem || typeof prefix !== 'string' || !(prefix === '' || /^(?:\/[A-Za-z0-9._~-]+)*\/?$/.test(prefix))) {
+          throw refuse(entry.node, "`prefix` must be a plain path such as '/static' here (no path-to-regexp syntax)", STATIC_HELP);
+        }
+        if (prefix) options.serveRoot = prefix;
+      }
+      const problems = [];
+      const read = readStaticOptions({ project, report: (at, message) => problems.push([at, message]) }, optionsNode, { skip: ['prefix'], label: 'options' });
+      if (problems.length > 0) throw refuse(problems[0][0], problems[0][1], STATIC_HELP);
+      Object.assign(options, read);
+    }
+    checkExpress(node, 'express', EXPRESS_STATIC);
+    state.staticOf.set(node, state.staticAssets.length);
+    state.staticAssets.push(options);
+    return state.staticAssets.length - 1;
+  };
   const isAppGet = (node) => {
     node = unwrap(node);
     if (ts.isAwaitExpression(node)) node = unwrap(node.expression);
@@ -2020,9 +2211,43 @@ function bootRegistry(project, bag, state) {
         state.instrument = read.instrument;
         state.logger = read.logger;
         state.bufferLogs = read.bufferLogs;
+        state.rawBody = read.rawBody ?? false;
+        state.bodyParser = read.bodyParser ?? true;
         corsNode = read.corsNode;
       }
       return { kind: 'boot', call: { kind: 'create', cors: Boolean(corsNode) }, args: corsNode ? [compiler.expression(corsNode)] : [] };
+    },
+    /**
+     * A call on `app.getHttpAdapter().getInstance()` (the Express instance, which is
+     * the application's value here) or `getInstance()` itself; null for other calls.
+     */
+    expressCall(compiler, node, receiver, method) {
+      const app = method === 'getInstance' ? adapterOfApp(receiver) : null;
+      if (app) {
+        if (node.arguments.length > 0) throw refuse(node.arguments[0], '`getInstance()` takes no arguments', EXPRESS_HELP);
+        // Where the instance goes: a call's receiver, a `const`, or an `Express` parameter.
+        let use = node;
+        while (ts.isParenthesizedExpression(use.parent) || ts.isAsExpression(use.parent) || ts.isNonNullExpression(use.parent)) use = use.parent;
+        const parent = use.parent;
+        const called = ts.isPropertyAccessExpression(parent) && parent.expression === use && ts.isCallExpression(parent.parent) && parent.parent.expression === parent;
+        const passed = ts.isCallExpression(parent) && parent.arguments.includes(use) && expressParameter(parent, parent.arguments.indexOf(use));
+        const constant = ts.isVariableDeclaration(parent) && parent.initializer === use && ts.isIdentifier(parent.name) && parent.parent.flags & ts.NodeFlags.Const;
+        if (constant) {
+          const scope = ts.findAncestor(parent, (n) => ts.isBlock(n) || ts.isSourceFile(n));
+          checkUses(resolveSymbol(checker, parent.name), scope, parent.name);
+        } else if (!called && !passed) {
+          throw refuse(node, INSTANCE_USES, EXPRESS_HELP);
+        }
+        return compiler.expression(app);
+      }
+      if (!isInstance(receiver)) {
+        if (adapterOfApp(receiver)) {
+          throw refuse(node, `the HTTP adapter's \`${method}()\` is not supported: nest-ultrafast reproduces \`app.getHttpAdapter().getInstance()\` and the Express instance's settings`, EXPRESS_HELP);
+        }
+        return null;
+      }
+      if (['set', 'enable', 'disable'].includes(method)) return setting(compiler, node, method, compiler.expression(receiver));
+      throw refuse(node, method === 'use' ? `the Express instance's \`use()\`: ${LATER.use}` : `the Express instance's \`${method}()\` is not supported: nest-ultrafast reproduces its settings (\`set\`, \`enable\`, \`disable\`)`, EXPRESS_HELP);
     },
     gotProvider(compiler, initializer) {
       const call = isAppGet(initializer);
@@ -2109,6 +2334,33 @@ function bootRegistry(project, bag, state) {
         case 'flushLogs':
           if (args.length > 0) throw refuse(args[0], '`app.flushLogs()` takes no arguments');
           return { kind: 'flushLogs' };
+        case 'set':
+        case 'enable':
+        case 'disable':
+          return setting(compiler, node, method, app());
+        case 'useBodyParser': {
+          const [typeNode, optionsNode, ...more] = args;
+          const type = typeNode ? constantString(checker, typeNode) : null;
+          if (!BODY_PARSERS.includes(type)) {
+            throw refuse(typeNode ?? node, "`app.useBodyParser()` takes 'json', 'urlencoded', 'text' or 'raw' here (known when the application is built): Express has no other parser", BODY_HELP);
+          }
+          if (more.length > 0) throw refuse(more[0], '`app.useBodyParser()` takes a parser type and its options', BODY_HELP);
+          checkExpress(node, 'express', EXPRESS_LAYER);
+          return boot({ kind: 'bodyParser', parser: type, nest: true, mounts: false, options: Boolean(optionsNode) }, optionsNode ? [compiler.expression(optionsNode)] : []);
+        }
+        case 'use': {
+          // `app.use([path, ]json(options))`: a body parser of express or body-parser.
+          const parser = args.length >= 1 && args.length <= 2 ? bodyParserCall(args.at(-1)) : null;
+          if (!parser) throw refuse(node, `\`app.use()\`: ${LATER.use}`);
+          const options = parser.call.arguments;
+          if (options.length > 1 || options.some((o) => ts.isSpreadElement(o))) throw refuse(parser.call, `\`${parser.kind}()\` takes one options object here`, BODY_HELP);
+          const values = args.length === 2 ? [compiler.expression(args[0])] : [];
+          if (options.length === 1) values.push(compiler.expression(options[0]));
+          checkExpress(parser.call, parser.pkg, EXPRESS_LAYER, parser.call.getSourceFile().fileName);
+          return boot({ kind: 'bodyParser', parser: parser.kind, nest: false, mounts: args.length === 2, options: options.length === 1 }, values);
+        }
+        case 'useStaticAssets':
+          return boot({ kind: 'static', index: staticAssets(node) }, []);
         default: {
           const why = LATER[method] ?? APP_METHODS[method];
           throw refuse(node, why ? `\`app.${method}()\`: ${why}` : `\`app.${method}()\` is not supported yet`);

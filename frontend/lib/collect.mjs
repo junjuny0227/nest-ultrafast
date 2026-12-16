@@ -40,7 +40,7 @@ const ROUTE_DECORATORS = new Map([
   ['Delete', 'DELETE'],
 ]);
 
-const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers']);
+const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers', 'Ip']);
 /** `@Req()`/`@Request()` and `@Res()`/`@Response()` of @nestjs/common. */
 const REQUEST_DECORATORS = new Map([
   ['Req', 'Req'],
@@ -1924,6 +1924,8 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
 
   if (custom) return readCustomParam(reader, parameter, decorator, custom, name, host, routePipes);
   const args = [...decorator.args];
+  // `@Ip()`: `req.ip`, which Nest pipes not.
+  if (kind === 'Ip' && args.length > 0) return fail(args[0], '`@Ip()` takes no arguments');
   let key = null;
   if (args.length > 0 && stringLiteral(args[0]) !== null) {
     key = stringLiteral(args.shift());
@@ -1944,7 +1946,7 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
     pipes.push(pipe);
   }
   const { declaration, ...metatype } = reader.metatype(host, parameter);
-  if (declaration && kind !== 'Headers') {
+  if (declaration && kind !== 'Headers' && kind !== 'Ip') {
     reader.typedParams.push({ node: parameter, declaration, pipes: [...routePipes, ...pipes] });
   }
   return { symbol: resolveSymbol(checker, parameter.name), ir: { name, decorator: kind, key, pipes, metatype } };

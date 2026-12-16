@@ -900,7 +900,10 @@ impl<'a> Lowering<'a> {
                 // none for `@Headers()`, `@Req()` and `@Res()`, which Nest does not pipe.
                 let pipes = if matches!(
                     param.decorator,
-                    ParamDecorator::Headers | ParamDecorator::Req | ParamDecorator::Res
+                    ParamDecorator::Headers
+                        | ParamDecorator::Ip
+                        | ParamDecorator::Req
+                        | ParamDecorator::Res
                 ) {
                     Vec::new()
                 } else {
@@ -934,6 +937,8 @@ impl<'a> Lowering<'a> {
                         },
                         lir::ParamType::Headers,
                     ),
+                    // `req.ip`; Nest pipes no `@Ip()`.
+                    ParamDecorator::Ip => (lir::Extract::Ip, lir::ParamType::Custom),
                     // `metadata.type` is `custom` for both (`ParamsTokenFactory`); no
                     // pipe reads it.
                     ParamDecorator::Req => (lir::Extract::Request, lir::ParamType::Custom),
@@ -1133,6 +1138,9 @@ impl<'a> Lowering<'a> {
                 None => None,
             },
             sites: b.sites.clone(),
+            raw_body: b.raw_body,
+            no_body_parser: b.body_parser == Some(false),
+            static_assets: b.static_assets.clone(),
         })
     }
 

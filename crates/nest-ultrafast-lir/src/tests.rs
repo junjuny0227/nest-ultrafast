@@ -81,6 +81,9 @@ fn program() -> Program {
             failure_handler: None,
             entry: None,
             sites: Vec::new(),
+            raw_body: false,
+            no_body_parser: false,
+            static_assets: Vec::new(),
         },
         graph: Graph {
             classes: vec![ClassDef {

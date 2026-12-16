@@ -92,6 +92,13 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             .as_ref()
             .map(|signals| signals.iter().map(String::as_str).collect()),
         start_failure: bootstrap.start_failure.map(|failure| failure.status),
+        raw_body: bootstrap.raw_body,
+        body_parser: !bootstrap.no_body_parser,
+        static_assets: bootstrap
+            .static_assets
+            .iter()
+            .map(|options| crate::packages::serve_static::options(options.clone()))
+            .collect(),
     });
     let outcome = {
         let _realm = nest_ultrafast_runtime::realm::enter();
@@ -396,6 +403,7 @@ fn extract(
         lir::Extract::Body { name: None } => Box::new(|req: &Request| req.body()),
         lir::Extract::Header { name } => Box::new(move |req: &Request| req.header(name)),
         lir::Extract::Headers => Box::new(|req: &Request| req.headers()),
+        lir::Extract::Ip => Box::new(|req: &Request| req.ip()),
         lir::Extract::Request => Box::new(|req: &Request| req.js_object()),
         lir::Extract::Response => return pipeline::Extract::Response,
         // `factory(data, ctx)`: the context is no value, the frame holds it.
@@ -905,6 +913,9 @@ mod tests {
                 failure_handler: None,
                 entry: None,
                 sites: Vec::new(),
+                raw_body: false,
+                no_body_parser: false,
+                static_assets: Vec::new(),
             },
             graph: lir::Graph {
                 classes: vec![

@@ -215,6 +215,17 @@ fn engine_options(options: &Options) -> engine::Options {
     }
 }
 
+/// `app.useStaticAssets()`'s options ([`nest_ultrafast_lir::Bootstrap::static_assets`])
+/// as runtime code, every path in full.
+pub(crate) fn static_options_code(options: &engine::Options) -> String {
+    options_code(options)
+        .replace("FsPath::", "nest_ultrafast_runtime::packages::FsPath::")
+        .replace(
+            "packages::serve_static::",
+            "nest_ultrafast_runtime::packages::serve_static::",
+        )
+}
+
 /// `serve_static::Options { ... }` with the fields the application set.
 fn options_code(options: &engine::Options) -> String {
     let mut fields = Vec::new();

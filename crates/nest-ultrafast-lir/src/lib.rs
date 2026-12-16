@@ -197,6 +197,16 @@ pub struct Bootstrap {
     /// source order: each must run once, in this order, before `app.listen()`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<BootSite>,
+    /// `rawBody: true` of `NestFactory.create()`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub raw_body: bool,
+    /// `bodyParser: false` of `NestFactory.create()`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_body_parser: bool,
+    /// What each `app.useStaticAssets(path, options)` mounts ([`BootCall::Static`]):
+    /// `rootPath` is the path, `serveRoot` the prefix.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub static_assets: Vec<packages::serve_static::Options>,
 }
 
 /// A call of the bootstrap's code whose effect the build fixed ([`Bootstrap::sites`]).
@@ -229,6 +239,42 @@ pub enum BootCall {
     Listen { host: bool, callback: bool },
     /// `app.getUrl()`: pops the application.
     Url,
+    /// `app.set(setting, value)`, `app.enable/disable(setting)` (the value `true` or
+    /// `false`), also on `app.getHttpAdapter().getInstance()`: pops the value and the
+    /// application.
+    Set { setting: ExpressSetting },
+    /// `app.useBodyParser(parser, options)` (`nest`: with Nest's `rawBody`) or
+    /// `app.use([path, ]json(options))`: pops the options (with `options`), the path (with
+    /// `mounts`) and the application.
+    BodyParser {
+        parser: BodyParserKind,
+        nest: bool,
+        mounts: bool,
+        options: bool,
+    },
+    /// `app.useStaticAssets(path, options)`: [`Bootstrap::static_assets`]`[index]`; pops
+    /// the application.
+    Static { index: u32 },
+}
+
+/// An Express setting [`BootCall::Set`] sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ExpressSetting {
+    TrustProxy,
+    XPoweredBy,
+    Etag,
+    QueryParser,
+}
+
+/// A parser of body-parser ([`BootCall::BodyParser`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BodyParserKind {
+    Json,
+    Urlencoded,
+    Text,
+    Raw,
 }
 
 impl BootCall {
@@ -236,9 +282,16 @@ impl BootCall {
     pub fn arity(&self) -> usize {
         match *self {
             BootCall::Create { cors } => usize::from(cors),
-            BootCall::Get { .. } | BootCall::Site { .. } | BootCall::Url => 1,
+            BootCall::Get { .. }
+            | BootCall::Site { .. }
+            | BootCall::Url
+            | BootCall::Static { .. } => 1,
             BootCall::EnableCors { options } => 1 + usize::from(options),
             BootCall::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
+            BootCall::Set { .. } => 2,
+            BootCall::BodyParser {
+                mounts, options, ..
+            } => 1 + usize::from(mounts) + usize::from(options),
         }
     }
 }
@@ -665,6 +718,8 @@ pub enum Extract {
     Header { name: String },
     /// `req.headers`
     Headers,
+    /// `@Ip()`: `req.ip` (Express's getter, under the `trust proxy` setting).
+    Ip,
     /// `@Req()`: the request object (the one `getRequest()` gives guards).
     Request,
     /// `@Res()`: the response object.

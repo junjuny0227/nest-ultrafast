@@ -287,7 +287,7 @@ impl Cors {
         }
         headers.set("Access-Control-Expose-Headers", &self.exposed_headers);
         if preflight && !self.preflight_continue {
-            let mut all = vec![("X-Powered-By".to_owned(), "Express".to_owned())];
+            let mut all = crate::settings::init_headers();
             all.extend(headers.0);
             all.push(("Content-Length".to_owned(), "0".to_owned()));
             return Applied::Answered(Outgoing {
@@ -386,6 +386,7 @@ mod tests {
                 .iter()
                 .map(|(n, v)| ((*n).to_owned(), JsString::from(*v)))
                 .collect(),
+            remote_address: None,
         }
     }
 

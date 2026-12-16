@@ -362,6 +362,9 @@ pub struct App {
     pub(crate) not_found: NotFound,
     /// Middleware that modules register in `onModuleInit`, in Nest's hook order.
     pub(crate) layers: Vec<Box<dyn Layer>>,
+    /// What Express runs before the router, when the bootstrap's code mounted it
+    /// ([`crate::boot`]); else [`crate::dispatch::default_stages`] of `cors`.
+    pub(crate) stages: Option<Vec<crate::dispatch::Stage>>,
 }
 
 /// `app.enableShutdownHooks()`: the container whose hooks run, and the signals.
@@ -385,7 +388,14 @@ impl App {
             shutdown: None,
             not_found: NotFound::Nest,
             layers: Vec::new(),
+            stages: None,
         }
+    }
+
+    /// What runs before the router, in order (the bootstrap's code mounted it).
+    pub(crate) fn stages(mut self, stages: Vec<crate::dispatch::Stage>) -> Self {
+        self.stages = Some(stages);
+        self
     }
 
     /// `app.setGlobalPrefix(prefix, { exclude })` for requests no route matches: Nest

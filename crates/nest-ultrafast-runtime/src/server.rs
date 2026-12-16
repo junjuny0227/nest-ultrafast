@@ -26,9 +26,9 @@ use tokio::{sync::watch, task::JoinSet};
 use crate::{
     App, Route,
     app::{Shutdown, StartFailure},
-    cors::{self, Cors},
+    cors,
     di::ShutdownPhase,
-    dispatch::{self, Dispatched, NotFound},
+    dispatch::{self, Dispatched, NotFound, Stage},
     express::RequestHead,
     js::JsString,
     middleware::Layer,
@@ -55,8 +55,11 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()>
                 );
             }
         }
+        let stages = app
+            .stages
+            .unwrap_or_else(|| dispatch::default_stages(app.cors));
         accept_loop(
-            Arc::new((app.routes, app.layers, app.not_found, app.cors)),
+            Arc::new((app.routes, app.layers, app.not_found, stages)),
             listener,
             app.shutdown,
         )
@@ -75,8 +78,11 @@ pub(crate) fn start(app: App, port: u16, host: Option<String>) -> io::Result<Str
     let listener = crate::io::block_on(bind(port, host.as_deref()))?;
     eprintln!("nest-ultrafast: listening on port {port}");
     let url = format!("http://{}", url_host(listener.local_addr()?));
+    let stages = app
+        .stages
+        .unwrap_or_else(|| dispatch::default_stages(app.cors));
     let task = crate::io::runtime().spawn(accept_loop(
-        Arc::new((app.routes, app.layers, app.not_found, app.cors)),
+        Arc::new((app.routes, app.layers, app.not_found, stages)),
         listener,
         app.shutdown,
     ));
@@ -100,7 +106,7 @@ pub(crate) fn served() -> Option<io::Result<()>> {
     )
 }
 
-type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound, Option<Cors>);
+type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound, Vec<Stage>);
 
 async fn accept_loop(
     routes: Arc<Routes>,
@@ -116,7 +122,10 @@ async fn accept_loop(
     let received = loop {
         tokio::select! {
             accepted = listener.accept() => {
-                let (stream, _) = accepted?;
+                let (stream, peer) = accepted?;
+                // `req.socket.remoteAddress`: Node writes an IPv4-mapped peer of a
+                // dual-stack socket as `::ffff:a.b.c.d`, as Rust does.
+                let remote = peer.ip().to_string();
                 let routes = Arc::clone(&routes);
                 let mut closed = closed.clone();
                 connections.spawn(async move {
@@ -125,7 +134,10 @@ async fn accept_loop(
                     let service = service_fn(move |request| {
                         let routes = Arc::clone(&routes);
                         let armed = Arc::clone(&armed);
-                        async move { Ok::<_, Infallible>(respond(&routes, request, &armed).await) }
+                        let remote = remote.clone();
+                        async move {
+                            Ok::<_, Infallible>(respond(&routes, request, &armed, remote).await)
+                        }
                     });
                     // A broken connection only ends that connection, as in Node.
                     let connection = http1::Builder::new()
@@ -198,21 +210,19 @@ async fn respond(
     routes: &Routes,
     request: Request<Incoming>,
     armed: &AtomicBool,
+    remote: String,
 ) -> Response<Full<Bytes>> {
     let (parts, incoming) = request.into_parts();
-    let head = request_head(&parts);
+    let mut head = request_head(&parts);
+    head.remote_address = Some(remote);
     // The body parsers read the whole body; a body that breaks off is treated as empty.
     let body = match incoming.collect().await {
         Ok(collected) => collected.to_bytes(),
         Err(_) => Bytes::new(),
     };
-    // The `cors` middleware runs before the body parsers and the routes.
-    let set_by_cors = match routes.3.as_ref().map(|cors| cors.apply(&head)) {
-        Some(cors::Applied::Answered(outgoing)) => return response(outgoing, armed),
-        Some(cors::Applied::Next(headers)) => headers,
-        None => Vec::new(),
-    };
-    let mut outgoing = match dispatch::start(&routes.0, &routes.1, &routes.2, &head, &body) {
+    let (dispatched, set_by_cors) =
+        dispatch::start(&routes.0, &routes.1, &routes.2, &routes.3, &head, &body);
+    let mut outgoing = match dispatched {
         Dispatched::Ready(outgoing) => outgoing,
         // The handler waits for a timer; the realm is free meanwhile.
         Dispatched::Pending(reply) => reply
@@ -263,6 +273,7 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
                 )
             })
             .collect(),
+        remote_address: None,
     }
 }
 

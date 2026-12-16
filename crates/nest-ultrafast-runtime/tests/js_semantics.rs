@@ -10,7 +10,7 @@ use std::{
 };
 
 use nest_ultrafast_runtime::{
-    body::{self, Parsed},
+    body::{self, Outcome},
     js::{self, JsString, Object, Value, json, number, uri},
     querystring,
 };
@@ -725,30 +725,54 @@ fn urlencoded_bodies_match_body_parser() {
         .into_iter()
         .filter(|s| !s.contains('[') && !s.to_ascii_lowercase().contains("%5b"))
         .collect();
-    let expected = node(
-        &format!(
-            "{PRELUDE}const qs = require('qs'); out(input.map((s) => {{ if (!s.length) return units('{{}}'); const count = s.split('&').length; return units(JSON.stringify(qs.parse(s, {{ allowPrototypes: true, arrayLimit: Math.max(100, count), depth: 32, parameterLimit: 1000, strictDepth: true }}))); }}));"
-        ),
-        &json!(corpus),
-    );
-    for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
-        let parsed = body::parse(
-            Some(&JsString::from("application/x-www-form-urlencoded")),
-            None,
-            true,
-            Some(input.len()),
-            input.as_bytes(),
-        );
-        let actual = match parsed {
-            Parsed::Body(value) => units(&json::stringify(&value).unwrap().unwrap()),
-            Parsed::Failed(thrown) => panic!("{input:?}: {}", thrown.describe()),
+    // `extended: false` (body-parser 2.4: qs with depth 0 and `arrayLimit` the
+    // parameter count) reads keys without brackets the same way.
+    for extended in [true, false] {
+        let options = if extended {
+            "arrayLimit: Math.max(100, count), depth: 32"
+        } else {
+            "arrayLimit: count, depth: 0"
         };
-        assert_eq!(
-            actual,
-            *expected,
-            "qs.parse({input:?}): {}",
-            from_units(expected)
+        let expected = node(
+            &format!(
+                "{PRELUDE}const qs = require('qs'); out(input.map((s) => {{ if (!s.length) return units('{{}}'); const count = s.split('&').length; return units(JSON.stringify(qs.parse(s, {{ allowPrototypes: true, {options}, parameterLimit: 1000, strictDepth: true }}))); }}));"
+            ),
+            &json!(corpus),
         );
+        let parser = body::Parser::with_options(
+            body::Kind::Urlencoded,
+            &Value::object(vec![("extended", Value::Bool(extended))]),
+            false,
+        )
+        .unwrap();
+        for (input, expected) in corpus.iter().zip(expected.as_array().unwrap()) {
+            let request = nest_ultrafast_runtime::express::RequestHead {
+                method: "POST".to_owned(),
+                original_url: "/".to_owned(),
+                headers: vec![
+                    (
+                        "content-type".to_owned(),
+                        JsString::from("application/x-www-form-urlencoded"),
+                    ),
+                    (
+                        "content-length".to_owned(),
+                        JsString::from(input.len().to_string().as_str()),
+                    ),
+                ],
+                remote_address: None,
+            };
+            let actual = match parser.run(&request, input.as_bytes()) {
+                Outcome::Parsed { body, .. } => units(&json::stringify(&body).unwrap().unwrap()),
+                Outcome::Skipped => panic!("{input:?}: skipped"),
+                Outcome::Failed(thrown) => panic!("{input:?}: {}", thrown.describe()),
+            };
+            assert_eq!(
+                actual,
+                *expected,
+                "qs.parse({input:?}) (extended: {extended}): {}",
+                from_units(expected)
+            );
+        }
     }
 }
 

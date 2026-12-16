@@ -857,6 +857,20 @@ fn entry_main(
             bootstrap.start_failure.map(|f| f.status)
         ),
     );
+    line(w, &format!("        raw_body: {},", bootstrap.raw_body));
+    line(
+        w,
+        &format!("        body_parser: {},", !bootstrap.no_body_parser),
+    );
+    let statics: Vec<String> = bootstrap
+        .static_assets
+        .iter()
+        .map(crate::packages::serve_static::static_options_code)
+        .collect();
+    line(
+        w,
+        &format!("        static_assets: vec![{}],", statics.join(", ")),
+    );
     line(w, "    });");
     line(w, &format!("    // {}", functions.doc(entry)));
     line(w, "    let outcome = {");
@@ -1526,6 +1540,7 @@ fn route_code<'a>(
             lir::Extract::Body { name: None } => "req.body()".to_owned(),
             lir::Extract::Header { name } => format!("req.header({name:?})"),
             lir::Extract::Headers => "req.headers()".to_owned(),
+            lir::Extract::Ip => "req.ip()".to_owned(),
             lir::Extract::Request => "req.js_object()".to_owned(),
             lir::Extract::Custom { .. } | lir::Extract::Response => {
                 unreachable!("a custom decorator's or `@Res()`'s value is no read")

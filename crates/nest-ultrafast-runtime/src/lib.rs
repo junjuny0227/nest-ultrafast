@@ -50,6 +50,7 @@ pub mod router;
 pub mod scope;
 pub mod serializer;
 mod server;
+pub mod settings;
 mod signal;
 pub mod validation;
 

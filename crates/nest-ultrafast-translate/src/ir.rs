@@ -208,6 +208,15 @@ pub struct Bootstrap {
     /// The calls of that code whose effect the build fixed, in source order.
     #[serde(default)]
     pub sites: Vec<nest_ultrafast_lir::BootSite>,
+    /// `rawBody` of `NestFactory.create()`.
+    #[serde(default)]
+    pub raw_body: bool,
+    /// `bodyParser` of `NestFactory.create()` (`None`: Nest's default, `true`).
+    #[serde(default)]
+    pub body_parser: Option<bool>,
+    /// The `app.useStaticAssets()` calls, by the index of their `boot` expression.
+    #[serde(default)]
+    pub static_assets: Vec<nest_ultrafast_lir::packages::serve_static::Options>,
 }
 
 /// `app.get(token)` in `bootstrap()`.
@@ -844,6 +853,8 @@ pub enum ParamDecorator {
     Query,
     Body,
     Headers,
+    /// `@Ip()`
+    Ip,
     /// A decorator made with `createParamDecorator()`.
     Custom,
     /// `@Req()` / `@Request()`

@@ -136,10 +136,10 @@ const EXPRESS_REQUEST_NAMES = new Set([
   'subdomains', 'take', 'toArray', 'trailers', 'trailersDistinct', 'unpipe', 'unshift', 'upgrade', 'url',
   'wrap', 'xhr',
 ]);
-const MODELED_REQUEST_NAMES = new Set(['method', 'url', 'originalUrl', 'headers', 'params', 'query', 'body', 'path']);
+const MODELED_REQUEST_NAMES = new Set(['method', 'url', 'originalUrl', 'headers', 'params', 'query', 'body', 'path', 'ip', 'ips', 'protocol', 'secure', 'hostname']);
 
 const REQUEST_HELP =
-  'nest-ultrafast models `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body` and `get(name)`/`header(name)` of the request, and properties the application sets itself';
+  'nest-ultrafast models `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `ip`, `ips`, `protocol`, `secure`, `hostname` and `get(name)`/`header(name)` of the request, and properties the application sets itself (and `rawBody`, which Nest sets with `rawBody: true`)';
 
 const RESPONSE_HELP =
   'a handler may call `status(code)`, `setHeader(name, value)`, `set(name, value)`, `header(name, value)`, `type(type)`, `cookie(name, value, options)` and `clearCookie(name, options)` on its `@Res()` object, and without `passthrough` send the response with `json(value)`, `send(value)`, `end(text)`, `redirect([status,] url)` or `sendStatus(status)`; the other methods (`sendFile`, `render`, `download`, streams, ...) are not supported yet';
@@ -1014,7 +1014,10 @@ class Compiler {
     const receiver = unwrap(callee.expression);
     const create = callee.name.text === 'create' && packageExport(this.checker, receiver, ['@nestjs/core'])?.name === 'NestFactory';
     const app = !create && isNestApplication(this.checker, receiver);
-    if (!create && !app) return null;
+    if (!create && !app) {
+      // `app.getHttpAdapter().getInstance()` and the Express instance's settings.
+      return bootRegistry?.expressCall(this, node, receiver, callee.name.text) ?? null;
+    }
     if (!bootRegistry) {
       throw new Unsupported(node, `\`${firstLineOf(node)}\` is supported in the bootstrap's code only`, undefined, Code.BOOTSTRAP);
     }
@@ -4067,6 +4070,17 @@ export function isNestApplication(checker, node) {
   return (symbol.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/'));
 }
 
+/**
+ * Whether `node`'s declared type is Express's application (`Express`, `Application` of
+ * `@types/express`): a parameter that `app.getHttpAdapter().getInstance()` is passed to.
+ */
+export function isExpressApplication(checker, node) {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const symbol = type.aliasSymbol ?? type.getSymbol();
+  if (!symbol || !['Express', 'Application'].includes(symbol.name)) return false;
+  return (symbol.declarations ?? []).some((d) => /\/node_modules\/@types\/express(-serve-static-core)?\//.test(d.getSourceFile().fileName.split('\\').join('/')));
+}
+
 /** `require.main === module` (or `!==`) of CommonJS's ambient names: the operator, else null. */
 function requireMainTest(checker, node) {
   if (!ts.isBinaryExpression(node)) return null;
@@ -4135,7 +4149,7 @@ function startupRefusal(checker, program, node) {
  */
 function isBootstrapCode(checker, declaration, fn) {
   if (bootRegistry?.entryFile === declaration.getSourceFile()) return true;
-  if (fn.parameters.some((p) => isNestApplication(checker, p.name))) return true;
+  if (fn.parameters.some((p) => isNestApplication(checker, p.name) || isExpressApplication(checker, p.name))) return true;
   const signature = checker.getSignatureFromDeclaration(fn);
   let type = signature && checker.getReturnTypeOfSignature(signature);
   if (type && ['Promise', 'PromiseLike'].includes(type.getSymbol()?.name)) type = type.typeArguments?.[0] ?? (type.target ? checker.getTypeArguments(type)[0] : type);

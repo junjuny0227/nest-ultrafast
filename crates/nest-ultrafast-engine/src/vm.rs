@@ -1000,7 +1000,7 @@ fn boot_call(call: &lir::BootCall, stack: &mut Vec<Value>) -> Result<Value, Thro
 
 /// The runtime's form of a [`lir::BootCall`].
 pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
-    use nest_ultrafast_runtime::boot::Call;
+    use nest_ultrafast_runtime::{body::Kind, boot::Call, settings::Setting};
     match *call {
         lir::BootCall::Create { cors } => Call::Create { cors },
         lir::BootCall::Get { provider } => Call::Get { provider },
@@ -1008,6 +1008,31 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
         lir::BootCall::EnableCors { options } => Call::EnableCors { options },
         lir::BootCall::Listen { host, callback } => Call::Listen { host, callback },
         lir::BootCall::Url => Call::Url,
+        lir::BootCall::Set { setting } => Call::Set {
+            setting: match setting {
+                lir::ExpressSetting::TrustProxy => Setting::TrustProxy,
+                lir::ExpressSetting::XPoweredBy => Setting::XPoweredBy,
+                lir::ExpressSetting::Etag => Setting::Etag,
+                lir::ExpressSetting::QueryParser => Setting::QueryParser,
+            },
+        },
+        lir::BootCall::BodyParser {
+            parser,
+            nest,
+            mounts,
+            options,
+        } => Call::BodyParser {
+            kind: match parser {
+                lir::BodyParserKind::Json => Kind::Json,
+                lir::BodyParserKind::Urlencoded => Kind::Urlencoded,
+                lir::BodyParserKind::Text => Kind::Text,
+                lir::BodyParserKind::Raw => Kind::Raw,
+            },
+            nest,
+            mounts,
+            options,
+        },
+        lir::BootCall::Static { index } => Call::Static { index },
     }
 }
 

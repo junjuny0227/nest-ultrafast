@@ -113,15 +113,16 @@ function readOptions({ project, report }, node) {
   return out;
 }
 
-function readStaticOptions({ project, report }, node) {
+export function readStaticOptions({ project, report }, node, { skip = [], label: prefix = 'serveStaticOptions' } = {}) {
   const entries = objectEntries(project, node);
   if (entries instanceof Problem) {
-    report(entries.node, `\`serveStaticOptions\` ${entries.message}`);
+    report(entries.node, `\`${prefix}\` ${entries.message}`);
     return null;
   }
   const out = {};
   for (const { key, keyNode, node: valueNode } of entries) {
-    const label = `serveStaticOptions.${key}`;
+    if (skip.includes(key)) continue;
+    const label = `${prefix}.${key}`;
     if (key === 'setHeaders') {
       report(keyNode, `\`${label}\` is not supported yet`);
       continue;

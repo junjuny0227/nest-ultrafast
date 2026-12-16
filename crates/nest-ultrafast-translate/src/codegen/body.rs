@@ -1204,6 +1204,18 @@ impl<'p> Printer<'p> {
                         format!("Listen {{ host: {host}, callback: {callback} }}")
                     }
                     lir::BootCall::Url => "Url".to_owned(),
+                    lir::BootCall::Set { setting } => format!(
+                        "Set {{ setting: nest_ultrafast_runtime::settings::Setting::{setting:?} }}"
+                    ),
+                    lir::BootCall::BodyParser {
+                        parser,
+                        nest,
+                        mounts,
+                        options,
+                    } => format!(
+                        "BodyParser {{ kind: nest_ultrafast_runtime::body::Kind::{parser:?}, nest: {nest}, mounts: {mounts}, options: {options} }}"
+                    ),
+                    lir::BootCall::Static { index } => format!("Static {{ index: {index} }}"),
                 };
                 b.stack.push(Operand::expr(format!(
                     "nest_ultrafast_runtime::boot::call(nest_ultrafast_runtime::boot::Call::{call}, vec![{}])?",
@@ -1690,6 +1702,9 @@ mod tests {
                 failure_handler: None,
                 entry: None,
                 sites: Vec::new(),
+                raw_body: false,
+                no_body_parser: false,
+                static_assets: Vec::new(),
             },
             graph: lir::Graph {
                 classes: vec![],

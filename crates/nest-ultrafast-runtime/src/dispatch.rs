@@ -6,10 +6,11 @@ use tokio::sync::oneshot;
 
 use crate::{
     Route,
-    body::{self, Parsed},
+    body::{self, Outcome},
+    cors::{self, Cors},
     exception::Thrown,
     express::{self, APPLICATION_JSON, Outgoing, Payload, RequestHead, TEXT_HTML},
-    js::{self, Value, json, number, promise::Settled},
+    js::{self, Value, json, promise::Settled},
     log::{self, Level},
     middleware::{Error, Flow, Layer, Response, status_text},
     path_pattern::PathPattern,
@@ -33,6 +34,46 @@ pub(crate) enum NotFound {
     },
 }
 
+/// What Express runs before Nest's router, in the order it was mounted: what the
+/// application mounted while it started (`app.enableCors()`, `app.use(json())`,
+/// `app.useBodyParser()`, `app.useStaticAssets()`), then what `init()` mounts (the
+/// `cors` option, Nest's default body parsers).
+pub enum Stage {
+    Cors(Cors),
+    /// A body parser, under `mounts` (`app.use(path, parser)`; `None`: every path).
+    Parser {
+        parser: body::Parser,
+        mounts: Option<Vec<String>>,
+    },
+    /// Another Express layer (`express.static()`).
+    Layer(Box<dyn Layer>),
+}
+
+/// The stages of an application whose bootstrap mounts nothing itself: the `cors`
+/// option or `app.enableCors()`, then Nest's default body parsers.
+pub fn default_stages(cors: Option<Cors>) -> Vec<Stage> {
+    let mut stages: Vec<Stage> = cors.into_iter().map(Stage::Cors).collect();
+    for kind in [body::Kind::Json, body::Kind::Urlencoded] {
+        stages.push(Stage::Parser {
+            parser: body::Parser::new(kind, false),
+            mounts: None,
+        });
+    }
+    stages
+}
+
+/// Whether Express's router runs a layer mounted at one of `mounts` for `path`: a
+/// mount matches (case-insensitively, without its trailing slashes) the start of the
+/// path, up to a `/` or the end.
+fn mounted(mounts: &[String], path: &str) -> bool {
+    mounts.iter().any(|mount| {
+        let mount = mount.trim_end_matches('/');
+        path.get(..mount.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(mount))
+            && (path.len() == mount.len() || path[mount.len()..].starts_with('/'))
+    })
+}
+
 /// The reply to a request: ready, or still waiting for a timer (the handler's promise
 /// settles in a later event-loop callback, which sends the reply).
 pub(crate) enum Dispatched {
@@ -49,49 +90,90 @@ pub(crate) fn dispatch(
     request: &RequestHead,
     body: &[u8],
 ) -> Outgoing {
-    match start(routes, layers, not_found, request, body) {
+    match start(
+        routes,
+        layers,
+        not_found,
+        &default_stages(None),
+        request,
+        body,
+    )
+    .0
+    {
         Dispatched::Ready(outgoing) => outgoing,
         Dispatched::Pending(reply) => reply.blocking_recv().expect("a pending reply is sent"),
     }
 }
 
-/// Handles one request the way the Nest application on Express would: the body
-/// parsers, the routes, the middleware that modules registered at `onModuleInit`
-/// (`layers`), then Nest's not-found handler, or its error handler for an error passed
-/// down the stack.
+/// Handles one request the way the Nest application on Express would: the `stages`
+/// (CORS, body parsers, static files), the routes, the middleware that modules
+/// registered at `onModuleInit` (`layers`), then Nest's not-found handler, or its error
+/// handler for an error passed down the stack. Also the headers the `cors` middleware
+/// set, which every later reply carries.
 pub(crate) fn start(
     routes: &[Route],
     layers: &[Box<dyn Layer>],
     not_found: &NotFound,
+    stages: &[Stage],
     request: &RequestHead,
-    body: &[u8],
-) -> Dispatched {
+    raw: &[u8],
+) -> (Dispatched, Vec<(String, String)>) {
     // What the logger adds to the lines written while this request runs.
     let request_log = log::start_request(request);
     let _scope = log::scope(request_log.clone());
-    // `app.use(json())` and `app.use(urlencoded())` run before any route.
-    let content_length = request.header("content-length");
-    let has_body = request.header("transfer-encoding").is_some()
-        || content_length
-            .as_ref()
-            .is_some_and(|length| !number::from_js_string(length).is_nan());
-    let parsed = body::parse(
-        request.header("content-type").as_ref(),
-        request.header("content-encoding").as_ref(),
-        has_body,
-        content_length.and_then(|length| length.to_string_lossy().trim().parse().ok()),
-        body,
-    );
-    let mut pending = None;
-    let body = match parsed {
-        Parsed::Body(body) => body,
-        Parsed::Failed(thrown) => {
-            pending = Some(parser_error(thrown));
-            Value::Undefined
-        }
-    };
-
     let path = request.path();
+    let mut pending: Option<Error> = None;
+    let mut set_by_cors = Vec::new();
+    // `req.body` (`undefined` until a parser reads the body), and whether one did
+    // (body-parser then skips: the stream is finished).
+    let mut body = Value::Undefined;
+    let mut raw_body = None;
+    let mut consumed = false;
+    let mut response = Response::default();
+    for stage in stages {
+        match stage {
+            Stage::Cors(cors) if pending.is_none() => match cors.apply(request) {
+                cors::Applied::Answered(mut outgoing) => {
+                    cors::merge(std::mem::take(&mut set_by_cors), &mut outgoing);
+                    return (Dispatched::Ready(outgoing), Vec::new());
+                }
+                cors::Applied::Next(headers) => set_by_cors.extend(headers),
+            },
+            Stage::Parser { parser, mounts } if pending.is_none() && !consumed => {
+                if mounts.as_ref().is_some_and(|mounts| !mounted(mounts, path)) {
+                    continue;
+                }
+                match parser.run(request, raw) {
+                    Outcome::Skipped => {}
+                    Outcome::Parsed { body: parsed, raw } => {
+                        body = parsed;
+                        raw_body = raw;
+                        consumed = true;
+                    }
+                    Outcome::Failed(thrown) => {
+                        consumed = true;
+                        pending = Some(parser_error(thrown));
+                    }
+                }
+            }
+            Stage::Layer(layer) => {
+                let flow = match pending.take() {
+                    None => layer.handle(request, &mut response),
+                    Some(error) => layer.handle_error(error, request, &mut response),
+                };
+                match flow {
+                    Flow::Next => {}
+                    Flow::Error(error) => pending = Some(error),
+                    Flow::Done(mut outgoing) => {
+                        cors::merge(std::mem::take(&mut set_by_cors), &mut outgoing);
+                        return (Dispatched::Ready(outgoing), Vec::new());
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     // Express skips the routes while an error is pending.
     for route in routes.iter().filter(|_| pending.is_none()) {
         // Express matches (and decodes) a route's path before it looks at the method.
@@ -108,7 +190,9 @@ pub(crate) fn start(
             continue;
         }
         let input = Arc::new(
-            Request::new(request.clone(), params, body).with_route(route.status, &route.headers),
+            Request::new(request.clone(), params, body)
+                .with_raw_body(raw_body)
+                .with_route(route.status, &route.headers),
         );
         // From the guards to `res.json`, and through every microtask the handler
         // causes, Node runs the request without another request's code in between.
@@ -142,7 +226,7 @@ pub(crate) fn start(
             }
         };
         // `await` of what the handler returned (Nest awaits a promise).
-        return match outcome {
+        let dispatched = match outcome {
             Ok(Value::Promise(promise)) => match promise.result() {
                 Some(settled) => Dispatched::Ready(answer(settled)),
                 // Waiting for a timer or for I/O (a database query): its callback
@@ -162,9 +246,9 @@ pub(crate) fn start(
             },
             other => Dispatched::Ready(answer(other)),
         };
+        return (dispatched, set_by_cors);
     }
 
-    let mut response = Response::default();
     for layer in layers {
         let flow = match pending.take() {
             None => layer.handle(request, &mut response),
@@ -173,27 +257,34 @@ pub(crate) fn start(
         match flow {
             Flow::Next => {}
             Flow::Error(error) => pending = Some(error),
-            Flow::Done(outgoing) => return Dispatched::Ready(outgoing),
+            Flow::Done(outgoing) => return (Dispatched::Ready(outgoing), set_by_cors),
         }
     }
     if let Some(error) = pending {
-        return Dispatched::Ready(nest_error_handler(request, &response, error));
+        return (
+            Dispatched::Ready(nest_error_handler(request, &response, error)),
+            set_by_cors,
+        );
     }
 
     if let NotFound::Prefixed { prefix, excluded } = not_found
         && !prefix.matches_start(path)
         && !excluded.iter().any(|route| route.matches(path))
     {
-        return Dispatched::Ready(express::final_handler_not_found(request));
+        return (
+            Dispatched::Ready(express::final_handler_not_found(request)),
+            set_by_cors,
+        );
     }
     // Nest registers a final handler that throws
     // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
     let message = format!("Cannot {} {}", request.method, request.original_url);
-    Dispatched::Ready(reply_thrown(
+    let reply = reply_thrown(
         request,
         &[],
         &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
-    ))
+    );
+    (Dispatched::Ready(reply), set_by_cors)
 }
 
 /// A body parser's error as `next(err)` passes it: Nest maps it to `thrown`.
@@ -360,6 +451,7 @@ mod tests {
             method: method.into(),
             original_url: url.into(),
             headers: Vec::new(),
+            remote_address: None,
         }
     }
 

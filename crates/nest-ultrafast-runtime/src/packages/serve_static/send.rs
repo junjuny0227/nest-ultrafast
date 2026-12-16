@@ -333,7 +333,7 @@ fn send_stat(
 
 /// The response as Express sends it: `X-Powered-By` first (`expressInit`).
 fn outgoing(status: u16, headers: Headers, body: Vec<u8>) -> Outgoing {
-    let mut all = vec![("X-Powered-By".to_owned(), "Express".to_owned())];
+    let mut all = crate::settings::init_headers();
     all.extend(headers.0);
     Outgoing {
         status,

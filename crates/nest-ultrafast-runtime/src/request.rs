@@ -26,6 +26,8 @@ pub struct Request {
     head: RequestHead,
     params: Vec<(String, JsString)>,
     body: Value,
+    /// What Nest's `verify` kept as `req.rawBody` (`rawBody: true`).
+    raw_body: Option<Vec<u8>>,
     params_object: OnceLock<Value>,
     headers_object: OnceLock<Value>,
     js_object: OnceLock<Value>,
@@ -59,6 +61,7 @@ impl Request {
             head,
             params,
             body,
+            raw_body: None,
             params_object: OnceLock::new(),
             headers_object: OnceLock::new(),
             js_object: OnceLock::new(),
@@ -67,6 +70,17 @@ impl Request {
             route: OnceLock::new(),
             response: Mutex::new(response::State::default()),
         }
+    }
+
+    /// `req.rawBody`, which a body parser of Nest's kept.
+    pub(crate) fn with_raw_body(mut self, raw_body: Option<Vec<u8>>) -> Self {
+        self.raw_body = raw_body;
+        self
+    }
+
+    /// `@Ip()`: `req.ip` under the `trust proxy` setting.
+    pub fn ip(&self) -> Value {
+        crate::settings::ip(&self.head)
     }
 
     /// The route's status and `@Header()` headers (see [`Request::out`]).
@@ -87,7 +101,10 @@ impl Request {
         let state = self.response.lock().unwrap_or_else(PoisonError::into_inner);
         let mut out = response::Out {
             status: state.status.unwrap_or(status),
-            headers: vec![("X-Powered-By".to_owned(), vec!["Express".to_owned()])],
+            headers: crate::settings::init_headers()
+                .into_iter()
+                .map(|(name, value)| (name, vec![value]))
+                .collect(),
         };
         drop(state);
         if self.has_route_headers() {
@@ -199,6 +216,22 @@ impl Request {
                 object.set(JsString::from("headers"), self.headers());
                 object.set(JsString::from("params"), self.params());
                 object.set(JsString::from("body"), self.body.clone());
+                // Express's getters, which read the `trust proxy` setting.
+                object.set(JsString::from("ip"), crate::settings::ip(&self.head));
+                object.set(JsString::from("ips"), crate::settings::ips(&self.head));
+                let protocol = crate::settings::protocol(&self.head);
+                object.set(JsString::from("secure"), Value::Bool(protocol == "https"));
+                object.set(JsString::from("protocol"), Value::str(&protocol));
+                object.set(
+                    JsString::from("hostname"),
+                    crate::settings::hostname(&self.head),
+                );
+                if let Some(raw) = &self.raw_body {
+                    object.set(
+                        JsString::from("rawBody"),
+                        crate::js::node::buffer(raw.clone()),
+                    );
+                }
                 let qs = self
                     .head
                     .query_string()
@@ -233,6 +266,10 @@ impl Request {
     /// `@Query()`: `req.query`, an Express getter that parses the query string again on
     /// every read, so each read is a new object.
     pub fn query(&self) -> Value {
+        // `query parser` off: no parser, `{}`.
+        if !crate::settings::query_parser() {
+            return Value::from_object(Object::new());
+        }
         let qs = self
             .head
             .query_string()
@@ -296,6 +333,9 @@ impl Request {
 /// `request.query` on the object of [`Request::js_object`]: Express parses the query
 /// string again on every read, so each read is a new object.
 pub fn request_query(request: &Value) -> Result<Value, crate::js::TypeError> {
+    if !crate::settings::query_parser() {
+        return Ok(Value::from_object(Object::new()));
+    }
     let qs = request.get(&JsString::from(QUERY_STRING_KEY))?;
     let qs = match qs {
         Value::String(qs) => qs,

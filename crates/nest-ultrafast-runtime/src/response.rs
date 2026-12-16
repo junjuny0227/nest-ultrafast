@@ -308,7 +308,10 @@ fn thrown_reply(request: &RequestHead, input: &Request, thrown: &Thrown) -> Outg
             let (status, body) = unsupported.reply();
             let mut out = Out {
                 status,
-                headers: vec![("X-Powered-By".to_owned(), vec!["Express".to_owned()])],
+                headers: crate::settings::init_headers()
+                    .into_iter()
+                    .map(|(name, value)| (name, vec![value]))
+                    .collect(),
             };
             nest_reply(&mut out, request, &body, Some(status)).unwrap_or(Outgoing {
                 status,
@@ -1017,6 +1020,7 @@ mod tests {
             headers: accept
                 .map(|a| vec![("accept".to_owned(), JsString::from(a))])
                 .unwrap_or_default(),
+            remote_address: None,
         }
     }
 

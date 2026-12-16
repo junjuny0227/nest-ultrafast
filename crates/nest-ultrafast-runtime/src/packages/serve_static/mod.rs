@@ -110,8 +110,43 @@ pub fn register(options: Vec<Options>, global_prefix: &str) -> Vec<Box<dyn Layer
                 })
             })
             .collect();
-        layers.push(Box::new(Static {
-            mount: serve_root.clone(),
+        layers.push(Box::new(Static::new(
+            &options,
+            serve_root.clone(),
+            root.clone(),
+        )));
+        // `getIndexFilePath(clientPath)` and `res.sendFile(basename, { root: dirname })`
+        let index = path::join(&[&root, "index.html"]);
+        layers.push(Box::new(Render {
+            mount: serve_root,
+            exclude,
+            index_root: path::dirname(&index),
+        }));
+        layers.push(Box::new(MissingFile));
+    }
+    layers
+}
+
+/// `app.useStaticAssets(path, options)` of Nest's Express adapter:
+/// `app.use([options.prefix, ]express.static(path, options))`, with `rootPath` as the
+/// path and `serveRoot` as the prefix.
+pub fn express_static(options: &Options) -> Box<dyn Layer> {
+    let mount = options.serve_root.clone().filter(|s| !s.is_empty());
+    Box::new(Static::new(options, mount, options.root_path.resolve()))
+}
+
+/// `express.static(root, options)`, mounted with `app.use([mount, ]...)`.
+struct Static {
+    mount: Option<String>,
+    fallthrough: bool,
+    redirect: bool,
+    send: SendOptions,
+}
+
+impl Static {
+    fn new(options: &Options, mount: Option<String>, root: String) -> Static {
+        Static {
+            mount,
             fallthrough: options.fallthrough,
             redirect: options.redirect,
             send: SendOptions {
@@ -130,27 +165,10 @@ pub fn register(options: Vec<Options>, global_prefix: &str) -> Vec<Box<dyn Layer
                         .max_age
                         .clamp(0.0, 60.0 * 60.0 * 24.0 * 365.0 * 1000.0)
                 },
-                root: root.clone(),
+                root,
             },
-        }));
-        // `getIndexFilePath(clientPath)` and `res.sendFile(basename, { root: dirname })`
-        let index = path::join(&[&root, "index.html"]);
-        layers.push(Box::new(Render {
-            mount: serve_root,
-            exclude,
-            index_root: path::dirname(&index),
-        }));
-        layers.push(Box::new(MissingFile));
+        }
     }
-    layers
-}
-
-/// `express.static(root, options)`, mounted with `app.use([mount, ]...)`.
-struct Static {
-    mount: Option<String>,
-    fallthrough: bool,
-    redirect: bool,
-    send: SendOptions,
 }
 
 impl Layer for Static {
@@ -168,11 +186,13 @@ impl Layer for Static {
             }
             return Flow::Done(Outgoing {
                 status: 405,
-                headers: vec![
-                    ("X-Powered-By".to_owned(), "Express".to_owned()),
-                    ("Allow".to_owned(), "GET, HEAD".to_owned()),
-                    ("Content-Length".to_owned(), "0".to_owned()),
-                ],
+                headers: crate::settings::init_headers()
+                    .into_iter()
+                    .chain([
+                        ("Allow".to_owned(), "GET, HEAD".to_owned()),
+                        ("Content-Length".to_owned(), "0".to_owned()),
+                    ])
+                    .collect(),
                 body: Vec::new(),
             });
         }
@@ -230,20 +250,22 @@ fn redirect_to_directory(request: &RequestHead) -> Outgoing {
     );
     Outgoing {
         status: 301,
-        headers: vec![
-            ("X-Powered-By".to_owned(), "Express".to_owned()),
-            (
-                "Content-Type".to_owned(),
-                "text/html; charset=UTF-8".to_owned(),
-            ),
-            ("Content-Length".to_owned(), doc.len().to_string()),
-            (
-                "Content-Security-Policy".to_owned(),
-                "default-src 'none'".to_owned(),
-            ),
-            ("X-Content-Type-Options".to_owned(), "nosniff".to_owned()),
-            ("Location".to_owned(), location),
-        ],
+        headers: crate::settings::init_headers()
+            .into_iter()
+            .chain([
+                (
+                    "Content-Type".to_owned(),
+                    "text/html; charset=UTF-8".to_owned(),
+                ),
+                ("Content-Length".to_owned(), doc.len().to_string()),
+                (
+                    "Content-Security-Policy".to_owned(),
+                    "default-src 'none'".to_owned(),
+                ),
+                ("X-Content-Type-Options".to_owned(), "nosniff".to_owned()),
+                ("Location".to_owned(), location),
+            ])
+            .collect(),
         body: if request.method == "HEAD" {
             Vec::new()
         } else {
@@ -438,6 +460,7 @@ mod tests {
             method: "GET".into(),
             original_url: "//docs?x=<1>".into(),
             headers: Vec::new(),
+            remote_address: None,
         };
         let out = redirect_to_directory(&request);
         assert_eq!(out.status, 301);
