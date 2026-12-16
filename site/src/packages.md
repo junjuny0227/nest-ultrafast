@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Ten are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, on `main` since M15, the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`; that makes twelve. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Twelve are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, on `main` since M15, the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
