@@ -99,7 +99,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 소유자가 정한 두 번째 실행의 나머지 절반입니다. 2026-12-16에 소유자는 Prisma를 실행할 방법을 정했습니다. 생성된 클라이언트가 WebAssembly로 싣는 Prisma 자체의 쿼리 컴파일러 Rust crate를 클라이언트의 엔진 해시 그대로 엔진에 링크하고, 높아지는 Rust 버전과 커지는 엔진을 받아들이며, 엔진에서 그것을 빼는 cargo feature는 두지 않습니다. `main`에서 완료, 아직 배포 전입니다.
 
-39. **Prisma의 `query-compiler` crate**: 7.10.1 클라이언트의 엔진인 `d1b3f37`, Postgres만. nest-ultrafast를 빌드하는 Rust 버전이 1.88에서 그것을 빌드하는 가장 낮은 버전인 **1.89**로 올라갔고(측정: 1.88은 `uuid` 1.29.3에서 실패), 엔진은 4,771,552바이트에서 11,676,336바이트가 되었습니다([동작 방식](./how-it-works)).
+39. **Prisma의 `query-compiler` crate**: 7.10.1 클라이언트의 엔진인 `d1b3f37`, Postgres만. nest-ultrafast를 빌드하는 Rust 버전이 1.88에서 그것을 빌드하는 가장 낮은 버전인 **1.89**로 올라갔고(측정: 1.88은 `uuid` 1.29.3에서 실패), 엔진은 4,771,552바이트에서 12,093,904바이트(`9bd2716`에서 측정)가 되었습니다([동작 방식](./how-it-works)).
 40. **클라이언트의 TypeScript 포팅**: 쿼리 직렬화와 매개변수화(없으면 SQL이 달라짐), 계획 인터프리터, adapter-pg의 변환과 오류, 데이터 매퍼, 값 생성기. 그래서 `@prisma/client`, `prisma`, `@prisma/adapter-pg`는 정확히 7.10.1이어야 하고, 다른 엔진으로 도는 Prisma 6.x와 5.x는 버전으로 거부합니다.
 41. **클라이언트와 모델 조회**(`orm-prisma-read`): `super({ adapter: new PrismaPg(...) })`로 `PrismaClient`를 상속하는 클래스, `$connect`/`$disconnect`, 필터와 `select`, `orderBy`, 페이지 나누기를 받는 `findUnique`, `findFirst`, `findMany`, `count`.
 42. **관계와 나머지 조회**(`orm-prisma-relations`): `include`, 중첩 `select`, `omit`, 관계 필터, `_count`, `aggregate`, `groupBy`, `cursor`, `distinct`, Decimal과 Bytes. 한 단계의 자식 쿼리는 Node처럼 한꺼번에 시작합니다.

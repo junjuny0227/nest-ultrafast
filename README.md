@@ -712,10 +712,11 @@ Where a binary can differ from Nest on Node, and where it does not. The numbers 
   is larger because the engine is built before any app exists: it carries the whole
   runtime and every supported package, where a native build links only what the app's
   code reaches. The engine has grown with the packages since: 4,771,552 bytes in 0.7.0,
-  and 11,676,336 bytes since M14, which links Prisma's query compiler into it (clean
-  `cargo build --release -p nest-ultrafast-engine` on an Apple M5, at `15055ec`). An
-  engine-mode binary is the engine plus the app's program, so it grew by the same 6.9 MB;
-  a `--native` build links Prisma's crates only into an app that calls Prisma.
+  and 12,093,904 bytes with M14's final code, which links Prisma's query compiler into it
+  (clean `cargo build --release --locked -p nest-ultrafast-engine` on an Apple M5, at
+  `9bd2716`). An engine-mode binary is the engine plus the app's program, so it grew by
+  the same 7.3 MB; a `--native` build links Prisma's crates only into an app that calls
+  Prisma.
 - **Where it does not help (yet).** Handler code runs under the realm lock, one request at
   a time as on Node, so there is no multi-core parallelism for application code: in the
   benchmark the binaries used at most 2.6 cores of 10. Every JavaScript operation goes
@@ -1164,7 +1165,7 @@ diagnostics or logged 500s.
 Prisma through its own query compiler, the Rust crate the generated client ships as
 WebAssembly, linked into the runtime at the client's engine hash (`d1b3f37`), accepting
 what it costs: the Rust version nest-ultrafast builds with rose from 1.88 to 1.89 (the
-lowest that builds the crate, measured), and the engine from 4.8 to 11.7 MB. The client's
+lowest that builds the crate, measured), and the engine from 4.8 to 12.1 MB. The client's
 TypeScript around the compiler (query serialization and parameterization, the plan
 interpreter, adapter-pg's conversions, the data mapper, the errors) is ported from 7.10.1,
 so `@prisma/client`, `prisma` and `@prisma/adapter-pg` must be exactly 7.10.1, and Prisma
@@ -1890,11 +1891,12 @@ Prisma 6.x and 5.x, which run another engine, stay refused by version.
     SQL and interactive transactions, whose callback is the first function value passed to
     package code (IR 23 / LIR 17) ([the list](#supported-packages)). The Rust version
     nest-ultrafast builds with rose from 1.88 to 1.89, the lowest that builds the crate
-    (1.88 fails in `uuid` 1.29.3), and the engine from 4,771,552 to 11,676,336 bytes; the
-    runtime's `prisma` cargo feature only keeps `--native` builds of apps without Prisma
-    fast (18 s instead of 65 s for a cold `hello-world`), the engine always has it. Four new
-    difftest apps: 48 apps, 4259/4259 in both modes. On the real-app corpus the 7 apps went
-    from 836 to 762 diagnostics (canvhq 149 to 82); still 0 of 42 build
+    (1.88 fails in `uuid` 1.29.3), and the engine from 4,771,552 to 12,093,904 bytes (at
+    `9bd2716`); the runtime's `prisma` cargo feature only keeps `--native` builds of apps
+    without Prisma fast (18 s instead of 65 s for a cold `hello-world`), the engine always
+    has it. Four new difftest apps: 48 apps, 4259/4259 in both modes. On the real-app
+    corpus the 7 apps went from 836 to 762 diagnostics (canvhq 149 to 82); still 0 of 42
+    build
     ([the numbers](#corpus-real-nestjs-apps-from-github)).
 
 **Next, in the owner's order, from the M14 measurement, ranked by the goal M9 opened:

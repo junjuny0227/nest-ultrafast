@@ -1446,9 +1446,10 @@ both costs, measured in M14:
   (`uuid` 1.29.3 calls `eq_ignore_ascii_case` in a `const fn`, which 1.88 does not allow).
   `rust-version` is `1.89`, and CI's `rust-version (1.89)` job checks the workspace and
   the runtime without its default features on exactly that toolchain.
-- **Engine 4,771,552 → 11,676,336 bytes** (+6.9 MB; clean `cargo build --release --locked
-  -p nest-ultrafast-engine` on an Apple M5, 0.7.0 against `15055ec`). Every engine-mode
-  binary carries it, whether the app uses Prisma or not.
+- **Engine 4,771,552 → 12,093,904 bytes** (+7.3 MB; clean `cargo build --release --locked
+  -p nest-ultrafast-engine` on an Apple M5, 0.7.0 against `9bd2716`, M14's final code; at
+  P1, `15055ec`, it was 11,676,336). Every engine-mode binary carries it, whether the app
+  uses Prisma or not.
 - **Cargo.lock +145 packages**, none of the existing ones changed. The crates come from
   GitHub at the pinned revision (prisma-engines is not on crates.io); there is no OpenSSL,
   TLS or other C library among them, only the `psm` stack-switching assembly that `cc`
