@@ -69,5 +69,5 @@ error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerServ
 | static 메서드 외의 멤버가 있는 모듈 클래스, 모듈 상속 | [NU0007](../diagnostics#nu0007) |
 
 ::: info 참고
-모듈 클래스에는 static 메서드(동적 모듈)만 둘 수 있으므로, `NestModule.configure()`에서 설정하는 애플리케이션 자체의 미들웨어는 아직 번역되지 않습니다. Express 미들웨어는 M5부터 런타임의 확장 지점이며 `@nestjs/serve-static`이 사용합니다. [동작 원리](../how-it-works#packages)를 참고하세요.
+모듈 클래스에는 static 메서드(동적 모듈)만 둘 수 있으므로, `NestModule.configure()`에서 설정하는 애플리케이션 자체의 미들웨어는 아직 번역되지 않습니다. Express 미들웨어는 M5부터 런타임의 확장 지점이며 `@nestjs/serve-static`이 사용합니다. [동작 원리](../how-it-works#packages)를 참고하세요. M15부터(`main`) `main.ts`에서 `app.use()`로 붙이는 미들웨어는 번역됩니다. [부트스트랩](../compatibility#bootstrap)을 참고하세요.
 :::

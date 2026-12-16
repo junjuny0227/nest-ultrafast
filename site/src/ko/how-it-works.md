@@ -126,7 +126,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
-- **지금 실행하는 것.** 차등 테스트 앱 48개 모두가 엔진 모드에서 실제 Nest와 일치하고(`57473f4`에서 4259/4259 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개, 0.7.0부터의 M13 Postgres·TypeORM 앱 여섯 개, 0.8.0부터의 M14 Prisma 앱 네 개 포함), 연결 오류 16개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 51개, 애플리케이션 `Logger` 줄 비교 8개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
+- **지금 실행하는 것.** 차등 테스트 앱 54개 모두가 엔진 모드에서 실제 Nest와 일치하고(`920252b`에서 4383/4383 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개, 0.7.0부터의 M13 Postgres·TypeORM 앱 여섯 개, 0.8.0부터의 M14 Prisma 앱 네 개, `main`에 있는 M15 부트스트랩 앱 여섯 개 포함), 연결 오류 16개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 68개, 애플리케이션 `Logger` 줄 비교 10개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
 - **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 M9 전 기준으로 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. M14부터는 Prisma의 쿼리 컴파일러도 들어가 엔진이 12,093,904바이트입니다(`9bd2716`에서 측정, 0.7.0은 4,771,552바이트). 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
@@ -140,10 +140,12 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 | 모듈 | 재현하는 것 |
 | --- | --- |
 | `server.rs` | tokio 위의 hyper HTTP/1.1 서버. Node처럼 듀얼 스택이거나 `app.listen()`이 지정한 호스트, 헤더 값은 Latin-1로 읽음, 실패한 시작의 종료 상태 |
+| `boot.rs` | (M15, `main`) `NestFactory.create()`가 돌려주는 애플리케이션을 값으로, `app`의 메서드는 부트스트랩이 부르는 그 자리에서 실행. `listen()`에서 빌드할 때 고정한 호출이 순서대로 한 번씩 실행됐는지 확인 |
 | `cors.rs` | `app.enableCors()`와 `cors` 옵션의 `cors` 미들웨어(2.8)(0.3.0부터) |
-| `log.rs` | Nest의 `Logger`: `ConsoleLogger`의 인자 해석, 로그 레벨, `bufferLogs`, `useLogger()`(0.3.0부터) |
+| `settings.rs` | (M15, `main`) Express의 설정: `trust proxy`(proxy-addr, ipaddr.js, forwarded 포팅), `x-powered-by`, `etag`, `query parser`. 애플리케이션 미들웨어가 이후의 모든 응답에 남기는 헤더 |
+| `log.rs` | Nest의 `Logger`: `ConsoleLogger`의 인자 해석, 로그 레벨, `bufferLogs`, `useLogger()`(0.3.0부터). M15부터 `@nestjs/common`이 부르듯 부르는 애플리케이션 자체의 로거 |
 | `router.rs`, `path_pattern.rs` | Express 5 매칭, `setGlobalPrefix()` 제외 규칙용 path-to-regexp 8 문법 |
-| `querystring.rs`, `body.rs`, `request.rs` | `req.query`, Nest 기본 JSON·urlencoded 파서, `@Param`/`@Query`/`@Body`/`@Headers`가 읽는 값 |
+| `querystring.rs`, `body.rs`, `request.rs` | `req.query`, Nest 기본 JSON·urlencoded 파서(M15부터 애플리케이션의 파서와 `rawBody`도), `@Param`/`@Query`/`@Body`/`@Headers`가 읽는 값 |
 | `pipes.rs`, `pipeline.rs`, `validation.rs` | 파싱 파이프, router execution context(가드, 인터셉터, 파이프), `ValidationPipe` |
 | `exception.rs`, `dispatch.rs`, `express.rs` | `BaseExceptionFilter`, 라우트 디스패치와 404, `res.send`(content type, `ETag`, freshness, `HEAD`), M10부터 잡은 오류와 `try`/`catch`/`finally`의 완료 처리, M11부터 정확하거나 거부되는 그 텍스트와 `util.inspect`식 출력 |
 | `response.rs` | `@Res()`의 응답 객체(M10): Express 5의 `status`, 헤더, `cookie`, `json`, `send`, `end`, `redirect`(`Accept` 협상 포함), `sendStatus` |
@@ -151,7 +153,7 @@ M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 
 | `di.rs`, `realm.rs` | Nest의 DI 컨테이너, realm lock |
 | `js/` | JavaScript 값, promise와 마이크로태스크 큐, `console.log`(`util.inspect`), `JSON`, 타이머, `randomUUID()` |
 | `serializer.rs` | `ClassSerializerInterceptor`(class-transformer의 `instanceToPlain`) |
-| `middleware.rs`, `packages/` | 라우트 뒤의 Express 레이어 스택, 지원하는 패키지(M11부터 jsonwebtoken의 HMAC 이식과 passport의 전략, `packages::call`로 호출) |
+| `middleware.rs`, `packages/` | 라우트 뒤의 Express 레이어 스택(M15부터 라우트 앞의 애플리케이션 `app.use()` 미들웨어도), 지원하는 패키지(M11부터 jsonwebtoken의 HMAC 이식과 passport의 전략, `packages::call`로 호출. M15부터 cookie-parser) |
 | `signal.rs` | `app.enableShutdownHooks()` |
 | `io.rs` | (M13, 0.7.0부터) 서버와 함께 쓰는 프로세스의 tokio 런타임 하나, 번역된 코드가 realm 밖에서 기다리는 I/O |
 | `pg/` | (M13, 0.7.0부터) node-pg 8.23.1처럼 동작하는 Postgres 클라이언트: 프로토콜 선택, SCRAM-SHA-256과 MD5, pg-pool, pg-types의 파서와 `prepareValue`. `packages/typeorm/`이 그 위에서 TypeORM의 문장을 만듭니다 |

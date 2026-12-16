@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열두 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(`main`에서) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -19,6 +19,8 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`. 전략 `passport-jwt` `>=4.0.1 <5.0.0`(`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`)과 `passport-local` `>=1.0.0 <2.0.0`(`passport-strategy` `>=1.0.0 <2.0.0`) |
 | `@nestjs/typeorm` | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` 또는 `>=1.1.3 <2.0.0`(둘이 다른 곳에서 바이너리는 설치된 메이저를 따름), `pg` `>=8.21.0 <9.0.0`(바이너리가 node-pg 8.23.1처럼 Postgres와 직접 통신) |
 | `@prisma/client` | 정확히 `7.10.1` | `prisma`와 생성된 클라이언트도 정확히 7.10.1(`clientVersion` 7.10.1, 엔진 `d1b3f37`), `@prisma/adapter-pg` 정확히 7.10.1, `pg` `>=8.21.0 <9.0.0`(바이너리가 Prisma의 쿼리 컴파일러를 실행하고, adapter-pg와 node-pg처럼 Postgres와 직접 통신) |
+| `helmet` | `>=8.0.0 <9.0.0` | 실행 시에는 없음: 빌드가 설치된 helmet을 애플리케이션의 옵션으로 실행하고, 바이너리는 그것이 설정하는 헤더를 재생합니다(M15, `main`) |
+| `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0`(포팅, M15, `main`) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -235,6 +237,22 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 **아직 지원하지 않는 것:** `prisma-client`(TypeScript) 생성기, 다른 `PrismaClient` 옵션과 어댑터, `PrismaClient`를 직접 쓰는 것, `$extends`와 다른 `$` 메서드, `$transaction([...])`, 중첩 `tx.$transaction()`, `Promise.all([...])` 안의 쿼리나 await하지 않는 쿼리, BigInt 결과, Prisma 오류의 메시지를 읽거나 출력하기, Prisma 6 이하(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#prisma)).
 
 차등 테스트 앱 네 개가 두 모드에서 확인합니다. `orm-prisma-read`(검사 36개), `-relations`(62), `-write`(56), `-tx`(27)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다.
+
+## helmet {#helmet}
+
+M15부터 `main`에 있으며 helmet 8을 씁니다. 옵션이 애플리케이션을 빌드할 때 알려진 값(리터럴과 그 `const`)인 `app.use(helmet(options))`와 `app.use(path, helmet(options))`입니다. 그러면 helmet의 미들웨어는 옵션만의 순수 함수가 되어, 요청마다 같은 헤더를 설정하고 지웁니다. 그래서 빌드는 애플리케이션이 설치한 helmet을 그 옵션으로, `setHeader`와 `removeHeader` 호출을 하나하나 기록하는 대역 응답(그리고 무언가를 읽으면 표시하는 요청. 읽으면 결과가 요청에 따라 달라질 수 있음)에 대고 실행하고, 바이너리는 마운트에 닿는 모든 요청에서 라우트, Nest의 404와 오류 응답, 정적 파일, CORS preflight보다 먼저 같은 변경을 합니다. 따라갈 포팅 없이 설치된 릴리스를 정확히 따릅니다.
+
+**아직 지원하지 않는 것:** 시작할 때 계산한 옵션, 함수가 든 옵션(요청마다 계산하는 CSP 지시문), helmet을 throw하게 만드는 옵션(진단에 그 메시지를 인용함), helmet의 단일 미들웨어(`helmet.frameguard()` 등), helmet 9([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)).
+
+`difftest/apps/middleware`가 helmet 기본값과 옵션을 준 helmet을 라우트와 404에서, 대소문자를 가리지 않는 마운트 아래에서 두 모드 모두 확인합니다.
+
+## cookie-parser {#cookie-parser}
+
+M15부터 `main`에 있으며 cookie 0.7과 cookie-signature 1.0 위의 cookie-parser 1.4를 씁니다. 경로 아래에도 붙일 수 있는 `app.use(cookieParser(secret))`이고, 시크릿은 문자열, 문자열 목록, 또는 없음이며 시작할 때 계산해도 됩니다. 결과가 요청마다의 `Cookie` 헤더에 달려 있으므로 런타임이 포팅합니다. `req.cookies`(cookie의 `parse`: 공백, 따옴표, 퍼센트 디코딩, 잘못된 이스케이프는 그대로, 중복은 첫 값, `__proto__`는 건너뜀), `req.signedCookies`(시크릿을 차례로 쓰는 HMAC-SHA256 `s:` 값, 변조되면 `false`), JSON 쿠키(`j:`), `req.secret`입니다. `crates/nest-ultrafast-runtime/tests/cookie_parser.rs`가 생성한 헤더 4,000개와 두 가지 시크릿 형태로 포팅을 Node의 cookie-parser와 비교합니다.
+
+**아직 지원하지 않는 것:** `cookieParser(secret, options)`(cookie의 `decode`, [`NU0006`](./diagnostics#nu0006))와 `res.cookie(name, value, { signed: true })`로 쿠키에 서명하기.
+
+`difftest/apps/middleware`가 평범한, 따옴표 친, 잘못 이스케이프한, 중복된, 정수 키, `__proto__`, `j:`, 서명된, 변조된, 다른 시크릿의, ASCII가 아닌 쿠키를 두 모드 모두 확인합니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

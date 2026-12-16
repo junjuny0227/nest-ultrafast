@@ -183,51 +183,59 @@ error[NU0005]: `durable` in a custom provider is not supported yet
 - **CORS**: `app.enableCors()`, `app.enableCors(options)`, `NestFactory.create()`의 `cors` 옵션. `cors` 미들웨어(2.8.6) 자체의 의미를 따릅니다. `origin`은 `'*'`, 문자열, `true`, 문자열 배열이고, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`이며, 각각 빌드 시점에 알 수 있어야 합니다.
 - **생성 옵션**: `abortOnError`와 `bufferLogs`는 어느 값이든 받습니다. 전역 접두사는 리터럴과 `const`로 빌드 시점에 계산할 수 있습니다.
 
-아직 지원하지 않는 것은 이유와 함께 진단이 됩니다. 프로브 앱(`difftest/apps/bootstrap-config`를 복사하고 `main.ts`를 아래처럼 바꾼 것, `f2f7bd3` 기준, 도움말 줄은 생략)의 결과입니다.
+**M15부터(`main`) 부트스트랩은 애플리케이션 코드입니다.** 위의 형태로 설명되지 않는 부트스트랩은 애플리케이션의 다른 코드처럼 번역되고([`NU0004`](#nu0004)의 부분 집합), `app`은 값입니다. 진입 파일의 문장은 async 함수 하나가 되고, `bootstrap()`과 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`와 애플리케이션의 메서드는 코드가 부르는 그 자리에서 실행됩니다. 그래서 `app`을 받는 헬퍼, 그것을 돌려주는 `createApp()`, `try` 안에서 대입하는 `let app`, `if`, 반복문, `bootstrap().then(() => ...)`, 어떤 값이든 받는 `app.listen(port, host, callback)`, 시작할 때 계산한 CORS 옵션이 동작합니다. `useGlobal*()`, `setGlobalPrefix()`, `enableShutdownHooks()`는 빌드할 때 고정되며, 그런 호출은 소스 순서대로 정확히 한 번 실행되어야 하고 아니면 그 호출을 짚어 시작이 실패합니다. Express의 설정, 바디 파서, `rawBody`, `useStaticAssets()`, 애플리케이션 자체의 로거, helmet과 cookie-parser를 포함한 `app.use()` 미들웨어도 지원합니다. [전체 목록](./compatibility#bootstrap)을 참고하세요. 부트스트랩 코드의 진단은 문장마다 보고됩니다.
+
+아직 지원하지 않는 것은 이유와 함께 진단이 됩니다. 프로브 앱(`difftest/apps/bootstrap-config`를 복사하고 `main.ts`를 아래처럼 바꾼 것, `4582fe2` 기준, 도움말 줄은 생략)의 결과입니다.
 
 ```ts [src/main.ts]
-const ORIGINS = (process.env.ORIGINS ?? '').split(',');
+import { ConfigService } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { AppModule } from './app.module.js';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { rawBody: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
   const config = app.get(ConfigService);
-  app.enableCors({ origin: ORIGINS });
+  app.enableCors({ origin: (origin, done) => done(null, true) });
   app.setGlobalPrefix(config.get('PREFIX') ?? 'api');
   app.enableVersioning();
-  await app.listen(config.get('PORT') ?? 3000, () => console.log('up'));
+  app.set('query parser', 'extended');
+  process.on('SIGTERM', () => void app.close());
+  await app.listen(process.argv[2] ?? 3000);
 }
 
-bootstrap().then(() => console.log('started'));
+bootstrap().then((value) => console.log('started', value));
 ```
 
 ```txt
-error[NU0006]: unsupported statement in the entry file
-  --> src/main.ts:5:1
-error[NU0006]: `bootstrap().then(...)` is not supported yet: its handler runs when the promise of bootstrap() settles, and nest-ultrafast does not run it
-  --> src/main.ts:16:13
-error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:53
-error[NU0006]: `origin` of the CORS options: `ORIGINS` is not a literal
-  --> src/main.ts:10:28
+error[NU0006]: `.then()` is supported here as `.then(() => { ... })` without parameters and `.catch(handler)` last
+  --> src/main.ts:17:13
 error[NU0006]: the global prefix must be known when the application is built here: a string, or an expression of literals and `const`s of them (not `process.env` or a value of `ConfigService`, read when the binary starts: the prefix is part of every route's path, which nest-ultrafast fixes when it builds)
-  --> src/main.ts:11:23
-error[NU0006]: `app.enableVersioning();` is not supported yet
-  --> src/main.ts:12:3
-error[NU0006]: a callback of `app.listen()` is not supported yet: write its statements after `await app.listen()`
-  --> src/main.ts:13:48
+  --> src/main.ts:10:23
+error[NU0006]: an `origin` function of the CORS options is not supported yet: the `cors` middleware calls it per request with a callback
+  --> src/main.ts:9:20
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
+  --> src/main.ts:11:3
+error[NU0006]: `query parser` 'extended' is not supported yet: Express then parses `req.query` with qs (nested objects and arrays), which is not reproduced; its default 'simple' and `false` are
+  --> src/main.ts:12:27
+error[NU0006]: `process.on()` is not supported: the binary has no `process` events (`unhandledRejection`, `uncaughtException`, `warning`, signals other than `app.enableShutdownHooks()`'s), so the handler would never run
+  --> src/main.ts:13:3
+error[NU0006]: `process.argv` is not supported: the binary is started with its own command line, not `node dist/main.js ...`, so a dispatch on the arguments would see other values
+  --> src/main.ts:14:20
 ```
 
-그 밖에도 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, `process.on()`, `let`/`var`, 헬퍼 함수로 계산한 `const`, `app.use()`/`app.set()`, `app.useStaticAssets()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지나 앱의 로거(`useLogger(app.get(PinoLogger))`, `logger: new AppLogger()`), `new Logger(context, options)`, RegExp나 함수 `origin`, `process.env`에서 읽은 CORS 옵션, `httpsOptions`(바이너리는 HTTP만 제공), Swagger 설정(`SwaggerModule.setup()`, `DocumentBuilder`: 문서를 제공하지 않습니다. `@nestjs/swagger`의 데코레이터는 M10부터 지원), 두 번째 인자로 준 HTTP 어댑터(`new FastifyAdapter()`).
 
-`NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다.
+`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, 다른 HTTP 어댑터(`new FastifyAdapter()`), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `dotenv.config()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), Swagger 설정(`SwaggerModule.setup()`, `DocumentBuilder`: 아직 문서를 제공하지 않으며 M16에서 만듭니다. `@nestjs/swagger`의 데코레이터는 M10부터 지원).
+
+`NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, M15부터 어느 값이든 받는 `bodyParser`와 `rawBody`, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다(`4582fe2` 기준).
 
 ```txt
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
   --> src/main.ts:6:17
-error[NU0006]: `rawBody: true` is not supported yet: the raw request body (`req.rawBody`) is not kept
-  --> src/main.ts:8:5
-error[NU0006]: the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)
+error[NU0006]: a logger object as the `logger` option of `NestFactory.create()` is not supported: Nest then writes its `InstanceLoader` lines through it, one per module in the order its injector settles each module's promises, which nest-ultrafast does not reproduce; the option takes an array of log levels, `true` or `false` written here, and the application's own logger is supported from `app.useLogger(app.get(AppLogger))` on, after `NestFactory.create()`
   --> src/main.ts:9:5
+error[NU0006]: `snapshot` of `NestFactory.create()` must be `true` or `false` here
+  --> src/main.ts:10:15
 error[NU0006]: `unknownOption` is not an option of `NestFactory.create()` that nest-ultrafast supports
   --> src/main.ts:11:5
 ```
@@ -403,15 +411,15 @@ cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Ru
 
 ## 기계가 읽는 출력: `check --json` {#machine-readable-output}
 
-0.3.0부터 `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `d09acd1`에서 빌드한 CLI의 실제 출력입니다(macOS arm64, 2026-12-15). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 9개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
+0.3.0부터 `nest-ultrafast check --json`은 결과를 stderr의 텍스트 대신 stdout에 JSON 문서 하나로 출력하며, 종료 상태는 같고 stderr에는 아무것도 쓰지 않습니다. 지원하는 앱은 `"status":"supported"`와 개수, 그리고 쓰는 지원 패키지를 줍니다. 지원하지 않는 앱은 `"status":"unsupported"`, 문제를 보고한 `stage`(`frontend`, `wiring`, `lowering`), 그리고 모든 진단을 `code`, `message`, `file`, `line`, `column`, 도움말이 있으면 `help`와 함께 줍니다. 사용법이나 환경 문제는 `"status":"error"`와 메시지를 줍니다. 다음은 `main`의 `4582fe2`에서 빌드한 CLI의 실제 출력입니다(M15, macOS arm64, 2026-12-17). 지원하지 않는 앱의 줄에는 테스트 픽스처의 진단 9개가 모두 들어 있지만 여기서는 두 개만 보이고 도움말은 잘랐습니다.
 
 ```bash
 $ nest-ultrafast check --json --app difftest/apps/bootstrap          # exit 0
-{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+{"status":"supported","modules":3,"controllers":8,"providers":3,"routes":26,"packages":[]}
 $ nest-ultrafast check --json --app crates/nest-ultrafast-cli/tests/fixtures/unsupported   # exit 1
-{"diagnostics":[{"code":"NU0006","column":3,"file":"src/main.ts","help":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; ...","line":6,"message":"`app.enableVersioning();` is not supported yet"},{"code":"NU0004","column":12,"file":"src/cats.controller.ts","help":"...","line":10,"message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)"}, ...],"stage":"frontend","status":"unsupported"}
+{"status":"unsupported","stage":"frontend","diagnostics":[{"code":"NU0006","message":"`app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet","file":"src/main.ts","line":6,"column":3,"help":"the application `NestFactory.create()` returns is a value: ..."},{"code":"NU0004","message":"`this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)","file":"src/cats.controller.ts","line":10,"column":12,"help":"..."}, ...]}
 $ nest-ultrafast check --json --app /nonexistent-dir                  # exit 2
-{"error":"no application at /nonexistent-dir: No such file or directory (os error 2)","status":"error"}
+{"status":"error","error":"no application at /nonexistent-dir: No such file or directory (os error 2)"}
 ```
 
 [실제 앱 코퍼스](./verification#the-real-app-corpus)가 모든 앱에서 이 출력을 읽습니다.

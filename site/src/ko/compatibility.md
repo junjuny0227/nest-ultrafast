@@ -53,7 +53,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 - **종료: 시그널은 Unix에서만.** `app.enableShutdownHooks()`는 Unix에서 `signal(2)`로 시그널을 받으며, 다른 시스템에서는 시그널을 받지 않습니다. 예외를 던지는 종료 훅은 Nest의 스택 포함 `Logger.error` 대신 `nest-ultrafast: X.onModuleDestroy() threw ...`로 로그를 남깁니다.
 - **`ClassSerializerInterceptor`는 실행하는 것이 아니라 재현한 것입니다.** 빌드가 받아들이는 데코레이터에 대해서입니다.
 - **`@nestjs/serve-static`은 실행하는 것이 아니라 재현한 것입니다.** 파일은 `send`처럼 통째로 읽어 `Content-Length`와 함께 보내지만 스트리밍하지는 않습니다. 보내는 도중 바뀌는 파일이나 첫 바이트 이후의 읽기 오류는 다르게 끝납니다.
-- **Nest 로거 줄은 바이너리 고유의 형태입니다.** 바이너리는 Nest의 시작 로그(`[NestFactory]`, `[InstanceLoader]`, `[RoutesResolver]` 등, Observe가 더하는 모듈의 줄 포함)를 출력하지 않습니다. 바이너리가 Nest 로거로 쓰는 줄(예외의 오류, Observe의 안내문, 0.3.0부터는 `main.ts`에 있는 애플리케이션 자체의 `Logger` 줄, 그리고 M10부터는 프로바이더와 컨트롤러의 `Logger` 필드가 쓰는 줄)은 Nest의 `[Nest] <pid> - <date>` 접두사와 스택 없이 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 갑니다. Nest는 `VERBOSE`, `DEBUG`, `LOG`, `WARN`을 stdout에 씁니다. 어떤 줄이 출력되는지와 그 문구는 Nest와 같으며, `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`가 Nest와 비교합니다. `{ timestamp: true }` 로거의 ` +<ms>ms`는 Nest에 있을 때만 붙고, 그 숫자는 바이너리 자신의 시간입니다.
+- **Nest 로거 줄은 바이너리 고유의 형태입니다.** 바이너리는 Nest의 시작 로그(`[NestFactory]`, `[InstanceLoader]`, `[RoutesResolver]` 등, Observe가 더하는 모듈의 줄 포함)를 출력하지 않습니다. 바이너리가 Nest 로거로 쓰는 줄(예외의 오류, Observe의 안내문, 0.3.0부터는 `main.ts`에 있는 애플리케이션 자체의 `Logger` 줄, 그리고 M10부터는 프로바이더와 컨트롤러의 `Logger` 필드가 쓰는 줄)은 Nest의 `[Nest] <pid> - <date>` 접두사와 스택 없이 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 갑니다. Nest는 `VERBOSE`, `DEBUG`, `LOG`, `WARN`을 stdout에 씁니다. 어떤 줄이 출력되는지와 그 문구는 Nest와 같으며, `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`가 Nest와 비교합니다. `{ timestamp: true }` 로거의 ` +<ms>ms`는 Nest에 있을 때만 붙고, 그 숫자는 바이너리 자신의 시간입니다. M15부터 애플리케이션 자체의 로거(`app.useLogger(app.get(AppLogger))`)를 쓰면 Nest의 시작 줄과 모든 `Logger` 줄이 Nest에서처럼 대신 그 메서드로 가고, 출력되는 것은 애플리케이션 자신의 출력입니다.
 - **`NestFactory.create()`가 인스턴스를 만드는 중에 실패하는 시작, `.catch()` 핸들러가 있을 때**(0.3.0부터, 차등 테스트하지 않음). Nest의 기본값 `abortOnError: true`에서는 거기서 생성자나 팩토리가 throw하면 Nest가 오류를 로그로 남기고 핸들러를 실행하지 않은 채 상태 코드 1로 종료합니다. 바이너리는 핸들러를 실행하고 그 상태 코드로 종료합니다. 그 뒤에 실패하는 시작(라이프사이클 훅, 포트, 호스트, `listen()` 뒤의 문장)은 양쪽이 같고 차등 테스트합니다.
 - **실패한 시작이 애플리케이션의 줄 말고 쓰는 것**(0.3.0부터). 바이너리는 자신의 줄을 stderr에 씁니다. listen하면 `nest-ultrafast: listening on port <n>`을, 시작이 실패하면 그 이유를 말하는 줄(`nest-ultrafast: Address already in use (os error 48)`)을 씁니다. Node는 `.catch()` 핸들러가 거부를 처리하면 자기 줄을 쓰지 않고, 핸들러가 없으면 오류를 스택과 함께 출력합니다. `.catch()` 핸들러의 `console` 줄과 `Logger` 줄은 양쪽이 같습니다. `difftest/startup.mjs`가 실패한 모든 시작의 stdout, stderr, 로거 줄을 비교하며, 바이너리 자신의 `nest-ultrafast:` 줄과 Node의 처리되지 않은 거부 보고는 빼고 비교합니다.
 - **숫자가 아닌, 설정에서 읽은 포트.** `ConfigService`에서 읽은 숫자가 아닌 문자열을 `app.listen()`에 주면 Node는 그 이름의 Unix 소켓이나 named pipe에서 listen합니다. 바이너리는 그렇다고 알리는 메시지와 함께 시작을 거부합니다.
@@ -111,6 +111,15 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **Prisma 오류는 코드와 meta는 그대로, 텍스트는 아닙니다.** `PrismaClientKnownRequestError`의 `code`, `meta`, `clientVersion`, `name`과 `JSON.stringify`는 정확합니다. 메시지는 호출 위치를 밝히므로(``Invalid `prisma.user.update()` invocation``) `e.message`, `String(e)`, `e.stack`을 읽거나 오류를 출력하면 로그를 남기는 500으로 응답하고, 처리되지 않은 오류는 Nest의 500으로 응답하되 `ExceptionsHandler` 항목 대신 바이너리 자신의 로그 줄을 씁니다.
 - **raw SQL은 `bigint`와 배열에서 멈춥니다.** `int8` 컬럼(`COUNT(*)`), 배열 컬럼과 리스트 매개변수(`Prisma.join`을 쓰세요), `bigint`, `Decimal`, 바이트 매개변수, `Prisma.empty`는 로그를 남기는 500으로 응답합니다.
 - **트랜잭션의 타이머는 Node에서나 여기서나 벽시계 시간입니다.** timeout의 `ROLLBACK`이 가는 중에 `tx`로 보낸 쿼리는 즉시 P2028을 throw합니다. Node는 롤백을 먼저 기다립니다. 같은 오류가 더 일찍 나는 것입니다. 만료된 트랜잭션의 P2028은 시간 길이인 `timeTaken`을 담은 `meta`를 가지며, 그것을 읽으면 로그를 남기는 500으로 응답합니다.
+
+M15부터(`main`에 있고 아직 배포 전):
+
+- **라우트를 정하는 호출은 정확히 한 번 실행되어야 합니다.** `app.useGlobalPipes/Guards/Interceptors()`, `app.setGlobalPrefix()`, `app.enableShutdownHooks()`는 바이너리를 빌드할 때 고정됩니다. 실행되지 않는 분기 안의 호출이나 두 번 실행되는 호출은 그 호출을 짚는 줄과 함께 상태 1로 시작을 끝냅니다. Nest라면 다른 라우트나 enhancer로 시작합니다.
+- **Express가 거부하는 설정 값은 바이너리 고유의 줄로 시작을 끝냅니다.** proxy-addr가 거부하는 `trust proxy` 주소, bytes가 읽지 못하는 바디 `limit`, body-parser가 거부하는 `parameterLimit`, `depth`, `defaultCharset`: 둘 다 상태 1로 끝나며, Nest는 `ExceptionHandler` 항목을 스택과 함께 남기고 바이너리는 자기 줄을 씁니다.
+- **애플리케이션 자체의 로거와 Nest의 `ExceptionsHandler` 항목.** `HttpException`이 아닌 오류에 대해 Nest는 로거의 `error()`에 오류 객체를 넘깁니다. 바이너리에는 넘길 그런 객체가 없으므로 Nest의 500으로 응답하고, 로거를 부르는 대신 자기 줄을 씁니다. 요청 중이나 애플리케이션이 멈출 때 Nest가 쓰는 줄에서 로거가 throw하면 stderr에 알립니다. Nest의 핸들러라면 그 오류로 실패합니다.
+- **바이너리가 실행하는 범위를 넘는 애플리케이션 미들웨어는 로그를 남기는 500으로 응답합니다.** `next()`를 부르거나 응답하기 전에 I/O나 타이머를 기다리는 미들웨어(`await fetch(...)`, `setTimeout`), `next()`도 부르지 않고 응답도 하지 않는 것(Node는 요청을 열어 둠), 응답을 보낸 뒤의 `next()`나 throw, Express나 body-parser의 오류(http-errors 객체나 `SyntaxError`)를 받는 오류 미들웨어, 미들웨어가 `Content-Type`을 정한 뒤 Nest의 응답으로 답하는 라우트입니다.
+- **`extended: false`의 urlencoded 바디**: 대괄호로 시작하는 키(`[a]=b`)는 로그를 남기는 500으로 응답합니다. 다른 대괄호 키는 qs가 깊이 0으로 읽듯 평평하게 남습니다.
+
 ## Postgres와 TypeORM {#typeorm}
 
 0.7.0(M13)부터, [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 [따로 정리](#prisma)했습니다.
@@ -137,6 +146,21 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 | raw SQL | 태그로 쓰거나 `Prisma.sql`을 받는 `$queryRaw`/`$executeRaw`, `$queryRawUnsafe`, `$executeRawUnsafe`, `Prisma.sql`, `Prisma.join`, `Prisma.raw` | `int8`과 배열 컬럼, 리스트·bigint·Decimal·바이트 매개변수, `Prisma.empty`(호출할 때) |
 | 트랜잭션 | await하거나 반환하는 `$transaction(callback, options)`, 콜백은 그 자리에 쓴 화살표 함수(`async`든 아니든, 매개변수 최대 하나), `isolationLevel`, `maxWait`, `timeout`. `Prisma.TransactionClient` 타입의 메서드로 넘기는 `tx` | `$transaction([...])`, `tx.$transaction()`, 자기 메서드의 변수에 대입하거나 메서드가 다시 대입하는 변수를 읽는 콜백(빌드). `Snapshot`과 잘못된 옵션(호출할 때) |
 
+## `main.ts`의 부트스트랩 {#bootstrap}
+
+M15부터(`main`에 있고 아직 배포 전) 부트스트랩은 애플리케이션 코드로 번역됩니다. 진입 파일의 문장은 async 함수 하나가 되고, 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`가 돌려주는 애플리케이션은 값입니다. 각 형태는 차등 테스트 앱 `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes`, `middleware`와 `difftest/startup.mjs` 시나리오가 두 빌드 모드 모두에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)). 거부되는 것은 모두 이유와 위치가 붙은 [`NU0006`](./diagnostics#nu0006)(또는 `NU0004`, `NU0010`)입니다.
+
+| 영역 | 지원 | 거부 |
+| --- | --- | --- |
+| 모양 | `app`을 받는 헬퍼(`setupApp(app)`), 그것을 돌려주는 `createApp()`, 어느 파일에서든; `try` 안에서 대입하는 `let app`; `if`, 반복문, 구조 분해; `NestFactory.create()` 전의 `new Logger(context)`; `NestFactory.create(M, new ExpressAdapter(), options)` | 다른 어댑터(Fastify, `@nestjs/platform-node`, 직접 만든 것), 두 번째 `NestFactory.create()`, 빌드가 이름을 알 수 없는 루트 모듈(매개변수) |
+| 진입 파일 | `bootstrap()` 전의 호출; `if (require.main === module)`; `bootstrap();`, `void bootstrap();`, `await bootstrap();`, `bootstrap().then(() => { ... })`, 마지막의 `.catch(handler)`; 부트스트랩인 진입 파일의 문장 | `process.argv`, `process.on()`/`once()`, `dotenv.config()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `.then(value => ...)`, 오류를 읽는 핸들러, 호출 뒤의 문장 |
+| 시작할 때의 값 | 어떤 값이든 받는 `listen(port, host, callback)`(Node의 `server.listen()` 규칙), `await app.listen()` 뒤의 코드보다 먼저 실행되는 콜백; 시작할 때 계산한 `enableCors(options)`와 `cors` 옵션; `app.get(Token)`, `app.resolve(Token)`, `getUrl()` | CORS 옵션의 `origin` 함수나 RegExp, `listen()`이 돌려주는 것(HTTP 서버), `getHttpServer()` |
+| 빌드할 때 고정 | `useGlobalPipes/Guards/Interceptors(new X())`, 빌드할 때 아는 접두사의 `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`; 각각 `listen()` 전에 소스 순서대로 정확히 한 번 실행되어야 함 | 시작할 때 계산한 접두사(라우트는 빌드할 때 고정됨), `useGlobalFilters()`, `enableVersioning()` |
+| Express 설정 | `app.getHttpAdapter().getInstance()`에서도 쓰는 `app.set()`, `enable()`, `disable()`: `trust proxy`(proxy-addr의 모든 형태), `x-powered-by`, `etag`, `query parser`(`true`, `false`, `'simple'`); `@Ip()`, `req.ip`, `ips`, `protocol`, `secure`, `hostname` | `query parser` `'extended'`(qs), 다른 설정(`json spaces`, `strict routing`, 뷰 등), 설정 읽기, 함수인 설정, 그 밖의 방식으로 쓰는 어댑터나 Express 인스턴스 |
+| 바디 파서와 정적 파일 | `bodyParser: false`, `rawBody: true`; `'json'`, `'urlencoded'`, `'text'`, `'raw'`의 `useBodyParser(type, options)`; express나 body-parser의 `app.use([path, ]json(options))`와 `urlencoded`, `text`, `raw`의 같은 형태(body-parser 2의 옵션); `useStaticAssets(path, { prefix, ...options })` | 다른 파서 종류, `type`, `verify`, `reviver` 옵션, 빌드할 때 모르는 정적 경로, path-to-regexp `prefix` |
+| 애플리케이션의 로거 | `app.useLogger(app.get(AppLogger))`나 `await app.resolve(AppLogger)`: 모든 `Logger` 줄과 Nest 자체의 시작 줄이 `@nestjs/common`이 부르듯 그 메서드로 감; 모듈 하나인 애플리케이션에서는 `bufferLogs`와 함께 | `logger` 옵션의 로거 객체와 모듈이 둘 이상인 `bufferLogs`(Nest의 `InstanceLoader` 순서), `new AppLogger()`, `ConsoleLogger` 하위 클래스, 다른 패키지의 로거(`app.get(PinoLogger)`), async 로거 메서드, 스코프가 있는 `app.resolve()` |
+| 미들웨어 | 애플리케이션 함수의 `app.use([path, ]fn)`(경로 하나나 경로 목록), `(req, res, next)`나 `(err, req, res, next)`, `async`도, 마지막의 `next()`나 `next(err)`; 빌드할 때 아는 옵션의 [helmet](./packages#helmet) 8; [cookie-parser](./packages#cookie-parser) 1.4 | 마지막이 아니거나 넘겨지는 `next()`, `next('route')`, 호출이 돌려주는 미들웨어(`app.use(makeMw())`), `app.use()` 하나에 둘, compression, express-rate-limit, morgan, pino-http, nestjs-pino |
+
 ## JavaScript 표준 라이브러리 {#standard-library}
 
 0.6.0(M12)부터. 호출은 이름이 아니라 TypeScript가 호출 대상에 대해 찾은 선언(TypeScript `lib.*.d.ts`의 `interface String` 메서드, `@types/node`의 `crypto` 모듈 함수)으로 찾고, V8과 Node 26이 실행하는 그대로 실행하거나, 그 호출을 이름으로 밝히는 위치가 표시된 [`NU0004`](./diagnostics#nu0004)로 빌드를 실패시킵니다. 실행 중에 대신 로그를 남기는 500으로 답하는 것은 [위](#behavior-that-is-not-reproduced)에 있습니다.
@@ -153,4 +177,4 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 애플리케이션의 미들웨어(`app.use()`), 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([`NU0006`](./diagnostics#nu0006): `rawBody: true`, 로거 객체, `enableVersioning()`, `useStaticAssets()`, `bootstrap()`의 `.then()`, 다른 HTTP 어댑터), 그리고 열 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): M16이 만드는 Swagger 설정, 다른 HTTP 어댑터, 로거 객체, `enableVersioning()`, `process.on()`), 그리고 열두 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.

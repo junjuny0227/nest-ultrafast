@@ -121,7 +121,7 @@ npx nest-ultrafast build --app path/to/your-app --out path/to/output
 
 ```bash
 $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
-{"controllers":8,"modules":3,"packages":[],"providers":3,"routes":26,"status":"supported"}
+{"status":"supported","modules":3,"controllers":8,"providers":3,"routes":26,"packages":[]}
 ```
 
 지원하지 않는 앱은 `"status":"unsupported"`, 단계, 위치가 표시된 모든 진단을 줍니다. [기계가 읽는 출력](./diagnostics#machine-readable-output)을 참고하세요. 프로젝트는 `nest build`와 같은 방식으로 읽습니다. `tsconfig.build.json`(없으면 `tsconfig.json`)과, `nest-cli.json`의 `sourceRoot`, `entryFile`(기본값 `src`, `main`)을 사용하며, 0.3.0부터는 `tsConfigPath`, 솔루션 형태 tsconfig, 빌드 출력에서 거꾸로 찾는 엔트리, Nest 모노레포 프로젝트도 읽습니다([`NU0008`](./diagnostics#nu0008)). 타입 검사는 nest-ultrafast 자체의 TypeScript 6.0.3으로 합니다. 0.3.0부터는 TypeScript 5를 설치한 앱의 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽으므로, 앱 자체의 `tsc`가 통과하는 앱은 [`NU0000`](./diagnostics#nu0000)을 지납니다(0.2.1에서는 거기서 멈출 수 있었습니다).
@@ -171,12 +171,12 @@ nest-ultrafast: listening on port 3000
 
 ## 빌드가 실패할 때 {#when-the-build-fails}
 
-nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는(그리고 `check`도 글자 그대로 똑같이) 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다(`d09acd1` 기준).
+nest-ultrafast가 번역할 수 없는 것을 사용하는 애플리케이션은 어느 모드에서도 바이너리를 얻지 못합니다. 빌드는(그리고 `check`도 글자 그대로 똑같이) 문제마다 rustc 형식의 진단을 하나씩 출력하고 상태 코드 1로 종료합니다. 다음은 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported`를 실제로 빌드했을 때 처음 나오는 진단들입니다(`main`의 M15, `4582fe2` 기준).
 
 ```txt
-error[NU0006]: `app.enableVersioning();` is not supported yet
+error[NU0006]: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet
   --> src/main.ts:6:3
-   = help: `app.enableVersioning()`: API versioning (`app.enableVersioning()`) is not supported yet; bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`
+   = help: the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them
 error[NU0004]: `this.cats` is an injected provider: only its methods can be called (`this.cats.method()`)
   --> src/cats.controller.ts:10:12
    = help: M2 translates class fields, method calls on `this` and method calls on injected providers
