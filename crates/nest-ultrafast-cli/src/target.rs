@@ -35,13 +35,17 @@ pub fn all() -> &'static [Platform] {
     PLATFORMS.get_or_init(|| {
         let table: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(TABLE).expect("platforms.json is a JSON object");
-        table
+        let mut platforms: Vec<Platform> = table
             .into_iter()
             .map(|(name, entry)| Platform {
                 name,
                 ..serde_json::from_value(entry).expect("a platforms.json entry")
             })
-            .collect()
+            .collect();
+        // serde_json's `preserve_order` (enabled for the workspace by Prisma's query
+        // compiler) keeps the file's order: sort here rather than rely on the map.
+        platforms.sort_by(|a, b| a.name.cmp(&b.name));
+        platforms
     })
 }
 
