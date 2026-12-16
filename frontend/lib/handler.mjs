@@ -3241,6 +3241,8 @@ class Compiler {
       } else {
         throw new Unsupported(node, `\`${fn.text}\` is not a function nest-ultrafast reads as middleware here: ${MIDDLEWARE_FORMS}`, MIDDLEWARE_HELP);
       }
+    } else if (ts.isCallExpression(fn)) {
+      throw new Unsupported(node, `a middleware that a call returns (\`${fn.expression.getText().slice(0, 60)}()\`) is not supported yet: nest-ultrafast reads a middleware function where it is written, and the call's code would run once at startup with its own variables`, MIDDLEWARE_HELP);
     } else if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) {
       throw new Unsupported(node, `this middleware is not supported: ${MIDDLEWARE_FORMS}`, MIDDLEWARE_HELP);
     }

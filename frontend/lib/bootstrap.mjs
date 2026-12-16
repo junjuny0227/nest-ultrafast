@@ -2171,7 +2171,8 @@ function bootRegistry(project, bag, state) {
   const middlewarePackage = (node) => {
     const symbol = resolveSymbol(checker, unwrap(node));
     const file = symbol?.declarations?.[0]?.getSourceFile().fileName.split('\\').join('/') ?? '';
-    const match = /\/node_modules\/((?:@types\/)?(?:@[^/]+\/)?[^/]+)\//.exec(file);
+    // The last `node_modules` of the path: pnpm keeps packages under `node_modules/.pnpm/<name>@<version>/node_modules/<name>`.
+    const match = /.*\/node_modules\/((?:@types\/)?(?:@[^/]+\/)?[^/]+)\//.exec(file);
     return match ? match[1].replace(/^@types\//, '') : null;
   };
   /** The calls helmet's middleware makes for `helmet(options)`, run at build time: `[{ name, value }]` (`value` null: `removeHeader`). */
