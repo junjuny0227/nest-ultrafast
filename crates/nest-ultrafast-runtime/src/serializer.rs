@@ -117,7 +117,7 @@ fn transform_value(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, T
             match js::node::bytes_of(value) {
                 Some(bytes) => Ok(js::node::buffer(bytes)),
                 None => Err(Thrown::unsupported(
-                    "a `URL`, `URLSearchParams` or `Hash` in a response that `ClassSerializerInterceptor` transforms".to_owned(),
+                    "a `URL`, `URLSearchParams`, `Hash`, Prisma `Decimal` or `Uint8Array` in a response that `ClassSerializerInterceptor` transforms".to_owned(),
                 )),
             }
         }
