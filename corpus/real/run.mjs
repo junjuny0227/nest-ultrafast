@@ -236,7 +236,18 @@ async function fetchApp(app) {
   const git = (...args) => run('git', args, { cwd: dir, timeout: HOUR });
   if (fs.existsSync(path.join(dir, '.git')) && (await git('rev-parse', 'HEAD')).stdout.trim() === app.commit) {
     const reset = await git('reset', '-q', '--hard', app.commit);
-    return reset.status === 0 ? { ok: true, dir, reused: true } : { ok: false, dir, error: tail(reset.output) };
+    if (reset.status !== 0) return { ok: false, dir, error: tail(reset.output) };
+    // Incremental build state left by the previous run's prepare (`*.tsbuildinfo`,
+    // @rollup/plugin-typescript's `.rollup.cache`, which is keyed by absolute paths) makes
+    // a rebuild emit nothing it takes as unchanged, such as the declarations of a workspace
+    // package whose `dist` the build script deletes first (e-invoice-eu): remove it, so a
+    // rerun builds as a fresh checkout does.
+    const ignored = await git('ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory');
+    for (const entry of ignored.stdout.split('\0').filter(Boolean)) {
+      const name = path.basename(entry.replace(/\/$/, ''));
+      if (name === '.rollup.cache' || name.endsWith('.tsbuildinfo')) fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+    }
+    return { ok: true, dir, reused: true };
   }
   console.log(`fetching ${app.repo}@${app.commit.slice(0, 12)}`);
   fs.rmSync(dir, { recursive: true, force: true });
