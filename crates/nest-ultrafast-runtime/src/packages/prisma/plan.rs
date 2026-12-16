@@ -1,0 +1,784 @@
+//! `client-engine-runtime/src/interpreter` (Prisma 7.10.1): the query interpreter that
+//! runs a compiled plan (`query-interpreter.ts`), renders its SQL templates
+//! (`render-query.ts`), shapes rows (`serialize-sql.ts`), checks data rules
+//! (`validation.ts`) and maps results to the JSON protocol's tagged values
+//! (`data-mapper.ts`). The plan is the JSON of [`query_compiler::Expression`].
+//!
+//! The nodes reads need are interpreted; the others (`join`, `process`, `diff`,
+//! `transaction`, record initializers) answer [`Failure::Unsupported`] before any SQL
+//! of the plan runs, so a plan either runs exactly as Prisma's or not at all.
+
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+
+use serde_json::{Map, Value as J, json};
+
+/// Why a plan did not produce a result.
+#[derive(Debug)]
+pub enum Failure {
+    /// `UserFacingError(message, code, meta)`: the client throws a
+    /// `PrismaClientKnownRequestError` with this code and meta.
+    Known {
+        code: String,
+        message: String,
+        meta: J,
+    },
+    /// A database error, as adapter-pg's `DriverAdapterError` carries it.
+    Database(crate::pg::QueryError),
+    /// A form of the plan the runtime does not reproduce.
+    Unsupported(String),
+    /// A plain `Error` the interpreter throws (`Required value is empty`, ...).
+    Other(String),
+}
+
+/// One rendered statement (`SqlQuery`): text, arguments and their types.
+#[derive(Clone, Debug)]
+pub struct SqlQuery {
+    pub sql: String,
+    pub args: Vec<J>,
+    pub arg_types: Vec<J>,
+}
+
+/// `SqlResultSet`: column names and rows of adapter-pg values.
+#[derive(Debug, Default)]
+pub struct ResultSet {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<J>>,
+}
+
+pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send + 'a>>;
+
+/// What runs the statements: adapter-pg on the pool (`SqlQueryable`).
+pub trait Queryable: Sync {
+    fn query_raw(&self, query: SqlQuery) -> Pending<'_, ResultSet>;
+    fn execute_raw(&self, query: SqlQuery) -> Pending<'_, f64>;
+}
+
+/// Bind values beyond which Prisma splits a statement (`#providerMaxChunkSize` for
+/// postgres: adapter-pg reports no `maxBindValues`).
+const MAX_CHUNK: usize = 32766;
+
+/// The marker the interpreter uses for a JavaScript `Date` (a DateTime placeholder is
+/// evaluated to `new Date(value)`): its time value.
+pub const DATE: &str = "prisma__date";
+
+type Scope = HashMap<String, J>;
+
+/// `QueryInterpreter.run(plan, { scope: placeholderValues })`.
+pub async fn run(plan: &J, scope: Scope, queryable: &dyn Queryable) -> Result<J, Failure> {
+    check(plan)?;
+    interpret(plan, &scope, queryable).await
+}
+
+/// Refuses a plan with a node outside the reproduced set before anything runs.
+fn check(node: &J) -> Result<(), Failure> {
+    let kind = node.get("type").and_then(J::as_str).unwrap_or_default();
+    let args = node.get("args").unwrap_or(&J::Null);
+    match kind {
+        "value" | "get" | "getFirstNonEmpty" | "unit" | "query" | "execute" => Ok(()),
+        "seq" | "sum" | "concat" => args.as_array().into_iter().flatten().try_for_each(check),
+        "let" => {
+            for binding in args["bindings"].as_array().into_iter().flatten() {
+                check(&binding["expr"])?;
+            }
+            check(&args["expr"])
+        }
+        "unique" | "required" | "reverse" => check(args),
+        "mapField" => check(&args["records"]),
+        "dataMap" | "validate" => check(&args["expr"]),
+        "if" => {
+            check(&args["value"])?;
+            check(&args["then"])?;
+            check(&args["else"])
+        }
+        other => Err(Failure::Unsupported(format!(
+            "a Prisma query whose plan needs `{other}` (relations, cursors, distinct, nested writes and transactions are not supported yet)"
+        ))),
+    }
+}
+
+fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) -> Pending<'a, J> {
+    Box::pin(async move {
+        let kind = node.get("type").and_then(J::as_str).unwrap_or_default();
+        let args = node.get("args").unwrap_or(&J::Null);
+        match kind {
+            "value" => evaluate(args, scope),
+            "seq" => {
+                let mut result = J::Null;
+                for arg in args.as_array().into_iter().flatten() {
+                    result = interpret(arg, scope, queryable).await?;
+                }
+                Ok(result)
+            }
+            "get" => Ok(scope
+                .get(args["name"].as_str().unwrap_or_default())
+                .cloned()
+                .unwrap_or(J::Null)),
+            "let" => {
+                let mut nested = scope.clone();
+                for binding in args["bindings"].as_array().into_iter().flatten() {
+                    let value = interpret(&binding["expr"], &nested, queryable).await?;
+                    nested.insert(
+                        binding["name"].as_str().unwrap_or_default().to_owned(),
+                        value,
+                    );
+                }
+                interpret(&args["expr"], &nested, queryable).await
+            }
+            "getFirstNonEmpty" => {
+                for name in args["names"].as_array().into_iter().flatten() {
+                    let value = scope
+                        .get(name.as_str().unwrap_or_default())
+                        .cloned()
+                        .unwrap_or(J::Null);
+                    if !is_empty(&value) {
+                        return Ok(value);
+                    }
+                }
+                Ok(J::Array(Vec::new()))
+            }
+            "concat" => {
+                let mut parts = Vec::new();
+                for arg in args.as_array().into_iter().flatten() {
+                    match interpret(arg, scope, queryable).await? {
+                        J::Array(items) => parts.extend(items),
+                        other => parts.push(other),
+                    }
+                }
+                Ok(J::Array(parts))
+            }
+            "sum" => {
+                let mut total: Option<f64> = None;
+                for arg in args.as_array().into_iter().flatten() {
+                    let part = as_number(&interpret(arg, scope, queryable).await?)?;
+                    total = Some(total.map_or(part, |sum| sum + part));
+                }
+                Ok(number(total.unwrap_or(0.0)))
+            }
+            "execute" => {
+                let query = render(args, scope)?;
+                Ok(number(queryable.execute_raw(query).await?))
+            }
+            "query" => {
+                let query = render(args, scope)?;
+                let result = queryable.query_raw(query).await?;
+                Ok(serialize_sql(result))
+            }
+            "reverse" => Ok(match interpret(args, scope, queryable).await? {
+                J::Array(mut items) => {
+                    items.reverse();
+                    J::Array(items)
+                }
+                other => other,
+            }),
+            "unique" => match interpret(args, scope, queryable).await? {
+                J::Array(items) if items.len() > 1 => Err(Failure::Other(format!(
+                    "Expected zero or one element, got {}",
+                    items.len()
+                ))),
+                J::Array(items) => Ok(items.into_iter().next().unwrap_or(J::Null)),
+                other => Ok(other),
+            },
+            "required" => {
+                let value = interpret(args, scope, queryable).await?;
+                if is_empty(&value) {
+                    return Err(Failure::Other("Required value is empty".into()));
+                }
+                Ok(value)
+            }
+            "mapField" => {
+                let value = interpret(&args["records"], scope, queryable).await?;
+                Ok(map_field(value, args["field"].as_str().unwrap_or_default()))
+            }
+            "dataMap" => {
+                let value = interpret(&args["expr"], scope, queryable).await?;
+                apply_data_map(&value, &args["structure"], &args["enums"])
+            }
+            "validate" => {
+                let value = interpret(&args["expr"], scope, queryable).await?;
+                validate(&value, args)?;
+                Ok(value)
+            }
+            "if" => {
+                let value = interpret(&args["value"], scope, queryable).await?;
+                if satisfies(&value, &args["rule"])? {
+                    interpret(&args["then"], scope, queryable).await
+                } else {
+                    interpret(&args["else"], scope, queryable).await
+                }
+            }
+            "unit" => Ok(J::Null),
+            other => Err(Failure::Unsupported(format!(
+                "the Prisma plan node `{other}`"
+            ))),
+        }
+    })
+}
+
+fn number(x: f64) -> J {
+    super::js_number(x)
+}
+
+fn is_empty(value: &J) -> bool {
+    match value {
+        J::Array(items) => items.is_empty(),
+        J::Null => true,
+        _ => false,
+    }
+}
+
+/// `asNumber`.
+fn as_number(value: &J) -> Result<f64, Failure> {
+    match value {
+        J::Number(n) => Ok(n.as_f64().unwrap_or(f64::NAN)),
+        J::String(text) => Ok(crate::js::number::from_js_string(
+            &crate::js::JsString::from(text.as_str()),
+        )),
+        _ => Err(Failure::Other("Expected number".into())),
+    }
+}
+
+/// `mapField(value, field)`.
+fn map_field(value: J, field: &str) -> J {
+    match value {
+        J::Array(items) => J::Array(
+            items
+                .into_iter()
+                .map(|item| map_field(item, field))
+                .collect(),
+        ),
+        J::Object(mut object) => match object.remove(field) {
+            Some(J::Null) | None => J::Null,
+            Some(found) => found,
+        },
+        other => other,
+    }
+}
+
+fn is_placeholder(value: &J) -> bool {
+    value.get("prisma__type").and_then(J::as_str) == Some("param")
+}
+
+/// `evaluateArg(arg, scope, generators)`.
+fn evaluate(arg: &J, scope: &Scope) -> Result<J, Failure> {
+    let mut arg = arg.clone();
+    loop {
+        if is_placeholder(&arg) {
+            let name = arg["prisma__value"]["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let found = scope.get(&name).cloned().ok_or_else(|| {
+                Failure::Other(format!("Missing value for query variable {name}"))
+            })?;
+            arg = match (&found, arg["prisma__value"]["type"].as_str()) {
+                (J::String(text), Some("DateTime")) => date(text)?,
+                _ => found,
+            };
+        } else if arg.get("prisma__type").and_then(J::as_str) == Some("generatorCall") {
+            return Err(Failure::Unsupported(
+                "Prisma value generators (`@default(now())`, `uuid()`, `cuid()`, `@updatedAt`)"
+                    .into(),
+            ));
+        } else {
+            break;
+        }
+    }
+    if let J::Array(items) = arg {
+        return items
+            .iter()
+            .map(|item| evaluate(item, scope))
+            .collect::<Result<_, _>>()
+            .map(J::Array);
+    }
+    Ok(arg)
+}
+
+/// `new Date(text)` as the interpreter's Date marker.
+pub fn date(text: &str) -> Result<J, Failure> {
+    let time = crate::js::date::parse_value(text)
+        .map_err(|_| Failure::Unsupported(format!("the Prisma DateTime value {text:?}")))?;
+    Ok(json!({ DATE: super::js_number(time) }))
+}
+
+/// `renderQuery(dbQuery, scope, generators, maxChunkSize)` for `templateSql` (a
+/// statement that Prisma would split into chunks is refused).
+fn render(query: &J, scope: &Scope) -> Result<SqlQuery, Failure> {
+    if query["type"].as_str() != Some("templateSql") {
+        return Err(Failure::Unsupported("Prisma raw SQL plans".into()));
+    }
+    let params = query["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|arg| evaluate(arg, scope))
+        .collect::<Result<Vec<_>, _>>()?;
+    let arg_types = query["argTypes"].as_array().cloned().unwrap_or_default();
+    let format = &query["placeholderFormat"];
+    let prefix = format["prefix"].as_str().unwrap_or("$");
+    let numbered = format["hasNumbering"].as_bool().unwrap_or(true);
+    let placeholder = |n: &mut usize| {
+        let text = if numbered {
+            format!("{prefix}{n}")
+        } else {
+            prefix.to_owned()
+        };
+        *n += 1;
+        text
+    };
+    let mut sql = String::new();
+    let mut number = 1usize;
+    let mut args = Vec::new();
+    let mut types = Vec::new();
+    let mut index = 0usize;
+    let malformed = || Failure::Other("Malformed query template.".into());
+    for fragment in query["fragments"].as_array().into_iter().flatten() {
+        match fragment["type"].as_str().unwrap_or_default() {
+            "stringChunk" => sql.push_str(fragment["chunk"].as_str().unwrap_or_default()),
+            "parameter" => {
+                let value = params.get(index).cloned().ok_or_else(malformed)?;
+                let kind = arg_types.get(index).cloned().unwrap_or(J::Null);
+                index += 1;
+                sql.push_str(&placeholder(&mut number));
+                args.push(value);
+                types.push(kind);
+            }
+            "parameterTuple" => {
+                let value = params.get(index).cloned().ok_or_else(malformed)?;
+                let kind = arg_types.get(index).cloned().unwrap_or(J::Null);
+                index += 1;
+                let items = match value {
+                    J::Array(items) => items,
+                    other => vec![other],
+                };
+                let prefix_item = fragment["itemPrefix"].as_str().unwrap_or_default();
+                let suffix_item = fragment["itemSuffix"].as_str().unwrap_or_default();
+                let separator = fragment["itemSeparator"].as_str().unwrap_or(",");
+                let rendered = if items.is_empty() {
+                    "NULL".to_owned()
+                } else {
+                    items
+                        .iter()
+                        .map(|_| format!("{prefix_item}{}{suffix_item}", placeholder(&mut number)))
+                        .collect::<Vec<_>>()
+                        .join(separator)
+                };
+                sql.push('(');
+                sql.push_str(&rendered);
+                sql.push(')');
+                let elements = if kind["arity"].as_str() == Some("tuple") {
+                    kind["elements"].as_array().cloned().unwrap_or_default()
+                } else {
+                    vec![kind]
+                };
+                if elements.is_empty() || items.len() % elements.len() != 0 {
+                    return Err(malformed());
+                }
+                for _ in 0..items.len() / elements.len() {
+                    types.extend(elements.iter().cloned());
+                }
+                args.extend(items);
+            }
+            _ => {
+                return Err(Failure::Unsupported(
+                    "Prisma multi-row parameter lists".into(),
+                ));
+            }
+        }
+    }
+    if query["chunkable"].as_bool() == Some(true) && args.len() > MAX_CHUNK {
+        return Err(Failure::Unsupported(format!(
+            "a Prisma statement with more than {MAX_CHUNK} parameters (Prisma splits it into chunks)"
+        )));
+    }
+    Ok(SqlQuery {
+        sql,
+        args,
+        arg_types: types,
+    })
+}
+
+/// `serializeSql(resultSet)`: one object per row, keyed by column name (a repeated
+/// name keeps its first position and its last value).
+fn serialize_sql(result: ResultSet) -> J {
+    J::Array(
+        result
+            .rows
+            .into_iter()
+            .map(|row| {
+                let mut object = Map::new();
+                for (name, value) in result.columns.iter().zip(row) {
+                    object.insert(name.clone(), value);
+                }
+                J::Object(object)
+            })
+            .collect(),
+    )
+}
+
+/// `doesSatisfyRule(data, rule)`.
+fn satisfies(data: &J, rule: &J) -> Result<bool, Failure> {
+    let expected = rule["args"].as_f64();
+    let count = match data {
+        J::Array(items) => items.len() as f64,
+        J::Null => 0.0,
+        _ => 1.0,
+    };
+    match rule["type"].as_str().unwrap_or_default() {
+        "rowCountEq" => Ok(Some(count) == expected),
+        "rowCountNeq" => Ok(Some(count) != expected),
+        "affectedRowCountEq" => Ok(data.as_f64() == expected),
+        "never" => Ok(false),
+        other => Err(Failure::Unsupported(format!(
+            "the Prisma data rule `{other}`"
+        ))),
+    }
+}
+
+/// `performValidation(data, rules, error)`.
+fn validate(data: &J, args: &J) -> Result<(), Failure> {
+    for rule in args["rules"].as_array().into_iter().flatten() {
+        if !satisfies(data, rule)? {
+            let context = args
+                .get("context")
+                .cloned()
+                .unwrap_or(J::Object(Map::new()));
+            let identifier = args["errorIdentifier"].as_str().unwrap_or_default();
+            let text = |key: &str| context[key].as_str().unwrap_or_default().to_owned();
+            let (code, message) = match identifier {
+                "MISSING_RECORD" => (
+                    "P2025",
+                    format!(
+                        "An operation failed because it depends on one or more records that were required but not found. No record was found for {}.",
+                        text("operation")
+                    ),
+                ),
+                other => {
+                    return Err(Failure::Unsupported(format!(
+                        "the Prisma validation error `{other}`"
+                    )));
+                }
+            };
+            return Err(Failure::Known {
+                code: code.into(),
+                message,
+                meta: context,
+            });
+        }
+    }
+    Ok(())
+}
+
+fn mapper_error(message: String) -> Failure {
+    Failure::Known {
+        code: "P2023".into(),
+        message,
+        meta: J::Object(Map::new()),
+    }
+}
+
+/// `applyDataMap(data, structure, enums)`.
+fn apply_data_map(data: &J, structure: &J, enums: &J) -> Result<J, Failure> {
+    match structure["type"].as_str().unwrap_or_default() {
+        "affectedRows" => match data {
+            J::Number(_) => Ok(json!({ "count": data })),
+            _ => Err(mapper_error("Expected an affected rows count".into())),
+        },
+        "object" => map_array_or_object(
+            data,
+            &structure["fields"],
+            enums,
+            structure["skipNulls"].as_bool().unwrap_or(false),
+        ),
+        "field" => map_value(data, "<result>", &structure["fieldType"], enums),
+        other => Err(Failure::Unsupported(format!(
+            "the Prisma result node `{other}`"
+        ))),
+    }
+}
+
+fn map_array_or_object(data: &J, fields: &J, enums: &J, skip_nulls: bool) -> Result<J, Failure> {
+    match data {
+        J::Null => Ok(J::Null),
+        J::Array(rows) => rows
+            .iter()
+            .filter(|row| !(skip_nulls && row.is_null()))
+            .map(|row| map_object(row, fields, enums))
+            .collect::<Result<_, _>>()
+            .map(J::Array),
+        J::Object(_) => map_object(data, fields, enums),
+        J::String(text) => match serde_json::from_str::<J>(text) {
+            Ok(decoded) => map_array_or_object(&decoded, fields, enums, skip_nulls),
+            Err(_) => Err(mapper_error(
+                "Expected an array or object, got a string that is not valid JSON".into(),
+            )),
+        },
+        _ => Err(mapper_error("Expected an array or an object".into())),
+    }
+}
+
+fn map_object(data: &J, fields: &J, enums: &J) -> Result<J, Failure> {
+    let J::Object(row) = data else {
+        return Err(mapper_error("Expected an object".into()));
+    };
+    let mut result = Map::new();
+    for (name, node) in fields.as_object().into_iter().flatten() {
+        match node["type"].as_str().unwrap_or_default() {
+            "object" => {
+                let target = match node["serializedName"].as_str() {
+                    Some(serialized) => row.get(serialized).ok_or_else(|| {
+                        mapper_error(format!("Missing data field (Object): '{name}'"))
+                    })?,
+                    None => data,
+                };
+                let mapped = map_array_or_object(
+                    target,
+                    &node["fields"],
+                    enums,
+                    node["skipNulls"].as_bool().unwrap_or(false),
+                )?;
+                result.insert(name.clone(), mapped);
+            }
+            "field" => {
+                let db_name = node["dbName"].as_str().unwrap_or_default();
+                let value = row.get(db_name).ok_or_else(|| {
+                    mapper_error(format!("Missing data field (Value): '{db_name}'"))
+                })?;
+                result.insert(
+                    name.clone(),
+                    map_field_value(value, db_name, &node["fieldType"], enums)?,
+                );
+            }
+            other => {
+                return Err(mapper_error(format!(
+                    "DataMapper: Invalid data mapping node type: '{other}'"
+                )));
+            }
+        }
+    }
+    Ok(J::Object(result))
+}
+
+fn map_field_value(value: &J, column: &str, field_type: &J, enums: &J) -> Result<J, Failure> {
+    let list = field_type["arity"].as_str() == Some("list");
+    match value {
+        J::Null => Ok(if list { J::Array(Vec::new()) } else { J::Null }),
+        J::Array(items) if list => items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| map_value(item, &format!("{column}[{i}]"), field_type, enums))
+            .collect::<Result<_, _>>()
+            .map(J::Array),
+        _ if list => Err(Failure::Unsupported(
+            "a Prisma list column that is not an array".into(),
+        )),
+        _ => map_value(value, column, field_type, enums),
+    }
+}
+
+fn tagged(tag: &str, value: J) -> J {
+    json!({ "$type": tag, "value": value })
+}
+
+/// `mapValue(value, columnName, scalarType, enums)`.
+fn map_value(value: &J, column: &str, scalar: &J, enums: &J) -> Result<J, Failure> {
+    let bad = |what: &str| mapper_error(format!("Expected {what} in column '{column}'"));
+    match scalar["type"].as_str().unwrap_or_default() {
+        "unsupported" => Ok(value.clone()),
+        "string" => match value {
+            J::String(_) => Ok(value.clone()),
+            _ => Err(bad("a string")),
+        },
+        "int" => match value {
+            J::Number(n) => Ok(number(n.as_f64().unwrap_or(f64::NAN).trunc())),
+            J::String(text) => {
+                let x = as_number(value)?.trunc();
+                if !x.is_finite() {
+                    return Err(mapper_error(format!(
+                        "Expected an integer in column '{column}', got string: {text}"
+                    )));
+                }
+                if x.abs() > 9_007_199_254_740_991.0 {
+                    return Err(mapper_error(format!(
+                        "Integer value in column '{column}' is too large to represent as a JavaScript number without loss of precision, got: {text}. Consider using BigInt type."
+                    )));
+                }
+                Ok(number(x))
+            }
+            _ => Err(bad("an integer")),
+        },
+        "bigint" => match value {
+            J::Number(_) | J::String(_) => Ok(tagged("BigInt", value.clone())),
+            _ => Err(bad("a bigint")),
+        },
+        "float" => match value {
+            J::Number(_) => Ok(value.clone()),
+            J::String(text) => {
+                let x = as_number(value)?;
+                if x.is_nan() && !matches!(text.to_lowercase().as_str(), "nan" | "+nan" | "-nan") {
+                    return Err(bad("a float"));
+                }
+                Ok(number(x))
+            }
+            _ => Err(bad("a float")),
+        },
+        "boolean" => match value {
+            J::Bool(_) => Ok(value.clone()),
+            J::Number(n) => Ok(J::Bool(n.as_f64() == Some(1.0))),
+            J::String(text) => match text.as_str() {
+                "true" | "TRUE" | "1" => Ok(J::Bool(true)),
+                "false" | "FALSE" | "0" => Ok(J::Bool(false)),
+                _ => Err(bad("a boolean")),
+            },
+            _ => Err(bad("a boolean")),
+        },
+        "decimal" => match value {
+            J::Number(_) | J::String(_) => Ok(tagged("Decimal", value.clone())),
+            _ => Err(bad("a decimal")),
+        },
+        "datetime" => match value {
+            J::String(text) => Ok(tagged("DateTime", J::String(normalize_date_time(text)))),
+            J::Number(_) => Ok(tagged("DateTime", value.clone())),
+            _ => Err(bad("a date")),
+        },
+        "object" => Ok(tagged("Json", J::String(super::js_json(value)))),
+        "json" => match value {
+            J::String(text) => Ok(tagged("Json", J::String(text.clone()))),
+            _ => Err(Failure::Unsupported(
+                "a Prisma Json column read as a non-string".into(),
+            )),
+        },
+        "enum" => {
+            let name = scalar["name"].as_str().unwrap_or_default();
+            let Some(definition) = enums.get(name) else {
+                return Err(mapper_error(format!("Unknown enum '{name}'")));
+            };
+            let key = match value {
+                J::String(text) => text.clone(),
+                other => super::js_json(other),
+            };
+            definition
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| mapper_error(format!("Value '{key}' not found in enum '{name}'")))
+        }
+        "bytes" => Err(Failure::Unsupported("Prisma Bytes fields".into())),
+        other => Err(Failure::Unsupported(format!(
+            "the Prisma result type `{other}`"
+        ))),
+    }
+}
+
+/// `normalizeDateTime(dt)` with its `TIME_TZ_PATTERN`
+/// (`/\d{2}:\d{2}:\d{2}(?:\.\d+)?(Z|[+-]\d{2}(:?\d{2})?)?$/`).
+pub fn normalize_date_time(dt: &str) -> String {
+    let Some((start, zone, minutes)) = time_zone_match(dt) else {
+        return format!("{dt}T00:00:00Z");
+    };
+    let mut with_zone = dt.to_owned();
+    match (zone, minutes) {
+        (Some(z), false) if z != "Z" => with_zone.push_str(":00"),
+        (None, _) => with_zone.push('Z'),
+        _ => {}
+    }
+    if start == 0 {
+        return format!("1970-01-01T{with_zone}");
+    }
+    let separator = start - 1;
+    if with_zone.as_bytes().get(separator) == Some(&b' ') {
+        with_zone.replace_range(separator..separator + 1, "T");
+    }
+    with_zone
+}
+
+/// The leftmost match of `TIME_TZ_PATTERN` (which ends at the end of `text`): its
+/// start, its zone group and whether the zone's minute group matched.
+fn time_zone_match(text: &str) -> Option<(usize, Option<&str>, bool)> {
+    let bytes = text.as_bytes();
+    let digits = |at: usize, n: usize| {
+        bytes
+            .get(at..at + n)
+            .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+    };
+    for start in 0..bytes.len() {
+        if !(digits(start, 2)
+            && bytes.get(start + 2) == Some(&b':')
+            && digits(start + 3, 2)
+            && bytes.get(start + 5) == Some(&b':')
+            && digits(start + 6, 2))
+        {
+            continue;
+        }
+        let mut at = start + 8;
+        if bytes.get(at) == Some(&b'.') && digits(at + 1, 1) {
+            at += 1;
+            while bytes.get(at).is_some_and(u8::is_ascii_digit) {
+                at += 1;
+            }
+        }
+        let zone_start = at;
+        let rest = &bytes[at..];
+        let (zone, minutes) = match rest {
+            [] => (None, false),
+            [b'Z'] => (Some(&text[zone_start..]), false),
+            [b'+' | b'-', a, b] if a.is_ascii_digit() && b.is_ascii_digit() => {
+                (Some(&text[zone_start..]), false)
+            }
+            [b'+' | b'-', a, b, c, d] if [a, b, c, d].iter().all(|x| x.is_ascii_digit()) => {
+                (Some(&text[zone_start..]), true)
+            }
+            [b'+' | b'-', a, b, b':', c, d] if [a, b, c, d].iter().all(|x| x.is_ascii_digit()) => {
+                (Some(&text[zone_start..]), true)
+            }
+            _ => continue,
+        };
+        return Some((start, zone, minutes));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_date_times_as_the_data_mapper() {
+        assert_eq!(
+            normalize_date_time("2024-01-02T03:04:05.678+00:00"),
+            "2024-01-02T03:04:05.678+00:00"
+        );
+        assert_eq!(normalize_date_time("2024-01-02"), "2024-01-02T00:00:00Z");
+        assert_eq!(
+            normalize_date_time("2024-01-02 03:04:05"),
+            "2024-01-02T03:04:05Z"
+        );
+        assert_eq!(
+            normalize_date_time("2024-01-02 03:04:05+02"),
+            "2024-01-02T03:04:05+02:00"
+        );
+        assert_eq!(normalize_date_time("03:04:05"), "1970-01-01T03:04:05Z");
+    }
+
+    #[test]
+    fn renders_numbered_placeholders_and_tuples() {
+        let plan: J = serde_json::from_str(
+            r#"{"type":"templateSql","fragments":[{"type":"stringChunk","chunk":"SELECT 1 WHERE a IN "},{"type":"parameterTuple","itemPrefix":"","itemSeparator":",","itemSuffix":""},{"type":"stringChunk","chunk":" OFFSET "},{"type":"parameter"}],"args":[{"prisma__type":"param","prisma__value":{"name":"%1","type":"String"}},"0"],"argTypes":[{"arity":"scalar","scalarType":"string","dbType":"TEXT"},{"arity":"scalar","scalarType":"bigint","dbType":null}],"placeholderFormat":{"prefix":"$","hasNumbering":true},"chunkable":false}"#,
+        )
+        .unwrap();
+        let mut scope = Scope::new();
+        scope.insert("%1".into(), json!(["a", "b", "c"]));
+        let query = render(&plan, &scope).unwrap();
+        assert_eq!(query.sql, "SELECT 1 WHERE a IN ($1,$2,$3) OFFSET $4");
+        assert_eq!(
+            query.args,
+            vec![json!("a"), json!("b"), json!("c"), json!("0")]
+        );
+        assert_eq!(query.arg_types.len(), 4);
+        scope.insert("%1".into(), json!([]));
+        assert_eq!(
+            render(&plan, &scope).unwrap().sql,
+            "SELECT 1 WHERE a IN (NULL) OFFSET $1"
+        );
+    }
+}
