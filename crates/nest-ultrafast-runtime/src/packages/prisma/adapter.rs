@@ -1,6 +1,8 @@
 //! `@prisma/adapter-pg` 7.10.1 on the runtime's Postgres client: every statement is
 //! `pool.query({ text, values, rowMode: 'array', types })` (one pooled connection per
-//! statement, as pg-pool's `query`), with the adapter's argument mapping (`mapArg`) and
+//! statement, as pg-pool's `query`) or, in a transaction, `client.query(...)` on the
+//! connection `startTransaction()` took (`BEGIN` first), with the adapter's argument
+//! mapping (`mapArg`) and
 //! its text parsers (`customParsers`: numeric, date/time and json columns stay strings,
 //! timestamps get a `+00:00` offset), falling back to pg-types for the other columns.
 
@@ -10,11 +12,29 @@ use serde_json::Value as J;
 
 use super::plan::{DATE, Failure, Pending, Queryable, ResultSet, SqlQuery};
 use crate::Value;
-use crate::pg::{Param, Pool, QueryError, Results};
+use crate::pg::{Connection, Param, Pool, QueryError, Results};
 
-/// adapter-pg's queryable over a pool (`PrismaPgAdapter`).
+/// adapter-pg's queryable over a pool (`PrismaPgAdapter`), or a transaction on one of
+/// its connections (`PgTransaction`).
 pub struct PgQueryable {
     pub pool: Arc<Pool>,
+    /// The connection of a transaction: statements wait for it in the order they were
+    /// sent, as on node-pg's query queue (a fair lock); `None` once released.
+    transaction: Option<tokio::sync::Mutex<Held>>,
+}
+
+struct Held {
+    connection: Option<Connection>,
+    broken: bool,
+}
+
+impl PgQueryable {
+    pub fn new(pool: Arc<Pool>) -> PgQueryable {
+        PgQueryable {
+            pool,
+            transaction: None,
+        }
+    }
 }
 
 impl Queryable for PgQueryable {
@@ -28,6 +48,37 @@ impl Queryable for PgQueryable {
     fn execute_raw(&self, query: SqlQuery) -> Pending<'_, f64> {
         Box::pin(async move { Ok(self.perform(&query).await?.row_count.unwrap_or(0.0)) })
     }
+
+    fn begin(&self) -> Pending<'_, Option<Box<dyn Queryable>>> {
+        Box::pin(async move {
+            if self.transaction.is_some() {
+                return Ok(None);
+            }
+            // `startTransaction()`: `pool.connect()`, then `executeRaw(BEGIN)` on it (no
+            // values: a simple `Query`); a failed BEGIN releases the connection as broken.
+            let mut connection = self.pool.connect().await.map_err(Failure::Database)?;
+            if let Err(error) = connection.simple("BEGIN").await {
+                self.pool.release(connection, true);
+                return Err(Failure::Database(error));
+            }
+            Ok(Some(Box::new(PgQueryable {
+                pool: Arc::clone(&self.pool),
+                transaction: Some(tokio::sync::Mutex::new(Held {
+                    connection: Some(connection),
+                    broken: false,
+                })),
+            }) as Box<dyn Queryable>))
+        })
+    }
+
+    fn release(&self) {
+        if let Some(held) = &self.transaction
+            && let Ok(mut held) = held.try_lock()
+            && let Some(connection) = held.connection.take()
+        {
+            self.pool.release(connection, held.broken);
+        }
+    }
 }
 
 impl PgQueryable {
@@ -39,15 +90,30 @@ impl PgQueryable {
             .enumerate()
             .map(|(i, arg)| map_arg(arg, query.arg_types.get(i).unwrap_or(&J::Null)))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut connection = self.pool.connect().await.map_err(Failure::Database)?;
         // node-pg sends a query without values as one simple `Query`.
-        let result = if params.is_empty() {
-            connection.simple(&query.sql).await
+        let result = if let Some(held) = &self.transaction {
+            let mut held = held.lock().await;
+            let Some(connection) = held.connection.as_mut() else {
+                return Err(Failure::Other("Transaction already closed".into()));
+            };
+            let result = if params.is_empty() {
+                connection.simple(&query.sql).await
+            } else {
+                connection.extended(&query.sql, &params).await
+            };
+            held.broken |= matches!(result, Err(QueryError::Io(_)));
+            result
         } else {
-            connection.extended(&query.sql, &params).await
+            let mut connection = self.pool.connect().await.map_err(Failure::Database)?;
+            let result = if params.is_empty() {
+                connection.simple(&query.sql).await
+            } else {
+                connection.extended(&query.sql, &params).await
+            };
+            let broken = matches!(result, Err(QueryError::Io(_)));
+            self.pool.release(connection, broken);
+            result
         };
-        let broken = matches!(result, Err(QueryError::Io(_)));
-        self.pool.release(connection, broken);
         let mut results = result.map_err(Failure::Database)?;
         if results.len() != 1 {
             return Err(Failure::Unsupported(

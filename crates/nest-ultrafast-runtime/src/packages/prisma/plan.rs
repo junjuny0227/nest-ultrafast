@@ -4,10 +4,12 @@
 //! (`validation.ts`) and maps results to the JSON protocol's tagged values
 //! (`data-mapper.ts`). The plan is the JSON of [`query_compiler::Expression`].
 //!
-//! The nodes reads need are interpreted (`join` runs its children at once, as
-//! `Promise.all` does); the others (`diff`, `transaction`, record initializers) answer
-//! [`Failure::Unsupported`] before any SQL of the plan runs, so a plan either runs
-//! exactly as Prisma's or not at all.
+//! Every node of the plan is interpreted (`join`, `concat` and `sum` run their children
+//! at once, as `Promise.all` does; `transaction` opens the internal transaction the
+//! client's `TransactionManager` would, on one pooled connection); a shape outside the
+//! reproduced set (non-empty `nested` in-memory operations, a `lastInsertId` field
+//! initializer, chunked statements) answers [`Failure::Unsupported`] before any SQL of
+//! the plan runs, so a plan either runs exactly as Prisma's or not at all.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -15,6 +17,8 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use serde_json::{Map, Value as J, json};
+
+use super::generators::Generators;
 
 /// Why a plan did not produce a result.
 #[derive(Debug)]
@@ -51,10 +55,17 @@ pub struct ResultSet {
 
 pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, Failure>> + Send + 'a>>;
 
-/// What runs the statements: adapter-pg on the pool (`SqlQueryable`).
-pub trait Queryable: Sync {
+/// What runs the statements: adapter-pg on the pool (`SqlQueryable`), or on the one
+/// connection of a transaction.
+pub trait Queryable: Sync + Send {
     fn query_raw(&self, query: SqlQuery) -> Pending<'_, ResultSet>;
     fn execute_raw(&self, query: SqlQuery) -> Pending<'_, f64>;
+    /// `startTransaction()` (a pooled connection that ran `BEGIN`), or `None` when this
+    /// queryable already is a transaction (the interpreter then runs on it directly).
+    fn begin(&self) -> Pending<'_, Option<Box<dyn Queryable>>>;
+    /// `commit()` / `rollback()` of a transaction: its connection goes back to the pool
+    /// (the `COMMIT` or `ROLLBACK` statement was sent before).
+    fn release(&self);
 }
 
 /// Bind values beyond which Prisma splits a statement (`#providerMaxChunkSize` for
@@ -73,7 +84,8 @@ type Scope = HashMap<String, J>;
 /// `QueryInterpreter.run(plan, { scope: placeholderValues })`.
 pub async fn run(plan: &J, scope: Scope, queryable: &dyn Queryable) -> Result<J, Failure> {
     check(plan)?;
-    interpret(plan, &scope, queryable).await
+    let generators = Generators::default();
+    interpret(plan, &scope, queryable, &generators).await
 }
 
 /// Refuses a plan with a node outside the reproduced set before anything runs.
@@ -89,7 +101,45 @@ fn check(node: &J) -> Result<(), Failure> {
             }
             check(&args["expr"])
         }
-        "unique" | "required" | "reverse" => check(args),
+        "unique" | "required" | "reverse" | "transaction" => check(args),
+        "diff" => {
+            check(&args["from"])?;
+            check(&args["to"])
+        }
+        "initializeRecord" => {
+            for initializer in args["fields"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|f| f.1)
+            {
+                if initializer["type"] != "value" {
+                    return Err(Failure::Unsupported(format!(
+                        "the Prisma field initializer `{}` (an insert id the database does not return)",
+                        initializer["type"].as_str().unwrap_or_default()
+                    )));
+                }
+            }
+            check(&args["expr"])
+        }
+        "mapRecord" => {
+            for op in args["fields"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|f| f.1)
+            {
+                if !matches!(
+                    op["type"].as_str(),
+                    Some("set" | "add" | "subtract" | "multiply" | "divide")
+                ) {
+                    return Err(Failure::Unsupported(
+                        "a Prisma field operation of an unknown shape".into(),
+                    ));
+                }
+            }
+            check(&args["expr"])
+        }
         "process" => {
             check_ops(&args["operations"])?;
             check(&args["expr"])
@@ -122,7 +172,7 @@ fn check(node: &J) -> Result<(), Failure> {
             check(&args["else"])
         }
         other => Err(Failure::Unsupported(format!(
-            "a Prisma query whose plan needs `{other}` (nested writes and transactions are not supported yet)"
+            "a Prisma query whose plan needs `{other}`"
         ))),
     }
 }
@@ -167,16 +217,21 @@ fn check_ops(ops: &J) -> Result<(), Failure> {
     Ok(())
 }
 
-fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) -> Pending<'a, J> {
+fn interpret<'a>(
+    node: &'a J,
+    scope: &'a Scope,
+    queryable: &'a dyn Queryable,
+    gens: &'a Generators,
+) -> Pending<'a, J> {
     Box::pin(async move {
         let kind = node.get("type").and_then(J::as_str).unwrap_or_default();
         let args = node.get("args").unwrap_or(&J::Null);
         match kind {
-            "value" => evaluate(args, scope),
+            "value" => evaluate(args, scope, gens),
             "seq" => {
                 let mut result = J::Null;
                 for arg in args.as_array().into_iter().flatten() {
-                    result = interpret(arg, scope, queryable).await?;
+                    result = interpret(arg, scope, queryable, gens).await?;
                 }
                 Ok(result)
             }
@@ -187,13 +242,13 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
             "let" => {
                 let mut nested = scope.clone();
                 for binding in args["bindings"].as_array().into_iter().flatten() {
-                    let value = interpret(&binding["expr"], &nested, queryable).await?;
+                    let value = interpret(&binding["expr"], &nested, queryable, gens).await?;
                     nested.insert(
                         binding["name"].as_str().unwrap_or_default().to_owned(),
                         value,
                     );
                 }
-                interpret(&args["expr"], &nested, queryable).await
+                interpret(&args["expr"], &nested, queryable, gens).await
             }
             "getFirstNonEmpty" => {
                 for name in args["names"].as_array().into_iter().flatten() {
@@ -207,10 +262,11 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
                 }
                 Ok(J::Array(Vec::new()))
             }
+            // `Promise.all(node.args.map(...))`.
             "concat" => {
                 let mut parts = Vec::new();
-                for arg in args.as_array().into_iter().flatten() {
-                    match interpret(arg, scope, queryable).await? {
+                for part in children(args, scope, queryable, gens).await? {
+                    match part {
                         J::Array(items) => parts.extend(items),
                         other => parts.push(other),
                     }
@@ -219,29 +275,145 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
             }
             "sum" => {
                 let mut total: Option<f64> = None;
-                for arg in args.as_array().into_iter().flatten() {
-                    let part = as_number(&interpret(arg, scope, queryable).await?)?;
+                for part in children(args, scope, queryable, gens).await? {
+                    let part = as_number(&part)?;
                     total = Some(total.map_or(part, |sum| sum + part));
                 }
                 Ok(number(total.unwrap_or(0.0)))
             }
             "execute" => {
-                let query = render(args, scope)?;
-                Ok(number(queryable.execute_raw(query).await?))
+                let query = render(args, scope, gens)?;
+                let raw = args["type"] == "rawSql";
+                let count = queryable
+                    .execute_raw(query)
+                    .await
+                    .map_err(|e| user_facing(e, raw))?;
+                Ok(number(count))
             }
             "query" => {
-                let query = render(args, scope)?;
-                let result = queryable.query_raw(query).await?;
-                Ok(serialize_sql(result))
+                let query = render(args, scope, gens)?;
+                let raw = args["type"] == "rawSql";
+                let result = queryable
+                    .query_raw(query)
+                    .await
+                    .map_err(|e| user_facing(e, raw))?;
+                if raw {
+                    serialize_raw_sql(result)
+                } else {
+                    Ok(serialize_sql(result))
+                }
+            }
+            "transaction" => {
+                let Some(transaction) = queryable.begin().await? else {
+                    return interpret(args, scope, queryable, gens).await;
+                };
+                let result = interpret(args, scope, &*transaction, gens).await;
+                let simple = |sql: &str| SqlQuery {
+                    sql: sql.into(),
+                    args: Vec::new(),
+                    arg_types: Vec::new(),
+                };
+                match result {
+                    Ok(value) => {
+                        // `executeRaw(COMMIT)`, then `commit()`; a failed COMMIT is followed
+                        // by `rollback()` (no statement) and rejects.
+                        let committed = transaction.execute_raw(simple("COMMIT")).await;
+                        transaction.release();
+                        committed?;
+                        Ok(value)
+                    }
+                    Err(error) => {
+                        // `executeRaw(ROLLBACK)` (its failure only logged), then `rollback()`;
+                        // the error that caused it is rethrown.
+                        let _ = transaction.execute_raw(simple("ROLLBACK")).await;
+                        transaction.release();
+                        Err(error)
+                    }
+                }
+            }
+            "diff" => {
+                let from = interpret(&args["from"], scope, queryable, gens).await?;
+                let to = interpret(&args["to"], scope, queryable, gens).await?;
+                let fields: Vec<&str> = args["fields"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(J::as_str)
+                    .collect();
+                let key = |item: &J| -> Result<Option<String>, Failure> {
+                    match item {
+                        J::Null => Ok(None),
+                        J::Object(_) => Ok(Some(super::records::key_of(item, &fields))),
+                        other => Err(Failure::Other(format!(
+                            "Expected object, got {}",
+                            super::records::type_of(other)
+                        ))),
+                    }
+                };
+                let to_keys = as_list(to)
+                    .iter()
+                    .map(key)
+                    .collect::<Result<std::collections::HashSet<_>, _>>()?;
+                let mut kept = Vec::new();
+                for item in as_list(from) {
+                    if !to_keys.contains(&key(&item)?) {
+                        kept.push(item);
+                    }
+                }
+                Ok(J::Array(kept))
+            }
+            "initializeRecord" => {
+                interpret(&args["expr"], scope, queryable, gens).await?;
+                let mut record = Map::new();
+                for (key, initializer) in args["fields"].as_object().into_iter().flatten() {
+                    record.insert(key.clone(), evaluate(&initializer["value"], scope, gens)?);
+                }
+                Ok(J::Object(record))
+            }
+            "mapRecord" => {
+                let value = interpret(&args["expr"], scope, queryable, gens).await?;
+                let mut record = match value {
+                    J::Null => Map::new(),
+                    J::Object(record) => record,
+                    other => {
+                        return Err(Failure::Other(format!(
+                            "Expected object, got {}",
+                            super::records::type_of(&other)
+                        )));
+                    }
+                };
+                for (key, op) in args["fields"].as_object().into_iter().flatten() {
+                    let operand = evaluate(&op["value"], scope, gens)?;
+                    let current = || match record.get(key) {
+                        Some(value) => as_number(value),
+                        None => Err(Failure::Other("Expected number, got undefined".into())),
+                    };
+                    let value = match op["type"].as_str().unwrap_or_default() {
+                        "set" => operand,
+                        "add" => number(current()? + as_number(&operand)?),
+                        "subtract" => number(current()? - as_number(&operand)?),
+                        "multiply" => number(current()? * as_number(&operand)?),
+                        _ => {
+                            let (lhs, rhs) = (current()?, as_number(&operand)?);
+                            if rhs == 0.0 {
+                                J::Null
+                            } else {
+                                number(lhs / rhs)
+                            }
+                        }
+                    };
+                    record.insert(key.clone(), value);
+                }
+                Ok(J::Object(record))
             }
             "process" => {
-                let value = interpret(&args["expr"], scope, queryable).await?;
+                let value = interpret(&args["expr"], scope, queryable, gens).await?;
                 let mut ops = args["operations"].clone();
-                evaluate_processing_parameters(&mut ops, scope)?;
+                evaluate_processing_parameters(&mut ops, scope, gens)?;
                 super::records::process(value, &ops)
             }
             "join" => {
-                let parent = interpret(&args["parent"], scope, queryable).await?;
+                let parent = interpret(&args["parent"], scope, queryable, gens).await?;
                 if parent.is_null() {
                     return Ok(J::Null);
                 }
@@ -249,7 +421,7 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
                 // `Promise.all(children.map(...))`: every child starts before any is awaited.
                 let children = all(joins
                     .iter()
-                    .map(|join| interpret(&join["child"], scope, queryable))
+                    .map(|join| interpret(&join["child"], scope, queryable, gens))
                     .collect())
                 .await
                 .into_iter()
@@ -261,14 +433,14 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
                     args["canAssumeStrictEquality"].as_bool() == Some(true),
                 )
             }
-            "reverse" => Ok(match interpret(args, scope, queryable).await? {
+            "reverse" => Ok(match interpret(args, scope, queryable, gens).await? {
                 J::Array(mut items) => {
                     items.reverse();
                     J::Array(items)
                 }
                 other => other,
             }),
-            "unique" => match interpret(args, scope, queryable).await? {
+            "unique" => match interpret(args, scope, queryable, gens).await? {
                 J::Array(items) if items.len() > 1 => Err(Failure::Other(format!(
                     "Expected zero or one element, got {}",
                     items.len()
@@ -277,31 +449,31 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
                 other => Ok(other),
             },
             "required" => {
-                let value = interpret(args, scope, queryable).await?;
+                let value = interpret(args, scope, queryable, gens).await?;
                 if is_empty(&value) {
                     return Err(Failure::Other("Required value is empty".into()));
                 }
                 Ok(value)
             }
             "mapField" => {
-                let value = interpret(&args["records"], scope, queryable).await?;
+                let value = interpret(&args["records"], scope, queryable, gens).await?;
                 Ok(map_field(value, args["field"].as_str().unwrap_or_default()))
             }
             "dataMap" => {
-                let value = interpret(&args["expr"], scope, queryable).await?;
+                let value = interpret(&args["expr"], scope, queryable, gens).await?;
                 apply_data_map(&value, &args["structure"], &args["enums"])
             }
             "validate" => {
-                let value = interpret(&args["expr"], scope, queryable).await?;
+                let value = interpret(&args["expr"], scope, queryable, gens).await?;
                 validate(&value, args)?;
                 Ok(value)
             }
             "if" => {
-                let value = interpret(&args["value"], scope, queryable).await?;
+                let value = interpret(&args["value"], scope, queryable, gens).await?;
                 if satisfies(&value, &args["rule"])? {
-                    interpret(&args["then"], scope, queryable).await
+                    interpret(&args["then"], scope, queryable, gens).await
                 } else {
-                    interpret(&args["else"], scope, queryable).await
+                    interpret(&args["else"], scope, queryable, gens).await
                 }
             }
             "unit" => Ok(J::Null),
@@ -314,6 +486,32 @@ fn interpret<'a>(node: &'a J, scope: &'a Scope, queryable: &'a dyn Queryable) ->
 
 fn number(x: f64) -> J {
     super::js_number(x)
+}
+
+/// The values of a node's children, run at once (`Promise.all`).
+async fn children<'a>(
+    args: &'a J,
+    scope: &'a Scope,
+    queryable: &'a dyn Queryable,
+    gens: &'a Generators,
+) -> Result<Vec<J>, Failure> {
+    all(args
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|arg| interpret(arg, scope, queryable, gens))
+        .collect())
+    .await
+    .into_iter()
+    .collect()
+}
+
+/// `asList(value)`.
+fn as_list(value: J) -> Vec<J> {
+    match value {
+        J::Array(items) => items,
+        other => vec![other],
+    }
 }
 
 /// `Promise.all` of plan futures: each is first polled in order, so their statements
@@ -352,14 +550,18 @@ impl Future for All<'_> {
 
 /// `evaluateProcessingParameters(ops, scope)`: the cursor's placeholders (`nested`
 /// is empty: [`check_ops`]).
-fn evaluate_processing_parameters(ops: &mut J, scope: &Scope) -> Result<(), Failure> {
+fn evaluate_processing_parameters(
+    ops: &mut J,
+    scope: &Scope,
+    gens: &Generators,
+) -> Result<(), Failure> {
     if let Some(cursor) = ops
         .get_mut("pagination")
         .and_then(|p| p.get_mut("cursor"))
         .and_then(J::as_object_mut)
     {
         for value in cursor.values_mut() {
-            *value = evaluate(value, scope)?;
+            *value = evaluate(value, scope, gens)?;
         }
     }
     Ok(())
@@ -406,7 +608,7 @@ fn is_placeholder(value: &J) -> bool {
 }
 
 /// `evaluateArg(arg, scope, generators)`.
-fn evaluate(arg: &J, scope: &Scope) -> Result<J, Failure> {
+fn evaluate(arg: &J, scope: &Scope, gens: &Generators) -> Result<J, Failure> {
     let mut arg = arg.clone();
     loop {
         if is_placeholder(&arg) {
@@ -422,10 +624,14 @@ fn evaluate(arg: &J, scope: &Scope) -> Result<J, Failure> {
                 _ => found,
             };
         } else if arg.get("prisma__type").and_then(J::as_str) == Some("generatorCall") {
-            return Err(Failure::Unsupported(
-                "Prisma value generators (`@default(now())`, `uuid()`, `cuid()`, `@updatedAt`)"
-                    .into(),
-            ));
+            let name = arg["prisma__value"]["name"].as_str().unwrap_or_default();
+            let values = arg["prisma__value"]["args"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|value| evaluate(value, scope, gens))
+                .collect::<Result<Vec<_>, _>>()?;
+            arg = gens.generate(name, &values)?;
         } else {
             break;
         }
@@ -433,7 +639,7 @@ fn evaluate(arg: &J, scope: &Scope) -> Result<J, Failure> {
     if let J::Array(items) = arg {
         return items
             .iter()
-            .map(|item| evaluate(item, scope))
+            .map(|item| evaluate(item, scope, gens))
             .collect::<Result<_, _>>()
             .map(J::Array);
     }
@@ -449,16 +655,26 @@ pub fn date(text: &str) -> Result<J, Failure> {
 
 /// `renderQuery(dbQuery, scope, generators, maxChunkSize)` for `templateSql` (a
 /// statement that Prisma would split into chunks is refused).
-fn render(query: &J, scope: &Scope) -> Result<SqlQuery, Failure> {
-    if query["type"].as_str() != Some("templateSql") {
-        return Err(Failure::Unsupported("Prisma raw SQL plans".into()));
-    }
+fn render(query: &J, scope: &Scope, gens: &Generators) -> Result<SqlQuery, Failure> {
     let params = query["args"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|arg| evaluate(arg, scope))
+        .map(|arg| evaluate(arg, scope, gens))
         .collect::<Result<Vec<_>, _>>()?;
+    if query["type"].as_str() == Some("rawSql") {
+        // `renderRawSql`: the text and the arguments as they are.
+        return Ok(SqlQuery {
+            sql: query["sql"].as_str().unwrap_or_default().to_owned(),
+            args: params,
+            arg_types: query["argTypes"].as_array().cloned().unwrap_or_default(),
+        });
+    }
+    if query["type"].as_str() != Some("templateSql") {
+        return Err(Failure::Unsupported(
+            "a Prisma statement of an unknown kind".into(),
+        ));
+    }
     let arg_types = query["argTypes"].as_array().cloned().unwrap_or_default();
     let format = &query["placeholderFormat"];
     let prefix = format["prefix"].as_str().unwrap_or("$");
@@ -525,11 +741,56 @@ fn render(query: &J, scope: &Scope) -> Result<SqlQuery, Failure> {
                 }
                 args.extend(items);
             }
-            _ => {
-                return Err(Failure::Unsupported(
-                    "Prisma multi-row parameter lists".into(),
-                ));
+            "parameterTupleList" => {
+                // `createMany`'s rows: `(itemPrefix $1 itemSeparator $2 ... itemSuffix)`
+                // joined by the group separator, every element typed by the argument type.
+                let value = params.get(index).cloned().ok_or_else(malformed)?;
+                let kind = arg_types.get(index).cloned().unwrap_or(J::Null);
+                index += 1;
+                let J::Array(tuples) = value else {
+                    return Err(Failure::Other(
+                        "Malformed query template. Tuple list expected.".into(),
+                    ));
+                };
+                if tuples.is_empty() {
+                    return Err(Failure::Other(
+                        "Malformed query template. Tuple list cannot be empty.".into(),
+                    ));
+                }
+                let text = |key: &str| fragment[key].as_str().unwrap_or_default();
+                let mut groups = Vec::new();
+                let mut flat = Vec::new();
+                for tuple in tuples {
+                    let J::Array(items) = tuple else {
+                        return Err(Failure::Other(
+                            "Malformed query template. Tuple expected.".into(),
+                        ));
+                    };
+                    let elements: Vec<String> =
+                        items.iter().map(|_| placeholder(&mut number)).collect();
+                    groups.push(format!(
+                        "{}{}{}",
+                        text("itemPrefix"),
+                        elements.join(text("itemSeparator")),
+                        text("itemSuffix")
+                    ));
+                    flat.extend(items);
+                }
+                sql.push_str(&groups.join(text("groupSeparator")));
+                let elements = if kind["arity"].as_str() == Some("tuple") {
+                    kind["elements"].as_array().cloned().unwrap_or_default()
+                } else {
+                    vec![kind]
+                };
+                if elements.is_empty() || flat.len() % elements.len() != 0 {
+                    return Err(malformed());
+                }
+                for _ in 0..flat.len() / elements.len() {
+                    types.extend(elements.iter().cloned());
+                }
+                args.extend(flat);
             }
+            _ => return Err(malformed()),
         }
     }
     if query["chunkable"].as_bool() == Some(true) && args.len() > MAX_CHUNK {
@@ -560,6 +821,17 @@ fn serialize_sql(result: ResultSet) -> J {
             })
             .collect(),
     )
+}
+
+/// `serializeRawSql(resultSet)`: refused until raw SQL is reproduced.
+fn serialize_raw_sql(_result: ResultSet) -> Result<J, Failure> {
+    Err(Failure::Unsupported("Prisma raw SQL".into()))
+}
+
+/// `rethrowAsUserFacing(error)` / `rethrowAsUserFacingRawError(error)` of a statement's
+/// database error.
+fn user_facing(error: Failure, _raw: bool) -> Failure {
+    error
 }
 
 /// `doesSatisfyRule(data, rule)`.
@@ -941,7 +1213,8 @@ mod tests {
         .unwrap();
         let mut scope = Scope::new();
         scope.insert("%1".into(), json!(["a", "b", "c"]));
-        let query = render(&plan, &scope).unwrap();
+        let gens = Generators::default();
+        let query = render(&plan, &scope, &gens).unwrap();
         assert_eq!(query.sql, "SELECT 1 WHERE a IN ($1,$2,$3) OFFSET $4");
         assert_eq!(
             query.args,
@@ -950,7 +1223,7 @@ mod tests {
         assert_eq!(query.arg_types.len(), 4);
         scope.insert("%1".into(), json!([]));
         assert_eq!(
-            render(&plan, &scope).unwrap().sql,
+            render(&plan, &scope, &gens).unwrap().sql,
             "SELECT 1 WHERE a IN (NULL) OFFSET $1"
         );
     }

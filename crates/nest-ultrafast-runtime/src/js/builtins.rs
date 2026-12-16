@@ -531,7 +531,7 @@ thread_local! {
 
 /// `Math.random()`: xorshift128+ (as V8), seeded per thread from the process's random
 /// hash keys. Any uniform double in `[0, 1)` is what JavaScript promises.
-fn random() -> f64 {
+pub(crate) fn random() -> f64 {
     RANDOM.with(|state| {
         let (mut s1, s0) = state.get();
         s1 ^= s1 << 23;

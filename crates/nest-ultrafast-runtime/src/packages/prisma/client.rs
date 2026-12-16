@@ -40,6 +40,15 @@ pub const ACTIONS: &[(&str, &str)] = &[
     ("count", "aggregate"),
     ("aggregate", "aggregate"),
     ("groupBy", "groupBy"),
+    ("create", "createOne"),
+    ("createMany", "createMany"),
+    ("createManyAndReturn", "createManyAndReturn"),
+    ("update", "updateOne"),
+    ("updateMany", "updateMany"),
+    ("updateManyAndReturn", "updateManyAndReturn"),
+    ("upsert", "upsertOne"),
+    ("delete", "deleteOne"),
+    ("deleteMany", "deleteMany"),
 ];
 
 /// node-pg's default pool size.
@@ -271,12 +280,15 @@ pub fn query(args: Vec<Value>) -> Outcome {
     });
     let parameterized = parameterize_query(&request, &client.graph).map_err(refuse)?;
     let key = super::js_json(&parameterized.query);
+    // `createMany` and `createManyAndReturn` plans are not cached.
+    let cacheable = !matches!(action.as_str(), "createMany" | "createManyAndReturn");
     let plan = {
         let cached = client
             .plans
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(&key)
+            .filter(|_| cacheable)
             .cloned();
         match cached {
             Some(plan) => plan,
@@ -289,11 +301,13 @@ pub fn query(args: Vec<Value>) -> Outcome {
                         "a Prisma query the query compiler rejects (Prisma throws a validation error whose text is not reproduced): {message}"
                     ))
                 })?);
-                client
-                    .plans
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key, Arc::clone(&plan));
+                if cacheable {
+                    client
+                        .plans
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .insert(key, Arc::clone(&plan));
+                }
                 plan
             }
         }
@@ -310,7 +324,7 @@ pub fn query(args: Vec<Value>) -> Outcome {
     let settle = Arc::clone(&promise);
     io::spawn(
         async move {
-            let queryable = PgQueryable { pool };
+            let queryable = PgQueryable::new(pool);
             plan::run(&plan, scope, &queryable).await
         },
         move |result: Result<J, Failure>| {

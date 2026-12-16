@@ -19,7 +19,7 @@ fn other(message: impl Into<String>) -> Failure {
 }
 
 /// `typeof value` of a record value.
-fn type_of(value: &J) -> &'static str {
+pub fn type_of(value: &J) -> &'static str {
     match value {
         J::Null | J::Array(_) | J::Object(_) => "object",
         J::Bool(_) => "boolean",
@@ -81,6 +81,11 @@ fn key_part(value: &J) -> J {
 }
 
 type Cast = fn(&J) -> J;
+
+/// `getRecordKey(record, fields)`: the JSON text of the fields' values.
+pub fn key_of(record: &J, fields: &[&str]) -> String {
+    record_key(record, fields, None)
+}
 
 /// `getRecordKey(record, fields, mappers)`: the JSON text of the fields' values.
 fn record_key(record: &J, fields: &[&str], casts: Option<&[Option<Cast>]>) -> String {

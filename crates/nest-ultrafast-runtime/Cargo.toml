@@ -27,6 +27,7 @@ query-core = { workspace = true, optional = true }
 request-handlers = { workspace = true, optional = true }
 quaint = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+libc = { version = "0.2", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
@@ -45,5 +46,6 @@ prisma = [
     "dep:request-handlers",
     "dep:quaint",
     "dep:serde_json",
+    "dep:libc",
 ]
 

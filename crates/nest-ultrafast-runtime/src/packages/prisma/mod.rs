@@ -11,6 +11,7 @@
 pub mod adapter;
 pub mod client;
 pub mod compiler;
+pub mod generators;
 pub mod graph;
 pub mod parameterize;
 pub mod plan;
