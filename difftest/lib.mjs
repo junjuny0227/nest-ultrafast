@@ -24,6 +24,7 @@
 
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -35,10 +36,29 @@ const children = new Set();
 
 /** Compiles the app with its own TypeScript into `dist/` (the oracle build). */
 export function buildOracle(appDir) {
+  generatePrisma(appDir);
   const tsc = createRequire(path.join(appDir, 'package.json')).resolve('typescript/bin/tsc');
   // `--incremental false`: a stale .tsbuildinfo would otherwise make tsc skip emitting
   // when dist/ was deleted, and the oracle would fail to start.
   run(process.execPath, [tsc, '-p', 'tsconfig.build.json', '--incremental', 'false'], appDir, 'oracle build (tsc)');
+}
+
+/**
+ * `prisma generate` for an app with a Prisma schema (`prisma/schema.prisma`): the
+ * prisma-client-js generator writes the client both the oracle and nest-ultrafast read
+ * (`node_modules/.prisma/client` next to the installed `@prisma/client`). It reads the
+ * schema only: no database, no network (update checks are off).
+ */
+function generatePrisma(appDir) {
+  const schema = path.join(appDir, 'prisma', 'schema.prisma');
+  if (!fs.existsSync(schema)) return;
+  const cli = createRequire(path.join(appDir, 'package.json')).resolve('prisma/build/index.js');
+  const result = spawnSync(process.execPath, [cli, 'generate', '--schema', schema], {
+    cwd: appDir,
+    env: { ...process.env, CHECKPOINT_DISABLE: '1', PRISMA_HIDE_UPDATE_MESSAGE: '1' },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  if (result.status !== 0) throw new Error(`prisma generate failed (exit ${result.status ?? result.signal})`);
 }
 
 /**

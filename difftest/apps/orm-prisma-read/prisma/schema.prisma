@@ -1,0 +1,40 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN  @map("admin")
+  GUEST
+}
+
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  name      String?
+  role      Role     @default(USER)
+  score     Float
+  level     Int
+  active    Boolean
+  createdAt DateTime @map("created_at")
+  profile   Json?
+  posts     Post[]
+
+  @@map("users")
+}
+
+model Post {
+  id        Int       @id @default(autoincrement())
+  title     String
+  published Boolean   @default(false)
+  views     Int       @default(0)
+  authorId  Int       @map("author_id")
+  author    User      @relation(fields: [authorId], references: [id])
+  postedAt  DateTime? @map("posted_at") @db.Timestamptz(3)
+
+  @@map("posts")
+}

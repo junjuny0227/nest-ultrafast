@@ -1,0 +1,172 @@
+[
+ {
+  "name": "findMany with orderBy: every scalar type, Json values (object, array, JSON null, string), SQL NULL, a mapped enum value, DateTime milliseconds",
+  "method": "GET",
+  "path": "/users"
+ },
+ {
+  "name": "findUnique by id: a row",
+  "method": "GET",
+  "path": "/users/1"
+ },
+ {
+  "name": "findUnique by id: no row is null",
+  "method": "GET",
+  "path": "/users/42"
+ },
+ {
+  "name": "findUnique where the Json column is a JSON null and the name SQL NULL",
+  "method": "GET",
+  "path": "/users/3"
+ },
+ {
+  "name": "findUniqueOrThrow by a unique field with select: the enum's name, not its @map value",
+  "method": "GET",
+  "path": "/users/email/ada@example.com"
+ },
+ {
+  "name": "findUniqueOrThrow without a row: P2025 unhandled answers 500 (its log line is a known difference)",
+  "method": "GET",
+  "path": "/users/email/nobody@example.com"
+ },
+ {
+  "name": "findMany: contains with mode insensitive, select order, orderBy list, take/skip",
+  "method": "GET",
+  "path": "/users/search?q=E"
+ },
+ {
+  "name": "findMany: LIKE wildcards in contains are escaped",
+  "method": "GET",
+  "path": "/users/search?q=%25"
+ },
+ {
+  "name": "findMany: take and skip from the query",
+  "method": "GET",
+  "path": "/users/search?q=&take=2&skip=1"
+ },
+ {
+  "name": "findMany: a negative take reads from the end (reversed ORDER BY, then the rows reversed)",
+  "method": "GET",
+  "path": "/users/search?q=o&take=-2"
+ },
+ {
+  "name": "findMany: OR/AND/NOT with gt/lte/lt, notIn, not null, endsWith",
+  "method": "GET",
+  "path": "/users/filtered"
+ },
+ {
+  "name": "findMany: in with a list",
+  "method": "GET",
+  "path": "/users/ids?list=4,2,99"
+ },
+ {
+  "name": "findMany: in with one id",
+  "method": "GET",
+  "path": "/users/ids?list=3"
+ },
+ {
+  "name": "findMany: NaN in a list is Prisma's validation error: 500 (refused at run time: its text is not reproduced)",
+  "method": "GET",
+  "path": "/users/ids?list=x"
+ },
+ {
+  "name": "findMany: a Date parameter",
+  "method": "GET",
+  "path": "/users/since/2024-02-29T23:59:59.000Z"
+ },
+ {
+  "name": "findMany: a Date with an offset",
+  "method": "GET",
+  "path": "/users/since/2024-06-15T14:00:00+02:00"
+ },
+ {
+  "name": "findMany: startsWith and equals with mode insensitive",
+  "method": "GET",
+  "path": "/users/prefixed/eve"
+ },
+ {
+  "name": "findFirst: enum filter, orderBy desc",
+  "method": "GET",
+  "path": "/users/role/ADMIN"
+ },
+ {
+  "name": "findFirst: a string that is no enum value is a validation error of the query compiler: 500 (refused at run time)",
+  "method": "GET",
+  "path": "/users/role/GUEST2"
+ },
+ {
+  "name": "findFirst: an enum's @map value is no enum name either: 500 (refused at run time)",
+  "method": "GET",
+  "path": "/users/role/admin"
+ },
+ {
+  "name": "findFirstOrThrow: gte and orderBy asc",
+  "method": "GET",
+  "path": "/users/active/1"
+ },
+ {
+  "name": "findFirstOrThrow without a row: P2025 unhandled answers 500",
+  "method": "GET",
+  "path": "/users/active/9"
+ },
+ {
+  "name": "count: no filter (undefined is left out), and count() in the PrismaService itself",
+  "method": "GET",
+  "path": "/users/count"
+ },
+ {
+  "name": "count: a boolean filter",
+  "method": "GET",
+  "path": "/users/count?active=false"
+ },
+ {
+  "name": "post findMany: select with a Timestamptz column and nulls, orderBy views desc",
+  "method": "GET",
+  "path": "/posts"
+ },
+ {
+  "name": "post findMany: a boolean where",
+  "method": "GET",
+  "path": "/posts?published=no"
+ },
+ {
+  "name": "post findMany: an empty where",
+  "method": "GET",
+  "path": "/posts?published=yes"
+ },
+ {
+  "name": "post findMany: contains with % and _ and backslash",
+  "method": "GET",
+  "path": "/posts/title/_score%20and%20back%5C"
+ },
+ {
+  "name": "post findMany: contains is case-sensitive by default",
+  "method": "GET",
+  "path": "/posts/title/hello"
+ },
+ {
+  "name": "post findFirst with not null + count in one request",
+  "method": "GET",
+  "path": "/posts/by/1"
+ },
+ {
+  "name": "post findFirst: no row and count 0",
+  "method": "GET",
+  "path": "/posts/by/3"
+ },
+ {
+  "name": "post findUniqueOrThrow: a row",
+  "method": "GET",
+  "path": "/posts/3"
+ },
+ {
+  "name": "post findUniqueOrThrow: no row",
+  "method": "GET",
+  "path": "/posts/77"
+ },
+ {
+  "name": "ParseIntPipe refuses before any query",
+  "method": "GET",
+  "path": "/posts/abc"
+ }
+]
