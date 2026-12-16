@@ -43,6 +43,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
 import { CLASS_SERIALIZER, NEST_CORE, VALIDATION_PIPE, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const APPS = path.join('difftest', 'apps');
@@ -311,6 +312,9 @@ async function main() {
     let refused = 0;
     let nu0010 = 0;
     for (const app of appNames(work)) {
+      // An app with a Prisma schema reads the client `prisma generate` writes (run.mjs
+      // generates it before its oracle build; check comes first here).
+      generatePrisma(path.join(work, APPS, app));
       const result = sh(cli, ['check', '--app', path.join(work, APPS, app)], work, { capture: true });
       const output = `${result.stdout}${result.stderr}`;
       const count = (output.match(/NU0010/g) ?? []).length;

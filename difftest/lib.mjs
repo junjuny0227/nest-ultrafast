@@ -49,7 +49,7 @@ export function buildOracle(appDir) {
  * (`node_modules/.prisma/client` next to the installed `@prisma/client`). It reads the
  * schema only: no database, no network (update checks are off).
  */
-function generatePrisma(appDir) {
+export function generatePrisma(appDir) {
   const schema = path.join(appDir, 'prisma', 'schema.prisma');
   if (!fs.existsSync(schema)) return;
   const cli = createRequire(path.join(appDir, 'package.json')).resolve('prisma/build/index.js');

@@ -112,6 +112,11 @@ fn tested_ranges_run_to_the_next_major_in_the_translator_and_the_frontend() {
 /// newer version would answer differently where the difftest does not look.
 const EXACT_PINS: &[&str] = &["mime-types", "mime-db"];
 
+/// Supported packages pinned to one exact version (docs/architecture.md#version-policy):
+/// Prisma's query compiler and plan format change with every release, so its client is
+/// supported at exactly the version whose engine nest-ultrafast links.
+const EXACT_PACKAGES: &[&str] = &["@prisma/client"];
+
 /// Every supported package and Nest core take their tested version up to the next
 /// major; what they run is such a range too, or one of the documented exact pins.
 #[test]
@@ -128,14 +133,21 @@ fn the_frontend_registries_follow_the_policy() {
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        15,
-        "nine packages, typeorm (whose `DataSource` @nestjs/typeorm provides), two passport strategies, Nest core and two Nest classes"
+        16,
+        "nine packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core and two Nest classes"
     );
     let mut pinned = Vec::new();
     for entry in specs {
         let specifier = entry[0].as_str().unwrap();
         for spec in entry[1].as_array().into_iter().flatten() {
             let spec = spec.as_str().unwrap();
+            if EXACT_PACKAGES.contains(&specifier) {
+                assert!(
+                    !spec.starts_with(">=") && version_matches(spec, spec),
+                    "{specifier}: {spec} is a documented exact pin"
+                );
+                continue;
+            }
             assert!(is_tested_range(spec), "{specifier}: {spec}");
         }
         for dep in entry[2].as_array().unwrap() {
