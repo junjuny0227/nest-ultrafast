@@ -1183,19 +1183,26 @@ impl<'p> Printer<'p> {
                         "nest_ultrafast_runtime::log::Setting::Logger(nest_ultrafast_runtime::log::context_of({}))",
                         Self::pop(b)?.by_ref()
                     ),
+                    lir::LoggerSetting::App => format!(
+                        "nest_ultrafast_runtime::log::Setting::App({})",
+                        Self::pop(b)?.value()
+                    ),
                 };
                 b.stack.push(Operand::expr(format!(
-                    "{{ nest_ultrafast_runtime::log::override_logger({setting}); Value::Undefined }}"
+                    "{{ nest_ultrafast_runtime::log::override_logger({setting})?; Value::Undefined }}"
                 )));
             }
             Op::FlushLogs => b.stack.push(Operand::expr(
-                "{ nest_ultrafast_runtime::log::flush(); Value::Undefined }".to_owned(),
+                "{ nest_ultrafast_runtime::log::flush()?; Value::Undefined }".to_owned(),
             )),
             Op::Boot { call } => {
                 let args = Self::pop_n(b, call.arity())?;
                 let call = match *call {
                     lir::BootCall::Create { cors } => format!("Create {{ cors: {cors} }}"),
                     lir::BootCall::Get { provider } => format!("Get {{ provider: {provider} }}"),
+                    lir::BootCall::Resolve { provider } => {
+                        format!("Resolve {{ provider: {provider} }}")
+                    }
                     lir::BootCall::Site { site } => format!("Site {{ site: {site} }}"),
                     lir::BootCall::EnableCors { options } => {
                         format!("EnableCors {{ options: {options} }}")
@@ -1705,6 +1712,7 @@ mod tests {
                 raw_body: false,
                 no_body_parser: false,
                 static_assets: Vec::new(),
+                route_lines: Vec::new(),
             },
             graph: lir::Graph {
                 classes: vec![],

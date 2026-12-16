@@ -16,6 +16,17 @@
 //! level prints. With `bufferLogs` ([`start`]) the calls wait in a buffer, and run as
 //! the logger then is when it is flushed ([`flush`]).
 //!
+//! **The application's own logger** (M15: `app.useLogger(app.get(AppLogger))`,
+//! [`Setting::App`]) is an object of the application: `Logger` then passes every call
+//! to its methods as `Logger` of `@nestjs/common` does (`log(message, ...params,
+//! context)`; `debug`, `verbose` and `fatal` only when it has them), and so do Nest's
+//! own lines, which the binary otherwise does not print: `Starting Nest application...`
+//! (`NestFactory`), `InstanceLoader`'s (one module only: with more, their order is the
+//! one in which Nest's injector settles its promises, which is not reproduced),
+//! `RoutesResolver`'s and `RouterExplorer`'s (computed when the application is built,
+//! [`set_route_lines`]) and `Nest application successfully started` (`NestApplication`).
+//! What the object's methods throw is thrown where Nest's `Logger` call was.
+//!
 //! **Loggers of providers.** `new Logger(context)` held in a field of a provider or
 //! controller (`private readonly logger = new Logger(Cats.name)`) writes through the
 //! same [`call`] as the bootstrap's: the levels, the override and the buffer above
@@ -47,9 +58,11 @@ use std::{
 };
 
 use crate::{
+    di::Injected,
     exception::Thrown,
     express::RequestHead,
     js::{self, Value},
+    realm,
 };
 
 /// A level of Nest's `LogLevel`, as its `ConsoleLogger` prints it.
@@ -129,7 +142,7 @@ fn enabled_in(level: Level, levels: &[Level]) -> bool {
 }
 
 /// What `Logger.overrideLogger()` gets.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Setting {
     /// An array of levels.
     Levels(Vec<Level>),
@@ -137,10 +150,13 @@ pub enum Setting {
     Disabled,
     /// `new Logger(context)` of `@nestjs/common`.
     Logger(Option<String>),
+    /// An object of the application (a provider: `app.get(AppLogger)`), whose methods
+    /// get every line.
+    App(Value),
 }
 
 /// `Logger.staticInstanceRef`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum Target {
     /// Nest's default `ConsoleLogger`.
     Default,
@@ -149,6 +165,14 @@ enum Target {
     /// A `Logger` of `@nestjs/common` with this context: the static methods call its
     /// own.
     Logger(Option<String>),
+    /// The application's own logger.
+    App(Value),
+}
+
+impl Target {
+    fn disabled(&self) -> bool {
+        matches!(self, Target::Disabled)
+    }
 }
 
 /// One call of a `Logger` method, as the buffer keeps it.
@@ -164,13 +188,20 @@ enum Call {
     },
     /// The static `Logger.<level>(...args)`.
     Static { level: Level, args: Vec<Value> },
-    /// Nest's own first line, `Starting Nest application...`, which the binary does not
-    /// print: it is where Nest's logger first reads its levels.
-    Startup,
-    /// Other `LOG` lines of Nest's own that the binary does not print
-    /// (`InstanceLoader`, `RoutesResolver`, `NestApplication`): printed or not, they
-    /// decide whether a later timestamped line shows the time since the last one.
-    NestLines,
+    /// A `LOG` line of Nest's own (`new Logger(context, { timestamp: true })` of
+    /// `NestFactory`, `RoutesResolver`, `RouterExplorer`, `NestApplication`), which the
+    /// binary does not print with Nest's `ConsoleLogger`: printed or not, it decides
+    /// whether a later timestamped line shows the time since the last one, and the first
+    /// (`Starting Nest application...`) is where Nest's logger first reads its levels.
+    /// The application's own logger gets it; `None`: a line the build did not compute,
+    /// which only Nest's `ConsoleLogger` may get.
+    Nest {
+        context: String,
+        message: Option<String>,
+    },
+    /// `InstanceLoader`'s lines, `<module> dependencies initialized`: the modules, in
+    /// the container's order.
+    Modules { names: Vec<String> },
 }
 
 struct State {
@@ -199,25 +230,76 @@ fn state() -> std::sync::MutexGuard<'static, State> {
 /// buffer). Only `init()` (by `app.listen()`) and `app.flushLogs()` flush: an HTTP
 /// application's `useLogger()` does not (`flushLogsOnOverride()` is
 /// `createApplicationContext()`'s).
-pub fn start(logger: Option<Setting>, buffer_logs: bool) {
+pub fn start(logger: Option<Setting>, buffer_logs: bool) -> Result<(), Thrown> {
     if let Some(setting) = logger {
         apply(&mut state(), setting);
     }
     if buffer_logs {
         state().buffer = Some(Vec::new());
     }
-    if !buffered(&Call::Startup) {
-        run(Call::Startup);
+    nest_line(
+        "NestFactory",
+        Some("Starting Nest application...".to_owned()),
+    )
+}
+
+/// One of Nest's own `LOG` lines ([`Call::Nest`]).
+fn nest_line(context: &str, message: Option<String>) -> Result<(), Thrown> {
+    let call = Call::Nest {
+        context: context.to_owned(),
+        message,
+    };
+    if buffered(&call) {
+        return Ok(());
+    }
+    run(call)
+}
+
+/// `InstanceLoader`'s lines, once every instance of these modules (in the container's
+/// order) is created.
+pub fn nest_modules(names: Vec<String>) -> Result<(), Thrown> {
+    let call = Call::Modules { names };
+    if buffered(&call) {
+        return Ok(());
+    }
+    run(call)
+}
+
+/// The lines `RoutesResolver` and `RouterExplorer` write when `init()` mounts the
+/// routes, in their order (context, message), as the build computed them for an
+/// application with its own logger.
+static ROUTE_LINES: Mutex<Option<Vec<(String, String)>>> = Mutex::new(None);
+
+/// Sets [`ROUTE_LINES`], before the application starts.
+pub fn set_route_lines(lines: Vec<(String, String)>) {
+    *ROUTE_LINES.lock().unwrap_or_else(PoisonError::into_inner) = Some(lines);
+}
+
+/// `RoutesResolver`'s and `RouterExplorer`'s lines (the application has
+/// controllers), before the `onModuleInit` hooks.
+pub fn nest_routes(controllers: bool) -> Result<(), Thrown> {
+    let lines = ROUTE_LINES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    match lines {
+        Some(lines) => {
+            for (context, message) in lines {
+                nest_line(&context, Some(message))?;
+            }
+            Ok(())
+        }
+        None if controllers => nest_line("RoutesResolver", None),
+        None => Ok(()),
     }
 }
 
-/// Nest's own `LOG` lines that the binary does not print, at this point of the start:
-/// `RoutesResolver`'s before the `onModuleInit` hooks (with controllers), and
-/// `Nest application successfully started` after the hooks.
-pub fn nest_lines() {
-    if !buffered(&Call::NestLines) {
-        run(Call::NestLines);
-    }
+/// `Nest application successfully started`, after the hooks.
+pub fn nest_ready() -> Result<(), Thrown> {
+    nest_line(
+        "NestApplication",
+        Some("Nest application successfully started".to_owned()),
+    )
 }
 
 /// `Logger.overrideLogger(setting)`.
@@ -226,20 +308,38 @@ fn apply(state: &mut State, setting: Setting) {
         Setting::Levels(levels) => state.levels = Some(levels),
         Setting::Disabled => state.target = Target::Disabled,
         Setting::Logger(context) => state.target = Target::Logger(context),
+        Setting::App(value) => state.target = Target::App(value),
     }
 }
 
-/// `app.useLogger(setting)`: `Logger.overrideLogger(setting)`.
-pub fn override_logger(setting: Setting) {
-    apply(&mut state(), setting);
+/// `app.useLogger(setting)`: `Logger.overrideLogger(setting)`. Levels also go to the
+/// application's own logger, `staticInstanceRef?.setLogLevels?.(levels)`.
+pub fn override_logger(setting: Setting) -> Result<(), Thrown> {
+    let levels = match &setting {
+        Setting::Levels(levels) => Some(levels.clone()),
+        _ => None,
+    };
+    let target = {
+        let mut state = state();
+        apply(&mut state, setting);
+        state.target.clone()
+    };
+    if let (Some(levels), Target::App(logger)) = (levels, target) {
+        let names = levels.iter().map(|l| Value::str(l.name())).collect();
+        app_method(&logger, "setLogLevels", vec![Value::array(names)], true)?;
+    }
+    Ok(())
 }
 
-/// `Logger.flush()`: the buffered calls run, in order, as the logger is now.
-pub fn flush() {
+/// `Logger.flush()`: the buffered calls run, in order, as the logger is now. A call
+/// that throws ends the flush there (the rest of the buffer is dropped, as Nest's
+/// `forEach` leaves `logBuffer` as it was but detached).
+pub fn flush() -> Result<(), Thrown> {
     let calls = state().buffer.take().unwrap_or_default();
     for call in calls {
-        run(call);
+        run(call)?;
     }
+    Ok(())
 }
 
 /// A `Logger` call of the application: `logger.<level>(...args)` of `new
@@ -280,7 +380,7 @@ pub fn call(
         None => Call::Static { level, args },
     };
     if !buffered(&call) {
-        run(call);
+        run(call)?;
     }
     Ok(Value::Undefined)
 }
@@ -330,42 +430,106 @@ fn buffered(call: &Call) -> bool {
     }
 }
 
-/// One line of Nest's logger (`Logger.error(message)` of a `new Logger(context)`).
+/// One line of Nest's logger (`Logger.error(message)` of a `new Logger(context)`),
+/// written while a request runs or the application stops: what the application's own
+/// logger throws then is not reproduced (Nest's handler would fail with it), the
+/// binary says so on stderr.
 pub fn nest(level: Level, context: &str, message: &str) {
-    let call = Call::Instance {
-        context: Some(context.to_owned()),
-        timestamp: false,
-        level,
-        args: vec![Value::str(message)],
+    nest_call(level, context, vec![Value::str(message)]);
+}
+
+/// `BaseExceptionFilter.logger.error(exception)` of an error that is no HttpException:
+/// `ConsoleLogger` prints its text (as [`nest`]); the application's own logger would
+/// get the error object itself, which is not reproduced: the binary says so on stderr
+/// instead of calling it (docs/diagnostics.md#known-differences).
+pub fn nest_exception(text: &str) {
+    let app_logger = {
+        let state = state();
+        matches!(state.target, Target::App(_)) && state.buffer.is_none()
     };
-    if !buffered(&call) {
-        run(call);
+    if app_logger {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "nest-ultrafast: Nest's `ExceptionsHandler` entry for `{}` is not reproduced with the application's own logger, which Nest gives the error object",
+            text.lines().next().unwrap_or_default()
+        );
+        return;
     }
+    nest(Level::Error, "ExceptionsHandler", text);
 }
 
 /// `Logger.error(message, stack)`: the line, then `stack` on the lines after it.
 pub fn nest_with_stack(level: Level, context: &str, message: &str, stack: &str) {
+    nest_call(level, context, vec![Value::str(message), Value::str(stack)]);
+}
+
+fn nest_call(level: Level, context: &str, args: Vec<Value>) {
     let call = Call::Instance {
         context: Some(context.to_owned()),
         timestamp: false,
         level,
-        args: vec![Value::str(message), Value::str(stack)],
+        args,
     };
-    if !buffered(&call) {
-        run(call);
+    if buffered(&call) {
+        return;
+    }
+    if let Err(thrown) = run(call) {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "nest-ultrafast: the application's logger threw {} while Nest wrote a `{context}` line: not reproduced",
+            thrown.report()
+        );
     }
 }
 
 /// A `Logger` method, after the buffer: `Logger` passes the call on to a
-/// `ConsoleLogger` (its own, with its context, or the default one), or to nothing.
-fn run(call: Call) {
+/// `ConsoleLogger` (its own, with its context, or the default one), to the
+/// application's own logger, or to nothing.
+fn run(call: Call) -> Result<(), Thrown> {
     let target = state().target.clone();
     match call {
-        Call::Startup | Call::NestLines => {
-            if target != Target::Disabled && enabled_in(Level::Log, &levels()) {
-                mark_printed();
+        Call::Nest { context, message } => match target {
+            Target::App(logger) => {
+                let message = message.ok_or_else(|| {
+                    Thrown::unsupported(format!(
+                        "Nest's `{context}` lines for the application's own logger, which the build did not compute"
+                    ))
+                })?;
+                app_call(
+                    &logger,
+                    Level::Log,
+                    vec![Value::str(&message), Value::str(&context)],
+                )
             }
-        }
+            _ => {
+                mark_nest_line(&target);
+                Ok(())
+            }
+        },
+        Call::Modules { names } => match target {
+            Target::App(logger) => {
+                let [name] = names.as_slice() else {
+                    return Err(Thrown::unsupported(format!(
+                        "`InstanceLoader`'s lines for the application's own logger with {} modules: Nest writes them in the order its injector settles each module's promises, which is not reproduced",
+                        names.len()
+                    )));
+                };
+                app_call(
+                    &logger,
+                    Level::Log,
+                    vec![
+                        Value::str(&format!("{name} dependencies initialized")),
+                        Value::str("InstanceLoader"),
+                    ],
+                )
+            }
+            _ => {
+                if !names.is_empty() {
+                    mark_nest_line(&target);
+                }
+                Ok(())
+            }
+        },
         Call::Instance {
             context,
             timestamp,
@@ -373,28 +537,41 @@ fn run(call: Call) {
             args,
         } => instance(target, context, timestamp, level, args),
         Call::Static { level, args } => match target {
-            Target::Disabled => {}
-            Target::Default => console(None, false, level, args),
+            Target::Disabled => Ok(()),
+            Target::Default => {
+                console(None, false, level, args);
+                Ok(())
+            }
             // `staticInstanceRef.log(...)`: that logger's own method.
             Target::Logger(context) => {
                 instance(Target::Logger(context.clone()), context, false, level, args)
             }
+            Target::App(logger) => app_call(&logger, level, args),
         },
+    }
+}
+
+/// A line of Nest's own that Nest's `ConsoleLogger` prints (and the binary does not):
+/// it is the last printed line now.
+fn mark_nest_line(target: &Target) {
+    if !target.disabled() && enabled_in(Level::Log, &levels()) {
+        mark_printed();
     }
 }
 
 /// `Logger.prototype.<level>` of a `Logger` with `context`: the context is appended to
 /// the arguments (`error` without other arguments gets `undefined` first), and its
-/// own `ConsoleLogger` (`localInstance`) prints them, unless the logger is disabled.
+/// own `ConsoleLogger` (`localInstance`) prints them, unless the logger is disabled;
+/// with the application's own logger set, that logger's method gets them.
 fn instance(
     target: Target,
     context: Option<String>,
     timestamp: bool,
     level: Level,
     mut args: Vec<Value>,
-) {
-    if target == Target::Disabled {
-        return;
+) -> Result<(), Thrown> {
+    if target.disabled() {
+        return Ok(());
     }
     if let Some(context) = &context {
         // `error` (not `fatal`): `(optionalParams.length ? optionalParams : [undefined])`.
@@ -403,7 +580,49 @@ fn instance(
         }
         args.push(Value::str(context));
     }
+    if let Target::App(logger) = target {
+        return app_call(&logger, level, args);
+    }
     console(context, timestamp, level, args);
+    Ok(())
+}
+
+/// `localInstance?.<level>(...args)` on the application's own logger: `debug`,
+/// `verbose` and `fatal` are called only when it has them (`?.`).
+fn app_call(logger: &Value, level: Level, args: Vec<Value>) -> Result<(), Thrown> {
+    let optional = matches!(level, Level::Debug | Level::Verbose | Level::Fatal);
+    app_method(logger, level.name(), args, optional)
+}
+
+/// `logger.<method>(...args)` of the application's own logger (`optional`: nothing
+/// when it has no such method). What it returns is not used.
+fn app_method(
+    logger: &Value,
+    method: &str,
+    args: Vec<Value>,
+    optional: bool,
+) -> Result<(), Thrown> {
+    let injected = match logger {
+        Value::Object(object) => object.borrow().injected_instance().cloned(),
+        _ => None,
+    };
+    let Some(Injected::Object { instance, dispatch }) = injected else {
+        return Err(Thrown::unsupported(
+            "an application logger that is no object of a class of the application".to_owned(),
+        ));
+    };
+    // Nest calls it where it logs: in the application's code, or in Nest's own steps.
+    let _realm = realm::enter();
+    match dispatch
+        .as_ref()
+        .and_then(|dispatch| dispatch(&instance, method, args))
+    {
+        Some(outcome) => outcome.map(|_| ()),
+        None if optional => Ok(()),
+        None => Err(Thrown::unsupported(format!(
+            "an application logger without a `{method}()` method"
+        ))),
+    }
 }
 
 /// The levels that print: `Logger.logLevels`, else `getDefaultLogLevels()` (read once,

@@ -1,0 +1,27 @@
+[
+  {
+    "name": "the prefixed route of the second module",
+    "method": "GET",
+    "path": "/api/cats"
+  },
+  {
+    "name": "PUT with a parameter under the prefix",
+    "method": "PUT",
+    "path": "/api/cats/3"
+  },
+  {
+    "name": "DELETE logs a warning through the application's logger",
+    "method": "DELETE",
+    "path": "/api/cats/3"
+  },
+  {
+    "name": "the excluded route has no prefix",
+    "method": "GET",
+    "path": "/health"
+  },
+  {
+    "name": "the excluded route under the prefix is a 404",
+    "method": "GET",
+    "path": "/api/health"
+  }
+]

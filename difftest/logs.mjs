@@ -69,6 +69,7 @@ export const SCENARIOS = [
   { name: 'caught exceptions logged, and ExceptionsHandler lines of errors that are no HttpException', app: 'exceptions' },
   { name: 'caught errors printed by Logger and console, without V8\'s stack frames', app: 'caught-errors' },
   { name: '@OnEvent listener errors logged by the event-emitter loader (ERROR [Event] message, then the stack)', app: 'event-emitter' },
+  { name: "the application's own logger (bufferLogs): Nest's lines and every Logger line go to its methods", app: 'bootstrap-app-logger' },
   {
     name: 'ExceptionsHandler lines of errors thrown out of a passport strategy (jsonwebtoken, passport-local) and of an unknown strategy',
     app: 'passport',

@@ -71,6 +71,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
             raw_body: false,
             no_body_parser: false,
             static_assets: Vec::new(),
+            route_lines: Vec::new(),
         },
         graph: lir::Graph {
             classes: vec![lir::ClassDef {

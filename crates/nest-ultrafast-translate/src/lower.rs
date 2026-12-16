@@ -1013,6 +1013,12 @@ impl<'a> Lowering<'a> {
 
     fn bootstrap(&mut self, modules: &[usize]) -> Result<lir::Bootstrap, String> {
         let b = &self.program.bootstrap;
+        if b.logger == Some(lir::LoggerSetting::App) {
+            return Err(
+                "the `logger` option of `NestFactory.create()` cannot be an object of the application here"
+                    .to_owned(),
+            );
+        }
         let mut providers = Vec::new();
         for get in &b.providers {
             match self.app_get(get, modules) {
@@ -1141,6 +1147,14 @@ impl<'a> Lowering<'a> {
             raw_body: b.raw_body,
             no_body_parser: b.body_parser == Some(false),
             static_assets: b.static_assets.clone(),
+            route_lines: if b.app_logger {
+                crate::nest::route_lines(self.wiring, modules, b.global_prefix.as_ref())
+                    .into_iter()
+                    .map(|(context, message)| lir::NestLine { context, message })
+                    .collect()
+            } else {
+                Vec::new()
+            },
         })
     }
 
@@ -2348,7 +2362,10 @@ impl Builder<'_, '_> {
                 });
             }
             Expr::UseLogger { setting, context } => {
-                if *setting == lir::LoggerSetting::Logger {
+                if matches!(
+                    setting,
+                    lir::LoggerSetting::Logger | lir::LoggerSetting::App
+                ) {
                     match context {
                         Some(context) => self.expr(context, code)?,
                         None => code.push(Op::Undefined),

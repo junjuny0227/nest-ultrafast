@@ -60,6 +60,15 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
         }
     };
     let bootstrap = &program.bootstrap;
+    if !bootstrap.route_lines.is_empty() {
+        log::set_route_lines(
+            bootstrap
+                .route_lines
+                .iter()
+                .map(|line| (line.context.clone(), line.message.clone()))
+                .collect(),
+        );
+    }
     boot::plan(boot::Plan {
         create: Box::new(move || {
             let container = Container::create(&graph(&program.graph), code(vm)?)?;
@@ -159,7 +168,8 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
     log::start(
         program.bootstrap.logger.as_ref().map(setting),
         program.bootstrap.buffer_logs,
-    );
+    )
+    .map_err(|thrown| thrown.report())?;
     let container = Container::create(&graph(&program.graph), code(vm)?)?;
     let bootstrap = &program.bootstrap;
     // What `app.get()` returns, then the statements before `app.listen()`, then
@@ -352,8 +362,9 @@ fn setting(setting: &lir::LoggerSetting) -> log::Setting {
             log::Setting::Levels(levels.iter().map(|l| crate::vm::level(*l)).collect())
         }
         lir::LoggerSetting::Disabled => log::Setting::Disabled,
-        // The frontend gives `NestFactory.create()` no `Logger` instance.
-        lir::LoggerSetting::Logger => log::Setting::Logger(None),
+        // The frontend gives `NestFactory.create()` no `Logger` instance and no object
+        // of the application (lower refuses one).
+        lir::LoggerSetting::Logger | lir::LoggerSetting::App => log::Setting::Logger(None),
     }
 }
 
@@ -916,6 +927,7 @@ mod tests {
                 raw_body: false,
                 no_body_parser: false,
                 static_assets: Vec::new(),
+                route_lines: Vec::new(),
             },
             graph: lir::Graph {
                 classes: vec![

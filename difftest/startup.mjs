@@ -126,6 +126,11 @@ const SCENARIOS = [
   { name: 'app code: a throw after listen ends the process', app: 'bootstrap-code', env: { FAIL_AFTER: '1' }, fails: true },
   { name: 'app code: Number.parseInt(PORT) is NaN: listen() rejects, status 1', app: 'bootstrap-code', port: 'abc' },
   { name: 'app code: the port is taken: listen() rejects, status 1', app: 'bootstrap-code', taken: '127.0.0.1' },
+  { name: "app logger: bufferLogs replays Nest's own lines and the buffered ones into the application's logger at init", app: 'bootstrap-app-logger' },
+  { name: "app logger: levels set later go to the logger's setLogLevels()", app: 'bootstrap-app-logger', env: { LEVELS: '1' } },
+  { name: "app logger: the logger throws for a replayed RouterExplorer line: listen() rejects with its error, status 1", app: 'bootstrap-app-logger', env: { THROW_ON: 'Mapped {/items/:id, GET} route' }, fails: true },
+  { name: 'app logger: the logger throws for a line of the bootstrap after listen: status 1', app: 'bootstrap-app-logger', env: { THROW_ON: 'listening' }, fails: true },
+  { name: "app logger: without bufferLogs, two modules: RoutesResolver/RouterExplorer lines with the prefix, then NestApplication's", app: 'bootstrap-app-logger-routes' },
   { name: 'express settings: settings, body parsers and static files mount quietly', app: 'express-settings', env: { TEXT_LIMIT: '40b' } },
   {
     name: "express settings: a `trust proxy` address proxy-addr refuses ends the start (ExceptionsZone), status 1",

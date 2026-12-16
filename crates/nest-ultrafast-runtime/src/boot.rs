@@ -165,7 +165,7 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
         Some(_) => Some(Cors::new(Some(crate::cors::Origin::Any))),
         None => None,
     };
-    log::start(logger, buffer_logs);
+    log::start(logger, buffer_logs)?;
     // The instances' constructors run translated code: the realm stays held.
     let (container, providers) = match make() {
         Ok(created) => created,
@@ -195,6 +195,17 @@ pub fn get(index: u32) -> Result<Value, Thrown> {
             object => Value::from_object(Object::injected(object)),
         })
     })
+}
+
+/// `await app.resolve(Token)` of a provider whose dependency tree is static and that is
+/// no transient: `resolvePerContext()` returns `this.get(...)`, and the async
+/// `resolve()` returns that promise, which its own adopts two jobs later.
+pub fn resolve(index: u32) -> Result<Value, Thrown> {
+    let provider = get(index)?;
+    let inner = js::promise::Promise::settled(Ok(provider));
+    let outer = js::promise::Promise::pending();
+    js::promise::resolve(&outer, Value::Promise(inner));
+    Ok(Value::Promise(outer))
 }
 
 /// A call whose effect the build fixed (site `index`): it must run before `app.listen()`.
@@ -399,9 +410,11 @@ pub fn listen(
             "CORS enabled twice (`app.enableCors()` or the `cors` option of `NestFactory.create()`)".to_owned(),
         ));
     }
-    // `init()`: a hook that throws rejects `listen()`.
-    if let Err(message) = container.init() {
-        return Err(Thrown::error(message));
+    // `init()`: a hook or the application's logger that throws rejects `listen()`.
+    match container.initialize() {
+        Ok(()) => {}
+        Err(crate::di::InitError::Hook(message)) => return Err(Thrown::error(message)),
+        Err(crate::di::InitError::Logger(thrown)) => return Err(thrown),
     }
     let mut app = routes(&container)
         .map_err(Thrown::unsupported)?
@@ -498,6 +511,10 @@ pub enum Call {
     Get {
         provider: u32,
     },
+    /// `app.resolve(token)`: as `Get`, through a promise.
+    Resolve {
+        provider: u32,
+    },
     Site {
         site: u32,
     },
@@ -533,7 +550,11 @@ impl Call {
     pub fn arity(self) -> usize {
         match self {
             Call::Create { cors } => usize::from(cors),
-            Call::Get { .. } | Call::Site { .. } | Call::Url | Call::Static { .. } => 1,
+            Call::Get { .. }
+            | Call::Resolve { .. }
+            | Call::Site { .. }
+            | Call::Url
+            | Call::Static { .. } => 1,
             Call::EnableCors { options } => 1 + usize::from(options),
             Call::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
             Call::Set { .. } => 2,
@@ -553,6 +574,10 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
         Call::Get { provider } => {
             next();
             get(provider)
+        }
+        Call::Resolve { provider } => {
+            next();
+            resolve(provider)
         }
         Call::Site { site: index } => {
             next();

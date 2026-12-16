@@ -196,6 +196,10 @@ pub struct Bootstrap {
     /// `bufferLogs: true` of `NestFactory.create()`.
     #[serde(default)]
     pub buffer_logs: bool,
+    /// The bootstrap's code sets the application's own logger (`app.useLogger(app.get(
+    /// AppLogger))`): Nest's own lines are then computed for it.
+    #[serde(default)]
+    pub app_logger: bool,
     /// The `Logger` lines of the `.catch()` handler of `bootstrap()`.
     #[serde(default)]
     pub failure_handler: Vec<Stmt>,

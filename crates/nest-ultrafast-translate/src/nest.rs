@@ -284,6 +284,81 @@ pub fn mapped_routes<'a>(
     mapped
 }
 
+/// The lines `RoutesResolver` and `RouterExplorer` write when `init()` mounts the routes
+/// (context, message): per module in the container's order, per controller, `X
+/// {/path}:` (the global prefix applies; no exclusion: Nest tests none without a
+/// method), then `Mapped {/path, GET} route` per route, with the path it is mounted at.
+pub fn route_lines(
+    wiring: &Wiring<'_>,
+    module_order: &[usize],
+    prefix: Option<&GlobalPrefix>,
+) -> Vec<(String, String)> {
+    let mut lines = Vec::new();
+    let mut current = None;
+    for route in mapped_routes(wiring, module_order, prefix) {
+        if current != Some((route.module, route.class)) {
+            current = Some((route.module, route.class));
+            lines.push(controller_line(route.controller, prefix));
+        }
+        lines.push((
+            "RouterExplorer".to_owned(),
+            format!(
+                "Mapped {{{}, {}}} route",
+                route.path,
+                request_method(route.route.http_method)
+            ),
+        ));
+    }
+    // Controllers without routes have their line too, at their place.
+    let mut out = Vec::new();
+    let mut lines = lines.into_iter().peekable();
+    for &module in module_order {
+        let mut seen = Vec::new();
+        for entry in &wiring.graph.modules[module].controllers {
+            let Entry::Defined(class) = *entry else {
+                continue;
+            };
+            if seen.contains(&class) {
+                continue;
+            }
+            seen.push(class);
+            let Class::Controller(controller) = wiring.classes[class] else {
+                continue;
+            };
+            if controller.routes.is_empty() {
+                out.push(controller_line(controller, prefix));
+                continue;
+            }
+            out.extend(lines.next());
+            for _ in &controller.routes {
+                out.extend(lines.next());
+            }
+        }
+    }
+    out
+}
+
+/// `RoutesResolver`'s line of a controller.
+fn controller_line(controller: &Controller, prefix: Option<&GlobalPrefix>) -> (String, String) {
+    let joined = route_path(controller.path.as_deref(), None);
+    let path = match prefix.map(|p| add_leading_slash(&p.prefix)) {
+        Some(base) if !base.is_empty() => {
+            let path = format!("{}{joined}", strip_end_slash(&base));
+            let path = add_leading_slash(if path.is_empty() { "/" } else { &path });
+            if path == "/" {
+                path
+            } else {
+                strip_end_slash(&path).to_owned()
+            }
+        }
+        _ => joined,
+    };
+    (
+        "RoutesResolver".to_owned(),
+        format!("{} {{{path}}}:", controller.name),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

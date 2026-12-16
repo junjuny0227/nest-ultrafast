@@ -790,7 +790,7 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
         if (levels) logger = { kind: 'levels', levels };
         else ok = false;
       } else if (value.kind !== ts.SyntaxKind.TrueKeyword) {
-        ok = fail(keyNode, "the `logger` option of `NestFactory.create()` is not supported yet as anything but an array of log levels, `true` or `false` written here: a logger object runs code nest-ultrafast does not translate, and the binary writes Nest's own lines in its own form (docs/diagnostics.md#known-differences)") ?? false;
+        ok = fail(keyNode, "a logger object as the `logger` option of `NestFactory.create()` is not supported: Nest then writes its `InstanceLoader` lines through it, one per module in the order its injector settles each module's promises, which nest-ultrafast does not reproduce; the option takes an array of log levels, `true` or `false` written here, and the application's own logger is supported from `app.useLogger(app.get(AppLogger))` on, after `NestFactory.create()`") ?? false;
       }
     } else if (key === 'bufferLogs') {
       const value = literal(project, valueNode);
@@ -1757,7 +1757,6 @@ const LATER = {
   use: 'Express middleware (`app.use()`) is not supported yet: it runs code of npm packages or of the application (M15 B4: application functions, helmet, cookie-parser); the body parsers of express and body-parser (`app.use([path, ]json(options))`) are',
   getHttpAdapter: 'the HTTP adapter is supported as `app.getHttpAdapter().getInstance()`, the Express instance, for its settings (`set`, `enable`, `disable`); nest-ultrafast reproduces what Nest does with it, not the adapter itself',
   getHttpServer: 'the HTTP server (`app.getHttpServer()`) is not exposed',
-  resolve: '`app.resolve()` of a provider is not supported yet (the application\'s own LoggerService: M15 B3)',
 };
 
 /**
@@ -1787,6 +1786,7 @@ function readBootstrapCode(project, bag) {
     staticAssets: [],
     staticOf: new Map(),
     expressChecked: new Set(),
+    appLogger: null,
   };
   setBoot(bootRegistry(project, bag, state));
   const statements = [];
@@ -1864,6 +1864,7 @@ function readBootstrapCode(project, bag) {
     rawBody: state.rawBody,
     bodyParser: state.bodyParser,
     staticAssets: state.staticAssets,
+    ...(state.appLogger ? { appLogger: state.appLogger } : {}),
   };
 }
 
@@ -2009,7 +2010,8 @@ function bootRegistry(project, bag, state) {
   const appGet = (call) => {
     if (state.getOf.has(call)) return state.getOf.get(call);
     const [tokenNode, ...rest] = call.arguments;
-    if (!tokenNode || rest.length > 0) throw refuse(rest[0] ?? call, '`app.get()` takes exactly a token here (no options such as `{ strict: true }`)');
+    const method = call.expression.name.text;
+    if (!tokenNode || rest.length > 0) throw refuse(rest[0] ?? call, `\`app.${method}()\` takes exactly a token here (no context id, no options such as \`{ strict: true }\`)`);
     let token = unwrap(tokenNode);
     if (ts.isExpressionWithTypeArguments(token)) token = unwrap(token.expression);
     const name = firstLine(token);
@@ -2026,9 +2028,14 @@ function bootRegistry(project, bag, state) {
       got = { index, packageType };
     } else {
       const declaration = classDeclarationOf(checker, token);
-      if (!declaration || !declaration.name) throw refuse(tokenNode, '`app.get()` takes a class here: `ConfigService`, or a class provider of the application');
+      if (!declaration || !declaration.name) throw refuse(tokenNode, `\`app.${method}()\` takes a class here: \`ConfigService\`, or a class provider of the application`);
       if (isFromPackage(declaration)) {
-        throw refuse(tokenNode, `\`app.get(${name})\`: \`${name}\` is a class of a package nest-ultrafast does not support in \`app.get()\` (it supports \`ConfigService\` of @nestjs/config)`);
+        throw refuse(tokenNode, `\`app.${method}(${name})\`: \`${name}\` is a class of a package nest-ultrafast does not support in \`app.${method}()\` (it supports \`ConfigService\` of @nestjs/config)`);
+      }
+      // `resolve()` of a provider with a scope makes an instance per context: only the
+      // default scope (`resolvePerContext()` then returns `get()`) is supported.
+      if (method === 'resolve' && scopedProvider(declaration)) {
+        throw refuse(tokenNode, `\`app.resolve(${name})\` of a provider with a \`scope\` (transient or request) is not supported: Nest creates a new instance for it`);
       }
       const index = state.appGets.push({ ir: { token: { kind: 'class', id: null, name: declaration.name.text }, name, source }, declaration, call, methods: null }) - 1;
       got = { index, packageType: null };
@@ -2171,12 +2178,57 @@ function bootRegistry(project, bag, state) {
     state.staticAssets.push(options);
     return state.staticAssets.length - 1;
   };
+  /** `app.get(X)`, `await app.get(X)` or `await app.resolve(X)`: the call. */
   const isAppGet = (node) => {
     node = unwrap(node);
-    if (ts.isAwaitExpression(node)) node = unwrap(node.expression);
+    const awaited = ts.isAwaitExpression(node);
+    if (awaited) node = unwrap(node.expression);
     if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return null;
     const receiver = unwrap(node.expression.expression);
-    return node.expression.name.text === 'get' && isNestApplication(checker, receiver) ? node : null;
+    const method = node.expression.name.text;
+    return (method === 'get' || (method === 'resolve' && awaited)) && isNestApplication(checker, receiver) ? node : null;
+  };
+  /** The application's own logger in `app.useLogger(x)`: the IR of `x`, after checking its class. */
+  const appLogger = (compiler, arg, help) => {
+    const value = unwrap(arg);
+    if (ts.isNewExpression(value)) {
+      throw refuse(arg, '`new X()` as the application\'s logger is not supported yet: nest-ultrafast creates objects of classes with methods as providers; provide the logger in a module and pass `app.get(AppLogger)`', help);
+    }
+    // The class `app.get(X)` / `await app.resolve(X)` reads, directly or through a `const`.
+    let source = value;
+    if (ts.isIdentifier(value)) {
+      const initializer = resolveSymbol(checker, value)?.valueDeclaration?.initializer;
+      if (initializer) source = initializer;
+    }
+    const got = isAppGet(source);
+    const declaration = got ? state.appGets[appGet(got).index].declaration : null;
+    if (!declaration || isFromPackage(declaration)) {
+      throw refuse(arg, '`app.useLogger()` takes `false`, an array of log levels, a `Logger` of @nestjs/common or a provider of the application (`app.get(AppLogger)`, `await app.resolve(AppLogger)`) here', help);
+    }
+    for (let cls = declaration; cls; ) {
+      const base = cls.heritageClauses?.find((h) => h.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+      if (!base) break;
+      const baseDeclaration = classDeclarationOf(checker, base.expression);
+      if (!baseDeclaration || isFromPackage(baseDeclaration)) {
+        const baseName = base.expression.getText();
+        throw refuse(arg, `an application logger that extends \`${baseName}\` is not supported yet: ${baseName === 'ConsoleLogger' ? "what `ConsoleLogger` prints (`super.log()`) is Nest's own line format, which the binary writes in its own form, and its protected hooks (`getTimestamp()`, `formatMessage()`, ...) are not reproduced" : 'its methods are code of a package'}`, help);
+      }
+      cls = baseDeclaration;
+    }
+    for (const member of declaration.members) {
+      const name = member.name && ts.isIdentifier(member.name) ? member.name.text : null;
+      if (!['log', 'error', 'warn', 'debug', 'verbose', 'fatal', 'setLogLevels'].includes(name)) continue;
+      if (!ts.isMethodDeclaration(member)) throw refuse(member, `\`${name}\` of the application's logger must be a method here: Nest calls it`, help);
+      if ((ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.AsyncKeyword)) {
+        throw refuse(member, `an async \`${name}()\` of the application's logger is not supported: Nest does not wait for it, and a rejection would be unhandled`, help);
+      }
+    }
+    if (ts.isIdentifier(value)) {
+      const symbol = resolveSymbol(checker, value);
+      const local = compiler.locals.get(symbol);
+      if (local?.kind === 'injected') return { kind: 'local', name: compiler.useLocal(value, symbol).name };
+    }
+    return compiler.expression(arg);
   };
   return {
     entryFile: project.entryFile,
@@ -2293,6 +2345,10 @@ function bootRegistry(project, bag, state) {
           const { index } = appGet(node);
           return boot({ kind: 'get', provider: index }, []);
         }
+        case 'resolve': {
+          const { index } = appGet(node);
+          return boot({ kind: 'resolve', provider: index }, []);
+        }
         case 'listen': {
           let parent = node.parent;
           while (parent && (ts.isParenthesizedExpression(parent) || ts.isAwaitExpression(parent) || ts.isVoidExpression(parent))) parent = parent.parent;
@@ -2313,7 +2369,7 @@ function bootRegistry(project, bag, state) {
           if (args.length > 0) throw refuse(args[0], '`app.getUrl()` takes no arguments');
           return boot({ kind: 'url' }, []);
         case 'useLogger': {
-          const help = '`app.useLogger()` takes `false`, an array of log levels or `new Logger(context)` of @nestjs/common here; the application\'s own LoggerService is M15 B3';
+          const help = "`app.useLogger()` takes `false`, an array of log levels, `new Logger(context)` of @nestjs/common, or a provider of the application (`app.get(AppLogger)`, `await app.resolve(AppLogger)`) whose `log`, `error`, `warn` (and `debug`, `verbose`, `fatal`, `setLogLevels`, if it has them) methods Nest then calls for every line, its own included";
           const [arg, ...more] = args;
           if (!arg || more.length > 0) throw refuse(node, '`app.useLogger()` takes one logger here', help);
           const value = unwrap(arg);
@@ -2329,7 +2385,9 @@ function bootRegistry(project, bag, state) {
             if (opts) throw refuse(opts, 'the options of `new Logger(context, options)` (`timestamp`) are not supported yet', LOGGER_HELP);
             return { kind: 'useLogger', setting: { kind: 'logger' }, context: ctx ? compiler.expression(ctx) : { kind: 'undefined' } };
           }
-          throw refuse(arg, 'an application\'s own logger in `app.useLogger()` is not supported yet: it runs code of the application for Nest\'s own lines (M15 B3)', help);
+          const logger = appLogger(compiler, arg, help);
+          if (!state.appLogger) state.appLogger = node;
+          return { kind: 'useLogger', setting: { kind: 'app' }, context: logger };
         }
         case 'flushLogs':
           if (args.length > 0) throw refuse(args[0], '`app.flushLogs()` takes no arguments');
@@ -2368,6 +2426,26 @@ function bootRegistry(project, bag, state) {
       }
     },
   };
+}
+
+/** `@Injectable({ scope })`: a provider with an explicit scope. */
+function scopedProvider(declaration) {
+  return (ts.getDecorators(declaration) ?? []).some((decorator) => {
+    const call = decorator.expression;
+    return ts.isCallExpression(call) && call.arguments.some((arg) => ts.isObjectLiteralExpression(arg) && arg.properties.some((p) => p.name && p.name.getText() === 'scope'));
+  });
+}
+
+/**
+ * The application's own logger with `bufferLogs`: the buffer then replays Nest's
+ * `InstanceLoader` lines into it, whose order nest-ultrafast reproduces for one module
+ * only (located at `app.useLogger()`).
+ */
+export function checkAppLogger(bootstrap, modules, bag) {
+  if (!bootstrap.appLogger || !bootstrap.bufferLogs || modules.length <= 1) return;
+  bag.at(bootstrap.appLogger, Code.BOOTSTRAP, `the application's own logger with \`bufferLogs: true\` in an application of ${modules.length} modules is not supported: the buffer replays Nest's \`InstanceLoader\` lines into it, one per module in the order Nest's injector settles each module's promises, which nest-ultrafast does not reproduce (one module only)`, {
+    help: 'without `bufferLogs`, Nest writes those lines with its default logger before `app.useLogger()` runs, and the application\'s logger gets Nest\'s lines from `app.listen()` on (`RoutesResolver`, `RouterExplorer`, `NestApplication`)',
+  });
 }
 
 /** `new ExpressAdapter()` of @nestjs/platform-express without arguments: Nest's default adapter. */

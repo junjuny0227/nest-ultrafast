@@ -14,7 +14,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { appGetProviders, readBootstrap } from './lib/bootstrap.mjs';
+import { appGetProviders, checkAppLogger, readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
 import { compileEntities, moduleScope } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
@@ -36,6 +36,7 @@ function main() {
       const { globals, modules, controllers, providers, dtos } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
       const entities = compileEntities(project, bag);
       const appGets = appGetProviders(bootstrap, providers, controllers, bag);
+      checkAppLogger(bootstrap, modules, bag);
       if (!bag.hasErrors() && entities) {
         reply(0, {
           ok: true,
@@ -59,6 +60,7 @@ function main() {
               ...(bootstrap.hostValue ? { hostValue: bootstrap.hostValue } : {}),
               ...(bootstrap.logger ? { logger: bootstrap.logger } : {}),
               ...(bootstrap.bufferLogs ? { bufferLogs: true } : {}),
+              ...(bootstrap.appLogger ? { appLogger: true } : {}),
               ...(bootstrap.entry ? { entry: bootstrap.entry, sites: bootstrap.sites } : {}),
               ...(bootstrap.rawBody ? { rawBody: true } : {}),
               ...(bootstrap.bodyParser === false ? { bodyParser: false } : {}),

@@ -1,0 +1,22 @@
+[
+  {
+    "name": "a route whose controller logs every level through the application's logger",
+    "method": "GET",
+    "path": "/items"
+  },
+  {
+    "name": "a route parameter, a context argument, an error with a stack, a number",
+    "method": "GET",
+    "path": "/items/7"
+  },
+  {
+    "name": "a POST whose logger line has two extra arguments",
+    "method": "POST",
+    "path": "/items"
+  },
+  {
+    "name": "an unknown route is Nest's 404",
+    "method": "GET",
+    "path": "/nothing"
+  }
+]

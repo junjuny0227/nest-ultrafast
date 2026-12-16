@@ -322,7 +322,7 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
         // A server fault stays unmapped: `handleUnknownError` answers its status and
         // status text, and logs it.
         Error::Http(error) => {
-            log::nest(Level::Error, "ExceptionsHandler", &error.message);
+            log::nest_exception(&error.message);
             let message = if error.expose {
                 error.message.as_str()
             } else {
@@ -399,7 +399,7 @@ pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
     match thrown {
         Thrown::Http { .. } => {}
         Thrown::Error(error) => match error.unprintable() {
-            None => log::nest(Level::Error, "ExceptionsHandler", error.text()),
+            None => log::nest_exception(error.text()),
             // Nest's entry would list the error's own properties, which are not
             // reproduced (TypeORM's `QueryFailedError`).
             Some(why) => eprintln!(

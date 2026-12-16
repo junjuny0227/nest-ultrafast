@@ -207,6 +207,19 @@ pub struct Bootstrap {
     /// `rootPath` is the path, `serveRoot` the prefix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_assets: Vec<packages::serve_static::Options>,
+    /// For an application with its own logger ([`LoggerSetting::App`]): the lines
+    /// `RoutesResolver` and `RouterExplorer` write when `init()` mounts the routes, in
+    /// their order (empty otherwise).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub route_lines: Vec<NestLine>,
+}
+
+/// A `LOG` line of Nest's own logger ([`Bootstrap::route_lines`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NestLine {
+    pub context: String,
+    pub message: String,
 }
 
 /// A call of the bootstrap's code whose effect the build fixed ([`Bootstrap::sites`]).
@@ -229,6 +242,9 @@ pub enum BootCall {
     Create { cors: bool },
     /// `app.get(token)`: pops the application; pushes [`Bootstrap::providers`]`[provider]`.
     Get { provider: u32 },
+    /// `app.resolve(token)` of a provider that is no transient: as [`BootCall::Get`],
+    /// through the promise Nest's async `resolve()` returns.
+    Resolve { provider: u32 },
     /// A call of [`Bootstrap::sites`]`[site]`: pops the application.
     Site { site: u32 },
     /// `app.enableCors(options)`: pops the options (with `options`), then the
@@ -283,6 +299,7 @@ impl BootCall {
         match *self {
             BootCall::Create { cors } => usize::from(cors),
             BootCall::Get { .. }
+            | BootCall::Resolve { .. }
             | BootCall::Site { .. }
             | BootCall::Url
             | BootCall::Static { .. } => 1,
@@ -316,6 +333,9 @@ pub enum LoggerSetting {
     Disabled,
     /// `new Logger(context)` of `@nestjs/common` ([`Op::UseLogger`] pops the context).
     Logger,
+    /// An object of the application, the application's own logger (`app.useLogger(
+    /// app.get(AppLogger))`): [`Op::UseLogger`] pops it. Not a `logger` option.
+    App,
 }
 
 /// A level of Nest's `LogLevel`.

@@ -458,7 +458,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(
         w,
         &format!(
-            "    nest_ultrafast_runtime::log::start({setting}, {});",
+            "    let _ = nest_ultrafast_runtime::log::start({setting}, {});",
             bootstrap.buffer_logs
         ),
     );
@@ -694,7 +694,8 @@ fn logger_setting(logger: Option<&lir::LoggerSetting>) -> String {
         Some(lir::LoggerSetting::Disabled) => {
             "Some(nest_ultrafast_runtime::log::Setting::Disabled)".to_owned()
         }
-        Some(lir::LoggerSetting::Logger) => {
+        // Lower refuses an object of the application as the `logger` option.
+        Some(lir::LoggerSetting::Logger | lir::LoggerSetting::App) => {
             "Some(nest_ultrafast_runtime::log::Setting::Logger(None))".to_owned()
         }
     }
@@ -724,6 +725,20 @@ fn entry_main(
         line(
             w,
             "    })() { eprintln!(\"nest-ultrafast: the .catch() handler of bootstrap() threw {}\", thrown.report()); } });",
+        );
+    }
+    if !bootstrap.route_lines.is_empty() {
+        let lines: Vec<String> = bootstrap
+            .route_lines
+            .iter()
+            .map(|l| format!("({:?}.to_owned(), {:?}.to_owned())", l.context, l.message))
+            .collect();
+        line(
+            w,
+            &format!(
+                "    nest_ultrafast_runtime::log::set_route_lines(vec![{}]);",
+                lines.join(", ")
+            ),
         );
     }
     line(

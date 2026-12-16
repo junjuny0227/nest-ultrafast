@@ -1420,6 +1420,15 @@ impl Code {
     }
 }
 
+/// Why [`Container::initialize`] failed.
+#[derive(Debug)]
+pub enum InitError {
+    /// A lifecycle hook threw: Nest's message.
+    Hook(String),
+    /// The application's own logger threw, while Nest wrote one of its lines.
+    Logger(Thrown),
+}
+
 /// The created application: every instance of the plan.
 pub struct Container {
     plan: Plan,
@@ -1509,6 +1518,14 @@ impl Container {
                 made.map_err(|thrown| format!("creating {what} threw {}", thrown.report()))?;
             instances.push(made);
         }
+        // `InstanceLoader`'s lines, once every module's instances are created.
+        crate::log::nest_modules(
+            plan.modules
+                .iter()
+                .map(|&m| graph.modules[m].name.clone())
+                .collect(),
+        )
+        .map_err(|thrown| format!("the application's logger threw {}", thrown.report()))?;
         // What `DiscoveryService` finds, for the hooks that look for it.
         set_discovered(
             plan.discovery
@@ -1546,21 +1563,32 @@ impl Container {
     /// then (whether they threw or not) the lines `bufferLogs` kept. An error is what
     /// Nest would print before exiting. Nest's own lines around the hooks
     /// (`RoutesResolver`'s with controllers, `Nest application successfully started`
-    /// after them) are not printed, but count for the next timestamped line.
+    /// after them) go to the application's own logger, if set; Nest's `ConsoleLogger`
+    /// prints them, the binary does not, but they count for the next timestamped line.
     pub fn init(&self) -> Result<(), String> {
-        if self
+        self.initialize().map_err(|failed| match failed {
+            InitError::Hook(message) => message,
+            InitError::Logger(thrown) => {
+                format!("the application's logger threw {}", thrown.report())
+            }
+        })
+    }
+
+    /// [`Container::init`], with what failed: a hook (Nest's message), or the
+    /// application's own logger (what it threw, which `init()` rejects with).
+    pub fn initialize(&self) -> Result<(), InitError> {
+        let controllers = self
             .plan
             .instances
             .iter()
-            .any(|p| p.role == Role::Controller)
-        {
-            crate::log::nest_lines();
-        }
-        let result = self.call_init_hooks();
-        if result.is_ok() {
-            crate::log::nest_lines();
-        }
-        crate::log::flush();
+            .any(|p| p.role == Role::Controller);
+        let result = crate::log::nest_routes(controllers)
+            .map_err(InitError::Logger)
+            .and_then(|()| self.call_init_hooks().map_err(InitError::Hook))
+            .and_then(|()| crate::log::nest_ready().map_err(InitError::Logger));
+        // `finally { this.flushLogsIfAutoFlushEnabled() }`: a throw there replaces the
+        // outcome.
+        crate::log::flush().map_err(InitError::Logger)?;
         result
     }
 

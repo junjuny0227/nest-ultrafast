@@ -974,12 +974,13 @@ impl Vm {
                         lir::LoggerSetting::Logger => {
                             log::Setting::Logger(log::context_of(&pop(&mut stack)?))
                         }
+                        lir::LoggerSetting::App => log::Setting::App(pop(&mut stack)?),
                     };
-                    log::override_logger(setting);
+                    log::override_logger(setting)?;
                     stack.push(Value::Undefined);
                 }
                 Op::FlushLogs => {
-                    log::flush();
+                    log::flush()?;
                     stack.push(Value::Undefined);
                 }
                 Op::Boot { call } => {
@@ -1004,6 +1005,7 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
     match *call {
         lir::BootCall::Create { cors } => Call::Create { cors },
         lir::BootCall::Get { provider } => Call::Get { provider },
+        lir::BootCall::Resolve { provider } => Call::Resolve { provider },
         lir::BootCall::Site { site } => Call::Site { site },
         lir::BootCall::EnableCors { options } => Call::EnableCors { options },
         lir::BootCall::Listen { host, callback } => Call::Listen { host, callback },
