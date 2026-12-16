@@ -1,0 +1,290 @@
+[
+ {
+  "name": "page 1: orderBy/addOrderBy/skip/take without joins (LIMIT/OFFSET), count query",
+  "method": "GET",
+  "path": "/articles?page=1"
+ },
+ {
+  "name": "page 3: fewer rows than take, no count query (lazy count)",
+  "method": "GET",
+  "path": "/articles?page=3"
+ },
+ {
+  "name": "page 4: empty page after skip, count query",
+  "method": "GET",
+  "path": "/articles?page=4"
+ },
+ {
+  "name": "andWhere as the first condition",
+  "method": "GET",
+  "path": "/articles?page=1&blogId=0b000000-0000-4000-8000-000000000001"
+ },
+ {
+  "name": "innerJoin + skip/take: DISTINCT pagination query, ids inlined, COUNT(DISTINCT)",
+  "method": "GET",
+  "path": "/articles?page=1&categoryId=1"
+ },
+ {
+  "name": "innerJoin + skip/take, page 2",
+  "method": "GET",
+  "path": "/articles?page=2&categoryId=1"
+ },
+ {
+  "name": "innerJoin + andWhere on blog and category",
+  "method": "GET",
+  "path": "/articles?page=1&categoryId=1&blogId=0b000000-0000-4000-8000-000000000003"
+ },
+ {
+  "name": "innerJoin with no matching rows: no second query",
+  "method": "GET",
+  "path": "/articles?page=1&categoryId=99"
+ },
+ {
+  "name": "insert().values([...]).orIgnore(): ON CONFLICT DO NOTHING RETURNING",
+  "method": "POST",
+  "path": "/articles/feed/0b000000-0000-4000-8000-000000000002",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"items\": [{\"title\": \"Brushes\", \"link\": \"https://p.example/2\", \"date\": \"2024-03-07T09:00:00.000Z\"}, {\"title\": \"Oils again\", \"link\": \"https://p.example/1\", \"date\": \"2024-03-08T09:00:00.000Z\"}, {\"title\": \"Canvas\", \"link\": \"https://p.example/3\", \"date\": \"2024-03-09T09:00:00.000Z\"}]}"
+ },
+ {
+  "name": "insert of one item",
+  "method": "POST",
+  "path": "/articles/feed/0b000000-0000-4000-8000-000000000004",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"items\": [{\"title\": \"Solo\", \"link\": \"https://u.example/2\", \"date\": \"2024-03-10T00:00:00.000Z\"}]}"
+ },
+ {
+  "name": "insert of no items",
+  "method": "POST",
+  "path": "/articles/feed/0b000000-0000-4000-8000-000000000004",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"items\": []}"
+ },
+ {
+  "name": "insert into a missing blog: foreign key violation, 500",
+  "method": "POST",
+  "path": "/articles/feed/0b000000-0000-4000-8000-0000000000ff",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"items\": [{\"title\": \"Lost\", \"link\": \"https://x.example/1\", \"date\": \"2024-03-10T00:00:00.000Z\"}]}"
+ },
+ {
+  "name": "page 1 after inserts",
+  "method": "GET",
+  "path": "/articles?page=1&categoryId=2"
+ },
+ {
+  "name": "variables: no filter",
+  "method": "GET",
+  "path": "/variables"
+ },
+ {
+  "name": "variables: andWhere scope",
+  "method": "GET",
+  "path": "/variables?scope=workflow"
+ },
+ {
+  "name": "variables: two andWhere",
+  "method": "GET",
+  "path": "/variables?scope=workflow&workflowId=wf-2"
+ },
+ {
+  "name": "create variable: getOne finds an existing one, 409",
+  "method": "POST",
+  "path": "/variables",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"TOKEN\", \"scope\": \"workflow\", \"workflowId\": \"wf-1\"}"
+ },
+ {
+  "name": "create variable: getOne finds none, save",
+  "method": "POST",
+  "path": "/variables",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"TOKEN\", \"scope\": \"workflow\", \"workflowId\": \"wf-3\"}"
+ },
+ {
+  "name": "create global variable that exists",
+  "method": "POST",
+  "path": "/variables",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"REGION\", \"scope\": \"global\"}"
+ },
+ {
+  "name": "select([...]) + where IS NOT NULL + getRawMany",
+  "method": "GET",
+  "path": "/variables/secret-links"
+ },
+ {
+  "name": "select('DISTINCT run.scrapeId', alias) + getRawMany",
+  "method": "GET",
+  "path": "/runs/scrape-ids"
+ },
+ {
+  "name": "getOne with where + orderBy",
+  "method": "GET",
+  "path": "/runs/alpha/latest"
+ },
+ {
+  "name": "getOne of nothing: null",
+  "method": "GET",
+  "path": "/runs/zeta/latest"
+ },
+ {
+  "name": "delete().where() with a Date parameter",
+  "method": "DELETE",
+  "path": "/runs/older-than/2024-02-15T00:00:00.000Z"
+ },
+ {
+  "name": "delete() of nothing",
+  "method": "DELETE",
+  "path": "/runs/older-than/2000-01-01T00:00:00.000Z"
+ },
+ {
+  "name": "scrape ids after delete",
+  "method": "GET",
+  "path": "/runs/scrape-ids"
+ },
+ {
+  "name": "update(Entity).set().where(): UpdateResult",
+  "method": "PATCH",
+  "path": "/users/a0000000-0000-4000-8000-000000000001/refresh-token",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"tokenHash\": \"h1\"}"
+ },
+ {
+  "name": "update set null",
+  "method": "PATCH",
+  "path": "/users/a0000000-0000-4000-8000-000000000002/refresh-token",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"tokenHash\": null}"
+ },
+ {
+  "name": "update two columns incl. a design:type Boolean",
+  "method": "PATCH",
+  "path": "/users/a0000000-0000-4000-8000-000000000002/mfa",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"secret\": \"s3\"}"
+ },
+ {
+  "name": "update of no row",
+  "method": "PATCH",
+  "path": "/users/a0000000-0000-4000-8000-0000000000ff/mfa-enabled",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"enabled\": true}"
+ },
+ {
+  "name": "update a Boolean column to true",
+  "method": "PATCH",
+  "path": "/users/a0000000-0000-4000-8000-000000000001/mfa-enabled",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"enabled\": true}"
+ },
+ {
+  "name": "one-to-many innerJoin + take/skip on an int key",
+  "method": "GET",
+  "path": "/qb/categories/with-blogs?take=1&skip=0"
+ },
+ {
+  "name": "one-to-many innerJoin + take/skip, second page",
+  "method": "GET",
+  "path": "/qb/categories/with-blogs?take=1&skip=1"
+ },
+ {
+  "name": "one-to-many innerJoin + take beyond",
+  "method": "GET",
+  "path": "/qb/categories/with-blogs?take=5&skip=2"
+ },
+ {
+  "name": "leftJoin with condition + parameter, take on uuid keys: IN (:...ids)",
+  "method": "GET",
+  "path": "/qb/blogs/paged"
+ },
+ {
+  "name": "innerJoin + where on the joined alias + getMany",
+  "method": "GET",
+  "path": "/qb/articles/by-category/1"
+ },
+ {
+  "name": "leftJoin with a selected joined column + getRawMany",
+  "method": "GET",
+  "path": "/qb/articles/raw"
+ },
+ {
+  "name": "getCount",
+  "method": "GET",
+  "path": "/qb/variables/count?scope=global"
+ },
+ {
+  "name": "select of expressions + getRawOne",
+  "method": "GET",
+  "path": "/qb/variables/max"
+ },
+ {
+  "name": "where IN (:...list) + orWhere",
+  "method": "GET",
+  "path": "/qb/variables/in?names=TOKEN,REGION"
+ },
+ {
+  "name": "repeated parameter, NULLS FIRST, limit/offset",
+  "method": "GET",
+  "path": "/qb/variables/window"
+ },
+ {
+  "name": "select + addSelect alias + orderBy alias + getRawMany",
+  "method": "GET",
+  "path": "/qb/variables/selected"
+ },
+ {
+  "name": "select of some columns + getMany: partial entities",
+  "method": "GET",
+  "path": "/qb/variables/partial"
+ },
+ {
+  "name": "cast in a where string",
+  "method": "GET",
+  "path": "/qb/variables/cast?name=LIMIT"
+ },
+ {
+  "name": "parameter without a value: the server's syntax error, 500",
+  "method": "GET",
+  "path": "/qb/errors/unknown-parameter"
+ },
+ {
+  "name": "invalid parameter key: TypeORMError, 500",
+  "method": "GET",
+  "path": "/qb/errors/bad-key"
+ },
+ {
+  "name": "invalid order direction: TypeORMError, 500",
+  "method": "GET",
+  "path": "/qb/errors/bad-order"
+ },
+ {
+  "name": "NaN take: TypeORMError, 500",
+  "method": "GET",
+  "path": "/qb/errors/nan-take?take=x"
+ }
+]

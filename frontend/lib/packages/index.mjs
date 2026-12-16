@@ -65,6 +65,13 @@
 //     functions: { In: 'typeorm.In' },
 //                  // functions the application's code may call: an IR `package` call
 //                  // of that name (runtime `packages::call`)
+//     objects: { SelectQueryBuilder: { function: 'typeorm.qb', methods: ['where'],
+//                  argument } },
+//                  // classes of the package whose instances the application's code
+//                  // holds (typeorm's query builders): a method call on a value of that
+//                  // type is an IR `package` call of `function` with the object, the
+//                  // method's name and the arguments (`argument(project, node)` may read
+//                  // one as the package's own value); other methods are refused
 //     value: (project, node) => IR | undefined,
 //                  // expressions the package reads as values of its own (typeorm's
 //                  // entity classes in `entities: [...]`)
@@ -312,6 +319,25 @@ export function packageFunctionOf(checker, callee) {
   if (!found || !Object.hasOwn(found.pkg.functions ?? {}, found.name)) return undefined;
   const problem = checkVersions(found.pkg, found.dir);
   return problem ? { problem, help: HELP } : { function: found.pkg.functions[found.name] };
+}
+
+/**
+ * A method call on an object of a registered package (`objects`: typeorm's query
+ * builders), by the type of its receiver: `{ function, argument }`, `{ problem, help }`
+ * for a method or version that is not supported, or undefined.
+ */
+export function packageMethodOf(checker, callee) {
+  const type = checker.getTypeAtLocation(unwrap(callee.expression));
+  const found = packageOfSymbol(type.getSymbol() ?? type.aliasSymbol);
+  if (!found || !Object.hasOwn(found.pkg.objects ?? {}, found.name)) return undefined;
+  const problem = checkVersions(found.pkg, found.dir);
+  if (problem) return { problem, help: HELP };
+  const object = found.pkg.objects[found.name];
+  const method = callee.name.text;
+  if (!object.methods.includes(method)) {
+    return { problem: `\`${method}()\` of \`${found.name}\` (${found.pkg.specifier}) is not supported yet`, help: `nest-ultrafast supports ${object.methods.map((m) => `\`${m}()\``).join(', ')} of \`${found.name}\`` };
+  }
+  return { function: object.function, argument: object.argument };
 }
 
 /**

@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageFunctionOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageFunctionOf, packageMethodOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
@@ -2440,6 +2440,10 @@ class Compiler {
       name = 'JSON.stringify';
     }
     if (!name) {
+      // A method of an object a registered package hands out (typeorm's query builders).
+      const method = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) ? packageMethodOf(this.checker, callee) : undefined;
+      if (method?.problem) throw new Unsupported(callee.name, method.problem, method.help, Code.PACKAGE);
+      if (method) return this.packageMethodCall(node, callee, method);
       const builtin = this.builtinCall(node, callee);
       if (builtin) return builtin;
       // A function of a registered package (typeorm's `In([...])`).
@@ -2452,6 +2456,23 @@ class Compiler {
       throw new Unsupported(node, `only \`${name}(value)\` with one argument is supported`);
     }
     return { kind: 'call', callee: name, args: node.arguments.map((arg) => this.expression(arg)) };
+  }
+
+  /**
+   * `object.method(args)` on an object of a registered package: the package call
+   * `method.function` with the object, the method's name and the arguments (no
+   * functions: subqueries and `Brackets` factories are not supported).
+   */
+  packageMethodCall(node, callee, method) {
+    const name = callee.name.text;
+    const args = node.arguments.map((arg) => {
+      const value = unwrap(arg);
+      if (ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isSpreadElement(value)) {
+        throw new Unsupported(arg, `${ts.isSpreadElement(value) ? 'a spread argument' : 'a function argument (a subquery or `Brackets` factory)'} of \`${name}()\` is not supported yet`, SUBSET_HELP, Code.PACKAGE);
+      }
+      return method.argument?.({ checker: this.checker, program: this.program }, value) ?? this.expression(arg);
+    });
+    return { kind: 'package', function: method.function, args: [this.expression(callee.expression), { kind: 'string', value: name }, ...args] };
   }
 
   /** `parseInt(x)`, `parseInt(x, 10)` (also as `Number.parseInt`) and `isNaN(x)`. */

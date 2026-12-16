@@ -33,6 +33,12 @@ fn write_value(
                 Some(Err(crate::exception::Thrown::unsupported(
                     "a caught error in JSON".to_owned(),
                 )))
+            } else if object.injected_instance().is_some() {
+                // Node writes the fields of the class instance (a TypeORM query builder:
+                // a circular structure), which the runtime does not hold.
+                Some(Err(crate::exception::Thrown::unsupported(
+                    "an object nest-ultrafast holds by reference (an injected instance, a TypeORM query builder) in JSON".to_owned(),
+                )))
             } else {
                 super::node::to_json(&object)
             }

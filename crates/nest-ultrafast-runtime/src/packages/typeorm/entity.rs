@@ -56,6 +56,8 @@ pub struct Relation {
     pub target: String,
     /// The database name of its first join column (owner side only).
     pub join_column: Option<String>,
+    /// The property of the inverse side (`(book) => book.author`), if it names one.
+    pub inverse: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -150,6 +152,10 @@ impl Metadata {
                     kind: text(&relation, "kind")?,
                     target: text(&relation, "target")?,
                     join_column: match js::get(&relation, "joinColumn")? {
+                        Value::String(s) => Some(s.to_string_lossy()),
+                        _ => None,
+                    },
+                    inverse: match js::get(&relation, "inverse")? {
                         Value::String(s) => Some(s.to_string_lossy()),
                         _ => None,
                     },
@@ -288,6 +294,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
             Value::String(name) => class_value(&name.to_string_lossy()),
             _ => return Err(refuse("an entity class value without a name")),
         },
+        "qb" => return super::qb::call(args),
         "migrations" => match arg(0) {
             Value::String(json) => super::migrate::value(&json.to_string_lossy()),
             _ => return Err(refuse("migrations without their JSON")),
@@ -346,7 +353,17 @@ pub fn hydrate(
     selections: Option<&[usize]>,
     result: &Results,
 ) -> Result<Vec<Value>, Thrown> {
-    let alias = &entity.name;
+    hydrate_as(entity, &entity.name, selections, result)
+}
+
+/// [`hydrate`] of the columns a query selected under `alias` (`"alias_column"`); rows
+/// without the primary columns are an entity each (`row_<index>` groups).
+pub fn hydrate_as(
+    entity: &Entity,
+    alias: &str,
+    selections: Option<&[usize]>,
+    result: &Results,
+) -> Result<Vec<Value>, Thrown> {
     let position: HashMap<&str, usize> = result
         .fields
         .iter()
@@ -365,6 +382,10 @@ pub fn hydrate(
     let mut seen = HashMap::new();
     let mut groups: Vec<usize> = Vec::new();
     for (index, row) in result.rows.iter().enumerate() {
+        if primary.is_empty() {
+            groups.push(index);
+            continue;
+        }
         let key: Vec<Option<&[u8]>> = primary.iter().map(|&i| row[i].as_deref()).collect();
         if let std::collections::hash_map::Entry::Vacant(slot) = seen.entry(key) {
             slot.insert(index);
@@ -374,7 +395,7 @@ pub fn hydrate(
     let mut entities = Vec::new();
     for index in groups {
         let row = &result.rows[index];
-        let mut object = Object::instance_of(alias);
+        let mut object = Object::instance_of(&entity.name);
         let mut has_data = false;
         for (i, column) in entity.columns.iter().enumerate() {
             if column.virtual_column || selections.is_some_and(|s| !s.contains(&i)) {

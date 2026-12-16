@@ -46,7 +46,19 @@ const TYPEORM_RANGES = ['>=0.3.31 <0.4.0', '>=1.1.3 <2.0.0'];
 const PG_RANGE = '>=8.21.0 <9.0.0';
 
 /** The methods of `Repository` the runtime reproduces: finds (M13 T2) and writes (M13 T3). */
-const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail', 'count', 'countBy', 'exists', 'existsBy', 'create', 'merge', 'save', 'insert', 'update', 'delete'];
+const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail', 'count', 'countBy', 'exists', 'existsBy', 'create', 'merge', 'save', 'insert', 'update', 'delete', 'createQueryBuilder'];
+/**
+ * The query builders `createQueryBuilder()` starts (M13 T4) and the methods of each the
+ * runtime reproduces (crates/nest-ultrafast-runtime/src/packages/typeorm/qb.rs): their
+ * calls are `typeorm.qb` package calls on the builder.
+ */
+const WHERE_METHODS = ['where', 'andWhere', 'orWhere', 'setParameter', 'setParameters'];
+const QUERY_BUILDERS = {
+  SelectQueryBuilder: ['select', 'addSelect', ...WHERE_METHODS, 'innerJoin', 'leftJoin', 'orderBy', 'addOrderBy', 'skip', 'take', 'limit', 'offset', 'getMany', 'getOne', 'getCount', 'getManyAndCount', 'getRawMany', 'getRawOne', 'insert', 'update', 'delete'],
+  InsertQueryBuilder: ['values', 'orIgnore', 'execute'],
+  UpdateQueryBuilder: ['set', ...WHERE_METHODS, 'execute'],
+  DeleteQueryBuilder: [...WHERE_METHODS, 'execute'],
+};
 /** The find operators of typeorm the runtime reproduces (`packages::typeorm::call`). */
 const OPERATORS = Object.fromEntries(['In', 'Not', 'IsNull', 'LessThan', 'LessThanOrEqual', 'MoreThan', 'MoreThanOrEqual', 'Like', 'ILike', 'Between', 'Equal', 'And', 'Or'].map((n) => [n, `typeorm.${n}`]));
 
@@ -65,7 +77,7 @@ const REFUSED = {
   name: 'named data sources (`name`) are not supported yet',
 };
 
-const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`migrationsRun\` with \`migrations: [MigrationClass, join(__dirname, '<glob>')]\` (migration classes whose \`up()\` runs \`await queryRunner.query('<SQL>')\` statements), \`synchronize\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (find options \`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` and no cascades yet); typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
+const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`migrationsRun\` with \`migrations: [MigrationClass, join(__dirname, '<glob>')]\` (migration classes whose \`up()\` runs \`await queryRunner.query('<SQL>')\` statements), \`synchronize\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (find options \`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` and no cascades yet), its query builders' ${Object.entries(QUERY_BUILDERS).map(([name, methods]) => `\`${name}\` (${methods.map((m) => `\`${m}()\``).join(', ')})`).join(', ')} with where strings and \`:name\`/\`:...list\` parameters and joins of the main alias's relations; typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
 
 export default {
   specifier: SPECIFIER,
@@ -96,6 +108,12 @@ export const typeorm = {
   },
   // Calls of these functions are `{ kind: 'package', function }` expressions.
   functions: OPERATORS,
+  // Method calls on these objects are `typeorm.qb` package calls with the object, the
+  // method's name and its arguments; an entity class among the arguments
+  // (`update(User)`) is its `typeorm.entity` value.
+  objects: Object.fromEntries(
+    Object.entries(QUERY_BUILDERS).map(([name, methods]) => [name, { function: 'typeorm.qb', methods, argument: entityArgument }]),
+  ),
   // An entity class where the data source's options list it, and its migrations.
   value: (project, node) => entityClassValue(project, node) ?? migrationsValue(project, node),
 };
@@ -295,6 +313,12 @@ function readInjectRepository({ project, report }, args, node) {
     return null;
   }
   return { kind: 'string', value: `${declaration.name.text}Repository` };
+}
+
+/** An entity class passed to a query builder's method (`update(User)`), as a value. */
+function entityArgument(project, node) {
+  const declaration = entityDeclaration(project, node);
+  return declaration ? { kind: 'package', function: 'typeorm.entity', args: [{ kind: 'string', value: declaration.name.text }] } : undefined;
 }
 
 /** An entity class where the data source's options list it (`entities: [User]`), as a value. */
@@ -628,9 +652,16 @@ function readRelation(project, member, property, decorator, fail) {
   }
   if (rest.length > 0) fail(rest[0], `\`@${decorator.name}()\` takes a type, an inverse side and options`);
   let options = null;
+  // The inverse side: `(book) => book.author` or `'author'` (joins of one-to-many relations).
+  let inverse = null;
   for (const arg of [second, third]) {
     if (!arg) continue;
     const node = unwrap(arg);
+    if (ts.isStringLiteral(node)) inverse = node.text;
+    if (ts.isArrowFunction(node) && node.parameters.length === 1 && ts.isIdentifier(node.parameters[0].name) && !ts.isBlock(node.body)) {
+      const body = unwrap(node.body);
+      if (ts.isPropertyAccessExpression(body) && ts.isIdentifier(body.expression) && body.expression.text === node.parameters[0].name.text) inverse = body.name.text;
+    }
     if (ts.isArrowFunction(node) || ts.isStringLiteral(node)) continue;
     if (options !== null || !ts.isObjectLiteralExpression(node)) {
       fail(arg, `\`@${decorator.name}()\` takes an inverse side and options here`);
@@ -649,7 +680,7 @@ function readRelation(project, member, property, decorator, fail) {
   if (member.type && ts.isTypeReferenceNode(member.type) && ts.isIdentifier(member.type.typeName) && member.type.typeName.text === 'Promise') {
     fail(member.type, 'lazy relations (`Promise<...>`) are not supported yet');
   }
-  return { property, kind, target: declaration.name.text, targetDeclaration: declaration };
+  return { property, kind, target: declaration.name.text, targetDeclaration: declaration, inverse };
 }
 
 /**
@@ -703,7 +734,7 @@ function entityMetadata(project, report) {
           columns.push({ property: relation.property, database: joinColumn, type: primary[0].type, primary: false, uuid: false, virtual: true, generated: null, nullable: false, hasDefault: false, createDate: false, updateDate: false, jsBoolean: false });
         }
       }
-      relations.push({ property: relation.property, kind: relation.kind, target: relation.target, joinColumn });
+      relations.push({ property: relation.property, kind: relation.kind, target: relation.target, joinColumn, inverse: relation.inverse });
     }
     out.push({ name: entity.name, table: entity.table, columns, relations, fields: entity.fields, defineFields: entity.defineFields, initialized: entity.initialized });
   }

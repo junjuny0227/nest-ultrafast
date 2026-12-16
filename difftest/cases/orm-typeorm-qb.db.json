@@ -1,0 +1,9 @@
+{
+  "seed": "db/seed.sql",
+  "env": {
+    "DATABASE_URL": "postgres://{user}:{password}@{host}:{port}/{database}"
+  },
+  "masks": [
+    "app_user.updatedAt"
+  ]
+}

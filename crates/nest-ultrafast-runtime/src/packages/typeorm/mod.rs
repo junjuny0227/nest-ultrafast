@@ -39,6 +39,7 @@ mod entity;
 mod find;
 mod migrate;
 mod persist;
+mod qb;
 
 use std::sync::Arc;
 
@@ -562,6 +563,7 @@ pub fn repository(entity: &'static str) -> Factory {
         Ok(Arc::new(Repository {
             pool: Arc::clone(&source.pool),
             entity: Arc::clone(metadata),
+            entities: Arc::new(source.entities.clone()),
             legacy: source.legacy,
         }) as Instance)
     })
@@ -572,6 +574,8 @@ pub fn repository(entity: &'static str) -> Factory {
 pub struct Repository {
     pool: Arc<Pool>,
     entity: Arc<Entity>,
+    /// Every entity of the data source (the targets of joined relations).
+    entities: Arc<Vec<Arc<Entity>>>,
     legacy: bool,
 }
 
@@ -619,6 +623,16 @@ impl Repository {
                 )));
             }
             "delete" => return Some(Ok(persist::delete(pool, entity, this.legacy, first))),
+            "createQueryBuilder" => {
+                return Some(qb::start(
+                    pool,
+                    entity,
+                    &this.entities,
+                    this.legacy,
+                    first,
+                    di::arg(&args, 1),
+                ));
+            }
             _ => {}
         }
         Some(Ok(match method {

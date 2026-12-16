@@ -1,0 +1,28 @@
+{
+  "name": "orm-typeorm-qb-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: TypeORM query builders of repositories (createQueryBuilder): select/addSelect, where/andWhere/orWhere with named and list parameters, innerJoin/leftJoin of relations (with conditions), orderBy/addOrderBy, skip/take (the two-query DISTINCT pagination with joins), limit/offset, getMany/getOne/getCount/getManyAndCount/getRawMany/getRawOne, insert().values().orIgnore(), update().set().where(), delete().where(). difftest/cases/orm-typeorm-qb.db.json gives it a database (difftest/db.mjs).",
+  "license": "UNLICENSED",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/typeorm": "12.0.3",
+    "pg": "8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "typeorm": "1.1.3"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

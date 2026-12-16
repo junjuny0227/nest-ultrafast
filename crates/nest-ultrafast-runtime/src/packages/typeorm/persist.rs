@@ -194,7 +194,7 @@ fn utc_datetime_string(value: &Value) -> Result<Value, Thrown> {
 }
 
 /// `driver.preparePersistentValue(value, column)` for the column types the build reads.
-fn persistent(value: Value, column: &Column) -> Result<Value, Thrown> {
+pub(super) fn persistent(value: Value, column: &Column) -> Result<Value, Thrown> {
     if value.is_nullish() {
         return Ok(value);
     }
@@ -339,7 +339,10 @@ fn instance(entity: &Entity) -> Result<Value, Thrown> {
 }
 
 /// The relation of `entity` that holds a value in `object`, if any.
-fn relation_with_value(entity: &Entity, object: &Value) -> Result<Option<String>, Thrown> {
+pub(super) fn relation_with_value(
+    entity: &Entity,
+    object: &Value,
+) -> Result<Option<String>, Thrown> {
     for relation in &entity.relations {
         if !matches!(js::get(object, &relation.property)?, Value::Undefined) {
             return Ok(Some(relation.property.clone()));
@@ -348,7 +351,7 @@ fn relation_with_value(entity: &Entity, object: &Value) -> Result<Option<String>
     Ok(None)
 }
 
-fn refuse_relation(method: &str, relation: &str) -> Thrown {
+pub(super) fn refuse_relation(method: &str, relation: &str) -> Thrown {
     refuse(format!(
         "`{method}()` with a value in the relation `{relation}` (relation values and cascades are not supported yet)"
     ))
@@ -397,7 +400,7 @@ pub(super) fn merge(entity: &Entity, args: &[Value]) -> Outcome {
 }
 
 /// The columns an insert names (`getInsertedColumns()`: all but increment-generated).
-fn inserted(entity: &Entity) -> impl Iterator<Item = &Column> {
+pub(super) fn inserted(entity: &Entity) -> impl Iterator<Item = &Column> {
     entity
         .columns
         .iter()
@@ -455,10 +458,20 @@ fn generated_map(
     results: &[Results],
     hydrate: bool,
 ) -> Result<Vec<(usize, Value)>, Thrown> {
-    let Some(result) = results.first() else {
-        return Ok(Vec::new());
-    };
-    let Some(row) = result.rows.first() else {
+    match results.first() {
+        Some(result) => generated_map_of_row(entity, result, 0, hydrate),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// [`generated_map`] of row `index` of a result (none when there is no such row).
+pub(super) fn generated_map_of_row(
+    entity: &Entity,
+    result: &Results,
+    index: usize,
+    hydrate: bool,
+) -> Result<Vec<(usize, Value)>, Thrown> {
+    let Some(row) = result.rows.get(index) else {
         return Ok(Vec::new());
     };
     let mut map = Vec::new();
@@ -482,7 +495,11 @@ fn generated_map(
 }
 
 /// `manager.merge(target, entity, generatedMap)`: values in column order.
-fn merge_generated(entity: &Entity, target: &Value, map: &[(usize, Value)]) -> Result<(), Thrown> {
+pub(super) fn merge_generated(
+    entity: &Entity,
+    target: &Value,
+    map: &[(usize, Value)],
+) -> Result<(), Thrown> {
     for (index, column) in entity.columns.iter().enumerate() {
         if column.virtual_column {
             continue;
@@ -496,7 +513,7 @@ fn merge_generated(entity: &Entity, target: &Value, map: &[(usize, Value)]) -> R
     Ok(())
 }
 
-fn map_object(entity: &Entity, map: &[(usize, Value)]) -> Value {
+pub(super) fn map_object(entity: &Entity, map: &[(usize, Value)]) -> Value {
     let mut object = Object::new();
     for (index, value) in map {
         object.set(
@@ -965,7 +982,7 @@ fn renumber(condition: &str, offset: usize) -> String {
 
 /// Runs a query builder's statement outside a transaction: `raw` (node-pg's rows) and
 /// `affected` (its row count) make the result.
-fn run_result(
+pub(super) fn run_result(
     pool: &Arc<Pool>,
     built: Result<(String, Vec<Value>), Thrown>,
     make: impl FnOnce(Value, Value) -> Value + Send + 'static,
