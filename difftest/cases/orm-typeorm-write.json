@@ -1,0 +1,487 @@
+[
+ {
+  "name": "seeded notes",
+  "method": "GET",
+  "path": "/notes"
+ },
+ {
+  "name": "save(create(data)): INSERT with RETURNING of generated and default columns",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Fourth\", \"body\": \"b\", \"votes\": 2, \"price\": \"3.25\", \"slug\": \"fourth\", \"folderCode\": \"work\", \"meta\": {\"z\": 1, \"a\": [true, null]}}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "save(create(data)) with defaults: DEFAULT and nullable columns set to null",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Fifth\"}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "not-null violation: 500",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"body\": \"no title\"}"
+ },
+ {
+  "name": "unique violation: 500",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Dup\", \"slug\": \"first\"}"
+ },
+ {
+  "name": "unique violation caught by the app: 409",
+  "method": "POST",
+  "path": "/notes/guarded",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Dup\", \"slug\": \"first\"}"
+ },
+ {
+  "name": "foreign key violation: 500",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Lost\", \"folderCode\": \"nope\"}"
+ },
+ {
+  "name": "save with an id that is not in the table: SELECT, then INSERT (an increment id is left to the sequence)",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": 50, \"title\": \"Fixed id\"}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "save with an id that is in the table: SELECT, then UPDATE of the changed columns",
+  "method": "POST",
+  "path": "/notes",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": 1, \"title\": \"First again\"}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "create(): an entity instance with the given columns",
+  "method": "POST",
+  "path": "/notes/made",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"M\", \"votes\": 1, \"unknown\": \"x\"}"
+ },
+ {
+  "name": "save() resolves to the same object, with generated values merged in",
+  "method": "POST",
+  "path": "/notes/same",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Same\"}"
+ },
+ {
+  "name": "save() of a plain object",
+  "method": "POST",
+  "path": "/notes/plain",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Plain\", \"votes\": 4}"
+ },
+ {
+  "name": "insert(): InsertResult",
+  "method": "POST",
+  "path": "/notes/insert",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Inserted\", \"open\": false}"
+ },
+ {
+  "name": "save({ ...entity, ...data }): UPDATE of the changed column only",
+  "method": "PATCH",
+  "path": "/notes/2",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"body\": \"changed\", \"votes\": 3}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "save of unchanged values: no UPDATE, no transaction",
+  "method": "PATCH",
+  "path": "/notes/2",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"votes\": 3}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "numeric column: an equal string is no change",
+  "method": "PATCH",
+  "path": "/notes/1",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"price\": \"1.50\"}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "numeric column: a number is a change",
+  "method": "PATCH",
+  "path": "/notes/1",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"price\": 1.5}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "jsonb column: a deep-equal value is no change",
+  "method": "PATCH",
+  "path": "/notes/1",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"meta\": {\"a\": [1, 2], \"b\": 1}}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "jsonb column: a different value",
+  "method": "PATCH",
+  "path": "/notes/3",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"meta\": {\"b\": 1}}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "set a column to null",
+  "method": "PATCH",
+  "path": "/notes/3",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"body\": null, \"slug\": null}",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "save of a missing entity: EntityNotFoundError 500",
+  "method": "PATCH",
+  "path": "/notes/99",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"x\"}"
+ },
+ {
+  "name": "loaded entity mutated and saved: same object",
+  "method": "PUT",
+  "path": "/notes/2/vote"
+ },
+ {
+  "name": "update(id, partial): UpdateResult",
+  "method": "PATCH",
+  "path": "/notes/1/title",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"title\": \"Renamed\"}"
+ },
+ {
+  "name": "update(id, partial) whose values are all undefined: only the update date column",
+  "method": "PATCH",
+  "path": "/notes/2/title",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "update(where object, partial)",
+  "method": "POST",
+  "path": "/notes/close"
+ },
+ {
+  "name": "update(where with In, partial) with null",
+  "method": "POST",
+  "path": "/notes/reopen"
+ },
+ {
+  "name": "delete(id): 204",
+  "method": "DELETE",
+  "path": "/notes/50"
+ },
+ {
+  "name": "delete(id) of nothing: affected 0, 404 of the app",
+  "method": "DELETE",
+  "path": "/notes/50"
+ },
+ {
+  "name": "delete(where object)",
+  "method": "POST",
+  "path": "/notes/purge"
+ },
+ {
+  "name": "delete([ids]): DeleteResult",
+  "method": "POST",
+  "path": "/notes/purge-ids"
+ },
+ {
+  "name": "notes at the end",
+  "method": "GET",
+  "path": "/notes",
+  "mask": {
+   "body": [
+    [
+     "\"(createdAt|updatedAt)\":\"202[6-9]-[0-9T:.\\-]*Z\"",
+     "\"$1\":\"<now>\""
+    ]
+   ],
+   "headers": {
+    "etag": [
+     [
+      ".+",
+      "<etag>"
+     ]
+    ]
+   }
+  }
+ },
+ {
+  "name": "folder with a given primary key: SELECT, then INSERT",
+  "method": "POST",
+  "path": "/folders",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"code\": \"home\", \"name\": \"Home\"}"
+ },
+ {
+  "name": "the same folder again: SELECT only",
+  "method": "POST",
+  "path": "/folders",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"code\": \"home\", \"name\": \"Home\"}"
+ },
+ {
+  "name": "the folder renamed: UPDATE",
+  "method": "POST",
+  "path": "/folders",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"code\": \"home\", \"name\": \"House\"}"
+ },
+ {
+  "name": "merge() into a loaded entity, then save()",
+  "method": "PUT",
+  "path": "/folders/work",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\": \"Job\"}"
+ },
+ {
+  "name": "merge() of nothing new",
+  "method": "PUT",
+  "path": "/folders/work",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"position\": 1}"
+ },
+ {
+  "name": "folders at the end",
+  "method": "GET",
+  "path": "/folders"
+ }
+]

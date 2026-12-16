@@ -26,7 +26,7 @@ pub fn typeorm_error(name: &str, message: &str) -> Thrown {
     Thrown::exact_error(format!("{name}: {message}"))
 }
 
-fn property_not_found(path: &str, entity: &Entity) -> Thrown {
+pub(super) fn property_not_found(path: &str, entity: &Entity) -> Thrown {
     typeorm_error(
         "EntityPropertyNotFoundError",
         &format!(
@@ -55,7 +55,7 @@ pub struct Statement {
     pub selections: Option<Vec<usize>>,
 }
 
-fn escape(name: &str) -> Result<String, Thrown> {
+pub(super) fn escape(name: &str) -> Result<String, Thrown> {
     if name.contains('"') {
         return Err(refuse(format!(
             "the identifier `{name}` (TypeORM's postgres driver does not escape quotes in it)"
@@ -65,7 +65,7 @@ fn escape(name: &str) -> Result<String, Thrown> {
 }
 
 /// `DriverUtils.buildAlias()`: postgres shortens aliases over 63 characters with a hash.
-fn alias_of(alias: &str, column: &str) -> Result<String, Thrown> {
+pub(super) fn alias_of(alias: &str, column: &str) -> Result<String, Thrown> {
     let name = format!("{alias}_{column}");
     if name.len() > 63 {
         return Err(refuse(format!(
@@ -346,14 +346,14 @@ pub fn statement(
 }
 
 /// `buildWhere()` and `getWherePredicateCondition()`/`createWhereConditionExpression()`.
-struct Where<'a> {
-    entity: &'a Entity,
-    legacy: bool,
-    params: Vec<Value>,
+pub(super) struct Where<'a> {
+    pub(super) entity: &'a Entity,
+    pub(super) legacy: bool,
+    pub(super) params: Vec<Value>,
 }
 
 impl Where<'_> {
-    fn parameter(&mut self, value: Value) -> String {
+    pub(super) fn parameter(&mut self, value: Value) -> String {
         self.params.push(value);
         format!("${}", self.params.len())
     }
@@ -448,7 +448,7 @@ impl Where<'_> {
     }
 
     /// `createWhereConditionExpression(getWherePredicateCondition(path, value))`.
-    fn predicate(&mut self, path: &str, value: &Value) -> Result<String, Thrown> {
+    pub(super) fn predicate(&mut self, path: &str, value: &Value) -> Result<String, Thrown> {
         let Some(op) = operator_of(value) else {
             let p = self.parameter(value.clone());
             return Ok(format!("{path} = {p}"));

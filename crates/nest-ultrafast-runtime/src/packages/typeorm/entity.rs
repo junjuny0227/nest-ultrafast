@@ -36,6 +36,15 @@ pub struct Column {
     pub uuid: bool,
     /// A join column a relation added (`isVirtual`): selected, never set on the entity.
     pub virtual_column: bool,
+    /// `generationStrategy`: `increment` (left out of inserts) or `uuid`.
+    pub generated: Option<String>,
+    pub nullable: bool,
+    /// `column.default !== undefined` (create and update date columns have one).
+    pub has_default: bool,
+    pub create_date: bool,
+    pub update_date: bool,
+    /// The column's type is the `Boolean` constructor (`design:type`): writes send 1/0.
+    pub js_boolean: bool,
 }
 
 /// A relation of an entity (`RelationMetadata`).
@@ -56,6 +65,11 @@ pub struct Entity {
     pub table: String,
     pub columns: Vec<Column>,
     pub relations: Vec<Relation>,
+    /// The fields `new Entity()` defines, in declaration order, when `define_fields`.
+    pub fields: Vec<String>,
+    pub define_fields: bool,
+    /// Some field has an initializer (`new Entity()` would run it).
+    pub initialized: bool,
 }
 
 impl Entity {
@@ -118,6 +132,15 @@ impl Metadata {
                     primary: flag(&column, "primary")?,
                     uuid: flag(&column, "uuid")?,
                     virtual_column: flag(&column, "virtual")?,
+                    generated: match js::get(&column, "generated")? {
+                        Value::String(s) => Some(s.to_string_lossy()),
+                        _ => None,
+                    },
+                    nullable: flag(&column, "nullable")?,
+                    has_default: flag(&column, "hasDefault")?,
+                    create_date: flag(&column, "createDate")?,
+                    update_date: flag(&column, "updateDate")?,
+                    js_boolean: flag(&column, "jsBoolean")?,
                 });
             }
             let mut relations = Vec::new();
@@ -137,6 +160,15 @@ impl Metadata {
                 table: text(&entity, "table")?,
                 columns,
                 relations,
+                fields: list(&entity, "fields")?
+                    .iter()
+                    .map(|f| match f {
+                        Value::String(s) => Ok(s.to_string_lossy()),
+                        _ => Err(refuse("TypeORM metadata with a field that is no string")),
+                    })
+                    .collect::<Result<_, _>>()?,
+                define_fields: flag(&entity, "defineFields")?,
+                initialized: flag(&entity, "initialized")?,
             }));
         }
         Ok(Metadata {
@@ -274,7 +306,7 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
 }
 
 /// `DateUtils.formatZerolessValue(value, length)`: `String(pad + value).slice(-length)`.
-fn zeroless(value: i64, length: usize) -> String {
+pub(super) fn zeroless(value: i64, length: usize) -> String {
     let text = format!("{}{value}", "0".repeat(length));
     text[text.len() - length..].to_owned()
 }
@@ -283,7 +315,7 @@ fn zeroless(value: i64, length: usize) -> String {
 /// node-pg already gave booleans, numbers, strings, Dates and parsed JSON; only `date`
 /// columns change (`DateUtils.mixedDateToDateString`: the Date's local date, in the only
 /// zone node-pg's date parsing is reproduced in, UTC).
-fn hydrated(value: Value, column: &Column) -> Value {
+pub(super) fn hydrated(value: Value, column: &Column) -> Value {
     if column.kind == "date"
         && let Some(time) = value.date_value()
         && !time.is_nan()
@@ -400,6 +432,12 @@ mod tests {
             primary: false,
             uuid: false,
             virtual_column: false,
+            generated: None,
+            nullable: false,
+            has_default: false,
+            create_date: false,
+            update_date: false,
+            js_boolean: false,
         };
         let _realm = crate::realm::enter();
         let value = hydrated(Value::date(-4_102_444_800_000.0), &column);

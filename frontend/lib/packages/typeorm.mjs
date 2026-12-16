@@ -42,8 +42,8 @@ const TYPEORM_RANGES = ['>=0.3.31 <0.4.0', '>=1.1.3 <2.0.0'];
 // orm-typeorm-basic and orm-typeorm-read with pg 8.21.0 matched their Node oracles (M13 T2).
 const PG_RANGE = '>=8.21.0 <9.0.0';
 
-/** The find methods of `Repository` the runtime reproduces. */
-const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail', 'count', 'countBy', 'exists', 'existsBy'];
+/** The methods of `Repository` the runtime reproduces: finds (M13 T2) and writes (M13 T3). */
+const REPOSITORY_METHODS = ['find', 'findBy', 'findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail', 'count', 'countBy', 'exists', 'existsBy', 'create', 'merge', 'save', 'insert', 'update', 'delete'];
 /** The find operators of typeorm the runtime reproduces (`packages::typeorm::call`). */
 const OPERATORS = Object.fromEntries(['In', 'Not', 'IsNull', 'LessThan', 'LessThanOrEqual', 'MoreThan', 'MoreThanOrEqual', 'Like', 'ILike', 'Between', 'Equal', 'And', 'Or'].map((n) => [n, `typeorm.${n}`]));
 
@@ -63,7 +63,7 @@ const REFUSED = {
   name: 'named data sources (`name`) are not supported yet',
 };
 
-const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (\`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` yet); typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
+const HELP = `nest-ultrafast reads \`TypeOrmModule.forRoot(options)\` and \`TypeOrmModule.forRootAsync({ imports, inject, useFactory })\` with \`type: 'postgres'\`, \`url\` or \`host\`/\`port\`/\`username\`/\`password\`/\`database\`, \`entities: [EntityClass, ...]\`, \`synchronize\`/\`migrationsRun\`/\`logging\` false, \`retryAttempts\`/\`retryDelay\`; \`DataSource\` (injected by type or with \`@InjectDataSource()\`) and its \`query(sql, parameters)\`; \`TypeOrmModule.forFeature([EntityClass, ...])\` and \`@InjectRepository(EntityClass)\` with the repository's ${REPOSITORY_METHODS.map((m) => `\`${m}()\``).join(', ')} (find options \`select\`, \`where\` with ${Object.keys(OPERATORS).map((o) => `\`${o}\``).join(', ')}, \`order\`, \`skip\`, \`take\`; no \`relations\` and no cascades yet); typeorm ${TYPEORM_RANGES.join(' or ')} with pg ${PG_RANGE}`;
 
 export default {
   specifier: SPECIFIER,
@@ -432,8 +432,15 @@ function readEntity(project, declaration, report) {
   const columns = [];
   const relations = [];
   const joins = new Map();
+  // The fields `new Entity()` defines (`repository.create()`), in declaration order.
+  const fields = [];
+  let initialized = false;
   for (const member of declaration.members) {
     const decorators = decoratorsOf(checker, member);
+    if (ts.isPropertyDeclaration(member) && ts.isIdentifier(member.name) && !(ts.getModifiers(member) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword || m.kind === ts.SyntaxKind.DeclareKeyword)) {
+      fields.push(member.name.text);
+      if (member.initializer) initialized = true;
+    }
     if (!ts.isPropertyDeclaration(member)) {
       if (!ts.isSemicolonClassElement(member)) fail(member, 'methods, accessors and constructors of entity classes are not supported yet: TypeORM creates entities with `Object.create(prototype)`');
       continue;
@@ -490,7 +497,9 @@ function readEntity(project, declaration, report) {
   }
   if (!columns.some((c) => c.primary)) fail(declaration.name, 'an entity without a primary column (TypeORM refuses it)');
   for (const { node, message } of problems) report(node, message);
-  const entity = problems.length > 0 ? null : { name, table, columns, relations };
+  const options = project.program.getCompilerOptions();
+  const defineFields = options.useDefineForClassFields ?? (options.target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2022;
+  const entity = problems.length > 0 ? null : { name, table, columns, relations, fields, defineFields, initialized };
   entityCache.set(declaration, entity);
   return entity;
 }
@@ -544,6 +553,8 @@ function readColumn(project, member, property, decorator, fail) {
         continue;
       }
       if (key === 'default') {
+        // `column.default !== undefined`: inserts return the column (`RETURNING`).
+        if (!(ts.isIdentifier(unwrap(node)) && unwrap(node).text === 'undefined')) options.default = true;
         // Used by inserts and the schema only; a function is not called while reading.
         const value = unwrap(node);
         if (!(ts.isArrowFunction(value) || ts.isFunctionExpression(value)) && literal(project, node) instanceof Problem) fail(node, 'a column `default` must be a literal or a function here');
@@ -558,7 +569,12 @@ function readColumn(project, member, property, decorator, fail) {
   if (generation === 'uuid') type = type ?? 'uuid';
   else if (generation === 'increment') type = type ?? 'int';
   if ((decorator.name === 'CreateDateColumn' || decorator.name === 'UpdateDateColumn') && type === null) type = 'timestamp';
-  if (type === null) type = designType(project, member);
+  // `design:type` Boolean stays the constructor in TypeORM: writes send it as 1/0.
+  let jsBoolean = false;
+  if (type === null) {
+    type = designType(project, member);
+    jsBoolean = type === 'boolean';
+  }
   if (type === null) {
     fail(member, `give the column \`${property}\` a \`type\`: TypeORM cannot guess it from \`design:type\` (\`${member.type ? member.type.getText() : 'no type'}\`)`);
     return null;
@@ -574,6 +590,13 @@ function readColumn(project, member, property, decorator, fail) {
     primary: decorator.name === 'PrimaryColumn' || decorator.name === 'PrimaryGeneratedColumn',
     uuid: generation === 'uuid',
     virtual: false,
+    generated: generation,
+    nullable: options.nullable === true,
+    // Create/update date columns get TypeORM's `default: () => 'now()'`.
+    hasDefault: options.default === true || decorator.name === 'CreateDateColumn' || decorator.name === 'UpdateDateColumn',
+    createDate: decorator.name === 'CreateDateColumn',
+    updateDate: decorator.name === 'UpdateDateColumn',
+    jsBoolean,
   };
 }
 
@@ -653,12 +676,12 @@ function entityMetadata(project, report) {
         }
         joinColumn = relation.joinName ?? camelCase(`${relation.property}_${primary[0].property}`);
         if (!columns.some((c) => c.database === joinColumn)) {
-          columns.push({ property: relation.property, database: joinColumn, type: primary[0].type, primary: false, uuid: false, virtual: true });
+          columns.push({ property: relation.property, database: joinColumn, type: primary[0].type, primary: false, uuid: false, virtual: true, generated: null, nullable: false, hasDefault: false, createDate: false, updateDate: false, jsBoolean: false });
         }
       }
       relations.push({ property: relation.property, kind: relation.kind, target: relation.target, joinColumn });
     }
-    out.push({ name: entity.name, table: entity.table, columns, relations });
+    out.push({ name: entity.name, table: entity.table, columns, relations, fields: entity.fields, defineFields: entity.defineFields, initialized: entity.initialized });
   }
   return JSON.stringify({ legacy, entities: out });
 }

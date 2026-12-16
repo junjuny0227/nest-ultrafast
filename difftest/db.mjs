@@ -9,6 +9,10 @@
 //                                      // variables each server starts with; {user},
 //                                      // {password}, {host}, {port} and {database} name
 //                                      // that server's own database behind its proxy
+//     "masks": ["note.updatedAt"]      // optional: timestamp columns the cases set to the
+//                                      // server's clock (`DEFAULT now()`, `CURRENT_TIMESTAMP`);
+//                                      // the table dump shows their values within a day
+//                                      // of the dump as `<now>` (other values as they are)
 //   }
 //
 // One PostgreSQL server (npm `embedded-postgres`, pinned exactly in the root
@@ -49,7 +53,7 @@ export function readDbSpec(casesDir, app) {
   if (!fs.existsSync(file)) return null;
   const spec = JSON.parse(fs.readFileSync(file, 'utf8'));
   for (const key of Object.keys(spec)) {
-    if (!['seed', 'env'].includes(key)) throw new Error(`${file}: unknown key \`${key}\``);
+    if (!['seed', 'env', 'masks'].includes(key)) throw new Error(`${file}: unknown key \`${key}\``);
   }
   return spec;
 }
@@ -171,7 +175,7 @@ export async function prepare(app, appDir, spec) {
       // Each side's own database name stands for `{database}` (the startup message names it).
       const named = (side) => side.proxy.log.map((line) => line.replaceAll(JSON.stringify(side.database), '"{database}"'));
       const log = compareLines(named(oracle), named(candidate));
-      const [e, a] = [await dump(oracle.database), await dump(candidate.database)];
+      const [e, a] = [await dump(oracle.database, spec.masks), await dump(candidate.database, spec.masks)];
       const tables = compareLines(e, a);
       return [
         { name: '[db] statement log', differences: log },
@@ -196,8 +200,12 @@ function compareLines(expected, actual) {
   return [];
 }
 
-/** Every table of `public` (columns, then rows as text ordered by every column) and every sequence. */
-async function dump(database) {
+/**
+ * Every table of `public` (columns, then rows as text ordered by every column) and every
+ * sequence; `masks` (`table.column`) name timestamp columns whose values set from the
+ * server's clock read `<now>`.
+ */
+export async function dump(database, masks = []) {
   const client = await admin(database);
   try {
     const lines = [];
@@ -209,7 +217,9 @@ async function dump(database) {
       );
       lines.push(`table ${table} (${columns.rows.map((c) => `${c.column_name} ${c.data_type}${c.is_nullable === 'NO' ? ' not null' : ''}${c.column_default === null ? '' : ` default ${c.column_default}`}`).join(', ')})`);
       const order = columns.rows.map((_, i) => i + 1).join(', ');
-      const text = columns.rows.map((c) => `${ident(c.column_name)}::text`).join(', ');
+      const text = columns.rows
+        .map((c) => (masks.includes(`${table}.${c.column_name}`) ? `CASE WHEN abs(extract(epoch FROM now() - ${ident(c.column_name)})) < 86400 THEN '<now>' ELSE ${ident(c.column_name)}::text END` : `${ident(c.column_name)}::text`))
+        .join(', ');
       const rows = await client.query({ text: `SELECT ${text} FROM ${ident(table)} ORDER BY ${order}`, rowMode: 'array' });
       for (const row of rows.rows) lines.push(`  ${JSON.stringify(row)}`);
     }

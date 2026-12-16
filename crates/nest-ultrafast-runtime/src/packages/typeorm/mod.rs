@@ -37,6 +37,7 @@
 
 mod entity;
 mod find;
+mod persist;
 
 use std::sync::Arc;
 
@@ -511,7 +512,7 @@ pub fn repository(entity: &'static str) -> Factory {
     .dispatch(Repository::dispatch)
 }
 
-/// `Repository<Entity>`: its find methods.
+/// `Repository<Entity>`: its find and write methods.
 pub struct Repository {
     pool: Arc<Pool>,
     entity: Arc<Entity>,
@@ -538,6 +539,32 @@ impl Repository {
         let this = di::cast::<Repository>(instance);
         let first = di::arg(&args, 0);
         let by = |where_: Value| Value::object(vec![("where", where_)]);
+        let (pool, entity) = (&this.pool, &this.entity);
+        match method {
+            "create" => return Some(persist::create(entity, &first)),
+            "merge" => return Some(persist::merge(entity, &args)),
+            "save" => {
+                return Some(Ok(persist::save(
+                    pool,
+                    entity,
+                    this.legacy,
+                    first,
+                    di::arg(&args, 1),
+                )));
+            }
+            "insert" => return Some(Ok(persist::insert(pool, entity, first))),
+            "update" => {
+                return Some(Ok(persist::update(
+                    pool,
+                    entity,
+                    this.legacy,
+                    first,
+                    di::arg(&args, 1),
+                )));
+            }
+            "delete" => return Some(Ok(persist::delete(pool, entity, this.legacy, first))),
+            _ => {}
+        }
         Some(Ok(match method {
             "find" => this.find(first, Execute::Entities, Shape::Many),
             "findBy" => this.find(by(first), Execute::Entities, Shape::Many),
