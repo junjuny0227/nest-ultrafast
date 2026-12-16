@@ -257,11 +257,23 @@ export default {
   versions: [VERSION],
   help: HELP,
   modules: {},
-  /** Declarations of the generated client (`.prisma/client`) are `@prisma/client`'s. */
+  /**
+   * Declarations of the generated client (`.prisma/client`) are `@prisma/client`'s, and
+   * so are those of `@prisma/client-runtime-utils` (its error classes), which
+   * `@prisma/client` 7.10.1 depends on at exactly its own version.
+   */
   declares(fileName) {
     const dir = generatedDirOf(fileName);
-    return dir ? path.join(dir, '..', '..', '@prisma', 'client') : null;
+    if (dir) return path.join(dir, '..', '..', '@prisma', 'client');
+    const file = fileName.split(path.sep).join('/');
+    const marker = '/node_modules/@prisma/client-runtime-utils/';
+    const at = file.lastIndexOf(marker);
+    return at === -1 ? null : file.slice(0, at + marker.length - 1);
   },
   classBases: { PrismaClient: readClientBase },
   memberCall,
+  // `e instanceof Prisma.PrismaClientKnownRequestError`; `e.code`, `e.meta` and
+  // `e.clientVersion` (and `e.name`) of one caught (its message names the call site
+  // and stays refused).
+  errors: { PrismaClientKnownRequestError: ['code', 'meta', 'clientVersion'] },
 };

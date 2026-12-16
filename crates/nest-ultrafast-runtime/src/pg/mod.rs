@@ -134,13 +134,14 @@ impl Pool {
     /// `client.release()`: to a waiting `connect()`, else idle until the idle timeout.
     /// A connection whose protocol state is unknown after an I/O error is dropped.
     pub fn release(self: &Arc<Self>, connection: Connection, broken: bool) {
+        if broken {
+            return self.destroy(connection, false);
+        }
         let mut state = self.state();
-        if broken || state.ended {
+        if state.ended {
             state.count -= 1;
             drop(state);
-            if !broken {
-                crate::io::runtime().spawn(connection.terminate());
-            }
+            crate::io::runtime().spawn(connection.terminate());
             return;
         }
         let mut connection = connection;
@@ -175,6 +176,38 @@ impl Pool {
                 connection.terminate().await;
             }
         });
+    }
+
+    /// `client.release(error)`: the connection leaves the pool (closed with `Terminate`
+    /// when it still `works`), and a waiting `connect()` gets a new one (pg-pool's
+    /// `_remove()` and `_pulseQueue()`).
+    pub fn destroy(self: &Arc<Self>, connection: Connection, works: bool) {
+        let waiter = {
+            let mut state = self.state();
+            state.count -= 1;
+            let waiter = if state.ended {
+                None
+            } else {
+                state.waiting.pop_front()
+            };
+            if waiter.is_some() {
+                state.count += 1;
+            }
+            waiter
+        };
+        if works {
+            crate::io::runtime().spawn(connection.terminate());
+        }
+        if let Some(waiter) = waiter {
+            let pool = Arc::clone(self);
+            crate::io::runtime().spawn(async move {
+                let opened = Connection::open(&pool.config).await;
+                if opened.is_err() {
+                    pool.state().count -= 1;
+                }
+                let _ = waiter.send(opened);
+            });
+        }
     }
 
     /// `pool.end()`: every idle connection is closed (`Terminate`), and the pool takes

@@ -65,6 +65,11 @@
 //                  // method calls the package recognizes by their receiver's type
 //                  // (Prisma's `<client>.<model>.findMany(args)`): `context` has the
 //                  // checker and `expression(node)` to compile an argument
+//     errors: { PrismaClientKnownRequestError: ['code', 'meta', 'clientVersion'] },
+//                  // error classes the package throws: `e instanceof X` (also through a
+//                  // namespace, `Prisma.X`) is supported, and a caught error narrowed to
+//                  // one may be read by the listed own properties (runtime: the thrown
+//                  // value's reproduced fields)
 //     injectors: { InjectDataSource: read },
 //                  // parameter decorators that name an injection token
 //                  // (`@InjectDataSource()` = `@Inject(DataSource)`): `read(context,
@@ -334,6 +339,30 @@ export function packageMemberCall(context, call, callee) {
     if (found) return found.problem ? { ...found, help: pkg.help } : found;
   }
   return undefined;
+}
+
+/**
+ * The error class of a registered package `node` names (`errors`; an identifier or a
+ * namespace member such as `Prisma.PrismaClientKnownRequestError`): `{ name, fields }`,
+ * `{ problem, help }` when the installed version is not supported, or undefined.
+ */
+export function packageErrorClass(checker, node) {
+  const inner = unwrap(node);
+  const name = ts.isIdentifier(inner) ? inner : ts.isPropertyAccessExpression(inner) && ts.isIdentifier(inner.name) ? inner.name : null;
+  if (!name) return undefined;
+  return errorOfSymbol(resolveSymbol(checker, name));
+}
+
+/** The same for the static type of a value (a caught error TypeScript narrowed). */
+export function packageErrorOfType(checker, type) {
+  return errorOfSymbol(type?.getSymbol());
+}
+
+function errorOfSymbol(symbol) {
+  const found = packageOfSymbol(symbol);
+  if (!found || !Object.hasOwn(found.pkg.errors ?? {}, found.name)) return undefined;
+  const problem = checkVersions(found.pkg, found.dir);
+  return problem ? { problem, help: HELP } : { name: found.name, fields: found.pkg.errors[found.name] };
 }
 
 /**

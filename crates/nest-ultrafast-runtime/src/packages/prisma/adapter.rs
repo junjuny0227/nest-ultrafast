@@ -58,7 +58,9 @@ impl Queryable for PgQueryable {
             // values: a simple `Query`); a failed BEGIN releases the connection as broken.
             let mut connection = self.pool.connect().await.map_err(Failure::Database)?;
             if let Err(error) = connection.simple("BEGIN").await {
-                self.pool.release(connection, true);
+                // `conn.release(error)`.
+                let works = matches!(error, QueryError::Db(_));
+                self.pool.destroy(connection, works);
                 return Err(Failure::Database(error));
             }
             Ok(Some(Box::new(PgQueryable {
@@ -110,8 +112,14 @@ impl PgQueryable {
             } else {
                 connection.extended(&query.sql, &params).await
             };
-            let broken = matches!(result, Err(QueryError::Io(_)));
-            self.pool.release(connection, broken);
+            // pg-pool's `query()` releases with the error: a connection whose statement
+            // failed leaves the pool (`Terminate`), the next statement opens another.
+            match &result {
+                Ok(_) => self.pool.release(connection, false),
+                Err(error) => self
+                    .pool
+                    .destroy(connection, matches!(error, QueryError::Db(_))),
+            }
             result
         };
         let mut results = result.map_err(Failure::Database)?;

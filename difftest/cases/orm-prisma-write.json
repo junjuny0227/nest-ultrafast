@@ -1,5 +1,70 @@
 [
  {
+  "name": "P2002 caught: name, code, clientVersion and meta (driverAdapterError, modelName) of a duplicate id",
+  "method": "POST",
+  "path": "/errors/users",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": \"u1\", \"email\": \"e1@example.com\"}"
+ },
+ {
+  "name": "P2002 caught: a duplicate unique email",
+  "method": "POST",
+  "path": "/errors/users",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": \"e2\", \"email\": \"grace@example.com\"}"
+ },
+ {
+  "name": "P2002 in a nested create: ROLLBACK of the internal transaction, meta.modelName of the nested model",
+  "method": "POST",
+  "path": "/errors/users",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"id\": \"e3\", \"email\": \"e3@example.com\", \"bio\": \"dup\"}"
+ },
+ {
+  "name": "P2003 caught in createMany: ConflictException with the code and meta",
+  "method": "POST",
+  "path": "/errors/notifications",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"userId\": \"nobody\"}"
+ },
+ {
+  "name": "P2025 of update caught: NotFoundException with meta (modelName, operation)",
+  "method": "PATCH",
+  "path": "/errors/users/nobody"
+ },
+ {
+  "name": "update after the P2025 case: the row exists",
+  "method": "PATCH",
+  "path": "/errors/users/u2"
+ },
+ {
+  "name": "P2025 of a nested connect caught: meta of MISSING_RELATED_RECORD",
+  "method": "POST",
+  "path": "/errors/posts",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"authorId\": \"nobody\"}"
+ },
+ {
+  "name": "P2025 of delete unhandled: 500",
+  "method": "DELETE",
+  "path": "/errors/users/nobody"
+ },
+ {
+  "name": "findUniqueOrThrow unhandled: 500",
+  "method": "POST",
+  "path": "/errors/find/nobody"
+ },
+ {
   "name": "create with nested create of a to-one and to-many (client cuid/uuid/now, BEGIN..COMMIT, include)",
   "method": "POST",
   "path": "/users",

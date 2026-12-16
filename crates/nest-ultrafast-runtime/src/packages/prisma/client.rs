@@ -322,6 +322,7 @@ pub fn query(args: Vec<Value>) -> Outcome {
     let scope = parameterized.values.into_iter().collect();
     let promise = Promise::pending();
     let settle = Arc::clone(&promise);
+    let owner = Arc::clone(&client);
     io::spawn(
         async move {
             let queryable = PgQueryable::new(pool);
@@ -330,7 +331,7 @@ pub fn query(args: Vec<Value>) -> Outcome {
         move |result: Result<J, Failure>| {
             settle.settle(
                 result
-                    .map_err(failure)
+                    .map_err(|error| failure(&owner, Some(&model), error))
                     .and_then(|data| deserialize(&unpack.apply(data))),
             );
         },
@@ -338,21 +339,129 @@ pub fn query(args: Vec<Value>) -> Outcome {
     Ok(Value::Promise(promise))
 }
 
-/// The error the client throws for a failed plan.
-fn failure(failure: Failure) -> Thrown {
+/// The version the generated client reports (`clientVersion`).
+const CLIENT_VERSION: &str = "7.10.1";
+
+/// The error the client throws for a failed plan of a query on `model`.
+fn failure(client: &Client, model: Option<&str>, failure: Failure) -> Thrown {
     match failure {
-        // `PrismaClientKnownRequestError` (P2025 of `*OrThrow`): its message names the
-        // call site, which is not reproduced, so only its fate is (an unhandled one
-        // answers 500).
-        Failure::Known { code, .. } => Thrown::error(format!(
-            "PrismaClientKnownRequestError {code}: the message of a Prisma error is not reproduced"
-        ))
-        .unprintable("the message of a Prisma error names the call site"),
+        // `PrismaClientKnownRequestError`: `code`, `meta`, `clientVersion` and `name`
+        // are reproduced; its message names the call site (`Invalid
+        // \`prisma.user.update()\` invocation`), which is not, so reading or printing
+        // it is refused.
+        Failure::Known {
+            code,
+            message,
+            meta,
+        } => {
+            let meta = error_meta(client, model, &code, meta);
+            let fields = Value::object(vec![
+                ("code", Value::str(&code)),
+                ("meta", meta),
+                ("clientVersion", Value::str(CLIENT_VERSION)),
+                ("name", Value::str("PrismaClientKnownRequestError")),
+            ]);
+            Thrown::error(format!("PrismaClientKnownRequestError: {message}"))
+                .unprintable("the message of a Prisma error names the call site")
+                .with_fields("PrismaClientKnownRequestError", fields)
+        }
         Failure::Database(error) => refuse(format!(
             "the database error `{error}` under Prisma (adapter-pg's error mapping is not reproduced)"
         )),
         Failure::Unsupported(what) => refuse(what),
         Failure::Other(message) => refuse(format!("the Prisma interpreter error `{message}`")),
+    }
+}
+
+/// `RequestHandler.resolveErrorMeta(meta, code, modelName)`: `modelName` first, or
+/// for P2002 with the table a driver error names, the model of that table last (the
+/// `table` key dropped).
+fn error_meta(client: &Client, model: Option<&str>, code: &str, meta: J) -> Value {
+    let mut entries: Vec<(String, J)> = match meta {
+        J::Object(map) => map.into_iter().collect(),
+        _ => Vec::new(),
+    };
+    let table = entries
+        .iter()
+        .find(|(k, _)| k == "table")
+        .and_then(|(_, v)| v.as_str().map(str::to_owned));
+    let mut out: Vec<(String, J)> = Vec::new();
+    match (code, table) {
+        ("P2002", Some(table)) => {
+            entries.retain(|(k, _)| k != "table");
+            // `modelNameForTable`: the one model whose database name is the table.
+            let name = table.rsplit_once('.').map_or(table.as_str(), |(_, n)| n);
+            let candidates: Vec<&String> = client
+                .models
+                .iter()
+                .filter(|(m, spec)| spec["dbName"].as_str().unwrap_or(m) == name)
+                .map(|(m, _)| m)
+                .collect();
+            let found = (candidates.len() == 1).then(|| candidates[0].clone());
+            let existing = entries
+                .iter()
+                .find(|(k, _)| k == "modelName")
+                .and_then(|(_, v)| v.as_str().map(str::to_owned));
+            out.extend(entries.into_iter().filter(|(k, _)| k != "modelName"));
+            if let Some(name) = found.or(existing).or(model.map(str::to_owned)) {
+                out.push(("modelName".into(), J::String(name)));
+            }
+        }
+        _ => {
+            if let Some(model) = model {
+                // `{ modelName, ...meta }`: the key first, a value of `meta` winning.
+                let value = entries
+                    .iter()
+                    .find(|(k, _)| k == "modelName")
+                    .map_or_else(|| J::String(model.to_owned()), |(_, v)| v.clone());
+                out.push(("modelName".into(), value));
+                out.extend(entries.into_iter().filter(|(k, _)| k != "modelName"));
+            } else {
+                out.extend(entries);
+            }
+        }
+    }
+    let mut object = Object::new();
+    for (key, value) in out {
+        object.set(JsString::from(key.as_str()), meta_value(&value));
+    }
+    Value::from_object(object)
+}
+
+/// A value of an error's `meta` as JavaScript: the `DriverAdapterError` adapter-pg
+/// threw (an `Error` whose own enumerable properties are `name` and `cause`, its
+/// `message` the cause's or its kind) and `undefined` where the client left one.
+fn meta_value(value: &J) -> Value {
+    match value {
+        J::Object(map) if map.contains_key(super::plan::UNDEFINED) => Value::Undefined,
+        J::Object(map) if map.contains_key(super::plan::ADAPTER_ERROR) => {
+            let cause = &map[super::plan::ADAPTER_ERROR];
+            let message = cause["message"]
+                .as_str()
+                .or(cause["kind"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            let fields = Value::object(vec![
+                ("name", Value::str("DriverAdapterError")),
+                ("cause", meta_value(cause)),
+            ]);
+            let thrown = Thrown::exact_error(format!("DriverAdapterError: {message}"))
+                .unprintable("a DriverAdapterError prints its stack and cause")
+                .with_fields("DriverAdapterError", fields);
+            Value::from_object(Object::caught(Arc::new(thrown)))
+        }
+        J::Object(map) => {
+            let mut object = Object::new();
+            for (key, item) in map {
+                object.set(JsString::from(key.as_str()), meta_value(item));
+            }
+            Value::from_object(object)
+        }
+        J::Array(items) => Value::array(items.iter().map(meta_value).collect()),
+        J::Null => Value::Null,
+        J::Bool(b) => Value::Bool(*b),
+        J::Number(n) => Value::Number(n.as_f64().unwrap_or(f64::NAN)),
+        J::String(text) => Value::str(text),
     }
 }
 

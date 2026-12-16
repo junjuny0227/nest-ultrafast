@@ -528,6 +528,19 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
         let read = match key.to_string_lossy().as_str() {
             "message" => CaughtRead::Message,
             "name" => CaughtRead::Name,
+            // An own property of an error whose properties are reproduced (Prisma's).
+            other if thrown.fields().is_some() => {
+                return Some(
+                    thrown
+                        .fields()
+                        .and_then(|fields| crate::exception::own_field(fields, other))
+                        .ok_or_else(|| {
+                            Thrown::unsupported(format!(
+                                "reading `{other}` of a caught error, which is none of its own enumerable properties"
+                            ))
+                        }),
+                );
+            }
             other => {
                 return Some(Err(Thrown::unsupported(format!(
                     "reading `{other}` of a caught error held in a value"

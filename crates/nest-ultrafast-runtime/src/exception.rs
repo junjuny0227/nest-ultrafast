@@ -62,6 +62,12 @@ pub struct JsError {
     /// `QueryFailedError` lists the driver's error and its fields after its stack):
     /// printing it is refused.
     unprintable: Option<&'static str>,
+    /// The class of a package's error whose text does not name it (Prisma's
+    /// `PrismaClientKnownRequestError`), for `instanceof`.
+    class: Option<&'static str>,
+    /// Its own enumerable properties when the runtime reproduces them (an object, in
+    /// their order): what `JSON.stringify` writes and property reads give.
+    fields: Option<Value>,
 }
 
 impl JsError {
@@ -212,7 +218,31 @@ impl Thrown {
             exact: false,
             shown: Vec::new(),
             unprintable: None,
+            class: None,
+            fields: None,
         })
+    }
+
+    /// An error of a package's class `class` whose own enumerable properties `fields`
+    /// (an object) are reproduced: `instanceof class` and `instanceof Error` hold, and
+    /// `JSON.stringify` and reads of those properties give them (`name` among them).
+    pub fn with_fields(self, class: &'static str, fields: Value) -> Thrown {
+        match self {
+            Thrown::Error(error) => Thrown::Error(JsError {
+                class: Some(class),
+                fields: Some(fields),
+                ..error
+            }),
+            other => other,
+        }
+    }
+
+    /// The own enumerable properties of an error that has reproduced ones.
+    pub fn fields(&self) -> Option<&Value> {
+        match self {
+            Thrown::Error(error) => error.fields.as_ref(),
+            _ => None,
+        }
     }
 
     /// An error whose text is Node's exactly (see [`JsError`]).
@@ -287,6 +317,7 @@ impl Thrown {
                 let class = error_class(error.text());
                 name == "Error"
                     || name == class
+                    || error.class == Some(name)
                     // jsonwebtoken's `TokenExpiredError` and `NotBeforeError` extend its
                     // `JsonWebTokenError`.
                     || (name == "JsonWebTokenError"
@@ -319,6 +350,11 @@ impl Thrown {
                     return Err(Thrown::Unsupported(
                         "reading a caught error that is no HttpException".to_owned(),
                     ));
+                }
+                if let (CaughtRead::Name, Some(fields)) = (read, &error.fields)
+                    && let Some(name) = own_field(fields, "name")
+                {
+                    return Ok(name);
                 }
                 if !error.exact {
                     return Err(Thrown::Unsupported(not_reproduced(error)));
@@ -507,6 +543,18 @@ pub fn caught_error(value: &Value) -> Option<Arc<Thrown>> {
 }
 
 /// Why reading the text of `error` is refused.
+/// The own property `key` of a plain object, if it has one.
+pub fn own_field(object: &Value, key: &str) -> Option<Value> {
+    match object {
+        Value::Object(object) => object
+            .borrow()
+            .entries()
+            .find(|(k, _)| k.eq_str(key))
+            .map(|(_, v)| v.clone()),
+        _ => None,
+    }
+}
+
 fn not_reproduced(error: &JsError) -> String {
     format!(
         "reading the text of a caught error whose text V8 (or a package nest-ultrafast does not port) composes; the runtime's own wording is `{}`",

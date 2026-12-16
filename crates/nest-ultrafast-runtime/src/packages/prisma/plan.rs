@@ -85,7 +85,11 @@ type Scope = HashMap<String, J>;
 pub async fn run(plan: &J, scope: Scope, queryable: &dyn Queryable) -> Result<J, Failure> {
     check(plan)?;
     let generators = Generators::default();
-    interpret(plan, &scope, queryable, &generators).await
+    // `run(...).catch(rethrowAsUserFacing)`: a database error outside a statement
+    // (`BEGIN`, `COMMIT`) too.
+    interpret(plan, &scope, queryable, &generators)
+        .await
+        .map_err(|error| user_facing(error, false))
 }
 
 /// Refuses a plan with a node outside the reproduced set before anything runs.
@@ -828,10 +832,286 @@ fn serialize_raw_sql(_result: ResultSet) -> Result<J, Failure> {
     Err(Failure::Unsupported("Prisma raw SQL".into()))
 }
 
-/// `rethrowAsUserFacing(error)` / `rethrowAsUserFacingRawError(error)` of a statement's
-/// database error.
-fn user_facing(error: Failure, _raw: bool) -> Failure {
-    error
+/// The marker of a JavaScript `undefined` in a value the client builds (a key that is
+/// there with no value: `{ table: error.table }` of a driver error without a table).
+pub const UNDEFINED: &str = "prisma__undefined";
+
+/// The marker of a `DriverAdapterError` in an error's `meta`: its `cause`.
+pub const ADAPTER_ERROR: &str = "prisma__adapterError";
+
+/// `rethrowAsUserFacing(error)` / `rethrowAsUserFacingRawError(error)` (`raw`) of a
+/// database error: a known request error whose `meta.driverAdapterError` is the
+/// `DriverAdapterError` adapter-pg's `convertDriverError` made.
+pub fn user_facing(error: Failure, raw: bool) -> Failure {
+    let Failure::Database(crate::pg::QueryError::Db(db)) = &error else {
+        return error;
+    };
+    let Some(cause) = driver_error(db) else {
+        return Failure::Unsupported(format!(
+            "the database error `{}` under Prisma (adapter-pg maps it to a connection error that is not reproduced)",
+            db.message()
+        ));
+    };
+    let kind = cause["kind"].as_str().unwrap_or_default().to_owned();
+    let field = |key: &str| cause.get(key).and_then(J::as_str).map(str::to_owned);
+    let adapter = json!({ ADAPTER_ERROR: cause.clone() });
+    let original = || {
+        format!(
+            "Code: `{}`. Message: `{}`",
+            field("originalCode").unwrap_or_else(|| "N/A".into()),
+            field("originalMessage").unwrap_or_else(|| "N/A".into())
+        )
+    };
+    if raw {
+        return Failure::Known {
+            code: "P2010".into(),
+            message: format!("Raw query failed. {}", original()),
+            meta: json!({ "driverAdapterError": adapter }),
+        };
+    }
+    let constraint = || match cause.get("constraint") {
+        Some(c) if c.get("fields").is_some() => format!(
+            "fields: ({})",
+            c["fields"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|f| format!("`{}`", f.as_str().unwrap_or_default()))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Some(c) if c.get("index").is_some() => {
+            format!("constraint: `{}`", c["index"].as_str().unwrap_or_default())
+        }
+        _ => "(not available)".into(),
+    };
+    let or_na = |key: &str| field(key).unwrap_or_else(|| "(not available)".into());
+    let (code, message) = match kind.as_str() {
+        "LengthMismatch" => (
+            "P2000",
+            format!(
+                "The provided value for the column is too long for the column's type. Column: {}",
+                or_na("column")
+            ),
+        ),
+        "UniqueConstraintViolation" => (
+            "P2002",
+            format!("Unique constraint failed on the {}", constraint()),
+        ),
+        "ForeignKeyConstraintViolation" | "RestrictViolation" => (
+            "P2003",
+            format!("Foreign key constraint violated on the {}", constraint()),
+        ),
+        "InvalidInputValue" => (
+            "P2007",
+            format!("Invalid input value: {}", or_na("message")),
+        ),
+        "NullConstraintViolation" => (
+            "P2011",
+            format!("Null constraint violation on the {}", constraint()),
+        ),
+        "ValueOutOfRange" => (
+            "P2020",
+            format!("Value out of range for the type: {}", or_na("cause")),
+        ),
+        "TableDoesNotExist" => (
+            "P2021",
+            format!(
+                "The table `{}` does not exist in the current database.",
+                or_na("table")
+            ),
+        ),
+        "ColumnNotFound" => (
+            "P2022",
+            format!(
+                "The column `{}` does not exist in the current database.",
+                or_na("column")
+            ),
+        ),
+        "TransactionWriteConflict" => (
+            "P2034",
+            "Transaction failed due to a write conflict or a deadlock. Please retry your transaction"
+                .to_owned(),
+        ),
+        "TooManyConnections" => (
+            "P2037",
+            format!("Too many database connections opened: {}", or_na("cause")),
+        ),
+        _ => ("P2039", format!("Database error. {}", original())),
+    };
+    let mut meta = Map::new();
+    meta.insert("driverAdapterError".into(), adapter);
+    if kind == "UniqueConstraintViolation"
+        && let Some(table) = field("table")
+    {
+        meta.insert("table".into(), J::String(table));
+    }
+    Failure::Known {
+        code: code.into(),
+        message,
+        meta: J::Object(meta),
+    }
+}
+
+/// adapter-pg's `convertDriverError` of a Postgres error: `{ originalCode,
+/// originalMessage, ...mapDriverError(error) }`, or `None` for the codes it maps to
+/// connection errors (a database that does not exist, authentication).
+fn driver_error(db: &crate::pg::DbError) -> Option<J> {
+    let text = |code: u8| db.field(code).map(|s| J::String(s.to_owned()));
+    let undefined = || json!({ UNDEFINED: true });
+    let or_undefined = |value: Option<J>| value.unwrap_or_else(undefined);
+    let message = db.message().to_owned();
+    let code = db.field(b'C').unwrap_or_default();
+    // `error.detail?.match(/Key \(([^)]+)\)/)?.at(1)?.split(", ")`.
+    let key_fields = || {
+        let detail = db.field(b'D')?;
+        let start = detail.find("Key (")? + 5;
+        let rest = &detail[start..];
+        let end = rest.find(')')?;
+        (end > 0).then(|| {
+            J::Array(
+                rest[..end]
+                    .split(", ")
+                    .map(|f| J::String(f.to_owned()))
+                    .collect(),
+            )
+        })
+    };
+    let mut cause = Map::new();
+    cause.insert("originalCode".into(), J::String(code.to_owned()));
+    cause.insert("originalMessage".into(), J::String(message.clone()));
+    let mut put = |key: &str, value: J| {
+        cause.insert(key.into(), value);
+    };
+    match code {
+        "22001" => {
+            put("kind", json!("LengthMismatch"));
+            put("column", or_undefined(text(b'c')));
+        }
+        "22003" => {
+            put("kind", json!("ValueOutOfRange"));
+            put("cause", J::String(message));
+        }
+        "22P02" => {
+            put("kind", json!("InvalidInputValue"));
+            put("message", J::String(message));
+        }
+        "23505" => {
+            let fields = key_fields();
+            let constraint = match (text(b'n'), &fields) {
+                (Some(index), _) => json!({ "index": index }),
+                (None, Some(fields)) => json!({ "fields": fields }),
+                (None, None) => undefined(),
+            };
+            let mut table = text(b't');
+            if table.is_none()
+                && let (Some(J::Array(fields)), Some(index)) = (&fields, db.field(b'n'))
+                && !fields.is_empty()
+            {
+                let names: Vec<&str> = fields.iter().filter_map(J::as_str).collect();
+                let suffix = format!("_{}_key", names.join("_"));
+                if let Some(prefix) = index.strip_suffix(&suffix) {
+                    table = Some(J::String(prefix.to_owned()));
+                }
+            }
+            put("kind", json!("UniqueConstraintViolation"));
+            put("constraint", constraint);
+            put("table", or_undefined(table));
+        }
+        "23502" => {
+            put("kind", json!("NullConstraintViolation"));
+            put(
+                "constraint",
+                key_fields().map_or_else(undefined, |fields| json!({ "fields": fields })),
+            );
+        }
+        "23503" | "23001" => {
+            let constraint = match (text(b'c'), text(b'n')) {
+                (Some(column), _) => json!({ "fields": [column] }),
+                (None, Some(index)) => json!({ "index": index }),
+                (None, None) => undefined(),
+            };
+            put(
+                "kind",
+                json!(if code == "23503" {
+                    "ForeignKeyConstraintViolation"
+                } else {
+                    "RestrictViolation"
+                }),
+            );
+            put("constraint", constraint);
+        }
+        "3D000" | "28000" | "28P01" | "42P04" => return None,
+        "40001" | "40P01" => put("kind", json!("TransactionWriteConflict")),
+        "42P01" => {
+            // `error.message.split(" ").at(1)?.split('"').at(1)`.
+            let table = message
+                .split(' ')
+                .nth(1)
+                .and_then(|word| word.split('"').nth(1))
+                .map(|t| J::String(t.to_owned()));
+            put("kind", json!("TableDoesNotExist"));
+            put("table", or_undefined(table));
+        }
+        "42703" => {
+            // `message.match(/^column (.+) does not exist$/)?.at(1)` with `"x"` unquoted.
+            let column = message
+                .strip_prefix("column ")
+                .and_then(|rest| rest.strip_suffix(" does not exist"))
+                .filter(|raw| !raw.is_empty())
+                .map(|raw| J::String(unquote_identifiers(raw)));
+            put("kind", json!("ColumnNotFound"));
+            put("column", or_undefined(column));
+        }
+        "53300" => {
+            put("kind", json!("TooManyConnections"));
+            put("cause", J::String(message));
+        }
+        _ => {
+            put("kind", json!("postgres"));
+            put("code", J::String(code.to_owned()));
+            put("severity", or_undefined(text(b'S')).clone());
+            put("message", J::String(message));
+            put("detail", or_undefined(text(b'D')));
+            put("column", or_undefined(text(b'c')));
+            put("hint", or_undefined(text(b'H')));
+        }
+    }
+    Some(J::Object(cause))
+}
+
+/// `raw.replace(/"((?:""|[^"])*)"/g, (_, id) => id.replaceAll('""', '"'))`.
+fn unquote_identifiers(raw: &str) -> String {
+    let chars: Vec<char> = raw.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '"' {
+            let mut j = i + 1;
+            let mut inner = String::new();
+            let mut closed = false;
+            while j < chars.len() {
+                if chars[j] == '"' && chars.get(j + 1) == Some(&'"') {
+                    inner.push('"');
+                    j += 2;
+                } else if chars[j] == '"' {
+                    closed = true;
+                    break;
+                } else {
+                    inner.push(chars[j]);
+                    j += 1;
+                }
+            }
+            if closed {
+                out.push_str(&inner);
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 /// `doesSatisfyRule(data, rule)`.
@@ -863,12 +1143,67 @@ fn validate(data: &J, args: &J) -> Result<(), Failure> {
                 .unwrap_or(J::Object(Map::new()));
             let identifier = args["errorIdentifier"].as_str().unwrap_or_default();
             let text = |key: &str| context[key].as_str().unwrap_or_default().to_owned();
+            let rows = match data {
+                J::Array(items) => items.len().to_string(),
+                other => super::js_json(other),
+            };
             let (code, message) = match identifier {
+                "RELATION_VIOLATION" => (
+                    "P2014",
+                    format!(
+                        "The change you are trying to make would violate the required relation '{}' between the `{}` and `{}` models.",
+                        text("relation"),
+                        text("modelA"),
+                        text("modelB")
+                    ),
+                ),
                 "MISSING_RECORD" => (
                     "P2025",
                     format!(
                         "An operation failed because it depends on one or more records that were required but not found. No record was found for {}.",
                         text("operation")
+                    ),
+                ),
+                "MISSING_RELATED_RECORD" => {
+                    let needed = context["neededFor"]
+                        .as_str()
+                        .filter(|n| !n.is_empty())
+                        .map(|n| format!(" (needed to {n})"))
+                        .unwrap_or_default();
+                    (
+                        "P2025",
+                        format!(
+                            "An operation failed because it depends on one or more records that were required but not found. No '{}' record{needed} was found for {} on {} relation '{}'.",
+                            text("model"),
+                            text("operation"),
+                            text("relationType"),
+                            text("relation")
+                        ),
+                    )
+                }
+                "INCOMPLETE_CONNECT_INPUT" => (
+                    "P2025",
+                    format!(
+                        "An operation failed because it depends on one or more records that were required but not found. Expected {} records to be connected, found only {rows}.",
+                        super::js_json(&context["expectedRows"])
+                    ),
+                ),
+                "INCOMPLETE_CONNECT_OUTPUT" => (
+                    "P2018",
+                    format!(
+                        "The required connected records were not found. Expected {} records to be connected after connect operation on {} relation '{}', found {rows}.",
+                        super::js_json(&context["expectedRows"]),
+                        text("relationType"),
+                        text("relation")
+                    ),
+                ),
+                "RECORDS_NOT_CONNECTED" => (
+                    "P2017",
+                    format!(
+                        "The records for relation `{}` between the `{}` and `{}` models are not connected.",
+                        text("relation"),
+                        text("parent"),
+                        text("child")
                     ),
                 ),
                 other => {

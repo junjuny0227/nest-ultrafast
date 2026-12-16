@@ -29,7 +29,10 @@ fn write_value(
     if let Value::Object(object) = value {
         let json = {
             let object = object.borrow();
-            if object.thrown().is_some() {
+            if let Some(fields) = object.thrown().and_then(|thrown| thrown.fields().cloned()) {
+                // Its own enumerable properties (an error has no `toJSON()`).
+                Some(Ok(fields))
+            } else if object.thrown().is_some() {
                 Some(Err(crate::exception::Thrown::unsupported(
                     "a caught error in JSON".to_owned(),
                 )))

@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
@@ -1167,6 +1167,10 @@ class Compiler {
     const fail = () => {
       throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
     };
+    // An error class of a registered package (`Prisma.PrismaClientKnownRequestError`).
+    const packageError = packageErrorClass(this.checker, right);
+    if (packageError?.problem) throw new Unsupported(node.right, packageError.problem, packageError.help, Code.PACKAGE);
+    if (packageError) return { kind: 'instanceOf', value, target: { kind: 'exception', name: packageError.name } };
     if (!ts.isIdentifier(right)) fail();
     if (right.text === 'Array' && this.isGlobal(resolveSymbol(this.checker, right))) return { kind: 'instanceOf', value, target: { kind: 'array' } };
     if (['Date', 'Map', 'Set'].includes(right.text) && this.isGlobal(resolveSymbol(this.checker, right))) {
@@ -1361,6 +1365,10 @@ class Compiler {
         CATCH_HELP,
       );
     }
+    // An own property of a package's error TypeScript narrowed it to (`e.code` inside
+    // `if (e instanceof Prisma.PrismaClientKnownRequestError)`).
+    const packageError = !call ? packageErrorOfType(this.checker, this.checker.getTypeAtLocation(object)) : undefined;
+    if (packageError?.fields?.includes(property)) return { kind: 'member', object: { kind: 'local', name: local.name }, property };
     if (!Object.hasOwn(reads, property)) {
       throw new Unsupported(node, `\`${text}\` of a caught error is not supported: ${CAUGHT_USES}`, CATCH_HELP);
     }
