@@ -1825,7 +1825,8 @@ function readBootstrapCode(project, bag) {
   const entry = compileEntry(project, entryFile, statements, bag, { invocations });
   // `bootstrap()` and what it calls: their `NestFactory.create()` and `app` calls.
   compileHelpersNow(project, bag);
-  if (!entry || bag.hasErrors()) return null;
+  // With the root module known, the modules are read even after diagnostics here, so
+  // that theirs are reported too (no IR is written then).
   if (!state.rootModule) {
     fail(invoked ?? entryFile, 'the bootstrap code never calls `NestFactory.create()`', APP_HELP);
     return null;
@@ -1844,7 +1845,7 @@ function readBootstrapCode(project, bag) {
     ...(startFailure ? { startFailure: { status: startFailure.status } } : {}),
     ...(startFailure?.handler.length > 0 ? { failureHandler: startFailure.handler } : {}),
     appGets: state.appGets,
-    entry: entry.id,
+    entry: entry?.id ?? '#entry',
     sites: state.sites,
   };
 }
