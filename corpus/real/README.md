@@ -171,16 +171,247 @@ package that nest-ultrafast does not reproduce as a blocker of that app.
 
 ## Results
 
-**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `4119e9d` (after
-M13: Postgres and TypeORM), on 2026-12-16 at 11:12 KST (`results.json` records the UTC date,
-also 2026-12-16) with Node.js v26.13.0 (`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5,
-32 GB); the full `node corpus/real/run.mjs` took 4 minutes 45 seconds with checkouts and
+**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `57473f4` (after
+M14: Prisma 7), on 2026-12-16 at 18:31 KST (`results.json` records the UTC date, also
+2026-12-16) with Node.js v26.13.0 (`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5,
+32 GB); the full `node corpus/real/run.mjs` took 4 minutes 18 seconds with checkouts and
 installs cached (check and build only, no port bound). 41 apps
 were measured (one could not be installed from its repository,
 see above); every one stops at `check` with located diagnostics, all from the frontend: no
 app got as far as the wiring check (NU0009) or the lowering (NU0011). So none was built in
 engine or native mode, and none was compared with real Nest (the three apps that start
 without services, e-invoice-eu, lemuria and wikidocs, do not pass the check either).
+
+### M14 (Prisma 7): before → after
+
+Before: `results.json` measured at `4119e9d` (the M13 file, committed at `ee40b12`, which is
+`analyze.mjs`'s `BASELINE` now; the 0.7.0 release has the same file). After: this measurement
+at `57473f4`, a clean tree (no `changed-during-run`). Counted from every diagnostic in the two
+files (code, message and location); a "site" is a file, line and column, and a site that went
+is "re-reported on the same line" when a new diagnostic sits on its file and line.
+
+M14 runs Prisma 7.10.1 (`@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1, the
+prisma-client-js generator, Postgres) through Prisma's own query compiler, linked into the
+runtime (rust-version 1.88 → 1.89). Four slices: the compiler, plan interpreter, adapter-pg
+and model reads (P1: `29d6cdb` … `15055ec`); relations, aggregates, Decimal and Bytes (P2:
+`64e2003`, `a07a85d`); writes, `PrismaClientKnownRequestError` and raw SQL (P3: `431e04d` …
+`2f3a5f4`); function values passed to package code and interactive transactions (P4:
+`2f96492`, `7ed0838`, `7c98891`). Prisma 6.x and 5.x (another Rust engine) stay precise
+version refusals.
+
+**836 → 762 diagnostics in the 7 apps (−74, −9%).** 265 sites went, 191 appeared; 100 of the
+265 were re-reported on the same line. Only canvhq (149 → 82) and openclockwork (279 → 272)
+changed; the other five are the same site for site. The same 7 apps reach their modules; no
+other app does, none passes the check and none builds. NU0000, NU0008, NU0009 and NU0011 are
+0 on both sides.
+
+| app | before | after | NU0001 | NU0002 | NU0003 | NU0004 | NU0005 | NU0006 | NU0007 | NU0010 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| e-invoice-eu | 29 | 29 | 2 → 2 | 0 → 0 | 2 → 2 | 11 → 11 | 3 → 3 | 4 → 4 | 3 → 3 | 4 → 4 |
+| pwa-rss-reader | 20 | 20 | 0 → 0 | 0 → 0 | 5 → 5 | 6 → 6 | 3 → 3 | 3 → 3 | 1 → 1 | 2 → 2 |
+| veganify-api | 64 | 64 | 4 → 4 | 3 → 3 | 0 → 0 | 42 → 42 | 4 → 4 | 6 → 6 | 5 → 5 | 0 → 0 |
+| nestjs-boilerplate | 69 | 69 | 11 → 11 | 5 → 5 | 0 → 0 | 31 → 31 | 9 → 9 | 9 → 9 | 0 → 0 | 4 → 4 |
+| canvhq | 149 | 82 | 9 → 9 | 1 → 1 | 2 → 2 | 128 → 58 | 4 → 4 | 1 → 1 | 1 → 0 | 3 → 7 |
+| scrape-dojo | 226 | 226 | 4 → 4 | 0 → 0 | 0 → 0 | 133 → 133 | 4 → 4 | 17 → 17 | 21 → 21 | 47 → 47 |
+| openclockwork | 279 | 272 | 1 → 1 | 0 → 0 | 1 → 1 | 268 → 101 | 1 → 1 | 6 → 6 | 1 → 0 | 1 → 162 |
+| **total** | **836** | **762** | 31 → 31 | 9 → 9 | 10 → 10 | 619 → 382 | 28 → 28 | 46 → 46 | 32 → 30 | 61 → 226 |
+
+**Step by step.** Each M14 build node recounted the 7 apps (`nest-ultrafast check --json` on the
+cached apps from the `appDir` `results.json` lists, `results.json` untouched); the full run
+gives P4's recount app for app. The cache did not drift: every app's installed versions are the
+same in both files, all 42 installs came from the cache marker (same lockfile key), and
+`run.mjs` resets every checkout to its pinned commit before it checks.
+
+| step | recounted at | e-invoice-eu | pwa-rss-reader | veganify-api | nestjs-boilerplate | canvhq | scrape-dojo | openclockwork | total | change |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| before (`results.json`) | `4119e9d` | 29 | 20 | 64 | 69 | 149 | 226 | 279 | 836 | |
+| P1: query compiler, client class, model reads | `15055ec` | 29 | 20 | 64 | 69 | 118 | 226 | 279 | 805 | −31 |
+| P2: relations, aggregates, Decimal/Bytes | `a07a85d` | 29 | 20 | 64 | 69 | 117 | 226 | 279 | 804 | −1 |
+| P3: writes, known errors, raw SQL | `2f3a5f4` | 29 | 20 | 64 | 69 | 96 | 226 | 277 | 781 | −23 |
+| P4: function values, interactive transactions | `57473f4` | 29 | 20 | 64 | 69 | 82 | 226 | 272 | 762 | −19 |
+| full run (this `results.json`) | `57473f4` | 29 | 20 | 64 | 69 | 82 | 226 | 272 | 762 | 0 |
+
+**What went, against the scope report's estimate.** The M13 scope report (on the `db01ad0`
+file, the M11 frontend) expected P1-P4 to clear canvhq's 67 Prisma diagnostics (reads 41, writes
+6, `$transaction` callbacks and `tx` calls 17, raw SQL 3), with 160 more canvhq Prisma sites
+hidden behind them and 22-27% of removed sites resurfacing. At `4119e9d` canvhq had 89 Prisma
+diagnostics by the classification below (M12's standard-library calls had exposed more of the
+hidden ones; the scope report's 67 is a type-aware count). All 88 canvhq
+sites that went are Prisma: 74 "this call is not supported yet" (model calls on `this.prisma`
+and `tx`), 10 `$transaction` callbacks ("functions are supported only as the callback of …"),
+3 tagged `$queryRaw` templates and `extends PrismaClient`. 4 of them are the same expression
+reported again on the same line, now precisely (NU0010 "a Prisma query must be awaited where it
+is called … or returned by an async function"). That leaves **84 cleared against the estimate's
+67** (of 89 reachable):
+
+| app | sites gone | re-reported on the same line | cleared | scope estimate P1-P4 | new sites (Prisma / other) | net |
+| --- | --- | --- | --- | --- | --- | --- |
+| e-invoice-eu | 0 | 0 | 0 | 0 | 0 | 0 |
+| pwa-rss-reader | 0 | 0 | 0 | 0 | 0 | 0 |
+| veganify-api | 0 | 0 | 0 | 0 | 0 | 0 |
+| nestjs-boilerplate | 0 | 0 | 0 | 0 | 0 | 0 |
+| canvhq | 88 | 4 | 84 | 67 | 21 (7 / 14) | −67 |
+| scrape-dojo | 0 | 0 | 0 | 0 | 0 | 0 |
+| openclockwork | 177 | 96 | 81 (all behind a version refusal) | 0 (Prisma 6) | 170 (163 / 7) | −7 |
+| **total** | **265** | **100** | **165** | **67** | **191 (170 / 21)** | **−74** |
+
+canvhq resurfaced 21 sites for 88 that went (24%; 17 for the 84 cleared, 20%), within the
+estimated 22-27% when counted the same way. Its net, −67, happens to equal the estimate's
+gross. The 17 that are not same-line re-reports: 14 core (5 `throw` without `new`:
+`throw this.keyRotated(…)` / `throw this.staleRotation()`; 3 operators, `in` twice and `**`;
+2 computed keys; a caught error passed to a function; `wrappedVersions` reassigned in a
+method whose callback reads it; a local `type` declaration; `process.uptime()`) and 3 uses of
+the Prisma client as a value (`this.prisma` passed to an application method twice,
+`this.prisma.account?.deleteMany` read as a value).
+
+**Transaction callbacks.** canvhq has 15 `$transaction(callback)` calls. At `4119e9d` 10 were
+reported at the callback and 5 were hidden behind an earlier diagnostic of their method. Now
+10 bodies have no diagnostic, and 5 have one that surfaced in the body: the 4 `throw` without
+`new` (boards 373, projects 378 and 591, workspaces 1060) and `wrappedVersions` (workspaces
+479: a function value runs on a copy of the method's variables, so a variable the method
+reassigns is refused). Two of the 10 (workspaces 616, users 301) pass `tx` to
+`transferOwnership`, which stops at its `Promise.all([tx.member.findUnique(…), …])`
+(workspaces 570, NU0010). Call-time refusals do not show in check counts: one
+`{ timeout: PAYLOAD_TRANSACTION_TIMEOUT_MS }` option (boards 472) is read at run time.
+
+**openclockwork** runs Prisma 6.19.3, which M14 refuses by version. 177 sites went and 170
+appeared, 96 of them on the same line: model calls, `$transaction` calls and `extends
+PrismaClient` now say "the generated Prisma client is from Prisma 6.19.3 (engine `c2990dc…`);
+nest-ultrafast supports exactly Prisma 7.10.1" (159) or "@prisma/client 6.19.3 is installed"
+(2). The other 81 (69 `$transaction` callbacks, 12 tagged templates) went behind such a refusal
+at the call or inside the callback, which now compiles as a function value. Nothing of it
+runs. The other 9 new sites are forms reached inside those callbacks or their methods (2 of
+them, the `Prisma` values, count as Prisma in the table above): 4 callbacks assigning a variable
+of the enclosing function (`policy`, `employeeId`; refused like `wrappedVersions`), 2 `Prisma`
+namespace values, a caught-error read, a `class-validator` call and an `instanceof` of a class
+that is not an HttpException.
+
+**Newly surfaced, ranked: the 10 most frequent messages at the 191 new sites** (CV canvhq, OC
+openclockwork; code spans as `…`):
+
+| # | sites | apps | code: message | first example |
+| --- | --- | --- | --- | --- |
+| 1 | 159 | 1: OC | NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dc…); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | openclockwork src/app/absences/absences.service.ts:51 |
+| 2 | 5 | 1: CV | NU0004 only `…`, `…` and `…` of a caught error are supported yet (a `throw` without `new`) | canvhq src/boards/boards.service.ts:308 |
+| 3 | 4 | 1: OC | NU0004 `…` is a variable of the enclosing function: the callback of `…` cannot assign it yet (the value it returns can carry it out) | openclockwork src/app/terminals/terminal-auth.service.ts:705 |
+| 4 | 3 | 1: CV | NU0004 `…` is an injected provider: only its methods can be called (`…`) | canvhq src/auth/auth.controller.ts:123 |
+| 5 | 3 | 1: CV | NU0004 the `…` operator is not supported yet (`in` 2, `**` 1) | canvhq src/maintenance/blob-purge.service.ts:136 |
+| 6 | 3 | 1: CV | NU0010 a Prisma query must be awaited where it is called (`…`) or returned by an async function: Prisma runs it only when its promise is awaited | canvhq src/notifications/notifications.service.ts:160 |
+| 7 | 2 | 1: CV | NU0004 only constant keys are supported in `…` yet | canvhq src/access/access.service.ts:175 |
+| 8 | 2 | 2: CV, OC | NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with … | canvhq src/workspaces/workspaces.service.ts:197 |
+| 9 | 2 | 1: OC | NU0010 @prisma/client 6.19.3 is installed; nest-ultrafast supports 7.10.1 | openclockwork src/app/customers/customers.service.ts:154 |
+| 10 | 2 | 1: OC | NU0004 `…` is not a parameter or a local of this method (`Prisma`) | openclockwork src/app/reports/reports.service.ts:322 |
+
+The rest are one site each: canvhq's `process.uptime()`, its `$queryRaw` returned by a
+non-async method (NU0010 "… must be awaited where it is used"), `wrappedVersions`, a local
+`type` declaration ("these statements are not supported yet"); openclockwork's `class-validator`
+call and `instanceof` of a class that is not an HttpException. The help text changed on 4
+diagnostics that kept their code, message and location (the version help now lists
+`@prisma/client 7.10.1`; 1 in the 7 apps, e-invoice-eu).
+
+**What is left in the 7 apps, ranked: the next blockers.** By what each of the 762 is about
+("before" read the same way from the `4119e9d` file; a heuristic: the diagnostic's attributed
+package or symbol, its message and the source at its location and the two lines before it;
+Prisma includes `$transaction` callbacks, `$queryRaw` templates and uses of the injected
+`PrismaService`). The script was rewritten for this round: on the `4119e9d` file it gives
+M13's Prisma (285: canvhq 89, openclockwork 196), main.ts, RegExp and function-value rows
+exactly and the others within 14 (other packages 83 here, 97 in M13's table):
+
+| what the diagnostic is about | before | after | new sites among them | EI | PW | VG | NB | CV | SD | OC |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| core language / Nest / app code | 245 | 265 | 21 | 24 | 13 | 19 | 40 | 42 | 91 | 36 |
+| Prisma | 285 | 191 | 170 | 0 | 0 | 0 | 0 | 8 | 0 | 183 |
+| other package | 83 | 83 | 0 | 1 | 4 | 23 | 14 | 20 | 18 | 3 |
+| TypeORM leftovers | 46 | 46 | 0 | 0 | 0 | 0 | 1 | 0 | 45 | 0 |
+| main.ts (NU0006) | 46 | 46 | 0 | 4 | 3 | 6 | 9 | 1 | 17 | 6 |
+| JS: RegExp | 34 | 34 | 0 | 0 | 0 | 3 | 0 | 5 | 11 | 15 |
+| Node I/O and other Node APIs | 34 | 34 | 0 | 0 | 0 | 4 | 4 | 0 | 21 | 5 |
+| JS: other built-ins, Promise and async forms | 26 | 26 | 0 | 0 | 0 | 3 | 1 | 0 | 13 | 9 |
+| app: function values passed to app methods | 24 | 24 | 0 | 0 | 0 | 6 | 0 | 6 | 1 | 11 |
+| timers | 8 | 8 | 0 | 0 | 0 | 0 | 0 | 0 | 8 | 0 |
+| JS: Intl/locale (refused) | 5 | 5 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4 |
+| **total** | **836** | **762** | **191** | 29 | 20 | 64 | 69 | 82 | 226 | 272 |
+
+1. **Prisma 6.x: 183 of the 762 (24%), all openclockwork** (183 of its 272): 161 precise
+   version refusals, 17 `this.prisma` passed as a value (`getSettings(tx = this.prisma)`,
+   `this.findOrThrow(this.prisma, id)`), 4 `Prisma` namespace values and 1 call. Prisma 6.19.3
+   uses another Rust engine (the library engine `c2990dc`, the scope report's option B6), and
+   so do orderrestro and vela-server (6.19.3) and dyrectorio and uhq-panel-os (5.x) in the
+   corpus, which stop before their modules. Without B6, openclockwork has to move to Prisma
+   7.10.1 to get further.
+2. **Core language, Nest and application code: 265**, spread over all 7 apps (canvhq 42 of its
+   82). Then other npm packages 83, main.ts 46 (every one of the 7 apps still stops at main.ts
+   too), regular expressions 34, Node I/O 34, other built-ins and async forms 26, function
+   values passed to the application's own methods 24.
+3. **TypeORM leftovers: 46** (scrape-dojo 45, nestjs-boilerplate 1), unchanged since M13 (see
+   there: module options of four drivers, column `transformer`s, `getRepository()`).
+4. **canvhq's Prisma leftovers: 8**, plus the 5 core sites inside its callbacks (in item 2):
+   - 3 queries inside `Promise.all([…])` (notifications 160, projects 326, workspaces 570 on
+     `tx`) and 1 `$queryRaw` returned by a non-async method (blob-purge 87): NU0010, since Prisma
+     runs a query only when its promise is awaited.
+   - 3 uses of the client as a value: `this.prisma` passed to `limitsService.checkBoardLimit()`
+     (boards 49, 539) and `this.prisma.account?.deleteMany` read as a value (auth.controller 123).
+   - 1 `createAuth(configService, prisma)` in a module factory (auth.module 16: better-auth's
+     Prisma adapter, a package; the heuristic counts it as Prisma by the name).
+   - In the callbacks: 4 `throw this.keyRotated(…)` / `throw this.staleRotation()` (a 5th sits
+     outside one, boards 308) and the reassigned `wrappedVersions`.
+
+The 15 most frequent messages of the 762 (code spans as `…`):
+
+| # | diagnostics | apps | code: message |
+| --- | --- | --- | --- |
+| 1 | 159 | 1 | NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dc…); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 |
+| 2 | 138 | 7 | NU0004 this call is not supported yet |
+| 3 | 36 | 7 | NU0006 `…` is not supported yet |
+| 4 | 34 | 4 | NU0004 `…` is not supported yet |
+| 5 | 27 | 3 | NU0004 `…` is an injected provider: only its methods can be called (`…`) |
+| 6 | 24 | 4 | NU0001 `…` is not supported yet |
+| 7 | 24 | 4 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) |
+| 8 | 22 | 6 | NU0004 `…` is supported for classes of this application only |
+| 9 | 18 | 4 | NU0004 only constant keys are supported in `…` yet |
+| 10 | 13 | 1 | NU0007 methods of `…` are not supported yet: it is created with `…` in translated code |
+| 11 | 12 | 4 | NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet |
+| 12 | 12 | 1 | NU0010 the column option `…` is not supported yet (entity `…`) |
+| 13 | 11 | 4 | NU0005 `…` entries must be classes declared in this application |
+| 14 | 9 | 3 | NU0004 `…` is not a parameter or a local of this method |
+| 15 | 9 | 2 | NU0004 `…` is supported only as `…` or `…` here, a read of one variable |
+
+"This call is not supported yet" is 138 of the 762 (18%; 305 of 836 at `4119e9d`): other
+packages 56, app code and Nest 40, Node I/O 28, timers 8, TypeORM 5, Prisma 1. "Functions are
+supported only as the callback of …" went from 103 to 24 (the `$transaction` callbacks).
+
+**The other 34 measured apps.** 633 → 640 diagnostics, the same first stops except dyrectorio
+(below), NU0006 unchanged (301 in the corpus). 3 new ones come from `@prisma/client` now being
+a package nest-ultrafast reads: values of it at the top level of a file are refused precisely
+(NU0010 "… of @prisma/client at the top level of a file is not supported yet"): shipkeep's
+generated `runtime.makeStrictEnum()` (2, output of its `prisma-client` generator) and
+orderrestro's `new PrismaClient()` in `prisma/seed.ts`. The other 4 are TypeScript errors
+(NU0000) that come from where the cache lives, not from nest-ultrafast: `corpus/.cache/real`
+is inside this repository, and TypeScript prefers a typed package in a parent `node_modules`
+over an untyped one next to the app. The M14 difftest apps added `prisma` 7.10.1, `@types/pg`,
+`lodash` and `@types/lodash` to the repository's `node_modules`, so dyrectorio's
+`import { JsonNull } from 'prisma'` (its own `prisma` 5.1.0 has no types) now fails (TS2305),
+tooljet's `import { _ } from 'lodash'` fails twice (TS2617), and hoppscotch's `Pool` mixes two
+`@types/pg` (TS2345). The app's own `tsc` sees the same, so dyrectorio, the one app whose own
+TypeScript passed at NU0000, now "fails too" in the tables. 3 of their diagnostics changed only
+`help`.
+
+**Distinct blockers.** `SUPPORTED` in `analyze.mjs` gains `@prisma/client` (the registry's
+import specifier). `@prisma/adapter-pg` stays out: it is no registry specifier (only the `new
+PrismaPg(options)` inside `super()` of a `PrismaClient` subclass is read and version-checked),
+and 6 apps import it, so counting it as supported would hide a blocker wherever other code uses
+it. Like `typeorm`, `@prisma/client` counts as supported by name: of the 10 apps that import
+it, canvhq, idenplane and ghostfolio use 7.10.1 with prisma-client-js (ghostfolio also
+generates a `prisma-client` copy); hoppscotch and shipkeep use only the `prisma-client`
+generator, refused when the check reaches it; openclockwork,
+orderrestro and vela-server run 6.19.3 and dyrectorio and uhq-panel-os 5.x, refused by
+version. So the package tables list 407 other npm packages (408 at `4119e9d`), and the
+core-feature blockers rise to 133 (122), the Prisma refusals being distinct messages now.
+canvhq has 10 package / 31 core-feature / 1 version blockers (11 / 25 / 1), openclockwork
+4 / 30 / 2 (5 / 25 / 1). Fixing every known blocker in the order of apps blocked still brings
+1 app to zero by the 100th fix and 3 by the 150th. If application code could call any npm
+package: 1 app after 1 fix, 2 after 7, 3 after 20, 8 after 50 and 10 after 75 (at `4119e9d`:
+2 after 8, 10 after 50).
 
 ### M13 (Postgres and TypeORM): before → after
 
@@ -856,7 +1087,7 @@ with TypeScript 5's rules plus the TS5069 fix (`e0aa360`), the tsconfig and entr
 the way `nest build` does (`e55df76`), and two rounds of `main.ts` forms (`c7aa033`/`4d69334`:
 call forms, consts, listen host, CORS, `.catch()`; `95fa548`/`0f99d65`: ConfigService, Logger,
 `useLogger`). In short, with the numbers as measured at `1012db9` (the generated "Before →
-after" table below now compares `4119e9d` with `74bf5e1`, the M13 round):
+after" table below now compares `57473f4` with `4119e9d`, the M14 round):
 
 - **NU0000 is no longer the wall.** As-is, 24 apps stopped at NU0000 before, 13 now. Of the
   13 apps whose own `tsc` passed, 12 now get past NU0000 (the retired ts6-config pass got
@@ -1001,6 +1232,11 @@ release):
 - How diagnostics were attributed to packages is in the "Attribution" line under the Apps
   table. A diagnostic that names no package (the application's own code, statements in
   `main.ts`) is grouped as a core feature by code and message.
+- The cache (`corpus/.cache/real`) is inside this repository, so TypeScript can resolve a
+  package the app does not install (or installs without types) from the repository's own
+  `node_modules`. A package that nest-ultrafast's workspaces add there can change an app's
+  NU0000 errors without any change to nest-ultrafast or the app (M14: 4 errors in dyrectorio,
+  tooljet and hoppscotch); the app's own `tsc` run here sees the same.
 - "Where it stops" is read from the diagnostics: the frontend reads the modules whenever
   `main.ts` names the root module, so an app counted as "main.ts diagnostics only" may have
   had its modules read without a diagnostic; module diagnostics count only outside the
@@ -1009,7 +1245,7 @@ release):
 ### Tables
 
 The tables are generated from `results.json` by `node corpus/real/analyze.mjs --write`; the
-"before" columns come from `results.json` at `11bfd27` (the `74bf5e1` measurement), read
+"before" columns come from `results.json` at `ee40b12` (the `4119e9d` measurement), read
 with `git show`.
 "own TS" is the app's installed TypeScript, with `ok`/`fails` where its own `tsc` ran (only
 where the check stopped at NU0000). "nest build" is the builder in the app's
@@ -1017,7 +1253,7 @@ where the check stopped at NU0000). "nest build" is the builder in the app's
 blockers per group.
 
 <!-- analysis:start (generated by node corpus/real/analyze.mjs --write) -->
-Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `4119e9d22af1`; Nest 12 bump target `12.6.3`.
+Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `57473f453914`; Nest 12 bump target `12.6.3`.
 
 #### Status
 
@@ -1029,63 +1265,63 @@ Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ult
 
 #### Before → after
 
-Before: `results.json` at 11bfd27 (measured 2026-12-15 at nest-ultrafast `74bf5e1`). After: this measurement (`4119e9d`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
+Before: `results.json` at ee40b12 (measured 2026-12-16 at nest-ultrafast `4119e9d`). After: this measurement (`57473f4`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
 
 | | before | after |
 | --- | --- | --- |
 | where it stops: install failed | 1 | 1 |
-| where it stops: NU0000, the app's own tsc fails too | 12 | 12 |
-| where it stops: NU0000, the app's own tsc passes | 1 | 1 |
+| where it stops: NU0000, the app's own tsc fails too | 12 | 13 |
+| where it stops: NU0000, the app's own tsc passes | 1 | 0 |
 | where it stops: main.ts diagnostics only (NU0006, NU0010) | 21 | 21 |
 | where it stops: module diagnostics | 7 | 7 |
 | apps with NU0000 | 13 | 13 |
-| of them the app's own tsc passes | 1 | 1 |
+| of them the app's own tsc passes | 1 | 0 |
 | apps with main.ts diagnostics (NU0006) | 28 | 28 |
 | NU0006 diagnostics | 301 | 301 |
 | apps with module diagnostics (the modules were read) | 7 | 7 |
 | apps past the frontend (wiring, lowering, check passes) | 0 | 0 |
 | builds | 0 | 0 |
 
-#### Blockers diagnosed now that the drop-in check did not report before: 13
+#### Blockers diagnosed now that the drop-in check did not report before: 15
 
 What the fixes uncovered (behind diagnostics that hid the rest of a method, route or file), and new or more precise messages for the same code.
 
 | Blocker | apps | which |
 | --- | --- | --- |
-| typeorm: `…` of typeorm at the top level of a file is not supported yet | 2 | bloom-backend, ever-traduora |
-| @nestjs/typeorm: `…` of @nestjs/typeorm at the top level of a file is not supported yet | 1 | nestjs-boilerplate |
-| NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 1 | pwa-rss-reader |
-| NU0010 `…` entries are migration classes of the application or `…` (node:path), whose files export migration classes only: a path TypeORM would read relative to the working directory is not supported | 1 | scrape-dojo |
-| NU0010 `…` is not an option of the options `…` returns that nest-ultrafast supports | 1 | scrape-dojo |
-| NU0010 `…` is not supported yet: TypeORM would print every query | 1 | scrape-dojo |
-| NU0010 `…` is not supported: nest-ultrafast reproduces TypeORM's `…` driver only | 1 | scrape-dojo |
-| NU0010 `…` is not supported: TypeORM would create and alter tables from the entities (its schema builder is not reproduced) | 1 | scrape-dojo |
-| NU0010 `…` must be an array literal of entity classes here | 1 | scrape-dojo |
-| NU0010 `…` of `…` (typeorm) is not supported yet | 1 | scrape-dojo |
-| NU0010 `…` takes an array literal of entity classes here | 1 | scrape-dojo |
-| NU0010 a column `…` must be a literal or a function here (entity `…`) | 1 | scrape-dojo |
-| NU0010 the column option `…` is not supported yet (entity `…`) | 1 | scrape-dojo |
+| @prisma/client: `…` of @prisma/client at the top level of a file is not supported yet | 2 | shipkeep, orderrestro |
+| @prisma/client: installed version outside the tested range | 1 | openclockwork |
+| class-validator: this call is not supported yet | 1 | openclockwork |
+| NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 1 | openclockwork |
+| NU0004 `…` is a variable of the enclosing function: the callback of `…` cannot assign it yet (the value it returns can carry it out) | 1 | openclockwork |
+| NU0004 `…` is an injected provider: only its methods can be called (`…`) | 1 | canvhq |
+| NU0004 `…` is assigned in this method: a function stored for later may only use variables that are never reassigned | 1 | canvhq |
+| NU0004 `…` is not an HttpException of @nestjs/common | 1 | openclockwork |
+| NU0004 only `…`, `…` and `…` of a caught error are supported yet | 1 | canvhq |
+| NU0004 the `…` operator is not supported yet | 1 | canvhq |
+| NU0004 these statements are not supported yet | 1 | canvhq |
+| NU0010 a Prisma query must be awaited where it is called (`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 1 | canvhq |
+| NU0010 a Prisma query must be awaited where it is used (`…`...`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 1 | canvhq |
+| NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | openclockwork |
+| TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 1 | dyrectorio |
 
-#### Blockers the drop-in check reported before and no longer reports: 4
+#### Blockers the drop-in check reported before and no longer reports: 3
 
 | Blocker | apps | which |
 | --- | --- | --- |
-| @nestjs/typeorm: `…` on constructor parameters is not supported yet | 2 | pwa-rss-reader, scrape-dojo |
-| @nestjs/typeorm: dynamic modules of packages are not supported yet (`…`) | 2 | pwa-rss-reader, scrape-dojo |
-| typeorm: injecting `…` from a package is not supported yet | 1 | pwa-rss-reader |
-| typeorm: this call is not supported yet | 1 | pwa-rss-reader |
+| NU0007 extending `…` of a package is not supported yet | 2 | canvhq, openclockwork |
+| @prisma/client: the right side of `…` must be a class of this application, `…`, `…`, `…`, `…`, `…` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here | 1 | openclockwork |
+| TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes) | 1 | dyrectorio |
 
 #### Where the drop-in check stops
 
 | first stop | Nest 12 apps | upgraded apps |
 | --- | --- | --- |
 | install failed | 1 | 0 |
-| NU0000, the app's own tsc fails too | 2 | 10 |
-| NU0000, the app's own tsc passes | 0 | 1 |
+| NU0000, the app's own tsc fails too | 2 | 11 |
 | main.ts diagnostics only (NU0006, NU0010) | 13 | 8 |
 | module diagnostics | 4 | 3 |
 
-The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own TypeScript (`tsc --noEmit` on the tsconfig `nest build` uses, after the bump for upgraded apps) passes on 1 of them (dyrectorio) and fails on 12. Their own TypeScript versions: 5.8.3 1, 5.9.3 10, 6.0.2 1, 6.0.3 1. TypeScript installed by all measured apps: 5.x 24, 6.x 16, 7.x 1.
+The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own TypeScript (`tsc --noEmit` on the tsconfig `nest build` uses, after the bump for upgraded apps) passes on 0 of them and fails on 13. Their own TypeScript versions: 5.8.3 1, 5.9.3 10, 6.0.2 1, 6.0.3 1. TypeScript installed by all measured apps: 5.x 24, 6.x 16, 7.x 1.
 
 #### Apps
 
@@ -1096,8 +1332,8 @@ The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own Typ
 | [bookorbit](https://github.com/bookorbit/bookorbit/tree/db95b854e2d430ec2ff020acc834b2b98193466f) | 12 |  | fastify | XL | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 37 / 4 / 0 |
 | [swetrix](https://github.com/Swetrix/swetrix/tree/a9c96899f208afe53fb8d855813d06971bd7a7d4) | 12 |  | express | L | 6.0.3 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 29 / 4 / 0 |
 | [invoicerr](https://github.com/invoicerr-app/invoicerr/tree/592a3dbb498f0a4d69c39d173209c9b51ac19730) | 12 |  | express | XL | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 38 / 4 / 1 |
-| [idenplane](https://github.com/idenplane/idenplane/tree/a5a8f16ed1b900f52bb54bfb68534de75231363e) | 12 |  | express | XL | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 29 / 10 / 0 |
-| [shipkeep](https://github.com/shipkeepdev/shipkeep/tree/4faf72d08ea44c99e8a6c1dc4f4ec2148e25ceca) | 12 |  | express | L | 6.0.3 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 26 / 1 / 1 |
+| [idenplane](https://github.com/idenplane/idenplane/tree/a5a8f16ed1b900f52bb54bfb68534de75231363e) | 12 |  | express | XL | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 28 / 11 / 0 |
+| [shipkeep](https://github.com/shipkeepdev/shipkeep/tree/4faf72d08ea44c99e8a6c1dc4f4ec2148e25ceca) | 12 |  | express | L | 6.0.3 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 25 / 2 / 1 |
 | [competition-factory-server](https://github.com/CourtHive/competition-factory-server/tree/7005064245fb3415f8bcb9793dae0a2500eb73ba) | 12 |  | express | L | - | tsc | install_error | install failed | install failed | 0 / 0 / 1 |
 | [goat-it-api](https://github.com/antoinezanardi/goat-it-api/tree/c25ee7badf3a00540a8fd1e5192e10d246b833fc) | 12 |  | fastify | M | 6.0.3 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 10 / 2 / 0 |
 | [mdm-api](https://github.com/UK-Export-Finance/mdm-api/tree/86def9e139b5c0913e5748c170efcc2c1d866d86) | 12 |  | express | M | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 9 / 2 / 0 |
@@ -1105,38 +1341,38 @@ The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own Typ
 | [kan](https://github.com/kanbn/kan/tree/17b6689245d74b7e7b483f98f91b7e55fd7b41c4) | 12 |  | express | M | 5.9.2 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 6 / 5 / 1 |
 | [nest-admin](https://github.com/buqiyuan/nest-admin/tree/40be7066d14141783a952c9b24693bb428fee15f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 21 / 7 / 0 |
 | [report-daily](https://github.com/daetojecactus/report-daily/tree/0f9ba7ce7b64b11ab98d958042432bacd658cd8d) | 12 |  | fastify | M | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 18 / 2 / 0 |
-| [canvhq](https://github.com/qaribhaider/canvhq/tree/1003f17224a27a65bb997b39353468a60d1f989f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 11 / 25 / 1 |
+| [canvhq](https://github.com/qaribhaider/canvhq/tree/1003f17224a27a65bb997b39353468a60d1f989f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 10 / 31 / 1 |
 | [currencyinfo](https://github.com/Adamant-im/currencyinfo/tree/e9cf32e21d5db6a42dea6042bb7923155c99fb54) | 12 |  | express | M | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 8 / 5 / 2 |
 | [veganify-api](https://github.com/frontendnetwork/Veganify-API/tree/d47f67208890bce934cde94e9a9bc2378dcf84a8) | 12 |  | express | S | 7.0.2 | - | unsupported | module diagnostics | module diagnostics | 7 / 16 / 0 |
 | [pwa-rss-reader](https://github.com/dsyncerek/pwa-rss-reader/tree/c2126c7c900ef2c6ed68e869ec8c36b8e81698e7) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 4 / 13 / 0 |
 | [e-invoice-eu](https://github.com/gflohr/e-invoice-eu/tree/849848c6203b5191d45b4b09f1005dd7c6e30484) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 3 / 13 / 2 |
 | [lemuria](https://github.com/7185/lemuria/tree/5dc2deef38fdeca55a87354137fb4e4e0d80c583) | 12 |  | express | S | 6.0.3 | swc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 9 / 2 / 0 |
-| [ghostfolio](https://github.com/ghostfolio/ghostfolio/tree/e078f713b1650ea033b684b6fba64b1a0c3578c0) | 11 | yes | express | L | 6.0.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 38 / 0 / 1 |
-| [hoppscotch](https://github.com/hoppscotch/hoppscotch/tree/f690151d3f262c97305f87ddf141c6c39699b21e) | 11 | yes | express | M | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 20 / 0 / 1 |
+| [ghostfolio](https://github.com/ghostfolio/ghostfolio/tree/e078f713b1650ea033b684b6fba64b1a0c3578c0) | 11 | yes | express | L | 6.0.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 37 / 0 / 1 |
+| [hoppscotch](https://github.com/hoppscotch/hoppscotch/tree/f690151d3f262c97305f87ddf141c6c39699b21e) | 11 | yes | express | M | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 19 / 0 / 1 |
 | [tooljet](https://github.com/ToolJet/ToolJet/tree/62ca4eb4df2335f8cfd2db4bb8237c30edc8941e) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 74 / 0 / 1 |
 | [abc-user-feedback](https://github.com/line/abc-user-feedback/tree/25abd1c02b4afabe894e3e66fb0fa68fb7c28697) | 11 | yes | fastify | L | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 27 / 0 / 1 |
 | [ever-traduora](https://github.com/ever-co/ever-traduora/tree/70e86b5a3b28365c56109336ab19a4b557b3ded6) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 29 / 4 / 0 |
-| [dyrectorio](https://github.com/dyrector-io/dyrectorio/tree/8e801e937088e75329575e0abdd97054fe1b697c) | 11 | yes | express | L | 5.9.3 ok | tsc | unsupported | NU0000, the app's own tsc passes | NU0000, the app's own tsc passes | 21 / 0 / 1 |
+| [dyrectorio](https://github.com/dyrector-io/dyrectorio/tree/8e801e937088e75329575e0abdd97054fe1b697c) | 11 | yes | express | L | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc passes | NU0000, the app's own tsc fails too | 20 / 0 / 1 |
 | [siftgate](https://github.com/seanbabalala/SiftGate/tree/aa0b312432bcf9e731b6c955adec906c17421037) | 11 | yes | express | XL | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 6 / 6 / 0 |
 | [corvo-nfse](https://github.com/corvo-technology/corvo-nfse/tree/f2b8b1be0e40e8abc38315cb24cc2876eb734df0) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 45 / 0 / 1 |
 | [wikidocs](https://github.com/Zavy86/WikiDocs/tree/0f3f8b14328c613d1b7ac2e6bc9c745660019a3f) | 11 | yes | express | S | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 5 / 5 / 0 |
 | [libre-closet](https://github.com/Lazztech/Libre-Closet/tree/08f66dd9fe071e3b62e529d0ca4050169d31532d) | 11 | yes | fastify | M | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 24 / 0 / 1 |
-| [uhq-panel-os](https://github.com/BloumeSAS/UHQ-Panel-OS/tree/0e97c621db5a511b271a429b3eef5353e018439a) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 16 / 8 / 0 |
-| [orderrestro](https://github.com/Raktim94/orderrestro/tree/90dfac63914dd0294bc46142336639bb5d2279c9) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 18 / 5 / 1 |
+| [uhq-panel-os](https://github.com/BloumeSAS/UHQ-Panel-OS/tree/0e97c621db5a511b271a429b3eef5353e018439a) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 15 / 8 / 0 |
+| [orderrestro](https://github.com/Raktim94/orderrestro/tree/90dfac63914dd0294bc46142336639bb5d2279c9) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 17 / 6 / 1 |
 | [openathlete](https://github.com/openathleteorg/openathlete/tree/d0abed287eeb54464c56e9d70ddc08f2cb9dabc5) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 35 / 0 / 1 |
 | [daily-hot-api](https://github.com/HelTi/daily-hot-api/tree/365b40c708b651e23f4079002e37d9447f0a63c5) | 11 | yes | express | L | 5.8.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 20 / 0 / 1 |
-| [vela-server](https://github.com/VelaPayments/vela-server/tree/9b869afa6ccc12d8f20ad712dc0610e94cae6a15) | 11 | yes | express | S | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 7 / 0 / 1 |
+| [vela-server](https://github.com/VelaPayments/vela-server/tree/9b869afa6ccc12d8f20ad712dc0610e94cae6a15) | 11 | yes | express | S | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 6 / 0 / 1 |
 | [drive-server-wip](https://github.com/internxt/drive-server-wip/tree/adc25e5c55afd33799fe91e9e37de628a77921e4) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 39 / 6 / 0 |
 | [ratingo](https://github.com/eurusik/ratingo/tree/12ad46a39a2a1a9dde99b470d097cb35255e0c70) | 11 | yes | fastify | L | 5.9.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 30 / 0 / 1 |
 | [multiwa](https://github.com/ribato22/MultiWA/tree/06fa9146c08c81eb7ea6264b7c732abbd78b7d63) | 11 | yes | fastify | M | 5.9.3 | tsc | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 14 / 4 / 0 |
-| [openclockwork](https://github.com/patrickschiller/openclockwork/tree/61d929564c143125fe143ad9cda76826177de097) | 11 | yes | express | M | 5.9.3 | - | unsupported | module diagnostics | module diagnostics | 5 / 25 / 1 |
+| [openclockwork](https://github.com/patrickschiller/openclockwork/tree/61d929564c143125fe143ad9cda76826177de097) | 11 | yes | express | M | 5.9.3 | - | unsupported | module diagnostics | module diagnostics | 4 / 30 / 2 |
 | [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 14 / 52 / 2 |
 | [nestjs-boilerplate](https://github.com/brocoders/nestjs-boilerplate/tree/9620f159eefe38f47747d02ab162852367c5472c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 17 / 20 / 0 |
 | [dx-desk](https://github.com/TLU-OpenCoreSQN/dx-desk/tree/7c2c259dcbb1859dfc530a1ad9a7f199ee0b6246) | 11 | yes | express | M | 5.9.2 | - | unsupported | main.ts diagnostics only (NU0006, NU0010) | main.ts diagnostics only (NU0006, NU0010) | 3 / 1 / 0 |
 
-Attribution: 1136 diagnostics other than NU0000; 250 name a package (221 by the import of the symbol at the location, 29 by the message, 0 by the file), 608 point at the application's own code and 278 at nothing resolvable.
+Attribution: 1065 diagnostics other than NU0000; 257 name a package (223 by the import of the symbol at the location, 34 by the message, 0 by the file), 603 point at the application's own code and 205 at nothing resolvable.
 
-Unsupported packages each measured app imports at run time: median 20, min 3, max 131; of them `@nestjs/*`: median 3; other npm packages (not Nest integrations): median 14.
+Unsupported packages each measured app imports at run time: median 19, min 3, max 131; of them `@nestjs/*`: median 3; other npm packages (not Nest integrations): median 14.
 
 #### (a1) Official `@nestjs/*` packages: 17 packages
 
@@ -1188,7 +1424,7 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | nestjs-s3 | 1 | 1 | 0 | 1 | 0 |
 | nestjs-typeorm-paginate | 1 | 1 | 0 | 1 | 0 |
 
-#### (a3) Other npm packages called from application code: 408 packages, the 40 that block the most apps
+#### (a3) Other npm packages called from application code: 407 packages, the 40 that block the most apps
 
 | Package | apps blocked | imported at run time | named by a diagnostic | of them upgraded | diagnostics |
 | --- | --- | --- | --- | --- | --- |
@@ -1200,7 +1436,6 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | ioredis | 14 | 14 | 0 | 7 | 0 |
 | bcrypt | 12 | 12 | 2 | 9 | 7 |
 | uuid | 11 | 11 | 1 | 7 | 4 |
-| @prisma/client | 10 | 10 | 2 | 7 | 4 |
 | axios | 9 | 9 | 1 | 5 | 3 |
 | handlebars | 9 | 9 | 0 | 6 | 0 |
 | pg | 9 | 9 | 0 | 4 | 0 |
@@ -1232,52 +1467,52 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | drizzle-orm | 5 | 5 | 0 | 1 | 0 |
 | luxon | 5 | 5 | 0 | 3 | 0 |
 | prom-client | 5 | 5 | 0 | 3 | 0 |
+| semver | 5 | 5 | 0 | 3 | 0 |
 
-41 of 41 measured apps import at least one such npm package at run time; 408 different ones in total.
+41 of 41 measured apps import at least one such npm package at run time; 407 different ones in total.
 
-#### (b) Core features: 122 blockers
+#### (b) Core features: 133 blockers
 
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 26 | 11 | 186 | bookorbit, swetrix, invoicerr, idenplane, goat-it-api, mdm-api, bloom-backend, kan, nest-admin, canvhq, currencyinfo, veganify-api, pwa-rss-reader, e-invoice-eu, lemuria, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, nestjs-boilerplate, dx-desk |
 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 12 | 6 | 40 | swetrix, idenplane, bloom-backend, kan, currencyinfo, pwa-rss-reader, siftgate, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo, nestjs-boilerplate |
 | entry file: statements besides `bootstrap()` (imports for side effects aside) | 10 | 6 | 14 | idenplane, shipkeep, nest-admin, report-daily, ever-traduora, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa |
-| NU0004 this call is not supported yet | 9 | 4 | 245 | kan, canvhq, veganify-api, pwa-rss-reader, e-invoice-eu, drive-server-wip, openclockwork, scrape-dojo, nestjs-boilerplate |
+| NU0004 this call is not supported yet | 9 | 4 | 77 | kan, canvhq, veganify-api, pwa-rss-reader, e-invoice-eu, drive-server-wip, openclockwork, scrape-dojo, nestjs-boilerplate |
 | bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger) | 8 | 4 | 9 | bookorbit, bloom-backend, kan, nest-admin, siftgate, wikidocs, uhq-panel-os, orderrestro |
 | NU0010 the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `…`, `…` of the files that declare enums and response types), which the build does not reproduce | 5 | 1 | 5 | invoicerr, nest-admin, pwa-rss-reader, e-invoice-eu, uhq-panel-os |
-| NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 4 | 2 | 103 | canvhq, veganify-api, openclockwork, scrape-dojo |
-| NU0004 `…` is not supported yet | 4 | 2 | 33 | canvhq, veganify-api, openclockwork, scrape-dojo |
-| NU0004 only constant keys are supported in `…` yet | 4 | 2 | 16 | canvhq, pwa-rss-reader, openclockwork, scrape-dojo |
+| NU0004 `…` is not supported yet | 4 | 2 | 34 | canvhq, veganify-api, openclockwork, scrape-dojo |
+| NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 4 | 2 | 24 | canvhq, veganify-api, openclockwork, scrape-dojo |
+| NU0004 only constant keys are supported in `…` yet | 4 | 2 | 18 | canvhq, pwa-rss-reader, openclockwork, scrape-dojo |
 | NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 4 | 2 | 12 | canvhq, veganify-api, openclockwork, scrape-dojo |
 | bootstrap: own signal and shutdown handling | 4 | 2 | 7 | invoicerr, idenplane, siftgate, uhq-panel-os |
+| NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 4 | 2 | 7 | canvhq, pwa-rss-reader, openclockwork, scrape-dojo |
 | @nestjs/config: `…` of @nestjs/config at the top level of a file is not supported yet | 4 | 0 | 6 | swetrix, goat-it-api, bloom-backend, report-daily |
 | bootstrap: `app.get()` of a provider (ConfigService, Logger) | 4 | 1 | 6 | invoicerr, idenplane, currencyinfo, uhq-panel-os |
 | bootstrap: `app.useStaticAssets()` | 4 | 2 | 5 | idenplane, nest-admin, uhq-panel-os, orderrestro |
 | bootstrap: listen port (or host) from configuration or a variable | 4 | 2 | 5 | nest-admin, currencyinfo, siftgate, drive-server-wip |
 | NU0004 `…` can only be used for reading and writing its properties (`…`) here | 4 | 1 | 5 | canvhq, veganify-api, e-invoice-eu, scrape-dojo |
-| NU0007 extending `…` of a package is not supported yet | 4 | 2 | 4 | canvhq, e-invoice-eu, openclockwork, scrape-dojo |
+| NU0004 `…` is an injected provider: only its methods can be called (`…`) | 3 | 2 | 27 | canvhq, openclockwork, scrape-dojo |
 | NU0004 `…` can only be used for calling its methods as a statement (`…`) here | 3 | 2 | 8 | veganify-api, openclockwork, scrape-dojo |
+| NU0004 only `…`, `…` and `…` of a caught error are supported yet | 3 | 2 | 8 | canvhq, openclockwork, nestjs-boilerplate |
 | NU0002 only a single string literal path is supported yet | 3 | 1 | 7 | canvhq, veganify-api, nestjs-boilerplate |
+| NU0004 the `…` operator is not supported yet | 3 | 2 | 7 | canvhq, openclockwork, scrape-dojo |
 | NU0010 `…`: `…` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `…`s and functions (which it does not call) here | 3 | 2 | 7 | mdm-api, drive-server-wip, nestjs-boilerplate |
-| NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 3 | 1 | 5 | canvhq, pwa-rss-reader, scrape-dojo |
 | NU0004 `…` takes one arrow function here | 3 | 3 | 5 | openclockwork, scrape-dojo, nestjs-boilerplate |
 | bootstrap: global enhancers with constructor arguments | 3 | 0 | 4 | bookorbit, idenplane, bloom-backend |
 | NU0004 this promise must be awaited or returned here | 3 | 2 | 4 | veganify-api, openclockwork, scrape-dojo |
 | bootstrap: `app.enableVersioning()` | 3 | 1 | 3 | swetrix, idenplane, nestjs-boilerplate |
 | bootstrap: `app.useLogger()` | 3 | 1 | 3 | bloom-backend, currencyinfo, scrape-dojo |
 | NU0010 `…` is not supported yet: nest-ultrafast does not validate the environment | 3 | 0 | 3 | canvhq, pwa-rss-reader, e-invoice-eu |
-| NU0004 `…` is an injected provider: only its methods can be called (`…`) | 2 | 2 | 24 | openclockwork, scrape-dojo |
-| NU0004 this expression is not supported yet | 2 | 1 | 17 | canvhq, openclockwork |
 | NU0004 `…` is supported only as `…` or `…` here, a read of one variable | 2 | 2 | 9 | scrape-dojo, nestjs-boilerplate |
 | NU0004 `…` is async: its promise must be awaited or returned here | 2 | 2 | 5 | openclockwork, scrape-dojo |
 | NU0004 `…` is not a parameter or a local of this method | 2 | 1 | 4 | e-invoice-eu, scrape-dojo |
 | NU0004 `…` is supported for classes of this application only | 2 | 1 | 4 | e-invoice-eu, scrape-dojo |
-| NU0004 the `…` operator is not supported yet | 2 | 2 | 4 | openclockwork, scrape-dojo |
 | NU0007 module classes with members other than static methods are not supported yet | 2 | 1 | 4 | veganify-api, scrape-dojo |
 | typeorm: `…` of typeorm at the top level of a file is not supported yet | 2 | 1 | 4 | bloom-backend, ever-traduora |
+| @prisma/client: `…` of @prisma/client at the top level of a file is not supported yet | 2 | 1 | 3 | shipkeep, orderrestro |
 | NU0004 `…` is not supported: its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce | 2 | 2 | 3 | openclockwork, scrape-dojo |
 | NU0004 `…` is supported on strings, numbers and booleans only yet; this receiver may be an object | 2 | 1 | 3 | veganify-api, scrape-dojo |
-| NU0004 only `…`, `…` and `…` of a caught error are supported yet | 2 | 2 | 3 | openclockwork, nestjs-boilerplate |
 | `APP_FILTER` (@nestjs/core): `…` providers are not supported yet | 2 | 1 | 2 | pwa-rss-reader, scrape-dojo |
 | `Sse` (@nestjs/common): `…` is not supported yet | 2 | 1 | 2 | canvhq, scrape-dojo |
 | `Subject` (rxjs): `…` is supported for classes of this application only | 2 | 1 | 2 | canvhq, scrape-dojo |
@@ -1285,6 +1520,9 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | bootstrap: global prefix from a variable | 2 | 1 | 2 | nest-admin, nestjs-boilerplate |
 | NU0004 `…` can only be used for calling its methods (`…`): it is an injected provider here | 2 | 2 | 2 | openclockwork, scrape-dojo |
 | NU0004 `…` is supported only as `…` yet | 2 | 1 | 2 | veganify-api, scrape-dojo |
+| NU0004 this expression is not supported yet | 2 | 1 | 2 | canvhq, openclockwork |
+| NU0007 extending `…` of a package is not supported yet | 2 | 1 | 2 | e-invoice-eu, scrape-dojo |
+| NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | 1 | 159 | openclockwork |
 | NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 1 | 1 | 13 | scrape-dojo |
 | NU0010 the column option `…` is not supported yet (entity `…`) | 1 | 1 | 12 | scrape-dojo |
 | `SerializeOptions` (@nestjs/common): `…` is not supported yet | 1 | 1 | 11 | nestjs-boilerplate |
@@ -1293,6 +1531,8 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | NU0005 `…` entries must be classes declared in this application | 1 | 1 | 5 | nestjs-boilerplate |
 | NU0010 `…` is not an option of the options `…` returns that nest-ultrafast supports | 1 | 1 | 5 | scrape-dojo |
 | NU0010 `…`: `…` iterates a value that is not known to be an array when this decorator runs: nest-ultrafast spreads array literal `…`s here | 1 | 1 | 5 | multiwa |
+| @prisma/client: `…` is not a parameter or a local of this method | 1 | 1 | 4 | openclockwork |
+| NU0004 `…` is a variable of the enclosing function: the callback of `…` cannot assign it yet (the value it returns can carry it out) | 1 | 1 | 4 | openclockwork |
 | NU0004 async callbacks are not supported yet | 1 | 1 | 4 | scrape-dojo |
 | NU0007 constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 1 | 1 | 4 | scrape-dojo |
 | NU0010 `…` entries are migration classes of the application or `…` (node:path), whose files export migration classes only: a path TypeORM would read relative to the working directory is not supported | 1 | 1 | 4 | scrape-dojo |
@@ -1304,6 +1544,7 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | `HttpException` (@nestjs/common): `…` is supported for classes of this application only | 1 | 1 | 3 | openclockwork |
 | NU0005 this token is not supported yet | 1 | 1 | 3 | nestjs-boilerplate |
 | NU0010 `…` is not supported: nest-ultrafast reproduces TypeORM's `…` driver only | 1 | 1 | 3 | scrape-dojo |
+| NU0010 a Prisma query must be awaited where it is called (`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 1 | 0 | 3 | canvhq |
 | `FileFieldsInterceptor` (@nestjs/platform-express): this interceptor is not supported yet | 1 | 0 | 2 | e-invoice-eu |
 | `forwardRef` (@nestjs/common): `…` are not supported yet | 1 | 1 | 2 | scrape-dojo |
 | `Logger` (@nestjs/common): `…` entries must be classes declared in this application | 1 | 0 | 2 | e-invoice-eu |
@@ -1325,6 +1566,7 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | @nestjs/passport: `…` of @nestjs/passport at the top level of a file is not supported yet | 1 | 1 | 1 | ever-traduora |
 | @nestjs/serve-static: `…` of @nestjs/serve-static is not supported yet | 1 | 0 | 1 | canvhq |
 | @nestjs/typeorm: `…` of @nestjs/typeorm at the top level of a file is not supported yet | 1 | 1 | 1 | nestjs-boilerplate |
+| @prisma/client: `…`: `…` could be `…` or `…` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `…`s here | 1 | 0 | 1 | idenplane |
 | `All` (@nestjs/common): `…` is not supported yet | 1 | 0 | 1 | canvhq |
 | `Delete` (@nestjs/common): a handler may have only one route decorator | 1 | 0 | 1 | veganify-api |
 | `DiscoveryModule` (@nestjs/core): `…` entries must be classes declared in this application | 1 | 0 | 1 | canvhq |
@@ -1341,9 +1583,12 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | bootstrap: class-validator `useContainer()` | 1 | 1 | 1 | nestjs-boilerplate |
 | bootstrap: CORS with options | 1 | 0 | 1 | idenplane |
 | class-transformer: this call is not supported yet | 1 | 1 | 1 | nestjs-boilerplate |
+| class-validator: this call is not supported yet | 1 | 1 | 1 | openclockwork |
 | NU0003 `…` cannot validate `…` yet: it has field initializers | 1 | 0 | 1 | pwa-rss-reader |
 | NU0004 `…` and `…` can only be passed to a `…` method or read for `…` here | 1 | 0 | 1 | canvhq |
 | NU0004 `…` can only be used for calling its methods (`…`): it is the instance `…` gives the factory here | 1 | 0 | 1 | canvhq |
+| NU0004 `…` is assigned in this method: a function stored for later may only use variables that are never reassigned | 1 | 0 | 1 | canvhq |
+| NU0004 `…` is not an HttpException of @nestjs/common | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` is not supported: write `…` instead | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` must be set to a string literal here | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` of binary data is not supported yet | 1 | 1 | 1 | openclockwork |
@@ -1353,6 +1598,7 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | NU0004 cookie options must be an object literal here | 1 | 0 | 1 | canvhq |
 | NU0004 iterating a value of type `…` is not supported yet: only arrays, strings, `…`s, `…`s and their iterators are | 1 | 1 | 1 | openclockwork |
 | NU0004 optional chaining on the injected provider `…` is not supported yet | 1 | 1 | 1 | scrape-dojo |
+| NU0004 these statements are not supported yet | 1 | 0 | 1 | canvhq |
 | NU0005 `…` is not an @Injectable() class | 1 | 1 | 1 | openclockwork |
 | NU0005 `…` providers are supported with one `…` or `…` yet | 1 | 1 | 1 | scrape-dojo |
 | NU0005 spread elements in `…` are not supported yet | 1 | 0 | 1 | pwa-rss-reader |
@@ -1360,21 +1606,22 @@ Unsupported packages each measured app imports at run time: median 20, min 3, ma
 | NU0010 `…` takes tag names (strings) here: for an object, @nestjs/swagger reads `…` and warns about `…` and `…` when the class is defined | 1 | 0 | 1 | idenplane |
 | NU0010 `…`: `…` is `…` when this decorator runs: its file is still loading (a circular import) | 1 | 1 | 1 | wikidocs |
 | NU0010 `…`: `…` is not a value of the module scope: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `…`s and functions (which it does not call) here | 1 | 1 | 1 | nestjs-boilerplate |
+| NU0010 a Prisma query must be awaited where it is used (`…`...`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 1 | 0 | 1 | canvhq |
 | NU0010 the compiler plugin `…` is not supported: with the tsc builder it rewrites the JavaScript that `…` emits, which the build does not reproduce | 1 | 1 | 1 | wikidocs |
 
 #### (c) Version, TypeScript and install: 10 blockers
 
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
-| TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 10 | 10 | 129 | ghostfolio, hoppscotch, tooljet, abc-user-feedback, corvo-nfse, libre-closet, openathlete, daily-hot-api, vela-server, ratingo |
+| TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 11 | 11 | 134 | ghostfolio, hoppscotch, tooljet, abc-user-feedback, dyrectorio, corvo-nfse, libre-closet, openathlete, daily-hot-api, vela-server, ratingo |
 | @nestjs/core: installed version outside the tested range | 4 | 0 | 4 | kan, canvhq, currencyinfo, e-invoice-eu |
 | @nestjs/swagger: installed version outside the tested range | 3 | 0 | 3 | invoicerr, shipkeep, e-invoice-eu |
 | TypeScript errors that the app's own TypeScript reports too (setup incomplete here, or the app is built without a type check) | 2 | 0 | 203 | immich, twenty |
 | express (as @nestjs/core loads it): installed version outside the tested range | 2 | 2 | 2 | orderrestro, scrape-dojo |
+| @prisma/client: installed version outside the tested range | 1 | 1 | 2 | openclockwork |
 | @nestjs/config: installed version outside the tested range | 1 | 0 | 1 | currencyinfo |
 | class-validator (as @nestjs/common loads it): installed version outside the tested range | 1 | 1 | 1 | scrape-dojo |
 | rxjs (as @nestjs/core loads it): installed version outside the tested range | 1 | 1 | 1 | openclockwork |
-| TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes) | 1 | 1 | 1 | dyrectorio |
 | install failed: dependencies linked to repositories next to the author's checkout | 1 | 0 | 0 | competition-factory-server |
 
 #### If we fixed blockers in that order: every known blocker
@@ -1396,18 +1643,18 @@ Before any fix: 0 apps at 0 known blockers, 0 at most 1, 0 at most 3 (of 41 meas
 | 11 | @nestjs/websockets | 0 | 0 | 1 |
 | 12 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 0 | 0 | 1 |
 | 13 | bcrypt | 0 | 0 | 1 |
-| 14 | @nestjs/terminus | 0 | 0 | 1 |
-| 15 | uuid | 0 | 0 | 1 |
-| 20 | NU0004 this call is not supported yet | 0 | 0 | 1 |
-| 30 | qrcode | 0 | 0 | 1 |
-| 50 | @aws-sdk/lib-storage | 0 | 1 | 4 |
-| 75 | @nestjs/mongoose | 0 | 2 | 6 |
-| 100 | @fastify/cookie | 1 | 3 | 6 |
+| 14 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 0 | 0 | 1 |
+| 15 | @nestjs/terminus | 0 | 0 | 1 |
+| 20 | axios | 0 | 0 | 1 |
+| 30 | @aws-sdk/s3-request-presigner | 0 | 0 | 1 |
+| 50 | @fastify/multipart | 0 | 1 | 4 |
+| 75 | @opentelemetry/sdk-node | 0 | 2 | 6 |
+| 100 | @casl/ability | 1 | 3 | 6 |
 | 150 | @modelcontextprotocol/server | 3 | 5 | 11 |
 | 200 | xml-crypto | 3 | 8 | 12 |
-| 300 | @aws-sdk/client-ses | 7 | 16 | 20 |
-| 400 | better-sqlite3 | 10 | 18 | 25 |
-| 580 | yup | 41 | 41 | 41 |
+| 300 | @ai-sdk/groq | 7 | 16 | 20 |
+| 400 | addressparser | 9 | 17 | 24 |
+| 590 | yup | 41 | 41 | 41 |
 
 #### The same, if application code could call any npm package (the (a3) packages gone)
 
@@ -1418,32 +1665,32 @@ Before any fix: 0 apps at 0 known blockers, 1 at most 1, 2 at most 3 (of 41 meas
 | 1 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 1 | 1 | 2 |
 | 2 | @nestjs/schedule | 1 | 1 | 2 |
 | 3 | @nestjs/throttler | 1 | 2 | 2 |
-| 4 | nestjs-pino | 1 | 2 | 4 |
-| 5 | @nestjs/websockets | 1 | 2 | 4 |
-| 6 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 1 | 2 | 4 |
-| 7 | @nestjs/terminus | 1 | 2 | 4 |
-| 8 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 2 | 2 | 8 |
+| 4 | nestjs-pino | 1 | 2 | 3 |
+| 5 | @nestjs/websockets | 1 | 2 | 3 |
+| 6 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 1 | 2 | 3 |
+| 7 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 2 | 2 | 7 |
+| 8 | @nestjs/terminus | 2 | 2 | 8 |
 | 9 | entry file: statements besides `bootstrap()` (imports for side effects aside) | 2 | 2 | 10 |
 | 10 | @nestjs/bullmq | 2 | 2 | 11 |
 | 11 | NU0004 this call is not supported yet | 2 | 2 | 11 |
-| 12 | @nestjs/axios | 2 | 3 | 14 |
+| 12 | @nestjs/axios | 2 | 3 | 13 |
 | 13 | bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger) | 2 | 3 | 15 |
 | 14 | @nestjs/platform-fastify | 2 | 3 | 17 |
 | 15 | nestjs-cls | 2 | 3 | 20 |
-| 20 | NU0004 `…` is not supported yet | 3 | 7 | 22 |
-| 30 | NU0007 extending `…` of a package is not supported yet | 3 | 10 | 28 |
-| 50 | TypeScript errors that the app's own TypeScript reports too (setup incomplete here, or the app is built without a type check) | 10 | 17 | 33 |
-| 75 | @nestjs/platform-socket.io | 15 | 24 | 33 |
-| 100 | `forwardRef` (@nestjs/common): `…` are not supported yet | 18 | 29 | 34 |
-| 150 | NU0005 `…` is not an @Injectable() class | 25 | 36 | 41 |
-| 172 | nestjs-typeorm-paginate | 41 | 41 | 41 |
+| 20 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 3 | 6 | 22 |
+| 30 | @nestjs/core: installed version outside the tested range | 3 | 8 | 28 |
+| 50 | @nestjs/platform-ws | 8 | 17 | 31 |
+| 75 | @nestjs/platform-node | 15 | 24 | 33 |
+| 100 | `HttpException` (@nestjs/common): `…` is supported for classes of this application only | 19 | 29 | 34 |
+| 150 | NU0004 `…` is not an HttpException of @nestjs/common | 25 | 33 | 39 |
+| 183 | nestjs-typeorm-paginate | 41 | 41 | 41 |
 
 #### The closest apps
 
 | App | known blockers | which |
 | --- | --- | --- |
 | dx-desk | 4 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); jose; pdfkit; pg |
-| vela-server | 8 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump; @nestjs/throttler; @prisma/client; @simplewebauthn/server; @stellar/stellar-sdk; compression; helmet; joi |
+| vela-server | 7 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump; @nestjs/throttler; @simplewebauthn/server; @stellar/stellar-sdk; compression; helmet; joi |
 | wikidocs | 10 | entry file: statements besides `bootstrap()` (imports for side effects aside); bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger); NU0010 the compiler plugin `…` is not supported: with the tsc builder it rewrites the JavaScript that `…` emits, which the build does not reproduce; NU0010 `…`: `…` is `…` when this decorator runs: its file is still loading (a circular import); @nestjs/schedule; date-fns; gray-matter; ip; unzipper |
 | mdm-api | 11 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); NU0010 `…`: `…` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `…`s and functions (which it does not call) here; axios; @nestjs/axios; @nestjs/terminus; compression; dotenv; express-basic-auth; lodash; nestjs-pino; notifications-node-client |
 | lemuria | 11 | bootstrap: another HTTP adapter (Fastify, a custom adapter); nestjs-pino; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/axios; @nestjs/platform-node; @nestjs/platform-ws; @nestjs/terminus; @nestjs/websockets; better-sqlite3; drizzle-orm; ws |
@@ -1462,7 +1709,7 @@ Before any fix: 0 apps at 0 known blockers, 1 at most 1, 2 at most 3 (of 41 meas
 | of them npm `--legacy-peer-deps` | 11 | 0 |
 | of them the engines.node check off | 4 | 1 |
 | a direct dependency's peer range excludes the installed Nest or TypeScript | 20 | 7 |
-| own TypeScript fails (after the bump for upgraded apps) | 10 | 2 |
+| own TypeScript fails (after the bump for upgraded apps) | 11 | 2 |
 
 | Peer range that excludes the installed version | apps |
 | --- | --- |

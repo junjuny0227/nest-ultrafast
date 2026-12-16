@@ -29,10 +29,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 74bf5e1 after M12, the file the M13 Postgres and
- * TypeORM round started from; results.json is the same at the 0.6.0 release).
+ * revision (measured at nest-ultrafast 4119e9d after M13, the file the M14 Prisma round
+ * started from; results.json is the same at the 0.7.0 release).
  */
-const BASELINE = '11bfd27';
+const BASELINE = 'ee40b12';
 const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
 if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
 const baseline = JSON.parse(shown.stdout);
@@ -44,10 +44,15 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * run time is not a blocker by itself (their unsupported APIs still get diagnostics). `pg` is
  * not among them: the registry names it only as typeorm's driver (a `runtime` version check),
  * and application code that imports pg itself (dx-desk's `new Pool()`) is not reproduced.
+ * Nor is `@prisma/adapter-pg`: it is no registry specifier, only the `new PrismaPg(options)`
+ * that `super()` of a `PrismaClient` subclass takes (version-checked there); other code that
+ * imports it is not reproduced. `@prisma/client` is (Prisma 7.10.1, the prisma-client-js
+ * generator): apps on Prisma 5/6 or the `prisma-client` generator get diagnostics only once
+ * the check reaches their modules.
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
-  'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm']);
+  'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm', '@prisma/client']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
