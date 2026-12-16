@@ -134,6 +134,21 @@ export function resolvePackageDir(dir, name) {
 }
 
 /**
+ * Where Node resolves the dependencies of the package installed in `dir` from: its real
+ * path. pnpm links `node_modules/<name>` to `node_modules/.pnpm/<name>@<version>/node_modules/<name>`,
+ * whose siblings are that package's own dependencies; a walk from the link would miss them
+ * and find whatever an ancestor `node_modules` holds instead. (Node's `--preserve-symlinks`
+ * belongs to the command that starts the application, which the build does not see.)
+ */
+function realDir(dir) {
+  try {
+    return fs.realpathSync(dir);
+  } catch {
+    return dir;
+  }
+}
+
+/**
  * The installed directory of the package `name` whose declaration file is `fileName`
  * (`.../node_modules/<name>/...`), or null.
  */
@@ -161,7 +176,7 @@ export function checkVersions(spec, dir) {
   for (const [name, wanted, from] of spec.runtime ?? []) {
     const start = from === undefined ? previous : dirs.get(from);
     if (start === undefined) throw new Error(`${spec.specifier}: \`${name}\` is loaded from \`${from}\`, which comes later`);
-    const found = resolvePackageDir(start, name);
+    const found = resolvePackageDir(realDir(start), name);
     if (!found) return `${spec.specifier} needs \`${name}\`, which is not installed where Node would load it from`;
     const installed = readVersion(found);
     const specs = Array.isArray(wanted) ? wanted : [wanted];
