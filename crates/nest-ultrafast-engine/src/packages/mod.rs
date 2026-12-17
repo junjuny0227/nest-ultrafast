@@ -16,6 +16,7 @@ mod cache_manager;
 mod config;
 mod event_emitter;
 mod jwt;
+mod multer;
 mod observe;
 mod passport;
 pub(crate) mod serve_static;
@@ -98,6 +99,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &jwt::Jwt,
     &passport::Passport,
     &typeorm::TypeOrm,
+    &multer::Multer,
 ];
 
 /// The engine's support for package `index` of the program.

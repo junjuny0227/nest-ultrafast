@@ -461,6 +461,8 @@ fn extract(
         lir::Extract::Headers => Box::new(|req: &Request| req.headers()),
         lir::Extract::Ip => Box::new(|req: &Request| req.ip()),
         lir::Extract::Request => Box::new(|req: &Request| req.js_object()),
+        lir::Extract::File => Box::new(|req: &Request| req.uploaded_file()),
+        lir::Extract::Files => Box::new(|req: &Request| req.uploaded_files()),
         lir::Extract::Response => return pipeline::Extract::Response,
         // `factory(data, ctx)`: the context is no value, the frame holds it.
         lir::Extract::Custom { function } => {
@@ -667,6 +669,37 @@ impl Enhancers<'_> {
                         pipeline::parse_pipe(move |v| pipes::parse_uuid(v, version, given))
                     }
                 });
+            }
+            lir::Enhancer::ParseFilePipe { options } => {
+                use nest_ultrafast_runtime::packages::multer::parse_file;
+                return Ok(parse_file::pipe(parse_file::ParseFile {
+                    status: options.status,
+                    error: &options.error,
+                    file_is_required: options.file_is_required,
+                    validators: options
+                        .validators
+                        .iter()
+                        .map(|v| match v {
+                            lir::FileValidator::MaxSize {
+                                max_size,
+                                message,
+                                error_message,
+                            } => parse_file::FileValidator::MaxSize {
+                                max_size: *max_size,
+                                message: message.as_deref(),
+                                error_message: error_message.as_deref(),
+                            },
+                            lir::FileValidator::FileType {
+                                file_type,
+                                error_message,
+                            } => parse_file::FileValidator::FileType {
+                                file_type,
+                                error_message: error_message.as_deref(),
+                            },
+                        })
+                        .collect(),
+                    from_12_7_0: options.from_12_7_0,
+                }));
             }
             lir::Enhancer::ValidationPipe { options } => {
                 return Ok(validation::validation_pipe(validation::Options {

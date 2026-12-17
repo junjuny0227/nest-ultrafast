@@ -785,7 +785,10 @@ impl<'a> Lowering<'a> {
                 });
             }
             Enhancer::ClassSerializer => return Ok(lir::Enhancer::ClassSerializer),
-            Enhancer::Package { specifier, name } => {
+            Enhancer::ParseFilePipe { options } => return parse_file_pipe(options),
+            Enhancer::Package {
+                specifier, name, ..
+            } => {
                 let class = wiring
                     .package_class(specifier, name)
                     .ok_or_else(|| format!("unknown enhancer class `{name}` of {specifier}"))?;
@@ -960,6 +963,10 @@ impl<'a> Lowering<'a> {
                     // pipe reads it.
                     ParamDecorator::Req => (lir::Extract::Request, lir::ParamType::Custom),
                     ParamDecorator::Res => (lir::Extract::Response, lir::ParamType::Custom),
+                    // `req[data || 'file']` (the frontend lets `data` be `file` only)
+                    // and `req.files`, with `metadata.type` `custom`.
+                    ParamDecorator::UploadedFile => (lir::Extract::File, lir::ParamType::Custom),
+                    ParamDecorator::UploadedFiles => (lir::Extract::Files, lir::ParamType::Custom),
                     ParamDecorator::Custom => (
                         lir::Extract::Custom {
                             function: factories[index]
@@ -2815,6 +2822,44 @@ impl Builder<'_, '_> {
         });
         Ok(())
     }
+}
+
+/// `ParseFilePipe`, with its options.
+fn parse_file_pipe(options: &crate::ir::ParseFileOptions) -> Result<lir::Enhancer, String> {
+    let status = options.error_http_status_code.unwrap_or(400);
+    let (status, error) = crate::nest::http_error_by_code(status).ok_or_else(|| {
+        format!("`errorHttpStatusCode` {status} is not a status of `HttpErrorByCode`")
+    })?;
+    Ok(lir::Enhancer::ParseFilePipe {
+        options: lir::ParseFileOptions {
+            status,
+            error: error.to_owned(),
+            file_is_required: options.file_is_required.unwrap_or(true),
+            validators: options
+                .validators
+                .iter()
+                .map(|v| match v {
+                    crate::ir::FileValidator::MaxSize {
+                        max_size,
+                        message,
+                        error_message,
+                    } => lir::FileValidator::MaxSize {
+                        max_size: *max_size,
+                        message: message.clone(),
+                        error_message: error_message.clone(),
+                    },
+                    crate::ir::FileValidator::FileType {
+                        file_type,
+                        error_message,
+                    } => lir::FileValidator::FileType {
+                        file_type: file_type.clone(),
+                        error_message: error_message.clone(),
+                    },
+                })
+                .collect(),
+            from_12_7_0: options.from1270,
+        },
+    })
 }
 
 /// One of Nest's parse pipes, with its options.

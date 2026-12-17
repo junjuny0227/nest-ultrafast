@@ -43,6 +43,7 @@ mod cache_manager;
 mod config;
 mod event_emitter;
 mod jwt;
+mod multer;
 mod observe;
 mod passport;
 pub(crate) mod serve_static;
@@ -165,6 +166,12 @@ pub trait Package: Sync {
         Vec::new()
     }
 
+    /// Classes the package makes per call in the application (`FileInterceptor('file')`
+    /// makes one each): keyed by the IR enhancer's name, with its options as factory data.
+    fn program_classes(&self, _program: &Program) -> Result<Vec<PackageClass>, String> {
+        Ok(Vec::new())
+    }
+
     /// A Rust expression of type `di::Factory` for the package's class `name`, from its
     /// factory data and the package's [`nest_ultrafast_lir::Package::data`].
     fn rust_factory(
@@ -216,7 +223,53 @@ pub static PACKAGES: &[&dyn Package] = &[
     &jwt::Jwt,
     &passport::Passport,
     &typeorm::TypeOrm,
+    &multer::Multer,
 ];
+
+/// The enhancers of package `specifier` that carry a call's options (classes made per
+/// call), in the order the program lists them: `(name, options)`, each name once.
+pub fn enhancers_made<'a>(
+    program: &'a Program,
+    specifier: &str,
+) -> Vec<(&'a str, &'a serde_json::Value)> {
+    let mut out: Vec<(&'a str, &'a serde_json::Value)> = Vec::new();
+    let mut push = |list: &'a [Enhancer]| {
+        for enhancer in list {
+            if let Enhancer::Package {
+                specifier: s,
+                name,
+                options: Some(options),
+            } = enhancer
+                && s == specifier
+                && !out.iter().any(|(n, _)| n == name)
+            {
+                out.push((name, options));
+            }
+        }
+    };
+    for controller in &program.controllers {
+        push(&controller.guards);
+        push(&controller.interceptors);
+        push(&controller.pipes);
+        for route in &controller.routes {
+            push(&route.guards);
+            push(&route.interceptors);
+            push(&route.pipes);
+            for param in &route.params {
+                push(&param.pipes);
+            }
+        }
+    }
+    for module in &program.modules {
+        for enhancer in &module.enhancers {
+            push(std::slice::from_ref(&enhancer.enhancer));
+        }
+    }
+    for global in &program.bootstrap.globals {
+        push(std::slice::from_ref(&global.enhancer));
+    }
+    out
+}
 
 /// The packages the program uses (a module call, a token, an enhancer or a
 /// decorator), in registry order.

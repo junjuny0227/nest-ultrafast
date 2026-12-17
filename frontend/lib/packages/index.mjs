@@ -30,6 +30,11 @@
 //     enhancers: { CacheInterceptor: 'interceptor' },
 //                  // enhancer classes, named by class in `@UseInterceptors()` or an
 //                  // `APP_INTERCEPTOR` provider
+//     enhancerFactories: { FileInterceptor: read },
+//                  // functions that make an interceptor class per call
+//                  // (`@UseInterceptors(FileInterceptor('file'))`, Nest's `mixin()`):
+//                  // `read(context, call)` returns `{ name, options }` of the IR's
+//                  // package enhancer (`name` unique per call), or null after reporting
 //     decorators: { OnEvent: { method: read }, CacheTTL: { metadata: read } },
 //                  // decorators on application classes: `method` ones are recorded on
 //                  // the method (`{ specifier, name, options }`), `metadata` ones are
@@ -131,6 +136,7 @@ import cacheManager from './cache-manager.mjs';
 import config from './config.mjs';
 import eventEmitter from './event-emitter.mjs';
 import jwt from './jwt.mjs';
+import multer from './multer.mjs';
 import observe from './observe.mjs';
 import passport from './passport.mjs';
 import prisma from './prisma.mjs';
@@ -139,7 +145,7 @@ import swagger from './swagger.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -330,6 +336,33 @@ export function readPackageEnhancer(checker, bag, node, reference, kind, { isNew
   }
   if (!supported(bag, node, pkg, dir)) return null;
   return { kind: 'package', specifier: pkg.specifier, name };
+}
+
+/**
+ * `X(...)` in `@UseInterceptors(X(...))` where `X` makes an interceptor class
+ * (`enhancerFactories`): the IR enhancer, null after a diagnostic, or undefined when
+ * `node` is no such call.
+ */
+export function readPackageEnhancerFactory(project, bag, node, kind, { instanceOnly }) {
+  node = unwrap(node);
+  if (!ts.isCallExpression(node)) return undefined;
+  const found = packageOfSymbol(resolveSymbol(project.checker, unwrap(node.expression)));
+  if (!found || !Object.hasOwn(found.pkg.enhancerFactories ?? {}, found.name)) return undefined;
+  const { pkg, dir, name } = found;
+  if (kind !== 'interceptor') {
+    bag.at(node, Code.PACKAGE, `\`${name}()\` of ${pkg.specifier} makes an interceptor, not a ${kind}`, { help: pkg.help });
+    return null;
+  }
+  if (instanceOnly) {
+    bag.at(node, Code.PACKAGE, `\`${name}()\` of ${pkg.specifier} is supported in \`@UseInterceptors()\` only: Nest creates the class it makes in the controller's module`, { help: pkg.help });
+    return null;
+  }
+  if (!supported(bag, node, pkg, dir)) return null;
+  const problems = [];
+  const read = pkg.enhancerFactories[name]({ project, bag, dir, report: (at, message) => problems.push({ node: at, message }) }, node);
+  for (const { node: at, message } of problems) bag.at(at, Code.PACKAGE, message, { help: pkg.help });
+  if (problems.length > 0 || !read) return null;
+  return { kind: 'package', specifier: pkg.specifier, name: read.name, options: read.options };
 }
 
 /**

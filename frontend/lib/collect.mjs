@@ -28,7 +28,8 @@ import {
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
-import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
@@ -40,7 +41,7 @@ const ROUTE_DECORATORS = new Map([
   ['Delete', 'DELETE'],
 ]);
 
-const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers', 'Ip']);
+const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers', 'Ip', 'UploadedFile', 'UploadedFiles']);
 /** `@Req()`/`@Request()` and `@Res()`/`@Response()` of @nestjs/common. */
 const REQUEST_DECORATORS = new Map([
   ['Req', 'Req'],
@@ -52,7 +53,7 @@ const RESPONSE_PARAM_HELP =
   '`@Req()` gives the request object (its `method`, `url`, `originalUrl`, `path`, `headers`, `params`, `query`, `body`, `get(name)` and properties the application sets); `@Res()` gives the response object: with `{ passthrough: true }` the handler may call `status()`, `setHeader()`, `set()`, `header()`, `type()`, `cookie()` and `clearCookie()` and Nest sends what it returns; without it the handler sends the response itself';
 const PIPES = new Set(['ParseIntPipe', 'ParseFloatPipe', 'ParseBoolPipe', 'ParseUUIDPipe']);
 const PARAM_HELP =
-  'nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application';
+  'nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res`, `@UploadedFile`, `@UploadedFiles` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ParseFilePipe, ValidationPipe or a pipe class of the application';
 const CUSTOM_PARAM_HELP =
   'a decorator made with `createParamDecorator()` takes an optional string literal (its `data`) and pipes: `@CurrentUser()`, `@CurrentUser(\'email\')`, `@CurrentUser(\'id\', ParseIntPipe)`';
 /** The statuses of Nest's `HttpErrorByCode`: what `errorHttpStatusCode` of a parse pipe may be. */
@@ -1232,12 +1233,22 @@ class AppReader {
       return null;
     };
     const node = unwrapExpression(original);
+    if (kind === 'pipe') {
+      const file = readParseFilePipe(this.project, node, (at, message) => {
+        bag.at(at, code, message, { help: PARSE_FILE_HELP });
+        return null;
+      });
+      if (file !== undefined) return file;
+    }
     const isNew = ts.isNewExpression(node);
     const reference = isNew ? node.expression : node;
     const args = isNew ? [...(node.arguments ?? [])] : [];
     // A guard class a package makes (`@UseGuards(AuthGuard('jwt'))`): Nest creates it as
     // the class it is, one per name (`AuthGuard()` memoizes it).
     if (ts.isCallExpression(node)) {
+      // An interceptor class a package makes per call (`FileInterceptor('file')`).
+      const made = readPackageEnhancerFactory(this.project, bag, node, kind, { instanceOnly });
+      if (made !== undefined) return made;
       const base = readPackageBase(this.project, bag, node);
       if (base === null) return null;
       if (base) {
@@ -1935,6 +1946,11 @@ function readParamAs(reader, parameter, decorator, custom, name, host, routePipe
     if (kind === 'Headers' && !/^[\x21-\x7e]+$/.test(key)) {
       return fail(decorator.args[0], 'header names must be ASCII here');
     }
+    // `req[data || 'file']`: multer sets `req.file` only.
+    if (kind === 'UploadedFile' && key !== 'file') {
+      return fail(decorator.args[0], `\`@UploadedFile('${key}')\` reads \`req.${key}\`, which multer does not set: nest-ultrafast reads \`@UploadedFile()\` (\`req.file\`)`);
+    }
+    if (kind === 'UploadedFiles') return fail(decorator.args[0], '`@UploadedFiles()` takes pipes only (a string would be one)');
   } else if (args.length > 0 && kind === 'Headers') {
     return fail(args[0], '`@Headers()` takes a header name as a string literal');
   }

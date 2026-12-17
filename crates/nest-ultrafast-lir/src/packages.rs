@@ -277,6 +277,95 @@ pub mod typeorm {
     pub const REPOSITORY: &str = "Repository";
 }
 
+pub mod multer {
+    use serde::{Deserialize, Serialize};
+
+    pub const SPECIFIER: &str = "@nestjs/platform-express";
+
+    /// The token of `MulterModule`'s options (`@Optional() @Inject(MULTER_MODULE_OPTIONS)`).
+    pub const OPTIONS: &str = "MULTER_MODULE_OPTIONS";
+
+    /// The class name Nest's messages would show (`mixin()` names it with a random id).
+    pub const INTERCEPTOR: &str = "MixinInterceptor";
+
+    /// One interceptor class (`FileInterceptor('file', options)` and the others), as
+    /// `frontend/lib/packages/multer.mjs` writes its options.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Interceptor {
+        pub accept: Accept,
+        pub local: Local,
+        pub release: Release,
+    }
+
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum Accept {
+        Single {
+            name: String,
+        },
+        Array {
+            name: String,
+            #[serde(rename = "maxCount")]
+            max_count: Option<f64>,
+        },
+        Fields {
+            fields: Vec<(String, Option<f64>)>,
+        },
+        None,
+        Any,
+    }
+
+    /// The interceptor's own options, as literals.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Local {
+        /// Absent: no `limits` key; `null`: `limits: null` (or `undefined`); else its
+        /// entries, each value a number, `null`, `"undefined"`, `"NaN"`,
+        /// `"Infinity"` or `"-Infinity"`.
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "present")]
+        pub limits: Option<Option<Vec<(String, serde_json::Value)>>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub preserve_path: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub def_param_charset: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub def_charset: Option<serde_json::Value>,
+    }
+
+    /// Which differences of the installed release apply.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Release {
+        /// 12.6.1 or later.
+        #[serde(rename = "from1261")]
+        pub from_12_6_1: bool,
+        /// 12.7.0 or later.
+        #[serde(rename = "from1270")]
+        pub from_12_7_0: bool,
+    }
+
+    /// `Option<Option<T>>` with `null` kept apart from an absent key.
+    mod present {
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        pub fn serialize<S: Serializer, T: Serialize>(
+            value: &Option<Option<T>>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            match value {
+                Some(inner) => inner.serialize(serializer),
+                None => serializer.serialize_none(),
+            }
+        }
+
+        pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+            deserializer: D,
+        ) -> Result<Option<Option<T>>, D::Error> {
+            Option::<T>::deserialize(deserializer).map(Some)
+        }
+    }
+}
+
 pub mod jwt {
     pub const SPECIFIER: &str = "@nestjs/jwt";
 

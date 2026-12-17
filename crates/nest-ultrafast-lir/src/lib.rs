@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 20;
+pub const LIR_VERSION: u32 = 21;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -827,6 +827,10 @@ pub enum Extract {
     Request,
     /// `@Res()`: the response object.
     Response,
+    /// `@UploadedFile()`: `req.file`, which multer sets.
+    File,
+    /// `@UploadedFiles()`: `req.files`.
+    Files,
     /// `factory(data, ctx)` of a decorator made with `createParamDecorator()`: a plain
     /// function of two parameters, a value (`data`, which [`Param::data`] holds) and a
     /// [`ParamKind::Context`].
@@ -866,6 +870,8 @@ pub enum Enhancer {
     ValidationPipe { options: ValidationOptions },
     /// `ClassSerializerInterceptor` with its default options
     ClassSerializer,
+    /// `ParseFilePipe` with its options
+    ParseFilePipe { options: ParseFileOptions },
     /// The container's instance of class `class` in module `module` (an injectable of
     /// the module, or the provider of an `APP_*` entry): its method `method`
     /// (`canActivate`, `intercept` or `transform`) gets `args`.
@@ -956,6 +962,35 @@ pub struct ParseOptions {
     pub error: String,
     pub optional: bool,
     pub version: Option<String>,
+}
+
+/// `ParseFilePipe`'s options: `status` and `error` as `HttpErrorByCode` maps
+/// `errorHttpStatusCode`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseFileOptions {
+    pub status: u16,
+    pub error: String,
+    pub file_is_required: bool,
+    pub validators: Vec<FileValidator>,
+    /// @nestjs/common 12.7.0 or later.
+    pub from_12_7_0: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum FileValidator {
+    #[serde(rename_all = "camelCase")]
+    MaxSize {
+        max_size: f64,
+        message: Option<String>,
+        error_message: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    FileType {
+        file_type: String,
+        error_message: Option<String>,
+    },
 }
 
 impl Default for ParseOptions {

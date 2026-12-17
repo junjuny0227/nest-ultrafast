@@ -1466,6 +1466,35 @@ impl<'a> Enhancers<'a> {
                 };
                 return Ok(format!("pipeline::parse_pipe(|v| {call})"));
             }
+            lir::Enhancer::ParseFilePipe { options } => {
+                let validators: Vec<String> = options
+                    .validators
+                    .iter()
+                    .map(|v| match v {
+                        lir::FileValidator::MaxSize {
+                            max_size,
+                            message,
+                            error_message,
+                        } => format!(
+                            "packages::multer::parse_file::FileValidator::MaxSize {{ max_size: {max_size:?}, message: {message:?}, error_message: {error_message:?} }}"
+                        ),
+                        lir::FileValidator::FileType {
+                            file_type,
+                            error_message,
+                        } => format!(
+                            "packages::multer::parse_file::FileValidator::FileType {{ file_type: {file_type:?}, error_message: {error_message:?} }}"
+                        ),
+                    })
+                    .collect();
+                return Ok(format!(
+                    "packages::multer::parse_file::pipe(packages::multer::parse_file::ParseFile {{ status: {}, error: {:?}, file_is_required: {}, validators: vec![{}], from_12_7_0: {} }})",
+                    options.status,
+                    options.error,
+                    options.file_is_required,
+                    validators.join(", "),
+                    options.from_12_7_0
+                ));
+            }
             lir::Enhancer::ValidationPipe { options } => {
                 return Ok(format!(
                     "validation::validation_pipe({})",
@@ -1577,6 +1606,8 @@ fn route_code<'a>(
             lir::Extract::Headers => "req.headers()".to_owned(),
             lir::Extract::Ip => "req.ip()".to_owned(),
             lir::Extract::Request => "req.js_object()".to_owned(),
+            lir::Extract::File => "req.uploaded_file()".to_owned(),
+            lir::Extract::Files => "req.uploaded_files()".to_owned(),
             lir::Extract::Custom { .. } | lir::Extract::Response => {
                 unreachable!("a custom decorator's or `@Res()`'s value is no read")
             }

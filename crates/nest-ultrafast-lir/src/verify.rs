@@ -204,6 +204,7 @@ fn enhancer(program: &Program, enhancer: &Enhancer) -> Result<(), String> {
     };
     match enhancer {
         Enhancer::ParsePipe { .. }
+        | Enhancer::ParseFilePipe { .. }
         | Enhancer::ValidationPipe { .. }
         | Enhancer::ClassSerializer => Ok(()),
         Enhancer::Class {

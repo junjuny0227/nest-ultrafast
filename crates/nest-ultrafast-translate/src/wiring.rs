@@ -132,6 +132,9 @@ impl<'a> Wiring<'a> {
             for class in package.classes() {
                 package_classes.push((package.specifier(), class));
             }
+            for class in package.program_classes(program)? {
+                package_classes.push((package.specifier(), class));
+            }
         }
         let mut shapes: Vec<Option<ModuleShape>> = Vec::new();
         for module in &program.modules {
@@ -329,7 +332,9 @@ impl<'a> Wiring<'a> {
             }
             let find = |enhancer: &Enhancer| match enhancer {
                 Enhancer::Class { class } => class_index(class).ok_or_else(|| unknown(class)),
-                Enhancer::Package { specifier, name } => package_index(specifier, name),
+                Enhancer::Package {
+                    specifier, name, ..
+                } => package_index(specifier, name),
                 _ => Err("not an enhancer class".to_owned()),
             };
             let mut enhancers = Vec::new();

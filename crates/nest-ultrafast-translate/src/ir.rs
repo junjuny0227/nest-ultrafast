@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 26;
+pub const IR_VERSION: u32 = 27;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -328,9 +328,19 @@ pub enum Enhancer {
     },
     /// Nest's `ClassSerializerInterceptor` with its default options.
     ClassSerializer,
+    /// Nest's `ParseFilePipe` (`new ParseFilePipe({ ... })`, `ParseFilePipeBuilder`'s
+    /// `build()`, or the class).
+    ParseFilePipe { options: ParseFileOptions },
     /// An enhancer class of a supported package (`CacheInterceptor`), created by Nest
-    /// with its dependencies like a class of the application.
-    Package { specifier: String, name: String },
+    /// with its dependencies like a class of the application. A class a package makes
+    /// per call (`FileInterceptor('file')`) has a name unique to the call and the
+    /// call's options, as the package's frontend module read them.
+    Package {
+        specifier: String,
+        name: String,
+        #[serde(default)]
+        options: Option<serde_json::Value>,
+    },
 }
 
 /// `new ValidationPipe({ ... })`: the options given, as boolean literals.
@@ -345,6 +355,37 @@ pub struct ValidationOptions {
     pub skip_missing_properties: Option<bool>,
     pub stop_at_first_error: Option<bool>,
     pub validate_custom_decorators: Option<bool>,
+}
+
+/// `ParseFilePipe`'s options, as literals.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ParseFileOptions {
+    /// One of the statuses of Nest's `HttpErrorByCode`.
+    pub error_http_status_code: Option<u16>,
+    pub file_is_required: Option<bool>,
+    pub validators: Vec<FileValidator>,
+    /// The installed @nestjs/common is 12.7.0 or later.
+    pub from1270: bool,
+}
+
+/// A validator of `ParseFilePipe`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum FileValidator {
+    /// `new MaxFileSizeValidator({ maxSize, message, errorMessage })`
+    #[serde(rename_all = "camelCase")]
+    MaxSize {
+        max_size: f64,
+        message: Option<String>,
+        error_message: Option<String>,
+    },
+    /// `new FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })`
+    #[serde(rename_all = "camelCase")]
+    FileType {
+        file_type: String,
+        error_message: Option<String>,
+    },
 }
 
 /// `new ParseIntPipe({ ... })` and the like: the options given, as literals.
@@ -887,6 +928,10 @@ pub enum ParamDecorator {
     Req,
     /// `@Res()` / `@Response()`
     Res,
+    /// `@UploadedFile()`: `req.file`, which multer sets.
+    UploadedFile,
+    /// `@UploadedFiles()`: `req.files`.
+    UploadedFiles,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
