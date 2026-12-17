@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 21;
+pub const LIR_VERSION: u32 = 22;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -1169,6 +1169,9 @@ pub enum Op {
     Set {
         key: String,
     },
+    /// `array[index] = value` with a number `index` (the TypeScript types say so): pops
+    /// the value, the index, then the array.
+    SetIndex,
     Binary {
         operator: BinaryOp,
     },
@@ -1340,6 +1343,12 @@ pub enum Op {
     /// `context.switchToHttp().getRequest()` of the `ExecutionContext` parameter in
     /// slot `param`.
     ContextRequest {
+        param: u32,
+    },
+    /// `context.switchToHttp().getResponse().statusCode` of the `ExecutionContext`
+    /// parameter in slot `param`: the status the response has now (Nest sets the
+    /// route's after the guards; `res.status()` and a sent response change it).
+    ContextStatus {
         param: u32,
     },
     /// `context.getClass().name` or `context.getHandler().name`

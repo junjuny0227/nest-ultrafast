@@ -35,6 +35,12 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
     }
     match build(program) {
         Ok(app) => app.run(),
+        // A throw while the files load: Node's uncaught exception, before `bootstrap()`
+        // runs and its `.catch()` handler is attached.
+        Err(NotStarted::Loading(message)) => {
+            eprintln!("nest-ultrafast: {message}");
+            ExitCode::FAILURE
+        }
         Err(NotStarted::Failed(message)) => {
             eprintln!("nest-ultrafast: {message}");
             // `bootstrap()` rejects: status 1, or what its `.catch()` handler sets, after
@@ -55,6 +61,10 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
 pub enum NotStarted {
     /// The start failed with this line: then the `.catch()` handler's lines and status.
     Failed(String),
+    /// The application's files threw while they loaded (module-level code, a `new X()`
+    /// of a decorator, a dynamic module's argument), before `bootstrap()` ran: status 1
+    /// whatever its `.catch()` handler would set, which is not attached yet.
+    Loading(String),
     /// Nest's `ExceptionsZone` ended the process with `status` (its teardown,
     /// `process.exit(1)`), its lines written (the binary's line about `message`, then
     /// the lines `bufferLogs` kept): the process exits with it, and nothing else runs.
@@ -73,7 +83,11 @@ impl From<String> for NotStarted {
 fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
     let (vm, instances) = match prelude(program) {
         Ok(started) => started,
-        Err(message) => {
+        Err(NotStarted::Loading(message) | NotStarted::Ended { message, .. }) => {
+            eprintln!("nest-ultrafast: {message}");
+            return ExitCode::FAILURE;
+        }
+        Err(NotStarted::Failed(message)) => {
             eprintln!("nest-ultrafast: {message}");
             return program
                 .bootstrap
@@ -144,33 +158,40 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
 
 /// What runs before `bootstrap()`: the packages' start, the module-level values, the
 /// `new X()` enhancers and the dynamic modules' arguments; and the `.catch()` handler.
-fn prelude(program: &'static lir::Program) -> Result<(&'static Vm, Vec<Arc<Instance>>), String> {
+fn prelude(
+    program: &'static lir::Program,
+) -> Result<(&'static Vm, Vec<Arc<Instance>>), NotStarted> {
     let vm: &'static Vm = Box::leak(Box::new(Vm::new(program)));
     // What the packages do while the application's modules load (env files), before
     // any of its code runs, as in the native `main()`.
     for (index, package) in program.packages.iter().enumerate() {
         packages::of(program, index as u32)?.start(&package.data)?;
     }
+    let loading = NotStarted::Loading;
     vm.init_entities()
-        .map_err(|thrown| format!("the entities are invalid: {}", thrown.report()))?;
+        .map_err(|thrown| loading(format!("the entities are invalid: {}", thrown.report())))?;
     // The application's module-level values, as its files load.
     vm.init_scope()
-        .map_err(|thrown| format!("module-level code threw {}", thrown.report()))?;
+        .map_err(|thrown| loading(format!("module-level code threw {}", thrown.report())))?;
     // `new X()` enhancers, created when their decorator runs: before the dynamic
     // modules' arguments, as in the native `main()`.
     let mut instances = Vec::new();
     for &class in &program.instances {
         let instance = vm.construct(class, &[]).map_err(|thrown| {
-            format!(
+            loading(format!(
                 "new {}() threw {}",
                 program.classes[class as usize].name,
                 thrown.report()
-            )
+            ))
         })?;
         instances.push(instance);
     }
-    vm.init_globals()
-        .map_err(|thrown| format!("the argument of a dynamic module threw {}", thrown.report()))?;
+    vm.init_globals().map_err(|thrown| {
+        loading(format!(
+            "the argument of a dynamic module threw {}",
+            thrown.report()
+        ))
+    })?;
     // `bootstrap()` runs from here: a failed start runs its `.catch()` handler's lines.
     if let Some(function) = program.bootstrap.failure_handler {
         nest_ultrafast_runtime::on_failed_start(move || {

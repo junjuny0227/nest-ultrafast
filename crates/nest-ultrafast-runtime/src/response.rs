@@ -110,6 +110,8 @@ enum Body {
     /// `null`: an empty body without a `Content-Type`.
     Null,
     Text(JsString),
+    /// A `Buffer`: `application/octet-stream` unless a `Content-Type` is set, no charset.
+    Bytes(Vec<u8>),
 }
 
 /// `res.end(chunk)` of Node's `ServerResponse`: the headers as set, plus
@@ -143,6 +145,13 @@ fn send(out: &mut Out, request: &RequestHead, body: Body) -> Result<Outgoing, Th
             };
             out.set_one("Content-Type", content_type);
             Some(text.to_utf8())
+        }
+        Body::Bytes(bytes) => {
+            if !out.has("Content-Type") {
+                // `this.type('bin')`
+                out.set_one("Content-Type", "application/octet-stream".to_owned());
+            }
+            Some(bytes)
         }
         Body::Null => Some(Vec::new()),
         Body::Undefined => None,
@@ -211,7 +220,10 @@ fn send_value(out: &mut Out, request: &RequestHead, value: &Value) -> Result<Out
         Value::Undefined => send(out, request, Body::Undefined),
         Value::Null => send(out, request, Body::Null),
         Value::String(text) => send(out, request, Body::Text(text.clone())),
-        _ => json_reply(out, request, value),
+        _ => match js::node::bytes_of(value) {
+            Some(bytes) => send(out, request, Body::Bytes(bytes)),
+            None => json_reply(out, request, value),
+        },
     }
 }
 

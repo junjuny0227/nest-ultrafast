@@ -2235,6 +2235,24 @@ impl Builder<'_, '_> {
                         let index = self.scope_index(id)?;
                         code.extend([Op::LoadScope { index }, update, Op::StoreScope { index }]);
                     }
+                    Target::Index { object, index } => {
+                        self.expr(object, code)?;
+                        let (o, i, new) = (self.slot(), self.slot(), self.slot());
+                        code.push(Op::Store { slot: o });
+                        self.expr(index, code)?;
+                        code.extend([
+                            Op::Store { slot: i },
+                            Op::Load { slot: o },
+                            Op::Load { slot: i },
+                            Op::GetIndex,
+                            update,
+                            Op::Store { slot: new },
+                            Op::Load { slot: o },
+                            Op::Load { slot: i },
+                            Op::Load { slot: new },
+                            Op::SetIndex,
+                        ]);
+                    }
                     Target::Member { object, property } => {
                         self.expr(object, code)?;
                         let (o, new) = (self.slot(), self.slot());
@@ -2283,6 +2301,10 @@ impl Builder<'_, '_> {
             Expr::ContextRequest { context } => {
                 let param = self.context(context)?;
                 code.push(Op::ContextRequest { param });
+            }
+            Expr::ContextStatus { context } => {
+                let param = self.context(context)?;
+                code.push(Op::ContextStatus { param });
             }
             Expr::ContextName { context, target } => {
                 let param = self.context(context)?;
@@ -2602,6 +2624,28 @@ impl Builder<'_, '_> {
                     code.push(Op::Binary { operator });
                 }
                 code.extend([Op::Dup, Op::StoreScope { index }]);
+            }
+            Target::Index { object, index } => {
+                self.expr(object, code)?;
+                let (o, i, v) = (self.slot(), self.slot(), self.slot());
+                code.push(Op::Store { slot: o });
+                self.expr(index, code)?;
+                code.push(Op::Store { slot: i });
+                if combine.is_some() {
+                    code.extend([Op::Load { slot: o }, Op::Load { slot: i }, Op::GetIndex]);
+                }
+                self.expr(value, code)?;
+                if let Some(operator) = combine {
+                    code.push(Op::Binary { operator });
+                }
+                code.extend([
+                    Op::Store { slot: v },
+                    Op::Load { slot: o },
+                    Op::Load { slot: i },
+                    Op::Load { slot: v },
+                    Op::SetIndex,
+                    Op::Load { slot: v },
+                ]);
             }
             Target::Member { object, property } => {
                 self.expr(object, code)?;

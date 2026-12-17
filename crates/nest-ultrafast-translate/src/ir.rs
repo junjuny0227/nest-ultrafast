@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 27;
+pub const IR_VERSION: u32 = 28;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -1206,6 +1206,10 @@ pub enum Expr {
     ContextRequest {
         context: String,
     },
+    /// `context.switchToHttp().getResponse().statusCode`
+    ContextStatus {
+        context: String,
+    },
     /// `context.getClass().name` or `context.getHandler().name`
     ContextName {
         context: String,
@@ -1464,6 +1468,8 @@ pub enum Target {
     Field { name: String },
     /// `object.property` or `object['property']`
     Member { object: Box<Expr>, property: String },
+    /// `array[index]` with a number `index`
+    Index { object: Box<Expr>, index: Box<Expr> },
     /// A module-level value ([`Program::scope`]): a static field.
     Scope { id: String },
 }

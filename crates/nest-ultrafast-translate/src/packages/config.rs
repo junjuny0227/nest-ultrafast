@@ -110,17 +110,26 @@ impl Package for Config {
         &[">=12.1.1 <13.0.0"]
     }
 
-    /// One `forRoot()` per application: a second one would load its env files and
-    /// validate on its own, in an order that depends on how the modules load.
+    /// Several `forRoot()` calls load their env files in the order the modules' files
+    /// load, each assigning to `process.env` only what it does not hold yet (or, with
+    /// `override`, the same values again): with the same environment options as the
+    /// first, a later call changes nothing, so the first one's loading stands for all
+    /// (e-invoice-eu's two calls). Other options would depend on that order.
     fn check(&self, module: &PackageModule, program: &Program) -> Vec<String> {
         let mut problems: Vec<String> = parse(module).err().into_iter().collect();
+        let first = roots(program).next();
         if module.method == "forRoot"
-            && roots(program)
-                .next()
-                .is_some_and(|first| !std::ptr::eq(first, module))
+            && let Some(first) = first.filter(|first| !std::ptr::eq(*first, module))
         {
-            problems
-                .push("only one `ConfigModule.forRoot()` per application is supported".to_owned());
+            let environment = |call: &PackageModule| match parse(call) {
+                Ok(Call::Root(options)) => Some(lir::write(&root(&options))),
+                _ => None,
+            };
+            if environment(first) != environment(module) {
+                problems.push(
+                    "a second `ConfigModule.forRoot()` is supported with the same `envFilePath`, `ignoreEnvFile`, `override` and `skipProcessEnv` as the first: other ones would depend on the order the modules' files load".to_owned(),
+                );
+            }
         }
         problems
     }

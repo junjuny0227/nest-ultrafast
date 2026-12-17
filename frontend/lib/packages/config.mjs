@@ -42,7 +42,76 @@ export default {
   // Called at the top level of a file (`export default registerAs(...)`): read where
   // `load` or `forFeature()` uses the result.
   topLevel: ['registerAs'],
+  // `class AppConfigService extends ConfigService<AppConfig>`, a provider of its own.
+  classBases: { ConfigService: readServiceBase },
 };
+
+/**
+ * The members of `ConfigService` 12.1.1 other than `get` and `getOrThrow`: its state and
+ * the methods that read or change it, which a subclass may neither declare nor call.
+ */
+const SERVICE_MEMBERS = [
+  'internalConfig', 'cache', '_changes$', '_skipProcessEnv', '_isCacheEnabled', 'envFilePaths', 'envFileConfig',
+  'expansionEnv', 'predefinedEnv', 'loadedEnv', 'explicitlySetKeys', 'parser', 'isCacheEnabled', 'skipProcessEnv',
+  'changes$', 'validatedEnv', 'set', 'setEnvFilePaths', 'setEnvFileConfig', 'setExpansionEnv', 'setPredefinedEnv',
+  'getFromCache', 'getFromProcessEnv', 'getFromInternalConfig', 'setInCacheIfDefined', 'isGetOptionsObject',
+  'updateInterpolatedEnv', 'getExpandedEnv', 'reloadEnvFiles',
+];
+
+/**
+ * `class X extends ConfigService` (no constructor of its own): Nest injects the shared
+ * configuration (`CONFIGURATION_TOKEN`, `@Optional()`) into the inherited constructor,
+ * so `get` reads what every `ConfigService` reads. Unlike the instance `ConfigModule`
+ * provides, the subclass's own instance has no cache and reads `process.env` even under
+ * `skipProcessEnv` (those are set on the package's instance only). `get` and
+ * `getOrThrow` may be overridden; `super.get(...)` and `super.getOrThrow(...)` call the
+ * package's, and the package's `getOrThrow` calls `this.get(...)` (an override too).
+ */
+function readServiceBase(context, node) {
+  let owner = node.parent;
+  while (owner && !ts.isClassDeclaration(owner)) owner = owner.parent;
+  const ctor = owner?.members.find((m) => ts.isConstructorDeclaration(m) && m.body);
+  if (ctor) {
+    context.report(ctor, 'a constructor in a class that extends `ConfigService` is not supported yet: Nest injects the configuration into the inherited one');
+    return null;
+  }
+  const args = ['#c0', '#c1', '#c2'];
+  const params = args.map((name) => ({ kind: 'local', name }));
+  const GET = '#config:ConfigService.get';
+  const GET_OR_THROW = '#config:ConfigService.getOrThrow';
+  return {
+    kind: 'config',
+    text: 'ConfigService',
+    members: new Set(SERVICE_MEMBERS),
+    requires: [],
+    superStatements(compiler, superArgs, call) {
+      if (superArgs.length > 0) compiler.fail(superArgs[0], '`super()` of `ConfigService` takes no arguments here');
+      return [];
+    },
+    superMethod(name) {
+      return { get: GET, getOrThrow: GET_OR_THROW }[name] ?? null;
+    },
+    superArgs(compiler, name, list) {
+      if (list.length > 3) compiler.fail(list[3], `\`super.${name}()\` takes at most three arguments`);
+      return list.map((arg) => compiler.expression(arg));
+    },
+    methods(ownerId, defined) {
+      const getOrThrow = (name) => ({
+        name,
+        params: args,
+        async: false,
+        body: [
+          { kind: 'const', name: '#v', value: { kind: 'methodCall', receiver: { kind: 'this' }, class: ownerId, method: 'get', args: params } },
+          { kind: 'return', value: { kind: 'package', function: 'config.found', args: [{ kind: 'local', name: '#v' }, params[0]] } },
+        ],
+      });
+      const out = [{ name: GET, params: args, async: false, body: [{ kind: 'return', value: { kind: 'package', function: 'config.get', args: params } }] }, getOrThrow(GET_OR_THROW)];
+      if (!defined.has('get')) out.push({ name: 'get', params: args, async: false, body: [{ kind: 'return', value: { kind: 'package', function: 'config.get', args: params } }] });
+      if (!defined.has('getOrThrow')) out.push(getOrThrow('getOrThrow'));
+      return out;
+    },
+  };
+}
 
 /** `ConfigModule.forRoot(options = {})` */
 function readForRoot(context, call) {
@@ -84,7 +153,13 @@ function readForRoot(context, call) {
       });
     } else if (key === 'expandVariables') {
       report(keyNode, '`expandVariables` is not supported yet: nest-ultrafast reads env files without dotenv-expand');
-    } else if (key === 'validate' || key === 'validationSchema' || key === 'validationOptions') {
+    } else if (key === 'validate') {
+      // The application's function, run while the module loads: a call of a library in
+      // it is what stops it (e-invoice-eu's `v.parse(schema, ...)` of valibot).
+      const library = libraryCallIn(project, follow(project.checker, node));
+      if (library) report(library.node, `\`${library.text}()\` is code of the package ${library.owner}: \`validate\` of \`ConfigModule.forRoot()\` would call it at startup, which is not supported`);
+      else report(keyNode, '`validate` is not supported yet: nest-ultrafast does not run a validation function of the environment');
+    } else if (key === 'validationSchema' || key === 'validationOptions') {
       report(keyNode, `\`${key}\` is not supported yet: nest-ultrafast does not validate the environment`);
     } else if (key === 'parser') {
       report(keyNode, '`parser` is not supported: nest-ultrafast reads env files with dotenv\'s parser, the package\'s default');
@@ -191,6 +266,31 @@ function isRegisterAs(checker, call) {
   const declaration = resolveSymbol(checker, unwrap(call.expression))?.declarations?.[0];
   const file = declaration?.getSourceFile().fileName.split('\\').join('/') ?? '';
   return declaration !== undefined && declaration.name?.getText() === 'registerAs' && file.includes(`/node_modules/${SPECIFIER}/`);
+}
+
+/**
+ * The first call in a function's body whose callee a package's declaration file declares
+ * (not Node's or the default library's): `{ node, text, owner }`, or null.
+ */
+function libraryCallIn(project, fn) {
+  if (!fn || !(ts.isArrowFunction(fn) || ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) || !fn.body) return null;
+  const { checker, program } = project;
+  let found = null;
+  const visit = (n) => {
+    if (found) return;
+    if (ts.isCallExpression(n)) {
+      const file = checker.getResolvedSignature(n)?.getDeclaration()?.getSourceFile();
+      const name = file?.fileName.split('\\').join('/') ?? '';
+      const match = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(name);
+      if (file?.isDeclarationFile && !program.isSourceFileDefaultLibrary(file) && match && !match[1].startsWith('@types/')) {
+        found = { node: n, text: shorten(n.expression.getText()), owner: match[1] };
+        return;
+      }
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(fn.body);
+  return found;
 }
 
 function shorten(text) {

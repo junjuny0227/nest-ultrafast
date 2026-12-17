@@ -364,7 +364,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "    match {} {{ Ok(value) => SCOPE.define(value), Err(thrown) => {{ eprintln!(\"nest-ultrafast: module-level code threw {{}}\", thrown.report()); return {failure}; }} }}",
+                "    match {} {{ Ok(value) => SCOPE.define(value), Err(thrown) => {{ eprintln!(\"nest-ultrafast: module-level code threw {{}}\", thrown.report()); return ExitCode::FAILURE; }} }}",
                 functions.thunk(id)?
             ),
         );
@@ -447,7 +447,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(
             w,
             &format!(
-                "    let new_{index}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.report()); return {failure}; }} }};",
+                "    let new_{index}: Arc<{ty}> = match {ty}::__new(&[]) {{ Ok(instance) => di::cast::<{ty}>(&instance), Err(thrown) => {{ eprintln!(\"nest-ultrafast: new {}() threw {{}}\", thrown.report()); return ExitCode::FAILURE; }} }};",
                 program.classes[class as usize].name
             ),
         );

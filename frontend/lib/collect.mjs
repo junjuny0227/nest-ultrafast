@@ -25,6 +25,7 @@ import {
   newNestLogger,
   paramDecoratorOf,
   parameterKind,
+  isExpressRequestParameter,
   parameterName,
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
@@ -310,6 +311,19 @@ class AppReader {
           if (token) ir.exports.push({ token, name: element.getText(), source: bag.source(element) });
           return;
         }
+      }
+      // `providers: [Logger]` of @nestjs/common: Nest makes `new Logger()` (no context:
+      // its optional `String`/`Object` parameters resolve to nothing), an instance whose
+      // only use in translated code is writing lines (an injected `Logger`).
+      const logger = key === 'providers' ? nestLoggerClass(this.checker, node) : null;
+      if (logger) {
+        ir.providers.push({
+          kind: 'useValue',
+          token: { kind: 'class', id: this.ids.idOf(logger), name: logger.name.text },
+          value: { kind: 'object', properties: [] },
+          source: bag.source(element),
+        });
+        return;
       }
       const entry = this.entry(hostClass, key, element);
       if (!entry) return;
@@ -809,12 +823,12 @@ class AppReader {
           if (!dep) continue;
           deps.push(dep.ir);
           if (isParameterProperty(parameter)) this.ownDependency(owner, dep);
-          else if (dep.usage === 'object') {
+          else if (dep.usage === 'object' && !dep.logger) {
             // A plain parameter: the constructor's body calls its methods.
             owner.deps.set(dep.ir.name, dep.target);
             if (dep.packageType) owner.packageTypes.set(dep.ir.name, dep.packageType);
           }
-          constructorParams.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' ? 'dependency' : 'depValue']);
+          constructorParams.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' && !dep.logger ? 'dependency' : 'depValue']);
         }
       } else if (ts.isGetAccessorDeclaration(member)) {
         if (!member.body || !this.checkMember(member, 'getters')) continue;
@@ -935,11 +949,11 @@ class AppReader {
       deps.push(dep.ir);
       byName.set(dep.ir.name, dep);
       if (isParameterProperty(parameter)) this.ownDependency(owner, dep);
-      else if (dep.usage === 'object') {
+      else if (dep.usage === 'object' && !dep.logger) {
         owner.deps.set(dep.ir.name, dep.target);
         if (dep.packageType) owner.packageTypes.set(dep.ir.name, dep.packageType);
       }
-      params.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' ? 'dependency' : 'depValue']);
+      params.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' && !dep.logger ? 'dependency' : 'depValue']);
     }
     for (const c of chain) {
       if (c === runs || !constructorOf(c)) continue;
@@ -1135,8 +1149,10 @@ class AppReader {
         this.bag.at(parameter, Code.HANDLER_BODY, `\`${parameter.name.text}\` is not supported here: the \`ExecutionContext\` that \`${owner.base.text}\` passes \`${member.name.text}()\` is not passed on yet`, { help: owner.base.help });
         return null;
       }
-      const kind = given ?? parameterKind(this.checker, parameter);
-      kinds.push(['metadata', 'passportCaught', 'unused'].includes(kind) ? 'value' : kind);
+      let kind = given ?? parameterKind(this.checker, parameter);
+      // A helper's parameter typed with Express's `Request`: its callers pass the request.
+      if (kind === 'value' && !given && isExpressRequestParameter(this.checker, parameter)) kind = 'request';
+      kinds.push(['metadata', 'passportCaught', 'unused', 'request'].includes(kind) ? 'value' : kind);
       params.push([symbol, parameter.name.text, kind]);
     }
     const body = compileFunction(this.project, member, params, this.bag, owner);
@@ -1566,6 +1582,7 @@ class AppReader {
     let injected = null;
     let optional = false;
     let inject = null;
+    let logger = false;
     for (const decorator of (ts.getDecorators(node) ?? []).map((d) => describeDecorator(this.checker, d))) {
       const name = decorator.nest?.name;
       // A package's decorator that names a token (`@InjectDataSource()`).
@@ -1615,14 +1632,17 @@ class AppReader {
       const found = this.token(host, node);
       if (!found) return null;
       ({ ir: token, target = null } = found);
+      if (found.logger) logger = true;
     }
-    const usage = token.kind === 'builtin' ? { kind: 'object', class: null } : this.usage(node);
+    // An injected `Logger` is a value nothing reads: its lines are compiled where written.
+    const usage = logger ? { kind: 'value' } : token.kind === 'builtin' ? { kind: 'object', class: null } : this.usage(node);
     const kind = property ? 'property' : isParameterProperty(node) ? 'parameterProperty' : 'parameter';
     // A package's injectable (`EventEmitter2`): which of its methods the code may call.
     const packageType = usage.kind === 'object' && node.type && ts.isTypeReferenceNode(node.type) ? packageTypeMethods(this.checker, node.type.typeName) : undefined;
     return {
       target: usage.declaration ?? target,
       usage: usage.kind,
+      logger,
       packageType,
       ir: {
         name: node.name.text,
@@ -1637,7 +1657,10 @@ class AppReader {
 
   /** A dependency the class's code reaches as `this.name`. */
   ownDependency(owner, dep) {
-    if (dep.usage === 'value') owner.fields.add(dep.ir.name);
+    // An injected `Logger` of @nestjs/common: its lines are written as a field's
+    // `new Logger()` writes them (no context).
+    if (dep.logger) owner.loggers.set(dep.ir.name, { context: { kind: 'undefined' }, timestamp: false });
+    else if (dep.usage === 'value') owner.fields.add(dep.ir.name);
     else owner.deps.set(dep.ir.name, dep.target);
     if (dep.packageType) owner.packageTypes.set(dep.ir.name, dep.packageType);
   }
@@ -1686,6 +1709,8 @@ class AppReader {
       if (target && !typeOnly) {
         if (isFromPackage(target)) {
           if (this.project.program.isSourceFileDefaultLibrary(target.getSourceFile())) return { ir: { kind: 'global', name: symbol.name } };
+          // `logger: Logger` of @nestjs/common: a provider the module lists (`providers: [Logger]`).
+          if (nestLoggerClass(this.checker, typeNode.typeName)) return { logger: true, ir: { kind: 'class', id: this.ids.idOf(target), name: target.name.text } };
           const exported = readPackageToken(this.checker, this.bag, typeNode.typeName);
           if (exported === null) return null;
           if (exported) return { ir: exported };
@@ -1722,6 +1747,14 @@ class AppReader {
     }
     return { ir: serializeType(this.checker, typeNode) };
   }
+}
+
+/** The `Logger` class of @nestjs/common that `node` names, or null. */
+function nestLoggerClass(checker, node) {
+  node = unwrapExpression(node);
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isQualifiedName(node)) return null;
+  if (packageExport(checker, node, ['@nestjs/common'])?.name !== 'Logger') return null;
+  return resolveSymbol(checker, node)?.declarations?.find(ts.isClassDeclaration) ?? null;
 }
 
 /** A JavaScript literal (a package decorator's value) as an IR expression. */

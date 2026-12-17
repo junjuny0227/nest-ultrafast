@@ -169,6 +169,19 @@ pub fn get_index(object: &Value, index: &Value) -> Result<Value, Thrown> {
     }
 }
 
+/// `array[index] = value` where the TypeScript types say `array` is an array and
+/// `index` a number: the property `ToString(index)` (an element for an array index,
+/// [`set`]'s refusal for a hole, a negative or a fractional index).
+pub fn set_index(object: &Value, index: &Value, value: Value) -> Result<(), Thrown> {
+    if !matches!(index, Value::Number(_)) {
+        return Err(Thrown::unsupported(
+            "`array[index] = value` with an index that is not a number".to_owned(),
+        ));
+    }
+    let key = index.to_js_string()?;
+    set(object, &key.to_string_lossy(), value)
+}
+
 pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Result<Value, Thrown> {
     let refuse = |what: &str| {
         Err(Thrown::unsupported(format!(

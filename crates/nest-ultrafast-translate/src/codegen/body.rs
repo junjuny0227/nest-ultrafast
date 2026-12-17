@@ -156,6 +156,7 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
                 slots.insert(*slot);
             }
             Op::ContextRequest { param }
+            | Op::ContextStatus { param }
             | Op::ContextName { param, .. }
             | Op::Reflect { param, .. }
             | Op::Handle { param } => {
@@ -605,6 +606,20 @@ impl<'p> Printer<'p> {
                 self.effect(
                     b,
                     format!("js::set({}, {key:?}, {})?;", object.by_ref(), value.value()),
+                );
+            }
+            Op::SetIndex => {
+                let value = Self::pop(b)?;
+                let index = Self::pop(b)?;
+                let object = Self::pop(b)?;
+                self.effect(
+                    b,
+                    format!(
+                        "js::set_index({}, {}, {})?;",
+                        object.by_ref(),
+                        index.by_ref(),
+                        value.value()
+                    ),
                 );
             }
             Op::Binary { operator } => {
@@ -1059,6 +1074,9 @@ impl<'p> Printer<'p> {
             }
             Op::ContextRequest { param } => {
                 b.stack.push(Operand::expr(format!("s{param}.request()")))
+            }
+            Op::ContextStatus { param } => {
+                b.stack.push(Operand::expr(format!("s{param}.status_code()")))
             }
             Op::ContextName { param, target } => b.stack.push(Operand::expr(format!(
                 "s{param}.name({})",

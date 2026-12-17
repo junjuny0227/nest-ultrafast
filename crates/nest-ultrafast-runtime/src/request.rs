@@ -266,6 +266,25 @@ impl Request {
             .status = Some(status);
     }
 
+    /// `res.statusCode` now: the status of the response sent, else the one the handler
+    /// set (`res.status()`), else the route's once Nest set it after the guards, else
+    /// Node's default 200.
+    pub(crate) fn status_code(&self) -> u16 {
+        let state = self.response.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(ended) = &state.ended {
+            return ended.status;
+        }
+        if let Some(status) = state.status {
+            return status;
+        }
+        drop(state);
+        if self.has_route_headers() {
+            self.route.get().map_or(200, |(status, _)| *status)
+        } else {
+            200
+        }
+    }
+
     /// The response the handler sent, if it did.
     pub(crate) fn ended(&self) -> Option<Outgoing> {
         self.response

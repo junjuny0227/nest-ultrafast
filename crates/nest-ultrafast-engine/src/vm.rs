@@ -566,6 +566,12 @@ impl Vm {
                     let object = pop(&mut stack)?;
                     js::set(&object, key, value)?;
                 }
+                Op::SetIndex => {
+                    let value = pop(&mut stack)?;
+                    let index = pop(&mut stack)?;
+                    let object = pop(&mut stack)?;
+                    js::set_index(&object, &index, value)?;
+                }
                 Op::Binary { operator } => {
                     let right = pop(&mut stack)?;
                     let left = pop(&mut stack)?;
@@ -916,6 +922,7 @@ impl Vm {
                     js::define_field(&object, key, value);
                 }
                 Op::ContextRequest { .. } => stack.push(context(frame)?.request()),
+                Op::ContextStatus { .. } => stack.push(context(frame)?.status_code()),
                 Op::ContextName { target, .. } => {
                     stack.push(context(frame)?.name(target_of(*target)))
                 }

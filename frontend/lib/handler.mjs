@@ -363,6 +363,18 @@ export function hiddenParameter(parameter, index) {
   return ts.isIdentifier(parameter.name) && !parameter.initializer ? null : `#p${index}`;
 }
 
+/**
+ * Whether a method parameter is a plain name typed with Express's `Request`
+ * (`import { Request } from 'express'`): the method reads it as the request.
+ */
+export function isExpressRequestParameter(checker, parameter) {
+  if (!ts.isIdentifier(parameter.name) || parameter.initializer || parameter.questionToken) return false;
+  const typeName = parameter.type && ts.isTypeReferenceNode(parameter.type) ? parameter.type.typeName : null;
+  const symbol = typeName && resolveSymbol(checker, typeName);
+  if (symbol?.name !== 'Request') return false;
+  return (symbol.declarations ?? []).some((d) => /\/node_modules\/@types\/express(-serve-static-core)?\//.test(d.getSourceFile().fileName.split('\\').join('/')));
+}
+
 /** The kind of a method parameter, from its declared type. */
 export function parameterKind(checker, parameter) {
   const typeName = parameter.type && ts.isTypeReferenceNode(parameter.type) ? parameter.type.typeName : null;
@@ -995,6 +1007,10 @@ class Compiler {
     if (!kind) throw new Unsupported(node, 'only `const` and `let` declarations are supported', SUBSET_HELP);
     return list.declarations.flatMap((declaration) => {
       if (!ts.isIdentifier(declaration.name)) {
+        // `const { method, originalUrl } = request`: each property read as `request.x`.
+        if (ts.isObjectBindingPattern(declaration.name) && this.isRequest(declaration.initializer)) {
+          return this.requestPattern(declaration.name, declaration.initializer, kind);
+        }
         // `const { a, b: [c] } = value` (TypeScript requires the initializer).
         const value = this.expression(declaration.initializer);
         return this.bindPattern(declaration.name, value, kind, { site: 'declaration', source: declaration.initializer });
@@ -1010,6 +1026,13 @@ class Compiler {
         const value = this.arrow(initializer, false, { stored: true }).arrow;
         this.declare(symbol, name, 'function');
         return [{ kind, name, value }];
+      }
+      // `const response = context.switchToHttp().getResponse()`: read for its
+      // `statusCode` where the code reads it.
+      const responseOf = kind === 'const' && initializer ? this.getResponseContext(initializer) : null;
+      if (responseOf) {
+        this.locals.set(symbol, { name, depth: this.depth, kind: 'contextResponse', context: responseOf });
+        return [];
       }
       // `const request = context.switchToHttp().getRequest()`
       if (kind === 'const' && initializer && this.isGetRequest(initializer)) {
@@ -1155,6 +1178,43 @@ class Compiler {
       const read = { kind: 'element', array, index };
       out.push(...this.bindPattern(element.name, withDefault(element, read), kind, { site: 'array' }));
     });
+    return out;
+  }
+
+  /** The request of a guard, an interceptor or `@Req()`, or `context.switchToHttp().getRequest()`. */
+  isRequest(node) {
+    return this.localOf(node)?.kind === 'request' || this.isGetRequest(node);
+  }
+
+  /**
+   * An object pattern over the request (`const { method, originalUrl } = request`):
+   * each element reads `request.<key>` as a member read of the request does, in
+   * order (the request is an object, so destructuring it never throws). A `...rest`
+   * element would copy Express's own properties, which are not modelled.
+   */
+  requestPattern(pattern, source, kind) {
+    const out = [];
+    const local = this.localOf(source);
+    let request;
+    if (local) {
+      request = { kind: 'local', name: local.name };
+    } else {
+      const hidden = this.hidden('r');
+      out.push({ kind: 'const', name: hidden, value: this.expression(source) });
+      request = { kind: 'local', name: hidden };
+    }
+    if (pattern.elements.length === 0) throw new Unsupported(pattern, 'an empty object pattern is not supported', PATTERN_HELP);
+    for (const element of pattern.elements) {
+      if (element.dotDotDotToken) throw new Unsupported(element, 'a `...rest` element in a pattern of the request is not supported: it would copy the properties Express sets', REQUEST_HELP);
+      const key = this.patternKey(element);
+      let read = this.requestMember(element.propertyName ?? element.name, request, key);
+      if (element.initializer) {
+        const hidden = this.hidden('t');
+        out.push({ kind: 'const', name: hidden, value: read });
+        read = this.defaulted({ kind: 'local', name: hidden }, element.initializer);
+      }
+      out.push(...this.bindPattern(element.name, read, kind, { site: 'object' }));
+    }
     return out;
   }
 
@@ -1305,6 +1365,11 @@ class Compiler {
     const value = caught?.kind === 'caught' ? { kind: 'local', name: caught.name } : this.expression(node.left);
     const right = unwrap(node.right);
     const fail = () => {
+      // A class of a library the build does not read (ajv's `ValidationError`).
+      const owner = ts.isIdentifier(right) || ts.isPropertyAccessExpression(right) ? this.libraryOf(resolveSymbol(this.checker, right)?.declarations?.[0]) : null;
+      if (owner && !/^the package @nestjs\//.test(owner)) {
+        throw new Unsupported(node.right, `\`${right.getText()}\` is a class of ${owner}: \`instanceof\` with it is not supported`, SUBSET_HELP, Code.PACKAGE);
+      }
       throw new Unsupported(node.right, 'the right side of `instanceof` must be a class of this application, `Array`, `Date`, `Map`, `Set`, `Error` (or another standard error class), an HttpException class of @nestjs/common or an error class of jsonwebtoken here', SUBSET_HELP);
     };
     // An error class of a registered package (`Prisma.PrismaClientKnownRequestError`).
@@ -1784,6 +1849,7 @@ class Compiler {
         metadata: '`metadata.type` and `metadata.data`',
         request: 'reading and writing its properties (`request.user`)',
         response: `calling its methods as a statement (\`${node.text}.status(201).json(value);\`)`,
+        contextResponse: `reading its status (\`${node.text}.statusCode\`)`,
         function: 'calling it',
         next: `calling it as the last thing the middleware does (\`${node.text}();\`, \`${node.text}(err);\`, \`return ${node.text}();\`)`,
         logger: `writing its lines (\`${node.text}.log(...)\`)`,
@@ -1813,6 +1879,8 @@ class Compiler {
     if (binding) return binding;
     const constant = this.constants ? constantLiteral(symbol) : null;
     if (constant) return this.expression(constant);
+    const owner = this.libraryOf(symbol?.declarations?.[0]);
+    if (owner) throw new Unsupported(node, `\`${node.text}\` is a value of ${owner}: reading it is not supported`, SUBSET_HELP, Code.PACKAGE);
     throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
   }
 
@@ -1953,6 +2021,20 @@ class Compiler {
     });
   }
 
+  /**
+   * `the package <name>` for a declaration in a declaration file of a library (a
+   * package's or a workspace library's `.d.ts`, not the default library or
+   * `@types/node`), or null.
+   */
+  libraryOf(declaration) {
+    const file = declaration?.getSourceFile();
+    if (!file?.isDeclarationFile || this.program.isSourceFileDefaultLibrary(file)) return null;
+    const name = file.fileName.split('\\').join('/');
+    if (name.includes('/node_modules/@types/node/')) return null;
+    const owner = declaringPackage(file.fileName);
+    return owner ? `the package ${owner}` : null;
+  }
+
   /** Declared by the TypeScript default library (`NaN`, `String`, `JSON`, ...). */
   isGlobal(symbol) {
     const declaration = symbol?.declarations?.[0];
@@ -2033,6 +2115,15 @@ class Compiler {
     if (local?.kind === 'request' || this.isGetRequest(object)) {
       const request = local ? { kind: 'local', name: local.name } : this.expression(object);
       return this.requestMember(node, request, property);
+    }
+    // `response.statusCode` of `context.switchToHttp().getResponse()`
+    const responseOf = local?.kind === 'contextResponse' ? local.context : this.getResponseContext(object);
+    if (responseOf) {
+      if (property !== 'statusCode') {
+        throw new Unsupported(node, `only \`${local ? object.text : 'getResponse()'}.statusCode\` of the response can be read here`, ENHANCER_HELP);
+      }
+      this.useLocal(object, responseOf.symbol);
+      return { kind: 'contextStatus', context: responseOf.name };
     }
     if (property === 'name' && ts.isCallExpression(object)) {
       const target = this.contextTarget(object);
@@ -2206,8 +2297,10 @@ class Compiler {
         arity(0, 1);
         if (args[0]) {
           const text = this.checker.typeToString(this.checker.getTypeAtLocation(args[0]));
-          if (/Buffer|(Ui|I)nt\d+Array|Float\d+Array|Uint8ClampedArray|BigU?Int64Array|DataView|ArrayBuffer/.test(text)) {
-            fail(args[0], `\`${name}.send()\` of binary data is not supported yet`);
+          // A `Buffer` (the only binary value the runtime makes; a `Uint8Array` type may
+          // hold one) is sent as bytes; other binary views are not supported.
+          if (/Int\d+Array|Uint(16|32)Array|Float\d+Array|Uint8ClampedArray|BigU?Int64Array|DataView|ArrayBuffer/.test(text.replace(/\b(Uint8Array|Buffer)(<[^<>]*>)?/g, ''))) {
+            fail(args[0], `\`${name}.send()\` of binary data other than a \`Buffer\` is not supported yet`);
           }
         }
         return call({ method: 'send', arg: args.length === 1 }, args.map((arg) => this.expression(arg)));
@@ -2434,6 +2527,9 @@ class Compiler {
       return { kind: 'member', object: this.expression(node.expression), property: this.propertyName(node.name, node.name.text) };
     }
     if (ts.isElementAccessExpression(node) && !node.questionDotToken && (this.entity || !isThis(node.expression))) {
+      // `array[i] = value`: an array (its type) and a number index (its type).
+      const index = this.arrayIndex(node);
+      if (index) return { ...index, kind: 'index' };
       const property = this.constantKey(node.argumentExpression);
       const local = this.localOf(node.expression);
       if (local?.kind === 'request') return this.requestMember(node, { kind: 'local', name: local.name }, property, true);
@@ -2661,6 +2757,8 @@ class Compiler {
       const packaged = packageFunctionOf(this.checker, callee);
       if (packaged?.problem) throw new Unsupported(node, packaged.problem, packaged.help, Code.PACKAGE);
       if (packaged) return { kind: 'package', function: packaged.function, args: node.arguments.map((arg) => this.expression(arg)) };
+      const owner = this.libraryOf(this.checker.getResolvedSignature(node)?.getDeclaration());
+      if (owner) throw new Unsupported(node, `\`${firstLineOf(callee)}()\` is code of ${owner}: calling it is not supported`, SUBSET_HELP, Code.PACKAGE);
       throw new Unsupported(node, 'this call is not supported yet', SUBSET_HELP);
     }
     if (node.arguments.length > 1) {
@@ -2810,6 +2908,9 @@ class Compiler {
   enhancerCall(node, callee) {
     const getRequest = this.getRequestContext(node);
     if (getRequest) return { kind: 'contextRequest', context: getRequest };
+    if (this.getResponseContext(node)) {
+      throw new Unsupported(node, '`getResponse()` is supported as `const response = context.switchToHttp().getResponse()` read for `response.statusCode` here', ENHANCER_HELP);
+    }
     if (this.contextTarget(node)) {
       throw new Unsupported(node, '`context.getHandler()` and `context.getClass()` can only be passed to a `Reflector` method or read for `.name` here', ENHANCER_HELP);
     }
@@ -2848,6 +2949,24 @@ class Compiler {
       if (target && isReflector(target)) return this.reflectCall(node, name);
     }
     return null;
+  }
+
+  /**
+   * `context.switchToHttp().getResponse()` (no type argument): `{ name, symbol }` of the
+   * `ExecutionContext` local, or null.
+   */
+  getResponseContext(node) {
+    node = unwrap(node);
+    if (!ts.isCallExpression(node) || node.arguments.length > 0 || (node.typeArguments?.length ?? 0) > 0) return null;
+    const callee = unwrap(node.expression);
+    if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'getResponse') return null;
+    const http = unwrap(callee.expression);
+    if (!ts.isCallExpression(http) || http.arguments.length > 0) return null;
+    const switchTo = unwrap(http.expression);
+    if (!ts.isPropertyAccessExpression(switchTo) || switchTo.name.text !== 'switchToHttp') return null;
+    const context = unwrap(switchTo.expression);
+    const local = this.localOf(context);
+    return local?.kind === 'context' ? { name: local.name, symbol: resolveSymbol(this.checker, context) } : null;
   }
 
   getRequestContext(node) {
@@ -3069,6 +3188,12 @@ class Compiler {
       if (builtin) return builtin;
       throw new Unsupported(node, '`new` is supported for classes of this application only', ENTITY_HELP);
     }
+    // A class a declaration file declares (a workspace library's `dist/*.d.ts`): its code
+    // is JavaScript this build does not read.
+    if (declaration.getSourceFile().isDeclarationFile) {
+      const owner = declaringPackage(declaration.getSourceFile().fileName);
+      throw new Unsupported(node, `\`${callee.getText()}\` is a class of ${owner ? `the package ${owner}` : 'a declaration file'}, not of this application: \`new\` is supported for classes of this application only`, ENTITY_HELP, Code.PACKAGE);
+    }
     return { kind: 'new', class: entityId(declaration), args: (node.arguments ?? []).map((arg) => this.expression(arg)) };
   }
 
@@ -3143,7 +3268,19 @@ class Compiler {
       receiver,
       class: this.owner.idOf(targetClass),
       method: method.name.text,
-      args: node.arguments.map((arg) => this.expression(arg)),
+      args: node.arguments.map((arg, i) => {
+        // A parameter typed with Express's `Request` is the request in that method: only
+        // the request itself may be passed to it.
+        const parameter = method.parameters?.[i];
+        if (parameter && !parameter.dotDotDotToken && isExpressRequestParameter(this.checker, parameter)) {
+          if (!this.isRequest(arg)) {
+            throw new Unsupported(arg, `\`${parameter.name.getText()}\` of \`${method.name.text}()\` is typed with Express's \`Request\`: only the request (\`context.switchToHttp().getRequest()\`, \`@Req()\`) can be passed to it here`, REQUEST_HELP);
+          }
+          const local = this.localOf(arg);
+          return local ? { kind: 'local', name: local.name } : this.expression(arg);
+        }
+        return this.expression(arg);
+      }),
     };
   }
 
@@ -3372,6 +3509,23 @@ export const reflectedStringKeys = [];
 /** Classes created with `new` in translated code: declaration -> IR id, in first-use order. */
 const entityIds = new Map();
 const usedEntityIds = new Set();
+
+/** The `name` of the nearest package.json above a file, or null. */
+function declaringPackage(fileName) {
+  for (let dir = path.dirname(fileName); dir !== path.dirname(dir); dir = path.dirname(dir)) {
+    try {
+      const name = JSON.parse(requireFs().readFileSync(path.join(dir, 'package.json'), 'utf8')).name;
+      if (typeof name === 'string') return name;
+    } catch {
+      // no package.json here
+    }
+  }
+  return null;
+}
+
+function requireFs() {
+  return createRequire(import.meta.url)('node:fs');
+}
 
 function entityId(declaration) {
   if (!entityIds.has(declaration)) {

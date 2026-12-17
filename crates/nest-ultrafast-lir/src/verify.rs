@@ -591,6 +591,7 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
                 return Err(format!("entity {entity} does not exist"));
             }
             Op::ContextRequest { param }
+            | Op::ContextStatus { param }
             | Op::ContextName { param, .. }
             | Op::Reflect { param, .. } => scope.param(*param, ParamKind::Context)?,
             Op::Handle { param } => scope.param(*param, ParamKind::CallHandler)?,

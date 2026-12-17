@@ -98,6 +98,11 @@ impl ExecutionContext {
         crate::response::object(Arc::clone(&self.request))
     }
 
+    /// `context.switchToHttp().getResponse().statusCode`
+    pub fn status_code(&self) -> Value {
+        Value::Number(f64::from(self.request.status_code()))
+    }
+
     /// The request, as the route params factory reads it.
     pub fn http_request(&self) -> &Request {
         &self.request

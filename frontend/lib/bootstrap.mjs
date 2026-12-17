@@ -1875,6 +1875,12 @@ function readBootstrapCode(project, bag) {
     }
     const found = entryInvocations(project, statement, bag, context);
     if (found === null) continue;
+    // `if (c) bootstrap(); else bootstrap().catch(h)`: the binary has one handler for
+    // the failed start, so every call must have the same one, or none.
+    const handlers = new Set(found.map((invocation) => invocation.handler ?? null));
+    if (handlers.size > 1) {
+      fail(statement, 'calls of the bootstrap function with different `.catch()` handlers (or one without) are not supported yet: nest-ultrafast runs one handler for a failed start, whichever call failed');
+    }
     for (const invocation of found) {
       invocations.set(invocation.statement, invocation);
       if (invocation.handler) startFailure = readCatchHandler(context, invocation.handler, bag) ?? startFailure;

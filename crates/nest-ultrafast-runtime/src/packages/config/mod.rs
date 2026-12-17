@@ -157,6 +157,32 @@ impl ConfigService {
 
 /// `get(propertyPath, defaultValueOrOptions, options)`
 pub fn get(args: &[Value]) -> Outcome {
+    get_with(args, SKIP_PROCESS_ENV.load(Ordering::Relaxed))
+}
+
+/// The package's `get` and `getOrThrow` on the instance of an application class that
+/// extends `ConfigService` (`config.get`, `config.found`): the same configuration, no
+/// cache, and `process.env` read whatever `skipProcessEnv` says (it is set on the
+/// package's own instance only).
+pub fn call(function: &str, args: Vec<Value>) -> Outcome {
+    match function {
+        "get" => get_with(&args, false),
+        // `if (isUndefined(value)) throw new TypeError(...)` of `getOrThrow`, after its
+        // `this.get(...)`: the value, then the path.
+        "found" => {
+            let value = di::arg(&args, 0);
+            if matches!(value, Value::Undefined) {
+                return Err(missing(&di::arg(&args, 1))?);
+            }
+            Ok(value)
+        }
+        other => Err(Thrown::unsupported(format!(
+            "the package function `config.{other}`"
+        ))),
+    }
+}
+
+fn get_with(args: &[Value], skip_process_env: bool) -> Outcome {
     let path = di::arg(args, 0);
     let internal = resolve(&Base::Value(host().clone()), &path)?;
     if !matches!(internal, Value::Undefined) {
@@ -168,7 +194,7 @@ pub fn get(args: &[Value]) -> Outcome {
     } else {
         default_or_options
     };
-    if !SKIP_PROCESS_ENV.load(Ordering::Relaxed) {
+    if !skip_process_env {
         let value = resolve(&Base::Env, &path)?;
         if !matches!(value, Value::Undefined) {
             return Ok(value);
@@ -181,21 +207,24 @@ pub fn get(args: &[Value]) -> Outcome {
 pub fn get_or_throw(args: &[Value]) -> Outcome {
     let value = get(args)?;
     if matches!(value, Value::Undefined) {
-        let key = di::arg(args, 0);
-        let thrown: Thrown = TypeError(format!(
-            "Configuration key \"{}\" does not exist",
-            key.to_js_string()?
-        ))
-        .into();
-        // `new TypeError(`Configuration key "${propertyPath.toString()}" does not exist`)`:
-        // exact for a string key.
-        return Err(if matches!(key, Value::String(_)) {
-            thrown.exactly()
-        } else {
-            thrown
-        });
+        return Err(missing(&di::arg(args, 0))?);
     }
     Ok(value)
+}
+
+/// `new TypeError(`Configuration key "${propertyPath.toString()}" does not exist`)`:
+/// exact for a string key.
+fn missing(key: &Value) -> Result<Thrown, Thrown> {
+    let thrown: Thrown = TypeError(format!(
+        "Configuration key \"{}\" does not exist",
+        key.to_js_string()?
+    ))
+    .into();
+    Ok(if matches!(key, Value::String(_)) {
+        thrown.exactly()
+    } else {
+        thrown
+    })
 }
 
 /// `options && options?.infer && Object.keys(options).length === 1`
