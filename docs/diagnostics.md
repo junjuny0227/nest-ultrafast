@@ -228,6 +228,35 @@ or an `HttpStatus` member) and `optional`, and for `ParseUUIDPipe` also `version
 to `'8'`, the number, or `'all'`), `new ValidationPipe({...})`, or a pipe class of the
 application (see NU0001). `exceptionFactory` is not supported.
 
+<a id="uploaded-files"></a>**`@UploadedFile()` and `@UploadedFiles()`** (M16) give the
+handler `req.file` and `req.files`, which the interceptors of
+[file uploads](#file-uploads-multer) set (without one they are `undefined`). Nest runs
+the global, controller and handler pipes on them, then their own, with `metadata.type`
+`custom`. `@UploadedFile('x')` reads `req.x`, which multer never sets: only
+`@UploadedFile()` and `@UploadedFile('file')` are accepted. Their own pipes may be any
+of the above or `ParseFilePipe`: the class, `new ParseFilePipe({ validators,
+fileIsRequired, errorHttpStatusCode })`, or `new ParseFilePipeBuilder()` with
+`addMaxSizeValidator({ ... })`, `addFileTypeValidator({ ... })` and `addValidator(new
+...)` and then `build({ fileIsRequired, errorHttpStatusCode })`. The validators are
+`new MaxFileSizeValidator({ maxSize, message, errorMessage })` (a finite number, strings)
+and `new FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })`.
+Refused there, each at its node:
+
+- `FileTypeValidator` without `skipMagicNumbersValidation: true`: it detects the type
+  from the file's bytes with the file-type package (magic numbers for some 200 formats,
+  inflating ZIP and gzip members), which is not ported. With
+  `skipMagicNumbersValidation: true` it matches the type the client sent, which is.
+- a `fileType` that is a regular expression, or a string with characters other than
+  letters, digits, `/`, `-`, `_`, space, `.` and `|` (`String.prototype.match` reads it as
+  a regular expression; those are matched as it does, `.` as any character but a line
+  terminator, `|` as alternatives);
+- `errorMessage` or `message` as a function, `exceptionFactory`, a validator class of
+  the application, and options a validator does not have.
+
+The differences of `@nestjs/common` 12.7.0 are modelled: an empty `fileType` matches
+nothing, and files grouped by field (`FileFieldsInterceptor`) are validated one by one
+(before, the object is given to each validator as one file).
+
 **Custom parameter decorators**: `const CurrentUser =
 createParamDecorator((data, ctx) => ...)` in a file of the application, used as
 `@CurrentUser()`, `@CurrentUser('email')` (`data` is an optional string literal) or with
@@ -1527,6 +1556,7 @@ checks two things where the package is used:
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
 | `@nestjs/swagger` | `>=12.1.2 <13.0.0` | `SwaggerModule.setup()`'s answers and swagger-ui-dist's files, computed at build time ([Swagger setup](#swagger-setup)); its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
+| `@nestjs/platform-express` (file uploads, M16) | `>=12.5.0 <13.0.0` (as the core) | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0` and `type-is` `>=1.6.18 <2.0.0` (`media-typer` `>=0.3.0 <0.4.0`), as multer loads them | `FileInterceptor(name, options?)`, `FilesInterceptor(name, maxCount?, options?)`, `FileFieldsInterceptor([{ name, maxCount? }], options?)`, `AnyFilesInterceptor(options?)` and `NoFilesInterceptor(options?)` in `@UseInterceptors()`, with literal names and counts and literal options `limits` (numbers, arithmetic on them), `preservePath`, `defParamCharset`, `defCharset`; `MulterModule.register(options?)`, `MulterModule.registerAsync({ imports, inject, useFactory })` and `MulterModule` by itself; files kept in memory ([file uploads](#file-uploads-multer)) |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects, or, since `d859b70`, calls methods of the class instances it injects: `inject: [ConfigService]`, `useFactory: (config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`, see [NU0005](#nu0005-unsupported-module-metadata-or-provider)), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies: `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`), `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`), each resolved from the application's file that names it | `PassportModule` imported by itself, `PassportModule.register({ defaultStrategy, session, property: 'user' })` (literals; they change nothing for the guards here); strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt and passport-local, with or without a constructor, code before `super(...)`, and `super(options)` an object literal evaluated as written (passport-jwt: `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme(s)`, `fromHeader(n)`, `fromUrlQueryParameter(n)`, `fromBodyField(n)` or `fromExtractors([...])` of them, `secretOrKey` (HMAC), `ignoreExpiration`, `algorithms`, `audience`, `issuer`, `passReqToCallback`; passport-local: `usernameField`, `passwordField`, `passReqToCallback`), and their `validate(...)` (sync or async, a user, a falsy value, `[user, info]`, or a throw); `AuthGuard(name)` in `@UseGuards()`, and classes that extend it: empty, with `canActivate(context)` (calling `super.canActivate(context)`, awaited or not) and with `handleRequest(err, user, info, context, status)` (`err` and `info` may be tested, thrown again — also `throw err \|\| new X()` — compared with `instanceof`, and passed to `super.handleRequest(...)`; `context` only passed on to it); `req.user` and `req.authInfo`. Other strategies (OAuth, API keys, `passport-strategy`'s `Strategy`), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, `property` other than `'user'`, `secretOrKeyProvider`, `jsonWebTokenOptions`, an application function as `jwtFromRequest`, `callbackArity`, and replacing `getRequest`, `getResponse`, `getAuthenticateOptions`, `logIn` or `options` of `AuthGuard()` (NU0007) are NU0010; reading `handleRequest`'s `context` is NU0004 |
 | `@nestjs/typeorm` (M13) | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (loaded by the package; its `DataSource` is checked where it is used; the two majors send the same statements for these forms, compared at M13 T1, T2 and T3, except that 1.x throws a `TypeORMError` for an `undefined` or `null` where value that 0.3.x leaves out, that `whereInIds()` of one id (the row `save()` loads and updates, `update(id)`, `delete(id)`) is `= $n` in 1.x and `IN ($n)` in 0.3.x, and that 0.3.x writes the names into the statement of `hasTable()` (migrations), and, in query builders (M13 T4), that 0.3.x lists the columns `select()` names in the entity's column order (1.x in the order they were named) and writes an `ORDER BY` of a selection's alias without quotes (1.x quotes it): the binary does what the installed major does), `pg` `>=8.21.0 <9.0.0` (loaded by typeorm; 8.21.0 difftested at M13 T2): the binary talks to Postgres itself, as node-pg does | `TypeOrmModule.forRoot(options)` (with `@nestjs/config`, no `process.env` read in the options: they run where the module is defined) and `TypeOrmModule.forRootAsync({ imports, inject, useFactory })`, once per application, with `type: 'postgres'`, `url` (`postgres://user:password@host:port/database`, no query parameters) or `host`, `port`, `username`, `password`, `database` (node-pg's defaults and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` fill what is missing), `synchronize`, `logging` and `autoLoadEntities` `false`, `entities: [User, ...]` (entity classes), `migrationsRun` (M13 T3) with `migrations: [Migration1700000000000, join(__dirname, '../migrations/*.js')]` (migration classes, or `join()` of node:path with `__dirname` and a glob of `*`, `**` and `?` resolved at build time against the compiled paths of the program's files, which must export migration classes only; a migration class has `up(queryRunner)` made of `await queryRunner.query('<SQL>')` statements and at most a literal `name` field; TypeORM's `migrations` table, the pending migrations by name in timestamp order and their records run in one transaction at startup), `retryAttempts` and `retryDelay`; `DataSource` injected by type or with `@InjectDataSource()`, and its `query(sql, parameters?)` (rows through pg-types' default parsers, `[rows, rowCount]` for `UPDATE`/`DELETE`, `QueryFailedError` with the server's message). Entity classes (M13 T2): `@Entity()`/`@Entity(name)`/`@Entity({ name })` (table names by `DefaultNamingStrategy`), `@Column`, `@PrimaryColumn`, `@PrimaryGeneratedColumn()`/`('increment')`/`('uuid')`, `@CreateDateColumn`, `@UpdateDateColumn` with the options `type`, `name`, `nullable`, `default`, `unique`, `length`, `precision`, `scale`, `comment`, `charset`, `collation` and constraint names, of the types `int`, `int2`, `int4`, `int8`, `integer`, `smallint`, `bigint`, `numeric`, `decimal`, `real`, `float4`, `float8`, `double precision`, `varchar`, `character varying`, `char`, `character`, `text`, `uuid`, `boolean`, `bool`, `timestamp`, `timestamptz`, `timestamp with/without time zone`, `date`, `json`, `jsonb` (or the type `string`/`number`/`boolean`/`Date` gives), `@ManyToOne`/`@OneToMany`/`@OneToOne(() => Entity, inverse?, options?)` with `nullable`, `onDelete`, `onUpdate`, `cascade`, `orphanedRowAction`, `deferrable`, `createForeignKeyConstraints`, `@JoinColumn({ name })`, and `@Index`/`@Unique`/`@Check` with literal arguments; `TypeOrmModule.forFeature([User, ...])` and `@InjectRepository(User)`; the repository's `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy` with `select` (an object), `where` (an object or an array of them; on a relation, a find operator compares its join column), `order` (`'ASC'`/`'DESC'`/`1`/`-1` or `{ direction, nulls }`), `skip`, `take`, and the operators `In`, `Not`, `IsNull`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or` (the SQL is TypeORM's, without joins; rows become instances of the entity class as TypeORM hydrates them; `EntityNotFoundError`, `EntityPropertyNotFoundError` and `TypeORMError` texts are exact). Writes (M13 T3): `create()` and `create(plain)` (an instance of the entity class as `new` makes it, with the fields `useDefineForClassFields` defines, then the plain object's columns), `merge(entity, ...plains)`, `save(entity)` of one entity or plain object (the row loaded by its primary key, the changed columns compared as TypeORM compares them, then `INSERT ... RETURNING` of generated, default and date columns or `UPDATE` of the changed columns with `CURRENT_TIMESTAMP` for the update date column, between `START TRANSACTION` and `COMMIT`, `ROLLBACK` on failure; nullable columns left `undefined` become `null` and the returned values are merged into the same object), `insert(values)` (`InsertResult`), `update(criteria, values)` (`UpdateResult`, `undefined` values left out) and `delete(criteria)` (`DeleteResult`) with an id, an array of ids or an object of columns (values or find operators) as criteria; values written as TypeORM's `preparePersistentValue()` makes them (`design:type` Boolean columns as `1`/`0`, json as `JSON.stringify()`, a `Date` of a `date` column as its local date). Query builders (M13 T4): `repository.createQueryBuilder(alias?)` (the alias defaults to the class name) and on it `select()`/`addSelect()` (strings and arrays of strings, with an alias), `where()`/`andWhere()`/`orWhere()` with condition strings and their parameters, `setParameter()`/`setParameters()`, `innerJoin()`/`leftJoin('alias.relation', 'joined', condition?, parameters?)` of the main alias's many-to-one, one-to-many and one-to-one relations, `orderBy()`/`addOrderBy()` (with `NULLS FIRST`/`LAST`, or an object), `skip()`/`take()` (with joins TypeORM's two queries: the page's distinct primary keys over the query as a subquery, then the rows of those entities), `limit()`/`offset()`, `getMany()`, `getOne()`, `getCount()`, `getManyAndCount()` (the count skipped when the page tells the total, as `lazyCount()` does), `getRawMany()`, `getRawOne()`; `insert().values(object or array).orIgnore().execute()` (`InsertResult`, generated values merged into the value objects by row, `ON CONFLICT DO NOTHING`), `update(Entity?, values?).set(values).where(...).execute()` (`UpdateResult`) and `delete().where(...).execute()` (`DeleteResult`). The SQL is TypeORM's: property names become `"alias"."column"` as its `replacePropertyNamesForTheWholeQuery()` regular expression finds them, `:name` becomes `$n` in the order of appearance (a name used again gets its number again) and `:...list` one parameter per element; `TypeORMError` texts (parameter keys, order directions, numeric inputs, unknown aliases and relations, empty write criteria) and `EntityPropertyNotFoundError`/`UpdateValuesMissingError` are exact. Written in the call: another `type`, `synchronize`/`logging`/`autoLoadEntities` other than `false`, `entities` entries that are no entity classes (glob paths, schemas), `ssl`, `extra`, `name`, any other option, `useClass`/`useExisting`, `dataSourceFactory`, `extraProviders`, `forFeature()`/`@InjectRepository()` of anything but an entity class (custom repositories) or with a data source name, `@InjectDataSource(name)`, a second `forRoot[Async]()`, the other exports of typeorm (`EntityManager`, `Raw`, `Any`, ...), the other methods of the query builders (`leftJoinAndSelect`, `innerJoinAndSelect`, `groupBy`, `having`, `setLock`, `from`, `into`, `orUpdate`, `returning`, `getQuery`, `stream`, ...) and functions (subqueries, `Brackets` factories) or spreads as their arguments and the other repository methods (`upsert`, `softDelete`, `restore`, `remove`, `increment`, `preload`, ...) are NU0010, as are `migrationsRun` other than a boolean, `migrations` entries that are paths (TypeORM reads them relative to the working directory), `join(__dirname, ...)` in an ECMAScript module (no `__dirname`) or with a glob using braces or brackets, migration files that export anything else, and migration classes whose `up()` does anything else (parameters, other calls, conditions) or that have other fields with values, a constructor, static members or a base class, and so is, on an entity class, anything else: methods, accessors, a constructor, static members, a base class, other decorators (class-transformer's, class-validator's) and options (`eager`, `lazy`, `select`, `array`, `enum`, `transformer`, `referencedColumnName`, ...), other column types, `@DeleteDateColumn`, `@VersionColumn`, `@ManyToMany`, `@RelationId`, a column whose type TypeORM cannot guess, an entity without a primary column, relations to an entity with a composite primary key; what a factory returns is checked when the data source is created ([Known differences](#known-differences)) |
@@ -1710,6 +1740,9 @@ behavioural change against real Nest 12.5.0, 12.6.0 and 12.6.3 on Node 26.15.0:
 | --- | --- | --- | --- |
 | `@nestjs/core` 12.6.1 | an `exclude` path of `app.setGlobalPrefix()` that ends with `/` (or is empty) is matched as written, so `'health/'` excludes no route | yes (`difftest/apps/bootstrap`'s `'Mixed/Case/'`: 2 cases differ at 12.5.0 and 12.6.0) | NU0006 at the entry (above) |
 | `@nestjs/swagger` 12.1.3 | `getSchemaPath(X)` throws a TypeError when the class is defined if X's first-written `@ApiSchema()` has no options; `refs(x)` if `x` is null or undefined | yes, in decorator arguments | NU0010 at the argument (below); calls of classes whose `@ApiSchema()` takes an object literal, of classes without one, of strings, and `refs()` of classes are accepted |
+| `@nestjs/platform-express` 12.6.1 | multer's body may hold `__proto__` (an own key of the null-prototype body) and `constructor[prototype]`; a `NaN` `parts`, `fieldNestingDepth` or `fieldArrayIndexLimit` limit is passed to multer (which refuses it when the interceptor is created) | yes | modelled: the installed release decides (`crates/nest-ultrafast-runtime/tests/multer.rs` against 12.5.0) |
+| `@nestjs/platform-express` 12.7.0 | `fieldNestingDepth` defaults to 32 (5 from 12.7.0); a file name with a NUL character is accepted (`Invalid file name` from 12.7.0); a route's `NaN` limit replaces the module's | yes | modelled, as above |
+| `@nestjs/common` 12.7.0 | `ParseFilePipe` gives files grouped by field to each validator as one file; an empty `fileType` matches every type | yes | modelled, as above |
 | `@nestjs/common` 12.6.0 | `@Res()` of an overriding method inherits the `passthrough` of the method it overrides (real Nest 12.5.0 sends the return value, 12.6.0 leaves the response to the handler) | no: a parameter decorator on a method that is not a route handler is NU0001, a decorated method of a base class NU0007 | nothing to refuse |
 | `@nestjs/core` 12.6.0 | the response object a custom parameter decorator returns goes through its pipes (`ParseIntPipe` answers 400 at 12.5.0) | no: a decorator made with `createParamDecorator` reads only `getRequest()` and `request.res` is NU0004 | nothing to refuse |
 | `@nestjs/common` 12.6.0 | `normalizePath()` of a path starting with `{/` made the group required | no: only `RouterModule` calls it (unsupported), and controller/route paths starting with `{/` route alike at 12.5.0 (and optional groups are NU0002) | nothing to refuse |
@@ -1717,10 +1750,11 @@ behavioural change against real Nest 12.5.0, 12.6.0 and 12.6.3 on Node 26.15.0:
 The rest of the 12.5.0 to 12.6.2 changes are microtask scheduling inside Nest's
 pipeline or features the subset refuses (versioning, `routeConflictPolicy`,
 `StreamableFile`, the other pipes, JSON logger options), and swagger 12.1.3 changed only
-the metadata its decorators record (no request reads it). Two more facts for M16's
-later parts: `@nestjs/platform-express` 12.6.1 added multer's `__proto__[x]` field-name
-check (400 `Invalid field name`) and defaulted NaN limits, and 12.7.x lowered
-`fieldNestingDepth` from 32 to 5. The `floor` job of `.github/workflows/drift.yml` runs
+the metadata its decorators record (no request reads it). The multer differences of
+`@nestjs/platform-express` 12.6.1 and 12.7.0 (rows above) are reproduced for the
+installed release rather than refused: each is one check or one constant
+(`crates/nest-ultrafast-runtime/tests/multer.rs` compares them with 12.5.0, 12.6.3 and
+12.7.2 given as `NEST_ULTRAFAST_MULTER_ORACLE`). The `floor` job of `.github/workflows/drift.yml` runs
 the whole difftest in both modes at the four floor releases every day; there an app the
 check refuses only for a release before a fix is left out and named
 (`scripts/ci/drift.mjs`), and any other difference turns it red. Measured locally at
@@ -1893,6 +1927,47 @@ nest-ultrafast: Environment variable "BAD" in ".env" contains a NUL character
 
 (the package's own message; a file that exists but cannot be read gives ``reading the
 env file .env: <the system's error>``).
+
+<a id="file-uploads-multer"></a>
+### File uploads (multer)
+
+`@nestjs/platform-express`'s interceptors run multer 2.5.0 with its memory storage over
+busboy 1.6.0, ported (`crates/nest-ultrafast-runtime/src/packages/multer`): which
+requests are multipart (type-is), busboy's parser (boundaries, header blocks, parameters
+and their charsets, RFC 5987 `filename*`, the latin1 default for parameters,
+`preservePath`, truncation and every limit), multer's checks (files per field,
+`fieldNameSize`, nesting and array-index limits) and its `req.body` (append-field, a
+null-prototype object; Nest closes array gaps), the file objects (`fieldname`,
+`originalname`, `encoding`, `mimetype`, `buffer`, `size`, in that order), and Nest's
+mapping of the errors: 413 `File too large`, 400 for the other limits (`Too many files`,
+`Unexpected file field - <field>`, `Field name missing`, ...), 400 `Multipart: Boundary
+not found`, `Multipart: Unexpected end of form`, `Multipart: Malformed part header`, 415
+`Unsupported content type` (a `multipart/*` type other than `form-data`), and a 500 for a
+malformed `Content-Type` parameter. `crates/nest-ultrafast-runtime/tests/multer.rs`
+compares busboy's events with busboy in Node on 3,607 generated bodies (malformed ones
+included), and whole uploads with multer and Nest's code on 2,400 requests.
+
+Each interceptor call makes a class of its own (Nest's `mixin()`), created in the module
+of the controller that uses it with that module's `MULTER_MODULE_OPTIONS`: what
+`MulterModule.register(options)` holds (evaluated where the module is defined, like any
+value of the application) or `registerAsync()`'s `useFactory` returns, read when the
+interceptor is created. Located NU0010s:
+
+- `dest` and `storage` (disk storage writes files; storage engines are application
+  code), `fileFilter`, `streamHandler`, `limits` as a function of the request, in an
+  interceptor's options or in `register()`'s object;
+- an interceptor option that is not a literal (a limit must be a number, or arithmetic
+  on numbers, the build can compute), an unknown option or limit, a field name or
+  `maxCount` that is not a literal;
+- `registerAsync()` with `useClass` or `useExisting`, or without `useFactory`;
+- an interceptor made by these functions as a guard or pipe, or given to
+  `useGlobalInterceptors()`.
+
+Options a `registerAsync()` factory returns are read when the interceptor is created: a
+`dest`, `storage`, `fileFilter`, a `limits` function, a limit that is no number or that
+multer refuses (`Expected limits.x to be a non-negative integer or Infinity`), or an
+options value that is no plain object stops the application at startup with
+`nest-ultrafast does not support ...` naming it.
 
 ## NU0011: no lowering yet
 
@@ -2089,6 +2164,17 @@ the source code does not show it:
   forms whose document would depend on it are refused, [Swagger setup](#swagger-setup)).
   File names are found without ASCII case on macOS (as APFS does for Node) and exactly
   elsewhere.
+
+- **A few malformed multipart bodies depend on how Node's reads split them.** busboy
+  parses what each read of the socket gives it; the binary parses the body as one read,
+  which is what busboy does when a body arrives in one piece. Well-formed bodies and the
+  usual malformed ones answer alike however they are split; a body whose boundary line is
+  followed by a lone `-` or `\r` and then another boundary, or with parts after the
+  closing delimiter in a later read, can end differently in Node when the split falls
+  there. A file part after the closing delimiter that never ends keeps Node's request
+  open forever; the binary answers a 500 and logs `nest-ultrafast does not support ...`.
+  When a handler's pipe rejects the upload, Nest's memory storage deletes
+  `file.buffer` of the uploaded files; nothing the response shows.
 
 - **`JwtService` refuses keys it does not reproduce.** A secret that is a PEM key (a
   string containing `-----BEGIN`, which Node would read as an RSA or EC key), a secret
