@@ -1643,8 +1643,10 @@ check refuses only for a release before a fix is left out and named
 engine --pin @nestjs/core@12.5.0 --pin @nestjs/common@12.5.0 --pin
 @nestjs/platform-express@12.5.0 --pin @nestjs/swagger@12.1.2`): `bootstrap` refused for
 its `'Mixed/Case/'` (the only refusal), 4,327/4,327 cases in the other 53 apps, wiring
-16/16, observe 6/6, startup 68/68, logs 10/10, the runtime's port tests green;
-`shutdown.mjs` is left out with its app (no file of Nest's lifecycle hooks or
+16/16, observe 6/6, startup 68/68, logs 10/10, the runtime's port tests green; the
+same with `--mode native` gives the same numbers (4,327/4,327 in 53 apps, wiring 16/16,
+observe 6/6, startup 68/68, logs 10/10), and the drift at the latest releases stays green
+in both modes (4,383/4,383 in 54 apps each, all six suites); `shutdown.mjs` is left out with its app (no file of Nest's lifecycle hooks or
 `nest-application*.js` changed between 12.5.0 and 12.6.2). The negative control in the
 same tree: with the refusal turned off, `bootstrap` matches 54/56 at 12.5.0 and at 12.6.0
 (the two `'Mixed/Case/'` cases fail), and 56/56 at 12.6.1 with it on.
