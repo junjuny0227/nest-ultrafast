@@ -395,15 +395,29 @@ Node runs once.
   after `await app.listen()` runs before any request is served, because the bootstrap
   holds the realm as Node's loop would be busy with it. After the entry function settles,
   the process serves until it is stopped.
-- **ExceptionsZone.** In Nest a synchronous method of the application that throws is
-  logged by `ExceptionHandler` and ends the process with status 1, or is rethrown under
-  `abortOnError: false` (`createExceptionZone` in `nest-factory.js`). In the subset only
-  values computed at startup can throw there (a `trust proxy` address proxy-addr refuses, a
-  `limit` bytes cannot read); the binary refuses the start with its own line as a rejection
-  of the bootstrap, not through an ExceptionsZone: status 1 without a `.catch()` handler as
-  in Nest, but a `.catch()` handler still runs, and an application `try`/`catch` under
-  `abortOnError: false` does not continue. Moving these refusals (and a provider that throws
-  in `NestFactory.create()`) into an ExceptionsZone-like exit 1 is open work.
+- **ExceptionsZone** (M16). In Nest, `NestFactory.create()` (`ExceptionsZone.asyncRun`
+  around the scan and the instances) and every synchronous method of the application (the
+  exception proxy, `createExceptionZone` in `nest-factory.js`) run in a zone: a throw is
+  logged by `ExceptionHandler`, `Logger.flush()` writes what `bufferLogs` kept, and the
+  teardown is `process.exit(1)`, so no `catch` and no `.catch()` handler of the application
+  runs; under `abortOnError: false` the teardown rethrows. The binary mirrors it in
+  `runtime/src/boot.rs` (`zoned`, `exceptions_zone`): the frontend passes the option's
+  value (IR `abortOnError`, LIR `noAbortOnError`), every `Op::Boot` of a method of Nest's
+  application and `app.useLogger()`/`app.flushLogs()` go through the zone, and a failed
+  `NestFactory.create()` (`di::CreateError`, which keeps the error a constructor or factory
+  threw) exits or rejects with that error. What Nest does not zone is not zoned: the
+  Express instance's methods (`BootCall` `express: true`), `json(options)` and
+  `cookieParser(secret)` (called before `app.use()`), `app.listen()` and `app.resolve()`
+  (async: a rejection). In the subset only values computed at startup throw in a method
+  (a `trust proxy` address proxy-addr refuses, a `limit` bytes cannot read), and the binary
+  refuses those values rather than reproducing the library's error, so its refusal cannot
+  be caught the way Nest's rethrown error is: a `try` around such a call (under
+  `abortOnError: false`, or outside the zone) is refused at build (NU0006,
+  `checkCaughtRefusals` in bootstrap.mjs, through the application's functions too).
+  Rejected alternatives: making these refusals catchable errors would need the library's
+  exact error text (V8's `TypeError` messages of proxy-addr, bytes, body-parser) for every
+  input, and treating every refusal as a plain rejection (as until M16) ran the
+  application's `.catch()` handler where Nest exits with status 1.
 - **Failed starts.** A rejection of the entry function is Node's unhandled rejection
   (status 1), or what the `.catch()` handler does.
 

@@ -1102,18 +1102,31 @@ than for its settings (`typeof instance.set`, `instance.use()`, `instance.get()`
 HTTP adapter itself (`const adapter = app.getHttpAdapter()`, `getHttpServer()`), a parser
 type other than the four, a `type`, `verify` or `reviver` option, a static path not known
 when the application is built, a `prefix` with path-to-regexp syntax, and Fastify's
-`useStaticAssets(options)` form. In Nest, a synchronous method of the application that
-throws is logged by `ExceptionHandler` and ends the process (or is rethrown with
-`abortOnError: false`). Among the methods above, only values computed at startup throw:
-a `trust proxy` address or range proxy-addr refuses, a `limit` bytes cannot read, a
-`parameterLimit`/`depth`/`defaultCharset` body-parser refuses, an `etag` or `query parser`
-value Express does not know. The binary refuses the start there with its own line naming
-the error, but not through Nest's ExceptionsZone: the refusal rejects the bootstrap, so
-without a `.catch()` handler the start ends with status 1 as in Nest, while a `.catch()`
-handler runs (Nest exits 1 without running it), and under `abortOnError: false` an
-application `try`/`catch` around the call does not get to continue (Nest rethrows to it).
-Both are known differences of a failed start (see Known differences). `app.get()` of a token no module
-provides is NU0009 at build time.
+`useStaticAssets(options)` form. In Nest, `NestFactory.create()` and every synchronous
+method of the application run in its ExceptionsZone: a throw there is logged by
+`ExceptionHandler`, the lines `bufferLogs` kept are flushed, and the process ends with
+status 1 before any `catch` or `.catch()` handler of the application runs; under
+`abortOnError: false` the error is rethrown to the application instead. Since M16 the
+binary does the same, for both values of `abortOnError` (the value is read from the
+options): a constructor or factory that throws in `NestFactory.create()`, and a method of
+the application refused at startup (among the methods above, only values computed at
+startup throw: a `trust proxy` address or range proxy-addr refuses, a `limit` bytes cannot
+read, a `parameterLimit`/`depth`/`defaultCharset` body-parser refuses, an `etag` or `query
+parser` value Express does not know). It writes its own line naming the error instead of
+Nest's `ExceptionHandler` entry, flushes the kept lines, and then exits with status 1, or
+rejects with the error (under `abortOnError: false`, the error a constructor or factory
+threw reaches the application's `catch` as in Nest). What runs outside the zone is not
+zoned in the binary either: the Express instance's `set()` and `use()`, and `json(options)`
+or `cookieParser(secret)`, which the code calls before `app.use()`, reject the bootstrap
+(the `.catch()` handler runs, nothing kept is flushed). `difftest/apps/zone-abort`,
+`zone-rethrow`, `zone-abort-plain` and `zone-rethrow-plain` (with and without `bufferLogs`
+and a `.catch()` handler) compare all of it in `difftest/startup.mjs`. The binary's
+refusal of such a value cannot be caught like Nest's throw, so a `try` (with a `catch` or a
+`finally`) around such a call, directly or through functions of the application, is
+NU0006 at the call: under `abortOnError: false` for `app.set()`, `app.useBodyParser()` with
+options and `app.use()` with a path, whatever `abortOnError` is for the Express instance's
+`set()`/`use()` and for `json(options)` (and `urlencoded()`, `text()`, `raw()`) inside
+`app.use()`. `app.get()` of a token no module provides is NU0009 at build time.
 
 The first one's help says why: ``only `const`s of literals and `process.env` reads (and
 of functions) are supported yet: this value is computed by code nest-ultrafast does not
@@ -2452,20 +2465,16 @@ the source code does not show it:
   and goes on (Nest's handler would fail with that error).
 - **The stack an application's logger gets** (M15): `logger.error(message, e.stack)` of
   a caught error passes the stack without V8's frames, as the binary prints it.
-- **A start that fails while `NestFactory.create()` creates the instances, with a
-  `.catch()` handler** (since 0.3.0, not difftested). Under Nest's default `abortOnError:
-  true`, a constructor or factory that throws there makes Nest log the error and exit
-  with status 1 without running the handler; the binary runs the handler and exits with
-  its status and its lines. Starts that fail later (a lifecycle hook, the port, the host,
-  the statements after `listen()`) are the same in both and difftested.
-- **An application method that throws at startup** (M15). A value computed at startup that
-  Express or a parser refuses (a `trust proxy` address, a `limit`, a parser option, an
-  `etag` or `query parser` value) makes the synchronous `app.*` call throw in Nest, where
-  its ExceptionsZone logs `ExceptionHandler` and exits with status 1 without running a
-  `.catch()` handler, or rethrows to the application under `abortOnError: false`. The
-  binary refuses the start with its own line as a rejection of the bootstrap: the same
-  status 1 without a handler, but a `.catch()` handler runs, and under `abortOnError: false`
-  the application's `try`/`catch` does not continue the start.
+- **Nest's `ExceptionHandler` entry with the application's own logger** (M16). When
+  `NestFactory.create()` or a method of the application throws (Nest's ExceptionsZone),
+  Nest's `ExceptionHandler` logs the error object; with the application's own logger set
+  (`app.useLogger(app.get(AppLogger))`), that logger's `error()` gets it. The binary does
+  not hand an error object to it: it writes ``nest-ultrafast: Nest's `ExceptionHandler`
+  entry is not reproduced with the application's own logger, which Nest gives the error
+  object`` and its own line on stderr instead, then goes on as the zone does (status 1, or
+  the rethrow). Until M16, a start that failed in `NestFactory.create()` or in a method of
+  the application ran the `.catch()` handler and dropped the lines `bufferLogs` kept: it
+  now ends as Nest's ExceptionsZone does (`difftest/apps/zone-*`).
 - **What a failed start writes besides the application's lines** (since 0.3.0). The binary
   writes its own lines on stderr: `nest-ultrafast: listening on port <n>` when it listens,
   and a line saying why a start failed (`nest-ultrafast: Address already in use (os error
