@@ -50,6 +50,23 @@ export const FIXED_IN = {
 };
 
 /**
+ * Releases inside a supported range that changed what an application in the subset
+ * does, where the runtime reproduces the installed release instead of refusing the
+ * older one (docs/diagnostics.md, "Releases before a fix"): the build reads the installed
+ * version and the runtime answers as that release does. (multer's limits and file names,
+ * @nestjs/platform-express 12.6.1 and 12.7.0, and `ParseFilePipe`, @nestjs/common 12.7.0,
+ * are modelled the same way in packages/multer.mjs and parse-file-pipe.mjs.)
+ */
+export const MODELLED_IN = {
+  // adapters/express-adapter.js: `useStaticAssets()`, which `SwaggerModule.setup()` calls
+  // for swagger-ui-dist too, wraps `express.static` in `serveFiles()`, which passes a path
+  // that is not in plain form (`isCanonicalFilePath`: a backslash, an empty, `.` or `..`
+  // segment, an escaped `/`, `\`, letter, digit or `-._~`) on to the next handler.
+  // `ServeStaticModule` mounts `express.static` itself and is not affected.
+  serveFiles: { specifier: '@nestjs/platform-express', version: '12.7.0' },
+};
+
+/**
  * Nest core as a spec like a package's (packages/index.mjs): `@nestjs/core` where
  * `NestFactory` is declared, and what it runs. Express's own dependencies (qs,
  * body-parser, router, path-to-regexp, ...) float under Express's caret ranges and are

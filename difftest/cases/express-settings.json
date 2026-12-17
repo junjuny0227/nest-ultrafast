@@ -45,5 +45,20 @@
   {"name": "static: traversal is a 403 passed on as an error", "method": "GET", "path": "/static/%2e%2e/package.json"},
   {"name": "CORS after the static files: a route gets the header", "method": "GET", "path": "/text", "headers": {"origin": "https://a.example"}},
   {"name": "CORS preflight", "method": "OPTIONS", "path": "/echo", "headers": {"origin": "https://a.example", "access-control-request-method": "POST"}},
-  {"name": "a parser error comes before CORS headers? (parsers mounted before enableCors)", "method": "POST", "path": "/echo", "headers": {"origin": "https://a.example", "content-type": "application/json"}, "body": "{bad"}
+  {"name": "a parser error comes before CORS headers? (parsers mounted before enableCors)", "method": "POST", "path": "/echo", "headers": {"origin": "https://a.example", "content-type": "application/json"}, "body": "{bad"},
+  {"name": "serveFiles (platform-express 12.7.0+): an escaped letter is not served (Nest 404 at 12.7+, the file before)", "method": "GET", "path": "/static/h%65llo.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): an escaped first letter", "method": "GET", "path": "/static/%68ello.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): an escaped dot", "method": "GET", "path": "/static/hello%2etxt"},
+  {"name": "serveFiles (platform-express 12.7.0+): HEAD with an escaped upper-case dot", "method": "HEAD", "path": "/static/hello%2Etxt"},
+  {"name": "serveFiles (platform-express 12.7.0+): an empty segment", "method": "GET", "path": "/static//hello.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): an empty segment before a directory", "method": "GET", "path": "/static//docs/"},
+  {"name": "serveFiles (platform-express 12.7.0+): a dot segment", "method": "GET", "path": "/static/./hello.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): a dot-dot segment inside the root", "method": "GET", "path": "/static/docs/../hello.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): an escaped slash", "method": "GET", "path": "/static/docs%2Findex.html"},
+  {"name": "serveFiles (platform-express 12.7.0+): an escaped tilde on a missing file", "method": "GET", "path": "/static/%7Ehello.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): POST of an escaped path goes on either way", "method": "POST", "path": "/static/%68ello.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): control: an escape in the query string does not count", "method": "GET", "path": "/static/hello.txt?q=%2e%2e//x"},
+  {"name": "serveFiles (platform-express 12.7.0+): control: an escaped space is plain (a missing file)", "method": "GET", "path": "/static/hello%20.txt"},
+  {"name": "serveFiles (platform-express 12.7.0+): control: a directory with its trailing slash is plain", "method": "GET", "path": "/static/docs/"},
+  {"name": "serveFiles (platform-express 12.7.0+): control: a directory without it redirects", "method": "GET", "path": "/static/docs"}
 ]

@@ -130,15 +130,22 @@ pub fn register(options: Vec<Options>, global_prefix: &str) -> Vec<Box<dyn Layer
 
 /// `app.useStaticAssets(path, options)` of Nest's Express adapter:
 /// `app.use([options.prefix, ]express.static(path, options))`, with `rootPath` as the
-/// path and `serveRoot` as the prefix.
-pub fn express_static(options: &Options) -> Box<dyn Layer> {
+/// path and `serveRoot` as the prefix; from `@nestjs/platform-express` 12.7.0 on
+/// (`serve_files`), `express.static` wrapped in `serveFiles()`.
+pub fn express_static(options: &Options, serve_files: bool) -> Box<dyn Layer> {
     let mount = options.serve_root.clone().filter(|s| !s.is_empty());
-    Box::new(Static::new(options, mount, options.root_path.resolve()))
+    let mut layer = Static::new(options, mount, options.root_path.resolve());
+    layer.plain_paths_only = serve_files;
+    Box::new(layer)
 }
 
 /// `express.static(root, options)`, mounted with `app.use([mount, ]...)`.
 struct Static {
     mount: Option<String>,
+    /// `serveFiles(express.static(...))` of `@nestjs/platform-express` 12.7.0 and later:
+    /// a request whose path is not in plain form ([`is_plain_file_path`]) goes on to the
+    /// next handler before `express.static` sees it.
+    plain_paths_only: bool,
     fallthrough: bool,
     redirect: bool,
     send: SendOptions,
@@ -148,6 +155,7 @@ impl Static {
     fn new(options: &Options, mount: Option<String>, root: String) -> Static {
         Static {
             mount,
+            plain_paths_only: false,
             fallthrough: options.fallthrough,
             redirect: options.redirect,
             send: SendOptions {
@@ -173,14 +181,18 @@ impl Static {
     }
 
     /// `express.static(root, options)` over the files the build packed into the binary.
+    /// `serve_files`: through Nest's `useStaticAssets()` of `@nestjs/platform-express`
+    /// 12.7.0 or later ([`Static::plain_paths_only`]).
     fn virtual_files(
         options: &Options,
         mount: Option<String>,
         root: String,
         files: swagger::VirtualDir,
+        serve_files: bool,
     ) -> Static {
         let mut layer = Static::new(options, mount, root);
         layer.send.files = Some(files);
+        layer.plain_paths_only = serve_files;
         layer
     }
 }
@@ -194,6 +206,10 @@ impl Layer for Static {
                 None => return Flow::Next,
             },
         };
+        // `serveFiles()`: `if (!isCanonicalFilePath(getPathname(req.url))) return next();`
+        if self.plain_paths_only && !is_plain_file_path(pathname(&url)) {
+            return Flow::Next;
+        }
         if request.method != "GET" && request.method != "HEAD" {
             if self.fallthrough {
                 return Flow::Next;
@@ -301,6 +317,40 @@ fn html_document(title: &str, body: &str) -> String {
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{title}</title>\n</head>\n<body>\n<pre>{body}</pre>\n</body>\n</html>\n"
     )
+}
+
+/// `isCanonicalFilePath(path)` of `@nestjs/platform-express` 12.7.0 and later, for the
+/// path of `req.url` as the mount left it (not decoded): false with a backslash; with a
+/// `%XX` escape (two hex digits, either case) of `/`, `\`, an ASCII letter or digit, `-`,
+/// `.`, `_` or `~`; or with a segment after the leading `/` that is `.`, `..` or empty
+/// (an empty last segment, a directory's trailing slash, is plain).
+pub fn is_plain_file_path(path: &str) -> bool {
+    if path.contains('\\') {
+        return false;
+    }
+    let bytes = path.as_bytes();
+    for (at, _) in path.match_indices('%') {
+        // Only ASCII bytes are hex digits, so bytes decide as JavaScript's UTF-16 units do.
+        let (Some(&high), Some(&low)) = (bytes.get(at + 1), bytes.get(at + 2)) else {
+            continue;
+        };
+        let (Some(high), Some(low)) = ((high as char).to_digit(16), (low as char).to_digit(16))
+        else {
+            continue;
+        };
+        let code = (high * 16 + low) as u8;
+        if code == b'/'
+            || code == b'\\'
+            || code.is_ascii_alphanumeric()
+            || matches!(code, b'-' | b'.' | b'_' | b'~')
+        {
+            return false;
+        }
+    }
+    let segments: Vec<&str> = path.split('/').collect();
+    segments.iter().enumerate().skip(1).all(|(index, segment)| {
+        !((segment.is_empty() && index < segments.len() - 1) || *segment == "." || *segment == "..")
+    })
 }
 
 /// The path of a request target (`parseurl(req).pathname`).
@@ -466,6 +516,36 @@ mod tests {
         assert_eq!(strip_mount("/assets", "/assets?x").as_deref(), Some("/?x"));
         assert_eq!(strip_mount("/assets", "/assetsx"), None);
         assert_eq!(strip_mount("/assets", "/as"), None);
+    }
+
+    /// The cases of `isCanonicalFilePath` (@nestjs/platform-express 12.7.2), each as
+    /// Node answers it.
+    #[test]
+    fn plain_file_paths_like_serve_files() {
+        for path in [
+            "/",
+            "/a.txt",
+            "/dir/",
+            "/a%20b.txt",
+            "/%E2%82%AC.txt",
+            "/a%2",
+            "/a%zz",
+            "/a%",
+            "/%25",
+            "/%2G%",
+            "/...",
+            "/.a",
+            "/a..b",
+            "*",
+        ] {
+            assert!(is_plain_file_path(path), "{path}");
+        }
+        for path in [
+            "//a.txt", "/a//b", "/./a", "/a/.", "/a/..", "/../a", "/a\\b", "/%2f", "/%2F", "/%5c",
+            "/%61.txt", "/a%2etxt", "/%2D", "/%5F", "/%7e", "/%30", "/%5A", "/%7A",
+        ] {
+            assert!(!is_plain_file_path(path), "{path}");
+        }
     }
 
     #[test]

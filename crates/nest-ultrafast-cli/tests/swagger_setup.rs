@@ -149,6 +149,47 @@ fn a_custom_swagger_ui_path_is_refused() {
     );
 }
 
+/// What `setup()` registers after `app.listen()` sits behind Nest's router and 404 handler
+/// in Express; the build refuses a call it sees running after one: later in the same
+/// block, in the callback of `app.listen()`, or in a function called after it.
+#[test]
+fn setup_after_listen_is_refused() {
+    const SETUP: &str =
+        "SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, config));";
+    let message = |listen: &str| {
+        format!(
+            "`SwaggerModule.setup()` after `app.listen()` ({listen}) is not supported: Nest has mounted its router and its 404 handler by then, so Express would put what `setup()` registers after them; call it before `app.listen()`"
+        )
+    };
+    assert_refused(
+        "swagger-setup-after-listen",
+        &format!("{CONFIG}  await app.listen(3001);\n  {SETUP}\n"),
+        "src/main.ts:9:3",
+        &message("src/main.ts:8:9"),
+    );
+    assert_refused(
+        "swagger-setup-listen-callback",
+        &format!("{CONFIG}  await app.listen(3001, () => {{\n    {SETUP}\n  }});\n"),
+        "src/main.ts:9:5",
+        &message("src/main.ts:8:9"),
+    );
+    assert_refused(
+        "swagger-setup-helper-after-listen",
+        &format!(
+            "{CONFIG}  const docs = () => {{\n    {SETUP}\n  }};\n  await app.listen(3001);\n  docs();\n"
+        ),
+        "src/main.ts:9:5",
+        &message("src/main.ts:11:9"),
+    );
+    // The same helper called before `app.listen()` is accepted.
+    let (success, stderr) = check(
+        "swagger-setup-helper-before-listen",
+        &format!("{CONFIG}  const docs = () => {{\n    {SETUP}\n  }};\n  docs();\n"),
+        None,
+    );
+    assert!(success, "{stderr}");
+}
+
 /// The swc builder emits other JavaScript than the build-time run's (tsc's), and the
 /// webpack builder bundles it: `setup()` is refused there, and so is the plugin with webpack.
 #[test]

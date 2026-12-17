@@ -246,8 +246,13 @@ impl VirtualDir {
     }
 }
 
-/// The Express layers of a setup, in its order.
-pub fn layers(setup: &Setup, assets: Option<&Arc<Assets>>) -> Result<Vec<Box<dyn Layer>>, String> {
+/// The Express layers of a setup, in its order; `serve_files`: the installed
+/// `@nestjs/platform-express` wraps the static mount in `serveFiles()` (12.7.0 and later).
+pub fn layers(
+    setup: &Setup,
+    assets: Option<&Arc<Assets>>,
+    serve_files: bool,
+) -> Result<Vec<Box<dyn Layer>>, String> {
     let mut out: Vec<Box<dyn Layer>> = Vec::new();
     for layer in &setup.layers {
         match layer {
@@ -275,6 +280,7 @@ pub fn layers(setup: &Setup, assets: Option<&Arc<Assets>>) -> Result<Vec<Box<dyn
                     Some(mount.clone()),
                     root,
                     files,
+                    serve_files,
                 )));
             }
         }

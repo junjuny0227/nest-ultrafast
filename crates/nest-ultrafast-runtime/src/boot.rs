@@ -74,6 +74,10 @@ pub struct Plan {
     pub body_parser: bool,
     /// The `app.useStaticAssets()` calls the build read, by [`Call::Static`]'s index.
     pub static_assets: Vec<serve_static::Options>,
+    /// The installed `@nestjs/platform-express` is 12.7.0 or later: its
+    /// `useStaticAssets()`, also Swagger's, passes a path that is not in plain form on
+    /// ([`serve_static::is_plain_file_path`]).
+    pub serve_files: bool,
     /// `SwaggerModule.createDocument()` and `setup()` as the build computed them.
     pub swagger: SwaggerPlan,
 }
@@ -106,6 +110,7 @@ struct State {
     raw_body: bool,
     body_parser: bool,
     static_assets: Vec<serve_static::Options>,
+    serve_files: bool,
     swagger: SwaggerPlan,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
@@ -153,6 +158,7 @@ pub fn plan(plan: Plan) {
         raw_body: plan.raw_body,
         body_parser: plan.body_parser,
         static_assets: plan.static_assets,
+        serve_files: plan.serve_files,
         swagger: plan.swagger,
         url: None,
     });
@@ -630,10 +636,15 @@ pub(crate) fn run_middleware(
 
 /// `app.useStaticAssets(path, options)` (the build read it: `index`).
 pub fn static_assets(index: u32) -> Result<Value, Thrown> {
-    let options = with(|state| Ok(state.static_assets[index as usize].clone()))?;
+    let (options, serve_files) = with(|state| {
+        Ok((
+            state.static_assets[index as usize].clone(),
+            state.serve_files,
+        ))
+    })?;
     mount(
         "`app.useStaticAssets()`",
-        Stage::Layer(serve_static::express_static(&options)),
+        Stage::Layer(serve_static::express_static(&options, serve_files)),
     )
 }
 
@@ -667,7 +678,7 @@ pub fn swagger_document(index: u32) -> Result<Value, Thrown> {
 /// `SwaggerModule.setup(path, app, document, options)`: what it registers on Express,
 /// in its order.
 pub fn swagger_setup(index: u32) -> Result<Value, Thrown> {
-    let layers = with(|state| {
+    let (layers, at) = with(|state| {
         let setup = &state.swagger.setups[index as usize];
         prefix_ran(
             state,
@@ -675,10 +686,14 @@ pub fn swagger_setup(index: u32) -> Result<Value, Thrown> {
             "SwaggerModule.setup()",
             &setup.at,
         )?;
-        swagger::layers(setup, state.swagger.assets.as_ref()).map_err(Thrown::unsupported)
+        let layers = swagger::layers(setup, state.swagger.assets.as_ref(), state.serve_files)
+            .map_err(Thrown::unsupported)?;
+        Ok((layers, setup.at.clone()))
     })?;
+    // The build refuses a call it sees after `app.listen()`; this is one it did not see.
+    let what = format!("`SwaggerModule.setup()` ({at})");
     for layer in layers {
-        mount("`SwaggerModule.setup()`", Stage::Layer(layer))?;
+        mount(&what, Stage::Layer(layer))?;
     }
     Ok(Value::Undefined)
 }

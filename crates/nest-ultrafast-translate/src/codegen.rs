@@ -901,6 +901,10 @@ fn entry_main(
     );
     line(
         w,
+        &format!("        serve_files: {},", bootstrap.serve_files),
+    );
+    line(
+        w,
         &format!(
             "        swagger: {},",
             swagger_plan_code(bootstrap.swagger.as_ref())

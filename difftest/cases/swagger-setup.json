@@ -61,5 +61,18 @@
   {"name": "app: no such cat", "method": "GET", "path": "/api/cats/9"},
   {"name": "plugin DTO: a cat without a color", "method": "POST", "path": "/api/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"Kitty\", \"age\": 2}"},
   {"name": "plugin DTO: validation still answers", "method": "POST", "path": "/api/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\": 1}"},
-  {"name": "plugin DTO: whitelist strips unknown fields", "method": "POST", "path": "/api/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"Felix\", \"age\": 4, \"color\": \"black\", \"evil\": 1}"}
+  {"name": "plugin DTO: whitelist strips unknown fields", "method": "POST", "path": "/api/cats", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"Felix\", \"age\": 4, \"color\": \"black\", \"evil\": 1}"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an escaped hyphen is not served (Nest 404 at 12.7+, the file before)", "method": "GET", "path": "/docs/swagger%2Dui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an escaped letter", "method": "GET", "path": "/docs/%73wagger-ui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an empty segment", "method": "GET", "path": "/docs//swagger-ui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: a dot segment", "method": "GET", "path": "/docs/./swagger-ui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: a dot-dot segment inside the directory", "method": "GET", "path": "/docs/nope/../swagger-ui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an escaped traversal (403 before 12.7)", "method": "GET", "path": "/docs/nope%2F..%2Fswagger-ui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: HEAD with an escaped dot", "method": "HEAD", "path": "/docs/swagger-ui%2ecss"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: a range on an escaped path", "method": "GET", "path": "/docs/favicon%2D32x32.png", "headers": {"range": "bytes=0-9"}},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an escaped name under the global prefix", "method": "GET", "path": "/api/reference/%73wagger-ui.css"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an escaped LICENSE meets the guard first", "method": "GET", "path": "/docs/LICENS%45"},
+  {"name": "serveFiles (platform-express 12.7.0+): asset: an empty segment before the init script", "method": "GET", "path": "/docs//swagger-ui-init.js"},
+  {"name": "serveFiles (platform-express 12.7.0+): control: an escape in the query string does not count", "method": "GET", "path": "/docs/swagger-ui.css?v=%2D"},
+  {"name": "serveFiles (platform-express 12.7.0+): control: an escaped space is plain (a missing file)", "method": "GET", "path": "/docs/swagger%20ui.css"}
 ]

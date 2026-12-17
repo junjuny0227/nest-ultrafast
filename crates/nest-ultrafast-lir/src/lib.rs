@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 22;
+pub const LIR_VERSION: u32 = 23;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -217,6 +217,13 @@ pub struct Bootstrap {
     /// `rootPath` is the path, `serveRoot` the prefix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub static_assets: Vec<packages::serve_static::Options>,
+    /// The installed `@nestjs/platform-express` is 12.7.0 or later: its
+    /// `useStaticAssets()` (also the one `SwaggerModule.setup()` calls) wraps
+    /// `express.static` in `serveFiles()`, which passes a path that is not in plain form
+    /// (a backslash, an empty or dot segment, an escaped `/`, `\`, letter, digit or
+    /// `-._~`) on to the next handler instead of serving it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub serve_files: bool,
     /// For an application with its own logger ([`LoggerSetting::App`]): the lines
     /// `RoutesResolver` and `RouterExplorer` write when `init()` mounts the routes, in
     /// their order (empty otherwise).

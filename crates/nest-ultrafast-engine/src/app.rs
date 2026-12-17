@@ -144,6 +144,7 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             .iter()
             .map(|options| crate::packages::serve_static::options(options.clone()))
             .collect(),
+        serve_files: bootstrap.serve_files,
         swagger: crate::packages::serve_static::swagger_plan(
             bootstrap.swagger.as_ref(),
             &program.blob,
@@ -1028,6 +1029,7 @@ mod tests {
                 no_body_parser: false,
                 no_abort_on_error: false,
                 static_assets: Vec::new(),
+                serve_files: false,
                 swagger: None,
                 route_lines: Vec::new(),
             },

@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 28;
+pub const IR_VERSION: u32 = 29;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -224,6 +224,10 @@ pub struct Bootstrap {
     /// The `app.useStaticAssets()` calls, by the index of their `boot` expression.
     #[serde(default)]
     pub static_assets: Vec<nest_ultrafast_lir::packages::serve_static::Options>,
+    /// The installed `@nestjs/platform-express` wraps `useStaticAssets()` in
+    /// `serveFiles()` (12.7.0 and later): [`nest_ultrafast_lir::Bootstrap::serve_files`].
+    #[serde(default)]
+    pub serve_files: bool,
     /// `SwaggerModule.createDocument()` and `setup()`, as the build computed them.
     #[serde(default)]
     pub swagger: Option<Swagger>,

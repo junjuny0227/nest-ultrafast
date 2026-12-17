@@ -86,6 +86,7 @@ fn program() -> Program {
             no_body_parser: false,
             no_abort_on_error: false,
             static_assets: Vec::new(),
+            serve_files: false,
             swagger: None,
             route_lines: Vec::new(),
         },

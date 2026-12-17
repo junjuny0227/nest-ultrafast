@@ -19,7 +19,7 @@ import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { ClassRef, RequestMethodRef, SWAGGER_HELP, exportedName } from './swagger-capture.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
-import { FIXED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, packageDirOf, resolvePackageDir } from './versions.mjs';
+import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, packageDirOf, resolvePackageDir } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -1922,9 +1922,22 @@ function readBootstrapCode(project, bag) {
     rawBody: state.rawBody,
     bodyParser: state.bodyParser,
     staticAssets: state.staticAssets,
+    ...(serveFiles(state) ? { serveFiles: true } : {}),
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
     ...(state.swagger.setups.length > 0 || state.swagger.documents.length > 0 ? { swagger: swaggerRequest(project, bag, state) } : {}),
   };
+}
+
+/**
+ * Whether the application's static mounts (`app.useStaticAssets()`, and the one of each
+ * `SwaggerModule.setup()`) go through `serveFiles()`: `@nestjs/platform-express` 12.7.0
+ * or later, loaded from `@nestjs/core` as Nest loads it (versions.mjs `MODELLED_IN`).
+ */
+function serveFiles(state) {
+  if (state.staticAssets.length === 0 && state.swagger.setups.length === 0) return false;
+  const { specifier, version } = MODELLED_IN.serveFiles;
+  const dir = state.coreDir && resolvePackageDir(state.coreDir, specifier);
+  return !installedBefore(dir, version);
 }
 
 /**
@@ -2751,9 +2764,69 @@ function swaggerReader(project, bag, state, refuse) {
     if (!isCreate) throw fail(node, 'the document of `SwaggerModule.setup()` must be what `SwaggerModule.createDocument()` returns (a `const` of it, the call itself or `() => SwaggerModule.createDocument(...)`) here');
     return { index: document(n), factory };
   };
+  /** `app.listen(...)` of Nest's application. */
+  const isListen = (node) => ts.isCallExpression(node) && ts.isPropertyAccessExpression(unwrap(node.expression)) &&
+    unwrap(node.expression).name.text === 'listen' && isNestApplication(checker, unwrap(node.expression).expression);
+  /** The first `app.listen()` call in `node`, outside the functions it defines. */
+  const listenIn = (node) => {
+    if (isListen(node)) return node;
+    if (ts.isFunctionLike(node)) return null;
+    return ts.forEachChild(node, listenIn) ?? null;
+  };
+  /** The application's calls of the function `fn` (by its declaration). */
+  const callsOf = (fn) => {
+    const named = ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) ? fn
+      : ts.isVariableDeclaration(fn.parent) && fn.parent.initializer === fn ? fn.parent : null;
+    if (!named?.name) return [];
+    const target = resolveSymbol(checker, named.name);
+    const out = [];
+    const visit = (n) => {
+      if (ts.isCallExpression(n) && resolveSymbol(checker, unwrap(n.expression)) === target) out.push(n);
+      ts.forEachChild(n, visit);
+    };
+    for (const file of project.program.getSourceFiles()) {
+      if (!file.isDeclarationFile && !file.fileName.split('\\').join('/').includes('/node_modules/')) visit(file);
+    }
+    return out;
+  };
+  /**
+   * An `app.listen()` call that runs before `node` does: in a statement before it in a
+   * block around it, or the call whose callback holds it; through the calls of the
+   * application's functions that hold it (any of them). Null when none is seen.
+   */
+  const listenBefore = (node, seen = new Set()) => {
+    for (let n = node; n.parent; n = n.parent) {
+      const parent = n.parent;
+      // A named function runs where it is called; a function expression (a callback)
+      // runs after the code that makes it, so the search goes on around it.
+      if (ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) ||
+        ((ts.isArrowFunction(n) || ts.isFunctionExpression(n)) && ts.isVariableDeclaration(parent) && parent.initializer === n)) {
+        if (seen.has(n)) return null;
+        seen.add(n);
+        for (const call of callsOf(n)) {
+          const listen = listenBefore(call, seen);
+          if (listen) return listen;
+        }
+        return null;
+      }
+      if (isListen(parent) && parent.arguments.includes(n)) return parent;
+      if (ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isModuleBlock(parent) || ts.isCaseClause(parent) || ts.isDefaultClause(parent)) {
+        for (const statement of parent.statements) {
+          if (statement === n) break;
+          const listen = listenIn(statement);
+          if (listen) return listen;
+        }
+      }
+    }
+    return null;
+  };
   /** `SwaggerModule.setup(path, app, document, options)`: its index in `s.setups`. */
   const setup = (call) => {
     if (s.setupOf.has(call)) return s.setupOf.get(call);
+    const listen = listenBefore(call);
+    if (listen) {
+      throw fail(call, `\`SwaggerModule.setup()\` after \`app.listen()\` (${at(listen)}) is not supported: Nest has mounted its router and its 404 handler by then, so Express would put what \`setup()\` registers after them; call it before \`app.listen()\``);
+    }
     const [pathNode, app, documentNode, options, ...more] = call.arguments;
     if (!pathNode || !app || !documentNode || more.length > 0) throw fail(call, '`SwaggerModule.setup()` takes a path, the application, the document and optionally options here');
     for (const arg of call.arguments) if (ts.isSpreadElement(arg)) throw fail(arg, 'spread arguments are not supported in `SwaggerModule.setup()`');
