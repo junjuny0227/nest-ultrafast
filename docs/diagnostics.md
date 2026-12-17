@@ -1385,7 +1385,13 @@ differ (a `Date` or `Math.random()` in a decorator), the build refuses at the
 `createDocument()` call. A `setup()` under an `if` (or any other code the bootstrap runs
 at startup) is computed as if it ran and served only when the code reaches it; a
 `createDocument()` or `setup()` that runs before the `app.setGlobalPrefix()` the build
-replayed is refused at startup. `difftest/apps/swagger-setup` (63 cases) and the
+replayed is refused at startup. A `setup()` after `app.listen()` is refused: Nest has
+mounted its router and its 404 handler by then, so real Nest answers 404 for everything it
+registers; the build refuses a call it sees running after one (later in a block around
+it, in the callback of `app.listen()`, or in a function of the application called after
+it) at the call, and the binary refuses any other at startup, naming the call
+(`` `SwaggerModule.setup()` (src/main.ts:9:3) after `app.listen()` (Express mounts it
+after the router then) ``). `difftest/apps/swagger-setup` (63 cases) and the
 official sample `difftest/apps/sample-11-swagger` (22 cases) compare every answer with
 real Nest in both modes; at the floors (`@nestjs/core` 12.5.0, `@nestjs/swagger` 12.1.2,
 whose guard answers 404 for every method where 12.1.3 answers only GET and HEAD) alike.
@@ -1418,7 +1424,10 @@ JavaScript the tsc builder emits`` (and for tsconfig `paths`, which `nest build`
 tsconfig-paths hook rewrites, and a root module its file does not export), ``the
 OpenAPI document differs between two runs of the application at build time (...)``,
 ``` `SwaggerModule.setup()` registers what nest-ultrafast does not reproduce: ... ```
-(a route or a middleware the binary has no model of), and, for a call outside the
+(a route or a middleware the binary has no model of), ``` `SwaggerModule.setup()` after
+`app.listen()` (src/main.ts:8:9) is not supported: Nest has mounted its router and its 404
+handler by then, so Express would put what `setup()` registers after them; call it before
+`app.listen()` ``` (at the `setup()` call, `crates/nest-ultrafast-cli/tests/swagger_setup.rs`), and, for a call outside the
 bootstrap's own code or before `NestFactory.create()`, `` `SwaggerModule` of
 @nestjs/swagger is not supported here: nest-ultrafast computes what
 `SwaggerModule.setup()` serves when the application is built, from the bootstrap
@@ -1793,6 +1802,7 @@ behavioural change against real Nest 12.5.0, 12.6.0 and 12.6.3 on Node 26.15.0:
 | `@nestjs/platform-express` 12.6.1 | multer's body may hold `__proto__` (an own key of the null-prototype body) and `constructor[prototype]`; a `NaN` `parts`, `fieldNestingDepth` or `fieldArrayIndexLimit` limit is passed to multer (which refuses it when the interceptor is created) | yes | modelled: the installed release decides (`crates/nest-ultrafast-runtime/tests/multer.rs` against 12.5.0) |
 | `@nestjs/platform-express` 12.7.0 | `fieldNestingDepth` defaults to 32 (5 from 12.7.0); a file name with a NUL character is accepted (`Invalid file name` from 12.7.0); a route's `NaN` limit replaces the module's | yes | modelled, as above |
 | `@nestjs/common` 12.7.0 | `ParseFilePipe` gives files grouped by field to each validator as one file; an empty `fileType` matches every type | yes | modelled, as above |
+| `@nestjs/platform-express` 12.7.0 | `app.useStaticAssets()`, and the swagger-ui-dist mount `SwaggerModule.setup()` makes with it, serves a path that is not in plain form; from 12.7.0 `serveFiles()` passes it on to the next handler (Nest's 404 unless another one answers): a backslash, an empty, `.` or `..` segment, or a `%XX` escape of `/`, `\`, an ASCII letter or digit, `-`, `.`, `_` or `~` (`isCanonicalFilePath`; the query string does not count). `ServeStaticModule` mounts `express.static` itself and is not affected | yes (`/static/h%65llo.txt`, `/static//hello.txt`, `/docs/swagger%2Dui.css`: the file at 12.5.0 to 12.6.3, a 404 from 12.7.0) | modelled: the build reads the release `@nestjs/core` loads (`frontend/lib/versions.mjs` `MODELLED_IN.serveFiles`, LIR `Bootstrap.serveFiles`), the runtime's static layer checks the path as `serveFiles()` does (`crates/nest-ultrafast-runtime/src/packages/serve_static/mod.rs` `is_plain_file_path`); 15 cases in `express-settings` and 13 in `swagger-setup` |
 | `@nestjs/common` 12.6.0 | `@Res()` of an overriding method inherits the `passthrough` of the method it overrides (real Nest 12.5.0 sends the return value, 12.6.0 leaves the response to the handler) | no: a parameter decorator on a method that is not a route handler is NU0001, a decorated method of a base class NU0007 | nothing to refuse |
 | `@nestjs/core` 12.6.0 | the response object a custom parameter decorator returns goes through its pipes (`ParseIntPipe` answers 400 at 12.5.0) | no: a decorator made with `createParamDecorator` reads only `getRequest()` and `request.res` is NU0004 | nothing to refuse |
 | `@nestjs/common` 12.6.0 | `normalizePath()` of a path starting with `{/` made the group required | no: only `RouterModule` calls it (unsupported), and controller/route paths starting with `{/` route alike at 12.5.0 (and optional groups are NU0002) | nothing to refuse |
@@ -1804,7 +1814,9 @@ the metadata its decorators record (no request reads it). The multer differences
 `@nestjs/platform-express` 12.6.1 and 12.7.0 (rows above) are reproduced for the
 installed release rather than refused: each is one check or one constant
 (`crates/nest-ultrafast-runtime/tests/multer.rs` compares them with 12.5.0, 12.6.3 and
-12.7.2 given as `NEST_ULTRAFAST_MULTER_ORACLE`). The `floor` job of `.github/workflows/drift.yml` runs
+12.7.2 given as `NEST_ULTRAFAST_MULTER_ORACLE`), and so is `serveFiles()` of 12.7.0: the
+committed lockfile installs 12.6.3, the drift job's newest run 12.7.x and its `floor` job
+12.5.0, so its cases run on both sides of the change every day. The `floor` job of `.github/workflows/drift.yml` runs
 the whole difftest in both modes at the four floor releases every day; there an app the
 check refuses only for a release before a fix is left out and named
 (`scripts/ci/drift.mjs`), and any other difference turns it red. Measured locally at

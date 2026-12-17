@@ -487,7 +487,14 @@ change `res.send` and `req.query`. The parsers reuse `body.rs` with body-parser 
 options (`limit` read as bytes 3.1 reads it); with `rawBody: true` Nest's `verify`, which
 keeps `req.rawBody`, is on the parsers Nest creates (its defaults and `useBodyParser()`),
 not on the application's own `express.json()`, as in Nest. `useStaticAssets()` is
-`express.static`, reusing `packages/serve_static`.
+`express.static`, reusing `packages/serve_static`; from `@nestjs/platform-express` 12.7.0
+Nest wraps it in `serveFiles()`, which passes a path that is not in plain form (an empty
+or dot segment, a backslash, an escaped `/`, `\`, letter, digit or `-._~`) on to the next
+handler. The build reads the release `@nestjs/core` loads and the static layer follows
+it (LIR `Bootstrap.serveFiles`), so the binary answers as the installed release does at
+12.5.0 and at 12.7.x alike ([releases before a fix](diagnostics.md#releases-before-a-fix)).
+The difference is one check on the path, so it is modelled rather than refused (as
+multer's version flags are).
 
 As with CORS, these are ports compared with Express, not configurations of a Rust
 library: a setting changes several observable things at once (`trust proxy` changes the
@@ -1570,7 +1577,10 @@ Decompressing the whole set took 0.01 to 0.04 s warm (0.37 s on a cold first run
 arguments computed at startup, a `DocumentBuilder` kept in a variable, the document read
 or changed by the application or returned by a helper, function options
 (`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, a path with
-parameters, the swc and webpack builders and tsconfig `paths`. Known differences: the
+parameters, the swc and webpack builders and tsconfig `paths`, and a `setup()` after
+`app.listen()` (behind Nest's router and 404 handler in Express). The swagger-ui-dist
+mount follows the installed `@nestjs/platform-express` like `useStaticAssets()` (above:
+`serveFiles()` from 12.7.0). Known differences: the
 files' `ETag`/`Last-Modified` are those of the build machine's copy, and the document is
 frozen at build ([known differences](diagnostics.md#known-differences)).
 

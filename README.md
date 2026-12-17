@@ -1305,8 +1305,11 @@ releases differ:
   when the application is built, also under an `if`, and `@nestjs/swagger`'s compiler
   plugin under the tsc builder. The build runs the application's modules in Node and
   keeps what `setup()` answers; the binary serves the document, its JSON and YAML, Swagger
-  UI and swagger-ui-dist's files with Nest's headers, 304, 206 and `HEAD`
-  ([how and why](docs/architecture.md#swagger-setup-m16)).
+  UI and swagger-ui-dist's files with Nest's headers, 304, 206 and `HEAD`, and the 404
+  `@nestjs/platform-express` 12.7.0 and later answer for an asset path that is not in
+  plain form (`serveFiles()`, also for `app.useStaticAssets()`: the installed release
+  decides) ([how and why](docs/architecture.md#swagger-setup-m16)). A `setup()` after
+  `app.listen()` is a located `NU0006`.
 - **File uploads** (`multer`, `sample-29-file-upload`): the interceptors of
   `@nestjs/platform-express`, `@UploadedFile(s)`, `MulterModule` and `ParseFilePipe`,
   over ports of multer 2.5.0, busboy 1.6.0 and append-field compared with Node on 3,607
