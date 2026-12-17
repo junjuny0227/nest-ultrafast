@@ -718,7 +718,10 @@ Other messages:
   `path.parse`)
 - ``` the `-=` operator is not supported yet ``` (any other operator),
   `this expression is not supported yet` (`void`, tagged templates, ...),
-  ``only constant keys are supported in `object[key]` yet``,
+  ``only constant keys are supported in `object[key]` yet`` (since M16 a read
+  `array[index]` of an array or a tuple with a number `index`, by the type checker's
+  types, is supported: the element, or `undefined` for any number that is no index of
+  the array, as in V8),
   `private names are not supported`
 - ``` `toString` is inherited from a JavaScript prototype; reading it is not supported ```
   (a name of `Object.prototype`, which every object has). Since M11 a read of a name that
@@ -1163,9 +1166,8 @@ that are async or no methods,
 `new Logger(context, options)`, objects or errors as `Logger` arguments, a `Logger` line
 before `NestFactory.create()`, a RegExp or function `origin`, an options function, CORS
 options from `process.env`, unknown CORS keys, CORS enabled twice, a host that is not a
-string, Swagger setup (`SwaggerModule`, `DocumentBuilder`: serving the OpenAPI document
-is not reproduced; the decorators of `@nestjs/swagger` are supported, see NU0010) and
-other HTTP adapters.
+string, Swagger setup in a form the build cannot compute ([Swagger setup](#swagger-setup),
+since M16) and other HTTP adapters.
 
 Since the M4 quick wins, the bootstrap may also call:
 
@@ -1276,6 +1278,73 @@ error[NU0006]: the excluded path "health/" ends with `/`: @nestjs/core 12.5.0, b
   --> src/main.ts:7:42
    = help: `app.setGlobalPrefix()` takes a string and optionally `{ exclude: [...] }` with paths (strings) or `{ path, method: RequestMethod.X }` objects
 ```
+
+### Swagger setup
+
+Since M16 the bootstrap may serve the OpenAPI document with `@nestjs/swagger`:
+
+```ts
+const config = new DocumentBuilder().setTitle('Cats').addBearerAuth().build();
+const document = SwaggerModule.createDocument(app, config, { extraModels: [Owner] });
+SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs/openapi.json' });
+if (process.env.DOCS === 'on') SwaggerModule.setup('more', app, () => SwaggerModule.createDocument(app, config));
+```
+
+The document depends on the whole application (its routes, the decorators' metadata,
+the compiler plugin's), not on a request, so the build computes it: it emits the
+application as `nest build` does with the tsc builder (the application's own TypeScript,
+`@nestjs/swagger`'s compiler plugin from `nest-cli.json` with its options), runs it
+in Node (`NestFactory.create(AppModule, { preview: true })`: no provider is created, no
+lifecycle hook runs), replays the global prefix, and calls `createDocument()` and
+`setup()` with the arguments the source gives. It records what each `setup()`
+registers on Express (the UI page, `swagger-ui-init.js`, the JSON and YAML documents,
+the guard that answers 404 for swagger-ui-dist's stock `index.html` and `LICENSE`, and
+the static mount of swagger-ui-dist) and probes each answer; the binary serves those
+bytes and headers, and the static files through the same `send` port as
+`app.useStaticAssets()` (304, 206, 416, HEAD, ETag), from one zstd frame inside the
+program that it decompresses on the first request. The run is made twice: when the two
+differ (a `Date` or `Math.random()` in a decorator), the build refuses at the
+`createDocument()` call. A `setup()` under an `if` (or any other code the bootstrap runs
+at startup) is computed as if it ran and served only when the code reaches it; a
+`createDocument()` or `setup()` that runs before the `app.setGlobalPrefix()` the build
+replayed is refused at startup. `difftest/apps/swagger-setup` (63 cases) and the
+official sample `difftest/apps/sample-11-swagger` (22 cases) compare every answer with
+real Nest in both modes; at the floors (`@nestjs/core` 12.5.0, `@nestjs/swagger` 12.1.2,
+whose guard answers 404 for every method where 12.1.3 answers only GET and HEAD) alike.
+
+The files cost size: `difftest/apps/hello-world` with one `setup()` added (swagger-ui-dist
+5.35.0, 32 files, 12,467,151 bytes, packed into a 1,699,148-byte zstd frame) builds to 14,343,920
+bytes instead of 12,587,680 with the engine and 3,973,088 instead of 1,917,344 with
+`--native` (release build of 8b6ce48, Apple M5, macOS 27.2, rustc 1.98.1). `check` and
+`build` need Node.js 22.15 or later for the zstd compression. Refused, each at its source
+(`crates/nest-ultrafast-cli/tests/swagger_setup.rs`):
+
+```
+error[NU0006]: the arguments of `DocumentBuilder.setTitle()` must be known when the application is built (the document is computed then): `process.env.TITLE ?? 'Cats'` is not a literal
+  --> src/main.ts:7:49
+   = help: nest-ultrafast computes what `SwaggerModule.setup()` serves when the application is built, by running the application's modules in Node (`NestFactory.create(AppModule, { preview: true })`) with the installed @nestjs/swagger: it supports `const config = new DocumentBuilder()....build()` (one chain, arguments known when the application is built), `const document = SwaggerModule.createDocument(app, config, options)` and `SwaggerModule.setup(path, app, document, options)` (a plain path; options without functions, `patchDocumentOnRequest` or `customSwaggerUiPath`), also under a condition the code computes at startup; the document itself is not available to the application's code
+error[NU0006]: the OpenAPI document `SwaggerModule.createDocument()` returns is computed when the application is built: the application's code may only pass it to `SwaggerModule.setup()` here (reading or changing it is not supported)
+  --> src/main.ts:9:3
+error[NU0006]: a `DocumentBuilder` is supported as one chain `new DocumentBuilder()....build()` here, not kept in a variable
+  --> src/main.ts:7:19
+error[NU0006]: the options of `SwaggerModule.setup()`: a function is not supported here (nest-ultrafast does not carry the application's functions into the build-time run of @nestjs/swagger yet)
+  --> src/main.ts:8:105
+```
+
+Other messages: ``the path of `SwaggerModule.setup()` must be a plain path known when the
+application is built here (...; no route parameters)``, `` `customSwaggerUiPath` of
+`SwaggerModule.setup()` is not supported yet: it serves Swagger UI from another
+directory``, ``what `SwaggerModule.setup()` serves cannot be computed: the swc builder of
+nest-cli.json: nest-ultrafast computes what `SwaggerModule.setup()` serves from the
+JavaScript the tsc builder emits`` (and for tsconfig `paths`, which `nest build`'s
+tsconfig-paths hook rewrites, and a root module its file does not export), ``the
+OpenAPI document differs between two runs of the application at build time (...)``,
+``` `SwaggerModule.setup()` registers what nest-ultrafast does not reproduce: ... ```
+(a route or a middleware the binary has no model of), and, for a call outside the
+bootstrap's own code or before `NestFactory.create()`, `` `SwaggerModule` of
+@nestjs/swagger is not supported here: nest-ultrafast computes what
+`SwaggerModule.setup()` serves when the application is built, from the bootstrap
+function's own calls after `NestFactory.create()` ``.
 
 Other messages: ``` `app.listen()` takes exactly a port here ```,
 ``the port must be a number or `process.env.NAME` (with a number as default) here``,
@@ -1457,7 +1526,7 @@ checks two things where the package is used:
 | `@nestjs/cache-manager` | `>=12.0.5 <13.0.0` | `cache-manager` `>=7.2.9 <8.0.0`, `keyv` `>=5.6.0 <6.0.0` | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
-| `@nestjs/swagger` | `>=12.1.2 <13.0.0` | nothing: its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
+| `@nestjs/swagger` | `>=12.1.2 <13.0.0` | `SwaggerModule.setup()`'s answers and swagger-ui-dist's files, computed at build time ([Swagger setup](#swagger-setup)); its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects, or, since `d859b70`, calls methods of the class instances it injects: `inject: [ConfigService]`, `useFactory: (config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`, see [NU0005](#nu0005-unsupported-module-metadata-or-provider)), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies: `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`), `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`), each resolved from the application's file that names it | `PassportModule` imported by itself, `PassportModule.register({ defaultStrategy, session, property: 'user' })` (literals; they change nothing for the guards here); strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt and passport-local, with or without a constructor, code before `super(...)`, and `super(options)` an object literal evaluated as written (passport-jwt: `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme(s)`, `fromHeader(n)`, `fromUrlQueryParameter(n)`, `fromBodyField(n)` or `fromExtractors([...])` of them, `secretOrKey` (HMAC), `ignoreExpiration`, `algorithms`, `audience`, `issuer`, `passReqToCallback`; passport-local: `usernameField`, `passwordField`, `passReqToCallback`), and their `validate(...)` (sync or async, a user, a falsy value, `[user, info]`, or a throw); `AuthGuard(name)` in `@UseGuards()`, and classes that extend it: empty, with `canActivate(context)` (calling `super.canActivate(context)`, awaited or not) and with `handleRequest(err, user, info, context, status)` (`err` and `info` may be tested, thrown again — also `throw err \|\| new X()` — compared with `instanceof`, and passed to `super.handleRequest(...)`; `context` only passed on to it); `req.user` and `req.authInfo`. Other strategies (OAuth, API keys, `passport-strategy`'s `Strategy`), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, `property` other than `'user'`, `secretOrKeyProvider`, `jsonWebTokenOptions`, an application function as `jwtFromRequest`, `callbackArity`, and replacing `getRequest`, `getResponse`, `getAuthenticateOptions`, `logIn` or `options` of `AuthGuard()` (NU0007) are NU0010; reading `handleRequest`'s `context` is NU0004 |
 | `@nestjs/typeorm` (M13) | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (loaded by the package; its `DataSource` is checked where it is used; the two majors send the same statements for these forms, compared at M13 T1, T2 and T3, except that 1.x throws a `TypeORMError` for an `undefined` or `null` where value that 0.3.x leaves out, that `whereInIds()` of one id (the row `save()` loads and updates, `update(id)`, `delete(id)`) is `= $n` in 1.x and `IN ($n)` in 0.3.x, and that 0.3.x writes the names into the statement of `hasTable()` (migrations), and, in query builders (M13 T4), that 0.3.x lists the columns `select()` names in the entity's column order (1.x in the order they were named) and writes an `ORDER BY` of a selection's alias without quotes (1.x quotes it): the binary does what the installed major does), `pg` `>=8.21.0 <9.0.0` (loaded by typeorm; 8.21.0 difftested at M13 T2): the binary talks to Postgres itself, as node-pg does | `TypeOrmModule.forRoot(options)` (with `@nestjs/config`, no `process.env` read in the options: they run where the module is defined) and `TypeOrmModule.forRootAsync({ imports, inject, useFactory })`, once per application, with `type: 'postgres'`, `url` (`postgres://user:password@host:port/database`, no query parameters) or `host`, `port`, `username`, `password`, `database` (node-pg's defaults and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` fill what is missing), `synchronize`, `logging` and `autoLoadEntities` `false`, `entities: [User, ...]` (entity classes), `migrationsRun` (M13 T3) with `migrations: [Migration1700000000000, join(__dirname, '../migrations/*.js')]` (migration classes, or `join()` of node:path with `__dirname` and a glob of `*`, `**` and `?` resolved at build time against the compiled paths of the program's files, which must export migration classes only; a migration class has `up(queryRunner)` made of `await queryRunner.query('<SQL>')` statements and at most a literal `name` field; TypeORM's `migrations` table, the pending migrations by name in timestamp order and their records run in one transaction at startup), `retryAttempts` and `retryDelay`; `DataSource` injected by type or with `@InjectDataSource()`, and its `query(sql, parameters?)` (rows through pg-types' default parsers, `[rows, rowCount]` for `UPDATE`/`DELETE`, `QueryFailedError` with the server's message). Entity classes (M13 T2): `@Entity()`/`@Entity(name)`/`@Entity({ name })` (table names by `DefaultNamingStrategy`), `@Column`, `@PrimaryColumn`, `@PrimaryGeneratedColumn()`/`('increment')`/`('uuid')`, `@CreateDateColumn`, `@UpdateDateColumn` with the options `type`, `name`, `nullable`, `default`, `unique`, `length`, `precision`, `scale`, `comment`, `charset`, `collation` and constraint names, of the types `int`, `int2`, `int4`, `int8`, `integer`, `smallint`, `bigint`, `numeric`, `decimal`, `real`, `float4`, `float8`, `double precision`, `varchar`, `character varying`, `char`, `character`, `text`, `uuid`, `boolean`, `bool`, `timestamp`, `timestamptz`, `timestamp with/without time zone`, `date`, `json`, `jsonb` (or the type `string`/`number`/`boolean`/`Date` gives), `@ManyToOne`/`@OneToMany`/`@OneToOne(() => Entity, inverse?, options?)` with `nullable`, `onDelete`, `onUpdate`, `cascade`, `orphanedRowAction`, `deferrable`, `createForeignKeyConstraints`, `@JoinColumn({ name })`, and `@Index`/`@Unique`/`@Check` with literal arguments; `TypeOrmModule.forFeature([User, ...])` and `@InjectRepository(User)`; the repository's `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy` with `select` (an object), `where` (an object or an array of them; on a relation, a find operator compares its join column), `order` (`'ASC'`/`'DESC'`/`1`/`-1` or `{ direction, nulls }`), `skip`, `take`, and the operators `In`, `Not`, `IsNull`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or` (the SQL is TypeORM's, without joins; rows become instances of the entity class as TypeORM hydrates them; `EntityNotFoundError`, `EntityPropertyNotFoundError` and `TypeORMError` texts are exact). Writes (M13 T3): `create()` and `create(plain)` (an instance of the entity class as `new` makes it, with the fields `useDefineForClassFields` defines, then the plain object's columns), `merge(entity, ...plains)`, `save(entity)` of one entity or plain object (the row loaded by its primary key, the changed columns compared as TypeORM compares them, then `INSERT ... RETURNING` of generated, default and date columns or `UPDATE` of the changed columns with `CURRENT_TIMESTAMP` for the update date column, between `START TRANSACTION` and `COMMIT`, `ROLLBACK` on failure; nullable columns left `undefined` become `null` and the returned values are merged into the same object), `insert(values)` (`InsertResult`), `update(criteria, values)` (`UpdateResult`, `undefined` values left out) and `delete(criteria)` (`DeleteResult`) with an id, an array of ids or an object of columns (values or find operators) as criteria; values written as TypeORM's `preparePersistentValue()` makes them (`design:type` Boolean columns as `1`/`0`, json as `JSON.stringify()`, a `Date` of a `date` column as its local date). Query builders (M13 T4): `repository.createQueryBuilder(alias?)` (the alias defaults to the class name) and on it `select()`/`addSelect()` (strings and arrays of strings, with an alias), `where()`/`andWhere()`/`orWhere()` with condition strings and their parameters, `setParameter()`/`setParameters()`, `innerJoin()`/`leftJoin('alias.relation', 'joined', condition?, parameters?)` of the main alias's many-to-one, one-to-many and one-to-one relations, `orderBy()`/`addOrderBy()` (with `NULLS FIRST`/`LAST`, or an object), `skip()`/`take()` (with joins TypeORM's two queries: the page's distinct primary keys over the query as a subquery, then the rows of those entities), `limit()`/`offset()`, `getMany()`, `getOne()`, `getCount()`, `getManyAndCount()` (the count skipped when the page tells the total, as `lazyCount()` does), `getRawMany()`, `getRawOne()`; `insert().values(object or array).orIgnore().execute()` (`InsertResult`, generated values merged into the value objects by row, `ON CONFLICT DO NOTHING`), `update(Entity?, values?).set(values).where(...).execute()` (`UpdateResult`) and `delete().where(...).execute()` (`DeleteResult`). The SQL is TypeORM's: property names become `"alias"."column"` as its `replacePropertyNamesForTheWholeQuery()` regular expression finds them, `:name` becomes `$n` in the order of appearance (a name used again gets its number again) and `:...list` one parameter per element; `TypeORMError` texts (parameter keys, order directions, numeric inputs, unknown aliases and relations, empty write criteria) and `EntityPropertyNotFoundError`/`UpdateValuesMissingError` are exact. Written in the call: another `type`, `synchronize`/`logging`/`autoLoadEntities` other than `false`, `entities` entries that are no entity classes (glob paths, schemas), `ssl`, `extra`, `name`, any other option, `useClass`/`useExisting`, `dataSourceFactory`, `extraProviders`, `forFeature()`/`@InjectRepository()` of anything but an entity class (custom repositories) or with a data source name, `@InjectDataSource(name)`, a second `forRoot[Async]()`, the other exports of typeorm (`EntityManager`, `Raw`, `Any`, ...), the other methods of the query builders (`leftJoinAndSelect`, `innerJoinAndSelect`, `groupBy`, `having`, `setLock`, `from`, `into`, `orUpdate`, `returning`, `getQuery`, `stream`, ...) and functions (subqueries, `Brackets` factories) or spreads as their arguments and the other repository methods (`upsert`, `softDelete`, `restore`, `remove`, `increment`, `preload`, ...) are NU0010, as are `migrationsRun` other than a boolean, `migrations` entries that are paths (TypeORM reads them relative to the working directory), `join(__dirname, ...)` in an ECMAScript module (no `__dirname`) or with a glob using braces or brackets, migration files that export anything else, and migration classes whose `up()` does anything else (parameters, other calls, conditions) or that have other fields with values, a constructor, static members or a base class, and so is, on an entity class, anything else: methods, accessors, a constructor, static members, a base class, other decorators (class-transformer's, class-validator's) and options (`eager`, `lazy`, `select`, `array`, `enum`, `transformer`, `referencedColumnName`, ...), other column types, `@DeleteDateColumn`, `@VersionColumn`, `@ManyToMany`, `@RelationId`, a column whose type TypeORM cannot guess, an entity without a primary column, relations to an entity with a composite primary key; what a factory returns is checked when the data source is created ([Known differences](#known-differences)) |
@@ -1504,15 +1573,18 @@ array literals, template strings of primitives, functions, module-level bindings
 initialized by then, properties of enums, classes, namespace imports and object
 literal `const`s, and `getSchemaPath()`, `refs()`, `Object.values()`/`Object.keys()`.
 On a provider or a module class they stay NU0001 (`` `@ApiTags` is not supported yet ``).
-The fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` gives (ten of
-its fourteen; the others are NU0006 for `DocumentBuilder`/`SwaggerModule.setup()`, NU0001
-for `@ApiTags()` on a provider, NU0003 for a DTO extending `PartialType()`, and NU0004
-for a `Reflector` read of `swagger/apiOperation`):
+Since M16 its compiler plugin is accepted with the tsc builder: the build emits the
+application with it (its metadata reaches only `createDocument()`, which the build runs,
+[Swagger setup](#swagger-setup)), and the order in which Node loads the application's
+files follows that emit (the plugin adds an `import` of each file whose classes its
+metadata names, or a `require()` in a decorator's arguments under CommonJS). With the
+webpack builder it stays NU0010 (`the compiler plugin of @nestjs/swagger is not supported
+with the webpack builder: ...`); with the swc builder it only writes `metadata.ts`.
+The fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` gives (nine of
+its eleven; the others are NU0001 for `@ApiTags()` on a provider and NU0003 for a DTO
+extending `PartialType()`):
 
 ```
-error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
-  --> nest-cli.json:6:7
-   = help: remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it
 error[NU0010]: the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce
   --> nest-cli.json:7:17
    = help: remove it from `compilerOptions.plugins`, or build with the swc builder
@@ -2007,6 +2079,16 @@ are listed here so that the difference is never silent.
 
 Behavior that nest-ultrafast knowingly does not reproduce, with no diagnostic because
 the source code does not show it:
+
+- **Swagger UI's files carry the build machine's dates.** The binary serves
+  swagger-ui-dist's files as they were when it was built, with the size and modification
+  time of the build machine's copy: their `ETag` and `Last-Modified` are those Node shows
+  on that machine, and differ from a Node server that runs where swagger-ui-dist was
+  installed at another time. The document, the UI page and the init script are frozen at
+  build time too: a change of the application's environment does not change them (the
+  forms whose document would depend on it are refused, [Swagger setup](#swagger-setup)).
+  File names are found without ASCII case on macOS (as APFS does for Node) and exactly
+  elsewhere.
 
 - **`JwtService` refuses keys it does not reproduce.** A secret that is a PEM key (a
   string containing `-----BEGIN`, which Node would read as an RSA or EC key), a secret
