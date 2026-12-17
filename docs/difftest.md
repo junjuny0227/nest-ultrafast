@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 65 apps match in both modes (4671/4671 each, at
-`29c9959`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 65 apps match in both modes (4677/4677 each, at
+`3c448bd`), the ten of M7, `hello-world` (29/29), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -183,9 +183,9 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
 (27/27), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
-`bootstrap-code` (14/14), `express-settings` (62/62), `express-defaults` (16/16),
+`bootstrap-code` (14/14), `express-settings` (67/67), `express-defaults` (16/16),
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
-(38/38), and the eleven of M16 (on `main`, not released yet), `zone-abort`, `zone-rethrow`,
+(38/38), and the eleven of M16 (since 0.10.0), `zone-abort`, `zone-rethrow`,
 `zone-abort-plain`, `zone-rethrow-plain` and `zone-load` (5/5 each), `swagger-setup`
 (76/76), `sample-11-swagger` (22/22), `multer` (82/82), `sample-29-file-upload` (16/16),
 `einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24).
@@ -303,7 +303,7 @@ text.
 
 Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 
-- `difftest/apps/hello-world`: **28/28 matched**. The cases cover text, JSON, async,
+- `difftest/apps/hello-world`: **29/29 matched**. The cases cover text, JSON, async,
   unicode, number and boolean replies; HEAD; case-insensitive routing; the optional
   trailing slash; percent-encoded paths; duplicate routes (the first one wins); the
   default status for each method; Nest's 404 body with the raw query; wrong method;
@@ -798,7 +798,7 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
   `credentials`, methods from a computed array, `maxAge: Number(...)`). The cases cover
   the wrapped routes under the prefix, the excluded route, the whitelist, the reflected
   and refused origins, preflights, CORS on a 404 and `HEAD`.
-- `difftest/apps/express-settings` (`cases/express-settings.env.json`): **62/62
+- `difftest/apps/express-settings` (`cases/express-settings.env.json`): **67/67
   matched**. `trust proxy` as `loopback` (`X-Forwarded-For` walked to the first untrusted
   hop, spaces, empty and garbage entries, IPv6, `X-Forwarded-Host` cut at the comma),
   `x-powered-by` off, a strong `etag`, `rawBody: true` with `useBodyParser()` for JSON
@@ -1072,7 +1072,7 @@ error, the logger throwing after `listen()`), `bootstrap-app-logger-routes` 1 (N
 `express-settings` 3 and `express-defaults` 1 (the layer mounts quietly; a `trust proxy`
 address proxy-addr refuses and a `limit` bytes cannot read end the start with status 1; a
 setting in a branch), and `middleware` 1 (`app.use()` of functions, helmet and
-cookie-parser mount with nothing written), and, since M16 (on `main`, not released yet),
+cookie-parser mount with nothing written), and, since 0.10.0 (M16),
 Nest's ExceptionsZone: `zone-abort` 7 (a constructor or a factory throwing in `create()`,
 `app.set('trust proxy', ...)` and `useBodyParser()` with values Express refuses: status 1,
 the buffered lines flushed, neither the `catch` around `create()` nor the `.catch()`

@@ -2689,11 +2689,11 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 65 apps match real Nest in engine
-mode (4671/4671 cases at `29c9959`, the default `nest new` app, the three
+mode (4677/4677 cases at `3c448bd`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
 M13 apps, since 0.8.0 the four Prisma apps of M14, since 0.9.0 the six bootstrap apps
-of M15 and, on `main` since M16, its eleven apps, the database apps with their statement
+of M15 and, since 0.10.0, the eleven apps of M16, the database apps with their statement
 logs and table dumps included), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
 startup scenarios and the 11 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,

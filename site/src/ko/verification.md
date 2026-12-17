@@ -56,7 +56,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 
 | 앱 | 마일스톤 | 일치한 케이스 |
 | --- | --- | --- |
-| `hello-world` | M0 | 28/28 |
+| `hello-world` | M0 | 29/29 |
 | `params` | M1 | 104/104 |
 | `di` | M2 | 45/45 |
 | `async` | M3a | 46/46 |
@@ -105,24 +105,24 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `orm-prisma-write`(쓰기, 중첩 쓰기, 값 생성기, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
 | `orm-prisma-tx`(인터랙티브 트랜잭션: 격리 수준, `maxWait`, `timeout`, 롤백) | M14, 0.8.0 | 27/27 |
 | `bootstrap-code`(코드로서의 부트스트랩: `setupApp(app)`, `createApp()`, 분기 안의 전역 인터셉터, 시작할 때 계산한 CORS) | M15, 0.9.0 | 14/14 |
-| `express-settings`(`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, 경로 아래의 파서, `useStaticAssets()`) | M15, 0.9.0 | 62/62 |
+| `express-settings`(`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, 경로 아래의 파서, `useStaticAssets()`) | M15, 0.9.0 | 67/67 |
 | `express-defaults`(Express 인스턴스의 설정, 꺼진 `query parser`, Nest의 것을 대신하는 애플리케이션 자체의 JSON 파서) | M15, 0.9.0 | 16/16 |
 | `bootstrap-app-logger`(`bufferLogs`와 함께 쓰는 애플리케이션 자체의 로거, `app.resolve()`) | M15, 0.9.0 | 4/4 |
 | `bootstrap-app-logger-routes`(모듈 두 개에서 쓰는 애플리케이션 자체의 로거, 접두사가 붙은 Nest의 라우트 줄) | M15, 0.9.0 | 5/5 |
 | `middleware`(함수의 `app.use()`, 경로 마운트, `next(err)`, 오류 미들웨어, helmet, cookie-parser) | M15, 0.9.0 | 38/38 |
-| `zone-abort`(기본 `abortOnError`, `bufferLogs`, `.catch()` 핸들러에서 create가 throw) | M16 | 5/5 |
-| `zone-rethrow`(`abortOnError: false`: 애플리케이션의 `catch`가 오류를 받음) | M16 | 5/5 |
-| `zone-abort-plain`, `zone-rethrow-plain`(`bufferLogs`나 핸들러 없이 같은 것) | M16 | 각 5/5 |
-| `zone-load`(파일을 불러오는 중의 throw) | M16 | 5/5 |
-| `swagger-setup`(`setup()`의 모든 산출물, 304/206/416/`HEAD`를 포함한 swagger-ui-dist 파일, 기본 파일 가드, 컴파일러 플러그인) | M16 | 76/76 |
-| `sample-11-swagger`(nestjs/nest의 `11-swagger`, 포트 말고는 그대로) | M16 | 22/22 |
-| `multer`(인터셉터, 모듈 옵션, 제한과 오류, `ParseFilePipe`) | M16 | 82/82 |
-| `sample-29-file-upload`(nestjs/nest의 `29-file-upload`, `skipMagicNumbersValidation: true`) | M16 | 16/16 |
-| `einvoice-nest`(e-invoice-eu의 Nest 계층, 라이브러리 호출은 애플리케이션 코드로 바꿈) | M16 | 28/28 |
-| `sample-19-auth-jwt`(nestjs/nest의 `19-auth-jwt`, 포트 말고는 그대로) | M16 | 24/24 |
-| **합계** | | **4671/4671** |
+| `zone-abort`(기본 `abortOnError`, `bufferLogs`, `.catch()` 핸들러에서 create가 throw) | M16, 0.10.0 | 5/5 |
+| `zone-rethrow`(`abortOnError: false`: 애플리케이션의 `catch`가 오류를 받음) | M16, 0.10.0 | 5/5 |
+| `zone-abort-plain`, `zone-rethrow-plain`(`bufferLogs`나 핸들러 없이 같은 것) | M16, 0.10.0 | 각 5/5 |
+| `zone-load`(파일을 불러오는 중의 throw) | M16, 0.10.0 | 5/5 |
+| `swagger-setup`(`setup()`의 모든 산출물, 304/206/416/`HEAD`를 포함한 swagger-ui-dist 파일, 기본 파일 가드, 컴파일러 플러그인) | M16, 0.10.0 | 76/76 |
+| `sample-11-swagger`(nestjs/nest의 `11-swagger`, 포트 말고는 그대로) | M16, 0.10.0 | 22/22 |
+| `multer`(인터셉터, 모듈 옵션, 제한과 오류, `ParseFilePipe`) | M16, 0.10.0 | 82/82 |
+| `sample-29-file-upload`(nestjs/nest의 `29-file-upload`, `skipMagicNumbersValidation: true`) | M16, 0.10.0 | 16/16 |
+| `einvoice-nest`(e-invoice-eu의 Nest 계층, 라이브러리 호출은 애플리케이션 코드로 바꿈) | M16, 0.10.0 | 28/28 |
+| `sample-19-auth-jwt`(nestjs/nest의 `19-auth-jwt`, 포트 말고는 그대로) | M16, 0.10.0 | 24/24 |
+| **합계** | | **4677/4677** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서 추가됐습니다. M16 표시가 있는 앱은 `main`에 있고 아직 배포 전입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M16의 마지막 빌드 커밋인 `a68bfa5` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개는 CI의 Node인 Node.js 22.24.0으로도). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 0.10.0 직전 M16의 마지막 커밋인 `3c448bd` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개는 CI의 Node인 Node.js 22.24.0으로도). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
@@ -130,7 +130,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 - `node difftest/startup.mjs`(0.3.0부터): `main.ts`가 listen 전과 직후에 하는 일을 앱 21개, 시나리오 93개로 비교합니다(M15가 17개를 더함: 코드로서의 부트스트랩, Express 계층, 애플리케이션 자체의 로거, 미들웨어. M16이 25개를 더함: 두 `abortOnError` 값에서 `bufferLogs`와 핸들러가 있을 때와 없을 때의 Nest ExceptionsZone, 파일을 불러오는 중의 throw). 시나리오마다 실제 Nest와 바이너리를 같은 포트에서 차례로 시작해, listen하는지와 어느 호스트에서 하는지(`0.0.0.0`, `127.0.0.1`, `::1`, `localhost`, `::`), 시작이 실패할 때의 종료 상태(훅이 throw, `PORT`가 숫자가 아니거나 범위 밖, 포트 사용 중, 해석되지 않는 호스트, listen 뒤의 throw, `.catch()` 핸들러가 있을 때와 없을 때), stdout 줄(`await app.getUrl()` 포함), stderr 줄(`.catch()` 핸들러의 `console.error` 줄 포함, 바이너리 자신의 `nest-ultrafast:` 줄과 Node의 처리되지 않은 거부 보고는 제외), 그리고 애플리케이션의 `Logger` 줄을 비교합니다. `Logger` 줄은 양쪽 모두 `LEVEL [Context] message`로 줄이고, Nest 자신의 시작 줄은 뺍니다(M11부터는 시작이 실패할 때 Nest의 `ExceptionHandler` 항목 뒤에 오는 V8 프레임도 뺍니다. M15부터 애플리케이션 자체의 로거가 출력하는 것은 애플리케이션의 출력이므로 쓰인 그대로 비교합니다). 93/93 일치.
 - `node difftest/logs.mjs`(M10): 애플리케이션의 `Logger` 필드, 정적 `Logger`, Nest의 `ExceptionsHandler`가 시작할 때와 요청마다 쓰는 줄을 양쪽 모두 `LEVEL [Context] message`로 줄여 비교합니다. `{ timestamp: true }` 로거의 ` +<ms>ms`는 ` +<n>ms`로 가리고(붙었는지는 비교), V8 스택 프레임(`    at ` 줄)도 가립니다. 바이너리에는 없는 것이기 때문입니다. M10에서는 `ExceptionsHandler` 줄 뒤만 가렸고, M11부터는 애플리케이션의 줄도 잡은 오류를 출력할 수 있으므로 모든 기록에서 가립니다(오류의 속성을 여는 ` {`는 남깁니다). 실행은 열한 가지입니다. `logger-providers`를 모든 레벨, `NEST_LOG_LEVEL=warn`, `>=debug`, `error,log`로, `exceptions`, `caught-errors`, 그리고 `event-emitter`(throw하는 `@OnEvent` 리스너의 `ERROR [Event]` 줄. 리스너 오류의 텍스트가 V8의 것이면 바이너리는 대신 자신의 줄을 쓰고, 그 기록이 있다는 것만 비교합니다), `passport`(jsonwebtoken과 passport-local이 콜백 대신 throw하는 오류의 `ERROR [ExceptionsHandler]` 줄), 그리고 M15부터 `bootstrap-app-logger`(`bufferLogs`와 함께 쓰는 애플리케이션 자체의 로거)와 `middleware`(미들웨어 안의 `Logger` 줄, `next(new Error())`의 `ExceptionsHandler` 줄), 그리고 M16부터 `einvoice-nest`(multipart와 JSON 요청에 대한 e-invoice-eu의 `LoggingInterceptor` 줄. 소요 시간과 시작 URL의 포트는 가리고, 가린 횟수를 셈). 11/11 일치.
 
-**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 4671/4671). `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`, `node difftest/logs.mjs`도 같은 플래그를 받으며 두 모드에서 16/16, 3/3, 6/6, 93/93, 11/11 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
+**두 빌드 모드.** 한 번의 실행은 한 모드를 확인합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode), 또는 `--native`를 준 네이티브 빌드입니다. 모든 앱이 두 모드에서 실행되고 두 모드 모두 일치합니다(각각 4677/4677). `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`, `node difftest/logs.mjs`도 같은 플래그를 받으며 두 모드에서 16/16, 3/3, 6/6, 93/93, 11/11 일치합니다. `--engine`은 여전히 받아들이지만 아무것도 바꾸지 않습니다. 한 모드에서만 동작하는 앱이 있다면 `difftest/run.mjs`의 `excluded` 표에 이유와 함께 적히고, 전체 실행이 그 앱을 건너뛰었다고 알립니다. 지금 이 표는 비어 있습니다. candidate 빌드 말고는 케이스와 비교 방식을 포함해 두 모드가 모두 같습니다.
 
 ::: tip 음성 대조
 러너가 실제로 실패할 수 있는지 확인하려고, 런타임 동작을 일부러 잠시 망가뜨리고 차등 테스트를 다시 돌렸습니다. 라우트 매칭을 대소문자 구분으로 바꾸기, `ParseIntPipe` 메시지 바꾸기(params: 95/104), 라이프사이클 훅 순서 뒤집기(di: 43/45), 인터셉터 체인을 거꾸로 중첩하기(pipeline: 54/59), 캐시 키를 `request.path`로 바꾸기(cache-manager: 19/60), env 파일이 프로세스를 이기게 하기(config: 72/76), `get`이 프로퍼티 경로를 나누지 않게 하기(config: 64/76), 런타임이 `x-request-id`를 무시하게 하기(observe.mjs: 5/6), 전역 접두사의 조건식 뒤집기(bootstrap-imported: 1/6), 고정 CORS origin의 `Vary` 빼기(cors-fixed: 1/16) 등입니다. M10 앱마다 자기 대조 실험이 있습니다. `return` 뒤의 `finally`를 건너뛰고 `instanceof`가 클래스 자신을 무시하게 하기(exceptions: 48/62), `res.send`가 `304`로 답하지 않게 하기(req-res: 67/72), `plainToInstance`가 DTO 필드를 정의하지 않게 하기(swagger: 24/29), 기본값을 `null`에도 적용하고 `switch`가 다음 절로 넘어가지 않게 하기(syntax: 54/68), 커스텀 데코레이터의 순서와 `data` 바꾸기(params-custom: 70/80), 로거가 메시지의 마지막 줄을 빠뜨리게 하기(logs.mjs: 0/4)입니다. M11 앱도 마찬가지입니다. bearer 스킴을 대소문자 구분으로 비교하고 기본 `handleRequest`에서 `!user`를 빼기(passport: 23/86), 오류의 이름과 메시지를 마지막 `": "`에서 나누기(caught-errors: 70/71), `TokenExpiredError`를 `JsonWebTokenError`로 부르고 분을 초로 읽기(jwt: 당시 49/53), 거부된 문자열이 `instanceof Error`에 true로 답하기(event-emitter: 33/38)입니다. M12 앱도 마찬가지입니다. `toFixed`의 동점 규칙을 바꾸고 final sigma를 끄고 `Math.round`를 Rust의 것으로 하기(stdlib-strings: 228/252), 로컬 필드를 한 시간 밀고 다른 두 가지를 망가뜨리기(stdlib-date: 당시 190/313), 스냅샷 위에서 순회하고 다른 세 가지를 망가뜨리기(stdlib-collections: 338/387), TimSort의 gallop 임계값을 바꾸고 다른 네 가지를 망가뜨리기(stdlib-arrays: 637/670), HMAC-SHA256을 SHA-224로 계산하고 다른 것들을 망가뜨리기(stdlib-node: 869/895)입니다. M13 앱마다도 그렇습니다. `Date` 매개변수를 `+01:00` 오프셋으로 쓰기(orm-typeorm-basic: 22/27), 포털 대신 문장을 `Describe`하기(orm-typeorm-basic: 26/27, 문장 로그만), TypeORM의 바깥 괄호 없는 `WHERE`(orm-typeorm-read: 48/49, 문장 로그), `RETURNING`에서 기본값 컬럼 빼기(orm-typeorm-write: 32/39), `START TRANSACTION` 대신 `BEGIN`(orm-typeorm-migrate: 5/6), 조인을 페이지로 나눌 때 정렬에서 기본 키 빼기(orm-typeorm-qb: 49/50)입니다. M14 앱마다도 그렇습니다. SQL 자리 표시자를 2부터 번호 매기기(orm-prisma-read: 8/36), 매개변수화한 쿼리 대신 리터럴 쿼리를 컴파일하기(orm-prisma-read: 35/36, `ILIKE`에서 문장 로그), `groupBy`의 키를 집계 앞에 두기(orm-prisma-relations: 59/62), 쓰기를 내부 트랜잭션 없이 하기(orm-prisma-write: 52/56), throw 뒤에 `ROLLBACK` 대신 `COMMIT`(orm-prisma-tx: 21/27), 인자를 무시하는 함수 값(orm-prisma-tx: 모드마다 13개 이상 실패)입니다. M15 앱마다도 했습니다. `enableCors()`를 붙이지 않기와 `credentials` 끄기(bootstrap-code: 각각 0/14), `x-powered-by` 무시(express-settings: 0/47), `trust proxy` 홉 수를 하나 어긋나게 하기(express-defaults: 당시 12/13), Nest의 JSON 파서를 이름으로 건너뛰지 않기(express-defaults: 15/16), `InstanceLoader`의 문구를 바꾸고 접두사 없는 컨트롤러 줄(startup.mjs: 애플리케이션 로거 시나리오 0/5), falsy인 `j:` 쿠키를 파싱하고 helmet의 제거를 무시하며 마운트 경로를 떼지 않기(middleware: 당시 26/36)입니다. M16도 마찬가지입니다. ExceptionsZone의 종료를 다시 throw로 바꾸기(startup.mjs: zone-abort 3/7), 버퍼 출력 빼기(zone-abort와 zone-rethrow 5/13), `abortOnError: false` 버리기(zone-rethrow 2/6), zone이 프로세스를 끝낸 뒤에도 마이크로태스크 실행하기(zone-abort-plain 3/4), `array[i] = v`를 아무 일도 안 하게 하기(einvoice-nest: 22/28), `res.send(buffer)`를 JSON으로 보내기(einvoice-nest: 27/28), `response.statusCode`를 늘 200으로(logs.mjs einvoice-nest: 0/1). 모든 변경은 이후 되돌렸습니다.
@@ -152,7 +152,7 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 **현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다. M9 재실행에서 상태가 바뀐 앱은 없습니다. `39-file-storage`에서 `@nestjs/config`는 이제 번역되지만 여전히 `@nestjs/storage`, multer 등이 필요하고, 여섯 개 앱은 이전과 다른 진단을 보고합니다(예: `NestFactory.create()` 옵션을 이제 그 옵션 위치에서 보고). `nest new` 앱은 nestjs/nest 샘플이 아니므로 차등 테스트와 `nest new` 워크플로가 다룹니다.
 
-M16(`main`, 아직 배포 전)은 샘플 코퍼스를 다시 실행하지 않았습니다(포트 3000을 씀). `56d7118`에서 39개 모두에 `nest-ultrafast check --json`을 실행하면(Node.js 26.15.0) 10개가 통과합니다. 아래 8개와 `11-swagger`, `19-auth-jwt`이며, 이 둘의 소스는 차등 테스트 앱 `sample-11-swagger`(22/22)와 `sample-19-auth-jwt`(24/24)로 두 모드에서 일치합니다. `29-file-upload`는 이제 파일의 바이트를 file-type 패키지로 읽는 `FileTypeValidator` 두 곳에서만 멈춥니다(`NU0003` 2개, 전에는 진단 7개). `skipMagicNumbersValidation: true`로 바꾼 사본은 일치합니다(16/16).
+M16(0.10.0)은 샘플 코퍼스를 다시 실행하지 않았습니다(포트 3000을 씀). `56d7118`에서 39개 모두에 `nest-ultrafast check --json`을 실행하면(Node.js 26.15.0) 10개가 통과합니다. 아래 8개와 `11-swagger`, `19-auth-jwt`이며, 이 둘의 소스는 차등 테스트 앱 `sample-11-swagger`(22/22)와 `sample-19-auth-jwt`(24/24)로 두 모드에서 일치합니다. `29-file-upload`는 이제 파일의 바이트를 file-type 패키지로 읽는 `FileTypeValidator` 두 곳에서만 멈춥니다(`NU0003` 2개, 전에는 진단 7개). `skipMagicNumbersValidation: true`로 바꾼 사본은 일치합니다(16/16).
 
 | 앱 | 상태(엔진, 네이티브 공통) | 케이스 |
 | --- | --- | --- |
@@ -191,7 +191,7 @@ node --test corpus/real/test.mjs      # the harness's own tests, no network (als
 
 ### M16: e-invoice-eu {#m16-e-invoice-eu}
 
-M16(`main`, 아직 배포 전)은 e-invoice-eu의 Nest 계층을 만들었습니다. 하한, Nest의 ExceptionsZone, 빌드할 때 계산하는 Swagger 설정, multer, 그 설정·로거·요청 형태이며, 라이브러리 코드는 이제 진단에 그 이름이 나옵니다. `920252b`에서 측정한 `results.json`(`4582fe2`에 커밋)에서 `a68bfa5`까지, 설치된 버전이 같은 깨끗한 트리에서 코드와 메시지와 위치로 센 수입니다([corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md#m16-e-invoice-eus-nest-layer-before--after)).
+M16(0.10.0)은 e-invoice-eu의 Nest 계층을 만들었습니다. 하한, Nest의 ExceptionsZone, 빌드할 때 계산하는 Swagger 설정, multer, 그 설정·로거·요청 형태이며, 라이브러리 코드는 이제 진단에 그 이름이 나옵니다. `920252b`에서 측정한 `results.json`(`4582fe2`에 커밋)에서 `a68bfa5`까지, 설치된 버전이 같은 깨끗한 트리에서 코드와 메시지와 위치로 센 수입니다([corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md#m16-e-invoice-eus-nest-layer-before--after)).
 
 - **40개 앱(twenty 제외): 진단 11,300개 → 11,205개. 여전히 21개가 모듈까지 읽히며** 같은 21개이고, 처음 멈추는 곳이 바뀐 앱은 없습니다. 부트스트랩 단계 진단은 296개에서 262개로 줄었습니다(`NU0006` 146 → 114).
 - **e-invoice-eu: 32 → 12, 모두 그 라이브러리의 위치가 표시된 거부**이며 Nest 계층에도 `main.ts`에도 남은 것이 없습니다. `@e-invoice-eu/core` 8개(그 클래스의 `new` 셋, 포맷 서비스 호출 셋, 스키마 상수 둘), ajv 2개(`instanceof ValidationError`), valibot 1개(`validate` 안), js-yaml 1개입니다.
@@ -388,4 +388,4 @@ M10은 이 7개 앱이 함께 막히는 코어 기능을 고치고 `@nestjs/swag
 
 실제 Nest와 다른 응답이 하나라도 있거나 어느 단계든 실패하면, 이 저장소에 push가 없어도 릴리스 당일 실패합니다. 정확히 고정한 것(`mime-types`, `mime-db`)에는 override를 두지 않으므로, 새 `mime-db`는 check 단계를 실패시킵니다. 로컬에서는 `node scripts/ci/drift.mjs`가 체크아웃의 임시 복사본에서 같은 일을 합니다(`--mode engine`은 한 모드만, `--pin name@version`은 새 하한 같은 한 버전을 측정). macOS arm64(Apple M5, Node.js 24.21.0, 2026-12-14)에서 약 4.5분 걸렸고, `@nestjs/*` 12.6.3(하한 12.6.2), `dotenv` 18.0.10(하한 18.0.3), `es-toolkit` 1.54.0(하한 1.53.1)을 설치했으며 나머지는 모두 하한 그대로였습니다. `check`는 진단을 보고하지 않았고, 차등 테스트는 모드마다 656/656, 연결 14/14, 종료 3/3, observe 6/6이 두 모드에서 일치했습니다. 범위 위인 `keyv` 6.2.0으로 고정하면 실패했습니다. 앱 하나가 거부됐고 `NU0010`이 11개였습니다.
 
-**`floor` 작업**(M16부터, `main`, 아직 배포 전)은 같은 스크립트를 받아들이는 가장 오래된 릴리스, 곧 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2에 고정해 두 모드로 매일 실행하며, `startup.mjs`와 `logs.mjs`도 실행합니다(최신 버전 작업도 M16부터 이 둘을 실행). 수정 전 릴리스에서는 check가 그 릴리스에서 다르게 응답하는 형태를 두 버전을 짚어 거부합니다. 그런 진단으로만 거부된 앱은 이름을 밝혀 빼므로, 그 밖의 거부나 불일치가 있을 때만 작업이 실패합니다. `0c6aa64`에서(Apple M5, Node.js 26.15.0): `bootstrap` 거부(`/`로 끝나는 `exclude` 항목. core는 12.6.1 전까지 이를 쓰인 그대로 둠), 나머지 앱 53개 4,327/4,327, 연결 16/16, observe 6/6, 시작 68/68, 로그 10/10이 모드마다 일치했습니다. 거부를 끄면 12.5.0에서 `bootstrap`은 54/56으로, 끝 슬래시 케이스 둘이 실패했습니다. 이 실행은 M16의 나중 앱들보다 앞섭니다. `swagger-setup`은 하한에서 따로 확인했고(두 모드 63/63), multer의 릴리스 차이는 `tests/multer.rs`가 12.5.0부터 12.7.2까지 확인합니다.
+**`floor` 작업**(M16, 0.10.0부터)은 같은 스크립트를 받아들이는 가장 오래된 릴리스, 곧 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2에 고정해 두 모드로 매일 실행하며, `startup.mjs`와 `logs.mjs`도 실행합니다(최신 버전 작업도 M16부터 이 둘을 실행). 수정 전 릴리스에서는 check가 그 릴리스에서 다르게 응답하는 형태를 두 버전을 짚어 거부합니다. 그런 진단으로만 거부된 앱은 이름을 밝혀 빼므로, 그 밖의 거부나 불일치가 있을 때만 작업이 실패합니다. `0c6aa64`에서(Apple M5, Node.js 26.15.0): `bootstrap` 거부(`/`로 끝나는 `exclude` 항목. core는 12.6.1 전까지 이를 쓰인 그대로 둠), 나머지 앱 53개 4,327/4,327, 연결 16/16, observe 6/6, 시작 68/68, 로그 10/10이 모드마다 일치했습니다. 거부를 끄면 12.5.0에서 `bootstrap`은 54/56으로, 끝 슬래시 케이스 둘이 실패했습니다. 이 실행은 M16의 나중 앱들보다 앞섭니다. `swagger-setup`은 하한에서 따로 확인했고(두 모드 63/63), multer의 릴리스 차이는 `tests/multer.rs`가 12.5.0부터 12.7.2까지 확인합니다.

@@ -35,7 +35,7 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt
 engine for the machine, the build attaches the app's program to it, and no Rust
 toolchain is involved; `--native` compiles the app with cargo instead, from a checkout.
-Version **0.9.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
+Version **0.10.0** is on npm (0.1.0, the first, was published 2026-12-14), with prebuilt
 packages for macOS and Linux ([Platforms](#platforms)). Since 0.2.0 the default app of
 `nest new` (with `@nestjs/observe`) and `@nestjs/config` are supported (M9). Since 0.2.1
 every supported package and Nest core accept their tested
@@ -77,8 +77,8 @@ that helpers take and return, with branches, `try`, `createApp()`, the listen ca
 and CORS options computed at startup; Express settings (`trust proxy`, ...), body
 parsers, `rawBody` and static files; the application's own LoggerService; and
 application middleware with helmet and cookie-parser, each exactly like Nest on Node or
-refused precisely ([what M15 changed](#roadmap)). **M16, on `main` and not
-released yet,** builds the Nest layer of e-invoice-eu, the real app closest to building:
+refused precisely ([what M15 changed](#roadmap)). **0.10.0 (M16)**
+builds the Nest layer of e-invoice-eu, the real app closest to building:
 `SwaggerModule.setup()` computed when the application is built and served byte for byte
 as Nest serves it, Nest core from 12.5.0 and `@nestjs/swagger` from 12.1.2 with the forms
 that answer differently before a later fix refused, Nest's ExceptionsZone for a start
@@ -98,7 +98,7 @@ case, in engine mode and with `--native` alike
 other 31 stop with the same located diagnostics in both modes, none crashes. M9 changed
 no corpus status: the one sample that uses `@nestjs/config`, `39-file-storage`, still
 needs `@nestjs/storage` and more, and the `nest new` app is not a sample
-([what M9 changed](corpus/README.md#what-m9-changed)). With M16 (not released yet),
+([what M9 changed](corpus/README.md#what-m9-changed)). With 0.10.0 (M16),
 `check` passes for two more samples, `11-swagger` and `19-auth-jwt`: **10 of 39** at
 `56d7118` (Node.js 26.15.0); their sources run as difftest apps and match real Nest on
 every case in both modes (22/22 and 24/24). `corpus/results.json` was not run again for
@@ -132,7 +132,7 @@ sites are now precise version refusals (279 to 272), which lead what is left (18
 41 apps now get past it into their modules (7 before), so their module diagnostics are
 counted for the first time (the 40 apps without twenty: 1,211 to 11,300), and the
 diagnostics of the bootstrap went from 322 to 296; Swagger setup then led them. M16
-(not released yet, re-measured at `a68bfa5`) took the 40 apps from **11,300 to 11,205**
+(0.10.0, re-measured at `a68bfa5`) took the 40 apps from **11,300 to 11,205**
 and the bootstrap's diagnostics from 296 to 262, with Swagger setup gone in 6 apps; still
 21 reach their modules, and e-invoice-eu went from **32 to 12**, every one a located
 refusal of its library (`@e-invoice-eu/core`, ajv, valibot and js-yaml), none in its Nest
@@ -144,14 +144,14 @@ real-app corpus and `check --json` are new in 0.3.0.
 The
 [differential test](docs/difftest.md) runs **65** apps written for it, the default
 `nest new` app and three official samples among them, against NestJS 12.6.3 on Express
-5.3.0 and matches on **4671/4671** cases (the six TypeORM and four Prisma apps also on every statement sent to
+5.3.0 and matches on **4677/4677** cases (the six TypeORM and four Prisma apps also on every statement sent to
 Postgres and on the tables' contents afterwards), plus **93/93** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
 shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **11/11** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **454** tests (all at `29c9959`, M16's last
-build commit, macOS arm64, Node.js 26.15.0; ten of M16's eleven new apps also under
+(`--native`). `cargo test --workspace` runs **455** tests (all at `3c448bd`, M16's last
+commit before 0.10.0, macOS arm64, Node.js 26.15.0; ten of M16's eleven new apps also under
 Node.js 22.24.0, CI's).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
@@ -379,7 +379,7 @@ Linux CI runner can make the static Linux binary a minimal container runs:
 
 ```sh
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.9.0   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.10.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 
@@ -832,16 +832,16 @@ listed fails the build with a located diagnostic.
 | Area | Supported |
 |---|---|
 | Application shape | `@Module` with `imports`/`exports`/`providers`/`controllers`, re-exports, `@Global()`; `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`; `NestFactory.create(AppModule, options?)` + `app.listen(port, host?)`; the default app of `nest new` as it is scaffolded |
-| Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. Since 0.4.0 (M10): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses. Since 0.9.0 (M15): `@Ip()` and `req.ip`/`ips`/`protocol`/`secure`/`hostname` under the application's `trust proxy`. Since M16 (not released yet): the request destructured (`const { method, url } = request`) or passed to an application method typed with Express's `Request`, and `response.statusCode` of `getResponse()` |
-| Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. Since 0.4.0 (M10): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers. Since 0.5.0 (M11): a caught error's `message`, `name`, `String(e)` and printing it with `Logger` or `console`, exact or refused at run time. Since M16 (not released yet): `array[index]` reads and writes, `res.send(buffer)` |
+| Request input | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5 query and body parsing; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. Since 0.4.0 (M10): custom parameter decorators (`createParamDecorator()`), `ParseUUIDPipe` and parse-pipe options, `@Req()` and `@Res()` with Express 5's responses. Since 0.9.0 (M15): `@Ip()` and `req.ip`/`ips`/`protocol`/`secure`/`hostname` under the application's `trust proxy`. Since 0.10.0 (M16): the request destructured (`const { method, url } = request`) or passed to an application method typed with Express's `Request`, and `response.statusCode` of `getResponse()` |
+| Handler logic | A JavaScript subset with JavaScript's semantics, `HttpException` and its built-in subclasses, `console.log` and friends, `process.env.NAME`. Since 0.4.0 (M10): `?.`, destructuring, parameter defaults, spreads, loops and `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally` and `throw new Error()`; module-level `const`s, enums and functions; `Logger` fields of providers and controllers. Since 0.5.0 (M11): a caught error's `message`, `name`, `String(e)` and printing it with `Logger` or `console`, exact or refused at run time. Since 0.10.0 (M16): `array[index]` reads and writes, `res.send(buffer)` |
 | Classes (M10, since 0.4.0) | Constructor bodies, getters, static fields and methods, inheritance between the application's classes |
-| DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks. Since 0.5.0 (M11): factories that call methods of the class instances they inject (`(config: ConfigService) => ...`). Since M16 (not released yet): `providers: [Logger]` and an injected `Logger`, a class that extends `ConfigService` |
+| DI | `@Injectable()`, constructor and `@Inject()` property injection, `@Optional()`, `useValue`/`useFactory`/`useClass`/`useExisting` under class, string and symbol tokens, the app's own dynamic modules; `onModuleInit`, `onApplicationBootstrap` and the shutdown hooks. Since 0.5.0 (M11): factories that call methods of the class instances they inject (`(config: ConfigService) => ...`). Since 0.10.0 (M16): `providers: [Logger]` and an injected `Logger`, a class that extends `ConfigService` |
 | Async | `async`/`await`, `Promise.resolve()`, `Promise.all()`, `setTimeout` inside `new Promise`, V8's microtask order; since 0.6.0 (M12), `Promise.allSettled()` and `Promise.race()` |
 | Pipeline | Pipe classes, `ValidationPipe` with class-validator DTOs, guards with `Reflector`, interceptors with RxJS `map`/`tap`, at global, class, method and parameter level, in Nest's order |
-| Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table). Since 0.9.0 (M15): the bootstrap as application code, `app` a value that helpers take and return, branches, `try`, `createApp()`, the listen callback, CORS options computed at startup; Express settings, body parsers, `rawBody`, `useStaticAssets()`; the application's own LoggerService; `app.use()` middleware, helmet and cookie-parser. Since M16 (not released yet): Nest's ExceptionsZone for a start that fails, with `abortOnError` `true` or `false` |
+| Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table). Since 0.9.0 (M15): the bootstrap as application code, `app` a value that helpers take and return, branches, `try`, `createApp()`, the listen callback, CORS options computed at startup; Express settings, body parsers, `rawBody`, `useStaticAssets()`; the application's own LoggerService; `app.use()` middleware, helmet and cookie-parser. Since 0.10.0 (M16): Nest's ExceptionsZone for a start that fails, with `abortOnError` `true` or `false` |
 | Serialization | `ClassSerializerInterceptor` with `@Exclude()`, `@Expose()`, `@Transform()`; `randomUUID()` of `node:crypto` |
-| OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+`. Since M16 (not released yet): `DocumentBuilder`, `createDocument()` and `SwaggerModule.setup()` with arguments known when the application is built, and the compiler plugin under the tsc builder; the document, Swagger UI and its files are computed at build and served as Nest serves them |
-| File uploads (M16, not released yet) | `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal `limits` (multer's memory storage), `@UploadedFile()`/`@UploadedFiles()`, `MulterModule.register()` and `registerAsync()`, `ParseFilePipe` with `MaxFileSizeValidator` and `FileTypeValidator` (`skipMagicNumbersValidation: true`); multer 2.5, busboy 1.6 and append-field ported |
+| OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+`. Since 0.10.0 (M16): `DocumentBuilder`, `createDocument()` and `SwaggerModule.setup()` with arguments known when the application is built, and the compiler plugin under the tsc builder; the document, Swagger UI and its files are computed at build and served as Nest serves them |
+| File uploads (M16, since 0.10.0) | `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal `limits` (multer's memory storage), `@UploadedFile()`/`@UploadedFiles()`, `MulterModule.register()` and `registerAsync()`, `ParseFilePipe` with `MaxFileSizeValidator` and `FileTypeValidator` (`skipMagicNumbersValidation: true`); multer 2.5, busboy 1.6 and append-field ported |
 | Authentication (M11, since 0.5.0) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
 | JavaScript standard library (M12, since 0.6.0) | String, number and `Math` methods; `Date` (local time only in a UTC zone); `Map`, `Set`, their iterators and live iteration, `Array.from`; array methods with callbacks and V8's sort; `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse`, `JSON.stringify` with a replacer and an indent; Node's `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`. Matched by the callee's declaration; the rest is a located diagnostic |
 | Databases (M13, since 0.7.0) | Postgres through `@nestjs/typeorm`: `TypeOrmModule.forRoot`/`forRootAsync` with the postgres driver, `DataSource.query()`, entities and their relations as metadata, `forFeature` and `@InjectRepository`, the find methods with their operators, `create`/`merge`/`save`/`insert`/`update`/`delete`, query builders with joins and paging, `migrationsRun`; typeorm 0.3.x and 1.x. Since 0.8.0 (M14): Prisma 7.10.1 on Postgres through `@prisma/adapter-pg`: a class that extends `PrismaClient`, model reads with relations and aggregates, writes with nested writes, raw SQL, `PrismaClientKnownRequestError`, interactive transactions (`$transaction(async (tx) => ...)`); Prisma 6 and older refused by version |
@@ -1275,7 +1275,7 @@ compression, express-rate-limit, pino and morgan middleware, a global prefix com
 startup, `query parser` `'extended'`, a logger object as the `logger` option, exception
 filters and versioning stay located diagnostics, each with its reason.
 
-**M16, on `main` and not released yet: e-invoice-eu's Nest layer.** e-invoice-eu was the
+**M16, since 0.10.0: e-invoice-eu's Nest layer.** e-invoice-eu was the
 closest real app (32 diagnostics, no services); its routes are thin Nest code over its
 own library and about 110k lines of npm JavaScript, which stay located refusals. Each
 slice is compared with real Nest 12.6.3 in both modes, and at the floors where the
@@ -1334,14 +1334,14 @@ functions (`operationIdFactory`) stay located diagnostics.
 | `@nestjs/serve-static` `>=12.1.1 <13.0.0` (express `>=5.3.0 <6.0.0`, serve-static `>=2.2.1 <3.0.0`, send `>=1.2.1 <2.0.0`, mime-types 3.0.2 and mime-db 1.54.0 exactly) | `ServeStaticModule.forRoot(...options)` with `rootPath` (also from `__dirname` or `import.meta.url`), `serveRoot`, `useGlobalPrefix`, `exclude` and the `serveStaticOptions` of `express.static`; serve-static and `send` reproduced byte for byte (written against 2.2.1 and 1.2.1) (content types, `ETag`, `Last-Modified`, `Cache-Control`, conditional requests, ranges, `HEAD`, index files, extensions, dotfiles, directory redirects, path traversal, the `index.html` fallback, errors through Nest's filter or Express's 404) | `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude` | `difftest/apps/serve-static` (60 cases), corpus `24-serve-static` (23) |
 | `@nestjs/cache-manager` `>=12.0.5 <13.0.0` (cache-manager `>=7.2.9 <8.0.0`, keyv `>=5.6.0 <6.0.0`) | `CacheModule.register()` with `ttl` (ms) and `isGlobal`; the in-memory cache as `CACHE_MANAGER` or `Cache` (`get`, `set`, `del`, `clear`); `CacheInterceptor` on controllers, handlers or as `APP_INTERCEPTOR`; `@CacheTTL()`, `@CacheKey()`; keys from `request.originalUrl` of `GET`s, Keyv's TTLs and expiry, `X-Cache: HIT`/`MISS` | `registerAsync()`, cache stores | `difftest/apps/cache-manager` (60), corpus `20-cache` (15) |
 | `@nestjs/event-emitter` `>=12.0.3 <13.0.0` (eventemitter2 `>=6.4.9 <7.0.0`) | `EventEmitterModule.forRoot()`; `emit` and `emitAsync` of the injected `EventEmitter2`; `@OnEvent()` in providers and controllers with `priority` and `prependListener`, subscribed in the real loader's order, each wrapped so that its error is logged and stops nothing | wildcard and async listeners | `difftest/apps/event-emitter` (42, stdout compared), corpus `30-event-emitter` (17) |
-| `@nestjs/config` `>=12.1.1 <13.0.0` (dotenv `>=18.0.3 <19.0.0`, es-toolkit `>=1.53.1 <2.0.0`) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()` with other env options, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath`. (Since M16, not released yet: several `forRoot()` with the same env options, and a class that extends `ConfigService`, overriding `get`/`getOrThrow` or not; `validate` stays refused) | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
-| `@nestjs/swagger` `>=12.1.2 <13.0.0` (M10, since 0.4.0; setup since M16, not released yet; swagger-ui-dist as the installed `@nestjs/swagger` brings it) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s; since 0.5.0, also read through shorthand properties, spreads, array elements and `+`). Since M16: `new DocumentBuilder()....build()` (one chain), `SwaggerModule.createDocument()` and `SwaggerModule.setup()` with arguments known when the application is built, under the tsc builder with or without the compiler plugin (and its options); the build runs the application's modules in Node twice, refuses a document that differs between the runs, and the binary serves what `setup()` answered (document, JSON, YAML, Swagger UI, `swagger-ui-init.js`, swagger-ui-dist's files from one zstd frame) | Arguments computed at startup (`process.env`, `npm_package_version`), a `DocumentBuilder` kept in a variable, the document read or changed by the application (`document.x = ...`, nestjs-zod's `cleanupOpenApiDoc()`), a document returned by a helper, function options (`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, a setup path with parameters, the swc or webpack builder or tsconfig `paths` for setup and the plugin (`NU0006`/`NU0010`), mapped types (`PartialType`, ...), `@ApiLink` | `difftest/apps/swagger` (35), `swagger-setup` (76), `sample-11-swagger` (22) |
+| `@nestjs/config` `>=12.1.1 <13.0.0` (dotenv `>=18.0.3 <19.0.0`, es-toolkit `>=1.53.1 <2.0.0`) | `ConfigModule.forRoot()` once, with `envFilePath` (a path or a list), `load`, `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv`; `forFeature()`; `ConfigModule` imported by itself; `registerAs(name, factory)`; `get` and `getOrThrow` of `ConfigService` (property paths, defaults, `{ infer: true }`). Env files are read when the binary starts, from its working directory, with dotenv 18.0.3's parser (compared with dotenv on 1,861 generated files); a variable the process already has wins unless `override`. Configuration factories are application code, translated like a `useFactory` | `expandVariables`, `validate`/`validationSchema`/`validationOptions`, a custom `parser`, a second `forRoot()` with other env options, `set()` and the other `ConfigService` members, injecting a namespace by `KEY` (`@Inject(config.KEY)`), a computed `envFilePath`. (Since 0.10.0, M16: several `forRoot()` with the same env options, and a class that extends `ConfigService`, overriding `get`/`getOrThrow` or not; `validate` stays refused) | `difftest/apps/config` (76), `config-override` (10), `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json` |
+| `@nestjs/swagger` `>=12.1.2 <13.0.0` (M10, since 0.4.0; setup M16, since 0.10.0; swagger-ui-dist as the installed `@nestjs/swagger` brings it) | Its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty` and its family, `@ApiParam`/`@ApiQuery`/`@ApiBody`/`@ApiHeader`, the security decorators, `@ApiExcludeEndpoint`, `@ApiExtraModels`, ...) and `getSchemaPath()`/`refs()`, on controllers, route handlers, DTOs and entities. Their arguments run when the class is defined, so they must be values that exist then (literals, enums, classes, `const`s; since 0.5.0, also read through shorthand properties, spreads, array elements and `+`). Since 0.10.0 (M16): `new DocumentBuilder()....build()` (one chain), `SwaggerModule.createDocument()` and `SwaggerModule.setup()` with arguments known when the application is built, under the tsc builder with or without the compiler plugin (and its options); the build runs the application's modules in Node twice, refuses a document that differs between the runs, and the binary serves what `setup()` answered (document, JSON, YAML, Swagger UI, `swagger-ui-init.js`, swagger-ui-dist's files from one zstd frame) | Arguments computed at startup (`process.env`, `npm_package_version`), a `DocumentBuilder` kept in a variable, the document read or changed by the application (`document.x = ...`, nestjs-zod's `cleanupOpenApiDoc()`), a document returned by a helper, function options (`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, a setup path with parameters, the swc or webpack builder or tsconfig `paths` for setup and the plugin (`NU0006`/`NU0010`), mapped types (`PartialType`, ...), `@ApiLink` | `difftest/apps/swagger` (35), `swagger-setup` (76), `sample-11-swagger` (22) |
 | `@nestjs/jwt` `>=12.0.5 <13.0.0` (M11, since 0.5.0; jsonwebtoken `>=9.0.2 <10.0.0`, ms `>=2.1.3 <3.0.0`) | `JwtModule.register(options)`, `registerAsync({ imports, inject, useFactory, global })` (a factory may call `config.get()`), `JwtModule` imported by itself or re-exported; `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of `JwtService` with HMAC secrets (HS256, HS384, HS512) and jsonwebtoken 9's options, claim order and error messages, ported and compared with jsonwebtoken in Node (`tests/jwt.rs`); `instanceof` its error classes | RSA, EC and PS keys (a PEM or `KeyObject` secret is refused at run time), `secretOrKeyProvider`, `useClass`/`useExisting` | `difftest/apps/jwt` (65), jsonwebtoken 9.0.2 checked with `drift.mjs --pin` |
 | `@nestjs/passport` `>=12.0.2 <13.0.0` (M11, since 0.5.0; passport `>=0.7.0 <0.8.0`, passport-jwt `>=4.0.1 <5.0.0`, passport-local `>=1.0.0 <2.0.0`) | `PassportModule` and `register({ defaultStrategy, session, property: 'user' })`; strategies `extends PassportStrategy(Strategy, name?)` of passport-jwt (`ExtractJwt` bearer, scheme, header, query parameter, body field, `fromExtractors`; `secretOrKey`, `ignoreExpiration`, `issuer`, `audience`, `algorithms`, `passReqToCallback`) and passport-local (field names, `passReqToCallback`), code before `super()`, `validate()` sync or async; `AuthGuard('name')` and classes extending it, with `canActivate` (`super.canActivate()`, `@Public()` via `Reflector`) and `handleRequest` overrides; `req.user`, `req.authInfo` | other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, replacing `getRequest()` and friends | `difftest/apps/passport` (86), `difftest/startup.mjs` (2) |
 | `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13, since 0.7.0; typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`, pg `>=8.21.0 <9.0.0`) | `TypeOrmModule.forRoot()`/`forRootAsync()` once, `type: 'postgres'`, `url` or `host`/`port`/`username`/`password`/`database`, `entities: [...]`, `migrationsRun` with migration classes or a `join(__dirname, '<glob>')`; `DataSource` (by type or `@InjectDataSource()`) and its `query()`; entity classes with columns, primary and date columns and relations; `forFeature()`, `@InjectRepository()`; `find*`, `count*`, `exists*`, `create`, `merge`, `save`, `insert`, `update`, `delete`; `createQueryBuilder()` with selects, where strings and parameters, joins of relations, ordering, paging, `getMany`/`getOne`/`getCount`/`getManyAndCount`/`getRaw*` and builder writes. Statements, values and errors as TypeORM and node-pg give them, per installed major | Other drivers, TLS, `synchronize`/`logging`, named data sources, `relations` and `*JoinAndSelect`, cascades, `transaction()`, `upsert`/`softDelete`/`remove`, column `transformer`s, `DataSource.getRepository()` | `difftest/apps/orm-typeorm-basic` (25 cases), `-root` (5), `-read` (47), `-write` (37), `-migrate` (4), `-qb` (48), each plus the statement log and the table dump; typeorm 0.3.31 and pg 8.21.0 by pair runs |
 | `@prisma/client` `7.10.1` exactly (M14, since 0.8.0; `prisma`, the generated client (`clientVersion` 7.10.1, engine `d1b3f37`) and `@prisma/adapter-pg` 7.10.1 exactly, pg `>=8.21.0 <9.0.0`) | The prisma-client-js generator's client on Postgres; a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, `$connect`/`$disconnect`; `await` (or `return` from an async function) of `findUnique(OrThrow)`, `findFirst(OrThrow)`, `findMany`, `count`, `aggregate`, `groupBy`, `create`, `createMany`, `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete`, `deleteMany` with `where`, `select`, `include`, `omit`, `orderBy`, `cursor`, `distinct`, `take`, `skip` and nested writes; Decimal and Bytes values; `PrismaClientKnownRequestError`; raw SQL (`$queryRaw`, `$executeRaw`, `*Unsafe`, `Prisma.sql`/`join`/`raw`); `$transaction(callback, options)` with `tx`. Each query compiled by Prisma's query compiler and run as adapter-pg runs it | The `prisma-client` generator, other `PrismaClient` options and adapters, `$extends`/`$on`, `$transaction([...])`, nested `tx.$transaction()`, queries in `Promise.all([...])`, BigInt results, a Prisma error's text, Prisma 6 and older (refused by version) | `difftest/apps/orm-prisma-read` (34 cases), `-relations` (60), `-write` (54), `-tx` (25), each plus the statement log and the table dump |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
-| multer through `@nestjs/platform-express` `>=12.5.0 <13.0.0` (M16, not released yet; multer `>=2.5.0 <3.0.0`, busboy `>=1.6.0 <2.0.0`, streamsearch `>=1.1.0 <2.0.0`, append-field `>=1.0.0 <2.0.0`, type-is `>=1.6.18 <2.0.0`, media-typer `>=0.3.0 <0.4.0`) | `@UseInterceptors()` of `FileInterceptor(name, options?)`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal options (`limits`, also `NaN`/`Infinity` and `const`s the build computes, `preservePath`, `defParamCharset`, `defCharset`, `storage: memoryStorage()`); `MulterModule.register()`, `registerAsync({ imports, inject, useFactory })`, `MulterModule` by itself; `@UploadedFile()`, `@UploadedFiles()`; `ParseFilePipe` (by class, `new ParseFilePipe({...})`, `ParseFilePipeBuilder`) with `MaxFileSizeValidator` and `FileTypeValidator` with `skipMagicNumbersValidation: true`. Files are kept in memory, as multer's memory storage does; busboy's parser, multer's limits and errors, append-field's `req.body` and Nest's error replies are ported, and the release differences of platform-express 12.6.1 and 12.7.0 and common 12.7.0 follow the installed release | `dest` and storage engines (`diskStorage()`, multer-s3), `fileFilter`, `limits` computed at startup, `FileTypeValidator` reading the file's bytes (the file-type package), a regular expression `fileType`, the interceptors outside `@UseInterceptors()` | `difftest/apps/multer` (82), `sample-29-file-upload` (16); `tests/multer.rs` (busboy on 3,607 bodies, multer and Nest on 2,400 requests at six releases from 12.5.0 to 12.7.2) |
+| multer through `@nestjs/platform-express` `>=12.5.0 <13.0.0` (M16, since 0.10.0; multer `>=2.5.0 <3.0.0`, busboy `>=1.6.0 <2.0.0`, streamsearch `>=1.1.0 <2.0.0`, append-field `>=1.0.0 <2.0.0`, type-is `>=1.6.18 <2.0.0`, media-typer `>=0.3.0 <0.4.0`) | `@UseInterceptors()` of `FileInterceptor(name, options?)`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal options (`limits`, also `NaN`/`Infinity` and `const`s the build computes, `preservePath`, `defParamCharset`, `defCharset`, `storage: memoryStorage()`); `MulterModule.register()`, `registerAsync({ imports, inject, useFactory })`, `MulterModule` by itself; `@UploadedFile()`, `@UploadedFiles()`; `ParseFilePipe` (by class, `new ParseFilePipe({...})`, `ParseFilePipeBuilder`) with `MaxFileSizeValidator` and `FileTypeValidator` with `skipMagicNumbersValidation: true`. Files are kept in memory, as multer's memory storage does; busboy's parser, multer's limits and errors, append-field's `req.body` and Nest's error replies are ported, and the release differences of platform-express 12.6.1 and 12.7.0 and common 12.7.0 follow the installed release | `dest` and storage engines (`diskStorage()`, multer-s3), `fileFilter`, `limits` computed at startup, `FileTypeValidator` reading the file's bytes (the file-type package), a regular expression `fileType`, the interceptors outside `@UseInterceptors()` | `difftest/apps/multer` (82), `sample-29-file-upload` (16); `tests/multer.rs` (busboy on 3,607 bodies, multer and Nest on 2,400 requests at six releases from 12.5.0 to 12.7.2) |
 | `helmet` `>=8.0.0 <9.0.0` (M15, since 0.9.0) | `app.use([path, ]helmet(options))` with options known when the application is built: the build runs the installed helmet with them, records the headers its middleware sets and removes, and the binary makes the same changes on every request it sees | options computed at startup or holding functions (a CSP directive computed per request), options that make helmet throw (its message is quoted), the single middlewares (`helmet.frameguard()`), helmet 9 | `difftest/apps/middleware` (part of its 38 cases) |
 | `cookie-parser` `>=1.4.7 <2.0.0` (M15, since 0.9.0; cookie `>=0.7.2 <0.8.0`, cookie-signature `>=1.0.6 <1.1.0`) | `app.use([path, ]cookieParser(secret))` with a string, a list of strings or no secret, computed at startup too: `req.cookies` (cookie 0.7's `parse`), `req.signedCookies` (HMAC-SHA256 `s:` values, `false` when tampered), JSON cookies (`j:`), `req.secret`; ported, compared with Node on 4,000 generated headers (`tests/cookie_parser.rs`) | `cookieParser(secret, options)` (cookie's `decode`), `res.cookie(..., { signed: true })` | `difftest/apps/middleware` (part of its 38 cases) |
 
@@ -1354,7 +1354,7 @@ version. How to add one: [docs/architecture.md](docs/architecture.md#adding-a-pa
 it runs and Nest core accept the version they were difftested against up to the next
 major; for a 0.x package, up to the next minor. Nest core is checked where the app calls
 `NestFactory.create()`: `@nestjs/common`, `@nestjs/core` and `@nestjs/platform-express`
-`>=12.5.0 <13.0.0` (since M16, not released yet; `>=12.6.2` before), express `>=5.3.0 <6.0.0`, rxjs `>=7.8.2 <8.0.0`, and, at
+`>=12.5.0 <13.0.0` (since 0.10.0, M16; `>=12.6.2` before), express `>=5.3.0 <6.0.0`, rxjs `>=7.8.2 <8.0.0`, and, at
 `ValidationPipe`, class-validator `>=0.15.1 <0.16.0` and class-transformer
 `>=0.5.1 <0.6.0`. Anything older, a next major or a prerelease fails the build with
 `NU0010` at the call ([docs/diagnostics.md](docs/diagnostics.md#nu0010-unsupported-package-api-or-version)).
@@ -1456,7 +1456,7 @@ logger that throws while a request runs is reported, not propagated; and applica
 middleware that waits for I/O or a timer before `next()`, never calls `next()` nor sends,
 calls `next()` after sending, or is an error middleware given an Express or body-parser
 error answers a logged 500 where Node would go on.
-M16 (not released yet) adds: Swagger UI's files carry the size and modification time of
+0.10.0 (M16) adds: Swagger UI's files carry the size and modification time of
 the build machine's swagger-ui-dist, so their `ETag` and `Last-Modified` are those Node
 shows on that machine, and the document is frozen when the binary is built (forms that
 would make it depend on the environment are refused); a few malformed multipart bodies,
@@ -1497,7 +1497,7 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 
 | `difftest/apps/` | Milestone | Cases matched |
 |---|---|---:|
-| `hello-world` | M0 | 28/28 |
+| `hello-world` | M0 | 29/29 |
 | `params` | M1 | 104/104 |
 | `di` | M2 | 45/45 |
 | `async` | M3a | 46/46 |
@@ -1546,22 +1546,22 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `orm-prisma-write` (writes, nested writes, value generators, `PrismaClientKnownRequestError`, raw SQL) | M14, 0.8.0 | 56/56 |
 | `orm-prisma-tx` (interactive transactions: isolation levels, `maxWait`, `timeout`, rollbacks) | M14, 0.8.0 | 27/27 |
 | `bootstrap-code` (the bootstrap as code: `setupApp(app)`, `createApp()`, a global interceptor in a branch, CORS computed at startup) | M15, 0.9.0 | 14/14 |
-| `express-settings` (`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, parsers under paths, `useStaticAssets()`) | M15, 0.9.0 | 62/62 |
+| `express-settings` (`trust proxy`, `x-powered-by`, `etag`, `rawBody`, `useBodyParser()`, parsers under paths, `useStaticAssets()`) | M15, 0.9.0 | 67/67 |
 | `express-defaults` (settings on the Express instance, `query parser` off, the application's own JSON parser replacing Nest's) | M15, 0.9.0 | 16/16 |
 | `bootstrap-app-logger` (the application's own logger with `bufferLogs`, `app.resolve()`) | M15, 0.9.0 | 4/4 |
 | `bootstrap-app-logger-routes` (the application's own logger in two modules, Nest's route lines with a prefix) | M15, 0.9.0 | 5/5 |
 | `middleware` (`app.use()` of functions, path mounts, `next(err)`, error middleware, helmet, cookie-parser) | M15, 0.9.0 | 38/38 |
-| `zone-abort` (create throws with the default `abortOnError`, `bufferLogs`, a `.catch()` handler) | M16 | 5/5 |
-| `zone-rethrow` (`abortOnError: false`: the application's `catch` gets the error) | M16 | 5/5 |
-| `zone-abort-plain`, `zone-rethrow-plain` (the same without `bufferLogs` or a handler) | M16 | 5/5 each |
-| `zone-load` (a throw while the files load) | M16 | 5/5 |
-| `swagger-setup` (every artifact of `setup()`: HTML, init script, JSON, YAML, swagger-ui-dist files with 304/206/416/`HEAD`, the stock-file guard, a prefixed and an env-gated setup, the compiler plugin) | M16 | 76/76 |
-| `sample-11-swagger` (nestjs/nest's `11-swagger`, its sources unchanged but the port) | M16 | 22/22 |
-| `multer` (the interceptors, module options, limits and errors, `ParseFilePipe`) | M16 | 82/82 |
-| `sample-29-file-upload` (nestjs/nest's `29-file-upload`, with `skipMagicNumbersValidation: true`) | M16 | 16/16 |
-| `einvoice-nest` (e-invoice-eu's Nest layer, its library calls replaced by application code) | M16 | 28/28 |
-| `sample-19-auth-jwt` (nestjs/nest's `19-auth-jwt`, its sources unchanged but the port) | M16 | 24/24 |
-| **total** | | **4671/4671** |
+| `zone-abort` (create throws with the default `abortOnError`, `bufferLogs`, a `.catch()` handler) | M16, 0.10.0 | 5/5 |
+| `zone-rethrow` (`abortOnError: false`: the application's `catch` gets the error) | M16, 0.10.0 | 5/5 |
+| `zone-abort-plain`, `zone-rethrow-plain` (the same without `bufferLogs` or a handler) | M16, 0.10.0 | 5/5 each |
+| `zone-load` (a throw while the files load) | M16, 0.10.0 | 5/5 |
+| `swagger-setup` (every artifact of `setup()`: HTML, init script, JSON, YAML, swagger-ui-dist files with 304/206/416/`HEAD`, the stock-file guard, a prefixed and an env-gated setup, the compiler plugin) | M16, 0.10.0 | 76/76 |
+| `sample-11-swagger` (nestjs/nest's `11-swagger`, its sources unchanged but the port) | M16, 0.10.0 | 22/22 |
+| `multer` (the interceptors, module options, limits and errors, `ParseFilePipe`) | M16, 0.10.0 | 82/82 |
+| `sample-29-file-upload` (nestjs/nest's `29-file-upload`, with `skipMagicNumbersValidation: true`) | M16, 0.10.0 | 16/16 |
+| `einvoice-nest` (e-invoice-eu's Nest layer, its library calls replaced by application code) | M16, 0.10.0 | 28/28 |
+| `sample-19-auth-jwt` (nestjs/nest's `19-auth-jwt`, its sources unchanged but the port) | M16, 0.10.0 | 24/24 |
+| **total** | | **4677/4677** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
@@ -1577,7 +1577,7 @@ application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per 
 since M15 the application's own logger of `bootstrap-app-logger` and the lines of
 `middleware`; since M16 `einvoice-nest`'s interceptor lines over multipart requests). All
 six give the same results in engine mode, the default, and with
-`--native` (4671/4671, 16/16, 3/3, 6/6, 93/93, 11/11 each, at `29c9959`, macOS arm64,
+`--native` (4677/4677, 16/16, 3/3, 6/6, 93/93, 11/11 each, at `3c448bd`, macOS arm64,
 Node.js 26.15.0). Each app since M10 came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
@@ -1634,7 +1634,7 @@ diagnostics for the 31 that do not build (5/39 and 3 before M5, 1/39 at M4 and M
 The M9 rerun changed no status: `@nestjs/config` now translates in `39-file-storage`,
 which still needs `@nestjs/storage`, multer and more, and six apps report other
 diagnostics than before ([what M9 changed](corpus/README.md#what-m9-changed)).
-M16 (not released yet) has not run the sample corpus again (it binds port 3000); `check
+M16 (0.10.0) has not run the sample corpus again (it binds port 3000); `check
 --json` on all 39 at `56d7118` (Node.js 26.15.0) passes for 10: the 8 below and
 `11-swagger` and `19-auth-jwt`, whose sources run as the difftest apps `sample-11-swagger`
 (22/22) and `sample-19-auth-jwt` (24/24) in both modes. `29-file-upload` now stops only
@@ -1690,7 +1690,7 @@ diagnostics, all from the frontend: none reached the wiring check or the lowerin
 was built or compared with real Nest. One (competition-factory-server) is an
 `install_error`: its pnpm overrides link to sibling checkouts of the author's.
 
-**M16 (not released yet): 11,300 → 11,205 diagnostics, e-invoice-eu 32 → 12.** Before is
+**M16 (0.10.0): 11,300 → 11,205 diagnostics, e-invoice-eu 32 → 12.** Before is
 `results.json` measured at `920252b` (committed at `4582fe2`), after is `a68bfa5`, a clean
 tree with the same installed versions, counted by code, message and location
 ([corpus/real/README.md](corpus/real/README.md#m16-e-invoice-eus-nest-layer-before--after)).
@@ -2219,7 +2219,7 @@ Prisma 6.x and 5.x, which run another engine, stay refused by version.
     diagnostics went from 322 to 296; still 0 of 42 build
     ([the numbers](#corpus-real-nestjs-apps-from-github)).
 
-19. **M16: e-invoice-eu's Nest layer.** Done on `main`, not released yet. The scope
+19. **M16: e-invoice-eu's Nest layer.** Done and released in 0.10.0. The scope
     report ran e-invoice-eu under real Node first: its routes are thin Nest code over its
     workspace library `@e-invoice-eu/core` and about 110k lines of npm JavaScript (xlsx,
     pdf-lib, xmlbuilder2, ajv with code generated at run time, js-yaml, jsonpath-plus), so
@@ -2231,7 +2231,7 @@ Prisma 6.x and 5.x, which run another engine, stay refused by version.
     ([docs/architecture.md](docs/architecture.md#swagger-setup-m16)); multer and
     `ParseFilePipe`; e-invoice-eu's config, logger and request forms; library code named
     in its diagnostics ([the list](#supported-nest-features)). IR 29 / LIR 23. Eleven new
-    difftest apps: 65 apps, 4671/4671 in both modes, 93/93 startup scenarios and 11/11
+    difftest apps: 65 apps, 4677/4677 in both modes, 93/93 startup scenarios and 11/11
     logger runs; the official samples `11-swagger` and `19-auth-jwt` now pass `check` (10
     of 39). On the real-app corpus the 40 apps went from 11,300 to 11,205 diagnostics and
     e-invoice-eu from 32 to 12, all in its library; still 0 of 42 build
