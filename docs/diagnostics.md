@@ -1955,7 +1955,8 @@ interceptor is created. Located NU0010s:
 
 - `dest` and `storage` (disk storage writes files; storage engines are application
   code), `fileFilter`, `streamHandler`, `limits` as a function of the request, in an
-  interceptor's options or in `register()`'s object;
+  interceptor's options or in `register()`'s object. An interceptor's
+  `storage: memoryStorage()` of multer is accepted: it is the default;
 - an interceptor option that is not a literal (a limit must be a number, or arithmetic
   on numbers, the build can compute), an unknown option or limit, a field name or
   `maxCount` that is not a literal;
