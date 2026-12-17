@@ -1033,6 +1033,7 @@ mod tests {
                 .map(|a| vec![("accept".to_owned(), JsString::from(a))])
                 .unwrap_or_default(),
             remote_address: None,
+            absolute: None,
         }
     }
 

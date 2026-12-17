@@ -601,6 +601,7 @@ mod tests {
             original_url: url.into(),
             headers: vec![("x-role".into(), JsString::from("admin"))],
             remote_address: None,
+            absolute: None,
         }
     }
 

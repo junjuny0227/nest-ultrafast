@@ -283,6 +283,11 @@ fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
             })
             .collect(),
         remote_address: None,
+        absolute: parts
+            .uri
+            .scheme_str()
+            .zip(parts.uri.authority())
+            .map(|(scheme, authority)| (scheme.to_owned(), authority.as_str().to_owned())),
     }
 }
 

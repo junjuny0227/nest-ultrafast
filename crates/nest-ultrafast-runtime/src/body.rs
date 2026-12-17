@@ -688,6 +688,7 @@ mod tests {
                 ),
             ],
             remote_address: None,
+            absolute: None,
         }
     }
 

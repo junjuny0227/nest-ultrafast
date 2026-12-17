@@ -760,6 +760,7 @@ fn urlencoded_bodies_match_body_parser() {
                     ),
                 ],
                 remote_address: None,
+                absolute: None,
             };
             let actual = match parser.run(&request, input.as_bytes()) {
                 Outcome::Parsed { body, .. } => units(&json::stringify(&body).unwrap().unwrap()),

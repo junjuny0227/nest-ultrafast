@@ -21,6 +21,10 @@ pub struct RequestHead {
     /// `req.socket.remoteAddress` as Node writes it (`::ffff:127.0.0.1` for an IPv4
     /// client of a dual-stack server).
     pub remote_address: Option<String>,
+    /// The scheme and authority of an absolute-form request target
+    /// (`GET http://host/path`, the form proxies send), as hyper parsed them; `None` for
+    /// the usual origin-form (`GET /path`). `original_url` holds the path and query only.
+    pub absolute: Option<(String, String)>,
 }
 
 /// How Node's `IncomingMessage` combines a repeated header in `req.headers`.
@@ -488,6 +492,7 @@ mod tests {
                 .map(|(k, v)| (k.to_string(), JsString::from(*v)))
                 .collect(),
             remote_address: None,
+            absolute: None,
         }
     }
 

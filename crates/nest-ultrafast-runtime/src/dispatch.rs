@@ -628,6 +628,7 @@ mod tests {
             original_url: url.into(),
             headers: Vec::new(),
             remote_address: None,
+            absolute: None,
         }
     }
 

@@ -263,15 +263,26 @@ impl Layer for Static {
     }
 }
 
-/// serve-static's redirect listener: 301 to the original URL with a trailing slash.
+/// serve-static's redirect listener: 301 to the original URL with a trailing slash,
+/// `encodeUrl(url.format(parseurl.original(req)))` with the path changed.
 fn redirect_to_directory(request: &RequestHead) -> Outgoing {
-    let original = &request.original_url;
+    // parseurl parses an origin-form target itself; anything else goes through Node's
+    // `url.parse()`, which keeps the scheme and host of an absolute-form target.
+    let absolute = request
+        .absolute
+        .as_ref()
+        .and_then(|(scheme, authority)| url_parse_origin(scheme, authority));
+    let original = match &absolute {
+        Some(_) => url_parse_rest(&request.original_url),
+        None => request.original_url.clone(),
+    };
     let (path, search) = match original.find('?') {
         Some(at) => (&original[..at], &original[at..]),
         None => (original.as_str(), ""),
     };
     let location = express::encode_url(&format!(
-        "{}{search}",
+        "{}{}{search}",
+        absolute.as_deref().unwrap_or(""),
         collapse_leading_slashes(&format!("{path}/"))
     ));
     let doc = html_document(
@@ -302,6 +313,56 @@ fn redirect_to_directory(request: &RequestHead) -> Outgoing {
             doc.into_bytes()
         },
     }
+}
+
+/// `url.format()` of what Node's legacy `url.parse()` reads from an absolute-form target's
+/// scheme and authority: the scheme and host in lower case, an empty port dropped, a host
+/// longer than 255 characters emptied. `None` for an authority that `url.parse()` splits
+/// differently (user info, or a host with `%`, `'` or `;`, which it moves into the path,
+/// so Node routes another path too): the binary keeps the origin-form `Location` there, a
+/// known difference.
+fn url_parse_origin(scheme: &str, authority: &str) -> Option<String> {
+    if authority.contains(['@', '%', '\'', ';']) {
+        return None;
+    }
+    // `portPattern = /:[0-9]*$/`
+    let digits = authority.trim_end_matches(|c: char| c.is_ascii_digit());
+    let (hostname, port) = match digits.strip_suffix(':') {
+        Some(hostname) => (hostname, &authority[digits.len()..]),
+        None => (authority, ""),
+    };
+    let hostname = if hostname.len() > 255 {
+        String::new()
+    } else {
+        hostname.to_ascii_lowercase()
+    };
+    let port = if port.is_empty() {
+        String::new()
+    } else {
+        format!(":{port}")
+    };
+    Some(format!(
+        "{}://{hostname}{port}",
+        scheme.to_ascii_lowercase()
+    ))
+}
+
+/// The path and query of an absolute-form target as `url.parse()` leaves them: a
+/// backslash before the query turned into `/`, and its auto-escaped characters escaped.
+fn url_parse_rest(rest: &str) -> String {
+    let query = rest.find('?').unwrap_or(rest.len());
+    let mut out = String::with_capacity(rest.len());
+    for (i, c) in rest.char_indices() {
+        match c {
+            '\\' if i < query => out.push('/'),
+            '\t' | '\n' | '\r' | ' ' | '"' | '\'' | '<' | '>' | '\\' | '^' | '`' | '{' | '|'
+            | '}' => {
+                out.push_str(&format!("%{:02X}", c as u32));
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 fn collapse_leading_slashes(path: &str) -> String {
@@ -555,9 +616,94 @@ mod tests {
             original_url: "//docs?x=<1>".into(),
             headers: Vec::new(),
             remote_address: None,
+            absolute: None,
         };
         let out = redirect_to_directory(&request);
         assert_eq!(out.status, 301);
         assert_eq!(out.header("location"), Some("/docs/?x=%3C1%3E"));
+    }
+
+    /// Expected values are Node 26.15.0's (and 22.24.0's)
+    /// `encodeUrl(url.format(...))` of `url.parse(target)` with the pathname changed as
+    /// serve-static does.
+    #[test]
+    fn redirect_keeps_an_absolute_form_scheme_and_host() {
+        for (scheme, authority, rest, expected) in [
+            (
+                "http",
+                "127.0.0.1",
+                "/static/docs",
+                "http://127.0.0.1/static/docs/",
+            ),
+            (
+                "HTTP",
+                "Example.COM",
+                "/static/docs",
+                "http://example.com/static/docs/",
+            ),
+            (
+                "https",
+                "h:8080",
+                "/static/docs?a=1",
+                "https://h:8080/static/docs/?a=1",
+            ),
+            ("http", "h:", "/static/docs", "http://h/static/docs/"),
+            ("http", "h:080", "/s/d", "http://h:080/s/d/"),
+            (
+                "http",
+                "[::FFFF:1.2.3.4]:81",
+                "/static/docs",
+                "http://[::ffff:1.2.3.4]:81/static/docs/",
+            ),
+            ("http", "[::1]:", "/s/d", "http://[::1]/s/d/"),
+            ("http", "a_b+c", "/static/docs", "http://a_b+c/static/docs/"),
+            ("http", "a!b", "/static/docs", "http://a!b/static/docs/"),
+            ("foo", "h", "/static/docs", "foo://h/static/docs/"),
+            ("http", "h", "//static/docs", "http://h/static/docs/"),
+            (
+                "http",
+                "h",
+                "/static/it's?q='|^{}`",
+                "http://h/static/it%27s/?q=%27%7C%5E%7B%7D%60",
+            ),
+            (
+                "http",
+                "h",
+                "/static/d|^{}",
+                "http://h/static/d%7C%5E%7B%7D/",
+            ),
+            (
+                "http",
+                "h",
+                "/static\\docs?a=\\",
+                "http://h/static/docs/?a=%5C",
+            ),
+        ] {
+            let request = RequestHead {
+                method: "GET".into(),
+                original_url: rest.into(),
+                headers: Vec::new(),
+                remote_address: None,
+                absolute: Some((scheme.into(), authority.into())),
+            };
+            let out = redirect_to_directory(&request);
+            assert_eq!(
+                out.header("location"),
+                Some(expected),
+                "{scheme}://{authority}{rest}"
+            );
+        }
+        let long = "a".repeat(256);
+        assert_eq!(
+            url_parse_origin("http", &format!("{long}:81")).as_deref(),
+            Some("http://:81")
+        );
+        assert_eq!(
+            url_parse_origin("http", &"a".repeat(255)).map(|o| o.len()),
+            Some(262)
+        );
+        for authority in ["u:p@h", "a%41b", "a'b", "a;b"] {
+            assert_eq!(url_parse_origin("http", authority), None, "{authority}");
+        }
     }
 }

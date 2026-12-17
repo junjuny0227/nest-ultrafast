@@ -387,6 +387,7 @@ mod tests {
                 .map(|(n, v)| ((*n).to_owned(), JsString::from(*v)))
                 .collect(),
             remote_address: None,
+            absolute: None,
         }
     }
 
