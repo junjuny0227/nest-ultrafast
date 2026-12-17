@@ -175,7 +175,9 @@ const SCENARIOS = [
   { name: "zone, abortOnError false, bufferLogs, .catch: the Express instance's set() throws: the handler, nothing flushed", app: 'zone-rethrow', env: { INSTANCE_PROXY: '10.0.0.300' }, fails: true },
   { name: 'zone, abortOnError true, no handler: listens', app: 'zone-abort-plain' },
   { name: 'zone, abortOnError true, no handler: a constructor throws in create(): status 1, no catch', app: 'zone-abort-plain', env: { FAIL_CREATE: 'constructor' }, fails: true },
-  { name: "zone, abortOnError true, no handler: app.set('trust proxy') throws: status 1", app: 'zone-abort-plain', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
+  // Node runs no JavaScript after the zone's `process.exit(1)`: neither the `finally`
+  // around `app.set()` nor a function of the same `Promise.all()` waiting on a microtask.
+  { name: "zone, abortOnError true, no handler: app.set('trust proxy') throws: status 1, no finally, no code waiting on a microtask", app: 'zone-abort-plain', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
   { name: "zone, abortOnError true, no handler: the Express instance's set() throws: the unhandled rejection, status 1", app: 'zone-abort-plain', env: { INSTANCE_PROXY: '10.0.0.300' }, fails: true },
   { name: 'zone, abortOnError false, no handler: listens', app: 'zone-rethrow-plain' },
   { name: 'zone, abortOnError false, no handler: a constructor throws in create(): the catch rethrows, status 1', app: 'zone-rethrow-plain', env: { FAIL_CREATE: 'constructor' }, fails: true },
