@@ -21,10 +21,10 @@
 //!   re-entries), TIFF follows its IFD offset, PNG/EBML/ASF walk their chunks, and ISO
 //!   9660 is read at offset 32,769;
 //! - gzip is the constant `application/gzip`: `detectGzip` swallows every inflate or
-//!   inner-detection failure, and `gz` and `tar.gz` share the mime.
-//!
-//! ZIP (`PK 03 04`, `detectZip` with `@tokenizer/inflate`) is not ported yet: such an
-//! input is [`Refused`] (see [`try_detect`]).
+//!   inner-detection failure, and `gz` and `tar.gz` share the mime;
+//! - ZIP (`PK 03 04`, `detectZip` with @tokenizer/inflate's `ZipHandler`, in [`zip`])
+//!   walks every local header and inflates the `mimetype` and `[Content_Types].xml`
+//!   entries (with `miniz_oxide`).
 //!
 //! file-type and uint8array-extras: MIT License, Copyright (c) Sindre Sorhus
 //! <sindresorhus@gmail.com> (https://sindresorhus.com). strtok3, token-types:
@@ -48,6 +48,10 @@ mod ebml;
 mod png;
 mod tokenizer;
 mod tokens;
+mod zip;
+
+#[doc(hidden)]
+pub use zip::{InflateError, decompress_deflate_raw};
 
 use tokenizer::{Error, Tokenizer, check_bytes, safe_ignore};
 
@@ -58,23 +62,12 @@ const MAXIMUM_DETECTION_REENTRY_COUNT: u32 = 256;
 /// `maximumTiffTagCount`.
 const MAXIMUM_TIFF_TAG_COUNT: u16 = 512;
 
-/// An input whose detection reaches a part of file-type not ported yet: the `PK 03 04`
-/// gate (`detectZip`). The caller answers it as a refusal, never as "not detected".
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Refused;
-
 /// `(await fileTypeFromBuffer(bytes))?.mime`, a throw read as `None` (as
-/// `FileTypeValidator` reads it). An input [`try_detect`] refuses also gives `None`
-/// here: callers that can meet one use [`try_detect`].
+/// `FileTypeValidator` reads it).
 pub fn detect(bytes: &[u8]) -> Option<&'static str> {
-    try_detect(bytes).ok().flatten()
-}
-
-/// [`detect`], with the inputs that reach a part not ported yet ([`Refused`]) told apart.
-pub fn try_detect(bytes: &[u8]) -> Result<Option<&'static str>, Refused> {
     // `fromBuffer`: `if (!(buffer?.length > 1)) return;`
     if bytes.len() <= 1 {
-        return Ok(None);
+        return None;
     }
 
     let mut tokenizer = Tokenizer::new(bytes);
@@ -82,12 +75,8 @@ pub fn try_detect(bytes: &[u8]) -> Result<Option<&'static str>, Refused> {
         buffer: Vec::new(),
         reentry: 0,
     };
-    match parser.parse_tokenizer(&mut tokenizer, 0) {
-        Ok(file_type) => Ok(file_type),
-        Err(Error::Refused) => Err(Refused),
-        // Any other throw leaves `fileTypeFromBuffer`; Nest reads it as "not detected".
-        Err(_) => Ok(None),
-    }
+    // A throw leaves `fileTypeFromBuffer`; Nest reads it as "not detected".
+    parser.parse_tokenizer(&mut tokenizer, 0).unwrap_or(None)
 }
 
 /// `detectGzip(tokenizer)` for an input of known size: it inflates the rest and
@@ -329,7 +318,7 @@ impl Parser {
         // Need to be before the `zip` check
         if self.check(&[0x50, 0x4B, 0x3, 0x4], 0) {
             // Local file header signature
-            return Err(Error::Refused); // `detectZip(tokenizer)`: not ported yet (see `Refused`)
+            return zip::detect_zip(t).map(Some);
         }
 
         if self.check_string(b"OggS", 0) {

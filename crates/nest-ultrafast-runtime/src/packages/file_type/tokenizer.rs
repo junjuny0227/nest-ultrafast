@@ -13,8 +13,9 @@ pub(super) enum Error {
     HardLimit,
     /// strtok3's `TokenizerBoundaryError` (a read past a view's end).
     Boundary,
-    /// A gate whose reader is not ported yet (`super::Refused`).
-    Refused,
+    /// Any other throw (one no `instanceof` test of file-type catches): it leaves
+    /// `fileTypeFromBuffer`, and Nest reads it as "not detected".
+    Thrown,
 }
 
 /// `strtok3.fromBuffer(buffer)`: `fileInfo.size` is the buffer's length.

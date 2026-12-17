@@ -9,12 +9,13 @@
 //    with the checks of the `if` tests that lead to it: exact, every truncation
 //    0..len+2, single-byte flips, random fills and random tails of 4..40,000 bytes;
 // 2. structured generators for the deep readers (TIFF, PNG, EBML, ASF, ID3, BOM, ASAR,
-//    tar, ISO 9660, gzip, OGG, ar/deb, JPEG 2000, ftyp, dwg, WebVTT, CAFEBABE);
+//    tar, ISO 9660, gzip, OGG, ar/deb, JPEG 2000, ftyp, dwg, WebVTT, CAFEBABE, ZIP);
 // 3. seeded random bytes and short zero-heavy inputs (the imprecise chain);
-// 4. real files: sample 29's JPEG and package.json, and files built here.
+// 4. real files: sample 29's JPEG and package.json, and files built here (images, media,
+//    archives, and the ZIP-based documents: docx/xlsx/pptx/odt/epub/jar/apk/...).
 import {readFileSync, writeFileSync, existsSync} from 'node:fs';
 import {createRequire} from 'node:module';
-import {gzipSync} from 'node:zlib';
+import {crc32, deflateRawSync, gzipSync} from 'node:zlib';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import path from 'node:path';
 
@@ -40,20 +41,13 @@ function random() {
 }
 
 const randomBytes = n => Uint8Array.from({length: n}, () => Math.floor(random() * 256));
-const bytes = (...parts) => {
-	const out = [];
-	for (const part of parts) {
-		if (typeof part === 'string') {
-			out.push(...Buffer.from(part, 'latin1'));
-		} else if (typeof part === 'number') {
-			out.push(part);
-		} else {
-			out.push(...part);
-		}
+const bytes = (...parts) => new Uint8Array(Buffer.concat(parts.map(part => {
+	if (typeof part === 'string') {
+		return Buffer.from(part, 'latin1');
 	}
 
-	return Uint8Array.from(out);
-};
+	return Buffer.from(typeof part === 'number' ? [part] : part);
+})));
 
 const inputs = [];
 const counts = {};
@@ -486,6 +480,300 @@ for (const [count, major] of [[0, 30], [0, 31], [1, 0], [30, 0], [31, 0], [31, 5
 	add('cafebabe', bytes([0xCA, 0xFE, 0xBA, 0xBE], u16(count >>> 16, true), u16(major, true)));
 }
 
+// ZIP (detectZip + @tokenizer/inflate's ZipHandler): local headers in file order,
+// stored/deflate text entries, data descriptors, limits, error table and fallbacks.
+const zipEncoder = new TextEncoder();
+const asBytes = value => typeof value === 'string' ? zipEncoder.encode(value) : Uint8Array.from(value);
+function zipEntry({
+	name,
+	data = '',
+	method = 8,
+	flags = 0,
+	descriptor = false,
+	descriptorSignature = true,
+	descriptorSize,
+	compressed,
+	compressedSize,
+	uncompressedSize,
+	extra = [],
+	signature = 0x04_03_4B_50,
+}) {
+	const raw = asBytes(data);
+	const body = compressed ?? (method === 8 ? deflateRawSync(raw) : raw);
+	const nameBytes = asBytes(name);
+	const header = bytes(
+		u32(signature, false),
+		u16(20, false),
+		u16(flags | (descriptor ? 8 : 0), false),
+		u16(method, false),
+		[0, 0, 0, 0],
+		u32(crc32(raw), false),
+		u32(compressedSize ?? (descriptor ? 0 : body.length), false),
+		u32(uncompressedSize ?? (descriptor ? 0 : raw.length), false),
+		u16(nameBytes.length, false),
+		u16(extra.length, false),
+		nameBytes,
+		extra,
+		body,
+	);
+	if (!descriptor) {
+		return header;
+	}
+
+	return bytes(header, descriptorSignature ? u32(0x08_07_4B_50, false) : [], u32(crc32(raw), false), u32(descriptorSize ?? body.length, false), u32(raw.length, false));
+}
+
+const centralDirectory = bytes(u32(0x02_01_4B_50, false), new Uint8Array(42));
+const endOfCentralDirectory = bytes(u32(0x06_05_4B_50, false), new Uint8Array(18));
+const zipOf = (...entries) => bytes(...entries, centralDirectory);
+
+// A real archive (central directory with offsets + end record), as zip tools write it.
+function realZip(files) {
+	const locals = [];
+	const centrals = [];
+	let offset = 0;
+	for (const {name, data, method = 8} of files) {
+		const raw = asBytes(data);
+		const body = method === 8 ? deflateRawSync(raw) : raw;
+		const nameBytes = asBytes(name);
+		const local = bytes(u32(0x04_03_4B_50, false), u16(20, false), u16(0, false), u16(method, false), [0, 0, 0x21, 0x5A], u32(crc32(raw), false), u32(body.length, false), u32(raw.length, false), u16(nameBytes.length, false), u16(0, false), nameBytes, body);
+		centrals.push(bytes(u32(0x02_01_4B_50, false), u16(20, false), u16(20, false), u16(0, false), u16(method, false), [0, 0, 0x21, 0x5A], u32(crc32(raw), false), u32(body.length, false), u32(raw.length, false), u16(nameBytes.length, false), u16(0, false), u16(0, false), u16(0, false), u16(0, false), u32(0, false), u32(offset, false), nameBytes));
+		locals.push(local);
+		offset += local.length;
+	}
+
+	const directory = bytes(...centrals);
+	return bytes(...locals, directory, u32(0x06_05_4B_50, false), u16(0, false), u16(0, false), u16(files.length, false), u16(files.length, false), u32(directory.length, false), u32(offset, false), u16(0, false));
+}
+
+const mimeSwitch = [
+	'application/epub+zip', 'application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.text-template',
+	'application/vnd.oasis.opendocument.spreadsheet', 'application/vnd.oasis.opendocument.spreadsheet-template',
+	'application/vnd.oasis.opendocument.presentation', 'application/vnd.oasis.opendocument.presentation-template',
+	'application/vnd.oasis.opendocument.graphics', 'application/vnd.oasis.opendocument.graphics-template',
+	'application/vnd.openxmlformats-officedocument.presentationml.slideshow', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	'application/vnd.ms-excel.sheet.macroenabled', 'application/vnd.openxmlformats-officedocument.spreadsheetml.template',
+	'application/vnd.ms-excel.template.macroenabled', 'application/vnd.ms-powerpoint.slideshow.macroenabled',
+	'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'application/vnd.ms-word.document.macroenabled',
+	'application/vnd.openxmlformats-officedocument.wordprocessingml.template', 'application/vnd.ms-word.template.macroenabledtemplate',
+	'application/vnd.openxmlformats-officedocument.presentationml.template', 'application/vnd.ms-powerpoint.template.macroenabled',
+	'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'application/vnd.ms-powerpoint.presentation.macroenabled',
+	'application/vnd.ms-visio.drawing', 'application/vnd.ms-package.3dmanufacturing-3dmodel+xml',
+	'application/vnd.ms-excel.sheet.macroenabled.12', 'application/zip', 'text/plain', '',
+];
+// Text forms of a mime: case, JS whitespace (trim), BOM (TextDecoder), invalid UTF-8,
+// full-Unicode lower case (KELVIN SIGN, I WITH DOT). Only code points Node 22 and 26 agree on.
+const mimeTexts = mime => [
+	mime,
+	mime.toUpperCase(),
+	` \t\n${mime}\r\n`,
+	`\u3000\u00A0${mime}\u2028\uFEFF`,
+	`\uFEFF${mime}`,
+	`\uFEFF\uFEFF${mime}`,
+	`${mime}\u0085`,
+	`${mime}\u0000`,
+	mime.replaceAll('k', '\u212A'),
+	mime.replaceAll('i', '\u0130'),
+	mime.toUpperCase().replaceAll('I', '\u0130'),
+];
+for (const mime of mimeSwitch) {
+	for (const text of mimeTexts(mime)) {
+		for (const method of [0, 8]) {
+			add('zip mimetype', zipOf(zipEntry({name: 'mimetype', data: text, method})));
+		}
+	}
+
+	add('zip mimetype', zipOf(zipEntry({name: 'mimetype', data: bytes([0xEF, 0xBB, 0xBF], zipEncoder.encode(mime), [0xC3, 0x28]), method: 0})));
+	add('zip mimetype', zipOf(zipEntry({name: 'mimetype', data: bytes([0xFF], zipEncoder.encode(mime)), method: 0})));
+}
+
+const contentTypes = main => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="xml" ContentType="application/xml"/><Override PartName="/x/document.xml" ContentType="${main}"/></Types>`;
+const contentTypeTexts = [
+	...mimeSwitch.map(mime => contentTypes(`${mime}.main+xml`)),
+	...mimeSwitch.map(mime => contentTypes(mime)),
+	contentTypes('APPLICATION/VND.OPENXMLFORMATS-OFFICEDOCUMENT.WORDPROCESSINGML.DOCUMENT.main+xml'),
+	contentTypes('application/vnd.openxmlformats-officedocument.wordprocessingml.document.MAIN+XML'),
+	contentTypes('application/vnd.ms-pac\u212Aage.3dmanufacturing-3dmodel+xml'),
+	'application/vnd.ms-excel.sheet.macroEnabled.main+xml"',
+	'no quote before application/epub+zip.main+xml"',
+	'ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"',
+	'ContentType=\'application/vnd.ms-package.3dmanufacturing-3dmodel+xml\'',
+	'"".main+xml"',
+	'.main+xml"',
+	'',
+	'\uFEFF"application/epub+zip.main+xml"',
+];
+for (const text of contentTypeTexts) {
+	for (const method of [0, 8]) {
+		add('zip content types', zipOf(zipEntry({name: '[Content_Types].xml', data: text, method})));
+		add('zip content types', zipOf(zipEntry({name: 'word/document.xml', data: '<w/>'}), zipEntry({name: '[Content_Types].xml', data: text, method})));
+	}
+}
+
+// Entry names (each alone, and after an unrelated entry), iWork, OOXML directories.
+const names = [
+	'META-INF/mozilla.rsa', 'META-INF/MANIFEST.MF', 'META-INF/manifest.mf', 'classes.dex', 'classes2.dex', 'lib/classes12.dex.bak',
+	'classesX.dex', 'classes.dexx', 'Classes.dex', 'classes\u0661.dex', 'aclasses.dex', 'classes', 'Index/Document.iwa', 'Index/MasterSlide-1.iwa',
+	'Index/Tables/DataList.iwa', 'Index/CalculationEngine.iwa', 'word/document.xml', 'word/', 'ppt/slides/slide1.xml', 'xl/workbook.xml',
+	'3D/3dmodel.model', '3D/x.mod', '3d/3dmodel.model', 'Word/document.xml', 'other.txt', '', '\uFEFFmimetype', 'mimetype ', 'mimetype/',
+	'\uFEFF[Content_Types].xml', '\uFEFFword/document.xml',
+];
+for (const name of names) {
+	add('zip names', zipOf(zipEntry({name, data: 'application/epub+zip'})));
+	add('zip names', zipOf(zipEntry({name: 'readme.txt', data: 'x'}), zipEntry({name, data: 'application/epub+zip'})));
+	add('zip names', bytes(zipEntry({name, data: 'application/epub+zip'})));
+}
+
+for (const order of [
+	['Index/Document.iwa'],
+	['Index/Document.iwa', 'Index/MasterSlide-1.iwa'],
+	['Index/MasterSlide-1.iwa', 'Index/Document.iwa'],
+	['Index/Tables/x.iwa', 'readme', 'Index/Document.iwa'],
+	['Index/Document.iwa', 'Index/CalculationEngine.iwa'],
+	['Index/CalculationEngine.iwa', 'Index/Document.iwa', 'Index/Tables/x'],
+	['word/a.xml', 'ppt/b.xml', 'xl/c.xml'],
+	['xl/c.xml', 'ppt/b.xml'],
+	['3D/a.model', 'xl/c.xml'],
+	['word/a.xml', '[Content_Types].xml'],
+	['[Content_Types].xml', 'word/a.xml'],
+	['word/a.xml', 'Index/Document.iwa'],
+	['Index/Document.iwa', 'word/a.xml', 'META-INF/MANIFEST.MF'],
+]) {
+	const entries = order.map(name => zipEntry({name, data: name === '[Content_Types].xml' ? contentTypes('nothing') : 'data'}));
+	add('zip order', zipOf(...entries));
+	add('zip order', bytes(...entries));
+	add('zip order', bytes(...entries, endOfCentralDirectory));
+	add('zip order', bytes(...entries, randomBytes(8)));
+	add('zip order', bytes(...entries, u32(0xE0_11_CF_D0, false), randomBytes(8)));
+}
+
+// [Content_Types].xml that cannot be parsed (too big, method 9, bad deflate) before and
+// after content directories, and what follows it.
+const docxTypes = contentTypes('application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml');
+for (const broken of [
+	{name: '[Content_Types].xml', data: docxTypes, compressedSize: 0x10_00_01},
+	{name: '[Content_Types].xml', data: docxTypes, uncompressedSize: 0x10_00_01},
+	{name: '[Content_Types].xml', data: docxTypes, uncompressedSize: 0x10_00_00},
+	{name: '[Content_Types].xml', data: docxTypes, method: 9},
+	{name: '[Content_Types].xml', data: docxTypes, method: 12},
+	{name: '[Content_Types].xml', data: docxTypes, method: 8, compressed: bytes([0xFF, 0xFF, 0xFF, 0xFF])},
+	{name: '[Content_Types].xml', data: docxTypes, method: 8, compressed: deflateRawSync(docxTypes).subarray(0, 20)},
+	{name: '[Content_Types].xml', data: docxTypes, flags: 1},
+	{name: 'mimetype', data: 'application/epub+zip', compressedSize: 0x10_00_01},
+	{name: 'mimetype', data: 'application/epub+zip', method: 9},
+	{name: 'mimetype', data: 'application/epub+zip', method: 8, compressed: bytes([7])},
+]) {
+	add('zip broken', zipOf(zipEntry(broken)));
+	add('zip broken', zipOf(zipEntry({name: 'word/document.xml', data: 'w'}), zipEntry(broken)));
+	add('zip broken', zipOf(zipEntry({name: 'word/document.xml', data: 'w'}), zipEntry(broken), zipEntry({name: 'xl/x.xml', data: 'x'})));
+	add('zip broken', zipOf(zipEntry(broken), zipEntry({name: 'ppt/x.xml', data: 'p'})));
+	add('zip broken', zipOf(zipEntry(broken), zipEntry({name: '[Content_Types].xml', data: docxTypes})));
+	add('zip broken', bytes(zipEntry({name: 'ppt/x.xml', data: 'p'}), zipEntry(broken)));
+}
+
+// Data descriptors: with/without signature, a wrong compressed-size field, stored and
+// deflated text entries, skipped entries, and the 1 MiB scan budgets.
+const ddText = 'application/vnd.oasis.opendocument.text';
+for (const name of ['mimetype', '[Content_Types].xml', 'word/a.xml', 'other']) {
+	const data = name === '[Content_Types].xml' ? docxTypes : ddText;
+	for (const method of [0, 8]) {
+		for (const variant of [{}, {descriptorSignature: false}, {descriptorSize: 1}, {descriptorSize: 0}]) {
+			const entry = zipEntry({name, data, method, descriptor: true, ...variant});
+			add('zip descriptor', zipOf(entry));
+			add('zip descriptor', zipOf(entry, zipEntry({name: 'xl/x.xml', data: 'x'})));
+			add('zip descriptor', zipOf(zipEntry({name: 'ppt/p.xml', data: 'p'}), entry));
+			add('zip descriptor', bytes(entry));
+			add('zip descriptor', bytes(entry, randomBytes(3)));
+			for (let cut = entry.length - 20; cut < entry.length; cut++) {
+				add('zip descriptor', entry.subarray(0, Math.max(cut, 0)));
+			}
+		}
+
+		// The signature inside the data (with and without a matching size field).
+		const inner = bytes(zipEncoder.encode(ddText), u32(0x08_07_4B_50, false), u32(0, false), u32(ddText.length + 4, false));
+		add('zip descriptor', zipOf(zipEntry({name, data: inner, method: 0, descriptor: true})));
+		add('zip descriptor', zipOf(zipEntry({name, data: bytes(u32(0x08_07_4B_50, false), [1, 2, 3, 4], u32(0, false)), method: 0, descriptor: true})));
+	}
+}
+
+const big = n => {
+	const data = new Uint8Array(n);
+	for (let index = 0; index < n; index++) {
+		data[index] = 0x61 + (index % 23);
+	}
+
+	return data;
+};
+
+for (const size of [0x10_00_00 - 64, 0x10_00_00 + 64, 0x18_00_00]) {
+	for (const name of ['mimetype', 'word/a.xml', 'other']) {
+		for (const method of [0, 8]) {
+			add('zip big', zipOf(zipEntry({name, data: big(size), method, descriptor: true}), zipEntry({name: 'xl/x.xml', data: 'x'})));
+			add('zip big', zipOf(zipEntry({name, data: big(size), method, descriptorSignature: false, descriptor: true})));
+		}
+	}
+}
+
+// Total descriptor scan over 1 MiB across entries, then a directory or a text entry.
+add('zip big', zipOf(...Array.from({length: 3}, (_, index) => zipEntry({name: `ppt/s${index}.xml`, data: big(400_000), method: 0, descriptor: true})), zipEntry({name: 'mimetype', data: ddText})));
+add('zip big', zipOf(...Array.from({length: 3}, (_, index) => zipEntry({name: `s${index}`, data: big(400_000), method: 0, descriptor: true})), zipEntry({name: 'mimetype', data: ddText})));
+add('zip big', zipOf(...Array.from({length: 3}, (_, index) => zipEntry({name: `s${index}`, data: big(400_000), method: 0, descriptor: true})), zipEntry({name: 'word/x', data: 'x'})));
+// Text entries at, over and under 1 MiB (header sizes true and lying), skipped big entries.
+for (const size of [0x10_00_00, 0x10_00_01]) {
+	add('zip big', zipOf(zipEntry({name: 'mimetype', data: bytes(zipEncoder.encode(ddText), new Uint8Array(size - ddText.length).fill(0x20)), method: 0})));
+	add('zip big', zipOf(zipEntry({name: 'mimetype', data: bytes(zipEncoder.encode(ddText), new Uint8Array(size - ddText.length).fill(0x20)), method: 8})));
+	add('zip big', zipOf(zipEntry({name: 'mimetype', data: bytes(zipEncoder.encode(ddText), new Uint8Array(size - ddText.length).fill(0x20)), method: 8, uncompressedSize: 10})));
+	add('zip big', zipOf(zipEntry({name: '[Content_Types].xml', data: bytes(zipEncoder.encode(docxTypes), new Uint8Array(size - docxTypes.length).fill(0x20)), method: 8, uncompressedSize: 10}), zipEntry({name: 'word/x', data: 'x'})));
+	add('zip big', zipOf(zipEntry({name: 'other.bin', data: big(size), method: 0}), zipEntry({name: 'mimetype', data: ddText})));
+}
+
+// 1024 entries is the limit (`maxEntryCount`, not a scan limit: no directory guess).
+for (const count of [1023, 1024, 1025]) {
+	const filler = Array.from({length: count - 1}, (_, index) => zipEntry({name: `f${index}`, data: '', method: 0}));
+	for (const last of ['mimetype', 'word/a.xml', '[Content_Types].xml']) {
+		const entry = zipEntry({name: last, data: last === 'mimetype' ? ddText : docxTypes});
+		add('zip count', zipOf(...filler, entry));
+		add('zip count', zipOf(zipEntry({name: 'word/w', data: ''}), ...filler, entry));
+	}
+}
+
+// Every truncation of small archives (each header field), and flips of their headers.
+const smallArchives = [
+	zipOf(zipEntry({name: 'mimetype', data: 'application/epub+zip', method: 0}), zipEntry({name: 'META-INF/container.xml', data: '<c/>'})),
+	zipOf(zipEntry({name: '[Content_Types].xml', data: docxTypes}), zipEntry({name: 'word/document.xml', data: '<w/>'})),
+	zipOf(zipEntry({name: 'word/document.xml', data: '<w/>', extra: [1, 0, 4, 0, 1, 2, 3, 4]}), zipEntry({name: '[Content_Types].xml', data: docxTypes, descriptor: true})),
+	zipOf(zipEntry({name: 'mimetype', data: 'application/vnd.oasis.opendocument.text', descriptor: true, method: 0}), zipEntry({name: 'content.xml', data: 'c'})),
+	zipOf(zipEntry({name: 'Index/Document.iwa', data: 'd'}), zipEntry({name: 'Index/Tables/t', data: 't'})),
+];
+for (const archive of smallArchives) {
+	withTruncations('zip truncation', archive);
+	for (let index = 0; index < Math.min(archive.length, 120); index++) {
+		for (const flip of [0xFF, 0x01, 0x08, 0x80]) {
+			const flipped = Uint8Array.from(archive);
+			flipped[index] ^= flip;
+			add('zip flip', flipped);
+		}
+	}
+
+	for (let n = 0; n < 200; n++) {
+		const mutated = Uint8Array.from(archive);
+		for (let k = 0; k < 3; k++) {
+			mutated[Math.floor(random() * mutated.length)] = Math.floor(random() * 256);
+		}
+
+		add('zip mutation', mutated);
+	}
+}
+
+// Behind a UTF-8 BOM / ID3 (the walk starts where re-entry left the tokenizer).
+add('zip', bytes([0xEF, 0xBB, 0xBF], smallArchives[0]));
+add('zip', bytes('ID3', [4, 0, 0], syncSafe(4), [0, 0, 0, 0], smallArchives[1]));
+add('zip', bytes('PK', [3, 4]));
+add('zip', bytes('PK', [3, 4], new Uint8Array(26)));
+add('zip', bytes('PK', [3, 4], new Uint8Array(30)));
+add('zip', bytes('PK', [5, 6], new Uint8Array(30)));
+add('zip', bytes('PK', [7, 8], new Uint8Array(30)));
+
 // 3. Random and zero-heavy inputs.
 for (let index = 0; index < 3000; index++) {
 	add('random', randomBytes(Math.floor(random() * 700)));
@@ -544,6 +832,34 @@ add('real', bytes(pngSignature, chunk('IHDR', 13), chunk('acTL', 8), chunk('fcTL
 add('real', tarFile);
 add('real', gzipSync(tarFile));
 add('real', gzipSync(Buffer.from('text')));
+
+// ZIP-based documents, written like their producers do (central directory included).
+const rels = '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>';
+const ooxml = (main, dir, part) => realZip([
+	{name: '[Content_Types].xml', data: contentTypes(main)},
+	{name: '_rels/.rels', data: rels},
+	{name: `${dir}/${part}`, data: '<x/>'},
+	{name: 'docProps/app.xml', data: '<p/>'},
+]);
+add('real', ooxml('application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml', 'word', 'document.xml'));
+add('real', ooxml('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml', 'xl', 'workbook.xml'));
+add('real', ooxml('application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml', 'ppt', 'presentation.xml'));
+add('real', ooxml('application/vnd.ms-word.document.macroEnabled.main+xml', 'word', 'document.xml'));
+add('real', ooxml('application/vnd.ms-excel.sheet.macroEnabled.main+xml', 'xl', 'workbook.xml'));
+add('real', ooxml('application/vnd.ms-visio.drawing.main+xml', 'visio', 'document.xml'));
+add('real', realZip([{name: '[Content_Types].xml', data: contentTypes('application/vnd.ms-package.3dmanufacturing-3dmodel+xml')}, {name: '3D/3dmodel.model', data: '<model/>'}]));
+add('real', realZip([{name: '_rels/.rels', data: rels}, {name: 'word/document.xml', data: '<w/>'}, {name: '[Content_Types].xml', data: contentTypes('application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml')}]));
+for (const mime of ['application/vnd.oasis.opendocument.text', 'application/vnd.oasis.opendocument.spreadsheet', 'application/vnd.oasis.opendocument.presentation', 'application/epub+zip']) {
+	add('real', realZip([{name: 'mimetype', data: mime, method: 0}, {name: 'META-INF/manifest.xml', data: '<manifest/>'}, {name: 'content.xml', data: '<c/>'}]));
+}
+
+add('real', realZip([{name: 'META-INF/MANIFEST.MF', data: 'Manifest-Version: 1.0\r\n\r\n'}, {name: 'com/example/Main.class', data: bytes([0xCA, 0xFE, 0xBA, 0xBE], randomBytes(40))}]));
+add('real', realZip([{name: 'AndroidManifest.xml', data: randomBytes(64)}, {name: 'classes.dex', data: bytes('dex\n035\u0000', randomBytes(64))}, {name: 'resources.arsc', data: randomBytes(64)}]));
+add('real', realZip([{name: 'manifest.json', data: '{}'}, {name: 'META-INF/mozilla.rsa', data: randomBytes(64)}]));
+add('real', realZip([{name: 'Index/Document.iwa', data: randomBytes(32)}, {name: 'Index/MasterSlide-1.iwa', data: randomBytes(32)}]));
+add('real', realZip([{name: 'Index/Document.iwa', data: randomBytes(32)}, {name: 'Index/Tables/DataList.iwa', data: randomBytes(32)}]));
+add('real', realZip([{name: 'Index/Document.iwa', data: randomBytes(32)}, {name: 'Index/CalculationEngine.iwa', data: randomBytes(32)}]));
+add('real', realZip([{name: 'readme.txt', data: 'hello'}, {name: 'data.bin', data: randomBytes(3000)}]));
 
 // Ask file-type.
 const records = [];

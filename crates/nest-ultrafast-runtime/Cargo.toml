@@ -29,6 +29,9 @@ request-handlers = { workspace = true, optional = true }
 quaint = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 libc = { version = "0.2", optional = true }
+# file-type's ZIP entries (`packages::file_type`): raw inflate. MIT OR Zlib OR Apache-2.0,
+# used under MIT/Apache-2.0; checked against Node's zlib by `tests/file_type_inflate.rs`.
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]
 serde_json.workspace = true
