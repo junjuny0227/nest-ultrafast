@@ -21,6 +21,8 @@
 //!   `forFeature()`, `registerAs()` and `ConfigService`'s `get`/`getOrThrow`).
 //! - [`jwt`]: `@nestjs/jwt` 12.0.5 on jsonwebtoken 9.0.3 (`JwtService`'s `sign`,
 //!   `signAsync`, `verify`, `verifyAsync` and `decode` with HMAC secrets).
+//! - [`multer`]: `@nestjs/platform-express` 12.5.0 to 12.7.x's file uploads on multer
+//!   2.5.0 and busboy 1.6.0 (`FileInterceptor` and the others, `MulterModule`'s options).
 //! - [`passport`]: `@nestjs/passport` 12.0.2 on passport 0.7.0 with passport-jwt 4.0.1
 //!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
 //!   reached through [`call`].
@@ -40,6 +42,7 @@ pub mod config;
 pub mod cookie_parser;
 pub mod event_emitter;
 pub mod jwt;
+pub mod multer;
 pub mod observe;
 pub mod passport;
 #[cfg(feature = "prisma")]

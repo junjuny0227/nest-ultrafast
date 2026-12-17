@@ -28,6 +28,10 @@ pub struct Request {
     body: Value,
     /// What Nest's `verify` kept as `req.rawBody` (`rawBody: true`).
     raw_body: Option<Vec<u8>>,
+    /// The body's bytes when no body parser read them: what multer reads.
+    payload: Option<bytes::Bytes>,
+    /// What multer set (`req.body`, `req.file`, `req.files`), once it ran.
+    uploaded: OnceLock<Uploaded>,
     params_object: OnceLock<Value>,
     headers_object: OnceLock<Value>,
     js_object: OnceLock<Value>,
@@ -50,6 +54,25 @@ pub struct Request {
     whole: AtomicBool,
 }
 
+/// What multer set on the request.
+struct Uploaded {
+    body: Value,
+    file: Option<Value>,
+    files: Option<Value>,
+}
+
+impl Uploaded {
+    fn write(&self, object: &mut Object) {
+        object.set(JsString::from("body"), self.body.clone());
+        if let Some(file) = &self.file {
+            object.set(JsString::from("file"), file.clone());
+        }
+        if let Some(files) = &self.files {
+            object.set(JsString::from("files"), files.clone());
+        }
+    }
+}
+
 /// The request behind the response object of `@Res()`.
 #[derive(Clone)]
 pub struct ResponseRef(pub Arc<Request>);
@@ -67,6 +90,8 @@ impl Request {
             params,
             body,
             raw_body: None,
+            payload: None,
+            uploaded: OnceLock::new(),
             params_object: OnceLock::new(),
             headers_object: OnceLock::new(),
             js_object: OnceLock::new(),
@@ -131,6 +156,43 @@ impl Request {
     pub(crate) fn with_raw_body(mut self, raw_body: Option<Vec<u8>>) -> Self {
         self.raw_body = raw_body;
         self
+    }
+
+    /// The body's bytes, which no body parser read.
+    pub(crate) fn with_payload(mut self, payload: Option<bytes::Bytes>) -> Self {
+        self.payload = payload;
+        self
+    }
+
+    /// The body's bytes when no body parser read them.
+    pub fn payload(&self) -> Option<bytes::Bytes> {
+        self.payload.clone()
+    }
+
+    /// multer's `req.body`, `req.file` and `req.files` (`None`: not set), also on the
+    /// object guards and interceptors hold.
+    pub fn set_uploaded(&self, body: Value, file: Option<Value>, files: Option<Value>) {
+        let uploaded = Uploaded { body, file, files };
+        if let Some(Value::Object(shared)) = self.js_object.get() {
+            uploaded.write(&mut shared.borrow());
+        }
+        let _ = self.uploaded.set(uploaded);
+    }
+
+    /// `@UploadedFile()`: `req.file`.
+    pub fn uploaded_file(&self) -> Value {
+        self.uploaded
+            .get()
+            .and_then(|u| u.file.clone())
+            .unwrap_or(Value::Undefined)
+    }
+
+    /// `@UploadedFiles()`: `req.files`.
+    pub fn uploaded_files(&self) -> Value {
+        self.uploaded
+            .get()
+            .and_then(|u| u.files.clone())
+            .unwrap_or(Value::Undefined)
     }
 
     /// `@Ip()`: `req.ip` under the `trust proxy` setting.
@@ -281,6 +343,9 @@ impl Request {
                 object.set(JsString::from("headers"), self.headers());
                 object.set(JsString::from("params"), self.params());
                 object.set(JsString::from("body"), self.body.clone());
+                if let Some(uploaded) = self.uploaded.get() {
+                    uploaded.write(&mut object);
+                }
                 // Express's getters, which read the `trust proxy` setting.
                 object.set(JsString::from("ip"), crate::settings::ip(&self.head));
                 object.set(JsString::from("ips"), crate::settings::ips(&self.head));
@@ -352,16 +417,20 @@ impl Request {
 
     /// `@Body()`: `req.body`.
     pub fn body(&self) -> Value {
-        self.body.clone()
+        match self.uploaded.get() {
+            Some(uploaded) => uploaded.body.clone(),
+            None => self.body.clone(),
+        }
     }
 
     /// `@Body(name)`: Nest's `getBodyProperty`. Plain objects are indexed; anything
     /// else only by its own properties (an array's indices and `length`).
     pub fn body_value(&self, name: &str) -> Value {
         let key = JsString::from(name);
-        match &self.body {
-            Value::Undefined | Value::Null => self.body.clone(),
-            Value::Object(_) => self.body.get(&key).unwrap_or(Value::Undefined),
+        let body = self.body();
+        match &body {
+            Value::Undefined | Value::Null => body.clone(),
+            Value::Object(_) => body.get(&key).unwrap_or(Value::Undefined),
             other if other.has_own(&key) => other.get(&key).unwrap_or(Value::Undefined),
             _ => Value::Undefined,
         }

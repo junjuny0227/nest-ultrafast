@@ -176,7 +176,7 @@ pub(crate) fn dispatch(
         not_found,
         &default_stages(None),
         request,
-        body,
+        &bytes::Bytes::copy_from_slice(body),
     )
     .0
     {
@@ -196,7 +196,7 @@ pub(crate) fn start(
     not_found: &NotFound,
     stages: &[Stage],
     request: &RequestHead,
-    raw: &[u8],
+    raw: &bytes::Bytes,
 ) -> (Dispatched, Vec<(String, String)>) {
     // What the logger adds to the lines written while this request runs.
     let request_log = log::start_request(request);
@@ -337,6 +337,7 @@ pub(crate) fn start(
         let input = Arc::new(
             Request::new(request.clone(), params, body)
                 .with_raw_body(raw_body)
+                .with_payload((!consumed).then(|| raw.clone()))
                 .with_route(route.status, &route.headers)
                 .adopt(express.as_deref()),
         );
