@@ -669,7 +669,7 @@ Every code, with examples, is in [docs/diagnostics.md](docs/diagnostics.md).
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 22), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 29), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -679,7 +679,7 @@ Every code, with examples, is in [docs/diagnostics.md](docs/diagnostics.md).
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 16), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 23), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS;

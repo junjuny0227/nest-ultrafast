@@ -24,7 +24,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 22), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 29), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 16), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 23), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -60,7 +60,7 @@ Each layer owns one kind of knowledge, so when a behavior is wrong there is one 
 
 ## The IR boundary
 
-The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 22; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
+The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 29; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24 and M16 versions 25 to 29), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.

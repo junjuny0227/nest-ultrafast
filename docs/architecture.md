@@ -2365,7 +2365,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 22: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 23: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
 custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
@@ -2996,7 +2996,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-28: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+29: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -3017,8 +3017,9 @@ parameters holding class instances (`Receiver::Local`, `Function.objects`), 19
 `checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`; M12's version 22 `Expr::Builtin`, one node for
 every standard library call; M14's 23 function values passed to package code; M15's 24 the
 bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record and
-`index` reads, 27 uploaded files, package enhancer options and `ParseFilePipe`, and 28
-`contextStatus` and `index` assignment targets). On the Rust side it is
+`index` reads, 27 uploaded files, package enhancer options and `ParseFilePipe`, 28
+`contextStatus` and `index` assignment targets, and 29 `bootstrap.serveFiles`, whether the
+installed `@nestjs/platform-express` wraps static files in `serveFiles()`). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 

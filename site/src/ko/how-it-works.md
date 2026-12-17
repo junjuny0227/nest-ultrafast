@@ -24,7 +24,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 22), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 29), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 16), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 23), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -60,7 +60,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 ## IR 경계 {#the-ir-boundary}
 
-프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 22. M10이 13부터 17까지, M11이 18부터 21까지, M12가 모든 표준 라이브러리 호출을 담는 노드 하나인 22를 더했습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
+프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 29. M10이 13부터 17까지, M11이 18부터 21까지, M12가 모든 표준 라이브러리 호출을 담는 노드 하나인 22를, M14가 23을, M15가 24를, M16이 25부터 29까지를 더했습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
 
 - **각 절반을 교체할 수 있습니다.** TypeScript 리더를 다른 TypeScript 구현으로 옮겨도 Rust 쪽은 건드리지 않습니다.
 - **각 절반을 따로 테스트할 수 있습니다.** `tests/codegen.rs`는 손으로 쓴 IR 문서를 코드 생성기에 넣습니다. Node는 관여하지 않습니다.
