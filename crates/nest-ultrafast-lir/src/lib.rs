@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 23;
+pub const LIR_VERSION: u32 = 24;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -996,7 +996,11 @@ pub enum FileValidator {
     #[serde(rename_all = "camelCase")]
     FileType {
         file_type: String,
+        regexp: bool,
         error_message: Option<String>,
+        skip_magic_numbers_validation: bool,
+        fallback_to_mimetype: bool,
+        override_mime_type: bool,
     },
 }
 

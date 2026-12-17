@@ -2,43 +2,47 @@
 // errorHttpStatusCode })`, the class by itself, and `new ParseFilePipeBuilder()
 // .addMaxSizeValidator(...).addFileTypeValidator(...).build({ ... })`, with
 // `new MaxFileSizeValidator({ maxSize, message, errorMessage })` and
-// `new FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })`
-// (crates/nest-ultrafast-runtime/src/packages/multer/parse_file.rs). The options are
-// read as literals.
+// `new FileTypeValidator({ fileType, skipMagicNumbersValidation, fallbackToMimetype,
+// overrideMimeType, errorMessage })` (crates/nest-ultrafast-runtime/src/packages/multer/
+// parse_file.rs; without `skipMagicNumbersValidation` it detects the type from the
+// file's bytes with the runtime's port of file-type, packages/file_type). The options
+// are read as literals.
 
 import ts from 'typescript';
 
 import { constantStatus } from './handler.mjs';
 import { packageExport } from './symbols.mjs';
-import { installedBefore, packageDirOf } from './versions.mjs';
+import { FILE_TYPE_VALIDATOR, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
 import { resolveSymbol } from './symbols.mjs';
-import { Problem, literal, objectEntries, unwrap } from './packages/values.mjs';
+import { Problem, followConst, literal, objectEntries, unwrap } from './packages/values.mjs';
 
 /** The statuses of Nest's `HttpErrorByCode`. */
 const HTTP_ERROR_BY_CODE = new Set([400, 401, 403, 404, 405, 406, 408, 409, 410, 412, 413, 415, 418, 421, 422, 500, 501, 502, 503, 504, 505]);
 
 export const PARSE_FILE_HELP =
-  'nest-ultrafast reads `new ParseFilePipe({ validators, fileIsRequired, errorHttpStatusCode })`, `ParseFilePipe` by itself and `new ParseFilePipeBuilder().addMaxSizeValidator({ ... }).addFileTypeValidator({ ... }).build({ ... })`, with `MaxFileSizeValidator({ maxSize, message, errorMessage })` and `FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })` as literals';
-
-const FILE_TYPE_MAGIC =
-  '`FileTypeValidator` detects the type from the file\'s content with the file-type package (magic numbers), which nest-ultrafast does not reproduce yet: with `skipMagicNumbersValidation: true` it matches the type the client sent, which is supported';
+  'nest-ultrafast reads `new ParseFilePipe({ validators, fileIsRequired, errorHttpStatusCode })`, `ParseFilePipe` by itself and `new ParseFilePipeBuilder().addMaxSizeValidator({ ... }).addFileTypeValidator({ ... }).build({ ... })`, with `MaxFileSizeValidator({ maxSize, message, errorMessage })` and `FileTypeValidator({ fileType, skipMagicNumbersValidation, fallbackToMimetype, overrideMimeType, errorMessage })` as literals';
 
 function common(checker, node) {
   return packageExport(checker, node, ['@nestjs/common']);
 }
 
+/** The installed @nestjs/common that declares `node`, or null. */
+function commonDir(checker, node) {
+  const declaration = resolveSymbol(checker, node)?.declarations?.[0];
+  return declaration ? packageDirOf(declaration.getSourceFile().fileName, '@nestjs/common') : null;
+}
+
 /** Whether the @nestjs/common that declares `node` is 12.7.0 or later. */
 function from1270(checker, node) {
-  const declaration = resolveSymbol(checker, node)?.declarations?.[0];
-  const dir = declaration && packageDirOf(declaration.getSourceFile().fileName, '@nestjs/common');
-  return !installedBefore(dir, '12.7.0');
+  return !installedBefore(commonDir(checker, node), '12.7.0');
 }
 
 /**
- * `node` as `ParseFilePipe`: the IR enhancer, null after `fail(node, message)`, or
+ * `node` as `ParseFilePipe`: the IR enhancer, null after `fail(node, message)` (or
+ * `failPackage(node, message)` for what the installed packages do not allow), or
  * undefined when it is none of its forms.
  */
-export function readParseFilePipe(project, node, fail) {
+export function readParseFilePipe(project, node, fail, failPackage) {
   const { checker } = project;
   node = unwrap(node);
   // `ParseFilePipe`: created by Nest with options `{}`.
@@ -48,7 +52,7 @@ export function readParseFilePipe(project, node, fail) {
   if (ts.isNewExpression(node) && common(checker, node.expression)?.name === 'ParseFilePipe') {
     const [arg, ...rest] = node.arguments ?? [];
     if (rest.length > 0) return fail(rest[0], '`new ParseFilePipe()` takes one options object');
-    const options = readOptions(project, arg, fail, true);
+    const options = readOptions(project, arg, fail, true, failPackage);
     return options && { kind: 'parseFilePipe', options: { ...options, from1270: from1270(checker, node.expression) } };
   }
   // `new ParseFilePipeBuilder().add...().build(options)`
@@ -69,9 +73,9 @@ export function readParseFilePipe(project, node, fail) {
       const [arg, ...rest] = call.arguments;
       if (rest.length > 0) return fail(rest[0], `\`${method}()\` takes one options object`);
       let validator;
-      if (method === 'addMaxSizeValidator') validator = readValidator(project, 'MaxFileSizeValidator', arg ?? call, fail);
-      else if (method === 'addFileTypeValidator') validator = readValidator(project, 'FileTypeValidator', arg ?? call, fail);
-      else if (method === 'addValidator') validator = readValidatorInstance(project, arg ?? call, fail);
+      if (method === 'addMaxSizeValidator') validator = readValidator(project, 'MaxFileSizeValidator', arg ?? call, fail, failPackage, unwrap(call.expression).name, at.expression);
+      else if (method === 'addFileTypeValidator') validator = readValidator(project, 'FileTypeValidator', arg ?? call, fail, failPackage, unwrap(call.expression).name, at.expression);
+      else if (method === 'addValidator') validator = readValidatorInstance(project, arg ?? call, fail, failPackage);
       else return fail(call, `\`${method}()\` of \`ParseFilePipeBuilder\` is not supported`);
       if (!validator) return null;
       validators.push(validator);
@@ -85,7 +89,7 @@ export function readParseFilePipe(project, node, fail) {
 }
 
 /** `ParseFileOptions` (with `validators` when `withValidators`): the IR's, or null. */
-function readOptions(project, node, fail, withValidators) {
+function readOptions(project, node, fail, withValidators, failPackage) {
   const out = { validators: [] };
   if (!node || isNullish(project, node)) return out;
   const entries = objectEntries(project, node);
@@ -105,7 +109,7 @@ function readOptions(project, node, fail, withValidators) {
       const list = unwrap(value);
       if (!ts.isArrayLiteralExpression(list)) return fail(value, '`validators` must be an array literal here');
       for (const element of list.elements) {
-        const validator = readValidatorInstance(project, element, fail);
+        const validator = readValidatorInstance(project, element, fail, failPackage);
         if (!validator) return null;
         out.validators.push(validator);
       }
@@ -119,7 +123,7 @@ function readOptions(project, node, fail, withValidators) {
 }
 
 /** `new MaxFileSizeValidator({ ... })` or `new FileTypeValidator({ ... })`. */
-function readValidatorInstance(project, node, fail) {
+function readValidatorInstance(project, node, fail, failPackage) {
   const inner = unwrap(node);
   const name = ts.isNewExpression(inner) ? common(project.checker, inner.expression)?.name : null;
   if (name !== 'MaxFileSizeValidator' && name !== 'FileTypeValidator') {
@@ -127,7 +131,7 @@ function readValidatorInstance(project, node, fail) {
   }
   const [arg, ...rest] = inner.arguments ?? [];
   if (rest.length > 0) return fail(rest[0], `\`new ${name}()\` takes one options object`);
-  return readValidator(project, name, arg ?? inner, fail);
+  return readValidator(project, name, arg ?? inner, fail, failPackage, inner, inner.expression);
 }
 
 function isNullish(project, node) {
@@ -146,8 +150,39 @@ function stringOption(project, node, key, fail) {
   return v;
 }
 
-/** A validator's options object (`node`): the IR validator, or null. */
-function readValidator(project, name, node, fail) {
+/**
+ * A `fileType` that is a regular expression: a literal without flags, made of what a
+ * string `fileType` may hold plus `\/`, `\.` and `^`/`$` at the ends of an
+ * alternative (`/^image\//`). Null, or a message.
+ */
+function regExpFileType(node) {
+  const text = node.text;
+  const end = text.lastIndexOf('/');
+  if (end !== text.length - 1) return `\`fileType\` must be a regular expression without flags here (\`${text.slice(end + 1)}\`)`;
+  const source = text.slice(1, end);
+  if (!source.split('|').every((branch) => /^\^?(?:[A-Za-z0-9_\-. ]|\\\/|\\\.)*\$?$/.test(branch))) {
+    return '`fileType` is a regular expression that nest-ultrafast reads only with letters, digits, `-`, `_`, ` `, `.`, `\\/`, `\\.` and `|` in it, and `^` or `$` at the ends of an alternative';
+  }
+  return null;
+}
+
+/** A boolean option: true, false, undefined when absent, or Problem after `fail`. */
+function booleanOption(project, node, key, fail) {
+  const v = literal(project, node);
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== 'boolean') {
+    fail(node, `\`${key}\` must be \`true\` or \`false\` here`);
+    return Problem;
+  }
+  return v;
+}
+
+/**
+ * A validator's options object (`node`) of `new X()` or `builder.addX()` (`at`: that
+ * expression or `addX`; `reference` is the `@nestjs/common` export it comes from): the IR
+ * validator, or null.
+ */
+function readValidator(project, name, node, fail, failPackage, at, reference) {
   if (ts.isCallExpression(node) || ts.isNewExpression(node) || isNullish(project, node)) {
     return fail(node, `\`${name}\` needs its options object here`);
   }
@@ -171,34 +206,52 @@ function readValidator(project, name, node, fail) {
     if (out.maxSize === null) return fail(node, '`MaxFileSizeValidator` needs `maxSize` here');
     return out;
   }
-  const out = { kind: 'fileType', fileType: null, errorMessage: null };
-  let skip = false;
+  const out = {
+    kind: 'fileType',
+    fileType: null,
+    regexp: false,
+    errorMessage: null,
+    skipMagicNumbersValidation: false,
+    fallbackToMimetype: false,
+    overrideMimeType: false,
+  };
   for (const { key, keyNode, node: value } of entries) {
     if (key === 'fileType') {
+      const regexp = followConst(project.checker, unwrap(value));
+      if (ts.isRegularExpressionLiteral(regexp)) {
+        const problem = regExpFileType(regexp);
+        if (problem) return fail(value, problem);
+        // `${fileType}` in the messages: `RegExp.prototype.toString`, `/source/flags`.
+        out.fileType = regexp.text;
+        out.regexp = true;
+        continue;
+      }
       const v = literal(project, value);
       if (v instanceof Problem || typeof v !== 'string') {
-        return fail(value, '`fileType` must be a string literal here (a regular expression is not supported yet)');
+        return fail(value, '`fileType` must be a string or a regular expression literal here');
       }
       if (!/^[A-Za-z0-9/_\-. |]*$/.test(v)) {
         return fail(value, '`fileType` is a regular expression for `String.prototype.match`: nest-ultrafast reads letters, digits, `/`, `-`, `_`, ` `, `.` and `|` in it');
       }
       out.fileType = v;
-    } else if (key === 'skipMagicNumbersValidation') {
-      skip = literal(project, value) === true;
-      if (!skip) return fail(value, FILE_TYPE_MAGIC);
+    } else if (key === 'skipMagicNumbersValidation' || key === 'fallbackToMimetype' || key === 'overrideMimeType') {
+      const v = booleanOption(project, value, key, fail);
+      if (v === Problem) return null;
+      if (v !== undefined) out[key] = v;
     } else if (key === 'errorMessage') {
       const v = stringOption(project, value, key, fail);
       if (v === Problem) return null;
       if (v !== undefined) out.errorMessage = v;
-    } else if (key === 'fallbackToMimetype' || key === 'overrideMimeType') {
-      // Read on the content-detecting path only.
-      const v = literal(project, value);
-      if (v instanceof Problem || (v !== undefined && typeof v !== 'boolean')) return fail(value, `\`${key}\` must be \`true\` or \`false\` here`);
     } else {
       return fail(keyNode, `\`${key}\` is not an option of \`FileTypeValidator\` that nest-ultrafast supports`);
     }
   }
   if (out.fileType === null) return fail(node, '`FileTypeValidator` needs a `fileType` string here');
-  if (!skip) return fail(node, FILE_TYPE_MAGIC);
+  if (!out.skipMagicNumbersValidation) {
+    // `await import('file-type')` from @nestjs/common, which the runtime reproduces at
+    // the versions it was tested against.
+    const problem = checkVersions(FILE_TYPE_VALIDATOR, commonDir(project.checker, reference));
+    if (problem) return failPackage(at, problem);
+  }
   return out;
 }

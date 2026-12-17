@@ -25,7 +25,7 @@
   }
  },
  {
-  "name": "e2e: a JPEG passes the jpeg type validation (the client's type, skipMagicNumbersValidation)",
+  "name": "e2e: a JPEG passes the jpeg type validation (the type detected from its bytes)",
   "method": "POST",
   "path": "/file/pass-validation",
   "multipart": {
@@ -45,7 +45,7 @@
   }
  },
  {
-  "name": "e2e: package.json fails the jpg type validation: 400",
+  "name": "e2e: package.json fails the jpg type validation: 400, no type detected from its content",
   "method": "POST",
   "path": "/file/fail-validation",
   "multipart": {
@@ -121,7 +121,7 @@
   }
  },
  {
-  "name": "image/jpeg does not match \"jpg\"",
+  "name": "a JPEG fails \"jpg\": 400 with the detected type image/jpeg in the message",
   "method": "POST",
   "path": "/file/fail-validation",
   "multipart": {
@@ -137,7 +137,7 @@
   }
  },
  {
-  "name": "image/jpg matches \"jpg\"",
+  "name": "a JPEG sent as image/jpg fails \"jpg\": the detected image/jpeg decides, not the client's type",
   "method": "POST",
   "path": "/file/fail-validation",
   "multipart": {
@@ -157,7 +157,7 @@
   }
  },
  {
-  "name": "a PNG type fails \"jpeg\" with the current type in the message",
+  "name": "a JPEG sent as image/png passes \"jpeg\": the bytes decide",
   "method": "POST",
   "path": "/file/pass-validation",
   "multipart": {
@@ -234,5 +234,73 @@
    "content-type": "application/json"
   },
   "body": "{\"name\":\"json\"}"
+ },
+ {
+  "name": "a .json sent as image/jpeg fails \"jpeg\": no type detected from its content, the client's type is not read",
+  "method": "POST",
+  "path": "/file/pass-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "nestjs.jpg",
+     "type": "image/jpeg",
+     "content": "{\n  \"name\": \"file-upload\",\n  \"version\": \"1.0.0\",\n  \"description\": \"File uploads with FileInterceptor and ParseFilePipeBuilder validation\",\n  \"license\": \"MIT\",\n  \"scripts\": {\n    \"prebuild\": \"rimraf dist\",\n    \"build\": \"nest build\",\n    \"format\": \"prettier --write \\\"src/**/*.ts\\\" \\\"test/**/*.ts\\\"\",\n    \"start\": \"nest start\",\n    \"start:dev\": \"nest start --watch\",\n    \"start:debug\": \"nest start --debug --watch\",\n    \"start:prod\": \"node dist/main\",\n    \"lint\": \"oxlint src --fix\",\n    \"test\": \"vitest run --passWithNoTests\",\n    \"test:watch\": \"vitest\",\n    \"test:cov\": \"vitest run --coverage\",\n    \"test:debug\": \"vitest --inspect-brk --no-file-parallelism\",\n    \"test:e2e\": \"vitest run --config ./vitest.config.e2e.mts\"\n  },\n  \"dependencies\": {\n    \"@nestjs/common\": \"12.6.2\",\n    \"@nestjs/core\": \"12.6.2\",\n    \"@nestjs/platform-express\": \"12.6.2\",\n    \"class-transformer\": \"0.5.1\",\n    \"class-validator\": \"0.15.1\",\n    \"reflect-metadata\": \"0.2.2\",\n    \"rimraf\": \"6.1.4\",\n    \"rxjs\": \"7.8.2\"\n  },\n  \"devDependencies\": {\n    \"@nestjs/cli\": \"12.0.15\",\n    \"@nestjs/schematics\": \"12.0.16\",\n    \"@nestjs/testing\": \"12.6.2\",\n    \"@types/express\": \"5.0.6\",\n    \"@types/multer\": \"2.3.0\",\n    \"@types/node\": \"26.6.11\",\n    \"@types/supertest\": \"7.2.1\",\n    \"eslint-plugin-import\": \"2.32.0\",\n    \"oxlint\": \"1.95.0\",\n    \"prettier\": \"3.10.1\",\n    \"supertest\": \"7.3.2\",\n    \"ts-loader\": \"9.6.2\",\n    \"ts-node\": \"10.9.2\",\n    \"tsconfig-paths\": \"4.2.0\",\n    \"typescript\": \"5.9.3\",\n    \"vitest\": \"5.1.2\"\n  },\n  \"type\": \"module\"\n}\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a 0-byte file sent as image/jpeg fails \"jpeg\": nothing to detect",
+  "method": "POST",
+  "path": "/file/pass-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "empty.jpg",
+     "type": "image/jpeg",
+     "content": ""
+    }
+   ]
+  }
+ },
+ {
+  "name": "a PNG sent as image/jpeg fails \"jpeg\" with the detected image/png in the message",
+  "method": "POST",
+  "path": "/file/pass-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "pixel.jpg",
+     "type": "image/jpeg",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a PNG fails \"jpg\" too, required",
+  "method": "POST",
+  "path": "/file/fail-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "pixel.png",
+     "type": "image/png",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
  }
 ]

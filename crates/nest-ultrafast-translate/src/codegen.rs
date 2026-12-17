@@ -1484,9 +1484,13 @@ impl<'a> Enhancers<'a> {
                         ),
                         lir::FileValidator::FileType {
                             file_type,
+                            regexp,
                             error_message,
+                            skip_magic_numbers_validation,
+                            fallback_to_mimetype,
+                            override_mime_type,
                         } => format!(
-                            "packages::multer::parse_file::FileValidator::FileType {{ file_type: {file_type:?}, error_message: {error_message:?} }}"
+                            "packages::multer::parse_file::FileValidator::FileType {{ file_type: {file_type:?}, regexp: {regexp}, error_message: {error_message:?}, skip_magic_numbers_validation: {skip_magic_numbers_validation}, fallback_to_mimetype: {fallback_to_mimetype}, override_mime_type: {override_mime_type} }}"
                         ),
                     })
                     .collect();

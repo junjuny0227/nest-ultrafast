@@ -713,10 +713,18 @@ impl Enhancers<'_> {
                             },
                             lir::FileValidator::FileType {
                                 file_type,
+                                regexp,
                                 error_message,
+                                skip_magic_numbers_validation,
+                                fallback_to_mimetype,
+                                override_mime_type,
                             } => parse_file::FileValidator::FileType {
                                 file_type,
+                                regexp: *regexp,
                                 error_message: error_message.as_deref(),
+                                skip_magic_numbers_validation: *skip_magic_numbers_validation,
+                                fallback_to_mimetype: *fallback_to_mimetype,
+                                override_mime_type: *override_mime_type,
                             },
                         })
                         .collect(),

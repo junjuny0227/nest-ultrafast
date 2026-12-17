@@ -32,7 +32,7 @@ import { LoadOrder } from './loadorder.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
 import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { CLASS_SERIALIZER, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
+import { CLASS_SERIALIZER, FILE_TYPE_HELP, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
 
 const ROUTE_DECORATORS = new Map([
   ['Get', 'GET'],
@@ -1250,10 +1250,18 @@ class AppReader {
     };
     const node = unwrapExpression(original);
     if (kind === 'pipe') {
-      const file = readParseFilePipe(this.project, node, (at, message) => {
-        bag.at(at, code, message, { help: PARSE_FILE_HELP });
-        return null;
-      });
+      const file = readParseFilePipe(
+        this.project,
+        node,
+        (at, message) => {
+          bag.at(at, code, message, { help: PARSE_FILE_HELP });
+          return null;
+        },
+        (at, message) => {
+          bag.at(at, Code.PACKAGE, message, { help: FILE_TYPE_HELP });
+          return null;
+        },
+      );
       if (file !== undefined) return file;
     }
     const isNew = ts.isNewExpression(node);

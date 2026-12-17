@@ -1426,5 +1426,455 @@
     }
    ]
   }
+ },
+ {
+  "name": "detect: a PNG sent as text/plain passes image/png; the client type stays",
+  "method": "POST",
+  "path": "/detect/png",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: text sent as image/png: nothing detected: 400",
+  "method": "POST",
+  "path": "/detect/png",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a JPEG sent as image/png: the detected type in the message",
+  "method": "POST",
+  "path": "/detect/png",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a 1-byte file: nothing detected",
+  "method": "POST",
+  "path": "/detect/png",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: fallbackToMimetype: text sent as text/plain passes",
+  "method": "POST",
+  "path": "/detect/fallback",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: fallbackToMimetype: text sent as text/csv fails, the fallback suffix",
+  "method": "POST",
+  "path": "/detect/fallback",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.csv",
+     "type": "text/csv",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: fallbackToMimetype: a PNG sent as text/plain fails on the detected type",
+  "method": "POST",
+  "path": "/detect/fallback",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: fallbackToMimetype false: text sent as text/plain fails, not detected",
+  "method": "POST",
+  "path": "/detect/no-fallback",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: skipMagicNumbersValidation with fallbackToMimetype: no suffix",
+  "method": "POST",
+  "path": "/detect/skip-fallback",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: overrideMimeType: the handler sees the detected type",
+  "method": "POST",
+  "path": "/detect/override",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.bin",
+     "type": "application/octet-stream",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: overrideMimeType: nothing detected keeps the client type (fallback)",
+  "method": "POST",
+  "path": "/detect/override",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.img",
+     "type": "image/x-own",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: overrideMimeType: nothing detected, a client type that fails: suffix",
+  "method": "POST",
+  "path": "/detect/override",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: overrideMimeType then a validator of the client type: it reads the detected one",
+  "method": "POST",
+  "path": "/detect/override-then-client",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: overrideMimeType then a validator of the client type: both pass",
+  "method": "POST",
+  "path": "/detect/override-then-client",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.jpg",
+     "type": "image/jpeg",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: errorMessage with detection and 415",
+  "method": "POST",
+  "path": "/detect/message",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "R0lGODlhAQABAAAAADs="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: errorMessage: a PNG passes",
+  "method": "POST",
+  "path": "/detect/message",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a",
+     "type": "application/octet-stream",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a regular expression: a GIF passes ^image\\/",
+  "method": "POST",
+  "path": "/detect/regexp",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.bin",
+     "type": "application/octet-stream",
+     "contentBase64": "R0lGODlhAQABAAAAADs="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a regular expression in the message: text not detected",
+  "method": "POST",
+  "path": "/detect/regexp",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a regular expression with $: a JPEG fails png$, the detected type",
+  "method": "POST",
+  "path": "/detect/regexp-end",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a regular expression with ^ and fallback: text/plain passes",
+  "method": "POST",
+  "path": "/detect/regexp-end",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a regular expression with ^ and fallback: text/plainx passes too (no word guard)",
+  "method": "POST",
+  "path": "/detect/regexp-end",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plainx",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: a regular expression and fallback: application/json fails with the suffix",
+  "method": "POST",
+  "path": "/detect/regexp-end",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.json",
+     "type": "application/json",
+     "content": "{}"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: files: a PNG and a JPEG pass, both overridden",
+  "method": "POST",
+  "path": "/detect/many",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "a",
+     "type": "application/octet-stream",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    },
+    {
+     "name": "files",
+     "filename": "b",
+     "type": "text/plain",
+     "contentBase64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: files: the second is text: not detected",
+  "method": "POST",
+  "path": "/detect/many",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    },
+    {
+     "name": "files",
+     "filename": "b.png",
+     "type": "image/png",
+     "content": "just some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: files: the second is a GIF: its detected type",
+  "method": "POST",
+  "path": "/detect/many",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    },
+    {
+     "name": "files",
+     "filename": "b.png",
+     "type": "image/png",
+     "contentBase64": "R0lGODlhAQABAAAAADs="
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: files: the size fails before the type",
+  "method": "POST",
+  "path": "/detect/many",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "a.png",
+     "type": "image/png",
+     "content": "just some text\njust some text\njust some text\njust some text\njust some text\njust some text\njust some text\njust some text\njust some text\njust some text\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "detect: files by field (12.6: one file without a mimetype): fails",
+  "method": "POST",
+  "path": "/detect/by-field",
+  "multipart": {
+   "boundary": "----nudetect",
+   "parts": [
+    {
+     "name": "a",
+     "filename": "a.png",
+     "type": "image/png",
+     "contentBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+    }
+   ]
+  }
  }
 ]

@@ -2,7 +2,7 @@
   "name": "sample-29-file-upload-app",
   "version": "0.0.0",
   "private": true,
-  "description": "The official nestjs/nest sample 29-file-upload (sample/29-file-upload at Nest 12.6.2: ESM, MulterModule.register() with a 1 MiB fileSize, FileInterceptor, @UploadedFile() with ParseFilePipeBuilder). src/ (without the spec files), tsconfig*.json are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the difftest's port, `node` in tsconfig.json's `types` for its `process`, and `skipMagicNumbersValidation: true` in its two `addFileTypeValidator()` calls: detecting the type from the content needs the file-type package, which nest-ultrafast does not port yet (the unchanged sample is refused there, located). vitest is here because tsconfig.json names its types.",
+  "description": "The official nestjs/nest sample 29-file-upload (sample/29-file-upload at Nest 12.6.2: ESM, MulterModule.register() with a 1 MiB fileSize, FileInterceptor, @UploadedFile() with ParseFilePipeBuilder). src/ (without the spec files), tsconfig*.json are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the difftest's port and `node` in tsconfig.json's `types` for its `process`. Its two `addFileTypeValidator()` calls detect the type from the file's bytes (file-type). vitest is here because tsconfig.json names its types.",
   "license": "MIT",
   "type": "module",
   "scripts": {

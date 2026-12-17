@@ -2895,10 +2895,18 @@ fn parse_file_pipe(options: &crate::ir::ParseFileOptions) -> Result<lir::Enhance
                     },
                     crate::ir::FileValidator::FileType {
                         file_type,
+                        regexp,
                         error_message,
+                        skip_magic_numbers_validation,
+                        fallback_to_mimetype,
+                        override_mime_type,
                     } => lir::FileValidator::FileType {
                         file_type: file_type.clone(),
+                        regexp: *regexp,
                         error_message: error_message.clone(),
+                        skip_magic_numbers_validation: *skip_magic_numbers_validation,
+                        fallback_to_mimetype: *fallback_to_mimetype,
+                        override_mime_type: *override_mime_type,
                     },
                 })
                 .collect(),

@@ -188,8 +188,9 @@ fn installed_before_a_fixing_release_in_the_frontend() {
 }
 
 /// The documented exact pins (docs/architecture.md#version-policy): a dependency whose
-/// newer version would answer differently where the difftest does not look.
-const EXACT_PINS: &[&str] = &["mime-types", "mime-db"];
+/// newer version would answer differently where the difftest does not look (file-type:
+/// every supported @nestjs/common pins it exactly, and each minor detects more).
+const EXACT_PINS: &[&str] = &["mime-types", "mime-db", "file-type"];
 
 /// Supported packages pinned to one exact version (docs/architecture.md#version-policy):
 /// Prisma's query compiler and plan format change with every release, so its client is
@@ -206,14 +207,14 @@ fn the_frontend_registries_follow_the_policy() {
         .canonicalize()
         .expect("frontend/lib/packages/index.mjs");
     let specs = frontend(&format!(
-        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); return [...PACKAGES, ...PACKAGES.flatMap((p) => Object.values(p.strategies ?? {{}})), v.NEST_CORE, v.VALIDATION_PIPE, v.CLASS_SERIALIZER].map((p) => [p.specifier, p.versions ?? null, (p.runtime ?? []).map(([name, spec]) => [name, spec])]) }}",
+        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); return [...PACKAGES, ...PACKAGES.flatMap((p) => Object.values(p.strategies ?? {{}})), v.NEST_CORE, v.VALIDATION_PIPE, v.CLASS_SERIALIZER, v.FILE_TYPE_VALIDATOR].map((p) => [p.specifier, p.versions ?? null, (p.runtime ?? []).map(([name, spec]) => [name, spec])]) }}",
         format!("file://{}", packages.display())
     ));
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        17,
-        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core and two Nest classes"
+        18,
+        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core and three Nest classes"
     );
     let mut pinned = Vec::new();
     for entry in specs {

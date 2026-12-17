@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 29;
+pub const IR_VERSION: u32 = 30;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -384,11 +384,18 @@ pub enum FileValidator {
         message: Option<String>,
         error_message: Option<String>,
     },
-    /// `new FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })`
+    /// `new FileTypeValidator({ fileType, skipMagicNumbersValidation, fallbackToMimetype,
+    /// overrideMimeType, errorMessage })`
     #[serde(rename_all = "camelCase")]
     FileType {
+        /// The string, or a regular expression literal's text (`/source/`).
         file_type: String,
+        /// `fileType` is a regular expression.
+        regexp: bool,
         error_message: Option<String>,
+        skip_magic_numbers_validation: bool,
+        fallback_to_mimetype: bool,
+        override_mime_type: bool,
     },
 }
 

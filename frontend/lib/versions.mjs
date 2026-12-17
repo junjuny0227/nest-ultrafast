@@ -97,6 +97,29 @@ export const VALIDATION_PIPE = {
   ],
 };
 
+/**
+ * What `FileTypeValidator` loads from `@nestjs/common` when it reads a file's bytes
+ * (without `skipMagicNumbersValidation`): file-type's `fileTypeFromBuffer()`, ported to
+ * the runtime (packages/file_type). Every supported @nestjs/common pins file-type
+ * exactly, and each of its minors changes what it detects, so it is supported at that
+ * one version (docs/architecture.md#version-policy); the packages it reads the bytes
+ * with float under its carets and take the usual ranges.
+ */
+export const FILE_TYPE_VALIDATOR = {
+  specifier: '@nestjs/common',
+  runtime: [
+    ['file-type', '22.3.0', '@nestjs/common'],
+    ['strtok3', '>=10.8.0 <11.0.0', 'file-type'],
+    ['token-types', '>=6.2.0 <7.0.0', 'file-type'],
+    ['@borewit/text-codec', '>=0.2.3 <0.3.0', 'token-types'],
+    ['@tokenizer/inflate', '>=0.6.1 <0.7.0', 'file-type'],
+    ['uint8array-extras', '>=1.6.0 <2.0.0', 'file-type'],
+  ],
+};
+
+export const FILE_TYPE_HELP =
+  "nest-ultrafast's `FileTypeValidator` detects a file's type as file-type 22.3.0 does (the version every supported @nestjs/common pins), read with strtok3 >=10.8.0 <11.0.0, token-types >=6.2.0 <7.0.0, @borewit/text-codec >=0.2.3 <0.3.0, @tokenizer/inflate >=0.6.1 <0.7.0 and uint8array-extras >=1.6.0 <2.0.0: the versions it was tested against";
+
 /** What `ClassSerializerInterceptor` loads: class-transformer's `classToPlain`. */
 export const CLASS_SERIALIZER = {
   specifier: '@nestjs/common',

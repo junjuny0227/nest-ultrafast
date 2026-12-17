@@ -40,7 +40,6 @@ export class AppController {
       new ParseFilePipeBuilder()
         .addFileTypeValidator({
           fileType: 'jpeg',
-          skipMagicNumbersValidation: true,
         })
         .build({
           fileIsRequired: false,
@@ -62,7 +61,6 @@ export class AppController {
       new ParseFilePipeBuilder()
         .addFileTypeValidator({
           fileType: 'jpg',
-          skipMagicNumbersValidation: true,
         })
         .build(),
     )

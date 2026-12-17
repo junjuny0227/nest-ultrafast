@@ -1,14 +1,17 @@
 //! `@nestjs/common`'s `ParseFilePipe` (12.5.0 to 12.7.x) with `MaxFileSizeValidator` and
-//! `FileTypeValidator` (with `skipMagicNumbersValidation: true`: it matches the type the
-//! client sent; detecting it from the content needs file-type, which is not ported),
-//! as `new ParseFilePipe({ ... })` or `ParseFilePipeBuilder`'s `build()` makes it.
-//! Functions as `errorMessage` or `message` and `exceptionFactory` are refused by the
-//! frontend; so is a regular expression as `fileType`, and a string `fileType` that
-//! `String.prototype.match` would read as more than literal characters, `.` and `|`.
+//! `FileTypeValidator`, as `new ParseFilePipe({ ... })` or `ParseFilePipeBuilder`'s
+//! `build()` makes it. `FileTypeValidator` matches the type the client sent with
+//! `skipMagicNumbersValidation: true`, else the type file-type 22.3.0 detects from the
+//! file's bytes ([`crate::packages::file_type`]), with `fallbackToMimetype` and
+//! `overrideMimeType`. Functions as `errorMessage` or `message` and `exceptionFactory`
+//! are refused by the frontend; so is a `fileType` that `String.prototype.match` would
+//! read as more than literal characters, `.` and `|` (and for a regular expression
+//! literal: `\/`, `\.` and `^`/`$` at the ends of an alternative, without flags).
 
 use crate::{
     Thrown, Value,
     js::{self, JsString},
+    packages::file_type,
     pipeline,
 };
 
@@ -21,11 +24,28 @@ pub enum FileValidator {
         message: Option<&'static str>,
         error_message: Option<&'static str>,
     },
-    /// `new FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })`
+    /// `new FileTypeValidator({ fileType, skipMagicNumbersValidation, fallbackToMimetype,
+    /// overrideMimeType, errorMessage })`
     FileType {
+        /// The string, or a regular expression literal's text (`/source/`, what
+        /// `${fileType}` gives in the messages) when `regexp`.
         file_type: &'static str,
+        regexp: bool,
         error_message: Option<&'static str>,
+        skip_magic_numbers_validation: bool,
+        fallback_to_mimetype: bool,
+        override_mime_type: bool,
     },
+}
+
+/// What `FileTypeValidator.isValid(file)` left in its `detectedMimeTypes` for the file,
+/// which `buildErrorMessage(file)` reads right after it: nothing (`undefined`: the
+/// file's bytes were not read), `null` (nothing detected), or the detected type.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Detected {
+    Unset,
+    Null,
+    Mime(&'static str),
 }
 
 /// `new ParseFilePipe({ validators, fileIsRequired, errorHttpStatusCode })`.
@@ -116,8 +136,9 @@ fn is_files_by_field(value: &Value) -> bool {
 /// `validate(file)`: each validator in order, the first that fails throws.
 fn validate(options: &ParseFile, file: &Value) -> Result<(), Thrown> {
     for validator in &options.validators {
-        if !is_valid(options, validator, file)? {
-            let message = build_error_message(validator, file);
+        let (valid, detected) = is_valid(options, validator, file)?;
+        if !valid {
+            let message = build_error_message(validator, file, detected);
             return Err(Thrown::builtin(
                 options.status,
                 options.error,
@@ -142,41 +163,120 @@ fn get(file: &Value, name: &str) -> Value {
     file.get(&key(name)).unwrap_or(Value::Undefined)
 }
 
-fn is_valid(options: &ParseFile, validator: &FileValidator, file: &Value) -> Result<bool, Thrown> {
+/// `isValid(file)`, with what it left in `detectedMimeTypes` for the file.
+fn is_valid(
+    options: &ParseFile,
+    validator: &FileValidator,
+    file: &Value,
+) -> Result<(bool, Detected), Thrown> {
     match validator {
         // `if (!file) return true; return 'size' in file && file.size < maxSize`
         FileValidator::MaxSize { max_size, .. } => {
             if !file.truthy() {
-                return Ok(true);
+                return Ok((true, Detected::Unset));
             }
             if !has(file, "size")? {
-                return Ok(false);
+                return Ok((false, Detected::Unset));
             }
             match get(file, "size") {
-                Value::Number(size) => Ok(size < *max_size),
+                Value::Number(size) => Ok((size < *max_size, Detected::Unset)),
                 _ => Err(Thrown::unsupported(
                     "a file whose `size` is no number".to_owned(),
                 )),
             }
         }
-        // `skipMagicNumbersValidation`: `!!file && 'mimetype' in file &&
-        // this.matchesFileType(file.mimetype)`
-        FileValidator::FileType { file_type, .. } => {
-            if !file.truthy() || !has(file, "mimetype")? {
-                return Ok(false);
-            }
-            match get(file, "mimetype") {
-                Value::String(mimetype) => Ok(matches_file_type(
-                    file_type,
-                    &mimetype.to_string_lossy(),
-                    options.from_12_7_0,
-                )),
+        FileValidator::FileType {
+            file_type,
+            regexp,
+            skip_magic_numbers_validation,
+            fallback_to_mimetype,
+            override_mime_type,
+            ..
+        } => {
+            let matches = |mimetype: &str| {
+                if *regexp {
+                    matches_regexp(&file_type[1..file_type.len() - 1], mimetype)
+                } else {
+                    matches_file_type(file_type, mimetype, options.from_12_7_0)
+                }
+            };
+            // `this.matchesFileType(file.mimetype)`
+            let matches_mimetype = || match get(file, "mimetype") {
+                Value::String(mimetype) => Ok(matches(&mimetype.to_string_lossy())),
                 _ => Err(Thrown::unsupported(
                     "a file whose `mimetype` is no string".to_owned(),
                 )),
+            };
+            // `const isFileValid = !!file && 'mimetype' in file;`
+            let is_file_valid = file.truthy() && has(file, "mimetype")?;
+            if *skip_magic_numbers_validation {
+                return Ok((is_file_valid && matches_mimetype()?, Detected::Unset));
+            }
+            if !is_file_valid {
+                return Ok((false, Detected::Unset));
+            }
+            // `if (!file.buffer) return fallbackToMimetype ? this.matchesFileType(file.mimetype) : false`
+            let buffer = get(file, "buffer");
+            if !buffer.truthy() {
+                return Ok((
+                    *fallback_to_mimetype && matches_mimetype()?,
+                    Detected::Unset,
+                ));
+            }
+            // `(await fileTypeFromBuffer(file.buffer))?.mime`: a value that is not a Buffer
+            // makes it throw, which is read as nothing detected.
+            match js::node::bytes_of(&buffer).and_then(|bytes| file_type::detect(&bytes)) {
+                Some(mime) => {
+                    if *override_mime_type {
+                        js::set(file, "mimetype", Value::str(mime))?;
+                    }
+                    Ok((matches(mime), Detected::Mime(mime)))
+                }
+                None => Ok((*fallback_to_mimetype && matches_mimetype()?, Detected::Null)),
             }
         }
     }
+}
+
+/// `mimetype.match(new RegExp(fileType))` for a regular expression `source` (no flags)
+/// of literal characters, `.`, `\/`, `\.` and `|`, with `^` or `$` at the ends of an
+/// alternative (the frontend refuses others).
+fn matches_regexp(source: &str, mimetype: &str) -> bool {
+    let units: Vec<u16> = mimetype.encode_utf16().collect();
+    source.split('|').any(|branch| {
+        let (at_start, branch) = match branch.strip_prefix('^') {
+            Some(rest) => (true, rest),
+            None => (false, branch),
+        };
+        let (at_end, branch) = match branch.strip_suffix('$') {
+            Some(rest) => (true, rest),
+            None => (false, branch),
+        };
+        // `None` is `.`: any unit but a line terminator.
+        let mut pattern: Vec<Option<u16>> = Vec::new();
+        let mut chars = branch.chars();
+        while let Some(c) = chars.next() {
+            pattern.push(match c {
+                '\\' => chars.next().map(|escaped| escaped as u16),
+                '.' => None,
+                c => Some(c as u16),
+            });
+        }
+        let last = if at_start { 0 } else { units.len() };
+        (0..=last).any(|start| {
+            let end = start + pattern.len();
+            end <= units.len()
+                && (!at_end || end == units.len())
+                && pattern
+                    .iter()
+                    .zip(&units[start..end])
+                    .all(|(p, &u)| p.map_or(!line_terminator(u), |p| p == u))
+        })
+    })
+}
+
+fn line_terminator(u: u16) -> bool {
+    matches!(u, 0x0a | 0x0d | 0x2028 | 0x2029)
 }
 
 /// `matchesFileType(mimetype)` for a string `fileType` of literal characters, `.` and
@@ -204,7 +304,6 @@ pub fn matches_file_type(file_type: &str, mimetype: &str, from_12_7_0: bool) -> 
             c.is_ascii_alphanumeric() || c == '_' || c == '-'
         }
     };
-    let line_terminator = |u: u16| matches!(u, 0x0a | 0x0d | 0x2028 | 0x2029);
     for start in 0..=units.len() {
         for branch in &branches {
             let end = start + branch.len();
@@ -229,7 +328,8 @@ pub fn matches_file_type(file_type: &str, mimetype: &str, from_12_7_0: bool) -> 
     false
 }
 
-fn build_error_message(validator: &FileValidator, file: &Value) -> JsString {
+/// `buildErrorMessage(file)`, given what `isValid(file)` detected.
+fn build_error_message(validator: &FileValidator, file: &Value, detected: Detected) -> JsString {
     match validator {
         FileValidator::MaxSize {
             max_size,
@@ -271,15 +371,44 @@ fn build_error_message(validator: &FileValidator, file: &Value) -> JsString {
         FileValidator::FileType {
             file_type,
             error_message,
+            skip_magic_numbers_validation,
+            fallback_to_mimetype,
+            ..
         } => {
             if let Some(text) = error_message.filter(|t| !t.is_empty()) {
                 return JsString::from(text);
             }
-            let mimetype = if file.is_nullish() {
-                Value::Undefined
+            let (mimetype, buffer) = if file.is_nullish() {
+                (Value::Undefined, Value::Undefined)
             } else {
-                get(file, "mimetype")
+                (get(file, "mimetype"), get(file, "buffer"))
             };
+            if mimetype.truthy()
+                && !buffer.truthy()
+                && !fallback_to_mimetype
+                && !skip_magic_numbers_validation
+            {
+                return JsString::from(
+                    format!("Validation failed (file buffer is not available; file type validation could not be performed; expected type is {file_type})")
+                        .as_str(),
+                );
+            }
+            match detected {
+                Detected::Mime(mime) => {
+                    return JsString::from(
+                        format!("Validation failed (current file type is {mime}, expected type is {file_type})")
+                            .as_str(),
+                    );
+                }
+                Detected::Null if !fallback_to_mimetype => {
+                    return JsString::from(
+                        format!("Validation failed (file type could not be detected from its content; expected type is {file_type})")
+                            .as_str(),
+                    );
+                }
+                _ => {}
+            }
+            // A truthy `mimetype` that is no string is refused by `isValid` before this.
             if let Value::String(mimetype) = &mimetype
                 && !mimetype.is_empty()
             {
@@ -288,6 +417,11 @@ fn build_error_message(validator: &FileValidator, file: &Value) -> JsString {
                     .collect();
                 text.extend_from_slice(mimetype.units());
                 text.extend(format!(", expected type is {file_type})").encode_utf16());
+                if *fallback_to_mimetype && !skip_magic_numbers_validation {
+                    text.extend(
+                        " - magic number detection failed, used mimetype fallback".encode_utf16(),
+                    );
+                }
                 return JsString::from_units(text);
             }
             JsString::from(format!("Validation failed (expected type is {file_type})").as_str())
@@ -311,5 +445,20 @@ mod tests {
         assert!(matches_file_type("", "image/png", false));
         assert!(!matches_file_type("", "image/png", true));
         assert!(!matches_file_type("text", "text-x/plain", false));
+    }
+
+    #[test]
+    fn regular_expressions_match_as_new_reg_exp_reads_them() {
+        assert!(matches_regexp("^image\\/", "image/png"));
+        assert!(!matches_regexp("^image\\/", "x-image/png"));
+        assert!(matches_regexp("jpeg", "image/jpeg2"));
+        assert!(matches_regexp("png$|^text", "text/plain"));
+        assert!(!matches_regexp("png$", "image/pngx"));
+        assert!(matches_regexp("svg\\.x", "image/svg.x"));
+        assert!(!matches_regexp("svg\\.x", "image/svg+x"));
+        assert!(matches_regexp("svg.x", "image/svg+x"));
+        assert!(!matches_regexp("a.b", "a\nb"));
+        assert!(matches_regexp("", "x"));
+        assert!(matches_regexp("^$", ""));
     }
 }
