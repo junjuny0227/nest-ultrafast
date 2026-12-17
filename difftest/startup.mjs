@@ -173,6 +173,10 @@ const SCENARIOS = [
   { name: "zone, abortOnError false, bufferLogs, .catch: app.set('trust proxy') throws: the buffer flushed, the handler, status 3", app: 'zone-rethrow', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
   { name: 'zone, abortOnError false, bufferLogs, .catch: app.useBodyParser() throws: the buffer flushed, the handler', app: 'zone-rethrow', env: { JSON_LIMIT: 'lots' }, fails: true },
   { name: "zone, abortOnError false, bufferLogs, .catch: the Express instance's set() throws: the handler, nothing flushed", app: 'zone-rethrow', env: { INSTANCE_PROXY: '10.0.0.300' }, fails: true },
+  // M16 b4: a throw while the modules load, before `bootstrap()` attaches its handler.
+  { name: 'load: listens', app: 'zone-load' },
+  { name: "load: a module-level throw while the files load: Node's uncaught exception, status 1, not the handler's 3", app: 'zone-load', env: { LOAD_FAIL: 'x' }, fails: true },
+  { name: 'load: create() rejects (abortOnError false): the handler, status 3', app: 'zone-load', env: { FAIL_CREATE: 'constructor' }, fails: true },
   { name: 'zone, abortOnError true, no handler: listens', app: 'zone-abort-plain' },
   { name: 'zone, abortOnError true, no handler: a constructor throws in create(): status 1, no catch', app: 'zone-abort-plain', env: { FAIL_CREATE: 'constructor' }, fails: true },
   // Node runs no JavaScript after the zone's `process.exit(1)`: neither the `finally`

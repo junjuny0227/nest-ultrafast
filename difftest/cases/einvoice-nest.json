@@ -1,0 +1,467 @@
+[
+ {
+  "name": "format list",
+  "method": "GET",
+  "path": "/api/format/list"
+ },
+ {
+  "name": "format info by name, any case",
+  "method": "GET",
+  "path": "/api/format/info/uBl"
+ },
+ {
+  "name": "format info of an unknown format: the service's NotFoundException",
+  "method": "GET",
+  "path": "/api/format/info/NOPE"
+ },
+ {
+  "name": "schema: mapping",
+  "method": "GET",
+  "path": "/api/schema/mapping"
+ },
+ {
+  "name": "schema: invoice",
+  "method": "GET",
+  "path": "/api/schema/invoice"
+ },
+ {
+  "name": "the OpenAPI document of the app's decorators",
+  "method": "GET",
+  "path": "/api-json"
+ },
+ {
+  "name": "a 404 inside the prefix",
+  "method": "GET",
+  "path": "/api/nope"
+ },
+ {
+  "name": "a 404 outside the prefix",
+  "method": "GET",
+  "path": "/nope"
+ },
+ {
+  "name": "transform: spreadsheet and mapping: 201 (the interceptor logs it)",
+  "method": "POST",
+  "path": "/api/mapping/transform/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "spreadsheet",
+     "filename": "data.csv",
+     "type": "text/csv",
+     "content": "a,b\n1,2\n"
+    },
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "application/yaml",
+     "content": "meta: invoice\nubl: sheet1!A1\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "transform: no mapping file: 400",
+  "method": "POST",
+  "path": "/api/mapping/transform/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "spreadsheet",
+     "filename": "data.csv",
+     "type": "text/csv",
+     "content": "a,b\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "transform: no files: 400 'No invoice file uploaded'",
+  "method": "POST",
+  "path": "/api/mapping/transform/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "lang",
+     "content": "de"
+    }
+   ]
+  }
+ },
+ {
+  "name": "transform: a mapping without fields: RangeError -> 400 Transformation failed.",
+  "method": "POST",
+  "path": "/api/mapping/transform/cii",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "spreadsheet",
+     "filename": "d.csv",
+     "type": "text/csv",
+     "content": "x"
+    },
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "application/yaml",
+     "content": "nothing here"
+    }
+   ]
+  }
+ },
+ {
+  "name": "transform: an Error -> the injected Logger's error line, 500",
+  "method": "POST",
+  "path": "/api/mapping/transform/boom",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "spreadsheet",
+     "filename": "d.csv",
+     "type": "text/csv",
+     "content": "12345"
+    },
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "application/yaml",
+     "content": "meta: invoice\nubl: sheet1!A1\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "transform: an unexpected file field: multer's 400",
+  "method": "POST",
+  "path": "/api/mapping/transform/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "bogus",
+     "filename": "x.txt",
+     "type": "text/plain",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "transform: two mapping files: 400 Unexpected file field - mapping",
+  "method": "POST",
+  "path": "/api/mapping/transform/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "mapping",
+     "filename": "a.yaml",
+     "type": "text/plain",
+     "content": "a: 1"
+    },
+    {
+     "name": "mapping",
+     "filename": "b.yaml",
+     "type": "text/plain",
+     "content": "b: 2"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create UBL from a JSON invoice: 201 application/xml",
+  "method": "POST",
+  "path": "/api/invoice/create/UBL",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "invoice.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create with attachments, ids and descriptions (attachments[i] = {...})",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "invoice.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    },
+    {
+     "name": "attachment",
+     "filename": "a.csv",
+     "type": "text/csv",
+     "content": "1,2"
+    },
+    {
+     "name": "attachment",
+     "filename": "b.png",
+     "type": "image/png",
+     "content": "PNG"
+    },
+    {
+     "name": "attachment",
+     "filename": "c.pdf",
+     "type": "application/pdf",
+     "content": "%PDF"
+    },
+    {
+     "name": "attachmentID[]",
+     "content": "A-1"
+    },
+    {
+     "name": "attachmentID[]",
+     "content": "A-2"
+    },
+    {
+     "name": "attachmentDescription[]",
+     "content": "first"
+    },
+    {
+     "name": "lang",
+     "content": "fr-ca"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create with one attachment and a single attachmentID (not an array)",
+  "method": "POST",
+  "path": "/api/invoice/create/cii",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "invoice.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    },
+    {
+     "name": "attachment",
+     "filename": "a.csv",
+     "type": "text/csv",
+     "content": "1,2"
+    },
+    {
+     "name": "attachmentID",
+     "content": "only"
+    },
+    {
+     "name": "attachmentDescription",
+     "content": "one"
+    },
+    {
+     "name": "embedPDF",
+     "content": "true"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create Factur-X: a Buffer sent as application/pdf",
+  "method": "POST",
+  "path": "/api/invoice/create/Factur-X-EN16931",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "invoice.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create from a spreadsheet and a mapping",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "spreadsheet",
+     "filename": "s.csv",
+     "type": "text/csv",
+     "content": "a,b"
+    },
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "text/plain",
+     "content": "meta: invoice\nubl: sheet1!A1\n"
+    },
+    {
+     "name": "lang",
+     "content": "de"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: neither invoice nor mapping: 400",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "lang",
+     "content": "de"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: both invoice and mapping: 400",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "i.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    },
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "text/plain",
+     "content": "meta: invoice\nubl: sheet1!A1\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: mapping without spreadsheet: 400",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "text/plain",
+     "content": "meta: invoice\nubl: sheet1!A1\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: an unknown format: NotFoundException caught, logged, 500",
+  "method": "POST",
+  "path": "/api/invoice/create/nope",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "i.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: a mapping without fields: 400 Transformation failed.",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "spreadsheet",
+     "filename": "s.csv",
+     "type": "text/csv",
+     "content": "a"
+    },
+    {
+     "name": "mapping",
+     "filename": "m.yaml",
+     "type": "text/plain",
+     "content": "none"
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: an attachment over MAX_SIZE_MB (1 MiB) of the registerAsync factory: 413",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "i.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    },
+    {
+     "name": "attachment",
+     "filename": "big.bin",
+     "type": "application/octet-stream",
+     "fill": [
+      65,
+      1048577
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: exactly 1 MiB is accepted",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "multipart": {
+   "boundary": "----einv",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "i.json",
+     "type": "application/json",
+     "content": "{\"ubl:Invoice\": {\"cbc:ID\": \"1234\", \"cbc:IssueDate\": \"2026-12-17\"}}"
+    },
+    {
+     "name": "attachment",
+     "filename": "big.bin",
+     "type": "application/octet-stream",
+     "fill": [
+      66,
+      1048576
+     ]
+    }
+   ]
+  }
+ },
+ {
+  "name": "create: JSON body, no multipart: files is {} -> 400",
+  "method": "POST",
+  "path": "/api/invoice/create/ubl",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"lang\":\"de\"}"
+ }
+]

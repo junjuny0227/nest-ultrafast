@@ -54,7 +54,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildOracle, run } from './lib.mjs';
+import { buildOracle, requestBody, run } from './lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const apps = path.join(root, 'difftest', 'apps');
@@ -79,6 +79,17 @@ export const SCENARIOS = [
     name: 'ExceptionsHandler lines of errors thrown out of a passport strategy (jsonwebtoken, passport-local) and of an unknown strategy',
     app: 'passport',
     env: JSON.parse(fs.readFileSync(path.join(casesDir, 'passport.env.json'), 'utf8')),
+  },
+  {
+    name: "e-invoice-eu's Nest layer (M16 b4): its LoggingInterceptor (the request destructured, response.statusCode), injected Loggers' error lines, Logger fields",
+    app: 'einvoice-nest',
+    env: JSON.parse(fs.readFileSync(path.join(casesDir, 'einvoice-nest.env.json'), 'utf8')),
+    // The interceptor writes `Date.now() - start`, a duration; the startup line has the
+    // port each side got: both masked (and counted).
+    masks: [
+      [/ - \d+ms$/gm, ' - <n>ms'],
+      [/^(LOG \[Bootstrap\] Application is running on: http:\/\/\[::1\]):\d+$/gm, '$1:<port>'],
+    ],
   },
 ];
 
@@ -115,7 +126,13 @@ function canConnect(port) {
   });
 }
 
-function send(port, { method, path: target, headers = {}, body }) {
+function send(port, testCase) {
+  const { method, path: target } = testCase;
+  const body = requestBody(testCase);
+  const headers = { ...(testCase.headers ?? {}) };
+  if (testCase.multipart && !Object.keys(headers).some((h) => h.toLowerCase() === 'content-type')) {
+    headers['content-type'] = `multipart/form-data; boundary=${testCase.multipart.boundary}`;
+  }
   return new Promise((resolve, reject) => {
     const req = http.request({ host: '127.0.0.1', port, method, path: target, headers, agent: false }, (res) => {
       res.on('data', () => {});
@@ -255,11 +272,22 @@ async function main() {
     const env = scenario.env ?? {};
     const nest = await logsOf(appDir, process.execPath, ['dist/main.js'], env, requests);
     const ours = await logsOf(appDir, path.join(appDir, 'dist', 'app'), [], env, requests);
+    // A scenario's explicit masks (values that differ from run to run), on both sides.
+    let maskedValues = 0;
+    for (const [pattern, replacement] of scenario.masks ?? []) {
+      for (const group of [...nest, ...ours]) {
+        group.lines = group.lines.map((line) => line.replace(pattern, (...match) => {
+          maskedValues += 1;
+          return replacement.replace(/\$(\d)/g, (_, n) => match[Number(n)]);
+        }));
+      }
+    }
     const lines = nest.reduce((n, group) => n + group.lines.length, 0);
     if (args.includes('--show')) console.log(JSON.stringify(nest, null, 1));
     const masked = maskNotReproduced(nest, ours);
     const different = nest.filter((group, i) => JSON.stringify(group) !== JSON.stringify(ours[i]));
-    const note = masked > 0 ? ` (${masked} \`ERROR [Event]\` records whose text is not reproduced: masked)` : '';
+    let note = masked > 0 ? ` (${masked} \`ERROR [Event]\` records whose text is not reproduced: masked)` : '';
+    if (maskedValues > 0) note += ` (${maskedValues} values masked)`;
     console.log(`${different.length === 0 ? 'ok  ' : 'FAIL'} ${scenario.name}: ${lines} lines in ${nest.length} groups${note}`);
     if (different.length > 0) {
       failed += 1;

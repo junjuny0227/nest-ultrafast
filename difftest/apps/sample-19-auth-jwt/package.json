@@ -1,0 +1,8 @@
+{
+  "name": "sample-19-auth-jwt",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The official sample 19-auth-jwt (nestjs/nest sample/19-auth-jwt), its src unchanged except `listen(process.env.PORT ?? 3000)` in main.ts, `node` in tsconfig `types` (the sample's own is vitest's) and its spec file left out: a global AuthGuard that passes the request to a private method typed with Express's `Request` and destructures the Authorization header.",
+  "license": "MIT"
+}

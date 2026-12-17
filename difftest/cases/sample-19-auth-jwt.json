@@ -1,0 +1,201 @@
+[
+ {
+  "name": "login: john with his password: 200 and a token (60 s)",
+  "method": "POST",
+  "path": "/auth/login",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"username\":\"john\",\"password\":\"changeme\"}",
+  "jwt": {
+   "secret": "DO NOT USE THIS VALUE. INSTEAD, CREATE A COMPLEX SECRET AND KEEP IT SAFE OUTSIDE OF THE SOURCE CODE."
+  }
+ },
+ {
+  "name": "login: maria",
+  "method": "POST",
+  "path": "/auth/login",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"username\":\"maria\",\"password\":\"guess\"}",
+  "jwt": {
+   "secret": "DO NOT USE THIS VALUE. INSTEAD, CREATE A COMPLEX SECRET AND KEEP IT SAFE OUTSIDE OF THE SOURCE CODE."
+  }
+ },
+ {
+  "name": "login: a wrong password is 401",
+  "method": "POST",
+  "path": "/auth/login",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"username\":\"john\",\"password\":\"guess\"}"
+ },
+ {
+  "name": "login: an unknown user is 401",
+  "method": "POST",
+  "path": "/auth/login",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"username\":\"nobody\",\"password\":\"x\"}"
+ },
+ {
+  "name": "login: no body is 401 (signInDto is {})",
+  "method": "POST",
+  "path": "/auth/login"
+ },
+ {
+  "name": "login: a urlencoded body",
+  "method": "POST",
+  "path": "/auth/login",
+  "headers": {
+   "content-type": "application/x-www-form-urlencoded"
+  },
+  "body": "username=maria&password=guess",
+  "jwt": {
+   "secret": "DO NOT USE THIS VALUE. INSTEAD, CREATE A COMPLEX SECRET AND KEEP IT SAFE OUTSIDE OF THE SOURCE CODE."
+  }
+ },
+ {
+  "name": "profile: no Authorization header is 401 (the global guard)",
+  "method": "GET",
+  "path": "/auth/profile"
+ },
+ {
+  "name": "profile: a valid Bearer token: request.user is its payload",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6NDEwMjQ0NDgwMH0.cLDxOhXBUyQqy0baTcS0mTfpTI6z5tRllHssjdhPeOo"
+  }
+ },
+ {
+  "name": "profile: Basic is no Bearer: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Basic am9objpjaGFuZ2VtZQ=="
+  }
+ },
+ {
+  "name": "profile: lower-case bearer: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6NDEwMjQ0NDgwMH0.cLDxOhXBUyQqy0baTcS0mTfpTI6z5tRllHssjdhPeOo"
+  }
+ },
+ {
+  "name": "profile: Bearer without a token: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer"
+  }
+ },
+ {
+  "name": "profile: two spaces: the token is the empty string: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer  eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6NDEwMjQ0NDgwMH0.cLDxOhXBUyQqy0baTcS0mTfpTI6z5tRllHssjdhPeOo"
+  }
+ },
+ {
+  "name": "profile: a third part after the token is ignored",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6NDEwMjQ0NDgwMH0.cLDxOhXBUyQqy0baTcS0mTfpTI6z5tRllHssjdhPeOo extra"
+  }
+ },
+ {
+  "name": "profile: an empty Authorization header: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": ""
+  }
+ },
+ {
+  "name": "profile: not a JWT: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer not.a.token"
+  }
+ },
+ {
+  "name": "profile: another secret: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6NDEwMjQ0NDgwMH0.tUM_E3vY7oJaLmc8Mj_UsYe3gfSlSosaRjnSfXyVoX4"
+  }
+ },
+ {
+  "name": "profile: expired: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6MTcwMDAwMDA2MH0.4qU8Uke1Znchb_AJKWAOjFrGMepBrotCz7FVxOGHapU"
+  }
+ },
+ {
+  "name": "profile: not active yet: 401",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsIm5iZiI6NDEwMjQ0NDgwMH0.__VEe5VoRMKj-91Jvh3_KP7cihRofIkTY2BvKF32JcM"
+  }
+ },
+ {
+  "name": "profile: a token without exp is accepted",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6Im1hcmlhIiwic3ViIjoyfQ.2K5gtdyG6AYfYkoZUB-jliSg9YkqIdWDiFgcG8eXTxY"
+  }
+ },
+ {
+  "name": "profile: HS512 is accepted (no algorithms option)",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzUxMiIsInR5cCI6IkpXVCJ9.eyJ1c2VybmFtZSI6ImpvaG4iLCJzdWIiOjEsImV4cCI6NDEwMjQ0NDgwMH0.7A7y9wmQskK-SojYuw7b-ENOkSlNOnAU2Gx5RuMIqkmic6g70V3eegmc7Lghi5MlwX_Rm_E5i09t4xgs5x5jHg"
+  }
+ },
+ {
+  "name": "profile: a string payload becomes request.user",
+  "method": "GET",
+  "path": "/auth/profile",
+  "headers": {
+   "authorization": "Bearer eyJhbGciOiJIUzI1NiJ9.anVzdCB0ZXh0.ohCADmW-SMU6fqVx2NR7GaxlFPVyOLCWkrh08eRZ5o4"
+  }
+ },
+ {
+  "name": "login is @Public(): a bad token does not matter",
+  "method": "POST",
+  "path": "/auth/login",
+  "headers": {
+   "content-type": "application/json",
+   "authorization": "Bearer nope"
+  },
+  "body": "{\"username\":\"john\",\"password\":\"changeme\"}",
+  "jwt": {
+   "secret": "DO NOT USE THIS VALUE. INSTEAD, CREATE A COMPLEX SECRET AND KEEP IT SAFE OUTSIDE OF THE SOURCE CODE."
+  }
+ },
+ {
+  "name": "an unknown route is 404 (no guard)",
+  "method": "GET",
+  "path": "/auth/nope"
+ },
+ {
+  "name": "GET /auth/login: 404",
+  "method": "GET",
+  "path": "/auth/login"
+ }
+]
