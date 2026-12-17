@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="420" viewBox="0 0 900 420" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Memory under load: peak RSS over the app's routes (MiB, lower is better)">
+<title>Memory under load: peak RSS over the app's routes (MiB, lower is better)</title>
+<rect width="900" height="420" fill="#ffffff" rx="8"/>
+<text x="24" y="28" font-size="17" font-weight="700" fill="#1f2328">Memory under load: peak RSS over the app's routes (MiB, lower is better)</text>
+<text x="24" y="48" font-size="11.5" fill="#57606a">Revision 374c06a · Apple M5, 10 logical cores · node v26.13.0 · PostgreSQL 18.7 · median of the runs</text>
+<text x="24" y="76" font-size="13" font-weight="600" fill="#1f2328">orm-prisma-relations</text>
+<rect x="24" y="84" width="766.0" height="18" fill="#5b8f3e" rx="2"/>
+<text x="796.0" y="97" font-size="12" fill="#1f2328">290.2</text>
+<rect x="24" y="106" width="97.1" height="18" fill="#d9622b" rx="2"/>
+<text x="127.1" y="119" font-size="12" fill="#1f2328">36.8</text>
+<rect x="24" y="128" width="57.8" height="18" fill="#3a6ea5" rx="2"/>
+<text x="87.8" y="141" font-size="12" fill="#1f2328">21.9</text>
+<text x="24" y="180" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-qb</text>
+<rect x="24" y="188" width="729.8" height="18" fill="#5b8f3e" rx="2"/>
+<text x="759.8" y="201" font-size="12" fill="#1f2328">276.5</text>
+<rect x="24" y="210" width="83.9" height="18" fill="#d9622b" rx="2"/>
+<text x="113.9" y="223" font-size="12" fill="#1f2328">31.8</text>
+<rect x="24" y="232" width="38.5" height="18" fill="#3a6ea5" rx="2"/>
+<text x="68.5" y="245" font-size="12" fill="#1f2328">14.6</text>
+<text x="24" y="284" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-write</text>
+<rect x="24" y="292" width="743.0" height="18" fill="#5b8f3e" rx="2"/>
+<text x="773.0" y="305" font-size="12" fill="#1f2328">281.5</text>
+<rect x="24" y="314" width="91.3" height="18" fill="#d9622b" rx="2"/>
+<text x="121.3" y="327" font-size="12" fill="#1f2328">34.6</text>
+<rect x="24" y="336" width="46.7" height="18" fill="#3a6ea5" rx="2"/>
+<text x="76.7" y="349" font-size="12" fill="#1f2328">17.7</text>
+<rect x="24" y="380" width="12" height="12" fill="#5b8f3e" rx="2"/>
+<text x="41" y="390.5" font-size="12" fill="#1f2328">Node.js (real Nest)</text>
+<rect x="183.39999999999998" y="380" width="12" height="12" fill="#d9622b" rx="2"/>
+<text x="200.39999999999998" y="390.5" font-size="12" fill="#1f2328">nest-ultrafast (engine, default)</text>
+<rect x="428.59999999999997" y="380" width="12" height="12" fill="#3a6ea5" rx="2"/>
+<text x="445.59999999999997" y="390.5" font-size="12" fill="#1f2328">nest-ultrafast --native</text>
+</svg>

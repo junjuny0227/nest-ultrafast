@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="836" viewBox="0 0 900 836" font-family="-apple-system, BlinkMacSystemFont, Segoe UI, Helvetica, Arial, sans-serif" role="img" aria-label="Latency p50 / p99 (ms, lower is better; 50 connections)">
+<title>Latency p50 / p99 (ms, lower is better; 50 connections)</title>
+<rect width="900" height="836" fill="#ffffff" rx="8"/>
+<text x="24" y="28" font-size="17" font-weight="700" fill="#1f2328">Latency p50 / p99 (ms, lower is better; 50 connections)</text>
+<text x="24" y="48" font-size="11.5" fill="#57606a">Revision 374c06a · Apple M5, 10 logical cores · node v26.13.0 · PostgreSQL 18.7 · median of the runs</text>
+<text x="24" y="76" font-size="13" font-weight="600" fill="#1f2328">orm-prisma-relations: GET /workspaces/:id/members (findMany, include user)</text>
+<rect x="24" y="84" width="423.7" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="84" width="134.8" height="18" fill="#5b8f3e" rx="2"/>
+<text x="453.7" y="97" font-size="12" fill="#1f2328">3.29 / 10.32</text>
+<rect x="24" y="106" width="279.9" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="106" width="153.1" height="18" fill="#d9622b" rx="2"/>
+<text x="309.9" y="119" font-size="12" fill="#1f2328">3.73 / 6.82</text>
+<rect x="24" y="128" width="273.6" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="128" width="150.1" height="18" fill="#3a6ea5" rx="2"/>
+<text x="303.6" y="141" font-size="12" fill="#1f2328">3.66 / 6.67</text>
+<text x="24" y="180" font-size="13" font-weight="600" fill="#1f2328">orm-prisma-relations: GET /boards/:id (findUnique, nested project, organization, members, files)</text>
+<rect x="24" y="188" width="766.0" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="188" width="274.8" height="18" fill="#5b8f3e" rx="2"/>
+<text x="796.0" y="201" font-size="12" fill="#1f2328">6.70 / 18.66</text>
+<rect x="24" y="210" width="427.3" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="210" width="238.3" height="18" fill="#d9622b" rx="2"/>
+<text x="457.3" y="223" font-size="12" fill="#1f2328">5.81 / 10.41</text>
+<rect x="24" y="232" width="428.6" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="232" width="239.4" height="18" fill="#3a6ea5" rx="2"/>
+<text x="458.6" y="245" font-size="12" fill="#1f2328">5.83 / 10.44</text>
+<text x="24" y="284" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-qb: GET /qb/articles/by-category/:id (query builder inner join)</text>
+<rect x="24" y="292" width="260.5" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="292" width="85.1" height="18" fill="#5b8f3e" rx="2"/>
+<text x="290.5" y="305" font-size="12" fill="#1f2328">2.07 / 6.35</text>
+<rect x="24" y="314" width="254.3" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="314" width="136.6" height="18" fill="#d9622b" rx="2"/>
+<text x="284.3" y="327" font-size="12" fill="#1f2328">3.33 / 6.20</text>
+<rect x="24" y="336" width="248.4" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="336" width="131.1" height="18" fill="#3a6ea5" rx="2"/>
+<text x="278.4" y="349" font-size="12" fill="#1f2328">3.19 / 6.05</text>
+<text x="24" y="388" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-qb: GET /qb/blogs/paged (left join, getManyAndCount)</text>
+<rect x="24" y="396" width="447.3" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="396" width="161.2" height="18" fill="#5b8f3e" rx="2"/>
+<text x="477.3" y="409" font-size="12" fill="#1f2328">3.93 / 10.90</text>
+<rect x="24" y="418" width="334.9" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="418" width="251.7" height="18" fill="#d9622b" rx="2"/>
+<text x="364.9" y="431" font-size="12" fill="#1f2328">6.13 / 8.16</text>
+<rect x="24" y="440" width="351.4" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="440" width="256.0" height="18" fill="#3a6ea5" rx="2"/>
+<text x="381.4" y="453" font-size="12" fill="#1f2328">6.24 / 8.56</text>
+<text x="24" y="492" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-write: GET /notes (find, ordered list)</text>
+<rect x="24" y="500" width="255.7" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="500" width="87.3" height="18" fill="#5b8f3e" rx="2"/>
+<text x="285.7" y="513" font-size="12" fill="#1f2328">2.13 / 6.23</text>
+<rect x="24" y="522" width="201.6" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="522" width="98.4" height="18" fill="#d9622b" rx="2"/>
+<text x="231.6" y="535" font-size="12" fill="#1f2328">2.40 / 4.91</text>
+<rect x="24" y="544" width="208.3" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="544" width="99.2" height="18" fill="#3a6ea5" rx="2"/>
+<text x="238.3" y="557" font-size="12" fill="#1f2328">2.42 / 5.08</text>
+<text x="24" y="596" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-write: PUT /notes/:id/vote (findOneBy + save: UPDATE)</text>
+<rect x="24" y="604" width="761.1" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="604" width="247.1" height="18" fill="#5b8f3e" rx="2"/>
+<text x="791.1" y="617" font-size="12" fill="#1f2328">6.02 / 18.54</text>
+<rect x="24" y="626" width="444.2" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="626" width="293.0" height="18" fill="#d9622b" rx="2"/>
+<text x="474.2" y="639" font-size="12" fill="#1f2328">7.14 / 10.82</text>
+<rect x="24" y="648" width="449.7" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="648" width="300.2" height="18" fill="#3a6ea5" rx="2"/>
+<text x="479.7" y="661" font-size="12" fill="#1f2328">7.31 / 10.96</text>
+<text x="24" y="700" font-size="13" font-weight="600" fill="#1f2328">orm-typeorm-write: POST /notes (save(create()): INSERT ... RETURNING)</text>
+<rect x="24" y="708" width="367.6" height="18" fill="#5b8f3e" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="708" width="121.2" height="18" fill="#5b8f3e" rx="2"/>
+<text x="397.6" y="721" font-size="12" fill="#1f2328">2.95 / 8.96</text>
+<rect x="24" y="730" width="193.5" height="18" fill="#d9622b" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="730" width="135.3" height="18" fill="#d9622b" rx="2"/>
+<text x="223.5" y="743" font-size="12" fill="#1f2328">3.30 / 4.71</text>
+<rect x="24" y="752" width="198.7" height="18" fill="#3a6ea5" fill-opacity="0.35" rx="2"/>
+<rect x="24" y="752" width="141.2" height="18" fill="#3a6ea5" rx="2"/>
+<text x="228.7" y="765" font-size="12" fill="#1f2328">3.44 / 4.84</text>
+<rect x="24" y="796" width="12" height="12" fill="#5b8f3e" rx="2"/>
+<text x="41" y="806.5" font-size="12" fill="#1f2328">Node.js (real Nest)</text>
+<rect x="183.39999999999998" y="796" width="12" height="12" fill="#d9622b" rx="2"/>
+<text x="200.39999999999998" y="806.5" font-size="12" fill="#1f2328">nest-ultrafast (engine, default)</text>
+<rect x="428.59999999999997" y="796" width="12" height="12" fill="#3a6ea5" rx="2"/>
+<text x="445.59999999999997" y="806.5" font-size="12" fill="#1f2328">nest-ultrafast --native</text>
+<text x="614.4" y="806.5" font-size="12" fill="#57606a">solid: p50, light: p99</text>
+</svg>
