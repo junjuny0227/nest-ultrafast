@@ -838,7 +838,10 @@ Supported since M16 b4, compared with real Nest by `difftest/apps/einvoice-nest`
 
 A library the build does not read is named where the application uses it (NU0010, M16
 b4), instead of the generic `this call is not supported yet` / ``is not a parameter or a
-local of this method`` (a declaration in a package's or a workspace library's `.d.ts`):
+local of this method`` (a declaration in a package's or a workspace library's `.d.ts`;
+type packages (`@types/*`), Nest's packages, Prisma's generated clients and the packages
+nest-ultrafast reads parts of, such as rxjs, typeorm and express, keep the subset's
+messages):
 ``` `yaml.load()` is code of the package js-yaml: calling it is not supported ```,
 ``` `mappingSchema` is a value of the package @e-invoice-eu/core: reading it is not supported ```,
 ``` `CoreMappingService` is a class of the package @e-invoice-eu/core, not of this application: `new` is supported for classes of this application only ```,
