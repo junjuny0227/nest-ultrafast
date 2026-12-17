@@ -328,6 +328,12 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         "/// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.",
     );
     line(w, "fn main() -> ExitCode {");
+    if program.bootstrap.no_abort_on_error {
+        line(
+            w,
+            "    nest_ultrafast_runtime::boot::abort_on_error(false);",
+        );
+    }
     // A failed start: Node's status 1 for an unhandled rejection, or what the
     // `.catch()` handler of `bootstrap()` sets.
     let status = program.bootstrap.start_failure.map_or_else(
@@ -476,19 +482,22 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
             "    })() { eprintln!(\"nest-ultrafast: the .catch() handler of bootstrap() threw {}\", thrown.report()); } });",
         );
     }
-    // Without code before `app.listen()`, `Container::start()` creates the instances and
-    // runs `init()` at once.
-    let staged = bootstrap.before_listen.is_some() || !bootstrap.providers.is_empty();
+    // Nest's `ExceptionsZone` around the instances: status 1 there, or (`abortOnError:
+    // false`) the failed start.
     line(
         w,
-        &format!(
-            "    let container = match Container::{}(&graph, code) {{",
-            if staged { "create" } else { "start" }
-        ),
+        "    let container = match Container::create(&graph, code) {",
     );
     line(w, "        Ok(container) => container,");
-    line(w, "        Err(message) => {");
-    line(w, "            eprintln!(\"nest-ultrafast: {message}\");");
+    line(w, "        Err(error) => {");
+    line(
+        w,
+        "            nest_ultrafast_runtime::boot::create_failed(&error.message);",
+    );
+    line(
+        w,
+        "            eprintln!(\"nest-ultrafast: {}\", error.message);",
+    );
     line(w, &format!("            return {failure};"));
     line(w, "        }");
     line(w, "    };");
@@ -527,12 +536,10 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         line(w, "        }");
         line(w, "    };");
     }
-    if staged {
-        line(w, "    if let Err(message) = container.init() {");
-        line(w, "        eprintln!(\"nest-ultrafast: {message}\");");
-        line(w, &format!("        return {failure};"));
-        line(w, "    }");
-    }
+    line(w, "    if let Err(message) = container.init() {");
+    line(w, "        eprintln!(\"nest-ultrafast: {message}\");");
+    line(w, &format!("        return {failure};"));
+    line(w, "    }");
 
     // One controller instance per (module, class) that has routes.
     let mut controllers: Vec<(u32, u32)> = Vec::new();

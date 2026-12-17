@@ -976,11 +976,12 @@ impl Vm {
                         }
                         lir::LoggerSetting::App => log::Setting::App(pop(&mut stack)?),
                     };
-                    log::override_logger(setting)?;
+                    // Methods of Nest's application: in its `ExceptionsZone`.
+                    nest_ultrafast_runtime::boot::zoned(log::override_logger(setting))?;
                     stack.push(Value::Undefined);
                 }
                 Op::FlushLogs => {
-                    log::flush()?;
+                    nest_ultrafast_runtime::boot::zoned(log::flush())?;
                     stack.push(Value::Undefined);
                 }
                 Op::Boot { call } => {
@@ -1010,19 +1011,21 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
         lir::BootCall::EnableCors { options } => Call::EnableCors { options },
         lir::BootCall::Listen { host, callback } => Call::Listen { host, callback },
         lir::BootCall::Url => Call::Url,
-        lir::BootCall::Set { setting } => Call::Set {
+        lir::BootCall::Set { setting, express } => Call::Set {
             setting: match setting {
                 lir::ExpressSetting::TrustProxy => Setting::TrustProxy,
                 lir::ExpressSetting::XPoweredBy => Setting::XPoweredBy,
                 lir::ExpressSetting::Etag => Setting::Etag,
                 lir::ExpressSetting::QueryParser => Setting::QueryParser,
             },
+            express,
         },
         lir::BootCall::BodyParser {
             parser,
             nest,
             mounts,
             options,
+            express,
         } => Call::BodyParser {
             kind: match parser {
                 lir::BodyParserKind::Json => Kind::Json,
@@ -1033,12 +1036,22 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
             nest,
             mounts,
             options,
+            express,
         },
         lir::BootCall::Static { index } => Call::Static { index },
-        lir::BootCall::Use { mounts, params } => Call::Use { mounts, params },
+        lir::BootCall::Use {
+            mounts,
+            params,
+            express,
+        } => Call::Use {
+            mounts,
+            params,
+            express,
+        },
         lir::BootCall::Helmet {
             mounts,
             ref headers,
+            express,
         } => {
             // Bootstrap code mounts helmet once per call site: the changes live as long
             // as the application.
@@ -1050,9 +1063,18 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
             Call::Helmet {
                 mounts,
                 headers: Box::leak(headers.into_boxed_slice()),
+                express,
             }
         }
-        lir::BootCall::CookieParser { mounts, secret } => Call::CookieParser { mounts, secret },
+        lir::BootCall::CookieParser {
+            mounts,
+            secret,
+            express,
+        } => Call::CookieParser {
+            mounts,
+            secret,
+            express,
+        },
         lir::BootCall::Next { error } => Call::Next { error },
     }
 }

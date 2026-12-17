@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":24"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":25"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -154,7 +154,7 @@ fn emit_builds_the_container_and_stateful_services() {
         "f_cats: Field,",
         "ModuleDef::new(\"SharedModule\").imports(vec![Entry::Defined(3)]).providers(vec![]).controllers(vec![]).exports(vec![Entry::Defined(Export::Module(3))]).injectables(vec![]).enhancers(vec![]),",
         ".on_module_init(|i| di::cast::<CatsService>(i).on_module_init())",
-        "let container = match Container::start(&graph, code) {",
+        "let container = match Container::create(&graph, code) {",
         "this.d0.log(",
         "js::filter(&t0, \"this.cats.filter\", |mut s1: Value, _: Value, _: Value| -> Result<Value, Thrown> {",
     ] {
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":24",
+        "\"irVersion\":25",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",

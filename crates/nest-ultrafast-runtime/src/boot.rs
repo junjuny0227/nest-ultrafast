@@ -15,17 +15,25 @@
 //! `app.useGlobalPipes/Guards/Interceptors()`, `app.setGlobalPrefix()` and
 //! `app.enableShutdownHooks()` shape the routes, so each must run exactly once, in
 //! source order, before `app.listen()`; otherwise the start is refused.
+//!
+//! Nest runs `NestFactory.create()` and every method of the application inside its
+//! `ExceptionsZone` ([`zoned`]): a throw there ends the process with status 1 after the
+//! lines `bufferLogs` kept, so no `catch` and no `.catch()` handler of the application
+//! runs, unless `abortOnError: false` makes the zone rethrow it.
 
 use std::{
     process::ExitCode,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use crate::{
     App, Host, Port, Thrown, Value,
     body::{self, Kind},
     cors::Cors,
-    di::{Container, Injected},
+    di::{Container, CreateError, Injected},
     dispatch::Stage,
     js::{self, Object},
     log,
@@ -37,7 +45,7 @@ use crate::{
 
 /// `NestFactory.create()` after the logger options: the container with every instance,
 /// and what each `app.get(token)` returns (by the index the build gave it).
-pub type Create = Box<dyn FnOnce() -> Result<(Container, Vec<Injected>), String>>;
+pub type Create = Box<dyn FnOnce() -> Result<(Container, Vec<Injected>), CreateError>>;
 /// What `app.listen()` mounts once `init()` ran: the routes and the modules' layers.
 pub type Routes = Box<dyn FnOnce(&Container) -> Result<App, String>>;
 
@@ -145,6 +153,69 @@ fn app_value() -> Value {
     Value::from_object(Object::app())
 }
 
+/// `abortOnError` of `NestFactory.create()`: Nest's default `true` until
+/// [`abort_on_error`] says otherwise.
+static ABORT_ON_ERROR: AtomicBool = AtomicBool::new(true);
+
+/// `abortOnError` of `NestFactory.create()`, set before the bootstrap's code runs
+/// (`false`: Nest's `ExceptionsZone` rethrows).
+pub fn abort_on_error(abort: bool) {
+    ABORT_ON_ERROR.store(abort, Ordering::Relaxed);
+}
+
+/// Nest's `ExceptionsZone` once `NestFactory.create()` or a synchronous method of the
+/// application threw (`errors/exceptions-zone.js`): `ExceptionHandler` logs the error
+/// (the binary writes `line`, its own line about it; `None` when the error is rethrown
+/// and reported where it ends), `Logger.flush()` writes the lines `bufferLogs` kept
+/// (`autoFlushLogs` is on), then the teardown: `process.exit(1)`, so that no `catch` and
+/// no `.catch()` handler of the application runs; or, under `abortOnError: false`, back
+/// to the caller, which rethrows. A throw of the application's logger during the flush
+/// leaves the zone before its teardown, as in Nest: it is returned.
+fn exceptions_zone(line: Option<&str>) -> Result<(), Thrown> {
+    if let Some(line) = line {
+        log::exception_handler(line);
+    }
+    log::flush()?;
+    if ABORT_ON_ERROR.load(Ordering::Relaxed) {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// A synchronous method of the application (Nest's exception proxy runs it in
+/// [`exceptions_zone`]): an error ends the process with status 1, or is rethrown.
+pub fn zoned<T>(outcome: Result<T, Thrown>) -> Result<T, Thrown> {
+    let Err(thrown) = outcome else {
+        return outcome;
+    };
+    let line = ABORT_ON_ERROR
+        .load(Ordering::Relaxed)
+        .then(|| format!("bootstrap() threw {}", thrown.report()));
+    exceptions_zone(line.as_deref())?;
+    Err(thrown)
+}
+
+/// [`zoned`] for a method of Nest's application (`zone`), not for one of the Express
+/// instance or for what the code computes before calling it.
+fn zoned_if<T>(zone: bool, outcome: Result<T, Thrown>) -> Result<T, Thrown> {
+    if zone { zoned(outcome) } else { outcome }
+}
+
+/// `NestFactory.create()` of the statement form failed with `message`
+/// ([`exceptions_zone`]): the process ends with status 1, or, under `abortOnError:
+/// false`, the caller goes on to the failed start (the line, the `.catch()` handler).
+pub fn create_failed(message: &str) {
+    let line = ABORT_ON_ERROR.load(Ordering::Relaxed).then_some(message);
+    if let Err(thrown) = exceptions_zone(line) {
+        // Only the application's own logger throws, and the statement form sets none
+        // before `NestFactory.create()`.
+        eprintln!(
+            "nest-ultrafast: the application's logger threw {} while Nest flushed the lines `bufferLogs` kept",
+            thrown.report()
+        );
+    }
+}
+
 /// A start that cannot go on: the line, the `.catch()` handler's lines, then the exit
 /// status Node's unhandled rejection or the handler gives.
 fn fail(message: &str) -> ! {
@@ -171,7 +242,12 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
     // The instances' constructors run translated code: the realm stays held.
     let (container, providers) = match make() {
         Ok(created) => created,
-        Err(message) => fail(&message),
+        // `ExceptionsZone.asyncRun()` around the scan and the instances: the process ends,
+        // or `create()` rejects with the error (`abortOnError: false`).
+        Err(error) => {
+            exceptions_zone(Some(&error.message))?;
+            return Err(error.thrown.unwrap_or_else(|| Thrown::error(error.message)));
+        }
     };
     with(|state| {
         state.container = Some(container);
@@ -269,25 +345,33 @@ pub fn set(setting: Setting, value: &Value) -> Result<Value, Thrown> {
 }
 
 /// `app.useBodyParser(kind, options)` (`nest`: with Nest's `rawBody` option) or
-/// `app.use([mounts, ]express[kind](options))`.
+/// `app.use([mounts, ]express[kind](options))` (`express`: on the Express instance).
+/// Nest's `ExceptionsZone` runs `app.useBodyParser()` and `app.use()`, but not
+/// `express[kind](options)`, which the code calls before `app.use()`.
 pub fn body_parser(
     kind: Kind,
     nest: bool,
+    express: bool,
     mounts: Option<Value>,
     options: Option<Value>,
 ) -> Result<Value, Thrown> {
     let raw_body = nest && with(|state| Ok(state.raw_body))?;
-    let parser = body::Parser::with_options(kind, &options.unwrap_or(Value::Undefined), raw_body)?;
-    let mounts = match mounts {
-        None => None,
-        Some(value) => Some(mount_paths(&value)?),
-    };
+    let parser = zoned_if(
+        nest,
+        body::Parser::with_options(kind, &options.unwrap_or(Value::Undefined), raw_body),
+    )?;
     let what = if nest {
         "`app.useBodyParser()`".to_owned()
     } else {
         format!("`app.use({}())`", kind.function_name())
     };
-    mount(&what, Stage::Parser { parser, mounts })
+    zoned_if(
+        !express,
+        mounts
+            .map(|value| mount_paths(&value))
+            .transpose()
+            .and_then(|mounts| mount(&what, Stage::Parser { parser, mounts })),
+    )
 }
 
 /// The path (or paths) of `app.use(path, fn)`: plain paths only (no path-to-regexp
@@ -683,6 +767,9 @@ pub enum Call {
     /// `false`), also on `app.getHttpAdapter().getInstance()`.
     Set {
         setting: Setting,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        express: bool,
     },
     /// `app.useBodyParser(kind, options)` (`nest`) or `app.use([mounts, ]kind(options))`.
     BodyParser {
@@ -690,6 +777,9 @@ pub enum Call {
         nest: bool,
         mounts: bool,
         options: bool,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        express: bool,
     },
     /// `app.useStaticAssets(path, options)`: [`Plan::static_assets`]`[index]`.
     Static {
@@ -700,16 +790,25 @@ pub enum Call {
     Use {
         mounts: bool,
         params: u32,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        express: bool,
     },
     /// `app.use([path, ]helmet(options))`: the header changes the build worked out.
     Helmet {
         mounts: bool,
         headers: &'static [(&'static str, Option<&'static str>)],
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        express: bool,
     },
     /// `app.use([path, ]cookieParser(secret))`
     CookieParser {
         mounts: bool,
         secret: bool,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        express: bool,
     },
     /// `next()` / `next(err)` of the application's middleware.
     Next {
@@ -736,13 +835,19 @@ impl Call {
             } => 1 + usize::from(mounts) + usize::from(options),
             Call::Use { mounts, .. } => 2 + usize::from(mounts),
             Call::Helmet { mounts, .. } => 1 + usize::from(mounts),
-            Call::CookieParser { mounts, secret } => 1 + usize::from(mounts) + usize::from(secret),
+            Call::CookieParser { mounts, secret, .. } => {
+                1 + usize::from(mounts) + usize::from(secret)
+            }
             Call::Next { error } => usize::from(error),
         }
     }
 }
 
 /// Runs `call` with its [`Call::arity`] values, in the order the code computed them.
+/// `NestFactory.create()` and the synchronous methods of Nest's application run in its
+/// `ExceptionsZone` ([`zoned`]); `app.listen()` and `app.resolve()` are async (a throw
+/// rejects their promise), and the Express instance's methods and `next()` are no
+/// methods of Nest's application.
 pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
     let mut args = args.into_iter();
     let mut next = || args.next().unwrap_or(Value::Undefined);
@@ -750,7 +855,7 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
         Call::Create { cors } => create(cors.then(&mut next)),
         Call::Get { provider } => {
             next();
-            get(provider)
+            zoned(get(provider))
         }
         Call::Resolve { provider } => {
             next();
@@ -758,11 +863,11 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
         }
         Call::Site { site: index } => {
             next();
-            site(index)
+            zoned(site(index))
         }
         Call::EnableCors { options } => {
             next();
-            enable_cors(options.then(&mut next))
+            zoned(enable_cors(options.then(&mut next)))
         }
         Call::Listen { host, callback } => {
             next();
@@ -782,38 +887,57 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
             next();
             url()
         }
-        Call::Set { setting } => {
+        Call::Set { setting, express } => {
             next();
-            set(setting, &next())
+            zoned_if(!express, set(setting, &next()))
         }
         Call::BodyParser {
             kind,
             nest,
             mounts,
             options,
+            express,
         } => {
             next();
             let mounts = mounts.then(&mut next);
             let options = options.then(&mut next);
-            body_parser(kind, nest, mounts, options)
+            body_parser(kind, nest, express, mounts, options)
         }
         Call::Static { index } => {
             next();
-            static_assets(index)
+            zoned(static_assets(index))
         }
-        Call::Use { mounts, params } => {
+        Call::Use {
+            mounts,
+            params,
+            express,
+        } => {
             next();
             let mounts = mounts.then(&mut next);
-            let function = next().as_function().ok_or_else(|| {
-                Thrown::unsupported("a middleware of `app.use()` that is no function".to_owned())
-            })?;
-            use_middleware(
-                "`app.use(middleware)`",
-                mounts,
-                Middleware::App { function, params },
+            let function = next();
+            zoned_if(
+                !express,
+                function
+                    .as_function()
+                    .ok_or_else(|| {
+                        Thrown::unsupported(
+                            "a middleware of `app.use()` that is no function".to_owned(),
+                        )
+                    })
+                    .and_then(|function| {
+                        use_middleware(
+                            "`app.use(middleware)`",
+                            mounts,
+                            Middleware::App { function, params },
+                        )
+                    }),
             )
         }
-        Call::Helmet { mounts, headers } => {
+        Call::Helmet {
+            mounts,
+            headers,
+            express,
+        } => {
             next();
             let mounts = mounts.then(&mut next);
             let changes = headers
@@ -823,17 +947,28 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
                     None => HeaderChange::Remove(name.to_owned()),
                 })
                 .collect();
-            use_middleware("`app.use(helmet())`", mounts, Middleware::Headers(changes))
+            zoned_if(
+                !express,
+                use_middleware("`app.use(helmet())`", mounts, Middleware::Headers(changes)),
+            )
         }
-        Call::CookieParser { mounts, secret } => {
+        Call::CookieParser {
+            mounts,
+            secret,
+            express,
+        } => {
             next();
             let mounts = mounts.then(&mut next);
             let secret = secret.then(&mut next);
+            // `cookieParser(secret)` runs before `app.use()`: outside the zone.
             let parser = crate::packages::cookie_parser::CookieParser::new(secret.as_ref())?;
-            use_middleware(
-                "`app.use(cookieParser())`",
-                mounts,
-                Middleware::Cookies(parser),
+            zoned_if(
+                !express,
+                use_middleware(
+                    "`app.use(cookieParser())`",
+                    mounts,
+                    Middleware::Cookies(parser),
+                ),
             )
         }
         Call::Next { error } => self::next(error.then(&mut next)),

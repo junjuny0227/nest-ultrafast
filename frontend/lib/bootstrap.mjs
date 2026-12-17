@@ -12,7 +12,7 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import { Code, DiagnosticBag } from './diagnostics.mjs';
-import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
+import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { readStaticOptions } from './packages/serve-static.mjs';
@@ -39,15 +39,6 @@ const DEFAULT_OPTIONS = {
   rawBody: [false, 'the raw request body (`req.rawBody`) is not kept'],
   return503OnClosing: [false, 'requests while closing are answered as usual'],
   snapshot: [false, 'the graph snapshot is not recorded'],
-};
-/**
- * Options accepted with either value, and why both behave the same in the binary.
- */
-const EITHER_VALUE = {
-  // A failed start ends the process with status 1 either way: Nest logs the error
-  // and exits (`true`), or rethrows it and `bootstrap()`'s rejection is unhandled
-  // (`false`). nest-ultrafast prints its own line about the error in both cases.
-  abortOnError: true,
 };
 const OTHER_OPTIONS = {
   httpsOptions: 'the binary serves HTTP only',
@@ -496,6 +487,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   // `NestFactory.create(M, { logger, bufferLogs })`
   let logger = null;
   let bufferLogs = false;
+  let abortOnError = true;
   // The statements between `NestFactory.create()` and `app.listen()` that run code, and
   // the port and host computed by them.
   let code = null;
@@ -529,6 +521,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
         if (options.cors) cors = options.cors;
         logger = options.logger;
         bufferLogs = options.bufferLogs;
+        abortOnError = options.abortOnError;
       }
       rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) {
@@ -637,6 +630,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     ...(hostValue ? { hostValue } : {}),
     ...(logger ? { logger } : {}),
     ...(bufferLogs ? { bufferLogs } : {}),
+    ...(abortOnError ? {} : { abortOnError }),
     appGets: context.appGets,
   };
 }
@@ -790,6 +784,9 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
   let cors = null;
   let logger = null;
   let bufferLogs = false;
+  // Nest's `ExceptionsZone` around `create()` and the application's methods: exit with
+  // status 1 (`true`, the default) or rethrow (`false`).
+  let abortOnError = true;
   let corsNode = null;
   let ok = true;
   for (const { key, keyNode, node: valueNode } of entries) {
@@ -809,6 +806,11 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
       if (value instanceof Problem || typeof value !== 'boolean') {
         ok = fail(valueNode, '`bufferLogs` of `NestFactory.create()` must be `true` or `false` here') ?? false;
       } else bufferLogs = value;
+    } else if (key === 'abortOnError') {
+      const value = literal(project, valueNode);
+      if (value instanceof Problem || typeof value !== 'boolean') {
+        ok = fail(valueNode, '`abortOnError` of `NestFactory.create()` must be `true` or `false` here') ?? false;
+      } else abortOnError = value;
     } else if (key === 'cors' && dynamicCors) {
       // Read where the code computes it; `applyOptions()` mounts it in `init()`.
       corsNode = valueNode;
@@ -834,11 +836,6 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
       if (value instanceof Problem || typeof value !== 'boolean') {
         ok = fail(valueNode, `\`${key}\` of \`NestFactory.create()\` must be \`true\` or \`false\` here`) ?? false;
       } else appOptions[key] = value;
-    } else if (Object.hasOwn(EITHER_VALUE, key)) {
-      const value = literal(project, valueNode);
-      if (value instanceof Problem || typeof value !== 'boolean') {
-        ok = fail(valueNode, `\`${key}\` of \`NestFactory.create()\` must be \`true\` or \`false\` here`) ?? false;
-      }
     } else if (Object.hasOwn(DEFAULT_OPTIONS, key)) {
       const [standard, why] = DEFAULT_OPTIONS[key];
       const value = literal(project, valueNode);
@@ -853,7 +850,7 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
       ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
     }
   }
-  return ok ? { instrument, cors, logger, bufferLogs, corsNode, ...appOptions } : null;
+  return ok ? { instrument, cors, logger, bufferLogs, abortOnError, corsNode, ...appOptions } : null;
 }
 
 const CORS_HELP =
@@ -1816,6 +1813,7 @@ function readBootstrapCode(project, bag) {
     instrument: null,
     logger: null,
     bufferLogs: false,
+    abortOnError: true,
     globals: [],
     sites: [],
     siteOf: new Map(),
@@ -1831,6 +1829,9 @@ function readBootstrapCode(project, bag) {
     staticOf: new Map(),
     expressChecked: new Set(),
     appLogger: null,
+    // The calls whose refusal at startup stands for a throw a `try` could catch
+    // (`checkCaughtRefusals`).
+    throwing: [],
   };
   setBoot(bootRegistry(project, bag, state));
   const statements = [];
@@ -1881,6 +1882,7 @@ function readBootstrapCode(project, bag) {
   const entry = compileEntry(project, entryFile, statements, bag, { invocations });
   // `bootstrap()` and what it calls: their `NestFactory.create()` and `app` calls.
   compileHelpersNow(project, bag);
+  checkCaughtRefusals(project, bag, state.throwing.filter((site) => !site.zoned || !state.abortOnError), compiledHelpers());
   // With the root module known, the modules are read even after diagnostics here, so
   // that theirs are reported too (no IR is written then).
   if (!state.rootModule) {
@@ -1900,6 +1902,7 @@ function readBootstrapCode(project, bag) {
     instrument: state.instrument,
     ...(state.logger ? { logger: state.logger } : {}),
     ...(state.bufferLogs ? { bufferLogs: true } : {}),
+    ...(state.abortOnError ? {} : { abortOnError: false }),
     ...(startFailure ? { startFailure: { status: startFailure.status } } : {}),
     ...(startFailure?.handler.length > 0 ? { failureHandler: startFailure.handler } : {}),
     appGets: state.appGets,
@@ -2157,8 +2160,19 @@ function bootRegistry(project, bag, state) {
     }
     return false;
   };
-  /** `app.set(name, value)`, `app.enable(name)`, `app.disable(name)` on `app` (IR). */
-  const setting = (compiler, node, method, app) => {
+  /**
+   * A call whose refusal at startup stands for what Node throws there: under
+   * `abortOnError: false` for a method of Nest's application (`zoned`), always for one
+   * of the Express instance or for code that runs before the method.
+   */
+  const throwing = (node, what, zoned, why) => {
+    if (!state.throwing.some((site) => site.node === node)) {
+      const at = bag.source(node);
+      state.throwing.push({ node, what, zoned, why, at: `${at.file}:${at.line}:${at.column}` });
+    }
+  };
+  /** `app.set(name, value)`, `app.enable(name)`, `app.disable(name)` on `app` (IR); `express`: on the Express instance. */
+  const setting = (compiler, node, method, app, express) => {
     const args = node.arguments;
     const [nameNode, valueNode] = args;
     if (!nameNode) throw refuse(node, `\`${method}()\` takes the name of a setting`, EXPRESS_HELP);
@@ -2180,7 +2194,8 @@ function bootRegistry(project, bag, state) {
       value = compiler.expression(valueNode);
     } else value = { kind: 'bool', value: method === 'enable' };
     checkExpress(node, 'express', EXPRESS_LAYER);
-    return { kind: 'boot', call: { kind: 'set', setting: id }, args: [app, value] };
+    if (method === 'set') throwing(node, express ? 'the Express instance\'s `set()`' : '`app.set()`', !express, 'Express throws for a value it refuses (a `trust proxy` address proxy-addr refuses, an unknown `etag` or `query parser` value)');
+    return { kind: 'boot', call: { kind: 'set', setting: id, ...(express ? { express } : {}) }, args: [app, value] };
   };
   /** `json(options)` of express or body-parser (also `express.json`, `bodyParser.json`): `{ call, kind, pkg }`, else null. */
   const bodyParserCall = (node) => {
@@ -2247,8 +2262,8 @@ function bootRegistry(project, bag, state) {
     if (unsupported) throw refuse(where, `these options of \`helmet()\` are not supported: ${unsupported}, where its headers would depend on the request`, USE_HELP);
     return changes;
   };
-  /** `app.use([path, ]middleware)` on the application `app` (IR). */
-  const useCall = (compiler, node, app) => {
+  /** `app.use([path, ]middleware)` on the application `app` (IR); `express`: on the Express instance. */
+  const useCall = (compiler, node, app, express) => {
     const args = node.arguments;
     for (const arg of args) if (ts.isSpreadElement(arg)) throw refuse(arg, 'spread arguments are not supported in `app.use()`', USE_HELP);
     if (args.length < 1 || args.length > 2) throw refuse(args[2] ?? node, '`app.use()` takes one middleware, optionally after a path, here', USE_HELP);
@@ -2261,13 +2276,16 @@ function bootRegistry(project, bag, state) {
       if (!(type.isUnion() ? type.types.every(paths) : paths(type))) throw refuse(args[0], '`app.use()` mounts one middleware per call here, after an optional path (a string or a list of them)', USE_HELP);
     }
     const mounts = args.length === 2 ? [compiler.expression(args[0])] : [];
-    const boot = (call, values) => ({ kind: 'boot', call: { mounts: args.length === 2, ...call }, args: [app, ...mounts, ...values] });
+    if (args.length === 2) throwing(node, express ? 'the Express instance\'s `use()`' : '`app.use()`', !express, "Express's router throws for a mount path path-to-regexp refuses");
+    const boot = (call, values) => ({ kind: 'boot', call: { mounts: args.length === 2, ...call, ...(express ? { express } : {}) }, args: [app, ...mounts, ...values] });
     // `json(options)` of express or body-parser.
     const parser = bodyParserCall(middleware);
     if (parser) {
       const options = parser.call.arguments;
       if (options.length > 1 || options.some((o) => ts.isSpreadElement(o))) throw refuse(parser.call, `\`${parser.kind}()\` takes one options object here`, BODY_HELP);
       checkExpress(parser.call, parser.pkg, EXPRESS_LAYER, parser.call.getSourceFile().fileName);
+      // `json(options)` runs before `app.use()`: outside Nest's `ExceptionsZone`.
+      if (options.length === 1) throwing(parser.call, `\`${parser.kind}()\``, false, 'body-parser throws for options it refuses (an invalid `limit`, ...)');
       return boot({ kind: 'bodyParser', parser: parser.kind, nest: false, options: options.length === 1 }, options.length === 1 ? [compiler.expression(options[0])] : []);
     }
     // A middleware of a package: a call (`helmet()`), or a `const` holding one.
@@ -2418,6 +2436,7 @@ function bootRegistry(project, bag, state) {
         state.instrument = read.instrument;
         state.logger = read.logger;
         state.bufferLogs = read.bufferLogs;
+        state.abortOnError = read.abortOnError;
         state.rawBody = read.rawBody ?? false;
         state.bodyParser = read.bodyParser ?? true;
         corsNode = read.corsNode;
@@ -2453,8 +2472,8 @@ function bootRegistry(project, bag, state) {
         }
         return null;
       }
-      if (['set', 'enable', 'disable'].includes(method)) return setting(compiler, node, method, compiler.expression(receiver));
-      if (method === 'use') return useCall(compiler, node, compiler.expression(receiver));
+      if (['set', 'enable', 'disable'].includes(method)) return setting(compiler, node, method, compiler.expression(receiver), true);
+      if (method === 'use') return useCall(compiler, node, compiler.expression(receiver), true);
       throw refuse(node, `the Express instance's \`${method}()\` is not supported: nest-ultrafast reproduces its settings (\`set\`, \`enable\`, \`disable\`) and \`use()\``, EXPRESS_HELP);
     },
     gotProvider(compiler, initializer) {
@@ -2551,7 +2570,7 @@ function bootRegistry(project, bag, state) {
         case 'set':
         case 'enable':
         case 'disable':
-          return setting(compiler, node, method, app());
+          return setting(compiler, node, method, app(), false);
         case 'useBodyParser': {
           const [typeNode, optionsNode, ...more] = args;
           const type = typeNode ? constantString(checker, typeNode) : null;
@@ -2560,10 +2579,11 @@ function bootRegistry(project, bag, state) {
           }
           if (more.length > 0) throw refuse(more[0], '`app.useBodyParser()` takes a parser type and its options', BODY_HELP);
           checkExpress(node, 'express', EXPRESS_LAYER);
+          if (optionsNode) throwing(node, '`app.useBodyParser()`', true, 'body-parser throws for options it refuses (an invalid `limit`, ...)');
           return boot({ kind: 'bodyParser', parser: type, nest: true, mounts: false, options: Boolean(optionsNode) }, optionsNode ? [compiler.expression(optionsNode)] : []);
         }
         case 'use':
-          return useCall(compiler, node, app());
+          return useCall(compiler, node, app(), false);
         case 'useStaticAssets':
           return boot({ kind: 'static', index: staticAssets(node) }, []);
         default: {
@@ -2573,6 +2593,90 @@ function bootRegistry(project, bag, state) {
       }
     },
   };
+}
+
+const CAUGHT_HELP =
+  "call it outside the `try` (a `catch` and a `finally` see it), or keep Nest's default `abortOnError: true` for a method of the application, under which Nest's `ExceptionsZone` ends the process with status 1 at the throw, before any `catch` runs, as the binary does";
+
+/**
+ * A `try` (with a `catch` or a `finally`) around a call whose refusal at startup stands
+ * for a throw of Node (`sites`, from the boot registry's `throwing`): directly, or
+ * through functions of the application that reach it (`helpers`: the bootstrap's
+ * compiled functions; the entry file is read whole). Nest's `ExceptionsZone` rethrows
+ * what a method of the application throws under `abortOnError: false`, and code that
+ * runs outside it (the Express instance's methods, `json(options)` before `app.use()`)
+ * throws to the application whatever `abortOnError` is: the `catch` gets the error. The
+ * binary refuses such a value when it starts instead, and no `catch` gets its refusal:
+ * the form is refused here, at each call inside the `try`.
+ */
+function checkCaughtRefusals(project, bag, sites, helpers) {
+  if (sites.length === 0) return;
+  const { checker, entryFile } = project;
+  const isFunction = (n) => ts.isFunctionDeclaration(n) || ts.isMethodDeclaration(n) || ts.isArrowFunction(n) || ts.isFunctionExpression(n);
+  // A helper is known by its declaration: `const f = () => ...` by the variable.
+  const declarationOf = (fn) => ((ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn);
+  const calleeOf = (call) => {
+    const callee = unwrap(call.expression);
+    if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return null;
+    return resolveSymbol(checker, callee)?.valueDeclaration ?? null;
+  };
+  // The functions whose call may end in such a refusal (-> the site it reaches): those
+  // around a site, then the helpers that call one, until none is added.
+  const reaching = new Map();
+  for (const site of sites) {
+    for (let n = site.node.parent; n; n = n.parent) {
+      if (isFunction(n) && !reaching.has(declarationOf(n))) reaching.set(declarationOf(n), site);
+    }
+  }
+  const reachedBy = (root) => {
+    let found = null;
+    const visit = (n) => {
+      if (found) return;
+      if (ts.isCallExpression(n)) found = reaching.get(calleeOf(n)) ?? null;
+      if (!found) ts.forEachChild(n, visit);
+    };
+    visit(root);
+    return found;
+  };
+  for (let added = true; added; ) {
+    added = false;
+    for (const helper of helpers) {
+      if (reaching.has(helper)) continue;
+      const site = reachedBy(helper);
+      if (site) {
+        reaching.set(helper, site);
+        added = true;
+      }
+    }
+  }
+  const direct = new Map(sites.map((site) => [site.node, site]));
+  const reported = new Set();
+  const report = (n, site) => {
+    if (reported.has(n)) return;
+    reported.add(n);
+    const subject = n === site.node ? `${site.what} inside a \`try\`` : `a call inside a \`try\` that reaches ${site.what} (${site.at})`;
+    const how = site.zoned
+      ? `under \`abortOnError: false\`, Nest's \`ExceptionsZone\` rethrows what ${site.why} to the application`
+      : `${site.what} runs outside Nest's \`ExceptionsZone\`, so what ${site.why} reaches the application`;
+    bag.at(n, Code.BOOTSTRAP, `${subject} is not supported: ${how}, and its \`catch\` or \`finally\` gets it, while nest-ultrafast refuses such a value when the binary starts, a refusal no \`catch\` gets`, { help: CAUGHT_HELP });
+  };
+  const inRegion = (region) => {
+    const visit = (n) => {
+      const site = direct.get(n) ?? (ts.isCallExpression(n) ? reaching.get(calleeOf(n)) : undefined);
+      if (site) report(n, site);
+      ts.forEachChild(n, visit);
+    };
+    visit(region);
+  };
+  const visitTries = (n) => {
+    if (ts.isTryStatement(n)) {
+      if (n.catchClause || n.finallyBlock) inRegion(n.tryBlock);
+      if (n.catchClause && n.finallyBlock) inRegion(n.catchClause.block);
+    }
+    ts.forEachChild(n, visitTries);
+  };
+  visitTries(entryFile);
+  for (const helper of helpers) if (helper.getSourceFile() !== entryFile) visitTries(helper);
 }
 
 /** `@Injectable({ scope })`: a provider with an explicit scope. */

@@ -1420,6 +1420,31 @@ impl Code {
     }
 }
 
+/// Why [`Container::create`] failed: what the binary prints, and the error Nest's
+/// `create()` rejects with under `abortOnError: false` (what a constructor, a factory or
+/// the application's logger threw; `None` for an error of Nest's own, such as a
+/// dependency it cannot resolve).
+#[derive(Debug)]
+pub struct CreateError {
+    pub message: String,
+    pub thrown: Option<Thrown>,
+}
+
+impl From<String> for CreateError {
+    fn from(message: String) -> Self {
+        CreateError {
+            message,
+            thrown: None,
+        }
+    }
+}
+
+impl From<CreateError> for String {
+    fn from(error: CreateError) -> Self {
+        error.message
+    }
+}
+
 /// Why [`Container::initialize`] failed.
 #[derive(Debug)]
 pub enum InitError {
@@ -1452,7 +1477,7 @@ impl Container {
 
     /// `NestFactory.create()`: plans the graph and creates every instance. The lifecycle
     /// hooks wait for [`Container::init`].
-    pub fn create(graph: &Graph, code: Code) -> Result<Container, String> {
+    pub fn create(graph: &Graph, code: Code) -> Result<Container, CreateError> {
         let plan = graph.plan().map_err(|errors| errors[0].message(graph))?;
         let mut realm = Some(realm::enter());
         let mut instances: Vec<Injected> = Vec::with_capacity(plan.instances.len());
@@ -1514,8 +1539,10 @@ impl Container {
                     ("a factory".to_owned(), made.map(Injected::Value))
                 }
             };
-            let made =
-                made.map_err(|thrown| format!("creating {what} threw {}", thrown.report()))?;
+            let made = made.map_err(|thrown| CreateError {
+                message: format!("creating {what} threw {}", thrown.report()),
+                thrown: Some(thrown),
+            })?;
             instances.push(made);
         }
         // `InstanceLoader`'s lines, once every module's instances are created.
@@ -1525,7 +1552,10 @@ impl Container {
                 .map(|&m| graph.modules[m].name.clone())
                 .collect(),
         )
-        .map_err(|thrown| format!("the application's logger threw {}", thrown.report()))?;
+        .map_err(|thrown| CreateError {
+            message: format!("the application's logger threw {}", thrown.report()),
+            thrown: Some(thrown),
+        })?;
         // What `DiscoveryService` finds, for the hooks that look for it.
         set_discovered(
             plan.discovery

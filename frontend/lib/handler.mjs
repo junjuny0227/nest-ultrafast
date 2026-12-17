@@ -3436,6 +3436,11 @@ export function compileHelpersNow(project, bag) {
   }
 }
 
+/** The declarations of the helpers compiled so far ([`compileHelpersNow`]). */
+export function compiledHelpers() {
+  return [...helperCache.keys()];
+}
+
 export function moduleScope() {
   return {
     ...(compiledScope.scope.length > 0 ? { scope: compiledScope.scope } : {}),

@@ -148,6 +148,40 @@ const SCENARIOS = [
     own: 'nest-ultrafast: bootstrap() threw nest-ultrafast does not support a body parser `limit` that body-parser refuses (`TypeError: option limit "lots" is invalid`, which fails Nest\'s start too) yet',
   },
   { name: 'express settings: on the Express instance, x-powered-by off by a branch', app: 'express-defaults', env: { HIDE_POWERED_BY: 'yes' } },
+  // Nest's ExceptionsZone (M16): `NestFactory.create()` and the methods of the application
+  // run in it. With `abortOnError` true (the default), a throw there ends the process with
+  // status 1 after the lines `bufferLogs` kept, and neither the `catch` around
+  // `NestFactory.create()` nor the `.catch()` handler (status 3) runs; with `abortOnError:
+  // false` the error is rethrown to them. The Express instance's `set()` and `text(options)`
+  // (called before `app.use()`) run outside the zone: the handler runs, nothing is flushed.
+  { name: 'zone, abortOnError true, bufferLogs, .catch: the buffered lines at init', app: 'zone-abort' },
+  {
+    name: 'zone, abortOnError true, bufferLogs, .catch: a constructor throws in create(): status 1, the buffer flushed, no catch, no handler',
+    app: 'zone-abort',
+    env: { FAIL_CREATE: 'constructor' },
+    fails: true,
+    own: 'nest-ultrafast: creating ZoneService threw Error: the zone service failed',
+  },
+  { name: 'zone, abortOnError true, bufferLogs, .catch: a factory throws in create(): status 1', app: 'zone-abort', env: { FAIL_CREATE: 'factory' }, fails: true },
+  { name: "zone, abortOnError true, bufferLogs, .catch: app.set('trust proxy') throws: status 1, the buffer flushed", app: 'zone-abort', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
+  { name: 'zone, abortOnError true, bufferLogs, .catch: app.useBodyParser() throws: status 1, the buffer flushed', app: 'zone-abort', env: { JSON_LIMIT: 'lots' }, fails: true },
+  { name: "zone, abortOnError true, bufferLogs, .catch: the Express instance's set() throws outside the zone: the handler, status 3, nothing flushed", app: 'zone-abort', env: { INSTANCE_PROXY: '10.0.0.300' }, fails: true },
+  { name: 'zone, abortOnError true, bufferLogs, .catch: text(options) throws before app.use(): the handler, status 3, nothing flushed', app: 'zone-abort', env: { TEXT_LIMIT: 'lots' }, fails: true },
+  { name: 'zone, abortOnError false, bufferLogs, .catch: the buffered lines at init', app: 'zone-rethrow' },
+  { name: 'zone, abortOnError false, bufferLogs, .catch: a constructor throws in create(): the buffer flushed, the catch, then the handler, status 3', app: 'zone-rethrow', env: { FAIL_CREATE: 'constructor' }, fails: true },
+  { name: 'zone, abortOnError false, bufferLogs, .catch: a factory throws in create(): the catch, the handler', app: 'zone-rethrow', env: { FAIL_CREATE: 'factory' }, fails: true },
+  { name: "zone, abortOnError false, bufferLogs, .catch: app.set('trust proxy') throws: the buffer flushed, the handler, status 3", app: 'zone-rethrow', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
+  { name: 'zone, abortOnError false, bufferLogs, .catch: app.useBodyParser() throws: the buffer flushed, the handler', app: 'zone-rethrow', env: { JSON_LIMIT: 'lots' }, fails: true },
+  { name: "zone, abortOnError false, bufferLogs, .catch: the Express instance's set() throws: the handler, nothing flushed", app: 'zone-rethrow', env: { INSTANCE_PROXY: '10.0.0.300' }, fails: true },
+  { name: 'zone, abortOnError true, no handler: listens', app: 'zone-abort-plain' },
+  { name: 'zone, abortOnError true, no handler: a constructor throws in create(): status 1, no catch', app: 'zone-abort-plain', env: { FAIL_CREATE: 'constructor' }, fails: true },
+  { name: "zone, abortOnError true, no handler: app.set('trust proxy') throws: status 1", app: 'zone-abort-plain', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
+  { name: "zone, abortOnError true, no handler: the Express instance's set() throws: the unhandled rejection, status 1", app: 'zone-abort-plain', env: { INSTANCE_PROXY: '10.0.0.300' }, fails: true },
+  { name: 'zone, abortOnError false, no handler: listens', app: 'zone-rethrow-plain' },
+  { name: 'zone, abortOnError false, no handler: a constructor throws in create(): the catch rethrows, status 1', app: 'zone-rethrow-plain', env: { FAIL_CREATE: 'constructor' }, fails: true },
+  { name: 'zone, abortOnError false, no handler: a factory throws in create(): the catch rethrows, status 1', app: 'zone-rethrow-plain', env: { FAIL_CREATE: 'factory' }, fails: true },
+  { name: "zone, abortOnError false, no handler: app.set('trust proxy') throws: the unhandled rejection, status 1", app: 'zone-rethrow-plain', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
+  { name: 'zone, abortOnError false, no handler: app.useBodyParser() throws: status 1', app: 'zone-rethrow-plain', env: { JSON_LIMIT: 'lots' }, fails: true },
 ];
 
 const QUIET_MS = 300;

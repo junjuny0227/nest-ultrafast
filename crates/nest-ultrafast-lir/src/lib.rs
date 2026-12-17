@@ -22,7 +22,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 18;
+pub const LIR_VERSION: u32 = 19;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -203,6 +203,11 @@ pub struct Bootstrap {
     /// `bodyParser: false` of `NestFactory.create()`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_body_parser: bool,
+    /// `abortOnError: false` of `NestFactory.create()`: Nest's `ExceptionsZone` rethrows
+    /// an error of `NestFactory.create()` or of a synchronous method of the application
+    /// to the application, instead of ending the process with status 1.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_abort_on_error: bool,
     /// What each `app.useStaticAssets(path, options)` mounts ([`BootCall::Static`]):
     /// `rootPath` is the path, `serveRoot` the prefix.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -258,7 +263,13 @@ pub enum BootCall {
     /// `app.set(setting, value)`, `app.enable/disable(setting)` (the value `true` or
     /// `false`), also on `app.getHttpAdapter().getInstance()`: pops the value and the
     /// application.
-    Set { setting: ExpressSetting },
+    Set {
+        setting: ExpressSetting,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        express: bool,
+    },
     /// `app.useBodyParser(parser, options)` (`nest`: with Nest's `rawBody`) or
     /// `app.use([path, ]json(options))`: pops the options (with `options`), the path (with
     /// `mounts`) and the application.
@@ -267,6 +278,10 @@ pub enum BootCall {
         nest: bool,
         mounts: bool,
         options: bool,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        express: bool,
     },
     /// `app.useStaticAssets(path, options)`: [`Bootstrap::static_assets`]`[index]`; pops
     /// the application.
@@ -274,17 +289,35 @@ pub enum BootCall {
     /// `app.use([path, ]fn)` of a function of the application with `params` parameters
     /// (4: error middleware): pops the function value, the path (with `mounts`) and the
     /// application.
-    Use { mounts: bool, params: u32 },
+    Use {
+        mounts: bool,
+        params: u32,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        express: bool,
+    },
     /// `app.use([path, ]helmet(options))`: the calls helmet's middleware makes for these
     /// options, worked out at build time; pops the path (with `mounts`) and the
     /// application.
     Helmet {
         mounts: bool,
         headers: Vec<HeaderChange>,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        express: bool,
     },
     /// `app.use([path, ]cookieParser(secret))`: pops the secret (with `secret`), the path
     /// (with `mounts`) and the application.
-    CookieParser { mounts: bool, secret: bool },
+    CookieParser {
+        mounts: bool,
+        secret: bool,
+        /// On the Express instance (`app.getHttpAdapter().getInstance()`), outside Nest's
+        /// `ExceptionsZone`.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        express: bool,
+    },
     /// `next()` / `next(err)` of the application's middleware: pops the error (a caught
     /// error, with `error`).
     Next { error: bool },
@@ -337,7 +370,7 @@ impl BootCall {
             } => 1 + usize::from(mounts) + usize::from(options),
             BootCall::Use { mounts, .. } => 2 + usize::from(mounts),
             BootCall::Helmet { mounts, .. } => 1 + usize::from(mounts),
-            BootCall::CookieParser { mounts, secret } => {
+            BootCall::CookieParser { mounts, secret, .. } => {
                 1 + usize::from(mounts) + usize::from(secret)
             }
             BootCall::Next { error } => usize::from(error),

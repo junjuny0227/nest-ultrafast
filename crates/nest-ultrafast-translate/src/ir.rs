@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 24;
+pub const IR_VERSION: u32 = 25;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -218,6 +218,9 @@ pub struct Bootstrap {
     /// `bodyParser` of `NestFactory.create()` (`None`: Nest's default, `true`).
     #[serde(default)]
     pub body_parser: Option<bool>,
+    /// `abortOnError` of `NestFactory.create()` (`None`: Nest's default, `true`).
+    #[serde(default)]
+    pub abort_on_error: Option<bool>,
     /// The `app.useStaticAssets()` calls, by the index of their `boot` expression.
     #[serde(default)]
     pub static_assets: Vec<nest_ultrafast_lir::packages::serve_static::Options>,

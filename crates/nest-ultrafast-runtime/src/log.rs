@@ -458,6 +458,24 @@ pub fn nest_exception(text: &str) {
     nest(Level::Error, "ExceptionsHandler", text);
 }
 
+/// `ExceptionHandler.logger.error(exception)` of Nest's `ExceptionsZone` (a failed
+/// `NestFactory.create()` or method of the application): the binary writes its own
+/// `line` about the error, as for any failed start (Nest's entry is the error's V8
+/// text and stack). The application's own logger would get the error object itself,
+/// which is not reproduced: the binary says so on stderr
+/// (docs/diagnostics.md#known-differences).
+pub fn exception_handler(line: &str) {
+    let app_logger = matches!(state().target, Target::App(_));
+    let mut stderr = std::io::stderr().lock();
+    if app_logger {
+        let _ = writeln!(
+            stderr,
+            "nest-ultrafast: Nest's `ExceptionHandler` entry is not reproduced with the application's own logger, which Nest gives the error object"
+        );
+    }
+    let _ = writeln!(stderr, "nest-ultrafast: {line}");
+}
+
 /// `Logger.error(message, stack)`: the line, then `stack` on the lines after it.
 pub fn nest_with_stack(level: Level, context: &str, message: &str, stack: &str) {
     nest_call(level, context, vec![Value::str(message), Value::str(stack)]);

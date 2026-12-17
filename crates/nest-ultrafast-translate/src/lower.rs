@@ -1146,6 +1146,7 @@ impl<'a> Lowering<'a> {
             sites: b.sites.clone(),
             raw_body: b.raw_body,
             no_body_parser: b.body_parser == Some(false),
+            no_abort_on_error: b.abort_on_error == Some(false),
             static_assets: b.static_assets.clone(),
             route_lines: if b.app_logger {
                 crate::nest::route_lines(self.wiring, modules, b.global_prefix.as_ref())

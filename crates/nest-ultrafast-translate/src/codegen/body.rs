@@ -1189,11 +1189,12 @@ impl<'p> Printer<'p> {
                     ),
                 };
                 b.stack.push(Operand::expr(format!(
-                    "{{ nest_ultrafast_runtime::log::override_logger({setting})?; Value::Undefined }}"
+                    "{{ nest_ultrafast_runtime::boot::zoned(nest_ultrafast_runtime::log::override_logger({setting}))?; Value::Undefined }}"
                 )));
             }
             Op::FlushLogs => b.stack.push(Operand::expr(
-                "{ nest_ultrafast_runtime::log::flush()?; Value::Undefined }".to_owned(),
+                "{ nest_ultrafast_runtime::boot::zoned(nest_ultrafast_runtime::log::flush())?; Value::Undefined }"
+                    .to_owned(),
             )),
             Op::Boot { call } => {
                 let args = Self::pop_n(b, call.arity())?;
@@ -1211,26 +1212,32 @@ impl<'p> Printer<'p> {
                         format!("Listen {{ host: {host}, callback: {callback} }}")
                     }
                     lir::BootCall::Url => "Url".to_owned(),
-                    lir::BootCall::Set { setting } => format!(
-                        "Set {{ setting: nest_ultrafast_runtime::settings::Setting::{setting:?} }}"
+                    lir::BootCall::Set { setting, express } => format!(
+                        "Set {{ setting: nest_ultrafast_runtime::settings::Setting::{setting:?}, express: {express} }}"
                     ),
                     lir::BootCall::BodyParser {
                         parser,
                         nest,
                         mounts,
                         options,
+                        express,
                     } => format!(
-                        "BodyParser {{ kind: nest_ultrafast_runtime::body::Kind::{parser:?}, nest: {nest}, mounts: {mounts}, options: {options} }}"
+                        "BodyParser {{ kind: nest_ultrafast_runtime::body::Kind::{parser:?}, nest: {nest}, mounts: {mounts}, options: {options}, express: {express} }}"
                     ),
                     lir::BootCall::Static { index } => format!("Static {{ index: {index} }}"),
-                    lir::BootCall::Use { mounts, params } => {
-                        format!("Use {{ mounts: {mounts}, params: {params} }}")
+                    lir::BootCall::Use {
+                        mounts,
+                        params,
+                        express,
+                    } => {
+                        format!("Use {{ mounts: {mounts}, params: {params}, express: {express} }}")
                     }
                     lir::BootCall::Helmet {
                         mounts,
                         ref headers,
+                        express,
                     } => format!(
-                        "Helmet {{ mounts: {mounts}, headers: &[{}] }}",
+                        "Helmet {{ mounts: {mounts}, headers: &[{}], express: {express} }}",
                         headers
                             .iter()
                             .map(|change| format!(
@@ -1241,9 +1248,13 @@ impl<'p> Printer<'p> {
                             .collect::<Vec<_>>()
                             .join(", ")
                     ),
-                    lir::BootCall::CookieParser { mounts, secret } => {
-                        format!("CookieParser {{ mounts: {mounts}, secret: {secret} }}")
-                    }
+                    lir::BootCall::CookieParser {
+                        mounts,
+                        secret,
+                        express,
+                    } => format!(
+                        "CookieParser {{ mounts: {mounts}, secret: {secret}, express: {express} }}"
+                    ),
                     lir::BootCall::Next { error } => format!("Next {{ error: {error} }}"),
                 };
                 b.stack.push(Operand::expr(format!(
@@ -1733,6 +1744,7 @@ mod tests {
                 sites: Vec::new(),
                 raw_body: false,
                 no_body_parser: false,
+                no_abort_on_error: false,
                 static_assets: Vec::new(),
                 route_lines: Vec::new(),
             },

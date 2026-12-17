@@ -11,7 +11,7 @@ fn native(program: &Program) -> Result<String, String> {
 }
 
 const IR: &str = r#"{
-  "irVersion": 24,
+  "irVersion": 25,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -273,13 +273,18 @@ fn main() -> ExitCode {
     ];
     let code = Code { classes, values, factories };
     let _ = nest_ultrafast_runtime::log::start(None, false);
-    let container = match Container::start(&graph, code) {
+    let container = match Container::create(&graph, code) {
         Ok(container) => container,
-        Err(message) => {
-            eprintln!("nest-ultrafast: {message}");
+        Err(error) => {
+            nest_ultrafast_runtime::boot::create_failed(&error.message);
+            eprintln!("nest-ultrafast: {}", error.message);
             return ExitCode::FAILURE;
         }
     };
+    if let Err(message) = container.init() {
+        eprintln!("nest-ultrafast: {message}");
+        return ExitCode::FAILURE;
+    }
     let app_controller = container.controller::<AppController>(0, 1);
     let cats_controller = container.controller::<CatsController>(1, 2);
     let e0: pipeline::Pipe = validation::validation_pipe(validation::Options { transform: false, disable_error_messages: false, whitelist: Some(true), forbid_non_whitelisted: None, forbid_unknown_values: None, skip_missing_properties: None, stop_at_first_error: None, validate_custom_decorators: false });
@@ -360,14 +365,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 24", "\"irVersion\": 7")).unwrap_err();
+    let error = parse_ir(&IR.replace("\"irVersion\": 25", "\"irVersion\": 7")).unwrap_err();
     assert!(error.contains("IR version 7"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 24", "\"irVersion\": 24, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 25", "\"irVersion\": 25, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 

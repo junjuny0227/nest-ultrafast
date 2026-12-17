@@ -27,6 +27,9 @@ use crate::{
 /// Starts the application and serves until the process is stopped, like the
 /// `bootstrap()` of the native backend's `main()`.
 pub fn run(program: &'static lir::Program) -> ExitCode {
+    if program.bootstrap.no_abort_on_error {
+        boot::abort_on_error(false);
+    }
     if let Some(entry) = program.bootstrap.entry {
         return run_entry(program, entry);
     }
@@ -170,7 +173,14 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         program.bootstrap.buffer_logs,
     )
     .map_err(|thrown| thrown.report())?;
-    let container = Container::create(&graph(&program.graph), code(vm)?)?;
+    let container = match Container::create(&graph(&program.graph), code(vm)?) {
+        Ok(container) => container,
+        // Nest's `ExceptionsZone`: status 1 now, or the failed start below.
+        Err(error) => {
+            boot::create_failed(&error.message);
+            return Err(error.message);
+        }
+    };
     let bootstrap = &program.bootstrap;
     // What `app.get()` returns, then the statements before `app.listen()`, then
     // `init()`: the hooks, and the lines `bufferLogs` kept.
@@ -926,6 +936,7 @@ mod tests {
                 sites: Vec::new(),
                 raw_body: false,
                 no_body_parser: false,
+                no_abort_on_error: false,
                 static_assets: Vec::new(),
                 route_lines: Vec::new(),
             },
