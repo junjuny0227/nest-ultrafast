@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 54 apps match in both modes (4383/4383 each, at
-`920252b`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 65 apps match in both modes (4643/4643 each, at
+`a68bfa5`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -185,14 +185,17 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (27/27), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
 `bootstrap-code` (14/14), `express-settings` (47/47), `express-defaults` (16/16),
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
-(38/38).
+(38/38), and the eleven of M16 (on `main`, not released yet), `zone-abort`, `zone-rethrow`,
+`zone-abort-plain`, `zone-rethrow-plain` and `zone-load` (5/5 each), `swagger-setup`
+(63/63), `sample-11-swagger` (22/22), `multer` (82/82), `sample-29-file-upload` (16/16),
+`einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 68/68 and 10/10 in both modes (at `920252b`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 93/93 and 11/11 in both modes (at `a68bfa5`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -596,7 +599,8 @@ reach their modules write most, and came with negative controls (below).
   `ValidationPipe`'s whitelist and a second `forbidNonWhitelisted` pipe over DTOs with
   documented-only fields (which showed that `plainToInstance` must define every declared
   field first, fixed in both backends); excluded endpoints and controllers still served; a
-  404 for `/api` and `/api-json`, since `SwaggerModule.setup()` is not reproduced. M11
+  404 for `/api` and `/api-json`, since this app calls no `SwaggerModule.setup()` (M16's
+  `swagger-setup` does). M11
   added `src/values/` (6 cases): a controller and a DTO whose decorator arguments use every
   argument shape accepted since then (shorthand properties, spreads of object literals,
   array elements, `+` of strings, spreads of array literal `const`s, a regular
@@ -826,6 +830,74 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
   helmet's defaults and helmet with options (on a 404 too, case-insensitive mount);
   cookie-parser with plain, quoted, badly escaped, duplicate, integer-key, `__proto__`,
   `j:`, signed, tampered, other-secret and non-ASCII cookies.
+- `difftest/apps/zone-abort`, `zone-rethrow`, `zone-abort-plain`, `zone-rethrow-plain`
+  (M16, no `package.json`): **5/5 matched** each. Nest's ExceptionsZone: the same routes (a
+  greeting from a provider and a factory, an encoded name, JSON under and over a 1 kB
+  `useBodyParser()` limit, malformed JSON) under the default `abortOnError` with
+  `bufferLogs` and a `.catch()` handler, `abortOnError: false` with the same, and both
+  without a buffer or a handler; each wraps `create()` in a `try` that logs and
+  rethrows. What a failed start does is in their 22 startup scenarios (below).
+- `difftest/apps/zone-load` (M16): **5/5 matched**. A throw while the files load (module
+  code, `new X()` of a decorator, a dynamic module's argument) ends the start with status
+  1, not the `.catch()` handler's; its 3 startup scenarios check it.
+- `difftest/apps/swagger-setup` (M16; `cases/swagger-setup.env.json`):
+  **63/63 matched**. Every artifact of `SwaggerModule.setup()`: the UI page, the init
+  script and its doubled path, the JSON and YAML documents; swagger-ui-dist's files (css,
+  the bundle, a png, a `.map`) with 304, 206, 416, 412 and `HEAD`, a dotfile and a
+  traversal; the stock-file guard for `GET`, `HEAD`, `POST` and `DELETE` on `index.html`
+  and `LICENSE`; 404s inside and outside the `api` prefix and `OPTIONS`; a second setup
+  with `useGlobalPrefix`, a custom title and `jsonDocumentUrl`; a setup under an `if` of a
+  variable (`SWAGGER_EXTRA=on`) and one whose variable is unset; a DTO documented by the
+  compiler plugin with JSDoc comments, an enum and `ValidationPipe`'s whitelist. The
+  oracle is built by `difftest/nest-build.mjs`, which emits like `@nestjs/cli`'s tsc
+  compiler with the plugin (byte-identical to `nest build` on `11-swagger` and
+  e-invoice-eu). Also 63/63 in both modes at the floors (core, common, platform-express
+  12.5.0 and swagger 12.1.2, a scratch install), where the guard refuses every method.
+- `difftest/apps/sample-11-swagger` (M16, its own `package.json`): **22/22 matched**.
+  nestjs/nest's `11-swagger` sample, its sources unchanged except
+  `listen(process.env.PORT ?? 3000)` and `node` in the tsconfig's `types`.
+- `difftest/apps/multer` (M16, its own `package.json`): **82/82 matched**. Uploads with no module options (the
+  file object, `raw` JSON with a Buffer, latin1 and `filename*` names, `preservePath`,
+  field charsets, append-field's nesting, arrays and gaps, `__proto__` and
+  `constructor[prototype]` fields, nesting 32, the array index limit); errors (no
+  boundary, `multipart/mixed`, truncated bodies, malformed headers, JSON, urlencoded or no
+  body, preamble and epilogue, LF-only lines); `MulterModule.register()` limits (file
+  size 413, files, fields, field size, field name size, `maxCount`, e-invoice-eu's
+  `FileFieldsInterceptor` form with its handler's 400s, a route's limits over the
+  module's, `defParamCharset`); `registerAsync()` limits from an injected service;
+  `ParseFilePipe` (by class, sizes at the boundary, a message and 422, type alternatives
+  and 415, `errorMessage`, arrays, files by field), `memoryStorage()`. Case bodies are
+  written as `multipart` parts or `bodyBase64` (`difftest/lib.mjs`).
+- `difftest/apps/sample-29-file-upload` (M16, its own `package.json`): **16/16 matched**.
+  nestjs/nest's `29-file-upload`, unchanged except the port, `node` types and
+  `skipMagicNumbersValidation: true` in its two `addFileTypeValidator()` calls (the
+  sample itself needs the file-type package); its 6 e2e cases and 10 more.
+- `difftest/apps/einvoice-nest` (M16; `cases/einvoice-nest.env.json`: `MAX_SIZE_MB=1`):
+  **28/28 matched**. e-invoice-eu's Nest layer: its `main.ts` (Swagger setup, the port
+  from `ConfigService`), `AppModule` with its `LoggingInterceptor` verbatim, the config
+  module and its `ConfigService` subclass, `providers: [Logger]` and injected loggers,
+  `MulterModule.registerAsync()` over the config service, and the controllers verbatim
+  except the library calls, which application code replaces (the format list, a mapping
+  that writes `fields[count] = {...}`, an XML generator answering with
+  `Buffer.from(...)`, a `RangeError` standing for ajv's `ValidationError`).
+- `difftest/apps/sample-19-auth-jwt` (M16, its own `package.json`): **24/24 matched**.
+  nestjs/nest's `19-auth-jwt`, unchanged except the port and `node` types: login (200,
+  401, urlencoded), `@Public()` with a bad token, the profile with valid, expired,
+  not-yet-valid, foreign-secret, HS512, string-payload, `Basic`, lower-case, two-space,
+  empty and third-part tokens. Tokens come from `scripts/cases.mjs` (run it to check,
+  `--write` to regenerate).
+
+**Negative controls (M16).** With the zone's `exit(1)` replaced by a rethrow, `zone-abort`
+gave 3/7 startup scenarios (the handler ran, status 3); without the flush, `zone-abort` and
+`zone-rethrow` 5/13 (buffered lines missing); with the Express instance's `set()` zoned,
+6/7; with `abortOnError: false` dropped from the IR, `zone-rethrow` 2/6; with
+`run_microtasks()` not stopping once the zone ends the process, `zone-abort-plain` 3/4;
+with the zone's exit catchable, `zone-abort` and `zone-abort-plain` 7/11. `einvoice-nest`
+gave 22/28 with `array[i] = v` a no-op, 27/28 with `send(Buffer)` sent as JSON, and its
+log scenario 0/1 with `response.statusCode` always 200. The refused forms of Swagger setup
+and multer are asserted with their messages and locations in
+`crates/nest-ultrafast-cli/tests/swagger_setup.rs` (9) and `tests/multer.rs` (10).
+All were reverted.
 
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
@@ -944,7 +1016,7 @@ ignored and the mount path not stripped, and `tests/cookie_parser.rs` failing wi
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
 before and right after it listens is checked by `node difftest/startup.mjs` (since
 0.3.0; `--native` for the native build, app names to run some, `--show` to print
-what each scenario wrote). Each of its **68 scenarios** starts real Nest
+what each scenario wrote). Each of its **93 scenarios** starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:
 
@@ -1000,10 +1072,21 @@ error, the logger throwing after `listen()`), `bootstrap-app-logger-routes` 1 (N
 `express-settings` 3 and `express-defaults` 1 (the layer mounts quietly; a `trust proxy`
 address proxy-addr refuses and a `limit` bytes cannot read end the start with status 1; a
 setting in a branch), and `middleware` 1 (`app.use()` of functions, helmet and
-cookie-parser mount with nothing written). With the application's own logger, what it
-prints is the application's output and is compared as written. **68/68 matched** in
-engine mode and with `--native` (at `920252b`, macOS arm64, Node.js 26.15.0; also 68/68
-under Node.js 22.24.0).
+cookie-parser mount with nothing written), and, since M16 (on `main`, not released yet),
+Nest's ExceptionsZone: `zone-abort` 7 (a constructor or a factory throwing in `create()`,
+`app.set('trust proxy', ...)` and `useBodyParser()` with values Express refuses: status 1,
+the buffered lines flushed, neither the `catch` around `create()` nor the `.catch()`
+handler run; the Express instance's `set()`, outside the zone, rejects into the handler;
+`text({ limit })` evaluated before `app.use()`; the start that succeeds), `zone-rethrow` 6
+(the same under `abortOnError: false`: the buffer flushed, the `catch` gets the error and
+rethrows into the handler), `zone-abort-plain` 4 (no buffer, `void bootstrap()`; a `finally`
+and code waiting on a microtask do not run once the zone ends the process),
+`zone-rethrow-plain` 5 (the same scenarios without a buffer or a handler) and `zone-load`
+3 (the start that succeeds; a throw while the files load: status 1 although a handler is
+attached; a rejected `create()`: the handler runs, status 3). With the application's own logger, what it
+prints is the application's output and is compared as written. **93/93 matched** in
+engine mode and with `--native` (at `a68bfa5`, macOS arm64, Node.js 26.15.0; the 22
+`zone-*` scenarios of M16's first slice and the 68 before them also under Node.js 22.24.0).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;
@@ -1037,7 +1120,7 @@ compared. `util.inspect` ends the last frame with the ` {` that opens those prop
 the mask keeps that ` {` at the end of the line before the frames, where the binary
 writes it.
 
-Ten scenarios, **10/10 matched** in both modes (at `920252b`; also under Node.js 22.24.0): `logger-providers` with every
+Eleven scenarios, **11/11 matched** in both modes (at `a68bfa5`; the ten before M16 also under Node.js 22.24.0): `logger-providers` with every
 level, with `NEST_LOG_LEVEL=warn` (no startup line, so the first timed line has no time),
 `>=debug` and `error,log`, `exceptions` (errors logged in `catch` blocks, and the
 `ExceptionsHandler` lines of errors that are no `HttpException`) and, since M11,
@@ -1050,7 +1133,9 @@ application's own logger with `bufferLogs`: Nest's lines and every `Logger` line
 startup and per request, go to its methods, which print them in the application's own
 form) and `middleware` (a `Logger` line inside a middleware, the `ExceptionsHandler` line
 of `next(new Error())`, and `ExpressAdapter`'s warning when middleware set a
-`Content-Type` before Nest's JSON reply). An unbuffered application's own-logger startup
+`Content-Type` before Nest's JSON reply), and, since M16, `einvoice-nest` (e-invoice-eu's
+`LoggingInterceptor` lines over multipart and JSON requests; its `- <n>ms` timing and the
+startup URL's port are masked, each mask counted in the output). An unbuffered application's own-logger startup
 output is compared by `startup.mjs`, line by line, not here: `logs.mjs` appends a line it
 cannot read as a Nest record to the previous record.
 
@@ -1109,7 +1194,7 @@ repository's `node_modules` changed other apps' TypeScript results), are install
 checked with `nest-ultrafast check --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `920252b` after M15; 41 stop with located diagnostics, 21 of them in
+42, measured again at `a68bfa5` after M16; 41 stop with located diagnostics, 21 of them in
 their modules, and one cannot be installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -1228,7 +1313,7 @@ even without a push here; that is what the daily run is for. Locally (macOS arm6
 12.0.15, `@nestjs/observe` 0.3.30) it gave 18/18 cases and the notice in both modes.
 
 **The drift workflow** ([`.github/workflows/drift.yml`](../.github/workflows/drift.yml),
-one job on `ubuntu-latest`, Node.js 24, stable Rust, 90 minutes at most) runs daily at
+two jobs on `ubuntu-latest`, Node.js 24.24.0, stable Rust, 90 minutes at most each) runs daily at
 04:47 UTC, by hand, and on a push to `main` that changes `frontend/lib/versions.mjs`,
 `frontend/lib/packages/**`, the script or the workflow. It is what makes the tested
 ranges of the [version policy](architecture.md#version-policy) safe: the committed
@@ -1250,12 +1335,29 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    lockfile's version, the version installed where Node loads it, and `tested`, `newer
    than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
 3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
-   per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs` and `observe.mjs`, then
+   per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs` and, since
+   M16, `startup.mjs` and `logs.mjs`, then
    `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
    jwt` (since M11 also the jsonwebtoken and ms ports).
    A failed step does not stop the others, so the summary is complete; any failure
    exits 1, and on red the summary says what to do (reproduce with `--pin`, then raise
    the floor after re-measuring, fix the reproduction, or lower the ceiling).
+
+**The `floor` job** (since M16) runs the same script with `--pin @nestjs/core@12.5.0
+--pin @nestjs/common@12.5.0 --pin @nestjs/platform-express@12.5.0 --pin
+@nestjs/swagger@12.1.2`: the whole difftest in both modes at the oldest releases the
+ranges accept. Under a release before a fix (`FIXED_IN` of `frontend/lib/versions.mjs`)
+the check refuses the forms that would answer differently, with a message naming
+`<package> <installed>, before <fix>,`; an app refused only by such messages is left out
+and named in the summary (and a script whose fixed app it is, such as `shutdown.mjs` for
+`bootstrap`, is skipped and named), so the job stays green while any other refusal or
+mismatch fails it. Measured at `0c6aa64` (Apple M5, Node.js 26.15.0): `bootstrap`
+refused (its `'Mixed/Case/'` exclude entry), 4,327/4,327 cases in the other 53 apps,
+wiring 16/16, observe 6/6, startup 68/68, logs 10/10 in each mode; the newest releases in
+the same run stayed green (4,383/4,383 in 54 apps per mode). That run predates M16's
+later apps; `swagger-setup` was checked at the floors separately (63/63 in both modes),
+and multer's release differences by `tests/multer.rs` at 12.5.0 to 12.7.2. Details:
+[Releases before a fix](diagnostics.md#releases-before-a-fix).
 
 Locally, `node scripts/ci/drift.mjs [--mode engine|native|both] [--pin name@version]`
 works in a scratch copy of the checkout (`--in-place` is refused unless `CI=true`). On

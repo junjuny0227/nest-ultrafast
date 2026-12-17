@@ -1399,14 +1399,15 @@ lowering already runs them in both backends).
 
 ### @nestjs/swagger
 
-`@nestjs/swagger` (`>=12.1.3 <13.0.0`) is supported for its decorators, which only
-record OpenAPI metadata. Each accepted one was read in the package's source
-(`dist/decorators/*.js`): it calls `Reflect.defineMetadata()` under a `swagger/` key on
-the class, the prototype or the method, and returns what it was given (or nothing), so
-it never replaces a class or a method; nothing registers a route, and no key is one that
-Nest, class-validator or class-transformer reads. Only `SwaggerModule.createDocument()`
-reads that metadata, and serving the document is not reproduced (`SwaggerModule` and
-`DocumentBuilder` in `main.ts` stay NU0006). So the frontend leaves these decorators out
+`@nestjs/swagger` (`>=12.1.2 <13.0.0` since M16; `>=12.1.3` before) is supported for its
+decorators, which only record OpenAPI metadata, and since M16 for
+`SwaggerModule.setup()` ([below](#swagger-setup-m16)). Each accepted decorator was read in
+the package's source (`dist/decorators/*.js`): it calls `Reflect.defineMetadata()` under
+a `swagger/` key on the class, the prototype or the method, and returns what it was given
+(or nothing), so it never replaces a class or a method; nothing registers a route, and no
+key is one that Nest, class-validator or class-transformer reads. Only
+`SwaggerModule.createDocument()` reads that metadata, and that runs when the application
+is built, not in the binary. So the frontend leaves these decorators out
 of the IR (`inert` in `frontend/lib/packages/swagger.mjs`; there is no translator or
 runtime module), and only checks what Node still does when the class is defined:
 
@@ -1432,14 +1433,19 @@ argument and write metadata on another class), the mapped types (`PartialType`,
 `PickType`, `OmitType`, `IntersectionType` make classes at run time and copy
 class-validator and class-transformer metadata: a DTO extending one is NU0003 like any
 DTO inheritance), a `Reflector` read of a `swagger/` key (NU0004: the metadata is not
-recorded), and the CLI plugin. `nest build` with the tsc or webpack builder runs the
+recorded), and, until M16, the CLI plugin (since M16 it is accepted under the tsc
+builder, where the build emits the application with it, [below](#swagger-setup-m16)).
+`nest build` with the tsc or webpack builder runs the
 plugin's transformers (`dist/plugin/visitors`), which add a static
 `_OPENAPI_METADATA_FACTORY()` to each DTO class, returning every field's initializer as
 `default` and its enum as an eager reference (`require("./role.enum").Role`), and an
 `@ApiResponse()` with a `require()`d `type` to each route handler. `@ApiProperty()` calls
 that factory while the class is defined, so field initializers run and files load at
-other points than the source says; the frontend reports the plugin entry of
-`nest-cli.json` (NU0010). The swc builder runs the plugin read-only (it writes
+other points than the source says. Until M16 the frontend reported the plugin entry of
+`nest-cli.json` (NU0010); since M16 it reads the program with the files' load order the
+plugin's emit gives (`loadorder.mjs`) under the tsc builder, and reports the plugin only
+where that emit is not reproduced (webpack, tsconfig `paths`, the `@nestjs/swagger/plugin`
+spelling). The swc builder runs the plugin read-only (it writes
 `metadata.ts` for `SwaggerModule.loadPluginMetadata()`), which changes nothing that runs.
 
 Proof: `difftest/apps/swagger` (controllers, handlers, a DTO under two
@@ -1457,6 +1463,148 @@ of array literal `const`s. Each is what Node evaluates without running applicati
 the spreads assume the built-in array iterator is not replaced and the `const` array not
 changed after its definition, which the property reads of object literal `const`s already
 assume ([the forms](diagnostics.md#nu0010-unsupported-package-api-or-version)).
+
+### Swagger setup (M16)
+
+`SwaggerModule.setup()` serves a function of the application's code, not of a request:
+the OpenAPI document (`createDocument()` scans every controller and the metadata the
+decorators and the compiler plugin left), its JSON and YAML text, Swagger UI's two HTML
+pages, `swagger-ui-init.js` with the document inlined, and the files of swagger-ui-dist.
+So the build computes all of it by running the application's own JavaScript in Node with
+the installed `@nestjs/swagger`, and the binary serves the answers frozen
+(`frontend/lib/swagger-capture.mjs`, runtime `packages/serve_static/swagger.rs`).
+
+**How it works.**
+
+1. **Reading.** The bootstrap reader (`frontend/lib/bootstrap.mjs`) accepts `new
+   DocumentBuilder()....build()` as one chain, `SwaggerModule.createDocument(app, config,
+   options?)` and `SwaggerModule.setup(path, app, document, options?)` whose arguments are
+   known when the application is built: literals, object and array literals, module
+   `const`s, the application's exported classes (`extraModels: [Owner]`). Each `setup()`
+   is an operation of the bootstrap like `app.use()`: it runs where the code reaches it,
+   so a `setup()` under `if (process.env.DOCS)` is computed at build and served only when
+   the condition holds at startup.
+2. **Emitting.** The application is emitted as `nest build` emits it with the tsc builder
+   (its own TypeScript, `@nestjs/swagger`'s compiler plugin from `nest-cli.json` with its
+   options as a `before` transformer) into a hidden directory beside the build output, at
+   the same depth so `../package.json` and `node_modules` resolve alike. The emit equals
+   real `nest build`'s for `11-swagger` (7 files) and e-invoice-eu (17 files), the
+   `sourceMappingURL` comment aside; `difftest/nest-build.mjs` builds the oracle of
+   difftest apps with a plugin the same way, byte-identical to `@nestjs/cli`.
+3. **Running.** A child Node process loads what the entry file imports, in its order, and
+   calls `NestFactory.create(AppModule, { preview: true, logger: false })`: preview mode
+   scans the modules and creates no provider, runs no lifecycle hook, and refuses
+   `listen()`. It replays `app.setGlobalPrefix()`, runs the application's
+   `DocumentBuilder` chain, `createDocument()` and `setup()`, and records what `setup()`
+   registered on Express, in order: the fixed routes, the guard middleware and the static
+   mount. Each route's handler is asked what it answers through a one-route Express
+   application, and the guard is probed for the methods it refuses (12.1.2 refuses every
+   method for swagger-ui-dist's stock `index.html` and `LICENSE`, 12.1.3 only `GET` and
+   `HEAD`: the one release difference the binary models, observed rather than looked up).
+   The result goes back through a temporary file: `process.exit()` cuts a stdout pipe at
+   64 KiB.
+4. **Twice.** The run is made twice and the results compared byte for byte; when they
+   differ (a `Date` or `Math.random()` in a decorator's argument), the build refuses at the
+   `createDocument()` call: the binary would serve one run's answer forever.
+5. **Packing.** swagger-ui-dist's files are concatenated into one zstd frame (level 19,
+   window 2^24, Node's `zlib.zstdCompressSync`, so `check` and `build` need Node.js 22.15
+   or later) with a table of each file's name, offset, size and modification time. In
+   engine mode the frame travels as LIR `Program.blob`, bytes after the program's JSON and
+   a NUL byte; with `--native` it is `.nest-ultrafast/src/assets.zst`, compiled in with
+   `include_bytes!`.
+6. **Serving.** The runtime decompresses the frame on the first request for one of the
+   files (ruzstd, a pure-Rust decoder) and serves the files through `send.rs`'s virtual
+   files, the same code as `app.useStaticAssets()` and `@nestjs/serve-static`: `ETag` and
+   `Last-Modified` from the recorded size and time, 304, 412, 206, 416, `HEAD`, dotfiles,
+   traversal. Route matching (case-insensitive, the HTML variant chosen by pathname), the
+   guard, Nest's 404 and, outside the prefix, Express's are the runtime's; so is Router 2's
+   `OPTIONS` answer with its `Allow` header.
+
+**Running the application's code at build (the owner's call J4).** A build of an
+application that calls `setup()` imports its modules in Node on the build machine: every
+file's top-level code and every decorator runs there, as it would when Nest starts, though
+no provider is created and no hook runs. That is the price of an exact document; it is
+documented rather than avoided. The double run is the guard against nondeterminism the
+build can see (the clock, randomness, iteration over something unordered). It cannot see
+what is stable on the build machine and different where the binary runs, which is why the
+reader admits only constants into `DocumentBuilder`, `createDocument()` and `setup()`, and
+why the document is listed as frozen among the known differences.
+
+**What it costs.** `difftest/apps/hello-world` with one `setup()` added, release CLI of
+`8b6ce48`, Apple M5, macOS 27.2: swagger-ui-dist 5.35.0 (what `@nestjs/swagger` 12.1.3
+installs) is 32 files, 12,467,151 bytes, packed into a 1,699,148-byte frame.
+
+| Build | without `setup()` | with `setup()` | added |
+| --- | ---: | ---: | ---: |
+| engine | 12,587,680 B | 14,343,920 B | 1,756,240 B |
+| `--native` | 1,917,344 B | 3,973,088 B | 2,055,744 B |
+
+The scope report measured the choices on swagger-ui-dist 5.34.1 (12,155,258 bytes, what
+12.1.2 installs): one solid frame wins because `swagger-ui-bundle.js` and
+`swagger-ui-es-bundle.js` (1,685,697 and 1,685,451 bytes) and their maps are near
+duplicates, so `zstd -22` on the whole set gives 1,671,238 bytes where `zstd -19` per file
+gives 2,844,072 and `gzip -9` per file 3,302,928. Brotli 11 solid is 8% smaller (1,541,108)
+but its decoder (brotli-decompressor 5.0.3) adds 181,728 bytes to a stripped binary
+against ruzstd 0.8.3's 99,520 (the workspace now uses ruzstd 0.9).
+Decompressing the whole set took 0.01 to 0.04 s warm (0.37 s on a cold first run).
+
+**Rejected alternatives.**
+
+- **Porting the generator to Rust.** `@nestjs/swagger`'s explorer, schema object factory
+  and YAML/HTML builders are about 5,600 lines of `dist`, and 37 files of the package
+  changed between 12.1.2 and 12.1.3 alone: a port would be re-done for every release and
+  would hold both floors' behaviour. Running the installed package gets every release
+  right for free, the floor included.
+- **Computing the document from the frontend's own reading of the decorators.** That is
+  a second implementation of the plugin's metadata, lazy `type: () => X`, and the
+  scanner's rules, compared with the real one forever.
+- **Serving the compressed bytes with `Content-Encoding`.** `send` always answers with the
+  identity bytes and never negotiates `Accept-Encoding`; a compressed answer changes
+  `Content-Length`, adds a header and changes the body, so it is not Node's answer. The
+  binary decompresses and sends the original bytes.
+- **Dropping the `.map` files.** They are 7.4 MB of the 12.2 MB raw (1.15 MB of the zstd
+  frame), but Node serves them with 200; the binary would answer 404. Kept.
+- **Embedding the files uncompressed**: about 12.5 MB per application.
+
+**Not supported** (located `NU0006`/`NU0010`, [the list](diagnostics.md#swagger-setup)):
+arguments computed at startup, a `DocumentBuilder` kept in a variable, the document read
+or changed by the application or returned by a helper, function options
+(`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, a path with
+parameters, the swc and webpack builders and tsconfig `paths`. Known differences: the
+files' `ETag`/`Last-Modified` are those of the build machine's copy, and the document is
+frozen at build ([known differences](diagnostics.md#known-differences)).
+
+Proof: `difftest/apps/swagger-setup` (63 cases: every artifact, the assets with 304, 206,
+416, 412 and `HEAD`, the guard per method, 404s inside and outside the prefix, `OPTIONS`,
+a `useGlobalPrefix` setup, an env-gated one, the plugin with JSDoc comments) and
+`sample-11-swagger` (22, nestjs/nest's sample) match real Nest in both modes under Node.js
+26.15.0 and 22.24.0, and `swagger-setup` matches at the floors (core 12.5.0, swagger
+12.1.2) in both modes, the guard on `POST`/`DELETE` included.
+
+### multer (M16)
+
+File uploads go through `@nestjs/platform-express`'s interceptors, which call multer,
+which calls busboy. All three are ported (`runtime/src/packages/multer/`): type-is decides
+whether a request is multipart, busboy's parser (streamsearch's Boyer-Moore-Horspool
+search, header blocks, parameters, RFC 5987 `filename*`, every limit and truncation),
+multer's per-field file counts, field name and nesting limits and its `MulterError`s,
+append-field's null-prototype `req.body`, Nest's `closeArrayGaps` and its
+`transformException` (413, 400s, 415, busboy's 500). Files stay in memory, as multer's
+memory storage keeps them: `dest` and storage engines write files or call application code
+back, so they are refused. Each `FileInterceptor(...)` call is its own interceptor class,
+as Nest's `mixin()` makes it, created in the controller's module with that module's
+optional `MULTER_MODULE_OPTIONS`, which `MulterModule.registerAsync()` may compute from an
+injected service at startup.
+
+Releases differ inside the range (platform-express 12.6.1: `__proto__` field names
+rejected, `NaN` limits defaulted; 12.7.0: nesting depth 32 to 5, NUL in file names;
+common 12.7.0: `ParseFilePipe` per field), so the frontend reads the installed releases and
+the runtime takes flags instead of refusing: each difference is one check or one constant.
+`tests/multer.rs` compares busboy's events, bytes and endings with Node on 3,607 bodies
+(3,600 generated, about half malformed) and multer plus Nest on 2,400 generated requests
+at 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0 and 12.7.2. busboy parses per socket read and the
+binary parses the body in one read; the few malformed bodies whose outcome depends on
+where a read splits are a known difference.
 
 ### @nestjs/jwt
 
@@ -2008,14 +2156,38 @@ every registry entry is the policy's range or one of the exact pins documented b
 
 | Checked | Resolved from | Range |
 | --- | --- | --- |
-| `@nestjs/core` | the file that declares `NestFactory` | `>=12.6.2 <13.0.0` |
-| `@nestjs/common`, `@nestjs/platform-express` | `@nestjs/core` (Nest loads the adapter from there) | `>=12.6.2 <13.0.0` |
+| `@nestjs/core` | the file that declares `NestFactory` | `>=12.5.0 <13.0.0` |
+| `@nestjs/common`, `@nestjs/platform-express` | `@nestjs/core` (Nest loads the adapter from there) | `>=12.5.0 <13.0.0` |
 | `express` | `@nestjs/platform-express` | `>=5.3.0 <6.0.0` |
 | `rxjs` (observables in handlers and interceptors run on the runtime's port, `js/rx.rs`) | `@nestjs/core` | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer` (at `new ValidationPipe()`) | `@nestjs/common` (its `loadPackage`) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer` (at `ClassSerializerInterceptor`) | `@nestjs/common` | `>=0.5.1 <0.6.0` |
 
-The floor is 12.6.2, one patch below the 12.6.3 the difftest apps install: every corpus
+**The floors since M16: 12.5.0, and `@nestjs/swagger` 12.1.2.** They are the releases
+e-invoice-eu installs. Lowering a floor below a release that changed behaviour means the
+binary must answer as each installed release does, so a floor came with a rule: the
+packages' `dist` was diffed between the new floor and the old one (12.5.0 to 12.6.2,
+swagger 12.1.2 to 12.1.3), every behavioural change was probed against real Nest 12.5.0,
+12.6.0 and 12.6.3, and each reachable one is either reproduced per installed release (one
+flag, when that is cheap and exact: multer's limits, the Swagger guard) or listed in
+`FIXED_IN` of `frontend/lib/versions.mjs`: the runtime does what the fixing release does,
+and under an older installed release (`installedBefore(dir, fix)`) the form that answers
+differently is a located diagnostic whose message names both versions (a global prefix
+`exclude` entry ending with `/` before core 12.6.1, `getSchemaPath()`/`refs()` arguments
+that throw before swagger 12.1.3; the table is in
+[diagnostics.md](diagnostics.md#releases-before-a-fix)). The `floor` job of
+`.github/workflows/drift.yml` runs the whole difftest in both modes at the four floor
+releases every day; `scripts/ci/drift.mjs` leaves out (and names) an app the check refuses
+only for such a release, so the job stays green with `bootstrap` refused and fails on any
+other difference. Measured at `0c6aa64`: `bootstrap` refused, 4,327/4,327 cases in the
+other 53 apps in each mode; with the refusal turned off, `bootstrap` matched 54/56 at
+12.5.0 (the two trailing-slash cases), which is the rule's negative control. Rejected:
+modelling every difference (most are microtask scheduling inside Nest or features the
+subset refuses, and a model of an old release's bug would need its own difftest), and a
+floor without a rule (the drift at the floor would be red, or silently different where the
+difftest has no case).
+
+Before M16 the floor was 12.6.2, one patch below the 12.6.3 the difftest apps install: every corpus
 sample at its pinned nestjs/nest commit pins Nest 12.6.2 exactly, the corpus apps that
 match compare real Nest 12.6.2 with the binary on every CI run, and the whole difftest
 was rerun once against 12.6.2: 656 of 656 cases matched in engine and native mode
@@ -2177,7 +2349,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 17: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 22: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
 custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
@@ -2186,7 +2358,9 @@ LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's def
 fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecked`, LIR 14
 `Op::Package` and LIR 15 the reads of caught errors; M12 LIR 16 `Op::Builtin`, one op
 for every standard library call; M14 LIR 17 `Op::Function` and async closures, function
-values passed to package code)
+values passed to package code; M15 LIR 18 the bootstrap as code; M16 LIR 19 `abortOnError`
+for the ExceptionsZone, LIR 20 `Program.blob` and `GetIndex` for Swagger setup, LIR 21
+uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -2497,20 +2671,23 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 54 apps match real Nest in engine
-mode (4383/4383 cases at `920252b`, the default `nest new` app, the three
+Everything the native backend runs: in difftest, all 65 apps match real Nest in engine
+mode (4643/4643 cases at `a68bfa5`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
-M13 apps, since 0.8.0 the four Prisma apps of M14 and, since 0.9.0, the six bootstrap apps
-of M15, the database apps with their statement logs and table dumps included), and so do
-the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 68
-startup scenarios and the 10 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
+M13 apps, since 0.8.0 the four Prisma apps of M14, since 0.9.0 the six bootstrap apps
+of M15 and, on `main` since M16, its eleven apps, the database apps with their statement
+logs and table dumps included), and so do
+the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
+startup scenarios and the 11 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
 default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
-others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md)).
+others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
+since M16 `check` passes for 10 (`11-swagger` and `19-auth-jwt`, whose copies match in
+the difftest; the sample corpus was not run again).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, 21 of them in their modules, measured again at `920252b` (after M15)
+in the frontend, 21 of them in their modules, measured again at `a68bfa5` (after M16)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -2802,7 +2979,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-22: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+28: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -2821,7 +2998,10 @@ chains, loops, `switch`, `typeof`, `instanceof`), 14 the module scope (`scope`,
 response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`; M11's version 18 factory
 parameters holding class instances (`Receiver::Local`, `Function.objects`), 19
 `checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`; M12's version 22 `Expr::Builtin`, one node for
-every standard library call). On the Rust side it is
+every standard library call; M14's 23 function values passed to package code; M15's 24 the
+bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record and
+`index` reads, 27 uploaded files, package enhancer options and `ParseFilePipe`, and 28
+`contextStatus` and `index` assignment targets). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 
