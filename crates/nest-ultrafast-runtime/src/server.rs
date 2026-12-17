@@ -35,7 +35,9 @@ use crate::{
     signal,
 };
 
-pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()> {
+/// Listens and serves until the process is stopped (`Ok(None)`), or, when the code after
+/// `app.listen()` failed, `Ok(Some(status))`: the status the process ends with.
+pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Option<u8>> {
     crate::io::runtime().block_on(async move {
         let listener = bind(port, host.as_deref()).await?;
         eprintln!("nest-ultrafast: listening on port {port}");
@@ -44,15 +46,21 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()>
             let _realm = crate::realm::enter();
             let outcome = listening(&url);
             crate::js::run_microtasks();
-            if let Err(thrown) = outcome {
-                eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.report());
-                // Without a `.catch()` handler nothing handles the rejection: Node prints
-                // it and exits with status 1; the handler's `process.exit()` otherwise.
-                crate::app::run_failure_handler();
-                std::process::exit(
-                    app.start_failure
-                        .map_or(1, |StartFailure { status }| status.into()),
-                );
+            match outcome {
+                Ok(_) => {}
+                // Nest's `ExceptionsZone` ended the process, its lines written.
+                Err(crate::Thrown::Exit(status)) => return Ok(Some(status)),
+                Err(thrown) => {
+                    eprintln!("nest-ultrafast: bootstrap() threw {}", thrown.report());
+                    // Without a `.catch()` handler nothing handles the rejection: Node
+                    // prints it and exits with status 1; the handler's `process.exit()`
+                    // otherwise.
+                    crate::app::run_failure_handler();
+                    return Ok(Some(
+                        app.start_failure
+                            .map_or(1, |StartFailure { status }| status),
+                    ));
+                }
             }
         }
         let stages = app
@@ -64,6 +72,7 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<()>
             app.shutdown,
         )
         .await
+        .map(|()| None)
     })
 }
 

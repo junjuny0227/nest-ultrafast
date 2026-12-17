@@ -9,7 +9,7 @@ use std::{process::ExitCode, sync::Arc};
 
 use nest_ultrafast_lir as lir;
 use nest_ultrafast_runtime::{
-    App, Host, Method, Port, Request, Route, Value, boot, cors,
+    App, Host, Method, Port, Request, Route, Thrown, Value, boot, cors,
     di::{self, ClassDef, Code, Container, Dep, Entry, Export, Factory, Graph, ModuleDef},
     log,
     pipeline::{
@@ -35,7 +35,7 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
     }
     match build(program) {
         Ok(app) => app.run(),
-        Err(message) => {
+        Err(NotStarted::Failed(message)) => {
             eprintln!("nest-ultrafast: {message}");
             // `bootstrap()` rejects: status 1, or what its `.catch()` handler sets, after
             // the handler's `Logger` lines.
@@ -45,6 +45,25 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
                 .start_failure
                 .map_or(ExitCode::FAILURE, |failure| ExitCode::from(failure.status))
         }
+        // Its lines are written: no other line, no `.catch()` handler.
+        Err(NotStarted::Ended { status, .. }) => ExitCode::from(status),
+    }
+}
+
+/// Why [`build`] gave no application.
+#[derive(Debug)]
+pub enum NotStarted {
+    /// The start failed with this line: then the `.catch()` handler's lines and status.
+    Failed(String),
+    /// Nest's `ExceptionsZone` ended the process with `status` (its teardown,
+    /// `process.exit(1)`), its lines written (the binary's line about `message`, then
+    /// the lines `bufferLogs` kept): the process exits with it, and nothing else runs.
+    Ended { status: u8, message: String },
+}
+
+impl From<String> for NotStarted {
+    fn from(message: String) -> Self {
+        NotStarted::Failed(message)
     }
 }
 
@@ -163,8 +182,8 @@ fn prelude(program: &'static lir::Program) -> Result<(&'static Vm, Vec<Arc<Insta
 }
 
 /// The application, with its container started (instances created, `onModuleInit` and
-/// `onApplicationBootstrap` run). An error is what the process prints before exiting.
-pub fn build(program: &'static lir::Program) -> Result<App, String> {
+/// `onApplicationBootstrap` run). An error says how the process ends instead.
+pub fn build(program: &'static lir::Program) -> Result<App, NotStarted> {
     let (vm, instances) = prelude(program)?;
     // `NestFactory.create()`: the logger options, then every instance. The lifecycle
     // hooks wait for `app.listen()` (below), as in the native `main()`.
@@ -177,8 +196,13 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         Ok(container) => container,
         // Nest's `ExceptionsZone`: status 1 now, or the failed start below.
         Err(error) => {
-            boot::create_failed(&error.message);
-            return Err(error.message);
+            return Err(match boot::create_failed(&error.message) {
+                boot::Zone::Ended => NotStarted::Ended {
+                    status: 1,
+                    message: error.message,
+                },
+                boot::Zone::Rethrown => NotStarted::Failed(error.message),
+            });
         }
     };
     let bootstrap = &program.bootstrap;
@@ -196,7 +220,14 @@ pub fn build(program: &'static lir::Program) -> Result<App, String> {
         Some(function) => {
             let _realm = nest_ultrafast_runtime::realm::enter();
             vm.call(function, None, Vec::new())
-                .map_err(|thrown| format!("bootstrap() threw {}", thrown.report()))?
+                .map_err(|thrown| match thrown {
+                    // A method of the application threw in Nest's `ExceptionsZone`.
+                    Thrown::Exit(status) => NotStarted::Ended {
+                        status,
+                        message: thrown.report(),
+                    },
+                    thrown => NotStarted::Failed(format!("bootstrap() threw {}", thrown.report())),
+                })?
         }
         None => Value::Undefined,
     };
@@ -983,8 +1014,11 @@ mod tests {
             routes: vec![],
         };
         lir::verify(&program).unwrap();
-        let Err(message) = build(Box::leak(Box::new(program))) else {
-            panic!("the container started");
+        // Nest's `ExceptionsZone` around `NestFactory.create()`: status 1, and the
+        // process's own line says why.
+        let Err(NotStarted::Ended { status: 1, message }) = build(Box::leak(Box::new(program)))
+        else {
+            panic!("the container started, or the start did not end with status 1");
         };
         assert!(
             message.starts_with(

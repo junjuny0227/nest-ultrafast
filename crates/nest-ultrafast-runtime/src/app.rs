@@ -494,7 +494,8 @@ impl App {
         };
         let host = self.host.clone().and_then(Host::resolve);
         match crate::server::serve(self, port, host) {
-            Ok(()) => ExitCode::SUCCESS,
+            Ok(None) => ExitCode::SUCCESS,
+            Ok(Some(status)) => ExitCode::from(status),
             Err(error) => {
                 eprintln!("nest-ultrafast: {error}");
                 failed_start();

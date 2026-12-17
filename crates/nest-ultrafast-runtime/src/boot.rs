@@ -20,11 +20,16 @@
 //! `ExceptionsZone` ([`zoned`]): a throw there ends the process with status 1 after the
 //! lines `bufferLogs` kept, so no `catch` and no `.catch()` handler of the application
 //! runs, unless `abortOnError: false` makes the zone rethrow it.
+//!
+//! This module never ends the process itself: an end ([`exit`]) is a [`Thrown::Exit`]
+//! that no application code catches, which the binary's entry point ([`finish`], or the
+//! statement form's `main()`) turns into its exit status. Until then no more
+//! application code runs: the microtask queue and the waits for I/O stop ([`exiting`]).
 
 use std::{
     process::ExitCode,
     sync::{
-        Mutex, MutexGuard, PoisonError,
+        Mutex, MutexGuard, OnceLock, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -163,36 +168,72 @@ pub fn abort_on_error(abort: bool) {
     ABORT_ON_ERROR.store(abort, Ordering::Relaxed);
 }
 
+/// The status the process ends with, once something ended it ([`exit`]).
+static EXIT: OnceLock<u8> = OnceLock::new();
+
+/// `process.exit(status)` while application code runs: from here on no more of it runs
+/// ([`exiting`]), and the returned [`Thrown::Exit`] goes up to the binary's entry point,
+/// past every `catch` and `finally`, which exits with `status` ([`finish`]).
+pub fn exit(status: u8) -> Thrown {
+    let status = *EXIT.get_or_init(|| status);
+    Thrown::Exit(status)
+}
+
+/// The status of the process's end, once [`exit`] said it ends: the microtask queue and
+/// the waits for I/O stop, as Node runs no JavaScript after `process.exit()`.
+pub fn exiting() -> Option<u8> {
+    EXIT.get().copied()
+}
+
+/// What Nest's `ExceptionsZone` did with an error ([`exceptions_zone`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[must_use]
+pub enum Zone {
+    /// Its teardown, `process.exit(1)`: the process ends with status 1.
+    Ended,
+    /// `abortOnError: false`: back to the caller, which rethrows.
+    Rethrown,
+}
+
 /// Nest's `ExceptionsZone` once `NestFactory.create()` or a synchronous method of the
 /// application threw (`errors/exceptions-zone.js`): `ExceptionHandler` logs the error
 /// (the binary writes `line`, its own line about it; `None` when the error is rethrown
 /// and reported where it ends), `Logger.flush()` writes the lines `bufferLogs` kept
-/// (`autoFlushLogs` is on), then the teardown: `process.exit(1)`, so that no `catch` and
-/// no `.catch()` handler of the application runs; or, under `abortOnError: false`, back
-/// to the caller, which rethrows. A throw of the application's logger during the flush
-/// leaves the zone before its teardown, as in Nest: it is returned.
-fn exceptions_zone(line: Option<&str>) -> Result<(), Thrown> {
+/// (`autoFlushLogs` is on), then the teardown: `process.exit(1)` ([`Zone::Ended`]), so
+/// that no `catch` and no `.catch()` handler of the application runs; or, under
+/// `abortOnError: false`, back to the caller, which rethrows. A throw of the
+/// application's logger during the flush leaves the zone before its teardown, as in
+/// Nest: it is returned.
+fn exceptions_zone(line: Option<&str>) -> Result<Zone, Thrown> {
     if let Some(line) = line {
         log::exception_handler(line);
     }
     log::flush()?;
-    if ABORT_ON_ERROR.load(Ordering::Relaxed) {
-        std::process::exit(1);
-    }
-    Ok(())
+    Ok(if ABORT_ON_ERROR.load(Ordering::Relaxed) {
+        Zone::Ended
+    } else {
+        Zone::Rethrown
+    })
 }
 
 /// A synchronous method of the application (Nest's exception proxy runs it in
-/// [`exceptions_zone`]): an error ends the process with status 1, or is rethrown.
+/// [`exceptions_zone`]): an error ends the process with status 1 ([`exit`]), or is
+/// rethrown.
 pub fn zoned<T>(outcome: Result<T, Thrown>) -> Result<T, Thrown> {
     let Err(thrown) = outcome else {
         return outcome;
     };
+    // The end of the process passes every zone untouched.
+    if let Thrown::Exit(_) = thrown {
+        return Err(thrown);
+    }
     let line = ABORT_ON_ERROR
         .load(Ordering::Relaxed)
         .then(|| format!("bootstrap() threw {}", thrown.report()));
-    exceptions_zone(line.as_deref())?;
-    Err(thrown)
+    match exceptions_zone(line.as_deref())? {
+        Zone::Ended => Err(exit(1)),
+        Zone::Rethrown => Err(thrown),
+    }
 }
 
 /// [`zoned`] for a method of Nest's application (`zone`), not for one of the Express
@@ -202,27 +243,33 @@ fn zoned_if<T>(zone: bool, outcome: Result<T, Thrown>) -> Result<T, Thrown> {
 }
 
 /// `NestFactory.create()` of the statement form failed with `message`
-/// ([`exceptions_zone`]): the process ends with status 1, or, under `abortOnError:
-/// false`, the caller goes on to the failed start (the line, the `.catch()` handler).
-pub fn create_failed(message: &str) {
+/// ([`exceptions_zone`]), called by the binary's `main()` before any application code of
+/// the bootstrap runs: [`Zone::Ended`], `main()` exits with status 1 without another
+/// line; or, under `abortOnError: false`, [`Zone::Rethrown`]: the caller goes on to the
+/// failed start (the line, the `.catch()` handler).
+pub fn create_failed(message: &str) -> Zone {
     let line = ABORT_ON_ERROR.load(Ordering::Relaxed).then_some(message);
-    if let Err(thrown) = exceptions_zone(line) {
-        // Only the application's own logger throws, and the statement form sets none
-        // before `NestFactory.create()`.
-        eprintln!(
-            "nest-ultrafast: the application's logger threw {} while Nest flushed the lines `bufferLogs` kept",
-            thrown.report()
-        );
+    match exceptions_zone(line) {
+        Ok(zone) => zone,
+        Err(thrown) => {
+            // Only the application's own logger throws, and the statement form sets none
+            // before `NestFactory.create()`.
+            eprintln!(
+                "nest-ultrafast: the application's logger threw {} while Nest flushed the lines `bufferLogs` kept",
+                thrown.report()
+            );
+            Zone::Rethrown
+        }
     }
 }
 
-/// A start that cannot go on: the line, the `.catch()` handler's lines, then the exit
-/// status Node's unhandled rejection or the handler gives.
-fn fail(message: &str) -> ! {
+/// A start that cannot go on: the line, the `.catch()` handler's lines, then the status
+/// the process ends with: Node's for an unhandled rejection, or the handler's.
+fn failed(message: &str) -> u8 {
     let status = state().as_ref().and_then(|s| s.start_failure);
     eprintln!("nest-ultrafast: {message}");
     crate::app::run_failure_handler();
-    std::process::exit(status.map_or(1, i32::from));
+    status.unwrap_or(1)
 }
 
 /// `NestFactory.create(M, options)`: the logger options, then every instance. `cors`
@@ -245,10 +292,12 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
         // `ExceptionsZone.asyncRun()` around the scan and the instances: the process ends,
         // or `create()` rejects with the error (`abortOnError: false`).
         Err(error) => {
-            exceptions_zone(Some(&error.message))?;
-            return Err(error
-                .thrown
-                .map_or_else(|| Thrown::error(error.message), |thrown| *thrown));
+            return Err(match exceptions_zone(Some(&error.message))? {
+                Zone::Ended => exit(1),
+                Zone::Rethrown => error
+                    .thrown
+                    .map_or_else(|| Thrown::error(error.message), |thrown| *thrown),
+            });
         }
     };
     with(|state| {
@@ -661,7 +710,7 @@ pub fn listen(
     // As the statement form: the line, then the start fails.
     let port = match Port::value(port).resolve() {
         Ok(port) => port,
-        Err(message) => fail(&message),
+        Err(message) => return Err(exit(failed(&message))),
     };
     let host = match host {
         Some(Value::Undefined) | None => None,
@@ -689,11 +738,14 @@ pub fn listen(
         // Called from the server's `'listening'` event: a throw is an uncaught
         // exception, which ends the process whatever handles the bootstrap's promise.
         if let Err(thrown) = callback.call(Vec::new()) {
+            if let Thrown::Exit(_) = thrown {
+                return Err(thrown);
+            }
             eprintln!(
                 "nest-ultrafast: the callback of app.listen() threw {}",
                 thrown.report()
             );
-            std::process::exit(1);
+            return Err(exit(1));
         }
         js::run_microtasks();
     }
@@ -711,11 +763,15 @@ pub fn url() -> Result<Value, Thrown> {
     })
 }
 
-/// The bootstrap's code has settled with `outcome`: a rejection fails the start; else the
-/// process serves until it is stopped (or ends, when nothing listens).
+/// The bootstrap's code has settled with `outcome` (the binary's entry point): an end of
+/// the process ([`exit`]) is its status; a rejection fails the start; else the process
+/// serves until it is stopped (or ends, when nothing listens).
 pub fn finish(outcome: Result<Value, Thrown>) -> ExitCode {
+    if let Some(status) = exiting() {
+        return ExitCode::from(status);
+    }
     if let Err(thrown) = outcome {
-        fail(&format!("bootstrap() threw {}", thrown.report()));
+        return ExitCode::from(failed(&format!("bootstrap() threw {}", thrown.report())));
     }
     match crate::server::served() {
         None | Some(Ok(())) => ExitCode::SUCCESS,

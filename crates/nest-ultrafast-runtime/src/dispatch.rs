@@ -571,6 +571,8 @@ pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
                 request.method, request.original_url
             );
         }
+        // Only bootstrap code ends the process, before a request is answered.
+        Thrown::Exit(_) => {}
     }
 }
 

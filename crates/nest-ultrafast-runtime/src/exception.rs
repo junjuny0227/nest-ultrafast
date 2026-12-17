@@ -31,6 +31,11 @@ pub enum Thrown {
     /// Request input that nest-ultrafast cannot handle the way Node would. It answers a
     /// 500 and logs why, instead of answering something different from Nest.
     Unsupported(String),
+    /// The process ends with this status, as Nest's `ExceptionsZone` ends it with
+    /// `process.exit(1)` ([`crate::boot::exit`]): no `catch`, `finally` or other code of
+    /// the application runs after it; the binary's entry point exits with it
+    /// ([`crate::boot::finish`]).
+    Exit(u8),
 }
 
 impl From<TypeError> for Thrown {
@@ -300,9 +305,10 @@ impl Thrown {
     }
 
     /// Whether application code can catch it: every error JavaScript code could catch in
-    /// Node, but not a refusal of nest-ultrafast, which must reach the client as one.
+    /// Node, but not a refusal of nest-ultrafast, which must reach the client as one, nor
+    /// the end of the process.
     pub fn catchable(&self) -> bool {
-        !matches!(self, Thrown::Unsupported(_))
+        !matches!(self, Thrown::Unsupported(_) | Thrown::Exit(_))
     }
 
     /// `error instanceof <name>` for a class of the error's prototype chain: its own
@@ -323,7 +329,7 @@ impl Thrown {
                     || (name == "JsonWebTokenError"
                         && matches!(class, "TokenExpiredError" | "NotBeforeError"))
             }
-            Thrown::String(_) | Thrown::Unsupported(_) => false,
+            Thrown::String(_) | Thrown::Unsupported(_) | Thrown::Exit(_) => false,
         }
     }
 
@@ -379,7 +385,7 @@ impl Thrown {
                     )))
                 }
             },
-            Thrown::Unsupported(_) => Err(Thrown::Unsupported(
+            Thrown::Unsupported(_) | Thrown::Exit(_) => Err(Thrown::Unsupported(
                 "reading a value that is not a caught error".to_owned(),
             )),
         }
@@ -405,7 +411,7 @@ impl Thrown {
             }
             Thrown::Error(error) if error.exact => Some(error.text.clone()),
             // A string's own text is read by [`Thrown::read`]: this is an error's.
-            Thrown::Error(_) | Thrown::String(_) | Thrown::Unsupported(_) => None,
+            Thrown::Error(_) | Thrown::String(_) | Thrown::Unsupported(_) | Thrown::Exit(_) => None,
         }
     }
 
@@ -448,7 +454,7 @@ impl Thrown {
                 .iter()
                 .map(|(key, inspected)| (*key, Shown::Inspected(inspected.clone())))
                 .collect(),
-            Thrown::String(_) | Thrown::Unsupported(_) => return None,
+            Thrown::String(_) | Thrown::Unsupported(_) | Thrown::Exit(_) => return None,
         };
         Some(Printed { header, entries })
     }
@@ -466,6 +472,7 @@ impl Thrown {
             ),
             Thrown::String(text) => format!("{text} (a string thrown instead of an Error)"),
             Thrown::Unsupported(what) => format!("nest-ultrafast does not support {what} yet"),
+            Thrown::Exit(status) => format!("the end of the process (status {status})"),
         }
     }
 
@@ -473,7 +480,7 @@ impl Thrown {
     pub fn reply(&self) -> (u16, Value) {
         match self {
             Thrown::Http { status, body, .. } => (*status, body.clone()),
-            Thrown::Error(_) | Thrown::String(_) | Thrown::Unsupported(_) => (
+            Thrown::Error(_) | Thrown::String(_) | Thrown::Unsupported(_) | Thrown::Exit(_) => (
                 500,
                 Value::object(vec![
                     ("statusCode", Value::Number(500.0)),

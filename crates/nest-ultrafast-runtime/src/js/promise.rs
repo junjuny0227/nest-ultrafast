@@ -57,9 +57,13 @@ fn enqueue(job: Job) {
 }
 
 /// Runs queued jobs, and the jobs they queue, until the queue is empty: what Node does
-/// after the JavaScript of one event-loop callback returns.
+/// after the JavaScript of one event-loop callback returns. None once the process ends
+/// ([`crate::boot::exiting`]): Node runs no JavaScript after `process.exit()`.
 pub fn run_microtasks() {
     loop {
+        if crate::boot::exiting().is_some() {
+            return;
+        }
         let job = lock(&MICROTASKS).pop_front();
         match job {
             Some(job) => job(),
@@ -256,8 +260,8 @@ pub fn promise_all_settled(iterable: &Value) -> Value {
                 Ok(value) => {
                     Value::object(vec![("status", Value::str("fulfilled")), ("value", value)])
                 }
-                Err(Thrown::Unsupported(what)) => {
-                    result.settle(Err(Thrown::Unsupported(what)));
+                Err(thrown) if !thrown.catchable() => {
+                    result.settle(Err(thrown));
                     return;
                 }
                 Err(Thrown::String(text)) => Value::object(vec![

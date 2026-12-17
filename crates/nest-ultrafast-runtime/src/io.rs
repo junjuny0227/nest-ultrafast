@@ -89,11 +89,12 @@ pub fn anything_pending() -> bool {
     pending() || timers::pending()
 }
 
-/// Waits, without the realm, until `promise` has settled or nothing can settle it any
-/// more; the realm is held again when this returns. `_realm` is the caller's hold of
-/// it (the thread may hold it more than once: [`crate::realm::released`]).
+/// Waits, without the realm, until `promise` has settled, nothing can settle it any more
+/// or the process ends ([`crate::boot::exiting`]); the realm is held again when this
+/// returns. `_realm` is the caller's hold of it (the thread may hold it more than once:
+/// [`crate::realm::released`]).
 pub fn wait(promise: &Arc<Promise>, _realm: &mut Option<crate::realm::Guard>) {
-    while promise.result().is_none() && anything_pending() {
+    while promise.result().is_none() && anything_pending() && crate::boot::exiting().is_none() {
         crate::realm::released(|| {
             let sleep = || {
                 let count = pending_count();

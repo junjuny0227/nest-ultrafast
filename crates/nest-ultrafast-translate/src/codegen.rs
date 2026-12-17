@@ -492,7 +492,7 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     line(w, "        Err(error) => {");
     line(
         w,
-        "            nest_ultrafast_runtime::boot::create_failed(&error.message);",
+        "            if let nest_ultrafast_runtime::boot::Zone::Ended = nest_ultrafast_runtime::boot::create_failed(&error.message) { return ExitCode::FAILURE; }",
     );
     line(
         w,
@@ -527,6 +527,12 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         }
         line(w, "    })() {");
         line(w, "        Ok(value) => value,");
+        // A method of the application threw in Nest's `ExceptionsZone`: its lines are
+        // written, the process ends.
+        line(
+            w,
+            "        Err(Thrown::Exit(status)) => return ExitCode::from(status),",
+        );
         line(w, "        Err(thrown) => {");
         line(
             w,

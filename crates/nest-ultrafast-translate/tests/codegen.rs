@@ -276,7 +276,7 @@ fn main() -> ExitCode {
     let container = match Container::create(&graph, code) {
         Ok(container) => container,
         Err(error) => {
-            nest_ultrafast_runtime::boot::create_failed(&error.message);
+            if let nest_ultrafast_runtime::boot::Zone::Ended = nest_ultrafast_runtime::boot::create_failed(&error.message) { return ExitCode::FAILURE; }
             eprintln!("nest-ultrafast: {}", error.message);
             return ExitCode::FAILURE;
         }
