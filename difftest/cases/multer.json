@@ -44,6 +44,22 @@
   }
  },
  {
+  "name": "defaults: storage: memoryStorage() of multer is the default storage",
+  "method": "POST",
+  "path": "/defaults/memory",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "m.txt",
+     "type": "text/plain",
+     "content": "in memory"
+    }
+   ]
+  }
+ },
+ {
   "name": "defaults: no file: @UploadedFile() is undefined, the body is still parsed",
   "method": "POST",
   "path": "/defaults/single",

@@ -19,8 +19,9 @@
 import ts from 'typescript';
 
 import { compileExpression } from '../handler.mjs';
+import { packageExport } from '../symbols.mjs';
 import { installedBefore } from '../versions.mjs';
-import { Problem, literal, objectEntries, unwrap } from './values.mjs';
+import { Problem, followConst, literal, objectEntries, unwrap } from './values.mjs';
 
 const SPECIFIER = '@nestjs/platform-express';
 /** The token of the module's options (`files.constants.js`). */
@@ -246,6 +247,17 @@ function readInterceptor(context, call, name) {
   };
 }
 
+/** `memoryStorage()` (or `multer.memoryStorage()`) of multer, without arguments. */
+function isMemoryStorage(project, node) {
+  const call = unwrap(node);
+  if (!ts.isCallExpression(call) || call.arguments.length > 0) return false;
+  const callee = unwrap(call.expression);
+  const name = ts.isIdentifier(callee) ? callee : ts.isPropertyAccessExpression(callee) ? callee.name : null;
+  if (!name || name.text !== 'memoryStorage') return false;
+  const found = packageExport(project.checker, callee, ['multer', '@types/multer']);
+  return found?.name === 'memoryStorage';
+}
+
 /** A number as JSON: `NaN`, `Infinity` and `-Infinity` as their text. */
 function encodeNumber(value) {
   return Number.isFinite(value) ? value : String(value);
@@ -259,7 +271,8 @@ function constantNumber(project, node) {
   const value = literal(project, node);
   if (typeof value === 'number') return value;
   if (value === null || value === undefined) return value === null ? null : undefined;
-  const inner = unwrap(node);
+  const inner = unwrap(followConst(project.checker, node));
+  if (ts.isParenthesizedExpression(inner)) return constantNumber(project, inner.expression);
   if (ts.isBinaryExpression(inner)) {
     const left = constantNumber(project, inner.left);
     const right = constantNumber(project, inner.right);
@@ -294,7 +307,9 @@ function readLocalOptions(context, node, name) {
   const out = {};
   let ok = true;
   for (const { key, keyNode, node: value } of entries) {
-    if (Object.hasOwn(REFUSED, key)) {
+    if (key === 'storage' && isMemoryStorage(project, value)) {
+      // multer's default: `memoryStorage()` of multer, written out.
+    } else if (Object.hasOwn(REFUSED, key)) {
       if (!isNullish(project, value)) {
         report(keyNode, REFUSED[key]);
         ok = false;

@@ -1,6 +1,7 @@
 import { Body, Controller, Post, Req, UploadedFile, UploadedFiles, UseInterceptors } from '@nestjs/common';
 import { AnyFilesInterceptor, FileInterceptor, NoFilesInterceptor } from '@nestjs/platform-express';
 import type { Request } from 'express';
+import { memoryStorage } from 'multer';
 import { describe } from './describe';
 
 @Controller('defaults')
@@ -29,6 +30,13 @@ export class DefaultsController {
   @UseInterceptors(FileInterceptor('file'))
   raw(@UploadedFile() file: Express.Multer.File) {
     return file;
+  }
+
+  // multer's default storage, written out.
+  @Post('memory')
+  @UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
+  memory(@UploadedFile() file: Express.Multer.File) {
+    return describe(file);
   }
 
   // Without an interceptor nothing parses the multipart body.
