@@ -23,11 +23,14 @@ if (!values.cases || !values.app || !values.nest) {
 }
 
 // node:http, not fetch: fetch adds headers of its own (Cache-Control: no-cache next to an
-// If-None-Match), and the cases must reach both servers exactly as written.
+// If-None-Match), and the cases must reach both servers exactly as written. The path is
+// sent as the raw request target (as difftest/lib.mjs does), so an absolute-form case
+// such as `http://127.0.0.1?x=1` still goes to the server under test.
 function send(base, { method, path, headers = {}, body }) {
   const payload = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+  const { hostname, port } = new URL(base);
   return new Promise((done, failed) => {
-    const request = http.request(new URL(path, base), { method, headers }, (response) => {
+    const request = http.request({ host: hostname, port, method, path, headers, agent: false }, (response) => {
       const chunks = [];
       response.on('data', (chunk) => chunks.push(chunk));
       response.on('end', () => done({ status: response.statusCode, type: response.headers['content-type'] ?? null, body: Buffer.concat(chunks).toString('utf8') }));
