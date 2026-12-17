@@ -1466,12 +1466,22 @@ application's own logger, Nest's `ExceptionHandler` entry of a start the Excepti
 ends is the binary's own line, as M15's `ExceptionsHandler` line is. A request target with
 a `#` fragment or in absolute-form (`GET http://host/path`, sent only by proxies and raw
 clients, never by browsers, `curl` or `fetch()`) reaches the application as its path and
-query alone, since the HTTP layer (hyper) drops the rest before any code runs: `req.url`,
-the text of Nest's 404 (`Cannot GET /nope#x`), Swagger UI's page for `/docs#/` and, from
+query alone, since the HTTP layer (hyper) drops the fragment before any code runs:
+`req.url`, the text of Nest's 404 (`Cannot GET /nope#x`), the `Location` of a static
+directory redirect for a target with a fragment (`/static/docs/#x` in Node,
+`/static/docs/` in the binary) or an absolute-form target with user info, a host holding
+`%`, `'` or `;`, or a backslash in the path (Node's `url.parse()` reads those
+differently and routes another path), Swagger UI's page for `/docs#/` and, from
 `@nestjs/platform-express` 12.7.0, the 404 that `serveFiles()` gives a static or
 swagger-ui-dist file whose fragment is not in plain form (`/docs/swagger-ui.css#/..`)
 differ from Node's; routing and everything read through `parseurl` (`req.path`,
-`req.query`, parameters) are the same.
+`req.query`, parameters) are the same for other targets, and a static directory redirect
+keeps an absolute-form target's scheme and host as Node does. A raw `<` or `>` in the
+request target, a backtick in its path or a `"` in its query (curl sends them as typed,
+browsers percent-encode them) gets an empty `400` from the binary where Node routes the
+request, since hyper refuses those bytes; a raw control or non-ASCII byte gets `400` from
+both, with `Content-Length: 0` from the binary only (all releases,
+[known differences](docs/diagnostics.md#known-differences)).
 
 ### Differential test
 
@@ -2251,6 +2261,10 @@ the 39 official samples (10 pass `check`).**
 
 Also open:
 
+- The HTTP layer: request-target bytes Node's parser accepts and hyper refuses (a raw
+  `<`, `>`, a backtick in the path, a `"` in the query) answer an empty `400` instead of
+  being routed ([known differences](docs/diagnostics.md#known-differences)); accepting
+  them means handling the request line in front of hyper.
 - What M16 left: `validate` of `ConfigModule.forRoot()` as application code (it needs
   `@nestjs/config`'s validated-environment layers), a pure Swagger option function such
   as siftgate's `operationIdFactory` (accepted only if two build-time runs agree), the

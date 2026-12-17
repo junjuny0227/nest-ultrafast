@@ -2238,13 +2238,29 @@ the source code does not show it:
   either: hyper parses the target with the `http` crate, which drops everything from `#`
   on (`PathAndQuery::from_shared`) before any of the binary's code runs, and hyper keeps
   no copy of the raw request line, so a fragment can be neither reproduced nor detected
-  and refused. The binary's `req.url` is the path and query alone. Routing, `req.path`,
-  `req.query`, route parameters, statics and Swagger's files answer the same, since
-  Express reads them with `parseurl`, which leaves the fragment, scheme and host out as
-  well. What differs, measured at `@nestjs/platform-express` 12.6.3 and 12.7.2 in both
-  modes: `req.url` and `req.originalUrl` read by the application (`@Req()`); the message
-  of Nest's 404 (`Cannot GET /nope#x` and `Cannot GET http://127.0.0.1/nope` in Node,
-  `Cannot GET /nope` in the binary); Swagger UI's page for `/docs#/` and `/docs/#x` (Nest
+  and refused. The binary's `req.url` is the path and query alone. hyper does keep the
+  scheme and host of an absolute-form target, so a static directory redirect rebuilds
+  them as serve-static does (`url.format()` of Node's `url.parse()`: scheme and host in
+  lower case, an empty port dropped, `url.parse()`'s escapes in the path and query;
+  `http://127.0.0.1/static/docs` -> `Location: http://127.0.0.1/static/docs/` in both).
+  Routing, `req.path`, `req.query`, route parameters, statics and Swagger's files answer
+  the same for a target in origin-form and for an absolute-form target with a plain host
+  and path, since Express reads them with `parseurl`, which leaves the fragment, scheme
+  and host out as well. What differs, measured at `@nestjs/platform-express` 12.6.3 and
+  12.7.2 in both modes (the redirect rows at 12.6.3, engine, and the redirect cases of
+  the express-settings difftest app in both modes): `req.url` and `req.originalUrl` read
+  by the application (`@Req()`); the message of Nest's 404 (`Cannot GET /nope#x` and
+  `Cannot GET http://127.0.0.1/nope` in Node, `Cannot GET /nope` in the binary); the
+  `Location` and body of a static directory redirect for a target with a fragment
+  (`/static/docs#x` and `/static/docs?a=1#x`: Node `/static/docs/#x` and
+  `/static/docs/?a=1#x`, the binary `/static/docs/` and `/static/docs/?a=1`); an
+  absolute-form target with user info (`http://u:p@h/static/docs`: Node keeps `u:p@` in
+  the redirect's `Location`, the binary sends `/static/docs/`), with a host holding `%`,
+  `'` or `;` (Node's `url.parse()` moves the rest of such a host into the path and routes
+  that path, a 404 here; the binary routes the path it got, a 301, and hyper refuses a
+  `%` in the host with an empty 400), or with a backslash in the path (Node reads it as
+  `/`, so `http://h/static\docs` redirects to `http://h/static/docs/`; the binary answers
+  404); Swagger UI's page for `/docs#/` and `/docs/#x` (Nest
   picks the page whose links start with `./docs/` by whether the target, fragment
   included, ends with `/`, so the two get each other's page); and, from
   `@nestjs/platform-express` 12.7.0, a static file or swagger-ui-dist file whose fragment
@@ -2253,6 +2269,22 @@ the source code does not show it:
   binary serves the file (a plain fragment, `#x`, is served by both). Browsers, `curl` and
   `fetch()` never send a fragment, and absolute-form targets come only from proxies; a
   raw client (Node's `http.request()` with such a `path`) can send both.
+
+- **Request-target bytes Node accepts and hyper refuses.** Node's HTTP parser (llhttp)
+  accepts some raw bytes in the request target that hyper, through the `http` crate's
+  URI parser, refuses before any of the binary's code runs. The binary then answers
+  `400 Bad Request` with an empty body and `Content-Length: 0` where Node routes the
+  request: a raw `<` or `>` anywhere in the target, a backtick in the path, and a `"` in
+  the query (`GET /whoami?x="` and `/api/cats?x="a"`: Node 200, the binary 400;
+  `GET /docs/<x>`: Nest's 404, the binary 400). A raw `"` in the path, a backtick in the
+  query and `{`, `}`, `|`, `\`, `^`, `[`, `]` anywhere are accepted by both and answer the
+  same. A raw control byte (0x01, tab, 0x7F) or a non-ASCII byte (0x80 to 0xFF) gets
+  `400` from both, but the binary adds `Content-Length: 0`, which Node's 400 leaves out.
+  Measured at `@nestjs/platform-express` 12.6.3 (engine, Node 26.15.0) and at 12.5.0 and
+  12.7.2 in both modes; every release differs so, since the binary has had its HTTP
+  layer. Browsers percent-encode these bytes before they send a request; `curl` sends
+  them raw as typed (`curl 'http://h/api/cats?x="a"'`). Accepting them means handling
+  the request line in front of hyper, an HTTP-layer item on the roadmap.
 
 - **Swagger UI's files carry the build machine's dates.** The binary serves
   swagger-ui-dist's files as they were when it was built, with the size and modification
