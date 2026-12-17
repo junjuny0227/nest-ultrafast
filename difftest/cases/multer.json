@@ -1,0 +1,1414 @@
+[
+ {
+  "name": "defaults: one file and text fields",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "name",
+     "content": "test"
+    },
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "hi there"
+    },
+    {
+     "name": "tags[]",
+     "content": "x"
+    },
+    {
+     "name": "tags[]",
+     "content": "y"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: the file object as JSON, Buffer included",
+  "method": "POST",
+  "path": "/defaults/raw",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "raw.bin",
+     "type": "application/octet-stream",
+     "content": "é\u0000z"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: no file: @UploadedFile() is undefined, the body is still parsed",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "name",
+     "content": "only"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: an empty multipart body (closing boundary only)",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": []
+  }
+ },
+ {
+  "name": "defaults: a file part without a filename is a text field",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "content": "not a file"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a filename of \"\" is skipped",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "headers": "Content-Disposition: form-data; name=\"file\"; filename=\"\"\r\n",
+     "content": "skip me"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: the filename's UTF-8 bytes are read as latin1",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "résumé ✓.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: filename* (RFC 5987) is decoded as its charset says",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "headers": "Content-Disposition: form-data; name=\"file\"; filename*=utf-8''r%C3%A9sum%C3%A9%20%E2%9C%93.txt\r\nContent-Type: text/plain\r\n",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a path in the filename is cut to its basename",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "dir/sub\\\\name.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a field with a charset",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "headers": "Content-Disposition: form-data; name=\"t\"\r\nContent-Type: text/plain; charset=latin1\r\n",
+     "content": "é"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: Content-Transfer-Encoding is reported, not applied",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "headers": "Content-Disposition: form-data; name=\"file\"; filename=\"b.txt\"\r\nContent-Transfer-Encoding: base64\r\n",
+     "content": "aGVsbG8="
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a second file for FileInterceptor: Unexpected file field",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "file",
+     "filename": "b.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a file in another field: Unexpected file field - other",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "other",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: nested and array fields (append-field)",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a[b][c]",
+     "content": "1"
+    },
+    {
+     "name": "a[b][d]",
+     "content": "2"
+    },
+    {
+     "name": "list[]",
+     "content": "x"
+    },
+    {
+     "name": "list[]",
+     "content": "y"
+    },
+    {
+     "name": "idx[2]",
+     "content": "two"
+    },
+    {
+     "name": "idx[0]",
+     "content": "zero"
+    },
+    {
+     "name": "plain",
+     "content": "p"
+    },
+    {
+     "name": "plain",
+     "content": "q"
+    },
+    {
+     "name": "obj[x]",
+     "content": "1"
+    },
+    {
+     "name": "obj",
+     "content": "scalar"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: sparse indexes are closed (closeArrayGaps)",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "g[5]",
+     "content": "five"
+    },
+    {
+     "name": "g[1]",
+     "content": "one"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: an index past the default fieldArrayIndexLimit (1000)",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "g[1001]",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: an index at the limit",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "g[1000]",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: __proto__ in a field name: Invalid field name (12.6.1+)",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "__proto__[polluted]",
+     "content": "yes"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: constructor[prototype] in a field name",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "constructor[prototype][x]",
+     "content": "yes"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: constructor as a plain key is allowed",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "constructor",
+     "content": "c"
+    },
+    {
+     "name": "toString",
+     "content": "s"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a malformed field name stays a key as written",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a[",
+     "content": "1"
+    },
+    {
+     "name": "[x]",
+     "content": "2"
+    },
+    {
+     "name": "a[]b",
+     "content": "3"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: nesting 32 deep is the 12.6.x default limit",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "n[a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a][a]",
+     "content": "deep"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: a field without a name: Field name missing",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "headers": "Content-Disposition: form-data\r\n",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: NoFilesInterceptor and a file: Unexpected file field",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "f",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: AnyFilesInterceptor takes every file, in order",
+  "method": "POST",
+  "path": "/defaults/any",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "x",
+     "filename": "1.txt",
+     "type": "text/plain",
+     "content": "one"
+    },
+    {
+     "name": "k",
+     "content": "v"
+    },
+    {
+     "name": "y",
+     "filename": "2.txt",
+     "type": "text/plain",
+     "content": "two"
+    },
+    {
+     "name": "x",
+     "filename": "3.txt",
+     "type": "image/png",
+     "content": "three"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: no interceptor: nothing is parsed",
+  "method": "POST",
+  "path": "/defaults/none",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "k",
+     "content": "v"
+    }
+   ]
+  }
+ },
+ {
+  "name": "defaults: the request object after multer",
+  "method": "POST",
+  "path": "/defaults/request",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "req.txt",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "k",
+     "content": "v"
+    }
+   ]
+  }
+ },
+ {
+  "name": "errors: multipart without a boundary: 400 Multipart: Boundary not found",
+  "method": "POST",
+  "path": "/defaults/single",
+  "body": "x",
+  "headers": {
+   "content-type": "multipart/form-data"
+  }
+ },
+ {
+  "name": "errors: multipart/mixed is no form: 415",
+  "method": "POST",
+  "path": "/defaults/single",
+  "body": "x",
+  "headers": {
+   "content-type": "multipart/mixed; boundary=x"
+  }
+ },
+ {
+  "name": "errors: a truncated body: Multipart: Unexpected end of form",
+  "method": "POST",
+  "path": "/defaults/single",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "partial"
+    }
+   ],
+   "close": false
+  }
+ },
+ {
+  "name": "errors: a malformed part header",
+  "method": "POST",
+  "path": "/defaults/single",
+  "body": "------nu\r\nBad Header\r\n\r\nx\r\n------nu--\r\n",
+  "headers": {
+   "content-type": "multipart/form-data; boundary=----nu"
+  }
+ },
+ {
+  "name": "errors: JSON is not multipart: multer passes, the JSON body parser ran",
+  "method": "POST",
+  "path": "/defaults/single",
+  "body": "{\"name\":\"json\"}",
+  "headers": {
+   "content-type": "application/json"
+  }
+ },
+ {
+  "name": "errors: urlencoded is not multipart",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "body": "a=1&b=2",
+  "headers": {
+   "content-type": "application/x-www-form-urlencoded"
+  }
+ },
+ {
+  "name": "errors: no body at all",
+  "method": "POST",
+  "path": "/defaults/fields"
+ },
+ {
+  "name": "errors: a multipart type with parameters that do not parse: not multipart for type-is",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "body": "x",
+  "headers": {
+   "content-type": "multipart/form-data; boundary"
+  }
+ },
+ {
+  "name": "errors: preamble and epilogue are ignored",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a",
+     "content": "1"
+    }
+   ],
+   "preamble": "preamble text\r\n",
+   "epilogue": "trailing junk"
+  }
+ },
+ {
+  "name": "errors: LF-only line ends are a malformed header block",
+  "method": "POST",
+  "path": "/defaults/fields",
+  "body": "------nu\nContent-Disposition: form-data; name=\"a\"\n\nv\n------nu--\n",
+  "headers": {
+   "content-type": "multipart/form-data; boundary=----nu"
+  }
+ },
+ {
+  "name": "uploads: a file within the module's fileSize (16)",
+  "method": "POST",
+  "path": "/uploads/one",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "ok.txt",
+     "type": "text/plain",
+     "content": "sixteen bytes!!!"
+    },
+    {
+     "name": "x",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: one byte over fileSize: 413 File too large",
+  "method": "POST",
+  "path": "/uploads/one",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "big.txt",
+     "type": "text/plain",
+     "content": "seventeen bytes!!"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: too many files for the module (files: 3)",
+  "method": "POST",
+  "path": "/uploads/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "i.xml",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "attachment",
+     "filename": "1",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "attachment",
+     "filename": "2",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "attachment",
+     "filename": "3",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: too many fields (fields: 4)",
+  "method": "POST",
+  "path": "/uploads/one",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a",
+     "content": "1"
+    },
+    {
+     "name": "b",
+     "content": "2"
+    },
+    {
+     "name": "c",
+     "content": "3"
+    },
+    {
+     "name": "d",
+     "content": "4"
+    },
+    {
+     "name": "e",
+     "content": "5"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: a field value over fieldSize (12)",
+  "method": "POST",
+  "path": "/uploads/one",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "long",
+     "content": "thirteen char"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: a field name over fieldNameSize (20)",
+  "method": "POST",
+  "path": "/uploads/one",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a_very_long_field_name",
+     "content": "x"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: FilesInterceptor with maxCount 2",
+  "method": "POST",
+  "path": "/uploads/two",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "1.txt",
+     "type": "text/plain",
+     "content": "a"
+    },
+    {
+     "name": "files",
+     "filename": "2.txt",
+     "type": "text/plain",
+     "content": "b"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: a third file: Unexpected file field - files",
+  "method": "POST",
+  "path": "/uploads/two",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "1.txt",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "files",
+     "filename": "2.txt",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "files",
+     "filename": "3.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: FileFieldsInterceptor (e-invoice-eu's form)",
+  "method": "POST",
+  "path": "/uploads/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "inv.xml",
+     "type": "application/xml",
+     "content": "<x/>"
+    },
+    {
+     "name": "attachment",
+     "filename": "a.pdf",
+     "type": "text/plain",
+     "content": "A"
+    },
+    {
+     "name": "attachmentID",
+     "content": "one"
+    },
+    {
+     "name": "lang",
+     "content": "de"
+    },
+    {
+     "name": "attachment",
+     "filename": "b.pdf",
+     "type": "text/plain",
+     "content": "BB"
+    },
+    {
+     "name": "attachmentID",
+     "content": "two"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: one attachment id is a string, wrapped by the handler",
+  "method": "POST",
+  "path": "/uploads/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "inv.xml",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "attachment",
+     "filename": "a.pdf",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "attachmentID",
+     "content": "solo"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: a second invoice: Unexpected file field - invoice",
+  "method": "POST",
+  "path": "/uploads/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "invoice",
+     "filename": "1.xml",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "invoice",
+     "filename": "2.xml",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: no invoice: the handler's 400",
+  "method": "POST",
+  "path": "/uploads/fields",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "attachment",
+     "filename": "a.pdf",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: the interceptor's own fileSize (4) over the module's",
+  "method": "POST",
+  "path": "/uploads/small",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "s.txt",
+     "type": "text/plain",
+     "content": "12345"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: within the interceptor's fileSize; its fields: undefined keeps the module's",
+  "method": "POST",
+  "path": "/uploads/small",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "s.txt",
+     "type": "text/plain",
+     "content": "1234"
+    },
+    {
+     "name": "a",
+     "content": "1"
+    },
+    {
+     "name": "b",
+     "content": "2"
+    },
+    {
+     "name": "c",
+     "content": "3"
+    },
+    {
+     "name": "d",
+     "content": "4"
+    },
+    {
+     "name": "e",
+     "content": "5"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: preservePath keeps the path",
+  "method": "POST",
+  "path": "/uploads/paths",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "dir/sub/name.txt",
+     "type": "text/plain",
+     "content": "hello"
+    },
+    {
+     "name": "files",
+     "filename": "C:\\\\x\\\\y.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "uploads: defParamCharset utf8 reads the filename as UTF-8",
+  "method": "POST",
+  "path": "/uploads/utf8",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "résumé.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "limited: within the factory's limits",
+  "method": "POST",
+  "path": "/limited",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a",
+     "filename": "1.txt",
+     "type": "text/plain",
+     "content": "0123456789"
+    },
+    {
+     "name": "k",
+     "content": "v"
+    }
+   ]
+  }
+ },
+ {
+  "name": "limited: over the factory's fileSize (10)",
+  "method": "POST",
+  "path": "/limited",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a",
+     "filename": "1.txt",
+     "type": "text/plain",
+     "content": "01234567890"
+    }
+   ]
+  }
+ },
+ {
+  "name": "limited: over the factory's parts (4): Too many parts",
+  "method": "POST",
+  "path": "/limited",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a",
+     "content": "1"
+    },
+    {
+     "name": "b",
+     "content": "2"
+    },
+    {
+     "name": "c",
+     "content": "3"
+    },
+    {
+     "name": "d",
+     "content": "4"
+    },
+    {
+     "name": "e",
+     "content": "5"
+    }
+   ]
+  }
+ },
+ {
+  "name": "limited: fieldNestingDepth 2",
+  "method": "POST",
+  "path": "/limited",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a[b][c]",
+     "content": "deep enough"
+    }
+   ]
+  }
+ },
+ {
+  "name": "limited: nesting over 2: Field name nesting too deep - a[b][c][d]",
+  "method": "POST",
+  "path": "/limited",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a[b][c][d]",
+     "content": "too deep"
+    }
+   ]
+  }
+ },
+ {
+  "name": "limited: fieldArrayIndexLimit 3",
+  "method": "POST",
+  "path": "/limited",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "x[4]",
+     "content": "over"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: ParseFilePipe by class: a file passes",
+  "method": "POST",
+  "path": "/pipes/required",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "hello"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: ParseFilePipe by class: no file: 400 File is required",
+  "method": "POST",
+  "path": "/pipes/required",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "x",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: ParseFilePipe by class: no body at all",
+  "method": "POST",
+  "path": "/pipes/required"
+ },
+ {
+  "name": "pipes: MaxFileSizeValidator: within",
+  "method": "POST",
+  "path": "/pipes/size",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "1234"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: MaxFileSizeValidator: size equal to maxSize fails, the size in the message",
+  "method": "POST",
+  "path": "/pipes/size",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "12345"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: MaxFileSizeValidator: an empty file passes (size 0 < 5)",
+  "method": "POST",
+  "path": "/pipes/size",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "e.txt",
+     "type": "text/plain",
+     "content": ""
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: fileIsRequired false: no file passes",
+  "method": "POST",
+  "path": "/pipes/size",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": []
+  }
+ },
+ {
+  "name": "pipes: message and errorHttpStatusCode 422",
+  "method": "POST",
+  "path": "/pipes/size-message",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "type": "text/plain",
+     "content": "123456"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: required with a status of 422",
+  "method": "POST",
+  "path": "/pipes/size-message",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": []
+  }
+ },
+ {
+  "name": "pipes: FileTypeValidator alternatives: image/png passes",
+  "method": "POST",
+  "path": "/pipes/type",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "p.png",
+     "type": "image/png",
+     "content": "png"
+    },
+    {
+     "name": "k",
+     "content": "v"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: FileTypeValidator: text/plain fails with 415",
+  "method": "POST",
+  "path": "/pipes/type",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "t.txt",
+     "type": "text/plain",
+     "content": "text"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: FileTypeValidator then MaxFileSizeValidator: the second fails",
+  "method": "POST",
+  "path": "/pipes/type",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "p.jpg",
+     "type": "image/jpeg",
+     "content": "123456789"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: a type that only contains the pattern: image/jpeg2 is not image/jpeg",
+  "method": "POST",
+  "path": "/pipes/type",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "p.jpg",
+     "type": "image/jpeg2",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: a type with the pattern inside: x-image/png matches",
+  "method": "POST",
+  "path": "/pipes/type",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "p.png",
+     "type": "x-image/png",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: errorMessage of FileTypeValidator",
+  "method": "POST",
+  "path": "/pipes/type-message",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "p.png",
+     "type": "image/png",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: \"text/.\" matches text/x",
+  "method": "POST",
+  "path": "/pipes/type-message",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "x.x",
+     "type": "text/x",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: \"text/.\" is no word boundary match for text/xy",
+  "method": "POST",
+  "path": "/pipes/type-message",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "x.x",
+     "type": "text/xy",
+     "content": "1"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: files: each passes",
+  "method": "POST",
+  "path": "/pipes/many",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "1",
+     "type": "text/plain",
+     "content": "a"
+    },
+    {
+     "name": "files",
+     "filename": "2",
+     "type": "text/plain",
+     "content": "bb"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: files: the second fails",
+  "method": "POST",
+  "path": "/pipes/many",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "files",
+     "filename": "1",
+     "type": "text/plain",
+     "content": "a"
+    },
+    {
+     "name": "files",
+     "filename": "2",
+     "type": "text/plain",
+     "content": "bbbbb"
+    },
+    {
+     "name": "files",
+     "filename": "3",
+     "type": "text/plain",
+     "content": "ccccccc"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: files: none: File is required",
+  "method": "POST",
+  "path": "/pipes/many",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": []
+  }
+ },
+ {
+  "name": "pipes: files by field (12.6: the object is one file to the validators): fails",
+  "method": "POST",
+  "path": "/pipes/by-field",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "a",
+     "filename": "1",
+     "type": "text/plain",
+     "content": "a"
+    },
+    {
+     "name": "b",
+     "filename": "2",
+     "type": "text/plain",
+     "content": "b"
+    }
+   ]
+  }
+ },
+ {
+  "name": "pipes: files by field: none is an empty object: no files",
+  "method": "POST",
+  "path": "/pipes/by-field",
+  "multipart": {
+   "boundary": "----nu",
+   "parts": [
+    {
+     "name": "k",
+     "content": "v"
+    }
+   ]
+  }
+ }
+]

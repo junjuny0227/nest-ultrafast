@@ -29,6 +29,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const IGNORED_HEADERS = new Set(['date', 'connection', 'keep-alive']);
 const STDOUT_SETTLE_MS = 100;
@@ -266,7 +267,48 @@ function combine(responses) {
   };
 }
 
-function requestOne(port, { method, path: target, headers = {}, body }) {
+/**
+ * A case's request body: `body` (a string), `bodyBase64`, or `multipart`, a
+ * `multipart/form-data` body built from `{ boundary, parts: [{ name, filename,
+ * type, content | contentBase64 | contentFile | fill: [byte, length], headers }],
+ * preamble, epilogue, close }`: each part `--boundary\r\n`, its headers (`headers`
+ * as written, else `Content-Disposition` from `name` and `filename` and `Content-Type`
+ * from `type`), a blank line and its content; then `--boundary--\r\n` unless `close`
+ * is false. `contentFile` is relative to difftest/.
+ */
+export function requestBody(testCase) {
+  if (testCase.bodyBase64 !== undefined) return Buffer.from(testCase.bodyBase64, 'base64');
+  const form = testCase.multipart;
+  if (!form) return testCase.body;
+  const chunks = [Buffer.from(form.preamble ?? '', 'latin1')];
+  for (const part of form.parts) {
+    chunks.push(Buffer.from(`--${form.boundary}\r\n`, 'latin1'));
+    if (part.headers !== undefined) {
+      chunks.push(Buffer.from(part.headers, 'utf8'));
+    } else {
+      const filename = part.filename === undefined ? '' : `; filename="${part.filename}"`;
+      chunks.push(Buffer.from(`Content-Disposition: form-data; name="${part.name}"${filename}\r\n`, 'utf8'));
+      if (part.type !== undefined) chunks.push(Buffer.from(`Content-Type: ${part.type}\r\n`, 'utf8'));
+    }
+    chunks.push(Buffer.from('\r\n', 'latin1'));
+    if (part.contentBase64 !== undefined) chunks.push(Buffer.from(part.contentBase64, 'base64'));
+    else if (part.contentFile !== undefined) chunks.push(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), part.contentFile)));
+    else if (part.fill !== undefined) chunks.push(Buffer.alloc(part.fill[1], part.fill[0]));
+    else chunks.push(Buffer.from(part.content ?? '', 'utf8'));
+    chunks.push(Buffer.from('\r\n', 'latin1'));
+  }
+  if (form.close !== false) chunks.push(Buffer.from(`--${form.boundary}--\r\n`, 'latin1'));
+  chunks.push(Buffer.from(form.epilogue ?? '', 'latin1'));
+  return Buffer.concat(chunks);
+}
+
+function requestOne(port, testCase) {
+  const { method, path: target } = testCase;
+  const body = requestBody(testCase);
+  const headers = { ...(testCase.headers ?? {}) };
+  if (testCase.multipart && !Object.keys(headers).some((h) => h.toLowerCase() === 'content-type')) {
+    headers['content-type'] = `multipart/form-data; boundary=${testCase.multipart.boundary}`;
+  }
   return new Promise((resolve, reject) => {
     const sentAt = Date.now();
     const req = http.request({ host: '127.0.0.1', port, method, path: target, headers, agent: false }, (res) => {

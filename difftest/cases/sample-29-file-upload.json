@@ -1,0 +1,238 @@
+[
+ {
+  "name": "GET / answers the service's object",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "e2e: a file upload: the body and the file's text",
+  "method": "POST",
+  "path": "/file",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "package.json",
+     "type": "application/json",
+     "content": "{\n  \"name\": \"file-upload\",\n  \"version\": \"1.0.0\",\n  \"description\": \"File uploads with FileInterceptor and ParseFilePipeBuilder validation\",\n  \"license\": \"MIT\",\n  \"scripts\": {\n    \"prebuild\": \"rimraf dist\",\n    \"build\": \"nest build\",\n    \"format\": \"prettier --write \\\"src/**/*.ts\\\" \\\"test/**/*.ts\\\"\",\n    \"start\": \"nest start\",\n    \"start:dev\": \"nest start --watch\",\n    \"start:debug\": \"nest start --debug --watch\",\n    \"start:prod\": \"node dist/main\",\n    \"lint\": \"oxlint src --fix\",\n    \"test\": \"vitest run --passWithNoTests\",\n    \"test:watch\": \"vitest\",\n    \"test:cov\": \"vitest run --coverage\",\n    \"test:debug\": \"vitest --inspect-brk --no-file-parallelism\",\n    \"test:e2e\": \"vitest run --config ./vitest.config.e2e.mts\"\n  },\n  \"dependencies\": {\n    \"@nestjs/common\": \"12.6.2\",\n    \"@nestjs/core\": \"12.6.2\",\n    \"@nestjs/platform-express\": \"12.6.2\",\n    \"class-transformer\": \"0.5.1\",\n    \"class-validator\": \"0.15.1\",\n    \"reflect-metadata\": \"0.2.2\",\n    \"rimraf\": \"6.1.4\",\n    \"rxjs\": \"7.8.2\"\n  },\n  \"devDependencies\": {\n    \"@nestjs/cli\": \"12.0.15\",\n    \"@nestjs/schematics\": \"12.0.16\",\n    \"@nestjs/testing\": \"12.6.2\",\n    \"@types/express\": \"5.0.6\",\n    \"@types/multer\": \"2.3.0\",\n    \"@types/node\": \"26.6.11\",\n    \"@types/supertest\": \"7.2.1\",\n    \"eslint-plugin-import\": \"2.32.0\",\n    \"oxlint\": \"1.95.0\",\n    \"prettier\": \"3.10.1\",\n    \"supertest\": \"7.3.2\",\n    \"ts-loader\": \"9.6.2\",\n    \"ts-node\": \"10.9.2\",\n    \"tsconfig-paths\": \"4.2.0\",\n    \"typescript\": \"5.9.3\",\n    \"vitest\": \"5.1.2\"\n  },\n  \"type\": \"module\"\n}\n"
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "e2e: a JPEG passes the jpeg type validation (the client's type, skipMagicNumbersValidation)",
+  "method": "POST",
+  "path": "/file/pass-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "nestjs.jpg",
+     "type": "image/jpeg",
+     "contentFile": "apps/sample-29-file-upload/resources/nestjs.jpg"
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "e2e: package.json fails the jpg type validation: 400",
+  "method": "POST",
+  "path": "/file/fail-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "package.json",
+     "type": "application/json",
+     "content": "{\n  \"name\": \"file-upload\",\n  \"version\": \"1.0.0\",\n  \"description\": \"File uploads with FileInterceptor and ParseFilePipeBuilder validation\",\n  \"license\": \"MIT\",\n  \"scripts\": {\n    \"prebuild\": \"rimraf dist\",\n    \"build\": \"nest build\",\n    \"format\": \"prettier --write \\\"src/**/*.ts\\\" \\\"test/**/*.ts\\\"\",\n    \"start\": \"nest start\",\n    \"start:dev\": \"nest start --watch\",\n    \"start:debug\": \"nest start --debug --watch\",\n    \"start:prod\": \"node dist/main\",\n    \"lint\": \"oxlint src --fix\",\n    \"test\": \"vitest run --passWithNoTests\",\n    \"test:watch\": \"vitest\",\n    \"test:cov\": \"vitest run --coverage\",\n    \"test:debug\": \"vitest --inspect-brk --no-file-parallelism\",\n    \"test:e2e\": \"vitest run --config ./vitest.config.e2e.mts\"\n  },\n  \"dependencies\": {\n    \"@nestjs/common\": \"12.6.2\",\n    \"@nestjs/core\": \"12.6.2\",\n    \"@nestjs/platform-express\": \"12.6.2\",\n    \"class-transformer\": \"0.5.1\",\n    \"class-validator\": \"0.15.1\",\n    \"reflect-metadata\": \"0.2.2\",\n    \"rimraf\": \"6.1.4\",\n    \"rxjs\": \"7.8.2\"\n  },\n  \"devDependencies\": {\n    \"@nestjs/cli\": \"12.0.15\",\n    \"@nestjs/schematics\": \"12.0.16\",\n    \"@nestjs/testing\": \"12.6.2\",\n    \"@types/express\": \"5.0.6\",\n    \"@types/multer\": \"2.3.0\",\n    \"@types/node\": \"26.6.11\",\n    \"@types/supertest\": \"7.2.1\",\n    \"eslint-plugin-import\": \"2.32.0\",\n    \"oxlint\": \"1.95.0\",\n    \"prettier\": \"3.10.1\",\n    \"supertest\": \"7.3.2\",\n    \"ts-loader\": \"9.6.2\",\n    \"ts-node\": \"10.9.2\",\n    \"tsconfig-paths\": \"4.2.0\",\n    \"typescript\": \"5.9.3\",\n    \"vitest\": \"5.1.2\"\n  },\n  \"type\": \"module\"\n}\n"
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "e2e: no file where one is required: 400 File is required",
+  "method": "POST",
+  "path": "/file/fail-validation"
+ },
+ {
+  "name": "e2e: no file where it is optional: 201 (fixes #10017)",
+  "method": "POST",
+  "path": "/file/pass-validation"
+ },
+ {
+  "name": "e2e: a file over the 1 MiB limit: 413",
+  "method": "POST",
+  "path": "/file",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "large.txt",
+     "type": "text/plain",
+     "fill": [
+      0,
+      1048577
+     ]
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a file of exactly 1 MiB is within the limit",
+  "method": "POST",
+  "path": "/file",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "exact.txt",
+     "type": "text/plain",
+     "fill": [
+      97,
+      1048576
+     ]
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "image/jpeg does not match \"jpg\"",
+  "method": "POST",
+  "path": "/file/fail-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "nestjs.jpg",
+     "type": "image/jpeg",
+     "contentFile": "apps/sample-29-file-upload/resources/nestjs.jpg"
+    }
+   ]
+  }
+ },
+ {
+  "name": "image/jpg matches \"jpg\"",
+  "method": "POST",
+  "path": "/file/fail-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "nestjs.jpg",
+     "type": "image/jpg",
+     "contentFile": "apps/sample-29-file-upload/resources/nestjs.jpg"
+    },
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a PNG type fails \"jpeg\" with the current type in the message",
+  "method": "POST",
+  "path": "/file/pass-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "nestjs.jpg",
+     "type": "image/png",
+     "contentFile": "apps/sample-29-file-upload/resources/nestjs.jpg"
+    }
+   ]
+  }
+ },
+ {
+  "name": "an empty multipart body: no file, an empty body",
+  "method": "POST",
+  "path": "/file/fail-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": []
+  }
+ },
+ {
+  "name": "only the text field: File is required",
+  "method": "POST",
+  "path": "/file/fail-validation",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "name",
+     "content": "test"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a file in another field: Unexpected file field - photo",
+  "method": "POST",
+  "path": "/file",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "photo",
+     "filename": "package.json",
+     "type": "application/json",
+     "content": "{\n  \"name\": \"file-upload\",\n  \"version\": \"1.0.0\",\n  \"description\": \"File uploads with FileInterceptor and ParseFilePipeBuilder validation\",\n  \"license\": \"MIT\",\n  \"scripts\": {\n    \"prebuild\": \"rimraf dist\",\n    \"build\": \"nest build\",\n    \"format\": \"prettier --write \\\"src/**/*.ts\\\" \\\"test/**/*.ts\\\"\",\n    \"start\": \"nest start\",\n    \"start:dev\": \"nest start --watch\",\n    \"start:debug\": \"nest start --debug --watch\",\n    \"start:prod\": \"node dist/main\",\n    \"lint\": \"oxlint src --fix\",\n    \"test\": \"vitest run --passWithNoTests\",\n    \"test:watch\": \"vitest\",\n    \"test:cov\": \"vitest run --coverage\",\n    \"test:debug\": \"vitest --inspect-brk --no-file-parallelism\",\n    \"test:e2e\": \"vitest run --config ./vitest.config.e2e.mts\"\n  },\n  \"dependencies\": {\n    \"@nestjs/common\": \"12.6.2\",\n    \"@nestjs/core\": \"12.6.2\",\n    \"@nestjs/platform-express\": \"12.6.2\",\n    \"class-transformer\": \"0.5.1\",\n    \"class-validator\": \"0.15.1\",\n    \"reflect-metadata\": \"0.2.2\",\n    \"rimraf\": \"6.1.4\",\n    \"rxjs\": \"7.8.2\"\n  },\n  \"devDependencies\": {\n    \"@nestjs/cli\": \"12.0.15\",\n    \"@nestjs/schematics\": \"12.0.16\",\n    \"@nestjs/testing\": \"12.6.2\",\n    \"@types/express\": \"5.0.6\",\n    \"@types/multer\": \"2.3.0\",\n    \"@types/node\": \"26.6.11\",\n    \"@types/supertest\": \"7.2.1\",\n    \"eslint-plugin-import\": \"2.32.0\",\n    \"oxlint\": \"1.95.0\",\n    \"prettier\": \"3.10.1\",\n    \"supertest\": \"7.3.2\",\n    \"ts-loader\": \"9.6.2\",\n    \"ts-node\": \"10.9.2\",\n    \"tsconfig-paths\": \"4.2.0\",\n    \"typescript\": \"5.9.3\",\n    \"vitest\": \"5.1.2\"\n  },\n  \"type\": \"module\"\n}\n"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a file without a type is text/plain",
+  "method": "POST",
+  "path": "/file",
+  "multipart": {
+   "boundary": "--------------------------nu29",
+   "parts": [
+    {
+     "name": "file",
+     "filename": "a.txt",
+     "content": "plain"
+    }
+   ]
+  }
+ },
+ {
+  "name": "a JSON body (not multipart): no file, the parsed body",
+  "method": "POST",
+  "path": "/file/pass-validation",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"json\"}"
+ }
+]

@@ -1,0 +1,24 @@
+{
+  "name": "multer-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: file uploads with @nestjs/platform-express's interceptors (FileInterceptor, FilesInterceptor, FileFieldsInterceptor, AnyFilesInterceptor, NoFilesInterceptor) over multer's memory storage, MulterModule.register() and registerAsync() limits, an interceptor's own limits, @UploadedFile()/@UploadedFiles(), req.body from text fields, and Nest's mapping of multer's and busboy's errors.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/multer": "2.3.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}
