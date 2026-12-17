@@ -1471,16 +1471,19 @@ query alone, since the HTTP layer (hyper) drops the fragment before any code run
 directory redirect for a target with a fragment (`/static/docs/#x` in Node,
 `/static/docs/` in the binary) or an absolute-form target with user info, a host holding
 `%`, `'` or `;`, or a backslash in the path (Node's `url.parse()` reads those
-differently and routes another path), Swagger UI's page for `/docs#/` and, from
+differently and routes another path), an absolute-form target whose port is not digits,
+whose authority holds `[`, `]`, `#` or a second `:`, or whose host is empty (Node and the
+binary route or refuse it differently), Swagger UI's page for `/docs#/` and, from
 `@nestjs/platform-express` 12.7.0, the 404 that `serveFiles()` gives a static or
 swagger-ui-dist file whose fragment is not in plain form (`/docs/swagger-ui.css#/..`)
 differ from Node's; routing and everything read through `parseurl` (`req.path`,
-`req.query`, parameters) are the same for other targets, and a static directory redirect
+`req.query`, parameters) are the same for other targets (a plain host, a digit or empty
+port; an empty path reads as `/`), and a static directory redirect
 keeps an absolute-form target's scheme and host as Node does. A raw `<` or `>` in the
 request target, a backtick in its path or a `"` in its query (curl sends them as typed,
 browsers percent-encode them) gets an empty `400` from the binary where Node routes the
-request, since hyper refuses those bytes; a raw control or non-ASCII byte gets `400` from
-both, with `Content-Length: 0` from the binary only (all releases,
+request, since hyper refuses those bytes; a raw control or non-ASCII byte (or, in an
+absolute-form authority, a printable byte both refuse) gets `400` from both, with `Content-Length: 0` from the binary only (all releases,
 [known differences](docs/diagnostics.md#known-differences)).
 
 ### Differential test

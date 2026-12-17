@@ -2244,9 +2244,10 @@ the source code does not show it:
   lower case, an empty port dropped, `url.parse()`'s escapes in the path and query;
   `http://127.0.0.1/static/docs` -> `Location: http://127.0.0.1/static/docs/` in both).
   Routing, `req.path`, `req.query`, route parameters, statics and Swagger's files answer
-  the same for a target in origin-form and for an absolute-form target with a plain host
-  and path, since Express reads them with `parseurl`, which leaves the fragment, scheme
-  and host out as well. What differs, measured at `@nestjs/platform-express` 12.6.3 and
+  the same for a target in origin-form and for an absolute-form target whose host is a
+  plain name or IP literal and whose port is empty or digits (an empty path reads as `/`,
+  `http://h?a=1` routes `/` in both), since Express reads them with `parseurl`, which
+  leaves the fragment, scheme and host out as well. What differs, measured at `@nestjs/platform-express` 12.6.3 and
   12.7.2 in both modes (the redirect rows at 12.6.3, engine, and the redirect cases of
   the express-settings difftest app in both modes): `req.url` and `req.originalUrl` read
   by the application (`@Req()`); the message of Nest's 404 (`Cannot GET /nope#x` and
@@ -2260,13 +2261,19 @@ the source code does not show it:
   that path, a 404 here; the binary routes the path it got, a 301, and hyper refuses a
   `%` in the host with an empty 400), or with a backslash in the path (Node reads it as
   `/`, so `http://h/static\docs` redirects to `http://h/static/docs/`; the binary answers
-  404); Swagger UI's page for `/docs#/` and `/docs/#x` (Nest
+  404); an absolute-form target whose port is not digits (`http://h:abc/...`: Node's
+  `url.parse()` throws and Node answers 404 `Cannot GET resource`, where the binary routes
+  the path), whose authority holds `[` or `]` outside an IPv6 literal or a second `:`
+  (Node 404 `Cannot GET resource`, the binary an empty 400), a `#` (Node 400, the binary
+  routes the path before it), or whose host is empty (`http:///path`: Node routes the
+  path, the binary an empty 400); Swagger UI's page for `/docs#/` and `/docs/#x` (Nest
   picks the page whose links start with `./docs/` by whether the target, fragment
   included, ends with `/`, so the two get each other's page); and, from
   `@nestjs/platform-express` 12.7.0, a static file or swagger-ui-dist file whose fragment
   makes the target non-plain (`/static/hello.txt#/../x`, `/docs/swagger-ui.css#/..`,
   `#%2D`): `serveFiles()` checks the target up to `?` only and answers 404, where the
-  binary serves the file (a plain fragment, `#x`, is served by both). Browsers, `curl` and
+  binary serves the file (or, for a directory such as `/static/docs#/..`, redirects it; a
+  plain fragment, `#x`, is served by both). Browsers, `curl` and
   `fetch()` never send a fragment, and absolute-form targets come only from proxies; a
   raw client (Node's `http.request()` with such a `path`) can send both.
 
@@ -2277,8 +2284,10 @@ the source code does not show it:
   request: a raw `<` or `>` anywhere in the target, a backtick in the path, and a `"` in
   the query (`GET /whoami?x="` and `/api/cats?x="a"`: Node 200, the binary 400;
   `GET /docs/<x>`: Nest's 404, the binary 400). A raw `"` in the path, a backtick in the
-  query and `{`, `}`, `|`, `\`, `^`, `[`, `]` anywhere are accepted by both and answer the
-  same. A raw control byte (0x01, tab, 0x7F) or a non-ASCII byte (0x80 to 0xFF) gets
+  query and `{`, `}`, `|`, `\`, `^`, `[`, `]` anywhere in the path or query are accepted by
+  both and answer the same. In the authority of an absolute-form target, `"`, `<`, `>`,
+  `\`, `^`, a backtick, `{`, `|` and `}` get `400` from both, with `Content-Length: 0`
+  from the binary only. A raw control byte (0x01, tab, 0x7F) or a non-ASCII byte (0x80 to 0xFF) gets
   `400` from both, but the binary adds `Content-Length: 0`, which Node's 400 leaves out.
   Measured at `@nestjs/platform-express` 12.6.3 (engine, Node 26.15.0) and at 12.5.0 and
   12.7.2 in both modes; every release differs so, since the binary has had its HTTP
