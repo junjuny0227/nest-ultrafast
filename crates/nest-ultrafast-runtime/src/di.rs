@@ -1427,7 +1427,7 @@ impl Code {
 #[derive(Debug)]
 pub struct CreateError {
     pub message: String,
-    pub thrown: Option<Thrown>,
+    pub thrown: Option<Box<Thrown>>,
 }
 
 impl From<String> for CreateError {
@@ -1541,7 +1541,7 @@ impl Container {
             };
             let made = made.map_err(|thrown| CreateError {
                 message: format!("creating {what} threw {}", thrown.report()),
-                thrown: Some(thrown),
+                thrown: Some(Box::new(thrown)),
             })?;
             instances.push(made);
         }
@@ -1554,7 +1554,7 @@ impl Container {
         )
         .map_err(|thrown| CreateError {
             message: format!("the application's logger threw {}", thrown.report()),
-            thrown: Some(thrown),
+            thrown: Some(Box::new(thrown)),
         })?;
         // What `DiscoveryService` finds, for the hooks that look for it.
         set_discovered(

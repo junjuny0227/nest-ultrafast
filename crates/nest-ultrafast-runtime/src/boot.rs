@@ -246,7 +246,9 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
         // or `create()` rejects with the error (`abortOnError: false`).
         Err(error) => {
             exceptions_zone(Some(&error.message))?;
-            return Err(error.thrown.unwrap_or_else(|| Thrown::error(error.message)));
+            return Err(error
+                .thrown
+                .map_or_else(|| Thrown::error(error.message), |thrown| *thrown));
         }
     };
     with(|state| {
