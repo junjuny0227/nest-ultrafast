@@ -239,17 +239,22 @@ fileIsRequired, errorHttpStatusCode })`, or `new ParseFilePipeBuilder()` with
 `addMaxSizeValidator({ ... })`, `addFileTypeValidator({ ... })` and `addValidator(new
 ...)` and then `build({ fileIsRequired, errorHttpStatusCode })`. The validators are
 `new MaxFileSizeValidator({ maxSize, message, errorMessage })` (a finite number, strings)
-and `new FileTypeValidator({ fileType, skipMagicNumbersValidation: true, errorMessage })`.
-Refused there, each at its node:
+and `new FileTypeValidator({ fileType, skipMagicNumbersValidation, fallbackToMimetype,
+overrideMimeType, errorMessage })` (booleans, a string). With
+`skipMagicNumbersValidation: true` it matches the type the client sent; without it (M16b)
+the type file-type 22.3.0 detects from the file's bytes (`fileTypeFromBuffer()`, ported
+to the runtime), falling back to the client's type with `fallbackToMimetype`, writing
+the detected type into `file.mimetype` (which the handler and later validators see) with
+`overrideMimeType`, and with Nest's messages for a detected type, nothing detected and
+the fallback. The file-type that `@nestjs/common` loads is checked at the validator
+([NU0010](#nu0010-unsupported-package-api-or-version)). Refused there, each at its node:
 
-- `FileTypeValidator` without `skipMagicNumbersValidation: true`: it detects the type
-  from the file's bytes with the file-type package (magic numbers for some 200 formats,
-  inflating ZIP and gzip members), which is not ported. With
-  `skipMagicNumbersValidation: true` it matches the type the client sent, which is.
-- a `fileType` that is a regular expression, or a string with characters other than
-  letters, digits, `/`, `-`, `_`, space, `.` and `|` (`String.prototype.match` reads it as
-  a regular expression; those are matched as it does, `.` as any character but a line
-  terminator, `|` as alternatives);
+- a `fileType` string with characters other than letters, digits, `/`, `-`, `_`, space,
+  `.` and `|` (`String.prototype.match` reads it as a regular expression; those are
+  matched as it does, `.` as any character but a line terminator, `|` as alternatives),
+  or a regular expression literal with flags or with more than those, `\/`, `\.` and
+  `^` or `$` at the ends of an alternative (`/^image\//` is read; it matches as
+  `new RegExp(fileType)` does, without the end-of-name rule of a string);
 - `errorMessage` or `message` as a function, `exceptionFactory`, a validator class of
   the application, and options a validator does not have.
 
@@ -1768,6 +1773,13 @@ class with `RATES[1].code`, so that rejection is needed, not only cautious.
 application uses `ValidationPipe`, the class-validator and class-transformer that
 `@nestjs/common` loads must be `>=0.15.1 <0.16.0` and `>=0.5.1 <0.6.0`, reported at the
 `new ValidationPipe()`; `ClassSerializerInterceptor` checks class-transformer alike.
+`FileTypeValidator` without `skipMagicNumbersValidation: true` (M16b) needs the file-type
+that `@nestjs/common` loads at exactly 22.3.0 (every supported `@nestjs/common` pins it,
+and each of its minors detects more: [why](architecture.md#version-policy)), with strtok3
+`>=10.8.0 <11.0.0`, token-types `>=6.2.0 <7.0.0`, @borewit/text-codec `>=0.2.3 <0.3.0`,
+@tokenizer/inflate `>=0.6.1 <0.7.0` and uint8array-extras `>=1.6.0 <2.0.0` as it loads
+them, reported at the `new FileTypeValidator()` or `addFileTypeValidator`; a missing
+file-type is reported there too (Nest would log a warning and detect nothing).
 Express's own dependencies are left to the [drift workflow](difftest.md#ci)
 ([why](architecture.md#version-policy)). From the tests in
 `crates/nest-ultrafast-cli/tests/build.rs` (scratch apps with one `package.json` changed):
