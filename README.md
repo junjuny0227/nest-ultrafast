@@ -163,11 +163,12 @@ supported range and runs the difftest in both modes, and since M16 its `floor` j
 the same at the oldest releases accepted (Nest 12.5.0, `@nestjs/swagger` 12.1.2)
 ([docs/difftest.md](docs/difftest.md#ci)).
 
-[The benchmark](#benchmark) compares real Nest on Node.js with both builds on four apps
-on one machine: the binaries start in 6 to 9 ms instead of 160 to 194 ms and idle at 3
-to 7 MiB instead of 99 to 107 MiB; throughput is 0.84 to 1.55 times Node's, and on the
-app with the most guards and interceptors per request they are no faster than Node.
-Method, every number and what they do not show: [bench/README.md](bench/README.md).
+[The benchmark](#benchmark) compares real Nest on Node.js with both builds on three apps
+that use PostgreSQL through Prisma and TypeORM, on one machine: the default build's
+12.3 MiB binary is ready in 18 to 19 ms instead of 233 to 247 ms and idles at 23 to 28 MiB
+instead of 107 to 133 MiB; throughput, bounded by the database on the same machine, is
+0.85 to 1.54 times Node's. Method, every number and what they do not show:
+[bench/README.md](bench/README.md).
 
 ## Contents
 
@@ -293,7 +294,8 @@ it starts, as Nest does.
 The build lowers the app's TypeScript to a program (LIR) and attaches it to a copy of the
 engine, the runtime plus a bytecode VM: no cargo runs, and the build takes about as long
 as the TypeScript frontend (0.72 s for `npm run build` above; 0.51 to 0.57 s for the four
-apps of the [benchmark](bench/README.md#build-time-and-size)). The output, here a
+apps of the [2026-12-13 benchmark](bench/README.md#earlier-run-the-http-suite-2026-12-13);
+0.64 to 0.75 s for the three database apps of [the current one](#benchmark)). The output, here a
 2,860,192-byte `dist/app`, needs neither Node.js nor `node_modules`.
 
 | `nest-ultrafast build` option | Meaning |
@@ -459,7 +461,7 @@ and compiled in `<app>/.nest-ultrafast/` (with its own `target/`) against the ru
 crate. Both builds come from one lowering, so what the lowering cannot express fails
 either with `NU0011`, and one never falls back to the other; both match real Nest on the
 same cases. Use `--native` when a Rust toolchain is at hand and the last few percent
-matter: in the [benchmark](#benchmark) its binaries were smaller (1.35 to 1.60 MiB against
+matter: in the [2026-12-13 benchmark](bench/README.md#earlier-run-the-http-suite-2026-12-13) its binaries were smaller (1.35 to 1.60 MiB against
 2.65 to 2.70), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1) and
 were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second
 than the native build, the most on the route with the most application code per request.
@@ -719,7 +721,8 @@ Two choices keep the binary faithful to Node:
 ## Why Rust?
 
 Where a binary can differ from Nest on Node, and where it does not. The numbers are from
-[the benchmark](#benchmark).
+[the 2026-12-13 benchmark](bench/README.md#earlier-run-the-http-suite-2026-12-13) (apps
+without a database); [the current one](#benchmark) measures apps on PostgreSQL.
 
 - **Startup.** Nest on Node loads and compiles its modules and `node_modules`, scans the
   module graph, reads decorator metadata and resolves providers before it listens. The
@@ -755,48 +758,74 @@ Where a binary can differ from Nest on Node, and where it does not. The numbers 
 ## Benchmark
 
 [`bench/run.mjs`](bench/run.mjs) builds the same apps three ways (real Nest on Node.js,
-`nest-ultrafast build --native`, and `nest-ultrafast build`, the engine) from the
-committed revision, checks that every route answers the same in all three, and measures
-build time, size, startup, idle memory and, under load with
-[oha](https://github.com/hatoo/oha) (50 connections, 5 s, 3 repeats on fresh servers),
-throughput, p50/p99 latency, peak memory and CPU. Four apps: the `hello-world`, `params`
-and `pipeline` difftest apps and the nestjs/nest `01-cats-app` sample. Medians of
-[one run](bench/results/2026-12-13-1f3fc26.md) at `1f3fc26`, the ratios to Node on the
-same route:
+`nest-ultrafast build`, the engine, and `nest-ultrafast build --native`) from the committed
+revision, checks that every route answers the same in all three, and measures startup,
+memory, size, build time and, under load with [oha](https://github.com/hatoo/oha) (50
+connections, 5 s, 3 repeats on fresh servers), throughput, p50/p99 latency and CPU. The
+apps read and write PostgreSQL: three difftest apps on Prisma 7 (`findMany`/`findUnique`
+with relations) and TypeORM (query-builder joins, `getManyAndCount`, an `UPDATE`, an
+`INSERT ... RETURNING`), whose answers and SQL the differential test already compares with
+Nest. PostgreSQL 18.7 runs embedded on the same machine with `fsync=off`, a fresh copy of
+the seeded database per server launch, 10 pooled connections per app (measured in
+`pg_stat_activity`: all three builds hold 10 under load). Medians of
+[one run](bench/results/2026-12-17-374c06a-db.md) at `374c06a` on an Apple M5 (10 cores,
+32 GiB) with Node.js v26.13.0; ranges across the three apps:
 
-| | Node.js | native (`--native`) | engine (default) |
-|---|---:|---:|---:|
-| Ready after spawn | 160 to 194 ms | 6.0 to 6.9 ms | 8.3 to 9.4 ms |
-| Idle RSS | 99 to 107 MiB | 3.0 to 3.3 MiB | 6.5 to 7.1 MiB |
-| Throughput, times Node's | 1 | 0.97 to 1.55 | 0.84 to 1.47 |
-| `hello-world` `GET /`, req/s | 60,986 | 94,703 | 88,783 |
-| `pipeline` `GET /items` (3 guards, 3 interceptors), req/s | 42,731 | 41,589 | 35,791 |
-| Build | `tsc` 0.34 to 0.39 s | 7.7 to 9.3 s cold, 0.9 to 1.6 s after a change | 0.51 to 0.57 s |
-| Output | 8.6 to 37.5 KiB of JavaScript, plus Node.js and `node_modules` | 1.35 to 1.60 MiB | 2.65 to 2.70 MiB |
+|  | Node.js (real Nest) | engine (`nest-ultrafast build`, default) | native (`--native`) |
+| --- | ---: | ---: | ---: |
+| Ready after spawn (incl. the first DB read) | 233 to 247 ms | 18 to 19 ms | 14 to 17 ms |
+| Idle RSS | 107 to 133 MiB | 23 to 28 MiB | 5 to 14 MiB |
+| Peak RSS under load | 277 to 290 MiB | 32 to 37 MiB | 15 to 22 MiB |
+| Output size | 36.6 to 96.7 MiB (`dist/` + `node_modules`), plus Node.js | 12.30 to 12.38 MiB | 3.07 to 9.58 MiB |
+| Throughput, times Node's | 1 | 0.85 to 1.54 | 0.87 to 1.53 |
+| Server CPU cores under load | 1.0 to 1.1 | 1.6 to 3.0 | 1.6 to 3.0 |
+| Build | `tsc` 0.47 to 0.59 s | 0.64 to 0.75 s | 15 to 51 s cold, 1.4 to 2.1 s rebuild |
 
-- Both binaries serve more than Node where a request is mostly HTTP, routing, parameters
-  and JSON (1.17 to 1.55 times on `hello-world`, `params` and the cats `POST`; 1.05 to
-  1.12 on the cats `GET`). On `pipeline` they are no faster than Node: native 0.97 and
-  1.03 times, engine 0.84 and 0.97.
-- The engine is 0 to 14% slower than the native build depending on the route: equal on
-  `hello-world` `/info` and both `params` routes, 6 to 7% slower on `hello-world` `GET /`
-  and the cats routes, 14% on `pipeline` `GET /items`, where the most application code
-  runs per request in its VM.
-- p99 latency is lower in both binaries on every route but `pipeline`'s `POST` (all three
-  within 6% there); p50 is not lower.
-- The servers used at most 2.6 cores of 10: handlers run one at a time under the realm
-  lock, as on Node's event loop.
+| Route | Node req/s | engine req/s | native req/s | p50 / p99 ms (Node, engine, native) |
+| --- | ---: | ---: | ---: | ---: |
+| `orm-prisma-relations` `GET /workspaces/o1/members` | 10,489 | 12,983 | 13,250 | 3.3 / 10.3, 3.7 / 6.8, 3.7 / 6.7 |
+| `orm-prisma-relations` `GET /boards/1` | 5,438 | 8,377 | 8,313 | 6.7 / 18.7, 5.8 / 10.4, 5.8 / 10.4 |
+| `orm-typeorm-qb` `GET /qb/articles/by-category/1` | 16,022 | 13,681 | 13,905 | 2.1 / 6.3, 3.3 / 6.2, 3.2 / 6.1 |
+| `orm-typeorm-qb` `GET /qb/blogs/paged` | 8,208 | 8,345 | 8,261 | 3.9 / 10.9, 6.1 / 8.2, 6.2 / 8.6 |
+| `orm-typeorm-write` `GET /notes` | 17,275 | 19,651 | 19,356 | 2.1 / 6.2, 2.4 / 4.9, 2.4 / 5.1 |
+| `orm-typeorm-write` `PUT /notes/1/vote` | 5,830 | 6,990 | 6,824 | 6.0 / 18.5, 7.1 / 10.8, 7.3 / 11.0 |
+| `orm-typeorm-write` `POST /notes` | 12,032 | 14,873 | 14,271 | 3.0 / 9.0, 3.3 / 4.7, 3.4 / 4.8 |
 
-What this does not show: it is one machine (Apple M5, 10 cores, 32 GiB, macOS 27.2.1;
-Node.js v24.21.0, rustc 1.98.1), with client and server on the same machine over loopback
-and other agents loading it (1-minute load average 2.4 to 6.2), which moved Node's
-numbers the most (its first repeat on two apps was 13 to 51% faster than the other two).
-The apps are small and do no I/O, Node runs with default settings in one process, and
-runs of 5 s do not resolve differences of a few percent. The method, every table and the
-limits are in [bench/README.md](bench/README.md); [docs/benchmarks.md](docs/benchmarks.md)
-summarizes them. The one-app startup and memory sample this section showed before M7 is
-retired: the benchmark measures the same two things on four apps, with its method
-written down.
+<img src="bench/results/2026-12-17-374c06a-db-startup.svg" alt="Startup to the first good response: orm-prisma-relations node 247, engine 19, native 17; orm-typeorm-qb node 238, engine 19, native 16; orm-typeorm-write node 233, engine 18, native 14 ms" width="640">
+
+<img src="bench/results/2026-12-17-374c06a-db-idle-rss.svg" alt="Idle RSS: orm-prisma-relations node 133, engine 28, native 14; orm-typeorm-qb node 109, engine 23, native 5; orm-typeorm-write node 107, engine 23, native 5 MiB" width="640">
+
+<img src="bench/results/2026-12-17-374c06a-db-load-rss.svg" alt="Peak RSS under load: orm-prisma-relations node 290, engine 37, native 22; orm-typeorm-qb node 277, engine 32, native 15; orm-typeorm-write node 282, engine 35, native 18 MiB" width="640">
+
+<img src="bench/results/2026-12-17-374c06a-db-size.svg" alt="Artifact size (Node: dist + node_modules): orm-prisma-relations node 96.7, engine 12.4, native 9.6; orm-typeorm-qb node 36.6, engine 12.3, native 3.1; orm-typeorm-write node 36.6, engine 12.3, native 3.1 MiB" width="640">
+
+<img src="bench/results/2026-12-17-374c06a-db-throughput.svg" alt="Requests per second: orm-prisma-relations GET /workspaces/o1/members node 10,489, engine 12,983, native 13,250; orm-prisma-relations GET /boards/1 node 5,438, engine 8,377, native 8,313; orm-typeorm-qb GET /qb/articles/by-category/1 node 16,022, engine 13,681, native 13,905; orm-typeorm-qb GET /qb/blogs/paged node 8,208, engine 8,345, native 8,261; orm-typeorm-write GET /notes node 17,275, engine 19,651, native 19,356; orm-typeorm-write PUT /notes/1/vote node 5,830, engine 6,990, native 6,824; orm-typeorm-write POST /notes node 12,032, engine 14,873, native 14,271" width="640">
+
+<img src="bench/results/2026-12-17-374c06a-db-latency.svg" alt="p50 / p99 latency in ms: orm-prisma-relations GET /workspaces/o1/members node 3.3/10.3, engine 3.7/6.8, native 3.7/6.7; orm-prisma-relations GET /boards/1 node 6.7/18.7, engine 5.8/10.4, native 5.8/10.4; orm-typeorm-qb GET /qb/articles/by-category/1 node 2.1/6.3, engine 3.3/6.2, native 3.2/6.1; orm-typeorm-qb GET /qb/blogs/paged node 3.9/10.9, engine 6.1/8.2, native 6.2/8.6; orm-typeorm-write GET /notes node 2.1/6.2, engine 2.4/4.9, native 2.4/5.1; orm-typeorm-write PUT /notes/1/vote node 6.0/18.5, engine 7.1/10.8, native 7.3/11.0; orm-typeorm-write POST /notes node 3.0/9.0, engine 3.3/4.7, native 3.4/4.8" width="640">
+
+- **The default build's output** is one 12.3 MiB file, ready 18 to 19 ms after `spawn`
+  (including the first database query) against Node's 233 to 247 ms, idling at 23 to 28 MiB
+  against 107 to 133 MiB, and peaking at 32 to 37 MiB under load against 277 to 290 MiB;
+  Node needs 37 to 97 MiB of `dist/` and `node_modules` plus Node.js.
+- **Throughput is bounded by the database**: with PostgreSQL on the same machine and 10
+  connections, req/s is 0.85 to 1.54 times Node's, ahead on 5 of 7 routes, level on one and
+  behind on TypeORM's inner join. The binaries' gains show in startup, memory and size
+  rather than in throughput.
+- **Engine vs native**: within 4.2% under load; native starts 1.5 to 3 ms sooner, uses 15 to
+  18 MiB less memory and is 3.1 MiB (TypeORM) or 9.6 MiB (Prisma) instead of 12.3 MiB, for a
+  cargo build of 15 s (TypeORM) or 51 s (Prisma) the first time.
+- p99 latency is lower in both binaries on every route; p50 is lower only on Prisma's
+  `GET /boards/1`.
+
+What this does not show: one machine shared by client, server and database (1-minute load
+average 4.8 to 8.0 during the load runs), a non-durable database with small tables, one pool
+size, Node with default settings in one process, and runs of 5 s that do not resolve
+differences of a few percent. The method, every table and the limits are in
+[bench/README.md](bench/README.md); [docs/benchmarks.md](docs/benchmarks.md) summarizes
+them. The [2026-12-13 run](bench/README.md#earlier-run-the-http-suite-2026-12-13) measured
+four apps without a database (`node bench/run.mjs --suite http`): ready in 6 to 9 ms against
+160 to 194 ms, 3 to 7 MiB idle against 99 to 107 MiB, and 0.84 to 1.55 times Node's
+throughput.
 
 ## Module map
 
@@ -2259,7 +2288,7 @@ the 39 official samples (10 pass `check`).**
 - Before M17: `FileTypeValidator` reading the file's bytes (a port of the file-type
   package, about 3,300 lines with its ZIP and gzip readers), the last blocker of
   `29-file-upload`; then the benchmark again on apps with a database (Prisma and TypeORM
-  on Postgres).
+  on Postgres): measured at `374c06a`, see [Benchmark](#benchmark).
 - M17: `@nestjs/schedule` (24 apps blocked) and `@nestjs/throttler` (18).
 
 Also open:
@@ -2404,7 +2433,7 @@ versions inside the ranges. TypeScript is the frontend's own (6.0.3); since 0.3.
 tsconfig of an app on TypeScript 5 is read with TypeScript 5's rules
 ([TypeScript versions](#for-nest-developers)). The default app of `nest new` was checked with `@nestjs/cli`
 12.0.15. CI runs on Node.js 22.24.0; the real-app corpus run used Node.js 26.13.0, the
-benchmark Node.js 24.21, and the difftest numbers above were taken on Node.js 26.15.0.
+benchmark Node.js 26.13.0 (24.21 for the 2026-12-13 run), and the difftest numbers above were taken on Node.js 26.15.0.
 
 **Do I need Rust?**
 No. `npm i -D nest-ultrafast` brings a prebuilt CLI and engine for the machine, and the
@@ -2417,11 +2446,13 @@ Not in M8: the runtime does not handle shutdown signals there yet, so
 work, or Docker ([Docker](#docker)).
 
 **Is it faster?**
-On [the benchmark](#benchmark) (four small apps, one shared machine): it is ready 17 to
-32 times sooner and uses about 15 to 35 times less memory than Nest on Node; its
-throughput ranges from 0.84 to 1.55 times Node's, and on the app with the most guards
-and interceptors per request it is not faster than Node. The method and its limits are
-in [bench/README.md](bench/README.md).
+On [the benchmark](#benchmark) (three apps on PostgreSQL through Prisma and TypeORM, one
+machine): the default build is ready about 13 times sooner and uses about 4.7 times less
+memory idle and 8 to 9 times less under load than Nest on Node; its throughput, bounded by
+the database, ranges from 0.85 to 1.54 times Node's. Without a database (the 2026-12-13
+run) it was 0.84 to 1.55 times, and not faster than Node on the app with the most guards
+and interceptors per request. The method and its limits are in
+[bench/README.md](bench/README.md).
 
 **Is this affiliated with NestJS?**
 No. It is an independent project. See [Trademarks](#trademarks).
