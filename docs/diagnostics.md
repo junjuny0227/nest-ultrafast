@@ -781,7 +781,10 @@ Other messages:
   ``signed cookies need `cookie-parser`'s secret, which is not supported yet``,
   ``` the cookie option `domain` is invalid ``` (also `path`, `priority`, `sameSite`),
   ``` `maxAge` must be a finite number here ```,
-  ``` `res.send()` of binary data is not supported yet ```, ``` `res.end()` takes a string here ```,
+  ``` `res.send()` of binary data other than a `Buffer` is not supported yet ``` (since
+  M16 b4 a `Buffer`, also typed `Uint8Array`, is sent as Express sends one:
+  `application/octet-stream` unless a `Content-Type` is set, no charset, its ETag),
+  ``` `res.end()` takes a string here ```,
   `the status must be an integer literal between 100 and 999 here`, `the redirect URL must be a string here`
 - module-level values read where a class is defined (M10):
   ``` `ROLES` is read by a decorator or module metadata before it is initialized: Node evaluates them where the class is defined, ... ```
@@ -797,14 +800,57 @@ Other messages:
   ``the context of `new Logger(context)` must be a string here: ...``,
   ``the options of `new Logger(context, options)` must be written here: `{ timestamp: true }` ``,
   ``` `timestamp` is the only option of `new Logger(context, options)` ```,
-  ``the `timestamp` option must be `true` or `false` written here``. `providers: [Logger]`
-  and a `Logger` injected through the constructor stay NU0005 and NU0007
-  (``` `providers` entries must be classes declared in this application ```,
-  ``` injecting `Logger` from a package is not supported yet ```): write a field
-  `new Logger(X.name)` instead
+  ``the `timestamp` option must be `true` or `false` written here``. Since M16 b4,
+  `providers: [Logger]` and a `Logger` injected through the constructor (e-invoice-eu's
+  `private readonly logger: Logger`) are supported: Nest makes `new Logger()` for the
+  module (its optional `String`/`Object` parameters resolve to nothing), so the injected
+  logger writes its lines without a context, as a field `new Logger()` does. A module that
+  injects one without providing it fails at startup as in Nest (NU0009). A `Logger`
+  passed as a value (to a function, to a library) stays the ``this.logger` is a `Logger`
+  ...`` diagnostic above
 - ``only `key: value`, shorthand and spread properties are supported in object literals yet``,
   `computed and private property names are not supported yet`,
   ``` `__proto__` keys are not supported ```, `this property is not supported`
+
+### e-invoice-eu's Nest forms (M16 b4)
+
+Supported since M16 b4, compared with real Nest by `difftest/apps/einvoice-nest`
+(e-invoice-eu's modules, main.ts and interceptor with its library replaced by app code),
+`difftest/apps/sample-19-auth-jwt` (the official sample's src) and `zone-load`:
+
+- the request destructured: `const { method, originalUrl } = request` (also `@Req()`
+  and `context.switchToHttp().getRequest()` itself), each element read as
+  `request.<key>` is (``a `...rest` element in a pattern of the request is not supported:
+  it would copy the properties Express sets``);
+- the request passed to a method of the application whose parameter is typed with
+  Express's `Request` (19-auth-jwt's `this.extractTokenFromHeader(request)`); anything
+  else passed there is ``` `request` of `m()` is typed with Express's `Request`: only the
+  request (...) can be passed to it here ```;
+- `const response = context.switchToHttp().getResponse()` read as `response.statusCode`
+  (200 before the guards passed, the route's status after them, what `res.status()` set,
+  the status of a response sent); any other use is
+  ``only `response.statusCode` of the response can be read here``;
+- `array[i] = value` with an array and a number index (their types): an element, or the
+  next one (`push`); a hole, a negative or fractional index stays a refusal at run time
+  (500 + log), as for other array writes;
+- `res.send(buffer)` (above), `providers: [Logger]` and an injected `Logger` (above),
+  `extends ConfigService` and several `ConfigModule.forRoot()` calls (NU0010 below).
+
+A library the build does not read is named where the application uses it (NU0010, M16
+b4), instead of the generic `this call is not supported yet` / ``is not a parameter or a
+local of this method`` (a declaration in a package's or a workspace library's `.d.ts`):
+``` `yaml.load()` is code of the package js-yaml: calling it is not supported ```,
+``` `mappingSchema` is a value of the package @e-invoice-eu/core: reading it is not supported ```,
+``` `CoreMappingService` is a class of the package @e-invoice-eu/core, not of this application: `new` is supported for classes of this application only ```,
+``` `ValidationError` is a class of the package ajv: `instanceof` with it is not supported ```.
+
+Bootstrap (NU0006): a throw while the application's files load (module-level code, a
+`new X()` of a decorator, a dynamic module's argument) ends the binary with status 1, as
+Node's uncaught exception does, whatever a `.catch()` handler of `bootstrap()` would set
+(it is not attached yet). Calls of the bootstrap function with different handlers
+(`if (c) bootstrap(); else bootstrap().catch(h)`) are refused: ``calls of the bootstrap
+function with different `.catch()` handlers (or one without) are not supported yet:
+nest-ultrafast runs one handler for a failed start, whichever call failed``.
 
 ## NU0005: unsupported module metadata or provider
 
@@ -1879,11 +1925,11 @@ For `@nestjs/config`, each of these was produced by `nest-ultrafast check` on a 
 ```
 error[NU0010]: `expandVariables` is not supported yet: nest-ultrafast reads env files without dotenv-expand
   --> src/app.module.ts:14:7
-error[NU0010]: `validate` is not supported yet: nest-ultrafast does not validate the environment
+error[NU0010]: `validate` is not supported yet: nest-ultrafast does not run a validation function of the environment
   --> src/app.module.ts:14:7
 error[NU0010]: `parser` is not supported: nest-ultrafast reads env files with dotenv's parser, the package's default
   --> src/app.module.ts:14:7
-error[NU0010]: only one `ConfigModule.forRoot()` per application is supported
+error[NU0010]: a second `ConfigModule.forRoot()` is supported with the same `envFilePath`, `ignoreEnvFile`, `override` and `skipProcessEnv` as the first: other ones would depend on the order the modules' files load
   --> src/cats/cats.module.ts:7:50
 error[NU0010]: `set()` of `ConfigService` (@nestjs/config) is not supported yet
   --> src/app.controller.ts:24:17
@@ -1901,7 +1947,20 @@ error[NU0010]: @nestjs/config 12.1.0 is installed; nest-ultrafast supports >=12.
   --> src/app.module.ts:11:5
 ```
 
-(`validationSchema` and `validationOptions` get the `validate` message.) The code of a
+(`validationSchema` and `validationOptions` say ``does not validate the environment``.
+A `validate` function that calls a package is reported at that call instead, e.g.
+e-invoice-eu's ``` `v.parse()` is code of the package valibot: `validate` of
+`ConfigModule.forRoot()` would call it at startup, which is not supported ```. Several
+`forRoot()` calls with the same environment options are supported since M16 b4 (each
+assigns to `process.env` only what it does not hold yet, so the later ones change
+nothing). `class X extends ConfigService` is supported since M16 b4 without a
+constructor of its own (``a constructor in a class that extends `ConfigService` is not
+supported yet``): Nest injects the shared configuration into the inherited constructor,
+`get`/`getOrThrow` may be overridden, `super.get()`/`super.getOrThrow()` are the
+package's (its `getOrThrow` calls `this.get()`, the override too); the subclass's own
+instance has no cache and reads `process.env` even under `skipProcessEnv`, which
+`forRoot()` sets on the package's instance only. Its other members (`set`, `changes$`,
+...) may not be declared: ``` `set` of `ConfigService` cannot be replaced here ```.) The code of a
 configuration factory is application code: what the subset does not cover is an
 `NU0004` in the factory's file (`process.env.DATABASE_NAME?.trim()`: ``optional
 chaining is not supported yet``), and a module that injects `ConfigService` without

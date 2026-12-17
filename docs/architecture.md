@@ -1883,8 +1883,9 @@ dropped:
   `return503OnClosing: false` and `snapshot: false` (checked in `@nestjs/core`: e.g.
   `autoFlushLogs ?? true`); since M15 `bodyParser` and `rawBody` take either value
   ([Express's layer](#expresss-layer-m15));
-- since 0.3.0, `abortOnError` with either value (a failed start ends with status 1 either
-  way: Nest logs and exits, or the rejection of `bootstrap()` is unhandled), `bufferLogs`
+- `abortOnError` as a literal `true` or `false` (since M16 b1 each with Nest's
+  `ExceptionsZone`: `true` logs, flushes and exits 1 without the `.catch()` handler,
+  `false` rethrows to the application; see the ExceptionsZone bullet above), `bufferLogs`
   with either value, `logger` as an array of levels, `true` or `false`, and `cors` as
   `true`, `false` or the options of `app.enableCors()`
   ([The bootstrap](#the-bootstrap-maints));
