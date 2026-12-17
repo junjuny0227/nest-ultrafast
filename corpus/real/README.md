@@ -219,13 +219,13 @@ package that nest-ultrafast does not reproduce as a blocker of that app.
 
 ## Results
 
-**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `920252b` (M15's
-last build commit: bootstrap code in `main.ts`, Express settings and parsers, the app's own
-LoggerService and app middleware; see "M15" below), on 2026-12-17 at 03:45 KST
-(`results.json` records the UTC date, 2026-12-16) with Node.js v26.13.0
+**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `a68bfa5` (M16's
+last build commit: e-invoice-eu's Nest layer, i.e. the 12.5.0 floors, Swagger setup at build
+time, ExceptionsZone, multer and its config and logger forms; see "M16" below), on 2026-12-17
+at 15:39 KST (`results.json` records the UTC date, 2026-12-17) with Node.js v26.13.0
 (`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5, 32 GB); the full `node
-corpus/real/run.mjs` took 5 minutes 34 seconds with checkouts and
-installs cached (check and build only, no port bound; another job shared the CPU). 41 apps
+corpus/real/run.mjs` took 4 minutes 37 seconds with checkouts and
+installs cached (check and build only, no port bound). 41 apps
 were measured (one could not be installed from its repository,
 see above); every one stops at `check` with located diagnostics, all from the frontend: no
 app got past it to the wiring check or the lowering (NU0011). The 3 NU0009 in this file come
@@ -234,10 +234,180 @@ from the frontend itself: `app.get(X)` in `main.ts` of a provider Nest would not
 engine or native mode, and none was compared with real Nest (the three apps that start
 without services, e-invoice-eu, lemuria and wikidocs, do not pass the check either).
 
+### M16 (e-invoice-eu's Nest layer): before → after
+
+Before: `results.json` measured at `920252b` (M15's last build commit; committed at `4582fe2`,
+which is `analyze.mjs`'s `BASELINE` now). After: this measurement at `a68bfa5`, a clean tree
+(no `changed-during-run`). The cache did not drift: every app's installed versions and
+`install.cached` are the same in both files. Counted from every diagnostic in the two files, as in
+M15: a "site" is a file, line and column; a site that went is "re-reported on the same line" when
+a new diagnostic sits on its file and line; "bootstrap-stage" is an NU0006 anywhere or any
+diagnostic in a file named `main.ts`.
+
+M16 builds the Nest layer e-invoice-eu uses; its library (`@e-invoice-eu/core` and ~110k lines of
+npm JavaScript) stays a located refusal. b0 (`0c6aa64`): floors at Nest 12.5.0 and
+@nestjs/swagger 12.1.2, refusing what differs before its fix. b1 (`f28fc58`, `b143922`): Nest's
+ExceptionsZone for `create()` and the application's methods. b2 (`8b6ce48`): `SwaggerModule.setup()`
+computed at build time, and `array[index]` reads. b3 (`280f50b` … `c75c564`): multer and
+`@UploadedFile(s)`. b4 (`7b5939d`, `90466e1`): e-invoice-eu's Nest forms (the request destructured,
+`response.statusCode`, `array[i]` writes, `Logger` providers, `ConfigService` subclasses,
+`res.send(Buffer)`), and library code named in its diagnostics.
+
+**Apps that reach their modules: 21 → 21 of 41**, the same apps. No app's first stop changed.
+
+**Diagnostics: 11,300 → 11,205 in the 40 apps without twenty** (twenty: 70,717 NU0000 on both
+sides). Of the 11,300 sites, 10,202 stayed as they were, 791 stayed with another code or message,
+307 went (47 of them re-reported on the same line) and 212 appeared. By code, in the 40 apps:
+NU0004 6,772 → 5,953, NU0010 1,545 → 2,355, NU0001 1,183 → 1,168, NU0007 927 → 910, NU0003
+367 → 350, NU0005 162 → 157, NU0006 146 → 114; NU0000 140, NU0002 55 and NU0009 3 are unchanged.
+- **782 of the 791 are the same sites, reclassified**: an NU0004 "this call is not supported yet"
+  (or a value or `new` the subset does not know) whose callee is declared by a library is now an
+  NU0010 that names the package (`` `x()` is code of the package sequelize: calling it is not
+  supported ``). 73 packages in 24 apps; the most: sequelize 331, @shipkeep/domain 78,
+  nestjs-pino 59, uuid 38. The other 9 changed wording: 5 version floors now name `>=12.5.0` or
+  `>=12.1.2`, 3 Swagger compiler plugins and 1 Swagger setup now say which form is refused.
+- Library refusals now number 804 in 24 apps. They are reported in bootstrap helpers too
+  (bookorbit's and goat-it-api's `fastify.addHook()`), which is why "reaches its modules" counts
+  them only in an app without NU0006 (below).
+
+| app | first stop | diagnostics | bootstrap-stage | library refusals (NU0010) now |
+| --- | --- | --- | --- | --- |
+| e-invoice-eu | modules (same) | 32 → 12 | 4 → 0 | 12 |
+| idenplane | modules (same) | 1,914 → 1,902 | 32 → 32 | 32 |
+| siftgate | modules (same) | 2,147 → 2,135 | 21 → 20 | 28 |
+| openclockwork | modules (same) | 272 → 265 | 7 → 4 | 1 |
+| orderrestro | modules (same) | 1,763 → 1,756 | 8 → 5 | 39 |
+| drive-server-wip | modules (same) | 1,227 → 1,222 | 12 → 9 | 372 |
+| wikidocs | modules (same) | 114 → 109 | 16 → 16 | 0 |
+| bloom-backend | modules (same) | 359 → 355 | 6 → 3 | 11 |
+| pwa-rss-reader | modules (same) | 20 → 16 | 3 → 1 | 2 |
+| ever-traduora | modules (same) | 612 → 609 | 13 → 11 | 28 |
+| scrape-dojo | modules (same) | 220 → 217 | 15 → 14 | 20 |
+| canvhq | modules (same) | 96 → 94 | 8 → 6 | 10 |
+| kan | modules (same) | 210 → 208 | 5 → 3 | 13 |
+| nestjs-boilerplate | modules (same) | 67 → 65 | 7 → 5 | 8 |
+| swetrix | modules (same) | 11 → 9 | 6 → 4 | 1 |
+| uhq-panel-os | modules (same) | 554 → 552 | 31 → 30 | 20 |
+| veganify-api | modules (same) | 63 → 61 | 6 → 4 | 13 |
+| currencyinfo | modules (same) | 72 → 72 | 8 → 8 | 6 |
+| dx-desk | modules (same) | 128 → 128 | 2 → 2 | 2 |
+| mdm-api | modules (same) | 183 → 183 | 6 → 6 | 53 |
+| shipkeep | modules (same) | 999 → 1,000 | 24 → 24 | 120 |
+| invoicerr | bootstrap (same) | 29 → 28 | 9 → 9 | 0 |
+| multiwa | bootstrap (same) | 20 → 19 | 11 → 10 | 3 |
+| bookorbit | bootstrap (same) | 17 → 17 | 13 → 13 | 6 |
+| goat-it-api | bootstrap (same) | 10 → 10 | 2 → 2 | 3 |
+| lemuria | bootstrap (same) | 2 → 2 | 2 → 2 | 0 |
+| nest-admin | bootstrap (same) | 14 → 14 | 10 → 10 | 0 |
+| report-daily | bootstrap (same) | 5 → 5 | 5 → 5 | 1 |
+| abc-user-feedback | NU0000 (same) | 2 → 2 | 0 → 0 | 0 |
+| corvo-nfse | NU0000 (same) | 1 → 1 | 0 → 0 | 0 |
+| daily-hot-api | NU0000 (same) | 1 → 1 | 0 → 0 | 0 |
+| dyrectorio | NU0000 (same) | 1 → 1 | 0 → 0 | 0 |
+| ghostfolio | NU0000 (same) | 9 → 9 | 0 → 0 | 0 |
+| hoppscotch | NU0000 (same) | 7 → 7 | 0 → 0 | 0 |
+| immich | NU0000 (same) | 3 → 3 | 0 → 0 | 0 |
+| libre-closet | NU0000 (same) | 93 → 93 | 4 → 4 | 0 |
+| openathlete | NU0000 (same) | 2 → 2 | 0 → 0 | 0 |
+| ratingo | NU0000 (same) | 2 → 2 | 0 → 0 | 0 |
+| tooljet | NU0000 (same) | 18 → 18 | 0 → 0 | 0 |
+| twenty | NU0000 (same) | 70,717 → 70,717 | 0 → 0 | 0 |
+| vela-server | NU0000 (same) | 1 → 1 | 0 → 0 | 0 |
+| **41 apps** | modules 21 → 21 | 82,017 → 81,922 | 296 → 262 | 804 |
+
+**e-invoice-eu: 32 → 12, every one a located refusal of its library**, as the scope report
+expected. 26 sites went (b0 2: its core 12.5.0 and swagger 12.1.2; b2 4: the three Swagger setup
+statements and the compiler plugin; b3 5: two `FileFieldsInterceptor`, two `@UploadedFiles`,
+`MulterModule.registerAsync`; b4 15), 6 were reclassified as library refusals, and 6 appeared: the
+`new` of three core classes (which replace the 6 NU0007 on core's `.d.ts` methods), valibot's
+`v.parse()` in `validate`, and ajv's `instanceof ValidationError` twice (the scope report saw only
+the one in `mapping.controller.ts`). Its `main.ts` has no diagnostic now. The 12:
+
+- NU0010 `src/app.module.ts:23:12` `` `v.parse()` is code of the package valibot: `validate` of `ConfigModule.forRoot()` would call it at startup, which is not supported ``
+- NU0010 `src/format/format.factory.service.ts:46:22` `` `FormatFactorCoreService` is a class of the package @e-invoice-eu/core, not of this application: `new` is supported for classes of this application only ``
+- NU0010 `src/format/format.factory.service.ts:50:10` `` `this.coreService.listFormatServices()` is code of the package @e-invoice-eu/core: calling it is not supported ``
+- NU0010 `src/format/format.factory.service.ts:55:11` `` `this.coreService.createFormatService()` is code of the package @e-invoice-eu/core: calling it is not supported ``
+- NU0010 `src/format/format.factory.service.ts:62:10` `` `this.coreService.normalizeFormat()` is code of the package @e-invoice-eu/core: calling it is not supported ``
+- NU0010 `src/mapping/mapping.service.ts:15:25` `` `CoreMappingService` is a class of the package @e-invoice-eu/core, not of this application: `new` is supported for classes of this application only ``
+- NU0010 `src/mapping/mapping.service.ts:19:23` `` `yaml.load()` is code of the package js-yaml: calling it is not supported ``
+- NU0010 `src/mapping/mapping.controller.ts:98:25` `` `ValidationError` is a class of the package ajv: `instanceof` with it is not supported ``
+- NU0010 `src/invoice/invoice.controller.ts:251:25` `` `ValidationError` is a class of the package ajv: `instanceof` with it is not supported ``
+- NU0010 `src/invoice/invoice.service.ts:118:30` `` `CoreInvoiceService` is a class of the package @e-invoice-eu/core, not of this application: `new` is supported for classes of this application only ``
+- NU0010 `src/schema/schema.controller.ts:24:10` `` `mappingSchema` is a value of the package @e-invoice-eu/core: reading it is not supported ``
+- NU0010 `src/schema/schema.controller.ts:37:10` `` `invoiceSchema` is a value of the package @e-invoice-eu/core: reading it is not supported ``
+
+By package: @e-invoice-eu/core 8, ajv 2, valibot 1, js-yaml 1. NU0004 reports only the first
+construct per method, so more may surface in these bodies once the library calls are lifted.
+
+**What went, against the scope report's estimate.** Each site that went is sorted by its old
+message and source line into the slice that supports the form. The scope report estimated
+e-invoice-eu's diagnostics per slice and, for Swagger only, the corpus. "Cleared" = went and not
+re-reported on the same line:
+
+| slice | scope estimate | sites gone | re-reported on the same line | cleared |
+| --- | --- | --- | --- | --- |
+| b0: floors 12.5.0 / 12.1.2 | e-invoice-eu 2 | 4 (e-invoice-eu 2, kan 1, invoicerr 1) | 0 | 4 |
+| b1: ExceptionsZone | none (behaviour, no diagnostic) | 0 | 0 | 0 |
+| b2: Swagger setup; `array[index]` reads | 53 setup NU0006 in 21 apps and the plugin in 6; setup supported in 11 apps | 97 (52 setup NU0006, 2 plugin NU0010, 43 `array[index]` reads) | 7 | 90 |
+| b3: multer, `@UploadedFile(s)` | e-invoice-eu 5 | 33 (15 NU0001 interceptors, 17 NU0003, 1 `MulterModule`) | 0 | 33 |
+| b4: e-invoice-eu's Nest forms | e-invoice-eu 9 (validate 1, `ConfigService` 1, `Logger` 6, request 1) | 165 | 38 | 127 |
+| not a slice's form (bodies that now compile further) | | 8 | 2 | 6 |
+| **total** | | **307** | **47** | **260** |
+
+- **b0 and b3 match** in e-invoice-eu (2 and 5); corpus-wide b3 cleared 33, all of them
+  interceptors and parameters in 7 apps.
+- **b2: Swagger setup is fully cleared in 6 apps, not the 11 estimated.** Swagger diagnostics
+  (setup and plugin) went from 60 in 21 apps to 27 in 15. Cleared: bloom-backend,
+  drive-server-wip, e-invoice-eu, openclockwork, orderrestro and pwa-rss-reader. Of the other five
+  the estimate counted: canvhq passes the document to nestjs-zod's `cleanupOpenApiDoc()`,
+  ever-traduora's and wikidocs' `DocumentBuilder` arguments are not literals (a concatenation, a
+  `version` imported from `package.json`), siftgate's `operationIdFactory` function is refused, and idenplane serves
+  a document its helper returns. The rest are the refused classes C and D, now with precise messages.
+- **b4: 165 went, 133 of them `request can only be used for reading and writing its properties`**
+  (the request destructured or passed to an app method). 38 were re-reported on the same line,
+  36 of them at the `@Res()` response passed along with the request (idenplane's
+  `this.formContext(realm, slug, body, req, res)`: `` `res` can only be used for calling its methods
+  as a statement ``). e-invoice-eu's own 9 went as
+  estimated; the 6 NU0007 on its library's `.d.ts` went too, replaced by 3 `new` refusals.
+
+**Newly surfaced: 212 sites.** The most: 87 NU0004 `` `x` can only be used for calling its methods
+as a statement `` (idenplane, siftgate, veganify-api: a response passed to an app method, behind
+the formerly refused request); 23 NU0004 request property reads; 14 library refusals of @shipkeep/domain; 11
+NU0004 this call; 9 `object[key]` with a non-number key; 8 NU0006 `DocumentBuilder` arguments that
+are not literals (8 apps); 7 NU0004 injected provider used as a value; 7 NU0010 multer `fileFilter`
+and 6 `storage` (bloom-backend, drive-server-wip, orderrestro); 4 NU0004 cookie names; 4 NU0006
+OpenAPI documents read or changed by the app.
+
+**How "reaches its modules" is counted now.** M15's rule counts the module reader's codes (NU0001,
+NU0002, NU0003, NU0005, NU0007) outside the NU0006 files. b4 made e-invoice-eu's remaining
+diagnostics library NU0010s, so that rule says 20. A library refusal is no proof by itself: the
+bootstrap and its helpers are compiled as application code, and bookorbit and goat-it-api (which
+never reach their root module) have `fastify.addHook()` refusals in helper files without an
+NU0006. But every way the bootstrap reader stops before the root module reports an NU0006
+(`frontend/lib/bootstrap.mjs`: a refused `NestFactory.create()`, or "the bootstrap code never calls
+`NestFactory.create()`"), so an app without any NU0006 had its modules read. `hasModules` therefore
+also counts a library refusal outside the NU0006 files when the app has no NU0006 (two apps have
+none now, e-invoice-eu and pwa-rss-reader); `corpus/real/test.mjs` checks both cases. Both sides use the new rule (21 and 21).
+
+**The build nodes' recounts.** b0: 11,300 → 11,296 (the 4 floor sites). b1: 11,296 → 11,296. b2
+reported 11,200 → 11,143 and 20 apps reaching their modules: 96 diagnostics and one module-reaching
+app short, which is canvhq (96 before, 94 after, listed in b2's changes but apparently not in its
+totals: 11,143 + 94 = 11,237 against b3's 11,236 below). b3 and b4 counted competition-factory-server
+too (65 diagnostics in their checkouts; `results.json` has it as an install failure):
+b3 11,301 → 11,287, b4 11,287 → 11,270, which is 11,205 without it, this run's number. b4's
+21 → 20 was M15's rule losing e-invoice-eu.
+
+**What `analyze.mjs` lists as supported.** `multer` stays out of `SUPPORTED`: M16 ports it behind
+@nestjs/platform-express's interceptors and reads `storage: memoryStorage()`, but of the 6 apps
+that import it, immich calls `multer()` itself and swetrix and nestjs-boilerplate call
+`diskStorage()`, both refused, and none of the three has a diagnostic there (immich stops at
+NU0000, the other two before those modules). Listing it would drop those blockers silently.
+`@nestjs/swagger` was listed already.
+
 ### M15 (bootstrap code in `main.ts`): before → after
 
 Before: `results.json` measured at `969caaf` (N0, the cache outside the repository; committed at
-`03d825e`, which is `analyze.mjs`'s `BASELINE` now). After: this measurement at `920252b`, a clean
+`03d825e`, M15's `BASELINE` of `analyze.mjs`). After: the measurement at `920252b`, a clean
 tree (no `changed-during-run`). The cache did not drift: every app's installed versions and
 `install.cached` are the same in both files. Counted from every diagnostic in the two files, as in
 M14: a "site" is a file, line and column, and a site that went is "re-reported on the same line"
@@ -1601,7 +1771,7 @@ where the check stopped at NU0000). "nest build" is the builder in the app's
 blockers per group.
 
 <!-- analysis:start (generated by node corpus/real/analyze.mjs --write) -->
-Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `920252bf51dc`; Nest 12 bump target `12.6.3`.
+Measured 2026-12-17 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `a68bfa5f7e71`; Nest 12 bump target `12.6.3`.
 
 #### Status
 
@@ -1613,92 +1783,96 @@ Measured 2026-12-16 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ult
 
 #### Before → after
 
-Before: `results.json` at 03d825e (measured 2026-12-16 at nest-ultrafast `969caaf`). After: this measurement (`920252b`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
+Before: `results.json` at 4582fe2 (measured 2026-12-16 at nest-ultrafast `920252b`). After: this measurement (`a68bfa5`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
 
 | | before | after |
 | --- | --- | --- |
 | where it stops: install failed | 1 | 1 |
 | where it stops: NU0000, the app's own tsc fails too | 12 | 12 |
 | where it stops: NU0000, the app's own tsc passes | 1 | 1 |
-| where it stops: bootstrap diagnostics only (main.ts and the functions it calls) | 21 | 7 |
-| where it stops: module diagnostics | 7 | 21 |
+| where it stops: bootstrap diagnostics only (main.ts and the functions it calls) | 7 | 7 |
+| where it stops: module diagnostics | 21 | 21 |
 | apps with NU0000 | 13 | 13 |
 | of them the app's own tsc passes | 1 | 1 |
-| apps with main.ts diagnostics (NU0006) | 28 | 28 |
-| NU0006 diagnostics | 301 | 146 |
-| apps with module diagnostics (the modules were read) | 7 | 21 |
+| apps with main.ts diagnostics (NU0006) | 28 | 26 |
+| NU0006 diagnostics | 146 | 114 |
+| apps with module diagnostics (the modules were read) | 21 | 21 |
 | apps past the frontend (wiring, lowering, check passes) | 0 | 0 |
 | builds | 0 | 0 |
 
-#### Blockers diagnosed now that the drop-in check did not report before: 304, the 40 in the most apps
+#### Blockers diagnosed now that the drop-in check did not report before: 52, the 40 in the most apps
 
 What the fixes uncovered (behind diagnostics that hid the rest of a method, route or file), and new or more precise messages for the same code.
 
 | Blocker | apps | which |
 | --- | --- | --- |
-| NU0004 this call is not supported yet | 18 | bookorbit, swetrix, invoicerr, idenplane, shipkeep, goat-it-api, mdm-api, bloom-backend, nest-admin, report-daily, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, multiwa, dx-desk |
-| NU0004 `…` is not a parameter or a local of this method | 14 | bookorbit, invoicerr, idenplane, shipkeep, goat-it-api, mdm-api, bloom-backend, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0004 `…` is not supported yet | 14 | invoicerr, idenplane, shipkeep, bloom-backend, kan, report-daily, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, dx-desk |
-| NU0004 only constant keys are supported in `…` yet | 13 | idenplane, shipkeep, mdm-api, bloom-backend, kan, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, dx-desk |
-| NU0004 this promise must be awaited or returned here | 12 | idenplane, shipkeep, bloom-backend, kan, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, dx-desk |
-| NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 11 | idenplane, shipkeep, bloom-backend, kan, nest-admin, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip, dx-desk |
-| NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 11 | idenplane, shipkeep, bloom-backend, kan, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0004 `…` is an injected provider: only its methods can be called (`…`) | 10 | idenplane, shipkeep, bloom-backend, currencyinfo, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip, dx-desk |
-| NU0004 this expression is not supported yet | 10 | idenplane, shipkeep, goat-it-api, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0004 `…` can only be used for reading and writing its properties (`…`) here | 9 | idenplane, shipkeep, bloom-backend, kan, ever-traduora, siftgate, uhq-panel-os, drive-server-wip, dx-desk |
-| NU0004 `…` is supported only as `…` or `…` here, a read of one variable | 9 | invoicerr, idenplane, ever-traduora, siftgate, wikidocs, orderrestro, drive-server-wip, multiwa, dx-desk |
-| NU0004 the `…` operator is not supported yet | 9 | idenplane, shipkeep, bloom-backend, kan, currencyinfo, siftgate, wikidocs, uhq-panel-os, orderrestro |
-| custom decorators of the application | 8 | idenplane, shipkeep, bloom-backend, kan, currencyinfo, ever-traduora, orderrestro, drive-server-wip |
-| NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 8 | invoicerr, idenplane, mdm-api, bloom-backend, ever-traduora, siftgate, wikidocs, uhq-panel-os |
-| NU0004 `…` is async: its promise must be awaited or returned here | 8 | idenplane, shipkeep, bloom-backend, kan, ever-traduora, siftgate, uhq-panel-os, drive-server-wip |
-| NU0004 `…` is not an HttpException of @nestjs/common | 8 | idenplane, shipkeep, mdm-api, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0004 `…` is not supported: write `…` instead | 8 | idenplane, shipkeep, kan, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0004 `…` is a module-level `…`: only module-level `…`s are supported yet | 7 | invoicerr, idenplane, bloom-backend, ever-traduora, siftgate, uhq-panel-os, orderrestro |
-| NU0004 `…` is not supported: its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce | 7 | idenplane, shipkeep, bloom-backend, siftgate, wikidocs, uhq-panel-os, orderrestro |
-| NU0004 `…` of a caught error is not supported: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 7 | idenplane, bloom-backend, ever-traduora, siftgate, orderrestro, drive-server-wip, dx-desk |
-| NU0004 `…` takes one arrow function here | 7 | idenplane, mdm-api, bloom-backend, kan, siftgate, uhq-panel-os, orderrestro |
-| NU0004 async callbacks are not supported yet | 7 | idenplane, bloom-backend, kan, siftgate, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0007 constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 7 | idenplane, shipkeep, currencyinfo, siftgate, uhq-panel-os, orderrestro, drive-server-wip |
-| NU0007 extending `…` of a package is not supported yet | 7 | idenplane, shipkeep, mdm-api, bloom-backend, ever-traduora, siftgate, orderrestro |
-| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 7 | idenplane, shipkeep, mdm-api, siftgate, uhq-panel-os, orderrestro, drive-server-wip |
-| @nestjs/schedule | 6 | idenplane, bloom-backend, currencyinfo, wikidocs, uhq-panel-os, orderrestro |
-| NU0003 `…` is inherited from a JavaScript prototype; reading it is not supported | 6 | idenplane, siftgate, uhq-panel-os, orderrestro, drive-server-wip, dx-desk |
-| NU0004 `…` is supported only as `…` yet | 6 | idenplane, shipkeep, ever-traduora, siftgate, uhq-panel-os, drive-server-wip |
-| NU0004 computed and private property names are not supported yet | 6 | idenplane, bloom-backend, ever-traduora, siftgate, orderrestro, drive-server-wip |
-| `FileInterceptor` (@nestjs/platform-express): this interceptor is not supported yet | 5 | bloom-backend, ever-traduora, wikidocs, orderrestro, drive-server-wip |
-| `UploadedFile` (@nestjs/common): `…` is not supported yet | 5 | bloom-backend, ever-traduora, wikidocs, orderrestro, drive-server-wip |
-| bootstrap: another HTTP adapter (Fastify, a custom adapter) | 5 | bookorbit, idenplane, nest-admin, report-daily, multiwa |
-| NU0002 only a single string literal path is supported yet | 5 | shipkeep, mdm-api, ever-traduora, uhq-panel-os, drive-server-wip |
-| NU0004 `…` can only be used for calling its methods as a statement (`…`) here | 5 | idenplane, mdm-api, siftgate, uhq-panel-os, orderrestro |
-| NU0004 `…` is a function of this module: it can only be called here (`…`) | 5 | invoicerr, idenplane, shipkeep, siftgate, orderrestro |
-| NU0004 `…` is not a field of `…` | 5 | shipkeep, currencyinfo, ever-traduora, siftgate, drive-server-wip |
-| NU0004 `…` is not supported: it takes a regular expression, and nest-ultrafast has no engine with V8's `…` semantics yet | 5 | idenplane, bloom-backend, siftgate, wikidocs, uhq-panel-os |
-| NU0004 `…` reads `…` while its file loads: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet | 5 | swetrix, idenplane, shipkeep, mdm-api, bloom-backend |
-| NU0004 a replacement function of `…` is not supported yet | 5 | idenplane, currencyinfo, siftgate, wikidocs, uhq-panel-os |
-| NU0004 iterating a value of type `…` is not supported yet: only arrays, strings, `…`s, `…`s and their iterators are | 5 | idenplane, shipkeep, siftgate, wikidocs, uhq-panel-os |
+| NU0010 `…` is code of the package zod: calling it is not supported | 3 | kan, currencyinfo, orderrestro |
+| NU0010 `…` is not supported yet: a function multer calls back for each file | 3 | bloom-backend, orderrestro, drive-server-wip |
+| NU0010 the compiler plugin of @nestjs/swagger cannot be reproduced here: tsconfig `…`, which `…` rewrites in the emitted JavaScript (its tsconfig-paths hook), are not supported with `…` yet | 3 | invoicerr, nest-admin, uhq-panel-os |
+| NU0010 `…` is code of the package @smithy/core: calling it is not supported | 2 | uhq-panel-os, orderrestro |
+| NU0010 `…` is code of the package fastify: calling it is not supported | 2 | bookorbit, goat-it-api |
+| NU0010 `…` is code of the package handlebars: calling it is not supported | 2 | idenplane, ever-traduora |
+| NU0010 `…` is code of the package nestjs-pino: calling it is not supported | 2 | idenplane, report-daily |
+| NU0010 `…` is code of the package nodemailer: calling it is not supported | 2 | uhq-panel-os, orderrestro |
+| NU0010 `…` is not supported: nest-ultrafast keeps uploaded files in memory (multer's memory storage); storage engines are application code multer calls back | 2 | orderrestro, drive-server-wip |
+| ajv | 1 | e-invoice-eu |
+| class-transformer: `…` is code of the package class-transformer: `…` of `…` would call it at startup, which is not supported | 1 | pwa-rss-reader |
+| NU0004 `…` of a caught error is not supported: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 1 | shipkeep |
+| NU0004 the cookie option `…` must be a literal here | 1 | idenplane |
+| NU0004 the methods of `…` can only be called as a statement here (`…`) | 1 | idenplane |
+| NU0010 `…` is a class of the package @e-invoice-eu/core, not of this application: `…` is supported for classes of this application only | 1 | e-invoice-eu |
+| NU0010 `…` is a class of the package @shipkeep/domain, not of this application: `…` is supported for classes of this application only | 1 | shipkeep |
+| NU0010 `…` is a value of the package @e-invoice-eu/core: reading it is not supported | 1 | e-invoice-eu |
+| NU0010 `…` is a value of the package @shipkeep/domain: reading it is not supported | 1 | shipkeep |
+| NU0010 `…` is a value of the package @shipkeep/proto-ts: reading it is not supported | 1 | shipkeep |
+| NU0010 `…` is a value of the package siftgate: reading it is not supported | 1 | siftgate |
+| NU0010 `…` is code of the package @clickhouse/client: calling it is not supported | 1 | swetrix |
+| NU0010 `…` is code of the package @dashlane/pqc-kem-kyber512-node: calling it is not supported | 1 | drive-server-wip |
+| NU0010 `…` is code of the package @e-invoice-eu/core: calling it is not supported | 1 | e-invoice-eu |
+| NU0010 `…` is code of the package @multiwa/engine-runtime: calling it is not supported | 1 | multiwa |
+| NU0010 `…` is code of the package @nodedr-restaurant/types: calling it is not supported | 1 | orderrestro |
+| NU0010 `…` is code of the package @opentelemetry/api: calling it is not supported | 1 | siftgate |
+| NU0010 `…` is code of the package @redis/client: calling it is not supported | 1 | drive-server-wip |
+| NU0010 `…` is code of the package @rekog/mcp-nest: calling it is not supported | 1 | kan |
+| NU0010 `…` is code of the package @shipkeep/config-schema: calling it is not supported | 1 | shipkeep |
+| NU0010 `…` is code of the package @shipkeep/domain: calling it is not supported | 1 | shipkeep |
+| NU0010 `…` is code of the package better-auth: calling it is not supported | 1 | kan |
+| NU0010 `…` is code of the package drizzle-orm: calling it is not supported | 1 | kan |
+| NU0010 `…` is code of the package firebase-admin: calling it is not supported | 1 | bloom-backend |
+| NU0010 `…` is code of the package firebase/compat: calling it is not supported | 1 | bloom-backend |
+| NU0010 `…` is code of the package google-auth-library: calling it is not supported | 1 | bloom-backend |
+| NU0010 `…` is code of the package ioredis: calling it is not supported | 1 | idenplane |
+| NU0010 `…` is code of the package nanoid: calling it is not supported | 1 | kan |
+| NU0010 `…` is code of the package node-device-detector: calling it is not supported | 1 | drive-server-wip |
+| NU0010 `…` is code of the package openid-client: calling it is not supported | 1 | scrape-dojo |
+| NU0010 `…` is code of the package pg-boss: calling it is not supported | 1 | shipkeep |
 
-#### Blockers the drop-in check reported before and no longer reports: 18
+#### Blockers the drop-in check reported before and no longer reports: 22
 
 | Blocker | apps | which |
 | --- | --- | --- |
-| bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 11 | swetrix, idenplane, bloom-backend, kan, currencyinfo, pwa-rss-reader, siftgate, uhq-panel-os, orderrestro, drive-server-wip, nestjs-boilerplate |
-| entry file: statements besides `bootstrap()` (imports for side effects aside) | 10 | idenplane, shipkeep, nest-admin, report-daily, ever-traduora, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa |
-| bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger) | 7 | bookorbit, bloom-backend, kan, nest-admin, wikidocs, uhq-panel-os, orderrestro |
-| bootstrap: listen port (or host) from configuration or a variable | 4 | nest-admin, currencyinfo, siftgate, drive-server-wip |
-| bootstrap: `app.useLogger()` | 3 | bloom-backend, currencyinfo, scrape-dojo |
-| nestjs-pino | 3 | bookorbit, nest-admin, lemuria |
-| bootstrap: `app.get()` of a provider (ConfigService, Logger) | 2 | invoicerr, currencyinfo |
-| bootstrap: `app.useStaticAssets()` | 2 | nest-admin, uhq-panel-os |
-| bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 2 | mdm-api, lemuria |
-| bootstrap: own signal and shutdown handling | 2 | invoicerr, idenplane |
-| @nestjs/config: injecting `…` of @nestjs/config is not supported yet | 1 | bookorbit |
-| bootstrap: another HTTP adapter (Fastify, a custom adapter) | 1 | siftgate |
-| bootstrap: class-validator `useContainer()` | 1 | nestjs-boilerplate |
-| bootstrap: CORS with options | 1 | idenplane |
-| bootstrap: global enhancers with constructor arguments | 1 | bookorbit |
-| bootstrap: global prefix from a variable | 1 | nest-admin |
-| bootstrap: microservices | 1 | kan |
-| dotenv | 1 | ever-traduora |
+| `FileInterceptor` (@nestjs/platform-express): this interceptor is not supported yet | 6 | bloom-backend, ever-traduora, wikidocs, orderrestro, drive-server-wip, openclockwork |
+| `UploadedFile` (@nestjs/common): `…` is not supported yet | 6 | bloom-backend, ever-traduora, wikidocs, orderrestro, drive-server-wip, openclockwork |
+| NU0010 the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `…`, `…` of the files that declare enums and response types), which the build does not reproduce | 5 | invoicerr, nest-admin, pwa-rss-reader, e-invoice-eu, uhq-panel-os |
+| NU0004 this call is not supported yet | 4 | swetrix, report-daily, pwa-rss-reader, e-invoice-eu |
+| bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 3 | kan, pwa-rss-reader, e-invoice-eu |
+| NU0010 `…` is not supported yet: nest-ultrafast does not validate the environment | 3 | canvhq, pwa-rss-reader, e-invoice-eu |
+| @nestjs/core: installed version outside the tested range | 2 | kan, e-invoice-eu |
+| @nestjs/swagger: installed version outside the tested range | 2 | invoicerr, e-invoice-eu |
+| `Logger` (@nestjs/common): `…` entries must be classes declared in this application | 2 | e-invoice-eu, drive-server-wip |
+| NU0004 `…` can only be used for reading and writing its properties (`…`) here | 2 | veganify-api, e-invoice-eu |
+| `FileFieldsInterceptor` (@nestjs/platform-express): this interceptor is not supported yet | 1 | e-invoice-eu |
+| `Logger` (@nestjs/common): injecting `…` from a package is not supported yet | 1 | e-invoice-eu |
+| `MulterModule` (@nestjs/platform-express): dynamic modules of packages are not supported yet (`…`) | 1 | e-invoice-eu |
+| `UploadedFiles` (@nestjs/common): `…` is not supported yet | 1 | e-invoice-eu |
+| NU0004 `…` is a `…` of @nestjs/common: only its lines can be written here (`…`) | 1 | e-invoice-eu |
+| NU0004 `…` is not a parameter or a local of this method | 1 | e-invoice-eu |
+| NU0004 `…` of binary data is not supported yet | 1 | openclockwork |
+| NU0004 only constant keys are supported in `…` yet | 1 | pwa-rss-reader |
+| NU0007 computed and private member names are not supported yet | 1 | shipkeep |
+| NU0007 extending `…` of a package is not supported yet | 1 | e-invoice-eu |
+| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 1 | e-invoice-eu |
+| otpauth | 1 | shipkeep |
 
 #### Where the drop-in check stops
 
@@ -1718,48 +1892,48 @@ The check stops at NU0000 on 13 apps (2 Nest 12, 11 upgraded). The app's own Typ
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | [immich](https://github.com/immich-app/immich/tree/a24ee80125fa0450527b52065fc80d4c57e82e19) | 12 |  | express | L | 6.0.2 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 64 / 0 / 1 |
 | [twenty](https://github.com/twentyhq/twenty/tree/68df7f825b41540ac5f205722f3814405563ccb5) | 12 |  | express | XL | 5.9.3 fails | swc, no type check | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 131 / 0 / 1 |
-| [bookorbit](https://github.com/bookorbit/bookorbit/tree/db95b854e2d430ec2ff020acc834b2b98193466f) | 12 |  | fastify | XL | 6.0.3 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 37 / 4 / 1 |
-| [swetrix](https://github.com/Swetrix/swetrix/tree/a9c96899f208afe53fb8d855813d06971bd7a7d4) | 12 |  | express | L | 6.0.3 | - | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 28 / 7 / 0 |
-| [invoicerr](https://github.com/invoicerr-app/invoicerr/tree/592a3dbb498f0a4d69c39d173209c9b51ac19730) | 12 |  | express | XL | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 36 / 14 / 1 |
-| [idenplane](https://github.com/idenplane/idenplane/tree/a5a8f16ed1b900f52bb54bfb68534de75231363e) | 12 |  | express | XL | 6.0.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 26 / 99 / 0 |
-| [shipkeep](https://github.com/shipkeepdev/shipkeep/tree/4faf72d08ea44c99e8a6c1dc4f4ec2148e25ceca) | 12 |  | express | L | 6.0.3 | - | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 24 / 53 / 3 |
+| [bookorbit](https://github.com/bookorbit/bookorbit/tree/db95b854e2d430ec2ff020acc834b2b98193466f) | 12 |  | fastify | XL | 6.0.3 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 37 / 5 / 1 |
+| [swetrix](https://github.com/Swetrix/swetrix/tree/a9c96899f208afe53fb8d855813d06971bd7a7d4) | 12 |  | express | L | 6.0.3 | - | unsupported | module diagnostics | module diagnostics | 28 / 7 / 0 |
+| [invoicerr](https://github.com/invoicerr-app/invoicerr/tree/592a3dbb498f0a4d69c39d173209c9b51ac19730) | 12 |  | express | XL | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 36 / 14 / 0 |
+| [idenplane](https://github.com/idenplane/idenplane/tree/a5a8f16ed1b900f52bb54bfb68534de75231363e) | 12 |  | express | XL | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 26 / 105 / 0 |
+| [shipkeep](https://github.com/shipkeepdev/shipkeep/tree/4faf72d08ea44c99e8a6c1dc4f4ec2148e25ceca) | 12 |  | express | L | 6.0.3 | - | unsupported | module diagnostics | module diagnostics | 24 / 59 / 3 |
 | [competition-factory-server](https://github.com/CourtHive/competition-factory-server/tree/7005064245fb3415f8bcb9793dae0a2500eb73ba) | 12 |  | express | L | - | tsc | install_error | install failed | install failed | 0 / 0 / 1 |
-| [goat-it-api](https://github.com/antoinezanardi/goat-it-api/tree/c25ee7badf3a00540a8fd1e5192e10d246b833fc) | 12 |  | fastify | M | 6.0.3 | - | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 10 / 5 / 0 |
-| [mdm-api](https://github.com/UK-Export-Finance/mdm-api/tree/86def9e139b5c0913e5748c170efcc2c1d866d86) | 12 |  | express | M | 6.0.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 10 / 23 / 2 |
-| [bloom-backend](https://github.com/chaynHQ/bloom-backend/tree/5fd1bbe4a159313b976f67a4c4fc23b1c86479f1) | 12 |  | express | M | 6.0.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 21 / 54 / 0 |
-| [kan](https://github.com/kanbn/kan/tree/17b6689245d74b7e7b483f98f91b7e55fd7b41c4) | 12 |  | express | M | 5.9.2 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 10 / 24 / 1 |
+| [goat-it-api](https://github.com/antoinezanardi/goat-it-api/tree/c25ee7badf3a00540a8fd1e5192e10d246b833fc) | 12 |  | fastify | M | 6.0.3 | - | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 10 / 6 / 0 |
+| [mdm-api](https://github.com/UK-Export-Finance/mdm-api/tree/86def9e139b5c0913e5748c170efcc2c1d866d86) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 10 / 23 / 2 |
+| [bloom-backend](https://github.com/chaynHQ/bloom-backend/tree/5fd1bbe4a159313b976f67a4c4fc23b1c86479f1) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 21 / 56 / 0 |
+| [kan](https://github.com/kanbn/kan/tree/17b6689245d74b7e7b483f98f91b7e55fd7b41c4) | 12 |  | express | M | 5.9.2 | swc | unsupported | module diagnostics | module diagnostics | 10 / 29 / 0 |
 | [nest-admin](https://github.com/buqiyuan/nest-admin/tree/40be7066d14141783a952c9b24693bb428fee15f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 21 / 7 / 1 |
 | [report-daily](https://github.com/daetojecactus/report-daily/tree/0f9ba7ce7b64b11ab98d958042432bacd658cd8d) | 12 |  | fastify | M | 6.0.3 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 18 / 4 / 1 |
 | [canvhq](https://github.com/qaribhaider/canvhq/tree/1003f17224a27a65bb997b39353468a60d1f989f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 9 / 35 / 1 |
-| [currencyinfo](https://github.com/Adamant-im/currencyinfo/tree/e9cf32e21d5db6a42dea6042bb7923155c99fb54) | 12 |  | express | M | 6.0.3 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 9 / 20 / 2 |
-| [veganify-api](https://github.com/frontendnetwork/Veganify-API/tree/d47f67208890bce934cde94e9a9bc2378dcf84a8) | 12 |  | express | S | 7.0.2 | - | unsupported | module diagnostics | module diagnostics | 7 / 16 / 0 |
-| [pwa-rss-reader](https://github.com/dsyncerek/pwa-rss-reader/tree/c2126c7c900ef2c6ed68e869ec8c36b8e81698e7) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 4 / 12 / 0 |
-| [e-invoice-eu](https://github.com/gflohr/e-invoice-eu/tree/849848c6203b5191d45b4b09f1005dd7c6e30484) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 3 / 14 / 2 |
+| [currencyinfo](https://github.com/Adamant-im/currencyinfo/tree/e9cf32e21d5db6a42dea6042bb7923155c99fb54) | 12 |  | express | M | 6.0.3 | swc | unsupported | module diagnostics | module diagnostics | 9 / 21 / 2 |
+| [veganify-api](https://github.com/frontendnetwork/Veganify-API/tree/d47f67208890bce934cde94e9a9bc2378dcf84a8) | 12 |  | express | S | 7.0.2 | - | unsupported | module diagnostics | module diagnostics | 7 / 15 / 0 |
+| [pwa-rss-reader](https://github.com/dsyncerek/pwa-rss-reader/tree/c2126c7c900ef2c6ed68e869ec8c36b8e81698e7) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 4 / 9 / 0 |
+| [e-invoice-eu](https://github.com/gflohr/e-invoice-eu/tree/849848c6203b5191d45b4b09f1005dd7c6e30484) | 12 |  | express | S | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 3 / 3 / 0 |
 | [lemuria](https://github.com/7185/lemuria/tree/5dc2deef38fdeca55a87354137fb4e4e0d80c583) | 12 |  | express | S | 6.0.3 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 9 / 1 / 1 |
 | [ghostfolio](https://github.com/ghostfolio/ghostfolio/tree/e078f713b1650ea033b684b6fba64b1a0c3578c0) | 11 | yes | express | L | 6.0.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 35 / 0 / 1 |
 | [hoppscotch](https://github.com/hoppscotch/hoppscotch/tree/f690151d3f262c97305f87ddf141c6c39699b21e) | 11 | yes | express | M | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 18 / 0 / 1 |
 | [tooljet](https://github.com/ToolJet/ToolJet/tree/62ca4eb4df2335f8cfd2db4bb8237c30edc8941e) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 72 / 0 / 1 |
 | [abc-user-feedback](https://github.com/line/abc-user-feedback/tree/25abd1c02b4afabe894e3e66fb0fa68fb7c28697) | 11 | yes | fastify | L | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 27 / 0 / 1 |
-| [ever-traduora](https://github.com/ever-co/ever-traduora/tree/70e86b5a3b28365c56109336ab19a4b557b3ded6) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 29 / 60 / 0 |
+| [ever-traduora](https://github.com/ever-co/ever-traduora/tree/70e86b5a3b28365c56109336ab19a4b557b3ded6) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 29 / 60 / 0 |
 | [dyrectorio](https://github.com/dyrector-io/dyrectorio/tree/8e801e937088e75329575e0abdd97054fe1b697c) | 11 | yes | express | L | 5.9.3 ok | tsc | unsupported | NU0000, the app's own tsc passes | NU0000, the app's own tsc passes | 20 / 0 / 1 |
-| [siftgate](https://github.com/seanbabalala/SiftGate/tree/aa0b312432bcf9e731b6c955adec906c17421037) | 11 | yes | express | XL | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 5 / 75 / 2 |
+| [siftgate](https://github.com/seanbabalala/SiftGate/tree/aa0b312432bcf9e731b6c955adec906c17421037) | 11 | yes | express | XL | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 5 / 79 / 2 |
 | [corvo-nfse](https://github.com/corvo-technology/corvo-nfse/tree/f2b8b1be0e40e8abc38315cb24cc2876eb734df0) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 44 / 0 / 1 |
-| [wikidocs](https://github.com/Zavy86/WikiDocs/tree/0f3f8b14328c613d1b7ac2e6bc9c745660019a3f) | 11 | yes | express | S | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 5 / 28 / 0 |
+| [wikidocs](https://github.com/Zavy86/WikiDocs/tree/0f3f8b14328c613d1b7ac2e6bc9c745660019a3f) | 11 | yes | express | S | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 5 / 26 / 0 |
 | [libre-closet](https://github.com/Lazztech/Libre-Closet/tree/08f66dd9fe071e3b62e529d0ca4050169d31532d) | 11 | yes | fastify | M | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 24 / 0 / 1 |
-| [uhq-panel-os](https://github.com/BloumeSAS/UHQ-Panel-OS/tree/0e97c621db5a511b271a429b3eef5353e018439a) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 14 / 51 / 1 |
-| [orderrestro](https://github.com/Raktim94/orderrestro/tree/90dfac63914dd0294bc46142336639bb5d2279c9) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 16 / 52 / 1 |
+| [uhq-panel-os](https://github.com/BloumeSAS/UHQ-Panel-OS/tree/0e97c621db5a511b271a429b3eef5353e018439a) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 14 / 53 / 1 |
+| [orderrestro](https://github.com/Raktim94/orderrestro/tree/90dfac63914dd0294bc46142336639bb5d2279c9) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 16 / 57 / 1 |
 | [openathlete](https://github.com/openathleteorg/openathlete/tree/d0abed287eeb54464c56e9d70ddc08f2cb9dabc5) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 34 / 0 / 1 |
 | [daily-hot-api](https://github.com/HelTi/daily-hot-api/tree/365b40c708b651e23f4079002e37d9447f0a63c5) | 11 | yes | express | L | 5.8.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 20 / 0 / 1 |
 | [vela-server](https://github.com/VelaPayments/vela-server/tree/9b869afa6ccc12d8f20ad712dc0610e94cae6a15) | 11 | yes | express | S | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 5 / 0 / 1 |
-| [drive-server-wip](https://github.com/internxt/drive-server-wip/tree/adc25e5c55afd33799fe91e9e37de628a77921e4) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 40 / 76 / 0 |
+| [drive-server-wip](https://github.com/internxt/drive-server-wip/tree/adc25e5c55afd33799fe91e9e37de628a77921e4) | 11 | yes | express | L | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 40 / 80 / 0 |
 | [ratingo](https://github.com/eurusik/ratingo/tree/12ad46a39a2a1a9dde99b470d097cb35255e0c70) | 11 | yes | fastify | L | 5.9.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 30 / 0 / 1 |
-| [multiwa](https://github.com/ribato22/MultiWA/tree/06fa9146c08c81eb7ea6264b7c732abbd78b7d63) | 11 | yes | fastify | M | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 14 / 7 / 1 |
-| [openclockwork](https://github.com/patrickschiller/openclockwork/tree/61d929564c143125fe143ad9cda76826177de097) | 11 | yes | express | M | 5.9.3 | - | unsupported | module diagnostics | module diagnostics | 4 / 30 / 2 |
-| [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 13 / 52 / 1 |
+| [multiwa](https://github.com/ribato22/MultiWA/tree/06fa9146c08c81eb7ea6264b7c732abbd78b7d63) | 11 | yes | fastify | M | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 14 / 8 / 1 |
+| [openclockwork](https://github.com/patrickschiller/openclockwork/tree/61d929564c143125fe143ad9cda76826177de097) | 11 | yes | express | M | 5.9.3 | - | unsupported | module diagnostics | module diagnostics | 4 / 27 / 2 |
+| [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 13 / 54 / 1 |
 | [nestjs-boilerplate](https://github.com/brocoders/nestjs-boilerplate/tree/9620f159eefe38f47747d02ab162852367c5472c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 16 / 19 / 0 |
-| [dx-desk](https://github.com/TLU-OpenCoreSQN/dx-desk/tree/7c2c259dcbb1859dfc530a1ad9a7f199ee0b6246) | 11 | yes | express | M | 5.9.2 | - | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | module diagnostics | 3 / 14 / 1 |
+| [dx-desk](https://github.com/TLU-OpenCoreSQN/dx-desk/tree/7c2c259dcbb1859dfc530a1ad9a7f199ee0b6246) | 11 | yes | express | M | 5.9.2 | - | unsupported | module diagnostics | module diagnostics | 3 / 14 / 1 |
 
-Attribution: 11160 diagnostics other than NU0000; 2220 name a package (1931 by the import of the symbol at the location, 289 by the message, 0 by the file), 6077 point at the application's own code and 2863 at nothing resolvable.
+Attribution: 11065 diagnostics other than NU0000; 2149 name a package (1916 by the import of the symbol at the location, 233 by the message, 0 by the file), 6046 point at the application's own code and 2870 at nothing resolvable.
 
 Unsupported packages each measured app imports at run time: median 18, min 3, max 131; of them `@nestjs/*`: median 3; other npm packages (not Nest integrations): median 13.
 
@@ -1860,51 +2034,49 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 
 41 of 41 measured apps import at least one such npm package at run time; 407 different ones in total.
 
-#### (b) Core features: 266 blockers
+#### (b) Core features: 302 blockers
 
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
-| NU0004 this call is not supported yet | 27 | 11 | 1922 | bookorbit, swetrix, invoicerr, idenplane, shipkeep, goat-it-api, mdm-api, bloom-backend, kan, nest-admin, report-daily, canvhq, currencyinfo, veganify-api, pwa-rss-reader, e-invoice-eu, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, nestjs-boilerplate, dx-desk |
-| bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 25 | 11 | 98 | bookorbit, swetrix, invoicerr, idenplane, shipkeep, goat-it-api, bloom-backend, kan, nest-admin, canvhq, currencyinfo, veganify-api, pwa-rss-reader, e-invoice-eu, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, nestjs-boilerplate, dx-desk |
-| NU0004 `…` is not supported yet | 18 | 10 | 498 | invoicerr, idenplane, shipkeep, bloom-backend, kan, report-daily, canvhq, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, dx-desk |
-| NU0004 only constant keys are supported in `…` yet | 17 | 9 | 383 | idenplane, shipkeep, mdm-api, bloom-backend, kan, canvhq, currencyinfo, pwa-rss-reader, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo, dx-desk |
-| NU0004 `…` is not a parameter or a local of this method | 16 | 7 | 381 | bookorbit, invoicerr, idenplane, shipkeep, goat-it-api, mdm-api, bloom-backend, currencyinfo, e-invoice-eu, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo |
+| NU0004 this call is not supported yet | 23 | 11 | 1389 | bookorbit, invoicerr, idenplane, shipkeep, goat-it-api, mdm-api, bloom-backend, kan, nest-admin, canvhq, currencyinfo, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, nestjs-boilerplate, dx-desk |
+| bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 22 | 11 | 66 | bookorbit, swetrix, invoicerr, idenplane, shipkeep, goat-it-api, bloom-backend, nest-admin, canvhq, currencyinfo, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, nestjs-boilerplate, dx-desk |
+| NU0004 `…` is not supported yet | 18 | 10 | 503 | invoicerr, idenplane, shipkeep, bloom-backend, kan, report-daily, canvhq, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, multiwa, openclockwork, scrape-dojo, dx-desk |
+| NU0004 only constant keys are supported in `…` yet | 16 | 9 | 347 | idenplane, shipkeep, mdm-api, bloom-backend, kan, canvhq, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo, dx-desk |
 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 15 | 8 | 489 | idenplane, shipkeep, bloom-backend, kan, nest-admin, canvhq, veganify-api, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo, dx-desk |
-| NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 15 | 8 | 124 | idenplane, shipkeep, bloom-backend, kan, canvhq, currencyinfo, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo |
+| NU0004 `…` is not a parameter or a local of this method | 15 | 7 | 374 | bookorbit, invoicerr, idenplane, shipkeep, goat-it-api, mdm-api, bloom-backend, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo |
+| NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 15 | 8 | 125 | idenplane, shipkeep, bloom-backend, kan, canvhq, currencyinfo, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo |
 | NU0004 this promise must be awaited or returned here | 15 | 9 | 80 | idenplane, shipkeep, bloom-backend, kan, currencyinfo, veganify-api, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo, dx-desk |
-| NU0004 `…` can only be used for reading and writing its properties (`…`) here | 13 | 6 | 439 | idenplane, shipkeep, bloom-backend, kan, canvhq, veganify-api, e-invoice-eu, ever-traduora, siftgate, uhq-panel-os, drive-server-wip, scrape-dojo, dx-desk |
-| NU0004 `…` is an injected provider: only its methods can be called (`…`) | 13 | 8 | 414 | idenplane, shipkeep, bloom-backend, canvhq, currencyinfo, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo, dx-desk |
+| NU0004 `…` is an injected provider: only its methods can be called (`…`) | 13 | 8 | 421 | idenplane, shipkeep, bloom-backend, canvhq, currencyinfo, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip, openclockwork, scrape-dojo, dx-desk |
 | NU0004 this expression is not supported yet | 12 | 7 | 85 | idenplane, shipkeep, goat-it-api, canvhq, currencyinfo, ever-traduora, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork |
 | NU0004 the `…` operator is not supported yet | 12 | 6 | 75 | idenplane, shipkeep, bloom-backend, kan, canvhq, currencyinfo, siftgate, wikidocs, uhq-panel-os, orderrestro, openclockwork, scrape-dojo |
 | NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 12 | 6 | 43 | invoicerr, idenplane, mdm-api, bloom-backend, canvhq, pwa-rss-reader, ever-traduora, siftgate, wikidocs, uhq-panel-os, openclockwork, scrape-dojo |
+| NU0004 `…` can only be used for reading and writing its properties (`…`) here | 11 | 6 | 329 | idenplane, shipkeep, bloom-backend, kan, canvhq, ever-traduora, siftgate, uhq-panel-os, drive-server-wip, scrape-dojo, dx-desk |
 | NU0004 `…` is supported only as `…` or `…` here, a read of one variable | 11 | 9 | 61 | invoicerr, idenplane, ever-traduora, siftgate, wikidocs, orderrestro, drive-server-wip, multiwa, scrape-dojo, nestjs-boilerplate, dx-desk |
-| NU0004 `…` takes one arrow function here | 10 | 6 | 60 | idenplane, mdm-api, bloom-backend, kan, siftgate, uhq-panel-os, orderrestro, openclockwork, scrape-dojo, nestjs-boilerplate |
+| NU0004 `…` takes one arrow function here | 10 | 6 | 61 | idenplane, mdm-api, bloom-backend, kan, siftgate, uhq-panel-os, orderrestro, openclockwork, scrape-dojo, nestjs-boilerplate |
 | NU0004 `…` is async: its promise must be awaited or returned here | 10 | 6 | 59 | idenplane, shipkeep, bloom-backend, kan, ever-traduora, siftgate, uhq-panel-os, drive-server-wip, openclockwork, scrape-dojo |
-| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 9 | 5 | 633 | idenplane, shipkeep, mdm-api, e-invoice-eu, siftgate, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo |
 | NU0004 `…` is not an HttpException of @nestjs/common | 9 | 6 | 258 | idenplane, shipkeep, mdm-api, ever-traduora, siftgate, uhq-panel-os, orderrestro, drive-server-wip, openclockwork |
 | NU0004 `…` is not supported: write `…` instead | 9 | 6 | 38 | idenplane, shipkeep, kan, siftgate, wikidocs, uhq-panel-os, orderrestro, drive-server-wip, openclockwork |
 | NU0004 `…` is not supported: its result depends on ICU locale data (collation, CLDR), which nest-ultrafast does not reproduce | 9 | 6 | 25 | idenplane, shipkeep, bloom-backend, siftgate, wikidocs, uhq-panel-os, orderrestro, openclockwork, scrape-dojo |
-| NU0007 extending `…` of a package is not supported yet | 9 | 4 | 10 | idenplane, shipkeep, mdm-api, bloom-backend, e-invoice-eu, ever-traduora, siftgate, orderrestro, scrape-dojo |
 | custom decorators of the application | 8 | 3 | 860 | idenplane, shipkeep, bloom-backend, kan, currencyinfo, ever-traduora, orderrestro, drive-server-wip |
+| NU0007 methods of `…` are not supported yet: it is created with `…` in translated code | 8 | 5 | 623 | idenplane, shipkeep, mdm-api, siftgate, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo |
+| NU0004 `…` can only be used for calling its methods as a statement (`…`) here | 8 | 5 | 109 | idenplane, mdm-api, veganify-api, siftgate, uhq-panel-os, orderrestro, openclockwork, scrape-dojo |
 | NU0007 constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 8 | 5 | 76 | idenplane, shipkeep, currencyinfo, siftgate, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo |
-| NU0004 only `…`, `…` and `…` of a caught error are supported yet | 8 | 5 | 60 | idenplane, shipkeep, canvhq, ever-traduora, siftgate, orderrestro, openclockwork, nestjs-boilerplate |
+| NU0004 only `…`, `…` and `…` of a caught error are supported yet | 8 | 5 | 58 | idenplane, shipkeep, canvhq, ever-traduora, siftgate, orderrestro, openclockwork, nestjs-boilerplate |
 | NU0002 only a single string literal path is supported yet | 8 | 4 | 50 | shipkeep, mdm-api, canvhq, veganify-api, ever-traduora, uhq-panel-os, drive-server-wip, nestjs-boilerplate |
 | NU0004 async callbacks are not supported yet | 8 | 5 | 37 | idenplane, bloom-backend, kan, siftgate, uhq-panel-os, orderrestro, drive-server-wip, scrape-dojo |
-| NU0004 `…` is supported only as `…` yet | 8 | 5 | 30 | idenplane, shipkeep, veganify-api, ever-traduora, siftgate, uhq-panel-os, drive-server-wip, scrape-dojo |
-| NU0004 `…` can only be used for calling its methods as a statement (`…`) here | 8 | 5 | 22 | idenplane, mdm-api, veganify-api, siftgate, uhq-panel-os, orderrestro, openclockwork, scrape-dojo |
-| NU0004 `…` of a caught error is not supported: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 7 | 5 | 35 | idenplane, bloom-backend, ever-traduora, siftgate, orderrestro, drive-server-wip, dx-desk |
+| NU0004 `…` of a caught error is not supported: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet | 8 | 5 | 36 | idenplane, shipkeep, bloom-backend, ever-traduora, siftgate, orderrestro, drive-server-wip, dx-desk |
+| NU0004 `…` is supported only as `…` yet | 8 | 5 | 31 | idenplane, shipkeep, veganify-api, ever-traduora, siftgate, uhq-panel-os, drive-server-wip, scrape-dojo |
+| NU0007 extending `…` of a package is not supported yet | 8 | 4 | 9 | idenplane, shipkeep, mdm-api, bloom-backend, ever-traduora, siftgate, orderrestro, scrape-dojo |
 | NU0003 `…` is inherited from a JavaScript prototype; reading it is not supported | 7 | 5 | 16 | idenplane, canvhq, siftgate, uhq-panel-os, orderrestro, drive-server-wip, dx-desk |
 | NU0004 `…` is a module-level `…`: only module-level `…`s are supported yet | 7 | 4 | 14 | invoicerr, idenplane, bloom-backend, ever-traduora, siftgate, uhq-panel-os, orderrestro |
 | NU0007 module classes with members other than static methods are not supported yet | 7 | 4 | 10 | shipkeep, kan, veganify-api, ever-traduora, uhq-panel-os, orderrestro, scrape-dojo |
 | NU0004 computed and private property names are not supported yet | 6 | 4 | 35 | idenplane, bloom-backend, ever-traduora, siftgate, orderrestro, drive-server-wip |
 | NU0004 iterating a value of type `…` is not supported yet: only arrays, strings, `…`s, `…`s and their iterators are | 6 | 4 | 17 | idenplane, shipkeep, siftgate, wikidocs, uhq-panel-os, openclockwork |
 | NU0004 `…` is not supported: it takes a regular expression, and nest-ultrafast has no engine with V8's `…` semantics yet | 6 | 4 | 16 | idenplane, bloom-backend, siftgate, wikidocs, uhq-panel-os, scrape-dojo |
-| `UploadedFile` (@nestjs/common): `…` is not supported yet | 6 | 5 | 15 | bloom-backend, ever-traduora, wikidocs, orderrestro, drive-server-wip, openclockwork |
-| `FileInterceptor` (@nestjs/platform-express): this interceptor is not supported yet | 6 | 5 | 13 | bloom-backend, ever-traduora, wikidocs, orderrestro, drive-server-wip, openclockwork |
 | bootstrap: global enhancers with constructor arguments | 6 | 2 | 7 | idenplane, shipkeep, bloom-backend, canvhq, ever-traduora, dx-desk |
 | `APP_FILTER` (@nestjs/core): `…` providers are not supported yet | 6 | 4 | 6 | kan, pwa-rss-reader, siftgate, orderrestro, drive-server-wip, scrape-dojo |
 | bootstrap: another HTTP adapter (Fastify, a custom adapter) | 6 | 1 | 6 | bookorbit, idenplane, nest-admin, report-daily, lemuria, multiwa |
-| NU0004 `…` is not a field of `…` | 5 | 3 | 122 | shipkeep, currencyinfo, ever-traduora, siftgate, drive-server-wip |
+| NU0004 `…` is not a field of `…` | 5 | 3 | 121 | shipkeep, currencyinfo, ever-traduora, siftgate, drive-server-wip |
 | typeorm: this call is not supported yet | 5 | 3 | 45 | mdm-api, bloom-backend, ever-traduora, siftgate, scrape-dojo |
 | NU0004 optional calls (`…`) are not supported yet | 5 | 1 | 37 | idenplane, shipkeep, nest-admin, canvhq, siftgate |
 | NU0004 `…` reads `…` while its file loads: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet | 5 | 0 | 23 | swetrix, idenplane, shipkeep, mdm-api, bloom-backend |
@@ -1919,7 +2091,6 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0004 `…` is supported on strings, numbers and booleans only yet; this receiver may be an object | 5 | 3 | 6 | idenplane, veganify-api, siftgate, drive-server-wip, scrape-dojo |
 | NU0005 spread elements in `…` are not supported yet | 5 | 2 | 6 | swetrix, kan, pwa-rss-reader, ever-traduora, drive-server-wip |
 | bootstrap: `app.get()` of a provider (ConfigService, Logger) | 5 | 2 | 5 | idenplane, mdm-api, kan, wikidocs, uhq-panel-os |
-| NU0010 the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `…`, `…` of the files that declare enums and response types), which the build does not reproduce | 5 | 1 | 5 | invoicerr, nest-admin, pwa-rss-reader, e-invoice-eu, uhq-panel-os |
 | class-validator: `…` cannot validate `…` yet: it has `…` | 4 | 2 | 179 | idenplane, bloom-backend, ever-traduora, drive-server-wip |
 | NU0001 this metadata decorator is not supported yet: it must return `…` | 4 | 3 | 85 | shipkeep, ever-traduora, orderrestro, drive-server-wip |
 | NU0003 `…` cannot validate `…` yet: it has class inheritance | 4 | 2 | 43 | idenplane, pwa-rss-reader, ever-traduora, drive-server-wip |
@@ -1932,7 +2103,7 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0004 `…` can only be used for calling its methods (`…`): it is the instance `…` gives the factory here | 4 | 2 | 6 | shipkeep, canvhq, ever-traduora, drive-server-wip |
 | NU0004 generator methods are not supported | 4 | 3 | 6 | shipkeep, ever-traduora, siftgate, drive-server-wip |
 | NU0004 these statements are not supported yet | 4 | 2 | 6 | idenplane, canvhq, siftgate, orderrestro |
-| NU0007 only a class of this application can be extended here: a mixin or another expression cannot | 4 | 1 | 6 | idenplane, shipkeep, kan, siftgate |
+| NU0007 only a class of this application can be extended here: a mixin or another expression cannot | 4 | 1 | 5 | idenplane, shipkeep, kan, siftgate |
 | NU0010 a Prisma query must be awaited where it is used (`…`...`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 4 | 2 | 5 | idenplane, canvhq, uhq-panel-os, orderrestro |
 | `Logger` (@nestjs/common): this call is not supported yet | 4 | 2 | 4 | invoicerr, canvhq, drive-server-wip, scrape-dojo |
 | bootstrap: `app.useStaticAssets()` | 4 | 3 | 4 | idenplane, ever-traduora, wikidocs, orderrestro |
@@ -1944,11 +2115,13 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0010 `…` of `…` (typeorm) is not supported yet | 3 | 2 | 34 | bloom-backend, ever-traduora, scrape-dojo |
 | NU0004 printing an object or an error with Nest's logger is not supported yet: `…` prints an object with `…` (a plain object after the message as structured params) and an error with its stack | 3 | 1 | 26 | shipkeep, bloom-backend, drive-server-wip |
 | NU0003 `…` cannot validate `…` yet: it has `…` | 3 | 2 | 21 | bloom-backend, ever-traduora, drive-server-wip |
+| NU0010 `…` is code of the package zod: calling it is not supported | 3 | 1 | 16 | kan, currencyinfo, orderrestro |
 | @nestjs/config: this call is not supported yet | 3 | 1 | 12 | shipkeep, currencyinfo, drive-server-wip |
 | class-transformer: this call is not supported yet | 3 | 3 | 10 | wikidocs, drive-server-wip, nestjs-boilerplate |
 | NU0010 the array form `…` is not supported yet: nest-ultrafast supports `…` | 3 | 2 | 10 | idenplane, uhq-panel-os, orderrestro |
 | NU0010 a column `…` must be a literal or a function here (entity `…`) | 3 | 2 | 9 | bloom-backend, ever-traduora, scrape-dojo |
 | NU0005 `…` entries must be classes declared in this application | 3 | 2 | 7 | bloom-backend, drive-server-wip, nestjs-boilerplate |
+| NU0010 `…` is not supported yet: a function multer calls back for each file | 3 | 2 | 7 | bloom-backend, orderrestro, drive-server-wip |
 | NU0010 `…`: `…` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `…`s and functions (which it does not call) here | 3 | 2 | 7 | mdm-api, drive-server-wip, nestjs-boilerplate |
 | `Subject` (rxjs): `…` is supported for classes of this application only | 3 | 2 | 6 | canvhq, siftgate, scrape-dojo |
 | NU0004 `…` can only be used for `…`, `…` and `…` here | 3 | 2 | 5 | shipkeep, wikidocs, drive-server-wip |
@@ -1963,7 +2136,7 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0004 `…` must be set to a string literal here | 3 | 3 | 3 | siftgate, orderrestro, openclockwork |
 | NU0004 assigning to `…` is not supported: it is read only here | 3 | 3 | 3 | wikidocs, uhq-panel-os, orderrestro |
 | NU0004 spread elements and holes in arrays are not supported yet | 3 | 1 | 3 | idenplane, shipkeep, siftgate |
-| NU0010 `…` is not supported yet: nest-ultrafast does not validate the environment | 3 | 0 | 3 | canvhq, pwa-rss-reader, e-invoice-eu |
+| NU0010 the compiler plugin of @nestjs/swagger cannot be reproduced here: tsconfig `…`, which `…` rewrites in the emitted JavaScript (its tsconfig-paths hook), are not supported with `…` yet | 3 | 1 | 3 | invoicerr, nest-admin, uhq-panel-os |
 | NU0010 the generated Prisma client is from Prisma 6.19.3 (engine c2990dca591cba766e3b7ef5d9e8a84796e47ab7); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 2 | 2 | 771 | orderrestro, openclockwork |
 | NU0007 methods of `…` are not supported yet: `…` is created with `…` in translated code | 2 | 1 | 47 | currencyinfo, siftgate |
 | NU0010 a Prisma query must be awaited where it is called (`…`) or returned by an async function: Prisma runs it only when its promise is awaited | 2 | 0 | 42 | idenplane, canvhq |
@@ -1972,20 +2145,26 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | @prisma/client: `…` is not a parameter or a local of this method | 2 | 1 | 17 | idenplane, openclockwork |
 | jsonwebtoken: this call is not supported yet | 2 | 2 | 9 | siftgate, drive-server-wip |
 | NU0004 rest parameters are not supported yet | 2 | 1 | 9 | idenplane, siftgate |
+| NU0010 `…` is code of the package fastify: calling it is not supported | 2 | 0 | 9 | bookorbit, goat-it-api |
+| NU0010 `…` is code of the package handlebars: calling it is not supported | 2 | 1 | 9 | idenplane, ever-traduora |
 | @prisma/client: `…` is supported for classes of this application only | 2 | 2 | 8 | uhq-panel-os, orderrestro |
 | `ModuleRef` (@nestjs/core): injecting `…` from a package is not supported yet | 2 | 1 | 8 | idenplane, ever-traduora |
 | NU0004 `…` is supported only as the stack of a `…` line (`…`): it holds V8's stack frames, which a binary has none of | 2 | 1 | 8 | idenplane, drive-server-wip |
 | NU0004 the options of `…` (`…`) are not supported yet | 2 | 0 | 8 | idenplane, bloom-backend |
 | `ConflictException` (@nestjs/common): `…` is supported for classes of this application only | 2 | 0 | 7 | idenplane, canvhq |
 | `firstValueFrom` (rxjs): this call is not supported yet | 2 | 2 | 7 | ever-traduora, drive-server-wip |
+| NU0004 the cookie name must be a valid string literal here | 2 | 1 | 7 | idenplane, orderrestro |
+| NU0010 `…` is code of the package @smithy/core: calling it is not supported | 2 | 2 | 6 | uhq-panel-os, orderrestro |
+| NU0010 `…` is code of the package nestjs-pino: calling it is not supported | 2 | 0 | 6 | idenplane, report-daily |
+| NU0010 `…` is not supported: nest-ultrafast keeps uploaded files in memory (multer's memory storage); storage engines are application code multer calls back | 2 | 2 | 6 | orderrestro, drive-server-wip |
 | @nestjs/config: `…` is not a parameter or a local of this method | 2 | 0 | 5 | idenplane, mdm-api |
 | `Header` (@nestjs/common): `…` takes two string literals here: a name and a value | 2 | 1 | 5 | idenplane, dx-desk |
 | NU0004 `…` can only be used as `…`, `…` or `…` | 2 | 0 | 5 | idenplane, shipkeep |
 | NU0004 `…` is a variable of the enclosing function: the callback of `…` cannot assign it yet (the value it returns can carry it out) | 2 | 1 | 5 | idenplane, openclockwork |
-| `Logger` (@nestjs/common): `…` entries must be classes declared in this application | 2 | 1 | 4 | e-invoice-eu, drive-server-wip |
 | NU0004 `…` can only be used for calling it here | 2 | 1 | 4 | idenplane, uhq-panel-os |
 | NU0004 `…` is assigned in this method: a function stored for later may only use variables that are never reassigned | 2 | 1 | 4 | canvhq, uhq-panel-os |
 | NU0004 only `…`, shorthand and spread properties are supported in object literals yet | 2 | 1 | 4 | idenplane, orderrestro |
+| NU0004 the methods of `…` can only be called as a statement here (`…`) | 2 | 0 | 4 | swetrix, idenplane |
 | NU0005 this token is not supported yet | 2 | 2 | 4 | drive-server-wip, nestjs-boilerplate |
 | NU0007 default values of constructor parameters are not supported yet | 2 | 0 | 4 | idenplane, shipkeep |
 | NU0010 `…` is not an option of `…` that nest-ultrafast supports | 2 | 1 | 4 | bloom-backend, drive-server-wip |
@@ -1997,7 +2176,6 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0004 `…` is not supported here | 2 | 1 | 3 | idenplane, siftgate |
 | NU0004 an Observable is supported only as the value `…` returns: `…`, optionally with `…` | 2 | 1 | 3 | canvhq, siftgate |
 | NU0004 setting `…` is not supported: it changes how the body is framed | 2 | 1 | 3 | canvhq, wikidocs |
-| NU0004 the cookie name must be a valid string literal here | 2 | 1 | 3 | idenplane, orderrestro |
 | @nestjs/config: `…` entries must be classes declared in this application | 2 | 1 | 2 | veganify-api, drive-server-wip |
 | `HttpAdapterHost` (@nestjs/core): injecting `…` from a package is not supported yet | 2 | 1 | 2 | shipkeep, siftgate |
 | `Optional` (@nestjs/common): constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 2 | 2 | 2 | siftgate, scrape-dojo |
@@ -2005,27 +2183,36 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | bootstrap: `NestFactory.create()` options (rawBody, bufferLogs, logger) | 2 | 1 | 2 | currencyinfo, siftgate |
 | NU0004 `…` is not supported: it needs the Unicode normalization data of Node's ICU, which nest-ultrafast does not have yet | 2 | 1 | 2 | shipkeep, ever-traduora |
 | NU0004 the status of `…` must be a number between 200 and 599 or an `…` member | 2 | 2 | 2 | siftgate, uhq-panel-os |
+| NU0010 `…` is code of the package nodemailer: calling it is not supported | 2 | 2 | 2 | uhq-panel-os, orderrestro |
 | NU0010 `…`: `…` is not a literal | 2 | 2 | 2 | uhq-panel-os, drive-server-wip |
-| NU0010 the generated Prisma client is from Prisma 5.22.0 (engine 605197351a3c8bdd595af2d2a9bc3025bca48ea2); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | 1 | 185 | uhq-panel-os |
+| NU0010 `…` is code of the package sequelize: calling it is not supported | 1 | 1 | 327 | drive-server-wip |
+| NU0010 the generated Prisma client is from Prisma 5.22.0 (engine 605197351a3c8bdd595af2d2a9bc3025bca48ea2); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | 1 | 186 | uhq-panel-os |
+| NU0010 `…` is code of the package @shipkeep/domain: calling it is not supported | 1 | 0 | 78 | shipkeep |
 | NU0010 the options of `…` must be an object literal here (entity `…`) | 1 | 1 | 52 | ever-traduora |
 | NU0004 tagged templates are not supported yet | 1 | 0 | 28 | shipkeep |
 | NU0003 constructor arguments of a pipe are not supported yet | 1 | 1 | 27 | orderrestro |
 | NU0010 entity classes that extend another class are not supported yet (entity `…`) | 1 | 0 | 21 | bloom-backend |
+| NU0010 `…` is code of the package @nodedr-restaurant/types: calling it is not supported | 1 | 1 | 18 | orderrestro |
 | typeorm: `…` is not supported yet on a class created with `…` | 1 | 1 | 17 | ever-traduora |
 | `DefaultValuePipe` (@nestjs/common): `…` is not supported yet | 1 | 1 | 16 | siftgate |
 | NU0003 the data of `…` must be a string literal here | 1 | 0 | 15 | idenplane |
 | NU0001 `…` is not supported yet | 1 | 1 | 13 | orderrestro |
+| NU0010 `…` is a class of the package @shipkeep/domain, not of this application: `…` is supported for classes of this application only | 1 | 0 | 12 | shipkeep |
+| NU0010 `…` is code of the package ioredis: calling it is not supported | 1 | 0 | 12 | idenplane |
 | @nestjs/typeorm: constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 1 | 1 | 11 | siftgate |
 | `SerializeOptions` (@nestjs/common): `…` is not supported yet | 1 | 1 | 11 | nestjs-boilerplate |
+| NU0010 `…` is code of the package stripe: calling it is not supported | 1 | 1 | 9 | ever-traduora |
 | @prisma/client: tagged templates are not supported yet | 1 | 1 | 7 | uhq-panel-os |
 | typeorm: give the column `…` a `…`: TypeORM cannot guess it from `…` (`…`) (entity `…`) | 1 | 0 | 7 | bloom-backend |
 | `Subscription` (rxjs): this call is not supported yet | 1 | 1 | 6 | siftgate |
+| NU0010 `…` is code of the package puppeteer: calling it is not supported | 1 | 1 | 6 | scrape-dojo |
 | NU0007 `…` fields are not supported yet | 1 | 0 | 5 | currencyinfo |
 | NU0010 `…` is not an option of the options `…` returns that nest-ultrafast supports | 1 | 1 | 5 | scrape-dojo |
 | NU0010 `…`: `…` iterates a value that is not known to be an array when this decorator runs: nest-ultrafast spreads array literal `…`s here | 1 | 1 | 5 | multiwa |
 | typeorm: the column type `…` is not supported yet (entity `…`) | 1 | 0 | 5 | bloom-backend |
 | NU0003 handler parameters without a decorator are not supported | 1 | 0 | 4 | idenplane |
 | NU0010 `…` entries are migration classes of the application or `…` (node:path), whose files export migration classes only: a path TypeORM would read relative to the working directory is not supported | 1 | 1 | 4 | scrape-dojo |
+| NU0010 `…` is code of the package firebase-admin: calling it is not supported | 1 | 0 | 4 | bloom-backend |
 | NU0010 `…` is not supported yet: TypeORM would print every query | 1 | 1 | 4 | scrape-dojo |
 | NU0010 `…` is not supported: TypeORM would create and alter tables from the entities (its schema builder is not reproduced) | 1 | 1 | 4 | scrape-dojo |
 | NU0010 `…` must be an array literal of entity classes here | 1 | 1 | 4 | scrape-dojo |
@@ -2040,25 +2227,35 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0003 a pipe must be a class of this application or one of Nest's pipes | 1 | 1 | 3 | orderrestro |
 | NU0004 `…` is not supported: V8 computes it with its own port of fdlibm, which nest-ultrafast has not ported (the platform's math library can differ in the last bit) | 1 | 0 | 3 | idenplane |
 | NU0004 the factory of `…` must be an arrow function or a function expression here | 1 | 1 | 3 | drive-server-wip |
-| NU0007 computed and private member names are not supported yet | 1 | 0 | 3 | shipkeep |
+| NU0010 `…` is a class of the package @e-invoice-eu/core, not of this application: `…` is supported for classes of this application only | 1 | 0 | 3 | e-invoice-eu |
+| NU0010 `…` is code of the package @dashlane/pqc-kem-kyber512-node: calling it is not supported | 1 | 1 | 3 | drive-server-wip |
+| NU0010 `…` is code of the package @e-invoice-eu/core: calling it is not supported | 1 | 0 | 3 | e-invoice-eu |
+| NU0010 `…` is code of the package @multiwa/engine-runtime: calling it is not supported | 1 | 1 | 3 | multiwa |
+| NU0010 `…` is code of the package pino: calling it is not supported | 1 | 0 | 3 | kan |
+| NU0010 `…` is code of the package undici: calling it is not supported | 1 | 1 | 3 | siftgate |
 | NU0010 `…` is not supported: nest-ultrafast reproduces TypeORM's `…` driver only | 1 | 1 | 3 | scrape-dojo |
 | NU0010 `…` of express-rate-limit's middleware is not supported: express-rate-limit keeps per-client counters and writes its `…` headers, which nest-ultrafast does not reproduce yet | 1 | 1 | 3 | scrape-dojo |
 | @nestjs/config: `…` of @nestjs/config is not supported yet | 1 | 1 | 2 | drive-server-wip |
-| `FileFieldsInterceptor` (@nestjs/platform-express): this interceptor is not supported yet | 1 | 0 | 2 | e-invoice-eu |
-| `Logger` (@nestjs/common): injecting `…` from a package is not supported yet | 1 | 0 | 2 | e-invoice-eu |
 | `ParseArrayPipe` (@nestjs/common): `…` is not supported yet | 1 | 0 | 2 | mdm-api |
 | `randomStringGenerator` (@nestjs/common): this call is not supported yet | 1 | 1 | 2 | nestjs-boilerplate |
-| `UploadedFiles` (@nestjs/common): `…` is not supported yet | 1 | 0 | 2 | e-invoice-eu |
 | `urlencoded` (express): this call is not supported yet | 1 | 0 | 2 | idenplane |
 | NU0001 `…` options (scopes) are not supported yet | 1 | 1 | 2 | scrape-dojo |
 | NU0002 `…` is inherited from a JavaScript prototype; it is not supported as a parameter name | 1 | 1 | 2 | drive-server-wip |
 | NU0004 `…` can only be called | 1 | 1 | 2 | ever-traduora |
-| NU0004 `…` is a `…` of @nestjs/common: only its lines can be written here (`…`) | 1 | 0 | 2 | e-invoice-eu |
 | NU0004 `…` reads `…` before it is initialized: Node runs a module's top-level code in import order, top to bottom | 1 | 0 | 2 | kan |
 | NU0004 `…` takes 2 arguments here | 1 | 1 | 2 | uhq-panel-os |
 | NU0004 async factories of `…` are not supported yet | 1 | 1 | 2 | drive-server-wip |
 | NU0004 BigInt values cannot be serialized by Nest | 1 | 0 | 2 | shipkeep |
 | NU0004 the header name of `…` must be a string literal here | 1 | 0 | 2 | idenplane |
+| NU0010 `…` is a value of the package @e-invoice-eu/core: reading it is not supported | 1 | 0 | 2 | e-invoice-eu |
+| NU0010 `…` is a value of the package @shipkeep/domain: reading it is not supported | 1 | 0 | 2 | shipkeep |
+| NU0010 `…` is a value of the package siftgate: reading it is not supported | 1 | 1 | 2 | siftgate |
+| NU0010 `…` is code of the package @redis/client: calling it is not supported | 1 | 1 | 2 | drive-server-wip |
+| NU0010 `…` is code of the package @shipkeep/config-schema: calling it is not supported | 1 | 0 | 2 | shipkeep |
+| NU0010 `…` is code of the package firebase/compat: calling it is not supported | 1 | 0 | 2 | bloom-backend |
+| NU0010 `…` is code of the package pg-boss: calling it is not supported | 1 | 0 | 2 | shipkeep |
+| NU0010 `…` is code of the package prom-client: calling it is not supported | 1 | 0 | 2 | idenplane |
+| NU0010 `…` is code of the package sequelize-typescript: calling it is not supported | 1 | 1 | 2 | drive-server-wip |
 | NU0010 `…` takes a string event name here (symbols and arrays are not supported yet) | 1 | 1 | 2 | drive-server-wip |
 | NU0010 `…`: `…`.env.${process.env.NODE_ENV}`…` is not a literal | 1 | 1 | 2 | drive-server-wip |
 | NU0010 the relation option `…` is not supported yet (entity `…`) | 1 | 0 | 2 | bloom-backend |
@@ -2076,7 +2273,6 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | `INestApplication` (@nestjs/common): constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 1 | 0 | 1 | mdm-api |
 | `mergeMap` (rxjs): only the RxJS operators `…` and `…` are supported yet | 1 | 1 | 1 | nestjs-boilerplate |
 | `ModuleRef` (@nestjs/core): `…` is not a field of `…` | 1 | 0 | 1 | idenplane |
-| `MulterModule` (@nestjs/platform-express): dynamic modules of packages are not supported yet (`…`) | 1 | 0 | 1 | e-invoice-eu |
 | `NestFactory` (@nestjs/core): this call is not supported yet | 1 | 0 | 1 | shipkeep |
 | `NestLogger` (@nestjs/common): `…` is supported for classes of this application only | 1 | 0 | 1 | mdm-api |
 | `Observable` (rxjs): an Observable is supported only as the value `…` returns: `…`, optionally with `…` | 1 | 1 | 1 | scrape-dojo |
@@ -2085,13 +2281,13 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | `UnprocessableEntityException` (@nestjs/common): `…` is supported for classes of this application only | 1 | 1 | 1 | nestjs-boilerplate |
 | bootstrap: Express middleware and settings (`app.use()`, `app.set()`, the adapter instance) | 1 | 1 | 1 | scrape-dojo |
 | bootstrap: global prefix from a variable | 1 | 1 | 1 | nestjs-boilerplate |
+| class-transformer: `…` is code of the package class-transformer: `…` of `…` would call it at startup, which is not supported | 1 | 0 | 1 | pwa-rss-reader |
 | class-transformer: `…` is created with `…`: class decorators on it are not supported yet | 1 | 0 | 1 | bloom-backend |
 | NU0003 `…` takes a header name as a string literal | 1 | 0 | 1 | idenplane |
 | NU0004 `…` can only be used for nothing yet: a constructor parameter that holds a value can be read as a parameter property (`…`, then `…`) here | 1 | 1 | 1 | siftgate |
 | NU0004 `…` is not a function nest-ultrafast reads as middleware here: Express middleware of the application is supported as a function written in `…` (`…`) or declared at the top level of a file (`…`, `…`); `…`, `…` and the body parsers of express are supported too | 1 | 0 | 1 | canvhq |
 | NU0004 `…` is supported on arrays only here; this receiver may be another value | 1 | 0 | 1 | idenplane |
 | NU0004 `…` is supported only against `…` or `…` (`…`) yet: other operands convert with JavaScript's abstract equality; write `…` | 1 | 1 | 1 | drive-server-wip |
-| NU0004 `…` of binary data is not supported yet | 1 | 1 | 1 | openclockwork |
 | NU0004 `…` reads `…` (through a function it calls) before it is initialized: Node runs a module's top-level code in import order, top to bottom | 1 | 0 | 1 | bloom-backend |
 | NU0004 `…` sends the response, which `…` leaves to Nest: return the value instead | 1 | 1 | 1 | orderrestro |
 | NU0004 `…` takes a string literal here | 1 | 0 | 1 | idenplane |
@@ -2103,15 +2299,29 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | NU0004 only `…` and `…` can be read here | 1 | 0 | 1 | idenplane |
 | NU0004 static accessors are not supported yet | 1 | 1 | 1 | drive-server-wip |
 | NU0004 the constructor of a class that extends another one must start with `…` here | 1 | 0 | 1 | currencyinfo |
-| NU0004 the methods of `…` can only be called as a statement here (`…`) | 1 | 0 | 1 | swetrix |
+| NU0004 the cookie option `…` must be a literal here | 1 | 0 | 1 | idenplane |
 | NU0005 `…` providers are supported with one `…` or `…` yet | 1 | 1 | 1 | scrape-dojo |
 | NU0005 `…` takes an arrow function or a function expression here | 1 | 0 | 1 | kan |
 | NU0005 dynamic modules are not supported yet | 1 | 0 | 1 | idenplane |
 | NU0007 fields need a plain ASCII identifier name here | 1 | 0 | 1 | shipkeep |
 | NU0010 `…` (node-pg pool options) is not supported | 1 | 0 | 1 | bloom-backend |
+| NU0010 `…` is a value of the package @shipkeep/proto-ts: reading it is not supported | 1 | 0 | 1 | shipkeep |
+| NU0010 `…` is code of the package @clickhouse/client: calling it is not supported | 1 | 0 | 1 | swetrix |
+| NU0010 `…` is code of the package @opentelemetry/api: calling it is not supported | 1 | 1 | 1 | siftgate |
+| NU0010 `…` is code of the package @rekog/mcp-nest: calling it is not supported | 1 | 0 | 1 | kan |
+| NU0010 `…` is code of the package better-auth: calling it is not supported | 1 | 0 | 1 | kan |
+| NU0010 `…` is code of the package drizzle-orm: calling it is not supported | 1 | 0 | 1 | kan |
+| NU0010 `…` is code of the package google-auth-library: calling it is not supported | 1 | 0 | 1 | bloom-backend |
+| NU0010 `…` is code of the package nanoid: calling it is not supported | 1 | 0 | 1 | kan |
+| NU0010 `…` is code of the package node-device-detector: calling it is not supported | 1 | 1 | 1 | drive-server-wip |
+| NU0010 `…` is code of the package openid-client: calling it is not supported | 1 | 1 | 1 | scrape-dojo |
+| NU0010 `…` is code of the package rss-parser: calling it is not supported | 1 | 0 | 1 | pwa-rss-reader |
+| NU0010 `…` is code of the package siftgate: calling it is not supported | 1 | 1 | 1 | siftgate |
+| NU0010 `…` is code of the package zod: `…` of `…` would call it at startup, which is not supported | 1 | 0 | 1 | canvhq |
 | NU0010 `…` is not supported: nest-ultrafast creates the data source itself | 1 | 1 | 1 | ever-traduora |
 | NU0010 `…` must be an array literal of configuration factories here | 1 | 0 | 1 | mdm-api |
 | NU0010 `…` must be one of `…`'s extractors of passport-jwt here (an application function is not supported yet) | 1 | 1 | 1 | orderrestro |
+| NU0010 `…` of @nestjs/platform-express at the top level of a file is not supported yet | 1 | 1 | 1 | orderrestro |
 | NU0010 `…` of a PrismaClient is not supported yet | 1 | 0 | 1 | idenplane |
 | NU0010 `…` takes an array literal of entity classes here | 1 | 1 | 1 | scrape-dojo |
 | NU0010 `…` takes tag names (strings) here: for an object, @nestjs/swagger reads `…` and warns about `…` and `…` when the class is defined | 1 | 0 | 1 | idenplane |
@@ -2136,9 +2346,8 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 10 | 10 | 136 | ghostfolio, hoppscotch, tooljet, abc-user-feedback, corvo-nfse, libre-closet, openathlete, daily-hot-api, vela-server, ratingo |
-| @nestjs/core: installed version outside the tested range | 10 | 1 | 10 | bookorbit, shipkeep, kan, nest-admin, report-daily, canvhq, currencyinfo, e-invoice-eu, lemuria, multiwa |
+| @nestjs/core: installed version outside the tested range | 8 | 1 | 8 | bookorbit, shipkeep, nest-admin, report-daily, canvhq, currencyinfo, lemuria, multiwa |
 | @prisma/client: installed version outside the tested range | 3 | 3 | 7 | uhq-panel-os, orderrestro, openclockwork |
-| @nestjs/swagger: installed version outside the tested range | 3 | 0 | 3 | invoicerr, shipkeep, e-invoice-eu |
 | TypeScript errors that the app's own TypeScript reports too (setup incomplete here, or the app is built without a type check) | 2 | 0 | 203 | immich, twenty |
 | @nestjs/config: installed version outside the tested range | 2 | 0 | 10 | shipkeep, currencyinfo |
 | class-validator (as @nestjs/common loads it): installed version outside the tested range | 2 | 2 | 2 | scrape-dojo, dx-desk |
@@ -2146,6 +2355,7 @@ Unsupported packages each measured app imports at run time: median 18, min 3, ma
 | pg (as @nestjs/typeorm loads it): installed version outside the tested range | 1 | 1 | 65 | siftgate |
 | @nestjs/typeorm: installed version outside the tested range | 1 | 0 | 30 | mdm-api |
 | typeorm: installed version outside the tested range | 1 | 0 | 2 | mdm-api |
+| @nestjs/swagger: installed version outside the tested range | 1 | 0 | 1 | shipkeep |
 | rxjs (as @nestjs/core loads it): installed version outside the tested range | 1 | 1 | 1 | openclockwork |
 | TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes) | 1 | 1 | 1 | dyrectorio |
 | install failed: dependencies linked to repositories next to the author's checkout | 1 | 0 | 0 | competition-factory-server |
@@ -2156,73 +2366,73 @@ Before any fix: 0 apps at 0 known blockers, 0 at most 1, 0 at most 3 (of 41 meas
 
 | fixed (in order of apps blocked) | last one added | apps at 0 | at most 1 | at most 3 |
 | --- | --- | --- | --- | --- |
-| 1 | NU0004 this call is not supported yet | 0 | 0 | 0 |
-| 2 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 0 | 0 | 0 |
-| 3 | @nestjs/schedule | 0 | 0 | 0 |
+| 1 | @nestjs/schedule | 0 | 0 | 0 |
+| 2 | NU0004 this call is not supported yet | 0 | 0 | 0 |
+| 3 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 0 | 0 | 0 |
 | 4 | NU0004 `…` is not supported yet | 0 | 0 | 0 |
 | 5 | @nestjs/throttler | 0 | 0 | 0 |
-| 6 | NU0004 only constant keys are supported in `…` yet | 0 | 0 | 0 |
-| 7 | zod | 0 | 0 | 0 |
-| 8 | NU0004 `…` is not a parameter or a local of this method | 0 | 0 | 0 |
-| 9 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 0 | 0 | 0 |
+| 6 | zod | 0 | 0 | 0 |
+| 7 | NU0004 only constant keys are supported in `…` yet | 0 | 0 | 0 |
+| 8 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 0 | 0 | 0 |
+| 9 | NU0004 `…` is not a parameter or a local of this method | 0 | 0 | 0 |
 | 10 | NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 0 | 0 | 0 |
 | 11 | nestjs-pino | 0 | 0 | 0 |
 | 12 | NU0004 this promise must be awaited or returned here | 0 | 0 | 0 |
 | 13 | @aws-sdk/client-s3 | 0 | 0 | 0 |
 | 14 | nodemailer | 0 | 0 | 0 |
 | 15 | dotenv | 0 | 0 | 0 |
-| 20 | NU0004 this expression is not supported yet | 0 | 0 | 0 |
-| 30 | @nestjs/core: installed version outside the tested range | 0 | 0 | 0 |
+| 20 | NU0004 the `…` operator is not supported yet | 0 | 0 | 0 |
+| 30 | @nestjs/bullmq | 0 | 0 | 0 |
 | 50 | NU0003 `…` is inherited from a JavaScript prototype; reading it is not supported | 0 | 0 | 0 |
-| 75 | lodash | 0 | 0 | 1 |
-| 100 | ms | 0 | 0 | 1 |
-| 150 | NU0010 the array form `…` is not supported yet: nest-ultrafast supports `…` | 0 | 2 | 4 |
-| 200 | @prisma/client: `…` is not a parameter or a local of this method | 0 | 2 | 5 |
-| 300 | NU0010 the options of `…` must be an object literal here (entity `…`) | 1 | 5 | 8 |
-| 400 | newrelic | 2 | 9 | 15 |
-| 727 | yup | 41 | 41 | 41 |
+| 75 | @prisma/adapter-pg | 0 | 0 | 1 |
+| 100 | @nestjs/testing | 0 | 0 | 2 |
+| 150 | @prisma/client: installed version outside the tested range | 0 | 1 | 4 |
+| 200 | jsonwebtoken: this call is not supported yet | 0 | 1 | 5 |
+| 300 | NU0010 `…` is code of the package sequelize: calling it is not supported | 1 | 4 | 7 |
+| 400 | `Head` (@nestjs/common): `…` is not supported yet | 2 | 8 | 13 |
+| 763 | yup | 41 | 41 | 41 |
 
 #### The same, if application code could call any npm package (the (a3) packages gone)
 
-Before any fix: 0 apps at 0 known blockers, 0 at most 1, 1 at most 3 (of 41 measured).
+Before any fix: 0 apps at 0 known blockers, 0 at most 1, 2 at most 3 (of 41 measured).
 
 | fixed (in order of apps blocked) | last one added | apps at 0 | at most 1 | at most 3 |
 | --- | --- | --- | --- | --- |
-| 1 | NU0004 this call is not supported yet | 0 | 0 | 1 |
-| 2 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 0 | 0 | 1 |
-| 3 | @nestjs/schedule | 0 | 0 | 1 |
-| 4 | NU0004 `…` is not supported yet | 0 | 0 | 1 |
-| 5 | @nestjs/throttler | 0 | 1 | 1 |
-| 6 | NU0004 only constant keys are supported in `…` yet | 0 | 1 | 1 |
-| 7 | NU0004 `…` is not a parameter or a local of this method | 0 | 1 | 1 |
-| 8 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 0 | 1 | 1 |
-| 9 | NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 0 | 1 | 1 |
-| 10 | nestjs-pino | 0 | 1 | 1 |
-| 11 | NU0004 this promise must be awaited or returned here | 0 | 1 | 1 |
-| 12 | NU0004 `…` can only be used for reading and writing its properties (`…`) here | 0 | 1 | 1 |
-| 13 | NU0004 `…` is an injected provider: only its methods can be called (`…`) | 0 | 1 | 1 |
-| 14 | @nestjs/websockets | 0 | 1 | 1 |
-| 15 | NU0004 this expression is not supported yet | 0 | 1 | 1 |
-| 20 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 1 | 1 | 5 |
-| 30 | NU0007 extending `…` of a package is not supported yet | 1 | 1 | 9 |
-| 50 | bootstrap: another HTTP adapter (Fastify, a custom adapter) | 1 | 2 | 11 |
-| 75 | bootstrap: own signal and shutdown handling | 3 | 5 | 17 |
-| 100 | NU0010 a column `…` must be a literal or a function here (entity `…`) | 4 | 8 | 18 |
-| 150 | NU0010 `…` is not an option of `…` that nest-ultrafast supports | 5 | 11 | 24 |
-| 200 | NU0003 handler parameters without a decorator are not supported | 11 | 19 | 30 |
-| 300 | NU0010 TLS (`…`) is not supported: nest-ultrafast connects to Postgres without TLS | 28 | 36 | 41 |
-| 320 | nestjs-typeorm-paginate | 41 | 41 | 41 |
+| 1 | @nestjs/schedule | 0 | 0 | 2 |
+| 2 | NU0004 this call is not supported yet | 0 | 0 | 2 |
+| 3 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls) | 0 | 0 | 2 |
+| 4 | NU0004 `…` is not supported yet | 0 | 0 | 2 |
+| 5 | @nestjs/throttler | 0 | 1 | 2 |
+| 6 | NU0004 only constant keys are supported in `…` yet | 0 | 1 | 2 |
+| 7 | NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`) | 0 | 1 | 2 |
+| 8 | NU0004 `…` is not a parameter or a local of this method | 0 | 1 | 2 |
+| 9 | NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 0 | 1 | 2 |
+| 10 | nestjs-pino | 0 | 1 | 2 |
+| 11 | NU0004 this promise must be awaited or returned here | 0 | 1 | 2 |
+| 12 | NU0004 `…` is an injected provider: only its methods can be called (`…`) | 0 | 1 | 2 |
+| 13 | @nestjs/websockets | 0 | 1 | 2 |
+| 14 | NU0004 this expression is not supported yet | 0 | 1 | 2 |
+| 15 | NU0004 the `…` operator is not supported yet | 0 | 1 | 2 |
+| 20 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump | 1 | 1 | 6 |
+| 30 | NU0004 `…` can only be used for calling its methods as a statement (`…`) here | 1 | 1 | 8 |
+| 50 | NU0004 `…` is not a field of `…` | 1 | 1 | 13 |
+| 75 | @nestjs/config: `…` of @nestjs/config at the top level of a file is not supported yet | 3 | 4 | 16 |
+| 100 | NU0005 `…` entries must be classes declared in this application | 3 | 6 | 16 |
+| 150 | NU0004 only `…`, shorthand and spread properties are supported in object literals yet | 5 | 10 | 22 |
+| 200 | @nestjs/typeorm: constructor parameters must be plain names (no defaults, rest, destructuring or parameter properties) here | 11 | 17 | 29 |
+| 300 | NU0004 static accessors are not supported yet | 14 | 27 | 36 |
+| 356 | nestjs-typeorm-paginate | 41 | 41 | 41 |
 
 #### The closest apps
 
 | App | known blockers | which |
 | --- | --- | --- |
+| e-invoice-eu | 6 | valibot; NU0010 `…` is code of the package @e-invoice-eu/core: calling it is not supported; NU0010 `…` is a class of the package @e-invoice-eu/core, not of this application: `…` is supported for classes of this application only; js-yaml; ajv; NU0010 `…` is a value of the package @e-invoice-eu/core: reading it is not supported |
 | vela-server | 6 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump; @nestjs/throttler; @simplewebauthn/server; @stellar/stellar-sdk; compression; joi |
 | lemuria | 11 | @nestjs/core: installed version outside the tested range; bootstrap: another HTTP adapter (Fastify, a custom adapter); @nestjs/axios; @nestjs/platform-node; @nestjs/platform-ws; @nestjs/terminus; @nestjs/websockets; better-sqlite3; drizzle-orm; nestjs-pino; ws |
-| goat-it-api | 15 | NU0004 `…` is not a parameter or a local of this method; NU0004 this call is not supported yet; NU0004 this expression is not supported yet; @nestjs/platform-fastify; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/config: `…` of @nestjs/config at the top level of a file is not supported yet; @nestjs/mongoose; @nestjs/terminus; @nestjs/throttler; @sentry/nestjs; mongoose; nestjs-pino; nestjs-zod; radashi; zod |
-| pwa-rss-reader | 16 | compression; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); NU0010 the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `…`, `…` of the files that declare enums and response types), which the build does not reproduce; NU0010 `…` is not supported yet: nest-ultrafast does not validate the environment; @nestjs/schedule; NU0005 spread elements in `…` are not supported yet; rss-parser; NU0004 this call is not supported yet; NU0004 only constant keys are supported in `…` yet; NU0004 a `…` argument typed `…` or `…` is not supported: it may hold an error or an object, which Nest's `…` prints with its stack or with `…`, and nest-ultrafast does not reproduce those; NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet; `APP_FILTER` (@nestjs/core): `…` providers are not supported yet; NU0003 `…` cannot validate `…` yet: it has field initializers; class-transformer: `…` cannot validate `…` yet: it has `…`; NU0003 `…` cannot validate `…` yet: it has class inheritance; sanitize-html |
+| pwa-rss-reader | 13 | compression; class-transformer: `…` is code of the package class-transformer: `…` of `…` would call it at startup, which is not supported; @nestjs/schedule; NU0005 spread elements in `…` are not supported yet; rss-parser; NU0010 `…` is code of the package rss-parser: calling it is not supported; NU0004 a `…` argument typed `…` or `…` is not supported: it may hold an error or an object, which Nest's `…` prints with its stack or with `…`, and nest-ultrafast does not reproduce those; NU0004 `…` holds a caught error: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet; `APP_FILTER` (@nestjs/core): `…` providers are not supported yet; NU0003 `…` cannot validate `…` yet: it has field initializers; class-transformer: `…` cannot validate `…` yet: it has `…`; NU0003 `…` cannot validate `…` yet: it has class inheritance; sanitize-html |
+| goat-it-api | 16 | NU0004 `…` is not a parameter or a local of this method; NU0004 this call is not supported yet; NU0004 this expression is not supported yet; @nestjs/platform-fastify; NU0010 `…` is code of the package fastify: calling it is not supported; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); @nestjs/config: `…` of @nestjs/config at the top level of a file is not supported yet; @nestjs/mongoose; @nestjs/terminus; @nestjs/throttler; @sentry/nestjs; mongoose; nestjs-pino; nestjs-zod; radashi; zod |
 | dx-desk | 18 | bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); NU0004 `…` of a caught error is not supported: it can be thrown again (`…`), tested with `…`, read with `…`, `…`, `…`, `…` `…` `…` and `…` (and `…`, `…` where it is an HttpException), and printed by `…` and `…`; other uses (other properties, passing it to a function or storing it) are not supported yet; bootstrap: global enhancers with constructor arguments; class-validator (as @nestjs/common loads it): installed version outside the tested range; NU0004 this call is not supported yet; jose; NU0004 `…` is not supported yet; NU0004 functions are supported only as the callback of an array method (`…`, `…`, `…`, `…`, ...) or another built-in that calls them (`…`, `…`, `…`); NU0004 `…` can only be used for reading and writing its properties (`…`) here; `Header` (@nestjs/common): `…` takes two string literals here: a name and a value; `All` (@nestjs/common): `…` is not supported yet; NU0004 only constant keys are supported in `…` yet; NU0004 `…` is an injected provider: only its methods can be called (`…`); NU0003 `…` is inherited from a JavaScript prototype; reading it is not supported; pg; NU0004 this promise must be awaited or returned here; NU0004 `…` is supported only as `…` or `…` here, a read of one variable; pdfkit |
-| e-invoice-eu | 19 | @nestjs/core: installed version outside the tested range; bootstrap: other code in `bootstrap()` (variables, conditions, helper calls); NU0010 the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `…`, `…` of the files that declare enums and response types), which the build does not reproduce; @nestjs/swagger: installed version outside the tested range; NU0010 `…` is not supported yet: nest-ultrafast does not validate the environment; NU0007 extending `…` of a package is not supported yet; NU0004 this call is not supported yet; js-yaml; NU0004 `…` is a `…` of @nestjs/common: only its lines can be written here (`…`); `Logger` (@nestjs/common): `…` entries must be classes declared in this application; `Logger` (@nestjs/common): injecting `…` from a package is not supported yet; `FileFieldsInterceptor` (@nestjs/platform-express): this interceptor is not supported yet; `UploadedFiles` (@nestjs/common): `…` is not supported yet; `MulterModule` (@nestjs/platform-express): dynamic modules of packages are not supported yet (`…`); NU0004 `…` is not a parameter or a local of this method; NU0004 `…` can only be used for reading and writing its properties (`…`) here; NU0007 methods of `…` are not supported yet: it is created with `…` in translated code; ajv; valibot |
 | hoppscotch | 19 | TypeScript errors that the app's own TypeScript reports too, after the Nest 12 bump; @nestjs-modules/mailer; @nestjs/apollo; @nestjs/graphql; @nestjs/schedule; @nestjs/terminus; @nestjs/throttler; @prisma/adapter-pg; argon2; bcrypt; cookie; fp-ts; graphql; graphql-query-complexity; graphql-subscriptions; io-ts; morgan; pg; posthog-node |
 | dyrectorio | 21 | TypeScript errors only under nest-ultrafast's TypeScript 6 (the app's own TypeScript passes); @grpc/grpc-js; @nestjs/axios; @nestjs/microservices; @nestjs/websockets; @ory/kratos-client; @willsoto/nestjs-prometheus; google-auth-library; handlebars; nestjs-pino; nodemailer; pino; prisma; prom-client; protobufjs; semver; uuid; validator; ws; www-authenticate; yup |
 

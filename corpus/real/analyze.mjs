@@ -3,6 +3,7 @@
 // tables of corpus/real/README.md (between the `analysis` markers); `--write` replaces them
 // in the README. Every number in those tables comes from this script. The before -> after
 // comparison reads the previous measurement, results.json as committed at BASELINE.
+// Imported (corpus/real/test.mjs), it only exports `hasModules`.
 //
 //   node corpus/real/analyze.mjs           # print the tables
 //   node corpus/real/analyze.mjs --write   # rewrite them in corpus/real/README.md
@@ -21,7 +22,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const realDir = path.dirname(fileURLToPath(import.meta.url));
 const results = JSON.parse(fs.readFileSync(path.join(realDir, 'results.json'), 'utf8'));
@@ -29,13 +30,16 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 969caaf, M15's first commits: the cache outside the
- * repository; the file the M15 bootstrap round started from).
+ * revision (measured at nest-ultrafast 920252b, M15's last build commit: bootstrap code in
+ * `main.ts`; the file the M16 round started from).
  */
-const BASELINE = '03d825e';
-const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
-if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
-const baseline = JSON.parse(shown.stdout);
+const BASELINE = '4582fe2';
+/** results.json at BASELINE (read when the tables are made: CI's checkout has no history). */
+function readBaseline() {
+  const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
+  if (shown.status !== 0) throw new Error(`reading results.json at ${BASELINE} failed: ${shown.stderr}`);
+  return JSON.parse(shown.stdout);
+}
 
 /** Diagnostics attributed to these are about Nest itself: core features, not packages. */
 const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-express', 'express', 'rxjs', 'reflect-metadata']);
@@ -51,7 +55,15 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * the check reaches their modules. Since M15 the bootstrap reads `helmet` 8.x and
  * `cookie-parser` 1.4.x (`app.use(helmet(options))`, `app.use(cookieParser(secret))`) and
  * `body-parser`'s `json()`/`urlencoded()`; their runtime dependencies (`cookie`,
- * `cookie-signature`, `qs`, ...) are version-checked only and stay out.
+ * `cookie-signature`, `qs`, ...) are version-checked only and stay out. M16 ports `multer`
+ * 2.x behind @nestjs/platform-express's file interceptors and `MulterModule` (a registry
+ * `runtime` dependency, like busboy, append-field and type-is) and reads an interceptor's
+ * `storage: memoryStorage()`, but `multer` stays out: of the 6 apps that import it, immich
+ * calls `multer()` itself and swetrix and nestjs-boilerplate call `diskStorage()`, which are
+ * refused, and none of the three has a diagnostic there (immich stops at NU0000, the other
+ * two before those modules), so listing it would drop real blockers without a trace.
+ * `@nestjs/swagger` was already listed; since M16 its `SwaggerModule.setup()` runs at build
+ * time (no app imports swagger-ui-dist).
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
@@ -181,6 +193,9 @@ const median = (list) => {
 };
 const cell = (text) => String(text).replace(/\|/g, '\\|');
 
+/** NU0010 of library code that application code calls, reads or creates (handler.mjs `libraryOf`, M16). */
+const LIBRARY_REFUSAL = /^`[^]*` is (?:code|a value|a class) of (?:the package \S+|a declaration file)[:,]/;
+
 /**
  * Diagnostics from reading the modules: the codes only the module reader reports (NU0001
  * decorators, NU0002 routes, NU0003 parameters, NU0005 module wiring, NU0007 classes),
@@ -188,11 +203,22 @@ const cell = (text) => String(text).replace(/\|/g, '\\|');
  * count: since M15 the bootstrap and every function it calls are compiled as application
  * code, so an app whose bootstrap never reaches `NestFactory.create(RootModule)` has
  * NU0004 in helper files without its modules having been read.
+ *
+ * Since M16 an NU0010 refusal of library code (a call, value, class or `instanceof` of a
+ * package; ~780 former NU0004) counts too, but only in an app without any NU0006: those
+ * are reported in bootstrap helpers as well (bookorbit's and goat-it-api's
+ * `fastify.addHook()`, apps that never reach their root module). Without an NU0006 the
+ * bootstrap was read to `NestFactory.create(RootModule)`, since each way the bootstrap
+ * reader stops before the root module is known reports one (frontend/lib/bootstrap.mjs:
+ * a refused create, or "never calls `NestFactory.create()`"); then the modules were
+ * read. e-invoice-eu is such an app: its 12 remaining diagnostics are library refusals.
  */
-function hasModules(pass) {
+export function hasModules(pass) {
   const diagnostics = pass.diagnostics ?? [];
   const bootstrapFiles = new Set(diagnostics.filter((d) => d.code === 'NU0006').map((d) => d.file));
-  return diagnostics.some((d) => ['NU0001', 'NU0002', 'NU0003', 'NU0005', 'NU0007'].includes(d.code) && !bootstrapFiles.has(d.file));
+  return diagnostics.some((d) => !bootstrapFiles.has(d.file)
+    && (['NU0001', 'NU0002', 'NU0003', 'NU0005', 'NU0007'].includes(d.code)
+      || (bootstrapFiles.size === 0 && d.code === 'NU0010' && LIBRARY_REFUSAL.test(d.message))));
 }
 
 /**
@@ -219,6 +245,7 @@ function stopOf(app, pass = app.asIs) {
 const stopName = (stop) => stop.replace(/^\S+ /, '');
 
 function tables() {
+  const baseline = readBaseline();
   const lines = [];
   const push = (...more) => lines.push(...more);
   const n12 = apps.filter((a) => !a.upgraded);
@@ -398,8 +425,11 @@ function tables() {
   return lines.join('\n');
 }
 
-const text = tables();
-if (process.argv.includes('--write')) {
+const main = Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+const text = main ? tables() : null;
+if (!main) {
+  // Imported (corpus/real/test.mjs): nothing to print or write.
+} else if (process.argv.includes('--write')) {
   const readme = path.join(realDir, 'README.md');
   const current = fs.readFileSync(readme, 'utf8');
   const start = '<!-- analysis:start (generated by node corpus/real/analyze.mjs --write) -->';

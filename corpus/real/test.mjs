@@ -9,6 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { hasModules } from './analyze.mjs';
 import { attribute, runtimeImports } from './attribute.mjs';
 import { readToml } from './toml.mjs';
 
@@ -268,4 +269,32 @@ test('all TypeScript errors of an app are written to the cache, named by a <cach
   assert.equal(result.diagnostics.length, 200);
   assert.equal(result.typescriptErrors.all, '<cache>/many-errors.as-is.diagnostics.json');
   assert.equal(JSON.parse(fs.readFileSync(written, 'utf8')).length, 201);
+});
+
+test('hasModules: module-reader codes and library refusals outside the bootstrap files count, the rest does not', () => {
+  const at = (code, file, message) => ({ code, file, line: 1, column: 1, message });
+  // e-invoice-eu after M16 b4: every diagnostic is a library refusal inside its modules.
+  const library = [
+    at('NU0010', 'src/app.module.ts', '`v.parse()` is code of the package valibot: `validate` of `ConfigModule.forRoot()` would call it at startup, which is not supported'),
+    at('NU0010', 'src/format/format.factory.service.ts', '`this.coreService.listFormatServices()` is code of the package @e-invoice-eu/core: calling it is not supported'),
+    at('NU0010', 'src/mapping/mapping.service.ts', '`CoreMappingService` is a class of the package @e-invoice-eu/core, not of this application: `new` is supported for classes of this application only'),
+    at('NU0010', 'src/invoice/invoice.controller.ts', '`ValidationError` is a class of the package ajv: `instanceof` with it is not supported'),
+    at('NU0010', 'src/schema/schema.controller.ts', '`invoiceSchema` is a value of the package @e-invoice-eu/core: reading it is not supported'),
+  ];
+  assert.equal(hasModules({ diagnostics: library }), true);
+  for (const d of library) assert.equal(hasModules({ diagnostics: [d] }), true, d.message);
+  assert.equal(hasModules({ diagnostics: [at('NU0010', 'src/x.ts', '`Foo` is a class of a declaration file, not of this application: `new` is supported for classes of this application only')] }), true);
+  assert.equal(hasModules({ diagnostics: [at('NU0007', 'src/a.service.ts', 'extending `X` of a package is not supported yet')] }), true);
+  // Negative controls: a library refusal in an app with an NU0006, in the NU0006's file or
+  // in a helper the bootstrap calls (goat-it-api never reaches its root module), version
+  // refusals, other NU0010s and NU0004 are no evidence the modules were read.
+  const stop = at('NU0006', 'src/main.ts', 'the bootstrap code never calls `NestFactory.create()`');
+  assert.equal(hasModules({ diagnostics: [stop, { ...library[1], file: 'src/main.ts' }] }), false);
+  assert.equal(hasModules({ diagnostics: [stop, at('NU0010', 'src/server/request-id.helpers.ts', '`fastifyInstance.addHook()` is code of the package fastify: calling it is not supported')] }), false);
+  assert.equal(hasModules({ diagnostics: [stop, at('NU0007', 'src/a.service.ts', 'extending `X` of a package is not supported yet')] }), true);
+  assert.equal(hasModules({ diagnostics: [at('NU0010', 'src/main.ts', '@nestjs/core 12.4.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0')] }), false);
+  assert.equal(hasModules({ diagnostics: [at('NU0010', 'nest-cli.json', 'the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined')] }), false);
+  assert.equal(hasModules({ diagnostics: [at('NU0010', 'src/a.ts', '`registerAs()` of @nestjs/config at the top level of a file is not supported yet')] }), false);
+  assert.equal(hasModules({ diagnostics: [at('NU0004', 'src/setup.ts', 'this call is not supported yet')] }), false);
+  assert.equal(hasModules({ diagnostics: [] }), false);
 });
