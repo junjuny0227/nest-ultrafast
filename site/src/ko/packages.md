@@ -149,7 +149,7 @@ const document = SwaggerModule.createDocument(app, config, { extraModels: [Owner
 SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs/openapi.json' });
 ```
 
-파일만큼 크기가 늡니다. `setup()` 하나를 넣은 `hello-world`는 엔진 모드에서 12,587,680바이트 대신 14,343,920바이트, `--native`로는 1,917,344바이트 대신 3,973,088바이트였습니다(swagger-ui-dist 5.35.0, 파일 32개 12,467,151바이트를 1,699,148바이트로 압축, `8b6ce48`, Apple M5). zstd 압축 때문에 `check`와 `build`에는 Node.js 22.15 이상이 필요합니다. `difftest/apps/swagger-setup`(케이스 63개)과 공식 샘플 `sample-11-swagger`(22개)가 두 모드에서 실제 Nest와 일치하고, `swagger-setup`은 하한 버전에서도 일치합니다. 이렇게 만든 이유와 버린 대안은 [동작 원리](./how-it-works#swagger-setup)에 있습니다.
+파일만큼 크기가 늡니다. `setup()` 하나를 넣은 `hello-world`는 엔진 모드에서 12,587,680바이트 대신 14,343,920바이트, `--native`로는 1,917,344바이트 대신 3,973,088바이트였습니다(swagger-ui-dist 5.35.0, 파일 32개 12,467,151바이트를 1,699,148바이트로 압축, `8b6ce48`, Apple M5). zstd 압축 때문에 `check`와 `build`에는 Node.js 22.15 이상이 필요합니다. `difftest/apps/swagger-setup`(케이스 76개)과 공식 샘플 `sample-11-swagger`(22개)가 두 모드에서 실제 Nest와 일치하고, `swagger-setup`은 하한 버전에서도 일치합니다. 이렇게 만든 이유와 버린 대안은 [동작 원리](./how-it-works#swagger-setup)에 있습니다.
 
 **아직 지원하지 않는 것:** 시작할 때 계산한 `DocumentBuilder` 인자(`process.env`, `package.json`에서 읽은 버전, 문자열의 `+`), 변수에 담아 둔 `DocumentBuilder`, 애플리케이션이 읽거나 바꾸거나 헬퍼가 돌려주는 문서, 함수 옵션(`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, 파라미터가 있는 경로, setup의 swc·webpack 빌더와 tsconfig `paths`([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)). 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것. 파일의 `ETag`와 `Last-Modified`는 빌드한 머신의 swagger-ui-dist 것입니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
 
