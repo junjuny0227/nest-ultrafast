@@ -130,6 +130,10 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             .iter()
             .map(|options| crate::packages::serve_static::options(options.clone()))
             .collect(),
+        swagger: crate::packages::serve_static::swagger_plan(
+            bootstrap.swagger.as_ref(),
+            &program.blob,
+        ),
     });
     let outcome = {
         let _realm = nest_ultrafast_runtime::realm::enter();
@@ -949,6 +953,7 @@ mod tests {
     fn a_wiring_error_stops_the_engine_with_nests_message() {
         let program = lir::Program {
             lir_version: lir::LIR_VERSION,
+            blob: Vec::new(),
             bootstrap: lir::Bootstrap {
                 port: lir::Port::Fixed { value: 3000 },
                 global_prefix: None,
@@ -969,6 +974,7 @@ mod tests {
                 no_body_parser: false,
                 no_abort_on_error: false,
                 static_assets: Vec::new(),
+                swagger: None,
                 route_lines: Vec::new(),
             },
             graph: lir::Graph {

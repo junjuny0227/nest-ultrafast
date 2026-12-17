@@ -69,3 +69,89 @@ pub(crate) fn options(given: Options) -> runtime::Options {
         max_age: given.max_age.unwrap_or(defaults.max_age),
     }
 }
+
+/// The runtime's plan of the `SwaggerModule` calls; `blob` is the program's zstd frame
+/// of the files.
+pub fn swagger_plan(
+    swagger: Option<&nest_ultrafast_lir::swagger::Swagger>,
+    blob: &'static [u8],
+) -> nest_ultrafast_runtime::boot::SwaggerPlan {
+    use nest_ultrafast_lir::swagger::{SwaggerAnswer, SwaggerLayer};
+    use nest_ultrafast_runtime::packages::serve_static::swagger as rt;
+    let Some(swagger) = swagger else {
+        return Default::default();
+    };
+    nest_ultrafast_runtime::boot::SwaggerPlan {
+        documents: swagger
+            .documents
+            .iter()
+            .map(|d| rt::Document {
+                prefix_sites: d.prefix_sites.clone(),
+                at: d.at.clone(),
+            })
+            .collect(),
+        setups: swagger
+            .setups
+            .iter()
+            .map(|setup| rt::Setup {
+                prefix_sites: setup.prefix_sites.clone(),
+                at: setup.at.clone(),
+                layers: setup
+                    .layers
+                    .iter()
+                    .map(|layer| match layer {
+                        SwaggerLayer::Route { path, answer } => rt::SetupLayer::Route {
+                            path: path.clone(),
+                            answer: match answer {
+                                SwaggerAnswer::NotFound => rt::Answer::NotFound,
+                                SwaggerAnswer::Send {
+                                    content_type,
+                                    plain,
+                                    folder,
+                                } => rt::Answer::Send {
+                                    content_type: content_type.clone(),
+                                    plain: plain.as_str().into(),
+                                    folder: folder.as_str().into(),
+                                },
+                            },
+                        },
+                        SwaggerLayer::Guard {
+                            mount,
+                            every_method,
+                        } => rt::SetupLayer::Guard {
+                            mount: mount.clone(),
+                            every_method: *every_method,
+                        },
+                        SwaggerLayer::Static { mount, root } => rt::SetupLayer::Static {
+                            mount: mount.clone(),
+                            root: *root as usize,
+                        },
+                    })
+                    .collect(),
+            })
+            .collect(),
+        assets: (!swagger.assets.is_empty()).then(|| {
+            rt::Assets::new(
+                swagger
+                    .assets
+                    .iter()
+                    .map(|root| rt::Root {
+                        root: root.root.clone(),
+                        files: root
+                            .files
+                            .iter()
+                            .map(|f| rt::File {
+                                name: f.name.clone(),
+                                offset: f.offset,
+                                size: f.size,
+                                mtime: f.mtime,
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+                blob,
+                swagger.assets_size,
+            )
+        }),
+    }
+}

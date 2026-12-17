@@ -1768,21 +1768,8 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
     let (success, _, stderr) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()]);
     assert!(!success, "{stderr}");
     let expected = [
-        (
-            "NU0006",
-            "src/main.ts:9:18",
-            "`DocumentBuilder` of @nestjs/swagger is not supported: serving the OpenAPI document (`SwaggerModule.setup()`) is not reproduced, while the decorators of @nestjs/swagger are accepted",
-        ),
-        (
-            "NU0006",
-            "src/main.ts:10:3",
-            "`SwaggerModule` of @nestjs/swagger is not supported: serving the OpenAPI document (`SwaggerModule.setup()`) is not reproduced, while the decorators of @nestjs/swagger are accepted",
-        ),
-        (
-            "NU0010",
-            "nest-cli.json:6:7",
-            "the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce",
-        ),
+        // `DocumentBuilder`/`SwaggerModule` in main.ts and @nestjs/swagger's plugin with the
+        // tsc builder are served as the build computes them (M16, tests/swagger_setup.rs).
         (
             "NU0010",
             "nest-cli.json:7:17",
@@ -1860,7 +1847,7 @@ fn unsupported_swagger_forms_fail_the_build_with_every_location() {
             "{line} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(14 errors)"), "{stderr}");
+    assert!(stderr.contains("(11 errors)"), "{stderr}");
 }
 
 /// @nestjs/swagger outside its tested range fails once, at the first decorator; the

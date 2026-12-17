@@ -12,16 +12,27 @@
 // `import`s), walks them depth first from the entry file the way Node does, and records
 // when each file's body runs.
 
+import path from 'node:path';
+
 import ts from 'typescript';
+
+import { emitApp, emittedLoads, nestBuilder, swaggerPlugin } from './swagger-capture.mjs';
 
 const CJS_REQUIRE = /\brequire\("((?:[^"\\]|\\.)*)"\)/g;
 const ESM_IMPORT = /^\s*(?:import|export)\b[^'"]*?(?:\bfrom\s*)?["']([^"']+)["']/gm;
 
 export class LoadOrder {
-  constructor({ program, checker, entryFile }) {
+  constructor(project) {
+    const { program, checker, entryFile } = project;
     this.program = program;
     this.checker = checker;
     this.emitted = emitInMemory(program);
+    // With @nestjs/swagger's compiler plugin (tsc builder), what `nest build` emits loads
+    // more: an `import` of each file whose classes the plugin's metadata names (ES
+    // modules, first), or a `require()` in a decorator's arguments (CommonJS). The order
+    // comes from that emit, made with the application's own TypeScript and the plugin.
+    const plugin = project.nest && swaggerPlugin(project) && nestBuilder(project) === 'tsc' ? emitApp(project) : null;
+    this.plugin = plugin && !plugin.problem ? plugin : null;
     this.bodyStart = new Map();
     this.done = new Map();
     let clock = 0;
@@ -38,6 +49,7 @@ export class LoadOrder {
 
   /** The application files `file` loads, in the order of its emitted imports. */
   dependencies(file) {
+    if (this.plugin) return this.pluginDependencies(file);
     const text = this.emitted.get(file.fileName);
     if (text === undefined) return [];
     const pattern = this.isEsm(file) ? ESM_IMPORT : CJS_REQUIRE;
@@ -52,6 +64,32 @@ export class LoadOrder {
       if (target && ts.isSourceFile(target) && !target.isDeclarationFile && !files.includes(target)) files.push(target);
     }
     return files;
+  }
+
+  /** [`dependencies`] from the plugin's emit: the modules the file loads while it runs. */
+  pluginDependencies(file) {
+    const output = this.plugin.outputOf.get(path.resolve(file.fileName));
+    const text = output && this.plugin.files.get(output);
+    if (text === undefined) return [];
+    const files = [];
+    for (const { specifier } of emittedLoads(text).filter((load) => load.eager)) {
+      const target = this.resolve(file, specifier);
+      if (target && !files.includes(target)) files.push(target);
+    }
+    return files;
+  }
+
+  /** The application's source file `specifier` names from `file`, or null. */
+  resolve(file, specifier) {
+    const declaration = file.statements.find(
+      (s) => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === specifier,
+    );
+    let target = declaration && this.checker.getSymbolAtLocation(declaration.moduleSpecifier)?.valueDeclaration;
+    if (!target) {
+      const resolved = ts.resolveModuleName(specifier, file.fileName, this.program.getCompilerOptions(), ts.sys).resolvedModule;
+      target = resolved && this.program.getSourceFile(resolved.resolvedFileName);
+    }
+    return target && ts.isSourceFile(target) && !target.isDeclarationFile && !this.program.isSourceFileFromExternalLibrary(target) ? target : null;
   }
 
   /**

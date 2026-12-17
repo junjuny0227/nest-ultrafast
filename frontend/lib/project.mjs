@@ -77,7 +77,7 @@ export function loadProject(appDir, bag) {
       missingEntry(bag, entry, 'the TypeScript program');
       return null;
     }
-    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest };
+    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest, configPath };
   }
 
   // A solution: the first referenced project holding the entry file.
@@ -91,7 +91,7 @@ export function loadProject(appDir, bag) {
     const entry = entryOf(nest, program);
     if (!entry.file) continue;
     if (reportErrors(program, bag, referencePath, help)) return null;
-    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest };
+    return { appDir, program, checker: program.getTypeChecker(), entryFile: entry.file, nest, configPath: referencePath };
   }
   missingEntry(bag, entryOf(nest, null),
     `the program of any project ${bag.relative(configPath)} references (${tried.join(', ')})`);

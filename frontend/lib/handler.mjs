@@ -2294,6 +2294,8 @@ class Compiler {
     if (isThis(node.expression) && !this.entity) throw new Unsupported(node, THIS_USE, THIS_HELP);
     const enumValue = this.enumMember(node);
     if (enumValue) return enumValue;
+    const index = this.arrayIndex(node);
+    if (index) return index;
     const property = this.constantKey(node.argumentExpression);
     const special = this.specialMember(node, node.expression, property);
     if (special) return special;
@@ -2322,6 +2324,22 @@ class Compiler {
   processEnv(node, name) {
     this.readsEnv = true;
     return { kind: 'call', callee: 'process.env', args: [this.string(node, name)] };
+  }
+
+  /**
+   * `array[index]` read with an index that is not a literal: an array or a tuple (its
+   * type) and a number (its type). Its value is the element or `undefined` for any number
+   * (no numeric key is a property of `Array.prototype`). Null for another read.
+   */
+  arrayIndex(node) {
+    const key = unwrap(node.argumentExpression);
+    if (ts.isStringLiteral(key) || ts.isNoSubstitutionTemplateLiteral(key) || ts.isNumericLiteral(key)) return null;
+    if (this.localOf(key)?.kind === 'data') return null;
+    const objectType = this.checker.getTypeAtLocation(node.expression);
+    const keyType = this.checker.getTypeAtLocation(key);
+    if (!(this.checker.isArrayType(objectType) || this.checker.isTupleType(objectType))) return null;
+    if (!(keyType.flags & ts.TypeFlags.NumberLike)) return null;
+    return { kind: 'index', object: this.expression(node.expression), index: this.expression(key) };
   }
 
   constantKey(node) {
@@ -2467,6 +2485,9 @@ class Compiler {
     if (this.recovered && this.readsPoisoned(node.expression)) throw POISONED;
     const booted = this.bootCall(node);
     if (booted) return booted;
+    // `SwaggerModule.setup()` and what it takes (computed when the application is built).
+    const swagger = bootRegistry?.swaggerCall?.(this, node);
+    if (swagger) return swagger;
     const refused = startupRefusal(this.checker, this.program, node);
     if (refused) throw new Unsupported(refused.at, refused.message, undefined, Code.BOOTSTRAP);
     // A call a package reads as a value of its own (typeorm's `join(__dirname, glob)` in `migrations`).
@@ -3040,6 +3061,9 @@ class Compiler {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
     if (!declaration || isFromPackage(declaration)) {
+      // `new DocumentBuilder()` in the bootstrap's code, outside a chain.
+      const swagger = bootRegistry?.swaggerCall?.(this, node);
+      if (swagger) return swagger;
       // A built-in constructor of the registry (`new Date(...)`), by its construct signature.
       const builtin = this.builtinCall(node, node.expression);
       if (builtin) return builtin;
@@ -4254,7 +4278,7 @@ function startupRefusal(checker, program, node) {
   if (ts.isIdentifier(base)) {
     const baseFile = (resolveSymbol(checker, base)?.declarations ?? [])[0]?.getSourceFile().fileName.split('\\').join('/') ?? '';
     if (baseFile.includes('/node_modules/@nestjs/swagger/')) {
-      return { at: node, message: `\`${base.text}\` of @nestjs/swagger is not supported: serving the OpenAPI document (\`SwaggerModule.setup()\`) is not reproduced, while the decorators of @nestjs/swagger are accepted` };
+      return { at: node, message: `\`${base.text}\` of @nestjs/swagger is not supported here: nest-ultrafast computes what \`SwaggerModule.setup()\` serves when the application is built, from the bootstrap function's own calls after \`NestFactory.create()\`` };
     }
   }
   const symbol = ts.isIdentifier(target) || ts.isPropertyAccessExpression(target) ? resolveSymbol(checker, ts.isIdentifier(target) ? target : target.name) : null;

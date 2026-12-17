@@ -134,6 +134,12 @@ pub trait Layer: Send + Sync {
     ) -> Flow {
         Flow::Error(error)
     }
+
+    /// The methods of a route whose path matches the request: router 2 answers an
+    /// `OPTIONS` request that no layer answered with them (`sendOptionsResponse`).
+    fn allows(&self, _request: &crate::express::RequestHead) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 /// Node's `http.STATUS_CODES` (and `statuses`' messages, which agree for these codes).

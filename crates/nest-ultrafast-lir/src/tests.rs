@@ -61,6 +61,7 @@ fn program() -> Program {
     };
     Program {
         lir_version: LIR_VERSION,
+        blob: Vec::new(),
         bootstrap: Bootstrap {
             port: Port::Env {
                 name: "PORT".into(),
@@ -85,6 +86,7 @@ fn program() -> Program {
             no_body_parser: false,
             no_abort_on_error: false,
             static_assets: Vec::new(),
+            swagger: None,
             route_lines: Vec::new(),
         },
         graph: Graph {

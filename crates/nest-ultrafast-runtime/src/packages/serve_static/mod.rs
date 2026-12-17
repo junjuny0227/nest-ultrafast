@@ -17,6 +17,7 @@
 mod mime;
 mod mime_table;
 pub mod send;
+pub mod swagger;
 
 pub use mime::content_type;
 pub use send::Dotfiles;
@@ -166,8 +167,21 @@ impl Static {
                         .clamp(0.0, 60.0 * 60.0 * 24.0 * 365.0 * 1000.0)
                 },
                 root,
+                files: None,
             },
         }
+    }
+
+    /// `express.static(root, options)` over the files the build packed into the binary.
+    fn virtual_files(
+        options: &Options,
+        mount: Option<String>,
+        root: String,
+        files: swagger::VirtualDir,
+    ) -> Static {
+        let mut layer = Static::new(options, mount, root);
+        layer.send.files = Some(files);
+        layer
     }
 }
 

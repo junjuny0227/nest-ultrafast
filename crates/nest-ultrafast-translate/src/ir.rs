@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 25;
+pub const IR_VERSION: u32 = 26;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -224,6 +224,25 @@ pub struct Bootstrap {
     /// The `app.useStaticAssets()` calls, by the index of their `boot` expression.
     #[serde(default)]
     pub static_assets: Vec<nest_ultrafast_lir::packages::serve_static::Options>,
+    /// `SwaggerModule.createDocument()` and `setup()`, as the build computed them.
+    #[serde(default)]
+    pub swagger: Option<Swagger>,
+}
+
+/// What the frontend computed for the `SwaggerModule` calls: the LIR's
+/// [`nest_ultrafast_lir::swagger::Swagger`], with the files' zstd frame in base64.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Swagger {
+    pub documents: Vec<nest_ultrafast_lir::swagger::SwaggerDocument>,
+    pub setups: Vec<nest_ultrafast_lir::swagger::SwaggerSetup>,
+    #[serde(default)]
+    pub assets: Vec<nest_ultrafast_lir::swagger::AssetRoot>,
+    #[serde(default)]
+    pub assets_size: u64,
+    /// The files of `assets`, one after another, as one zstd frame (base64).
+    #[serde(default)]
+    pub zstd: Option<String>,
 }
 
 /// `app.get(token)` in `bootstrap()`.
@@ -1018,6 +1037,11 @@ pub enum Expr {
     Member {
         object: Box<Expr>,
         property: String,
+    },
+    /// `array[index]`, `index` a number (the type checker's types).
+    Index {
+        object: Box<Expr>,
+        index: Box<Expr>,
     },
     /// `object.property` where `property` is also a property of the built-in
     /// `prototypes` (`payload.sub`: `String.prototype.sub`): checked at run time.

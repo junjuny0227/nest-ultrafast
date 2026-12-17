@@ -16,13 +16,14 @@ use serde::{Deserialize, Serialize};
 mod number;
 pub mod packages;
 pub mod payload;
+pub mod swagger;
 mod verify;
 
 pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 19;
+pub const LIR_VERSION: u32 = 20;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -71,6 +72,10 @@ pub struct Program {
     pub package_classes: Vec<PackageClass>,
     /// In Nest's registration order: Express uses the first match.
     pub routes: Vec<Route>,
+    /// Bytes that travel after the program's JSON ([`encode`]): the zstd frame of the
+    /// files [`swagger::Swagger::assets`] describes. Empty without them.
+    #[serde(skip)]
+    pub blob: Vec<u8>,
 }
 
 /// A supported package the application uses. `data` is what the package's support
@@ -217,6 +222,10 @@ pub struct Bootstrap {
     /// their order (empty otherwise).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub route_lines: Vec<NestLine>,
+    /// `SwaggerModule.createDocument()` and `SwaggerModule.setup()` as the build computed
+    /// them ([`BootCall::SwaggerDocument`], [`BootCall::Swagger`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swagger: Option<swagger::Swagger>,
 }
 
 /// A `LOG` line of Nest's own logger ([`Bootstrap::route_lines`]).
@@ -321,6 +330,13 @@ pub enum BootCall {
     /// `next()` / `next(err)` of the application's middleware: pops the error (a caught
     /// error, with `error`).
     Next { error: bool },
+    /// `SwaggerModule.createDocument(app, config, options)`:
+    /// [`swagger::Swagger::documents`]`[index]`, computed by the build; pops the
+    /// application and pushes `undefined` (the code only passes it on to `setup()`).
+    SwaggerDocument { index: u32 },
+    /// `SwaggerModule.setup(path, app, document, options)`:
+    /// [`swagger::Swagger::setups`]`[index]`; pops the application.
+    Swagger { index: u32 },
 }
 
 /// `res.setHeader(name, value)` (`value`) or `res.removeHeader(name)` of helmet's
@@ -361,7 +377,9 @@ impl BootCall {
             | BootCall::Resolve { .. }
             | BootCall::Site { .. }
             | BootCall::Url
-            | BootCall::Static { .. } => 1,
+            | BootCall::Static { .. }
+            | BootCall::SwaggerDocument { .. }
+            | BootCall::Swagger { .. } => 1,
             BootCall::EnableCors { options } => 1 + usize::from(options),
             BootCall::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
             BootCall::Set { .. } => 2,
@@ -1109,6 +1127,9 @@ pub enum Op {
         key: String,
         prototypes: Vec<Prototype>,
     },
+    /// `array[index]` with a number `index` (the TypeScript types say so): pops the
+    /// index, then the array.
+    GetIndex,
     /// `object.key = value`: pops the value, then the object.
     Set {
         key: String,
@@ -1803,9 +1824,15 @@ pub enum ArrayMethod {
     Some,
 }
 
-/// The program as the bytes of a payload.
+/// The program as the bytes of a payload: its JSON, then, when it has a
+/// [`Program::blob`], a NUL byte and the blob (JSON text never holds a raw NUL byte).
 pub fn encode(program: &Program) -> Vec<u8> {
-    serde_json::to_vec(program).expect("a program always serializes")
+    let mut bytes = serde_json::to_vec(program).expect("a program always serializes");
+    if !program.blob.is_empty() {
+        bytes.push(0);
+        bytes.extend_from_slice(&program.blob);
+    }
+    bytes
 }
 
 /// Why a payload cannot be read as a program.
@@ -1834,6 +1861,10 @@ impl std::fmt::Display for DecodeError {
 /// Reads a program: its version first, so that another version is reported as such
 /// rather than as whatever field it changed.
 pub fn decode(bytes: &[u8]) -> Result<Program, DecodeError> {
+    let (bytes, blob) = match bytes.iter().position(|&byte| byte == 0) {
+        Some(at) => (&bytes[..at], &bytes[at + 1..]),
+        None => (bytes, &[][..]),
+    };
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Version {
@@ -1846,8 +1877,9 @@ pub fn decode(bytes: &[u8]) -> Result<Program, DecodeError> {
             found: version.lir_version,
         });
     }
-    let program: Program =
+    let mut program: Program =
         serde_json::from_slice(bytes).map_err(|error| DecodeError::Invalid(error.to_string()))?;
+    program.blob = blob.to_vec();
     verify(&program).map_err(DecodeError::Invalid)?;
     Ok(program)
 }

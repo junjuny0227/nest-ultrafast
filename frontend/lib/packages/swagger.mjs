@@ -6,9 +6,9 @@
 // nothing), so it never replaces a class or a method. Nothing registers a route, and no
 // key is one Nest, class-validator or class-transformer reads (`createPropertyDecorator`
 // reads `design:type` and a class's `_OPENAPI_METADATA_FACTORY()`; neither is written).
-// Only `SwaggerModule.createDocument()` reads the metadata, and serving the document is
-// not reproduced: `SwaggerModule` and `DocumentBuilder` in main.ts are NU0006. So the
-// build leaves these decorators out; what remains is what Node does when the class is
+// Only `SwaggerModule.createDocument()` reads the metadata, and the build runs it in Node
+// (../swagger-capture.mjs, M16): the binary serves what it answered. So the build leaves
+// these decorators out of the binary; what remains is what Node does when the class is
 // defined: the decorator's arguments are evaluated (they must only read values that exist
 // then, `loadTimeProblem` in ./values.mjs) and the decorator function runs, which throws
 // or logs for a few argument shapes that the readers below reject:
@@ -25,7 +25,8 @@
 // Not accepted: `@ApiLink()` and `@ApiDefaultGetter()` (they read `.prototype` of an
 // argument and write metadata on another class), the mapped types (`PartialType` and the
 // others create classes at run time and copy class-validator/class-transformer metadata),
-// and the CLI plugin of `nest build` (index.mjs `checkSwaggerPlugin`).
+// and the CLI plugin of `nest build` with the swc builder (index.mjs
+// `checkCompilerPlugins`; with the tsc builder the build emits what it adds).
 //
 // Between 12.1.2 and 12.1.3 the decorators changed only the metadata they record (enum
 // arrays of `@ApiBody`/`@ApiQuery`/`@ApiParam`, nested array types of `@ApiProperty`,
@@ -105,7 +106,7 @@ for (const spec of Object.values(inert)) {
 export default {
   specifier: '@nestjs/swagger',
   versions: ['>=12.1.2 <13.0.0'],
-  help: 'nest-ultrafast accepts the decorators of @nestjs/swagger that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiBearerAuth`, `@ApiExcludeEndpoint`, `@ApiExtraModels` and the like) on controllers, route handlers and the fields of DTOs and classes created with `new`, with arguments that only read values that exist when the class is defined; it does not serve the document (`SwaggerModule`)',
+  help: 'nest-ultrafast accepts the decorators of @nestjs/swagger that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its shortcuts, `@ApiProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiBearerAuth`, `@ApiExcludeEndpoint`, `@ApiExtraModels` and the like) on controllers, route handlers and the fields of DTOs and classes created with `new`, with arguments that only read values that exist when the class is defined; `SwaggerModule.setup()` is served as the build computed it',
   // Swagger's helpers that only compute a string or an object from their arguments.
   topLevel: ['getSchemaPath', 'refs'],
   // Decorators that only record metadata no request reads (index.mjs `checkInertDecorators`).

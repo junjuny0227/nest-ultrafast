@@ -432,6 +432,27 @@ pub(crate) fn start(
         && !prefix.matches_start(path)
         && !excluded.iter().any(|route| route.matches(path))
     {
+        // Router 2 answers an `OPTIONS` request its stack left unanswered with the
+        // methods of the routes whose path matched (`setup()`'s, outside the prefix).
+        if request.method == "OPTIONS" {
+            let allowed: Vec<&str> = stages
+                .iter()
+                .filter_map(|stage| match stage {
+                    Stage::Layer(layer) => Some(layer.allows(request)),
+                    _ => None,
+                })
+                .flatten()
+                .copied()
+                .collect();
+            if !allowed.is_empty() {
+                return (
+                    Dispatched::Ready(crate::packages::serve_static::swagger::options_response(
+                        &allowed,
+                    )),
+                    set_by_cors,
+                );
+            }
+        }
         return (
             Dispatched::Ready(express::final_handler_not_found(request)),
             set_by_cors,

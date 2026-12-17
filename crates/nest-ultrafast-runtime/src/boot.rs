@@ -43,7 +43,7 @@ use crate::{
     js::{self, Object},
     log,
     middleware::{Error, Flow, HeaderChange, Middleware},
-    packages::serve_static,
+    packages::serve_static::{self, swagger},
     request::Request,
     settings::{self, Setting},
 };
@@ -74,6 +74,17 @@ pub struct Plan {
     pub body_parser: bool,
     /// The `app.useStaticAssets()` calls the build read, by [`Call::Static`]'s index.
     pub static_assets: Vec<serve_static::Options>,
+    /// `SwaggerModule.createDocument()` and `setup()` as the build computed them.
+    pub swagger: SwaggerPlan,
+}
+
+/// The `SwaggerModule` calls of the bootstrap's code ([`Call::SwaggerDocument`],
+/// [`Call::Swagger`]) and the files their static mounts serve.
+#[derive(Debug, Default)]
+pub struct SwaggerPlan {
+    pub documents: Vec<swagger::Document>,
+    pub setups: Vec<swagger::Setup>,
+    pub assets: Option<std::sync::Arc<swagger::Assets>>,
 }
 
 struct State {
@@ -95,6 +106,7 @@ struct State {
     raw_body: bool,
     body_parser: bool,
     static_assets: Vec<serve_static::Options>,
+    swagger: SwaggerPlan,
     /// What `app.getUrl()` resolves to, once the server listens.
     url: Option<String>,
 }
@@ -141,6 +153,7 @@ pub fn plan(plan: Plan) {
         raw_body: plan.raw_body,
         body_parser: plan.body_parser,
         static_assets: plan.static_assets,
+        swagger: plan.swagger,
         url: None,
     });
 }
@@ -624,6 +637,52 @@ pub fn static_assets(index: u32) -> Result<Value, Thrown> {
     )
 }
 
+/// The `app.setGlobalPrefix()` sites `what` (at `at`) was computed after, when one has
+/// not run yet: the build computed what it serves with the prefix.
+fn prefix_ran(state: &State, sites: &[u32], what: &str, at: &str) -> Result<(), Thrown> {
+    match sites.iter().find(|site| !state.ran.contains(site)) {
+        None => Ok(()),
+        Some(&site) => Err(Thrown::unsupported(format!(
+            "`{what}` ({at}) before `app.setGlobalPrefix()` ({}) ran: the build computed what it serves under that prefix",
+            state.sites[site as usize].1
+        ))),
+    }
+}
+
+/// `SwaggerModule.createDocument(app, config, options)`: the build computed the
+/// document; the code only passes it on to `SwaggerModule.setup()`.
+pub fn swagger_document(index: u32) -> Result<Value, Thrown> {
+    with(|state| {
+        let document = &state.swagger.documents[index as usize];
+        prefix_ran(
+            state,
+            &document.prefix_sites,
+            "SwaggerModule.createDocument()",
+            &document.at,
+        )?;
+        Ok(Value::Undefined)
+    })
+}
+
+/// `SwaggerModule.setup(path, app, document, options)`: what it registers on Express,
+/// in its order.
+pub fn swagger_setup(index: u32) -> Result<Value, Thrown> {
+    let layers = with(|state| {
+        let setup = &state.swagger.setups[index as usize];
+        prefix_ran(
+            state,
+            &setup.prefix_sites,
+            "SwaggerModule.setup()",
+            &setup.at,
+        )?;
+        swagger::layers(setup, state.swagger.assets.as_ref()).map_err(Thrown::unsupported)
+    })?;
+    for layer in layers {
+        mount("`SwaggerModule.setup()`", Stage::Layer(layer))?;
+    }
+    Ok(Value::Undefined)
+}
+
 /// Whether the sites that ran are the build's, each once, in order; else the refusal.
 fn check_sites(state: &State) -> Result<(), String> {
     for (position, &(what, at)) in state.sites.iter().enumerate() {
@@ -872,6 +931,14 @@ pub enum Call {
     Next {
         error: bool,
     },
+    /// `SwaggerModule.createDocument(app, ...)`: [`SwaggerPlan::documents`]`[index]`.
+    SwaggerDocument {
+        index: u32,
+    },
+    /// `SwaggerModule.setup(path, app, ...)`: [`SwaggerPlan::setups`]`[index]`.
+    Swagger {
+        index: u32,
+    },
 }
 
 impl Call {
@@ -884,7 +951,9 @@ impl Call {
             | Call::Resolve { .. }
             | Call::Site { .. }
             | Call::Url
-            | Call::Static { .. } => 1,
+            | Call::Static { .. }
+            | Call::SwaggerDocument { .. }
+            | Call::Swagger { .. } => 1,
             Call::EnableCors { options } => 1 + usize::from(options),
             Call::Listen { host, callback } => 2 + usize::from(host) + usize::from(callback),
             Call::Set { .. } => 2,
@@ -1030,5 +1099,14 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
             )
         }
         Call::Next { error } => self::next(error.then(&mut next)),
+        // Functions of @nestjs/swagger, not methods of Nest's application.
+        Call::SwaggerDocument { index } => {
+            next();
+            swagger_document(index)
+        }
+        Call::Swagger { index } => {
+            next();
+            swagger_setup(index)
+        }
     }
 }

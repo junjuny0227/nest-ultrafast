@@ -16,7 +16,8 @@ import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compile
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
 import { readStaticOptions } from './packages/serve-static.mjs';
-import { FsPathValue, Problem, fsPath, literal, objectEntries } from './packages/values.mjs';
+import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
+import { ClassRef, RequestMethodRef, SWAGGER_HELP, exportedName } from './swagger-capture.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
 import { FIXED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, packageDirOf, resolvePackageDir } from './versions.mjs';
 
@@ -740,7 +741,7 @@ function bodyStatementProblem(project, statement, appSymbol, context) {
       const callee = ts.isPropertyAccessExpression(node.expression) ? node.expression.expression : node.expression;
       const swagger = ts.isIdentifier(callee) && packageExport(checker, callee, ['@nestjs/swagger']);
       if (swagger) {
-        reason = `\`${swagger.name}\` of @nestjs/swagger is not supported: serving the OpenAPI document (\`SwaggerModule.setup()\`) is not reproduced, while the decorators of @nestjs/swagger are accepted`;
+        reason = `\`${swagger.name}\` of @nestjs/swagger is not supported here: nest-ultrafast computes what \`SwaggerModule.setup()\` serves when the application is built, from the bootstrap function's own calls after \`NestFactory.create()\``;
         return;
       }
       if (ts.isPropertyAccessExpression(node.expression) && isNodeProcess(checker, project.program, node.expression.expression)) {
@@ -1832,6 +1833,10 @@ function readBootstrapCode(project, bag) {
     // The calls whose refusal at startup stands for a throw a `try` could catch
     // (`checkCaughtRefusals`).
     throwing: [],
+    // `app.setGlobalPrefix()` calls: their site indices and the call nodes, in source order.
+    prefixSites: [],
+    // `SwaggerModule` calls (`swaggerReader`).
+    swagger: { configs: [], configOf: new Map(), documents: [], documentOf: new Map(), setups: [], setupOf: new Map() },
   };
   setBoot(bootRegistry(project, bag, state));
   const statements = [];
@@ -1912,6 +1917,7 @@ function readBootstrapCode(project, bag) {
     bodyParser: state.bodyParser,
     staticAssets: state.staticAssets,
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
+    ...(state.swagger.setups.length > 0 || state.swagger.documents.length > 0 ? { swagger: swaggerRequest(project, bag, state) } : {}),
   };
 }
 
@@ -2402,8 +2408,10 @@ function bootRegistry(project, bag, state) {
     }
     return compiler.expression(arg);
   };
+  const swagger = swaggerReader(project, bag, state, refuse);
   return {
     entryFile: project.entryFile,
+    swaggerCall: swagger.call,
     create(compiler, node) {
       if (state.createNode && state.createNode !== node) {
         throw refuse(node, 'a second `NestFactory.create()` is not supported: the binary runs one application, whose modules it reads from the root module when it is built');
@@ -2500,7 +2508,9 @@ function bootRegistry(project, bag, state) {
           const read = readGlobalPrefix(checker, node, bag, state.coreDir);
           if (!read) throw BOOT_REPORTED;
           state.globalPrefix = { prefix: read.prefix, exclude: read.exclude ?? state.globalPrefix?.exclude ?? [] };
-          return boot({ kind: 'site', site: site(node, 'app.setGlobalPrefix()') }, []);
+          const index = site(node, 'app.setGlobalPrefix()');
+          if (!state.prefixSites.some((p) => p.node === node)) state.prefixSites.push({ node, index });
+          return boot({ kind: 'site', site: index }, []);
         }
         case 'enableShutdownHooks': {
           const signals = readSignals(node, bag);
@@ -2593,6 +2603,261 @@ function bootRegistry(project, bag, state) {
       }
     },
   };
+}
+
+/** A plain path: what the binary's route and mount matching reproduces. */
+const PLAIN_PATH = /^\/?(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\/?$/;
+
+/**
+ * `new DocumentBuilder()....build()`, `SwaggerModule.createDocument()` and
+ * `SwaggerModule.setup()` in the bootstrap's code (M16): what the build reads of them
+ * (constants), recorded in `state.swagger` for the build-time run
+ * (./swagger-capture.mjs), and the IR they compile to. `call(compiler, node)` is asked
+ * for every call of the bootstrap's code; null for one that is none of these.
+ */
+function swaggerReader(project, bag, state, refuse) {
+  const { checker } = project;
+  const s = state.swagger;
+  const fail = (node, message) => refuse(node, message, SWAGGER_HELP);
+  const at = (node) => {
+    const source = bag.source(node);
+    return `${source.file}:${source.line}:${source.column}`;
+  };
+  const swaggerName = (node) => packageExport(checker, unwrap(node), ['@nestjs/swagger'])?.name ?? null;
+  /** The value of an argument, known when the application is built: literals, and classes of the application. */
+  const value = (node, what) => {
+    const n = unwrap(node);
+    if (ts.isArrowFunction(n) || ts.isFunctionExpression(n) || ts.isMethodDeclaration(n)) {
+      throw fail(n, `${what}: a function is not supported here (nest-ultrafast does not carry the application's functions into the build-time run of @nestjs/swagger yet)`);
+    }
+    if (ts.isArrayLiteralExpression(n)) {
+      return n.elements.map((element) => {
+        if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) throw fail(element, `${what}: spread elements and holes are not supported here`);
+        return value(element, what);
+      });
+    }
+    if (ts.isObjectLiteralExpression(n)) {
+      const out = {};
+      for (const property of n.properties) {
+        if (ts.isMethodDeclaration(property) || ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property)) {
+          throw fail(property, `${what}: a function is not supported here (nest-ultrafast does not carry the application's functions into the build-time run of @nestjs/swagger yet)`);
+        }
+        if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) throw fail(property, `${what}: spread properties are not supported here`);
+        const key = ts.isIdentifier(property.name) || ts.isStringLiteral(property.name) ? property.name.text : null;
+        if (key === null || key === '__proto__') throw fail(property.name, `${what}: computed keys are not supported here`);
+        out[key] = value(ts.isPropertyAssignment(property) ? property.initializer : property.name, what);
+      }
+      return out;
+    }
+    if (ts.isIdentifier(n)) {
+      const declaration = classDeclarationOf(checker, n);
+      if (declaration && !isFromPackage(declaration)) return classRef(n, declaration, what);
+    }
+    const read = literal(project, n);
+    if (read instanceof Problem) throw fail(read.node, `${what} must be known when the application is built (the document is computed then): ${read.message}`);
+    if (read instanceof FsPathValue || (read && typeof read === 'object' && JSON.stringify(read) === undefined)) throw fail(n, `${what}: a path computed when the application starts is not supported here`);
+    return read;
+  };
+  const classRef = (node, declaration, what) => {
+    const name = exportedName(checker, declaration);
+    if (name === null) throw fail(node, `${what}: the class \`${declaration.name?.text ?? 'default'}\` is not exported by its file, where the build-time run of @nestjs/swagger reads it`);
+    return new ClassRef(declaration.getSourceFile().fileName, name);
+  };
+  /** Every use of the `const` declared by `declaration` is the argument `index` of `SwaggerModule.<method>()`. */
+  const checkUses = (declaration, method, index, what) => {
+    if (!ts.isIdentifier(declaration.name)) throw fail(declaration.name, `${what} must be bound to one name here`);
+    if (!(declaration.parent.flags & ts.NodeFlags.Const)) throw fail(declaration, `${what} must be a \`const\` here`);
+    const symbol = resolveSymbol(checker, declaration.name);
+    const scope = ts.findAncestor(declaration, (n) => ts.isBlock(n) || ts.isSourceFile(n));
+    const visit = (n) => {
+      if (ts.isIdentifier(n) && n !== declaration.name && resolveSymbol(checker, n) === symbol) {
+        let use = n;
+        while (ts.isParenthesizedExpression(use.parent) || ts.isAsExpression(use.parent) || ts.isNonNullExpression(use.parent)) use = use.parent;
+        const call = use.parent;
+        const ok = ts.isCallExpression(call) && call.arguments[index] === use && ts.isPropertyAccessExpression(unwrap(call.expression)) &&
+          unwrap(call.expression).name.text === method && swaggerName(unwrap(call.expression).expression) === 'SwaggerModule';
+        if (!ok) throw fail(n, `${what} is computed when the application is built: the application's code may only pass it to \`SwaggerModule.${method}()\` here (reading or changing it is not supported)`);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(scope);
+  };
+  /** The `const` a name stands for, if any: its declaration. */
+  const constOf = (node) => {
+    const n = unwrap(node);
+    if (!ts.isIdentifier(n)) return null;
+    const declaration = resolveSymbol(checker, n)?.valueDeclaration;
+    return declaration && ts.isVariableDeclaration(declaration) && declaration.initializer ? declaration : null;
+  };
+  /** `new DocumentBuilder()....build()`: its index in `s.configs`. */
+  const config = (node) => {
+    const declaration = constOf(node);
+    if (declaration) checkUses(declaration, 'createDocument', 1, 'the configuration `DocumentBuilder.build()` returns');
+    const chain = unwrap(declaration ? declaration.initializer : node);
+    if (s.configOf.has(chain)) {
+      // A chain refused once is reported once (it is read as a statement and again as
+      // the argument of `createDocument()`).
+      if (s.configOf.get(chain) === null) throw BOOT_REPORTED;
+      return s.configOf.get(chain);
+    }
+    s.configOf.set(chain, null);
+    const calls = [];
+    let n = chain;
+    while (ts.isCallExpression(n) && ts.isPropertyAccessExpression(unwrap(n.expression))) {
+      const callee = unwrap(n.expression);
+      for (const arg of n.arguments) if (ts.isSpreadElement(arg)) throw fail(arg, 'spread arguments are not supported in a `DocumentBuilder` chain');
+      calls.unshift({ method: callee.name.text, node: n });
+      n = unwrap(callee.expression);
+    }
+    const isBuilder = ts.isNewExpression(n) && swaggerName(n.expression) === 'DocumentBuilder' && (n.arguments ?? []).length === 0;
+    if (!isBuilder || calls.length === 0 || calls.at(-1).method !== 'build' || calls.slice(0, -1).some((c) => c.method === 'build')) {
+      throw fail(chain, 'the configuration of `SwaggerModule.createDocument()` must be one chain `new DocumentBuilder().setTitle(...)....build()` here');
+    }
+    if (calls.at(-1).node.arguments.length > 0) throw fail(calls.at(-1).node, '`build()` takes no arguments');
+    const read = calls.slice(0, -1).map(({ method, node: call }) => [method, call.arguments.map((arg) => value(arg, `the arguments of \`DocumentBuilder.${method}()\``))]);
+    s.configOf.set(chain, s.configs.length);
+    s.configs.push({ calls: read, node: chain });
+    return s.configs.length - 1;
+  };
+  /** `SwaggerModule.createDocument(app, config, options)`: its index in `s.documents`. */
+  const document = (call) => {
+    if (s.documentOf.has(call)) return s.documentOf.get(call);
+    const [app, configNode, options, ...more] = call.arguments;
+    if (!app || !configNode || more.length > 0) throw fail(call, '`SwaggerModule.createDocument()` takes the application, the configuration and optionally options here');
+    for (const arg of call.arguments) if (ts.isSpreadElement(arg)) throw fail(arg, 'spread arguments are not supported in `SwaggerModule.createDocument()`');
+    if (!isNestApplication(checker, app)) throw fail(app, 'the first argument of `SwaggerModule.createDocument()` must be the application `NestFactory.create()` returned');
+    const index = s.documents.length;
+    s.documentOf.set(call, index);
+    s.documents.push({ config: config(configNode), options: options ? value(options, 'the options of `SwaggerModule.createDocument()`') : undefined, node: call });
+    return index;
+  };
+  /** The document argument of `setup()`: `{ index, factory }`. */
+  const documentArgument = (node) => {
+    const declaration = constOf(node);
+    if (declaration) checkUses(declaration, 'setup', 2, 'the OpenAPI document `SwaggerModule.createDocument()` returns');
+    let n = unwrap(declaration ? declaration.initializer : node);
+    let factory = false;
+    if (ts.isArrowFunction(n) && n.parameters.length === 0) {
+      factory = true;
+      n = ts.isBlock(n.body) ? (n.body.statements.length === 1 && ts.isReturnStatement(n.body.statements[0]) ? unwrap(n.body.statements[0].expression ?? n.body) : n.body) : unwrap(n.body);
+    }
+    const isCreate = ts.isCallExpression(n) && ts.isPropertyAccessExpression(unwrap(n.expression)) && unwrap(n.expression).name.text === 'createDocument' && swaggerName(unwrap(n.expression).expression) === 'SwaggerModule';
+    if (!isCreate) throw fail(node, 'the document of `SwaggerModule.setup()` must be what `SwaggerModule.createDocument()` returns (a `const` of it, the call itself or `() => SwaggerModule.createDocument(...)`) here');
+    return { index: document(n), factory };
+  };
+  /** `SwaggerModule.setup(path, app, document, options)`: its index in `s.setups`. */
+  const setup = (call) => {
+    if (s.setupOf.has(call)) return s.setupOf.get(call);
+    const [pathNode, app, documentNode, options, ...more] = call.arguments;
+    if (!pathNode || !app || !documentNode || more.length > 0) throw fail(call, '`SwaggerModule.setup()` takes a path, the application, the document and optionally options here');
+    for (const arg of call.arguments) if (ts.isSpreadElement(arg)) throw fail(arg, 'spread arguments are not supported in `SwaggerModule.setup()`');
+    const path = constantString(checker, pathNode);
+    if (path === null || !PLAIN_PATH.test(path)) throw fail(pathNode, 'the path of `SwaggerModule.setup()` must be a plain path known when the application is built here (letters, digits, `-`, `.`, `_`, `~` and `/` between segments; no route parameters)');
+    if (!isNestApplication(checker, app)) throw fail(app, 'the second argument of `SwaggerModule.setup()` must be the application `NestFactory.create()` returned');
+    const { index: doc, factory } = documentArgument(documentNode);
+    const read = options ? value(options, 'the options of `SwaggerModule.setup()`') : undefined;
+    if (read && typeof read === 'object') {
+      for (const key of ['customSwaggerUiPath']) {
+        if (Object.hasOwn(read, key)) throw fail(options, `\`${key}\` of \`SwaggerModule.setup()\` is not supported yet: it serves Swagger UI from another directory`);
+      }
+      for (const key of ['jsonDocumentUrl', 'yamlDocumentUrl']) {
+        if (read[key] !== undefined && (typeof read[key] !== 'string' || !PLAIN_PATH.test(read[key]))) throw fail(options, `\`${key}\` of \`SwaggerModule.setup()\` must be a plain path here`);
+      }
+    }
+    const index = s.setups.length;
+    s.setupOf.set(call, index);
+    s.setups.push({ document: doc, factory, path, options: read, node: call });
+    return index;
+  };
+  return {
+    /** The IR of a `SwaggerModule`/`DocumentBuilder` call, or null for another call. */
+    call(compiler, node) {
+      if (ts.isNewExpression(node)) {
+        // `new DocumentBuilder()` outside a chain `config()` read.
+        if (swaggerName(node.expression) !== 'DocumentBuilder') return null;
+        throw fail(node, 'a `DocumentBuilder` is supported as one chain `new DocumentBuilder()....build()` here, not kept in a variable');
+      }
+      const callee = unwrap(node.expression);
+      let base = callee;
+      while (ts.isPropertyAccessExpression(base) || ts.isCallExpression(base) || ts.isNewExpression(base)) base = unwrap(base.expression);
+      if (!ts.isIdentifier(base)) return null;
+      const name = swaggerName(base);
+      if (name === null) {
+        // A `DocumentBuilder` kept in a variable and configured statement by statement.
+        const type = checker.getTypeAtLocation(base).getSymbol();
+        if (type?.name === 'DocumentBuilder' && (type.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/swagger/'))) {
+          throw fail(node, 'a `DocumentBuilder` is supported as one chain `new DocumentBuilder()....build()` here, not kept in a variable');
+        }
+        return null;
+      }
+      if (name === 'DocumentBuilder') {
+        config(node);
+        return { kind: 'undefined' };
+      }
+      if (name === 'SwaggerModule' && ts.isPropertyAccessExpression(callee) && unwrap(callee.expression) === base) {
+        const method = callee.name.text;
+        if (method === 'createDocument') {
+          const index = document(node);
+          return { kind: 'boot', call: { kind: 'swaggerDocument', index }, args: [compiler.expression(node.arguments[0])] };
+        }
+        if (method === 'setup') {
+          const index = setup(node);
+          return { kind: 'boot', call: { kind: 'swagger', index }, args: [compiler.expression(node.arguments[1])] };
+        }
+        throw fail(node, `\`SwaggerModule.${method}()\` is not supported${method === 'loadPluginMetadata' ? ': the metadata of the swc builder is read by the build-time run only through the tsc builder\'s plugin' : ''}`);
+      }
+      throw fail(node, `\`${name}\` of @nestjs/swagger is not supported in the bootstrap's code`);
+    },
+  };
+}
+
+/**
+ * What the build-time run of @nestjs/swagger needs from the bootstrap
+ * (./swagger-capture.mjs): the calls in source order, the global prefix to replay, and
+ * the nodes to report at.
+ */
+function swaggerRequest(project, bag, state) {
+  const { checker } = project;
+  const s = state.swagger;
+  const at = (node) => {
+    const source = bag.source(node);
+    return `${source.file}:${source.line}:${source.column}`;
+  };
+  const prefixSites = state.prefixSites.map((p) => p.index);
+  const last = state.prefixSites.at(-1)?.node;
+  let prefix = null;
+  if (last) {
+    const [prefixNode, optionsNode] = last.arguments;
+    const options = optionsNode ? prefixOptions(checker, optionsNode) : undefined;
+    prefix = { prefix: constantString(checker, prefixNode), options };
+  }
+  return {
+    prefix,
+    configs: s.configs.map((c) => c.calls),
+    documents: s.documents.map((d) => ({ config: d.config, options: d.options, node: d.node, at: at(d.node), prefixSites })),
+    setups: s.setups.map((x) => ({ document: x.document, factory: x.factory, path: x.path, options: x.options, node: x.node, at: at(x.node), prefixSites })),
+  };
+}
+
+/** `{ exclude: [...] }` of `app.setGlobalPrefix()` as written (read by `readGlobalPrefix` already). */
+function prefixOptions(checker, node) {
+  const options = unwrap(node);
+  const out = {};
+  for (const property of options.properties) {
+    const list = unwrap(property.initializer);
+    out.exclude = list.elements.map((element) => {
+      const n = unwrap(element);
+      const path = constantString(checker, n);
+      if (path !== null) return path;
+      const entry = {};
+      for (const p of n.properties) {
+        if (p.name.text === 'path') entry.path = constantString(checker, p.initializer);
+        else entry.method = new RequestMethodRef(unwrap(p.initializer).name.text);
+      }
+      return entry;
+    });
+  }
+  return out;
 }
 
 const CAUGHT_HELP =

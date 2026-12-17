@@ -52,6 +52,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
     let init = functions.len() as u32 - 1;
     let program = lir::Program {
         lir_version: lir::LIR_VERSION,
+        blob: Vec::new(),
         bootstrap: lir::Bootstrap {
             port: lir::Port::Fixed { value: 3000 },
             global_prefix: None,
@@ -72,6 +73,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
             no_body_parser: false,
             no_abort_on_error: false,
             static_assets: Vec::new(),
+            swagger: None,
             route_lines: Vec::new(),
         },
         graph: lir::Graph {

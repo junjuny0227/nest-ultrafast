@@ -8,7 +8,10 @@
 
 use std::{fs, io, time::UNIX_EPOCH};
 
-use super::mime;
+use super::{
+    mime,
+    swagger::{Missing, Stat, VirtualDir},
+};
 use crate::{
     express::{Headers, Outgoing, RequestHead},
     js::{self, JsString, date, path},
@@ -39,6 +42,9 @@ pub struct SendOptions {
     pub max_age: f64,
     /// `path.resolve(root)`.
     pub root: String,
+    /// The files under `root` when they are packed into the binary (Swagger UI's), not
+    /// read from the disk.
+    pub files: Option<VirtualDir>,
 }
 
 impl SendOptions {
@@ -55,7 +61,67 @@ impl SendOptions {
             last_modified: true,
             max_age: 0.0,
             root,
+            files: None,
         }
+    }
+}
+
+/// What `fs.stat()` found.
+enum Found {
+    Dir,
+    /// A file: its size, `mtime` in milliseconds, and where its bytes are in packed files.
+    File {
+        size: u64,
+        mtime: f64,
+        offset: u64,
+    },
+}
+
+/// Why `fs.stat()` failed: Node's error, or a path the binary refuses to answer.
+enum NotFound {
+    Io(io::Error),
+    Refused(String),
+}
+
+/// `fs.stat(full)`, on the disk or in the packed files.
+fn stat(options: &SendOptions, full: &str) -> Result<Found, NotFound> {
+    match &options.files {
+        None => fs::metadata(full)
+            .map(|meta| {
+                if meta.is_dir() {
+                    Found::Dir
+                } else {
+                    Found::File {
+                        size: meta.len(),
+                        mtime: modified_ms(&meta),
+                        offset: 0,
+                    }
+                }
+            })
+            .map_err(NotFound::Io),
+        Some(files) => match files.stat(full) {
+            Ok(Stat::Dir) => Ok(Found::Dir),
+            Ok(Stat::File {
+                size,
+                mtime,
+                offset,
+            }) => Ok(Found::File {
+                size,
+                mtime,
+                offset,
+            }),
+            Err(Missing::NotFound) => Err(NotFound::Io(io::ErrorKind::NotFound.into())),
+            Err(Missing::NotDirectory) => Err(NotFound::Io(io::ErrorKind::NotADirectory.into())),
+            Err(Missing::Refused(what)) => Err(NotFound::Refused(what)),
+        },
+    }
+}
+
+fn refused(what: String) -> Sent {
+    Sent::Error {
+        error: Error::Thrown(crate::Thrown::unsupported(what)),
+        headers: Vec::new(),
+        file: false,
     }
 }
 
@@ -127,8 +193,8 @@ fn has_up_segment(path: &str) -> bool {
 /// `SendStream.prototype.sendFile`: the path, else with each of `extensions`.
 fn send_file(request: &RequestHead, full: &str, options: &SendOptions) -> Sent {
     let ends_with_sep = full.ends_with('/');
-    match fs::metadata(full) {
-        Err(error)
+    match stat(options, full) {
+        Err(NotFound::Io(error))
             if error.kind() == io::ErrorKind::NotFound
                 && path::extname(full).is_empty()
                 && !ends_with_sep =>
@@ -136,10 +202,11 @@ fn send_file(request: &RequestHead, full: &str, options: &SendOptions) -> Sent {
             let mut last = Some(error);
             for ext in &options.extensions {
                 let candidate = format!("{full}.{ext}");
-                match fs::metadata(&candidate) {
-                    Err(error) => last = Some(error),
-                    Ok(stat) if stat.is_dir() => last = None,
-                    Ok(stat) => return send_stat(request, &candidate, &stat, options),
+                match stat(options, &candidate) {
+                    Err(NotFound::Io(error)) => last = Some(error),
+                    Err(NotFound::Refused(what)) => return refused(what),
+                    Ok(Found::Dir) => last = None,
+                    Ok(found) => return send_stat(request, &candidate, &found, options),
                 }
             }
             match last {
@@ -147,10 +214,11 @@ fn send_file(request: &RequestHead, full: &str, options: &SendOptions) -> Sent {
                 None => Sent::error(404),
             }
         }
-        Err(error) => stat_error(&error, full),
-        Ok(stat) if stat.is_dir() => Sent::Directory,
+        Err(NotFound::Io(error)) => stat_error(&error, full),
+        Err(NotFound::Refused(what)) => refused(what),
+        Ok(Found::Dir) => Sent::Directory,
         Ok(_) if ends_with_sep => Sent::error(404),
-        Ok(stat) => send_stat(request, full, &stat, options),
+        Ok(found) => send_stat(request, full, &found, options),
     }
 }
 
@@ -159,10 +227,11 @@ fn send_index(request: &RequestHead, dir: &str, options: &SendOptions) -> Sent {
     let mut last: Option<(io::Error, String)> = None;
     for index in &options.index {
         let candidate = path::join(&[dir, index]);
-        match fs::metadata(&candidate) {
-            Err(error) => last = Some((error, candidate)),
-            Ok(stat) if stat.is_dir() => last = None,
-            Ok(stat) => return send_stat(request, &candidate, &stat, options),
+        match stat(options, &candidate) {
+            Err(NotFound::Io(error)) => last = Some((error, candidate)),
+            Err(NotFound::Refused(what)) => return refused(what),
+            Ok(Found::Dir) => last = None,
+            Ok(found) => return send_stat(request, &candidate, &found, options),
         }
     }
     match last {
@@ -217,14 +286,15 @@ fn node_error_text(code: &str, error: &io::Error) -> String {
 }
 
 /// `SendStream.prototype.send` for a file and its `stat`.
-fn send_stat(
-    request: &RequestHead,
-    full: &str,
-    stat: &fs::Metadata,
-    options: &SendOptions,
-) -> Sent {
-    let size = stat.len();
-    let mtime = modified_ms(stat);
+fn send_stat(request: &RequestHead, full: &str, found: &Found, options: &SendOptions) -> Sent {
+    let &Found::File {
+        size,
+        mtime,
+        offset: packed,
+    } = found
+    else {
+        return Sent::Directory;
+    };
     let mut headers = Headers(Vec::new());
     if options.accept_ranges {
         headers.set("Accept-Ranges", "bytes".to_owned());
@@ -322,12 +392,18 @@ fn send_stat(
     if request.method == "HEAD" {
         return Sent::Response(outgoing(status, headers, Vec::new()));
     }
-    match read_slice(full, offset, len) {
-        Ok(body) => Sent::Response(outgoing(status, headers, body)),
-        Err(error) => match stat_error(&error, full) {
+    let body = match &options.files {
+        Some(files) => files
+            .read(packed, offset, len)
+            .map_err(|what| fail(Error::Thrown(crate::Thrown::unsupported(what)), &headers)),
+        None => read_slice(full, offset, len).map_err(|error| match stat_error(&error, full) {
             Sent::Error { error, .. } => fail(error, &headers),
             other => other,
-        },
+        }),
+    };
+    match body {
+        Ok(body) => Sent::Response(outgoing(status, headers, body)),
+        Err(sent) => sent,
     }
 }
 

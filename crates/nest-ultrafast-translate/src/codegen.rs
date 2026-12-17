@@ -899,6 +899,13 @@ fn entry_main(
         w,
         &format!("        static_assets: vec![{}],", statics.join(", ")),
     );
+    line(
+        w,
+        &format!(
+            "        swagger: {},",
+            swagger_plan_code(bootstrap.swagger.as_ref())
+        ),
+    );
     line(w, "    });");
     line(w, &format!("    // {}", functions.doc(entry)));
     line(w, "    let outcome = {");
@@ -1840,4 +1847,108 @@ fn dep_code(dep: &lir::Dep) -> String {
         code.push_str(&format!(".property({key:?})"));
     }
     code
+}
+
+/// The runtime's `SwaggerPlan` for the `SwaggerModule` calls; the files' zstd frame is
+/// `assets.zst` beside `main.rs` (the CLI writes it).
+fn swagger_plan_code(swagger: Option<&lir::swagger::Swagger>) -> String {
+    let Some(swagger) = swagger else {
+        return "Default::default()".to_owned();
+    };
+    let s = "nest_ultrafast_runtime::packages::serve_static::swagger";
+    let sites = |list: &[u32]| {
+        format!(
+            "vec![{}]",
+            list.iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+    let documents: Vec<String> = swagger
+        .documents
+        .iter()
+        .map(|d| {
+            format!(
+                "{s}::Document {{ prefix_sites: {}, at: {:?}.to_owned() }}",
+                sites(&d.prefix_sites),
+                d.at
+            )
+        })
+        .collect();
+    let setups: Vec<String> = swagger
+        .setups
+        .iter()
+        .map(|setup| {
+            let layers: Vec<String> = setup
+                .layers
+                .iter()
+                .map(|layer| match layer {
+                    lir::swagger::SwaggerLayer::Route { path, answer } => {
+                        let answer = match answer {
+                            lir::swagger::SwaggerAnswer::NotFound => format!("{s}::Answer::NotFound"),
+                            lir::swagger::SwaggerAnswer::Send {
+                                content_type,
+                                plain,
+                                folder,
+                            } => format!(
+                                "{s}::Answer::Send {{ content_type: {content_type:?}.to_owned(), plain: {plain:?}.into(), folder: {folder:?}.into() }}"
+                            ),
+                        };
+                        format!("{s}::SetupLayer::Route {{ path: {path:?}.to_owned(), answer: {answer} }}")
+                    }
+                    lir::swagger::SwaggerLayer::Guard {
+                        mount,
+                        every_method,
+                    } => format!(
+                        "{s}::SetupLayer::Guard {{ mount: {mount:?}.to_owned(), every_method: {every_method} }}"
+                    ),
+                    lir::swagger::SwaggerLayer::Static { mount, root } => format!(
+                        "{s}::SetupLayer::Static {{ mount: {mount:?}.to_owned(), root: {root} }}"
+                    ),
+                })
+                .collect();
+            format!(
+                "{s}::Setup {{ prefix_sites: {}, at: {:?}.to_owned(), layers: vec![{}] }}",
+                sites(&setup.prefix_sites),
+                setup.at,
+                layers.join(", ")
+            )
+        })
+        .collect();
+    let assets = if swagger.assets.is_empty() {
+        "None".to_owned()
+    } else {
+        let roots: Vec<String> = swagger
+            .assets
+            .iter()
+            .map(|root| {
+                let files: Vec<String> = root
+                    .files
+                    .iter()
+                    .map(|f| {
+                        format!(
+                            "{s}::File {{ name: {:?}.to_owned(), offset: {}, size: {}, mtime: {:?} }}",
+                            f.name, f.offset, f.size, f.mtime
+                        )
+                    })
+                    .collect();
+                format!(
+                    "{s}::Root {{ root: {:?}.to_owned(), files: vec![{}] }}",
+                    root.root,
+                    files.join(", ")
+                )
+            })
+            .collect();
+        format!(
+            "Some({s}::Assets::new(vec![{}], &include_bytes!(\"assets.zst\")[..], {}))",
+            roots.join(", "),
+            swagger.assets_size
+        )
+    };
+    format!(
+        "nest_ultrafast_runtime::boot::SwaggerPlan {{ documents: vec![{}], setups: vec![{}], assets: {assets} }}",
+        documents.join(", "),
+        setups.join(", ")
+    )
 }

@@ -20,8 +20,9 @@ import { compileEntities, moduleScope } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
+import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 25;
+export const IR_VERSION = 26;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -37,6 +38,9 @@ function main() {
       const entities = compileEntities(project, bag);
       const appGets = appGetProviders(bootstrap, providers, controllers, bag);
       checkAppLogger(bootstrap, modules, bag);
+      // `SwaggerModule.setup()`: the application runs in Node at build time, so only once
+      // everything else is supported.
+      const swagger = !bag.hasErrors() && entities && bootstrap.swagger ? swaggerIr(project, bootstrap, bag) : null;
       if (!bag.hasErrors() && entities) {
         reply(0, {
           ok: true,
@@ -66,6 +70,7 @@ function main() {
               ...(bootstrap.rawBody ? { rawBody: true } : {}),
               ...(bootstrap.bodyParser === false ? { bodyParser: false } : {}),
               ...(bootstrap.staticAssets?.length > 0 ? { staticAssets: bootstrap.staticAssets } : {}),
+              ...(swagger ? { swagger } : {}),
             },
             modules,
             controllers,

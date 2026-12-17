@@ -212,9 +212,26 @@ pub fn lower(program: &Program) -> Result<Result<lir::Program, Vec<Diagnostic>>,
             })
             .collect(),
         routes,
+        blob: swagger_blob(program)?,
     };
     lir::verify(&lowered).map_err(|error| format!("the lowered program is invalid: {error}"))?;
     Ok(Ok(lowered))
+}
+
+/// The zstd frame of the Swagger UI files the frontend read (base64 in the IR).
+fn swagger_blob(program: &Program) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    match program
+        .bootstrap
+        .swagger
+        .as_ref()
+        .and_then(|s| s.zstd.as_deref())
+    {
+        None => Ok(Vec::new()),
+        Some(text) => base64::engine::general_purpose::STANDARD
+            .decode(text)
+            .map_err(|error| format!("the Swagger assets of the IR are not base64: {error}")),
+    }
 }
 
 fn diagnostic(source: &Source, message: String) -> Diagnostic {
@@ -1148,6 +1165,12 @@ impl<'a> Lowering<'a> {
             no_body_parser: b.body_parser == Some(false),
             no_abort_on_error: b.abort_on_error == Some(false),
             static_assets: b.static_assets.clone(),
+            swagger: b.swagger.as_ref().map(|s| lir::swagger::Swagger {
+                documents: s.documents.clone(),
+                setups: s.setups.clone(),
+                assets: s.assets.clone(),
+                assets_size: s.assets_size,
+            }),
             route_lines: if b.app_logger {
                 crate::nest::route_lines(self.wiring, modules, b.global_prefix.as_ref())
                     .into_iter()
@@ -1953,6 +1976,11 @@ impl Builder<'_, '_> {
                 code.push(Op::Get {
                     key: property.clone(),
                 });
+            }
+            Expr::Index { object, index } => {
+                self.expr(object, code)?;
+                self.expr(index, code)?;
+                code.push(Op::GetIndex);
             }
             Expr::CheckedMember {
                 object,

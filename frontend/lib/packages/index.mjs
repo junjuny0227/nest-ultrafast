@@ -123,6 +123,7 @@ import path from 'node:path';
 import { Code } from '../diagnostics.mjs';
 import { resolveSymbol } from '../symbols.mjs';
 import { LoadOrder } from '../loadorder.mjs';
+import { emitApp } from '../swagger-capture.mjs';
 import { checkVersions, packageDirOf, readVersion } from '../versions.mjs';
 import ts from 'typescript';
 
@@ -564,6 +565,8 @@ function checkInertDecorators(project, bag) {
  * each entry is NU0010 with the tsc and webpack builders. With the swc builder plugins only
  * write `metadata.ts` (for `SwaggerModule.loadPluginMetadata()` and the like).
  */
+const SWAGGER_PLUGIN_HELP = "nest-ultrafast reproduces @nestjs/swagger's compiler plugin with the tsc builder (nest-cli.json's default), whose JavaScript it emits with the application's own TypeScript; or build with the swc builder, which only generates `metadata.ts` from it";
+
 function checkCompilerPlugins(project, bag) {
   const nest = project.nest;
   if (!nest?.file) return;
@@ -582,11 +585,19 @@ function checkCompilerPlugins(project, bag) {
     const before = text.slice(0, at < 0 ? plugsAt : at);
     const line = before.split('\n').length;
     const column = before.length - before.lastIndexOf('\n');
-    if (name === swagger.specifier) {
-      bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin of @nestjs/swagger is not supported: with the ${builder} builder it adds code that runs while classes are defined (each DTO field's initializer as \`default\`, \`require()\` of the files that declare enums and response types), which the build does not reproduce`, {
+    if (name === swagger.specifier && builder === 'tsc') {
+      // M16: the build emits the application with the plugin (../swagger-capture.mjs):
+      // the files it loads earlier are in the load order (../loadorder.mjs), and its
+      // metadata only reaches `SwaggerModule.createDocument()`, run at build time.
+      const emitted = emitApp(project);
+      if (emitted.problem) {
+        bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin of @nestjs/swagger cannot be reproduced here: ${emitted.problem}`, { line, column, help: SWAGGER_PLUGIN_HELP });
+      }
+    } else if (name === swagger.specifier) {
+      bag.inFile(nest.file, Code.PACKAGE, `the compiler plugin of @nestjs/swagger is not supported with the ${builder} builder: it adds code that runs while classes are defined (each DTO field's initializer as \`default\`, \`require()\` of the files that declare enums and response types) to what that builder emits, which the build does not reproduce`, {
         line,
         column,
-        help: 'remove `@nestjs/swagger` from `compilerOptions.plugins` (nest-ultrafast accepts the decorators written in the source), or build with the swc builder, which only generates `metadata.ts` from it',
+        help: SWAGGER_PLUGIN_HELP,
       });
     } else {
       // Any other compiler plugin rewrites the emitted JavaScript too; reading the source

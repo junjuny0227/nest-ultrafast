@@ -578,6 +578,15 @@ impl<'p> Printer<'p> {
                     object.by_ref()
                 )));
             }
+            Op::GetIndex => {
+                let index = Self::pop(b)?;
+                let object = Self::pop(b)?;
+                b.stack.push(Operand::expr(format!(
+                    "js::get_index({}, {})?",
+                    object.by_ref(),
+                    index.by_ref()
+                )));
+            }
             Op::GetChecked { key, prototypes } => {
                 let object = Self::pop(b)?;
                 let prototypes: Vec<String> = prototypes
@@ -1225,6 +1234,10 @@ impl<'p> Printer<'p> {
                         "BodyParser {{ kind: nest_ultrafast_runtime::body::Kind::{parser:?}, nest: {nest}, mounts: {mounts}, options: {options}, express: {express} }}"
                     ),
                     lir::BootCall::Static { index } => format!("Static {{ index: {index} }}"),
+                    lir::BootCall::SwaggerDocument { index } => {
+                        format!("SwaggerDocument {{ index: {index} }}")
+                    }
+                    lir::BootCall::Swagger { index } => format!("Swagger {{ index: {index} }}"),
                     lir::BootCall::Use {
                         mounts,
                         params,
@@ -1726,6 +1739,7 @@ mod tests {
     fn print(f: &lir::Function) -> Vec<String> {
         let program = lir::Program {
             lir_version: lir::LIR_VERSION,
+            blob: Vec::new(),
             bootstrap: lir::Bootstrap {
                 port: lir::Port::Fixed { value: 3000 },
                 global_prefix: None,
@@ -1746,6 +1760,7 @@ mod tests {
                 no_body_parser: false,
                 no_abort_on_error: false,
                 static_assets: Vec::new(),
+                swagger: None,
                 route_lines: Vec::new(),
             },
             graph: lir::Graph {

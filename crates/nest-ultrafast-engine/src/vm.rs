@@ -550,6 +550,11 @@ impl Vm {
                     let object = pop(&mut stack)?;
                     stack.push(js::get(&object, key)?);
                 }
+                Op::GetIndex => {
+                    let index = pop(&mut stack)?;
+                    let object = pop(&mut stack)?;
+                    stack.push(js::get_index(&object, &index)?);
+                }
                 Op::GetChecked { key, prototypes } => {
                     let object = pop(&mut stack)?;
                     let prototypes: Vec<js::Prototype> =
@@ -1039,6 +1044,8 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
             express,
         },
         lir::BootCall::Static { index } => Call::Static { index },
+        lir::BootCall::SwaggerDocument { index } => Call::SwaggerDocument { index },
+        lir::BootCall::Swagger { index } => Call::Swagger { index },
         lir::BootCall::Use {
             mounts,
             params,

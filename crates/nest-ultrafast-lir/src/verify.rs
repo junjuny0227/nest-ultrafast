@@ -35,6 +35,7 @@ pub fn verify(program: &Program) -> Result<(), String> {
             return Err("layers of no package".to_owned());
         }
     }
+    swagger(program)?;
     for &class in &program.instances {
         if class as usize >= program.classes.len() {
             return Err(format!("`new` of class {class}, which does not exist"));
@@ -493,6 +494,32 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
             {
                 return Err(format!("provider {provider} of `app.get()` does not exist"));
             }
+            Op::Boot {
+                call: crate::BootCall::SwaggerDocument { index },
+                ..
+            } if scope
+                .program
+                .bootstrap
+                .swagger
+                .as_ref()
+                .is_none_or(|s| *index as usize >= s.documents.len()) =>
+            {
+                return Err(format!(
+                    "`SwaggerModule.createDocument()` {index} does not exist"
+                ));
+            }
+            Op::Boot {
+                call: crate::BootCall::Swagger { index },
+                ..
+            } if scope
+                .program
+                .bootstrap
+                .swagger
+                .as_ref()
+                .is_none_or(|s| *index as usize >= s.setups.len()) =>
+            {
+                return Err(format!("`SwaggerModule.setup()` {index} does not exist"));
+            }
             Op::Iterate { closure, .. } | Op::CallClosure { closure, .. }
                 if *closure as usize >= scope.function.closures.len() =>
             {
@@ -575,6 +602,56 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
             }
             _ => {}
         }
+    }
+    Ok(())
+}
+
+/// The Swagger setups: their static mounts name existing roots, the files lie inside the
+/// decompressed blob, and there is a blob exactly when there are files.
+fn swagger(program: &Program) -> Result<(), String> {
+    let Some(swagger) = &program.bootstrap.swagger else {
+        return if program.blob.is_empty() {
+            Ok(())
+        } else {
+            Err("a blob without Swagger assets".to_owned())
+        };
+    };
+    let sites = program.bootstrap.sites.len();
+    let prefix_sites = swagger
+        .documents
+        .iter()
+        .map(|d| &d.prefix_sites)
+        .chain(swagger.setups.iter().map(|s| &s.prefix_sites));
+    for list in prefix_sites {
+        if list.iter().any(|&site| site as usize >= sites) {
+            return Err("a Swagger call after a site that does not exist".to_owned());
+        }
+    }
+    for setup in &swagger.setups {
+        for layer in &setup.layers {
+            if let crate::swagger::SwaggerLayer::Static { root, .. } = layer
+                && *root as usize >= swagger.assets.len()
+            {
+                return Err(format!("Swagger static root {root} does not exist"));
+            }
+        }
+    }
+    for root in &swagger.assets {
+        for file in &root.files {
+            if file
+                .offset
+                .checked_add(file.size)
+                .is_none_or(|end| end > swagger.assets_size)
+            {
+                return Err(format!(
+                    "Swagger asset `{}` lies outside the blob",
+                    file.name
+                ));
+            }
+        }
+    }
+    if swagger.assets.is_empty() != program.blob.is_empty() {
+        return Err("Swagger assets and the blob do not go together".to_owned());
     }
     Ok(())
 }

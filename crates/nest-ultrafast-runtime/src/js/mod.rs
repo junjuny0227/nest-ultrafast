@@ -138,6 +138,37 @@ pub enum Prototype {
 /// the built-in function, which is refused (500 + log) instead of read as something
 /// else. Instances of classes are refused unless the property is their own or a getter
 /// of their entity class.
+/// `array[index]`, `index` a number: as V8, the element at the property key
+/// `ToString(index)` (`-0` is `"0"`), or `undefined` for a key that is no index of the
+/// array (no numeric key is a property of `Array.prototype`). A value that is not an array
+/// (the type checker said it was) is refused.
+pub fn get_index(object: &Value, index: &Value) -> Result<Value, Thrown> {
+    let Value::Number(n) = index else {
+        return Err(Thrown::unsupported(
+            "`array[index]` with an index that is not a number".to_owned(),
+        ));
+    };
+    match object {
+        Value::Undefined | Value::Null => {
+            let key = index.to_js_string()?;
+            get(object, &key.to_string_lossy())
+        }
+        Value::Array(items) => {
+            let items = items.borrow();
+            Ok(
+                if *n >= 0.0 && n.fract() == 0.0 && *n < items.len() as f64 {
+                    items[*n as usize].clone()
+                } else {
+                    Value::Undefined
+                },
+            )
+        }
+        _ => Err(Thrown::unsupported(
+            "`value[index]` of a value that is not an array".to_owned(),
+        )),
+    }
+}
+
 pub fn get_checked(object: &Value, key: &str, prototypes: &[Prototype]) -> Result<Value, Thrown> {
     let refuse = |what: &str| {
         Err(Thrown::unsupported(format!(

@@ -126,7 +126,7 @@ pub fn run(options: &Options) -> Result<ExitCode> {
 
     let project = app.join(".nest-ultrafast");
     let features = nest_ultrafast_translate::runtime_features(&lowered);
-    write_project(&project, &main_rs, &features)?;
+    write_project(&project, &main_rs, &features, &lowered.blob)?;
     let binary = cargo_build(&project, options.debug)?;
 
     let out = options
@@ -165,8 +165,9 @@ pub(crate) fn render_report(app: &Path, found: &[diagnostics::Diagnostic]) -> St
 
 /// The generated cargo project. The runtime's default features are off: only those the
 /// program needs are on (`runtime_features`), so a native application that does not
-/// use Prisma never compiles Prisma's query compiler.
-fn write_project(project: &Path, main_rs: &str, features: &[&str]) -> Result<()> {
+/// use Prisma never compiles Prisma's query compiler. `blob` (the Swagger UI files'
+/// zstd frame) is `src/assets.zst`, which `main.rs` includes.
+fn write_project(project: &Path, main_rs: &str, features: &[&str], blob: &[u8]) -> Result<()> {
     let runtime = paths::runtime_crate()?;
     let features: Vec<String> = features.iter().map(|f| format!("{f:?}")).collect();
     let manifest = format!(
@@ -194,7 +195,27 @@ strip = true
         features = features.join(", ")
     );
     write_if_changed(&project.join("Cargo.toml"), &manifest)?;
+    let assets = project.join("src").join("assets.zst");
+    if blob.is_empty() {
+        if assets.exists() {
+            fs::remove_file(&assets)
+                .with_context(|| format!("cannot remove {}", assets.display()))?;
+        }
+    } else {
+        write_bytes_if_changed(&assets, blob)?;
+    }
     write_if_changed(&project.join("src").join("main.rs"), main_rs)
+}
+
+/// [`write_if_changed`] for bytes.
+fn write_bytes_if_changed(path: &Path, contents: &[u8]) -> Result<()> {
+    if fs::read(path).is_ok_and(|existing| existing == contents) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, contents).with_context(|| format!("cannot write {}", path.display()))
 }
 
 /// Leaves unchanged files untouched so cargo does not rebuild them.

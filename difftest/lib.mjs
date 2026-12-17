@@ -37,6 +37,12 @@ const children = new Set();
 /** Compiles the app with its own TypeScript into `dist/` (the oracle build). */
 export function buildOracle(appDir) {
   generatePrisma(appDir);
+  const cli = path.join(appDir, 'nest-cli.json');
+  if (fs.existsSync(cli) && JSON.parse(fs.readFileSync(cli, 'utf8')).compilerOptions?.plugins?.length > 0) {
+    // `nest build` with the compiler plugins (@nestjs/swagger's), as ./nest-build.mjs does it.
+    run(process.execPath, [path.join(import.meta.dirname, 'nest-build.mjs'), appDir], appDir, 'oracle build (nest build, tsc builder)');
+    return;
+  }
   const tsc = createRequire(path.join(appDir, 'package.json')).resolve('typescript/bin/tsc');
   // `--incremental false`: a stale .tsbuildinfo would otherwise make tsc skip emitting
   // when dist/ was deleted, and the oracle would fail to start.
