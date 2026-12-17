@@ -1,6 +1,7 @@
 [
   { "name": "text reply", "method": "GET", "path": "/" },
   { "name": "query string is ignored for routing", "method": "GET", "path": "/?x=1&y=%20" },
+  { "name": "an absolute-form target with an empty path and a query routes /", "method": "GET", "path": "http://127.0.0.1?x=1" },
   { "name": "HEAD is served by the GET route", "method": "HEAD", "path": "/" },
   { "name": "object reply is JSON (JS key order)", "method": "GET", "path": "/info" },
   { "name": "async handler", "method": "GET", "path": "/async" },

@@ -267,10 +267,16 @@ fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<
 fn request_head(parts: &hyper::http::request::Parts) -> RequestHead {
     RequestHead {
         method: parts.method.as_str().to_owned(),
-        original_url: parts
-            .uri
-            .path_and_query()
-            .map_or_else(|| "/".to_owned(), |pq| pq.as_str().to_owned()),
+        // An absolute-form target with an empty path (`http://h?a=1`) has a path-and-query
+        // that starts with `?`; Node's parseurl reads its pathname as `/`, so the path
+        // the app routes on gets that `/` back.
+        original_url: parts.uri.path_and_query().map_or_else(
+            || "/".to_owned(),
+            |pq| match pq.as_str() {
+                query if query.starts_with('?') => format!("/{query}"),
+                path_and_query => path_and_query.to_owned(),
+            },
+        ),
         // Node reads header values as Latin-1, one character per byte.
         headers: parts
             .headers
