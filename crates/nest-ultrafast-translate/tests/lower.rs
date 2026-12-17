@@ -5,7 +5,7 @@ use nest_ultrafast_lir::{self as lir, Op};
 use nest_ultrafast_translate::{lower, parse_ir};
 
 const IR: &str = r#"{
-  "irVersion": 26,
+  "irVersion": 27,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },

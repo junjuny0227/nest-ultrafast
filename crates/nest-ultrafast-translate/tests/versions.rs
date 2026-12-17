@@ -212,8 +212,8 @@ fn the_frontend_registries_follow_the_policy() {
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        16,
-        "nine packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core and two Nest classes"
+        17,
+        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core and two Nest classes"
     );
     let mut pinned = Vec::new();
     for entry in specs {
