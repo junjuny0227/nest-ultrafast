@@ -253,7 +253,7 @@ the fallback. The file-type that `@nestjs/common` loads is checked at the valida
   `.` and `|` (`String.prototype.match` reads it as a regular expression; those are
   matched as it does, `.` as any character but a line terminator, `|` as alternatives),
   or a regular expression literal with flags or with more than those, `\/`, `\.` and
-  `^` or `$` at the ends of an alternative (`/^image\//` is read; it matches as
+  `^` or `$` at the ends of an alternative (`/^image\//` is read, written in place or as a `const`; it matches as
   `new RegExp(fileType)` does, without the end-of-name rule of a string);
 - `errorMessage` or `message` as a function, `exceptionFactory`, a validator class of
   the application, and options a validator does not have.

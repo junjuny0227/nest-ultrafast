@@ -83,7 +83,9 @@ builds the Nest layer of e-invoice-eu, the real app closest to building:
 as Nest serves it, Nest core from 12.5.0 and `@nestjs/swagger` from 12.1.2 with the forms
 that answer differently before a later fix refused, Nest's ExceptionsZone for a start
 that fails, file uploads through multer, and e-invoice-eu's own config, logger and
-request forms ([what M16 changed](#roadmap)). If the app uses
+request forms ([what M16 changed](#roadmap)). On `main`, not released yet, M16b
+ports file-type 22.3.0 so that `FileTypeValidator` detects an upload's type from its
+bytes as Nest does ([what M16b changed](#roadmap)). If the app uses
 something nest-ultrafast cannot translate yet, the build fails. Each problem is an `NUxxxx` diagnostic with its
 `file:line:column` ([docs/diagnostics.md](docs/diagnostics.md)); there is never a fallback
 to a partial or approximate binary. The idea comes from
@@ -99,11 +101,11 @@ other 31 stop with the same located diagnostics in both modes, none crashes. M9 
 no corpus status: the one sample that uses `@nestjs/config`, `39-file-storage`, still
 needs `@nestjs/storage` and more, and the `nest new` app is not a sample
 ([what M9 changed](corpus/README.md#what-m9-changed)). With 0.10.0 (M16),
-`check` passes for two more samples, `11-swagger` and `19-auth-jwt`: **10 of 39** at
-`56d7118` (Node.js 26.15.0); their sources run as difftest apps and match real Nest on
-every case in both modes (22/22 and 24/24). `corpus/results.json` was not run again for
-M16 and still records 8. `29-file-upload` stops only at its two `FileTypeValidator`s,
-which detect the type from the file's bytes with the file-type package (not ported yet).
+`check` passes for two more samples, `11-swagger` and `19-auth-jwt`, and since M16b (on
+`main`, not released yet) for `29-file-upload` too: **11 of 39** at `7394b20` (Node.js
+26.15.0); their sources run as difftest apps and match real Nest on every case in both
+modes (22/22, 24/24 and 20/20). `corpus/results.json` was not run again for M16 or M16b
+and still records 8.
 
 **Real apps do not build yet: 0 of 42.** The
 [real-app corpus](corpus/real/README.md) pins 42 NestJS applications from GitHub by
@@ -144,15 +146,15 @@ real-app corpus and `check --json` are new in 0.3.0.
 The
 [differential test](docs/difftest.md) runs **65** apps written for it, the default
 `nest new` app and three official samples among them, against NestJS 12.6.3 on Express
-5.3.0 and matches on **4677/4677** cases (the six TypeORM and four Prisma apps also on every statement sent to
+5.3.0 and matches on **4708/4708** cases (the six TypeORM and four Prisma apps also on every statement sent to
 Postgres and on the tables' contents afterwards), plus **93/93** `main.ts` startup scenarios (what the bootstrap prints,
 its `Logger` lines, how a failed start exits), **16/16** startup wiring errors, **3/3**
 shutdown signals, **6/6** checks of `@nestjs/observe`'s log lines and **11/11** runs of the
 application's own `Logger` lines, in both build modes:
 [engine mode](#getting-started) (the default since M7) and the native build
-(`--native`). `cargo test --workspace` runs **455** tests (all at `3c448bd`, M16's last
-commit before 0.10.0, macOS arm64, Node.js 26.15.0; ten of M16's eleven new apps also under
-Node.js 22.24.0, CI's).
+(`--native`). `cargo test --workspace` runs **458** tests (all at `6102550`, M16b's last
+code commit, macOS arm64, Node.js 26.15.0; ten of M16's eleven new apps also under Node.js
+22.24.0, CI's, and M16b's `sample-29-file-upload` and `multer` cases again).
 CI checks all of it in both modes, and re-runs the 6 matching corpus apps in both modes, on every push; it also
 installs the npm packages into a fresh app from a local registry and builds and serves
 it with no Rust toolchain, on Linux and macOS, builds the
@@ -747,7 +749,9 @@ without a database); [the current one](#benchmark) measures apps on PostgreSQL.
   (clean `cargo build --release --locked -p nest-ultrafast-engine` on an Apple M5, at
   `9bd2716`). An engine-mode binary is the engine plus the app's program, so it grew by
   the same 7.3 MB; a `--native` build links Prisma's crates only into an app that calls
-  Prisma.
+  Prisma. M16b's file-type detector, with its ZIP reader and the `miniz_oxide` inflater,
+  added 66,736 bytes: 12,922,672 before it was linked (`462cbb8`), 12,989,408 at
+  `6102550` (the same command, Apple M5).
 - **Where it does not help (yet).** Handler code runs under the realm lock, one request at
   a time as on Node, so there is no multi-core parallelism for application code: in the
   benchmark the binaries used at most 2.6 cores of 10. Every JavaScript operation goes
@@ -870,7 +874,7 @@ listed fails the build with a located diagnostic.
 | Bootstrap | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` options `instrument` (`@nestjs/observe`) and Nest's defaults (`bodyParser: true`, ...). Since 0.3.0: `enableCors()` and the `cors` option, the port and host from `process.env` or `ConfigService`, `app.get()` of `ConfigService` or a provider, Nest's `Logger` with the `logger` option, `bufferLogs` and `useLogger()`, `bootstrap().catch()` that ends in `process.exit()`, a bootstrap that is a `const` arrow function or imported, `const`s in the entry file (the list is under the table). Since 0.9.0 (M15): the bootstrap as application code, `app` a value that helpers take and return, branches, `try`, `createApp()`, the listen callback, CORS options computed at startup; Express settings, body parsers, `rawBody`, `useStaticAssets()`; the application's own LoggerService; `app.use()` middleware, helmet and cookie-parser. Since 0.10.0 (M16): Nest's ExceptionsZone for a start that fails, with `abortOnError` `true` or `false` |
 | Serialization | `ClassSerializerInterceptor` with `@Exclude()`, `@Expose()`, `@Transform()`; `randomUUID()` of `node:crypto` |
 | OpenAPI (M10, since 0.4.0) | The decorators of `@nestjs/swagger` (metadata only). Since 0.5.0 (M11): arguments that read literal values through shorthand properties, spreads, array elements and `+`. Since 0.10.0 (M16): `DocumentBuilder`, `createDocument()` and `SwaggerModule.setup()` with arguments known when the application is built, and the compiler plugin under the tsc builder; the document, Swagger UI and its files are computed at build and served as Nest serves them |
-| File uploads (M16, since 0.10.0) | `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal `limits` (multer's memory storage), `@UploadedFile()`/`@UploadedFiles()`, `MulterModule.register()` and `registerAsync()`, `ParseFilePipe` with `MaxFileSizeValidator` and `FileTypeValidator` (`skipMagicNumbersValidation: true`); multer 2.5, busboy 1.6 and append-field ported |
+| File uploads (M16, since 0.10.0) | `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal `limits` (multer's memory storage), `@UploadedFile()`/`@UploadedFiles()`, `MulterModule.register()` and `registerAsync()`, `ParseFilePipe` with `MaxFileSizeValidator` and `FileTypeValidator` (`skipMagicNumbersValidation: true`; since M16b, on `main`, also the type file-type 22.3.0 detects from the file's bytes, ported); multer 2.5, busboy 1.6 and append-field ported |
 | Authentication (M11, since 0.5.0) | `@nestjs/jwt` (`JwtModule`, `JwtService`, HMAC secrets); `@nestjs/passport` with passport-jwt and passport-local strategies, `AuthGuard('name')` and the guards that extend it (`canActivate` with `super.canActivate()`, `handleRequest`), `req.user` |
 | JavaScript standard library (M12, since 0.6.0) | String, number and `Math` methods; `Date` (local time only in a UTC zone); `Map`, `Set`, their iterators and live iteration, `Array.from`; array methods with callbacks and V8's sort; `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse`, `JSON.stringify` with a replacer and an indent; Node's `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`. Matched by the callee's declaration; the rest is a located diagnostic |
 | Databases (M13, since 0.7.0) | Postgres through `@nestjs/typeorm`: `TypeOrmModule.forRoot`/`forRootAsync` with the postgres driver, `DataSource.query()`, entities and their relations as metadata, `forFeature` and `@InjectRepository`, the find methods with their operators, `create`/`merge`/`save`/`insert`/`update`/`delete`, query builders with joins and paging, `migrationsRun`; typeorm 0.3.x and 1.x. Since 0.8.0 (M14): Prisma 7.10.1 on Postgres through `@prisma/adapter-pg`: a class that extends `PrismaClient`, model reads with relations and aggregates, writes with nested writes, raw SQL, `PrismaClientKnownRequestError`, interactive transactions (`$transaction(async (tx) => ...)`); Prisma 6 and older refused by version |
@@ -1350,9 +1354,24 @@ releases differ:
   options, `res.send(buffer)`. Library code is now named in its diagnostic (`` `x()` is
   code of the package js-yaml: calling it is not supported ``).
 
-`validate` of `ConfigModule.forRoot()`, `fileFilter` and storage engines of multer,
-`FileTypeValidator` without `skipMagicNumbersValidation`, and Swagger options that are
-functions (`operationIdFactory`) stay located diagnostics.
+`validate` of `ConfigModule.forRoot()`, `fileFilter` and storage engines of multer, and
+Swagger options that are functions (`operationIdFactory`) stay located diagnostics.
+
+**M16b, on `main` and not released yet: `FileTypeValidator` reading the file's bytes.**
+
+- **`FileTypeValidator` without `skipMagicNumbersValidation`** (`multer`,
+  `sample-29-file-upload`, now the official sample unchanged but the port): the type
+  file-type 22.3.0's `fileTypeFromBuffer()` detects from the uploaded bytes, ported to the
+  runtime with its ZIP reader (every format it knows; none is refused), compared with Node
+  on 92,543 generated, structured and real files, and its inflater on 150,000 deflate
+  streams; `fallbackToMimetype`, `overrideMimeType` (the handler and later validators see
+  the detected type), `errorMessage` and Nest's messages for a detected type, nothing
+  detected and the fallback. The installed file-type must be 22.3.0 exactly, the version
+  every supported `@nestjs/common` pins ([why](docs/architecture.md#version-policy)).
+- **A regular expression `fileType`** in a narrow form: a literal without flags, directly
+  or through a `const`, made of letters, digits, `-`, `_`, space, `.`, `\/`, `\.` and `|`,
+  with `^` or `$` at the ends of an alternative (`/^image\//`). Flags, groups, character
+  classes and other escapes stay refused.
 
 </details>
 
@@ -1370,7 +1389,7 @@ functions (`operationIdFactory`) stay located diagnostics.
 | `@nestjs/typeorm` `>=12.0.3 <13.0.0` (M13, since 0.7.0; typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`, pg `>=8.21.0 <9.0.0`) | `TypeOrmModule.forRoot()`/`forRootAsync()` once, `type: 'postgres'`, `url` or `host`/`port`/`username`/`password`/`database`, `entities: [...]`, `migrationsRun` with migration classes or a `join(__dirname, '<glob>')`; `DataSource` (by type or `@InjectDataSource()`) and its `query()`; entity classes with columns, primary and date columns and relations; `forFeature()`, `@InjectRepository()`; `find*`, `count*`, `exists*`, `create`, `merge`, `save`, `insert`, `update`, `delete`; `createQueryBuilder()` with selects, where strings and parameters, joins of relations, ordering, paging, `getMany`/`getOne`/`getCount`/`getManyAndCount`/`getRaw*` and builder writes. Statements, values and errors as TypeORM and node-pg give them, per installed major | Other drivers, TLS, `synchronize`/`logging`, named data sources, `relations` and `*JoinAndSelect`, cascades, `transaction()`, `upsert`/`softDelete`/`remove`, column `transformer`s, `DataSource.getRepository()` | `difftest/apps/orm-typeorm-basic` (25 cases), `-root` (5), `-read` (47), `-write` (37), `-migrate` (4), `-qb` (48), each plus the statement log and the table dump; typeorm 0.3.31 and pg 8.21.0 by pair runs |
 | `@prisma/client` `7.10.1` exactly (M14, since 0.8.0; `prisma`, the generated client (`clientVersion` 7.10.1, engine `d1b3f37`) and `@prisma/adapter-pg` 7.10.1 exactly, pg `>=8.21.0 <9.0.0`) | The prisma-client-js generator's client on Postgres; a class that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })`, `$connect`/`$disconnect`; `await` (or `return` from an async function) of `findUnique(OrThrow)`, `findFirst(OrThrow)`, `findMany`, `count`, `aggregate`, `groupBy`, `create`, `createMany`, `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete`, `deleteMany` with `where`, `select`, `include`, `omit`, `orderBy`, `cursor`, `distinct`, `take`, `skip` and nested writes; Decimal and Bytes values; `PrismaClientKnownRequestError`; raw SQL (`$queryRaw`, `$executeRaw`, `*Unsafe`, `Prisma.sql`/`join`/`raw`); `$transaction(callback, options)` with `tx`. Each query compiled by Prisma's query compiler and run as adapter-pg runs it | The `prisma-client` generator, other `PrismaClient` options and adapters, `$extends`/`$on`, `$transaction([...])`, nested `tx.$transaction()`, queries in `Promise.all([...])`, BigInt results, a Prisma error's text, Prisma 6 and older (refused by version) | `difftest/apps/orm-prisma-read` (34 cases), `-relations` (60), `-write` (54), `-tx` (25), each plus the statement log and the table dump |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | What `nest new` writes: `export const { ObserveModule, ObserveInstrument } = createObserveModule()`, `ObserveModule.forRoot()` with `appKey`/`appSecret` the placeholders (also as the fallback of `process.env.X ?? ...`), `serviceId` and `enabled`, and `instrument: ObserveInstrument`. Reproduced **unconnected**: the startup notice (`LOG`, the production `WARN`, the disabled text), the `   Trace ID: <id>` suffix on Nest's logger lines during a request (`x-request-id` or a random UUIDv7), and without `instrument` the "produced no spans" error per routed request | Sending telemetry, ever: real keys, `appKey: process.env.X` without the placeholder, export options (`endpoint`, `otlp`, `forwardLogs`, ...), `forRootAsync()`, `TracerService`, `@Objective()` are `NU0010` at build; `OBSERVE_APP_KEY`/`OBSERVE_APP_SECRET` set to a key, or `OBSERVE_ENDPOINT`, stop the binary at startup (exit 1) | `difftest/apps/nest-new` (18), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks), the `nest new` workflow |
-| multer through `@nestjs/platform-express` `>=12.5.0 <13.0.0` (M16, since 0.10.0; multer `>=2.5.0 <3.0.0`, busboy `>=1.6.0 <2.0.0`, streamsearch `>=1.1.0 <2.0.0`, append-field `>=1.0.0 <2.0.0`, type-is `>=1.6.18 <2.0.0`, media-typer `>=0.3.0 <0.4.0`) | `@UseInterceptors()` of `FileInterceptor(name, options?)`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal options (`limits`, also `NaN`/`Infinity` and `const`s the build computes, `preservePath`, `defParamCharset`, `defCharset`, `storage: memoryStorage()`); `MulterModule.register()`, `registerAsync({ imports, inject, useFactory })`, `MulterModule` by itself; `@UploadedFile()`, `@UploadedFiles()`; `ParseFilePipe` (by class, `new ParseFilePipe({...})`, `ParseFilePipeBuilder`) with `MaxFileSizeValidator` and `FileTypeValidator` with `skipMagicNumbersValidation: true`. Files are kept in memory, as multer's memory storage does; busboy's parser, multer's limits and errors, append-field's `req.body` and Nest's error replies are ported, and the release differences of platform-express 12.6.1 and 12.7.0 and common 12.7.0 follow the installed release | `dest` and storage engines (`diskStorage()`, multer-s3), `fileFilter`, `limits` computed at startup, `FileTypeValidator` reading the file's bytes (the file-type package), a regular expression `fileType`, the interceptors outside `@UseInterceptors()` | `difftest/apps/multer` (82), `sample-29-file-upload` (16); `tests/multer.rs` (busboy on 3,607 bodies, multer and Nest on 2,400 requests at six releases from 12.5.0 to 12.7.2) |
+| multer through `@nestjs/platform-express` `>=12.5.0 <13.0.0` (M16, since 0.10.0; multer `>=2.5.0 <3.0.0`, busboy `>=1.6.0 <2.0.0`, streamsearch `>=1.1.0 <2.0.0`, append-field `>=1.0.0 <2.0.0`, type-is `>=1.6.18 <2.0.0`, media-typer `>=0.3.0 <0.4.0`; since M16b, where `FileTypeValidator` reads the file's bytes: file-type 22.3.0 exactly, strtok3 `>=10.8.0 <11.0.0`, token-types `>=6.2.0 <7.0.0`, @borewit/text-codec `>=0.2.3 <0.3.0`, @tokenizer/inflate `>=0.6.1 <0.7.0`, uint8array-extras `>=1.6.0 <2.0.0`) | `@UseInterceptors()` of `FileInterceptor(name, options?)`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor` and `NoFilesInterceptor` with literal options (`limits`, also `NaN`/`Infinity` and `const`s the build computes, `preservePath`, `defParamCharset`, `defCharset`, `storage: memoryStorage()`); `MulterModule.register()`, `registerAsync({ imports, inject, useFactory })`, `MulterModule` by itself; `@UploadedFile()`, `@UploadedFiles()`; `ParseFilePipe` (by class, `new ParseFilePipe({...})`, `ParseFilePipeBuilder`) with `MaxFileSizeValidator` and `FileTypeValidator`: with `skipMagicNumbersValidation: true` the type the client sent, and since M16b (on `main`) without it the type file-type 22.3.0 detects from the bytes (ported with its ZIP reader over the `miniz_oxide` inflater), with `fallbackToMimetype`, `overrideMimeType` and a flagless regular expression `fileType` of letters, digits, `-`, `_`, space, `.`, `\/`, `\.`, alternatives and `^`/`$` at their ends. Files are kept in memory, as multer's memory storage does; busboy's parser, multer's limits and errors, append-field's `req.body` and Nest's error replies are ported, and the release differences of platform-express 12.6.1 and 12.7.0 and common 12.7.0 follow the installed release | `dest` and storage engines (`diskStorage()`, multer-s3), `fileFilter`, `limits` computed at startup, a regular expression `fileType` with flags or other syntax, a file-type other than 22.3.0, the interceptors outside `@UseInterceptors()` | `difftest/apps/multer` (109), `sample-29-file-upload` (20); `tests/multer.rs` (busboy on 3,607 bodies, multer and Nest on 2,400 requests at six releases from 12.5.0 to 12.7.2); since M16b `tests/file_type.rs` (92,543 inputs against `fileTypeFromBuffer()`) and `tests/file_type_inflate.rs` (150,000 deflate streams against Node) |
 | `helmet` `>=8.0.0 <9.0.0` (M15, since 0.9.0) | `app.use([path, ]helmet(options))` with options known when the application is built: the build runs the installed helmet with them, records the headers its middleware sets and removes, and the binary makes the same changes on every request it sees | options computed at startup or holding functions (a CSP directive computed per request), options that make helmet throw (its message is quoted), the single middlewares (`helmet.frameguard()`), helmet 9 | `difftest/apps/middleware` (part of its 38 cases) |
 | `cookie-parser` `>=1.4.7 <2.0.0` (M15, since 0.9.0; cookie `>=0.7.2 <0.8.0`, cookie-signature `>=1.0.6 <1.1.0`) | `app.use([path, ]cookieParser(secret))` with a string, a list of strings or no secret, computed at startup too: `req.cookies` (cookie 0.7's `parse`), `req.signedCookies` (HMAC-SHA256 `s:` values, `false` when tampered), JSON cookies (`j:`), `req.secret`; ported, compared with Node on 4,000 generated headers (`tests/cookie_parser.rs`) | `cookieParser(secret, options)` (cookie's `decode`), `res.cookie(..., { signed: true })` | `difftest/apps/middleware` (part of its 38 cases) |
 
@@ -1586,11 +1605,11 @@ body byte for byte, after the normalization in [docs/difftest.md](docs/difftest.
 | `zone-load` (a throw while the files load) | M16, 0.10.0 | 5/5 |
 | `swagger-setup` (every artifact of `setup()`: HTML, init script, JSON, YAML, swagger-ui-dist files with 304/206/416/`HEAD`, the stock-file guard, a prefixed and an env-gated setup, the compiler plugin) | M16, 0.10.0 | 76/76 |
 | `sample-11-swagger` (nestjs/nest's `11-swagger`, its sources unchanged but the port) | M16, 0.10.0 | 22/22 |
-| `multer` (the interceptors, module options, limits and errors, `ParseFilePipe`) | M16, 0.10.0 | 82/82 |
-| `sample-29-file-upload` (nestjs/nest's `29-file-upload`, with `skipMagicNumbersValidation: true`) | M16, 0.10.0 | 16/16 |
+| `multer` (the interceptors, module options, limits and errors, `ParseFilePipe`; since M16b `FileTypeValidator` reading the bytes) | M16, 0.10.0; M16b | 109/109 |
+| `sample-29-file-upload` (nestjs/nest's `29-file-upload`; since M16b its sources unchanged but the port) | M16, 0.10.0; M16b | 20/20 |
 | `einvoice-nest` (e-invoice-eu's Nest layer, its library calls replaced by application code) | M16, 0.10.0 | 28/28 |
 | `sample-19-auth-jwt` (nestjs/nest's `19-auth-jwt`, its sources unchanged but the port) | M16, 0.10.0 | 24/24 |
-| **total** | | **4677/4677** |
+| **total** | | **4708/4708** |
 
 `node difftest/wiring.mjs` matches Nest's startup error on **16/16** wiring fixtures,
 `node difftest/shutdown.mjs` Nest's shutdown hook output and exit on **3/3** signals,
@@ -1606,7 +1625,7 @@ application's `Logger` fields and Nest's `ExceptionsHandler` at startup and per 
 since M15 the application's own logger of `bootstrap-app-logger` and the lines of
 `middleware`; since M16 `einvoice-nest`'s interceptor lines over multipart requests). All
 six give the same results in engine mode, the default, and with
-`--native` (4677/4677, 16/16, 3/3, 6/6, 93/93, 11/11 each, at `3c448bd`, macOS arm64,
+`--native` (4708/4708, 16/16, 3/3, 6/6, 93/93, 11/11 each, at `6102550`, macOS arm64,
 Node.js 26.15.0). Each app since M10 came with negative controls: a behaviour broken on
 purpose made its cases fail (for example `exceptions` 48/62 with `finally` skipped after a
 `return` and `instanceof` ignoring the class itself, `req-res` 67/72 with no `304` from
@@ -1629,8 +1648,9 @@ parsed, and `startup.mjs` 0/5 for the application's logger with `InstanceLoader`
 changed and a controller's line without the prefix; M16's `zone-abort` 3/7 with the
 handler run instead of exit 1 and the two zone apps 5/13 without the flush, `einvoice-nest`
 22/28 with `array[i] = v` a no-op and 27/28 with `send(Buffer)` as JSON, `multer`'s and
-`swagger-setup`'s refused forms in `tests/multer.rs` and `tests/swagger_setup.rs`), and
-was restored ([docs/difftest.md](docs/difftest.md#current-result)). Responses that carry a JSON Web
+`swagger-setup`'s refused forms in `tests/multer.rs` and `tests/swagger_setup.rs`; M16b's
+`sample-29-file-upload` 16/20 with the detected type's message changed and `multer` 101/109
+with that and `overrideMimeType` ignored), and was restored ([docs/difftest.md](docs/difftest.md#current-result)). Responses that carry a JSON Web
 Token are compared by verifying the token with the case's secret and comparing its header
 and claims, `iat` aside, and its lifetime (`exp - iat`), not by masking it
 ([docs/difftest.md](docs/difftest.md#json-web-tokens)). The config apps run both servers in the
@@ -1650,7 +1670,10 @@ semantics (number formatting, `JSON.parse` errors, property order, `+`, query an
 parsing, `console.log` formatting) with a real Node.js process on thousands of generated
 inputs; since M12 `builtins.rs`, `dates.rs`, `collections.rs`, `arrays.rs` and `node.rs` do
 the same for the standard library calls (`builtins.rs`, `arrays.rs` and `node.rs` also
-under Node 22, CI's Node).
+under Node 22, CI's Node). Since M16b `file_type.rs` compares the file-type port with
+`fileTypeFromBuffer()` on 92,543 inputs and `file_type_inflate.rs` its inflater with
+Node's `DecompressionStream('deflate-raw')` on 150,000 streams, under Node.js 26.15.0 and
+22.24.0, with no difference.
 
 ### Corpus: the nestjs/nest samples
 
@@ -1663,12 +1686,13 @@ diagnostics for the 31 that do not build (5/39 and 3 before M5, 1/39 at M4 and M
 The M9 rerun changed no status: `@nestjs/config` now translates in `39-file-storage`,
 which still needs `@nestjs/storage`, multer and more, and six apps report other
 diagnostics than before ([what M9 changed](corpus/README.md#what-m9-changed)).
-M16 (0.10.0) has not run the sample corpus again (it binds port 3000); `check
---json` on all 39 at `56d7118` (Node.js 26.15.0) passes for 10: the 8 below and
-`11-swagger` and `19-auth-jwt`, whose sources run as the difftest apps `sample-11-swagger`
-(22/22) and `sample-19-auth-jwt` (24/24) in both modes. `29-file-upload` now stops only
-at its two `FileTypeValidator`s (2 `NU0003`, the file-type package; 7 diagnostics before);
-its copy with `skipMagicNumbersValidation: true` matches (16/16).
+M16 (0.10.0) and M16b have not run the sample corpus again (it binds port 3000); `check
+--json` on all 39 at `7394b20` (Node.js 26.15.0) passes for 11: the 8 below,
+`11-swagger` and `19-auth-jwt` (since M16), whose sources run as the difftest apps
+`sample-11-swagger` (22/22) and `sample-19-auth-jwt` (24/24) in both modes, and
+`29-file-upload` (since M16b, on `main`), whose sources run unchanged but the port as
+`sample-29-file-upload` (20/20). Before M16b (`56d7118`) it stopped at its two
+`FileTypeValidator`s (2 `NU0003`).
 
 | App | Status (engine and native) | Cases |
 |---|---|---:|
@@ -2282,13 +2306,28 @@ computed keys 386 in 17, RegExp 140 in 15, class values 90 in 19) go into the co
 backlog by their corpus numbers, and the library is measured again once they land (the
 spike estimates the smallest step that runs startup and 7 routes at 2 to 3 milestones).
 
-**Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and
-the 39 official samples (10 pass `check`).**
+20. **M16b: `FileTypeValidator` reading the file's bytes.** Done on `main`, not
+    released yet. A port of file-type 22.3.0's `fileTypeFromBuffer()` to the runtime
+    (`packages/file_type/`, about 2,700 lines of Rust: the detector in file-type's order
+    with its quirks, its TIFF, PNG, EBML and ASF readers, and the ZIP reader of
+    @tokenizer/inflate 0.6.1 over the `miniz_oxide` inflater), compared with Node on 92,543
+    inputs and 150,000 deflate streams with no difference under Node 26 and 22
+    ([docs/architecture.md](docs/architecture.md#file-type-m16b)); the validator's
+    `fallbackToMimetype`, `overrideMimeType` and Nest's messages, a narrow flagless regular
+    expression `fileType`, and file-type accepted at exactly 22.3.0, the version every
+    supported `@nestjs/common` pins ([the list](#supported-nest-features)). IR 30 / LIR 24.
+    The official sample `29-file-upload` now passes `check` unchanged and its copy matches
+    (20/20): **11 of 39**. 65 apps, 4708/4708 in both modes; the engine grew by 66,736
+    bytes. No measured real app uses `FileTypeValidator`, so the real-app corpus was not
+    measured again.
 
-- Before M17: `FileTypeValidator` reading the file's bytes (a port of the file-type
-  package, about 3,300 lines with its ZIP and gzip readers), the last blocker of
-  `29-file-upload`; then the benchmark again on apps with a database (Prisma and TypeORM
-  on Postgres): measured at `374c06a`, see [Benchmark](#benchmark).
+**Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and
+the 39 official samples (11 pass `check`).**
+
+- Before M17, done: `FileTypeValidator` reading the file's bytes (M16b above, on `main`,
+  not released yet), the last blocker of `29-file-upload`, and the benchmark again on
+  apps with a database (Prisma and TypeORM on Postgres): measured at `374c06a`, see
+  [Benchmark](#benchmark).
 - M17: `@nestjs/schedule` (24 apps blocked) and `@nestjs/throttler` (18).
 
 Also open:

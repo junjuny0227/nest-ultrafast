@@ -1622,6 +1622,93 @@ at 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0 and 12.7.2. busboy parses per socket r
 binary parses the body in one read; the few malformed bodies whose outcome depends on
 where a read splits are a known difference.
 
+### file-type (M16b)
+
+`FileTypeValidator` without `skipMagicNumbersValidation` is the one place where Nest runs
+an npm package on the request's bytes: `isValid()` does `await import('file-type')` and
+`fileTypeFromBuffer(file.buffer)`, and reads only `.mime` of the answer. A throw and
+`undefined` give the same state and the same messages, and the type is not known until a
+file arrives. So the runtime ports exactly that function and nothing around it,
+`packages::file_type::detect(&[u8]) -> Option<&'static str>`
+(`crates/nest-ultrafast-runtime/src/packages/file_type/`, about 2,700 lines), and only the
+validator's options cross the frontend, the IR and the LIR.
+
+- **The detector, statement by statement.** `mod.rs` is file-type 22.3.0's
+  `detectConfident` and `detectImprecise` in source order, converted from `index.js`'s
+  syntax tree and finished by hand where a branch does more than compare bytes (195
+  `check`/`checkString` calls and 210 return sites, counts the oracle test asserts), so a
+  diff against the next release is mechanical. `tokenizer.rs` is strtok3's BufferTokenizer
+  (peek, read, ignore, end of stream, `mayBeLess`), `tokens.rs` token-types' reads and
+  @borewit/text-codec's text (its `ascii` keeps the low seven bits, so `0xE4` reads as
+  `d`), `png.rs`, `ebml.rs` and `asf.rs` the format walkers, and `zip.rs` file-type's
+  `detectZip` over @tokenizer/inflate 0.6.1's walk of the local headers. The quirks are
+  copied, not fixed: each detection pass compares against a zero-filled sample of 4,100
+  bytes, so a check past the end of the file compares with 0 (`[0, 0, 1]` is an icon); a
+  buffer of 0 or 1 byte detects nothing; a UTF-8 BOM or an ID3 tag restarts detection
+  after it (at most 256 times); ZIP walks every local header, TIFF follows its IFD offsets
+  and ISO 9660 is read at byte 32,769, so detection reads the whole file, not only the
+  sample. file-type's limits (1,024 ZIP entries, 1 MiB per inflated entry and per
+  data-descriptor scan, 512 TIFF tags, ...) are kept, and none is added.
+- **gzip is a constant.** For a buffer, every failure of file-type's inner gzip probe is
+  swallowed, and both of its answers (`gz`, `tar.gz`) have the mime `application/gzip`, so
+  no gzip inflater is needed; the oracle test feeds it corrupt, truncated, multi-member
+  and tar-holding streams.
+- **The text of ZIP entries is JavaScript's.** `mimetype` and `[Content_Types].xml` are
+  decoded as `new TextDecoder('utf-8')` decodes them (BOM stripped, bad sequences
+  replaced), then `trim()` and `toLowerCase()` run as the runtime's own
+  `String.prototype` methods (M12), with the full Unicode tables: the Kelvin sign
+  lowercases to `k`, which an ASCII version would miss.
+- **The inflater is a crate, behind a fuzz gate.** The ZIP reader inflates those two
+  entries as `DecompressionStream('deflate-raw')` does: success means the final block was
+  reached (bytes after it are accepted), more than 1 MiB of output is a limit error, and
+  anything else is a failure the detector recovers from. `miniz_oxide` 0.9.1 (pure Rust,
+  MIT or Apache-2.0, with `adler2`) does it, and `tests/file_type_inflate.rs` compares its
+  accept, reject and output with Node on 150,000 seeded streams (zlib's levels and
+  strategies, hand-built dynamic tables with incomplete and over-subscribed codes, bit
+  flips, truncations, splices, junk): 0 differences under Node.js 26.15.0 and 22.24.0. A
+  hand port of zlib's inflate was the fallback, had the fuzz found one.
+- **Nest's side.** `packages/multer/parse_file.rs` follows `isValid()` and
+  `buildErrorMessage()` in order: a file without `mimetype` is invalid, one without a
+  buffer falls back or is invalid, otherwise `detect()` runs on the bytes of `file.buffer`
+  (a value that is not a Buffer detects nothing, as file-type's `TypeError` does), and
+  `overrideMimeType` writes the detected type into `file.mimetype`. Nest keeps the
+  detected type in a per-validator `WeakMap` for `buildErrorMessage()`, which reads it only
+  right after `isValid()` of the same file, so `is_valid` returns it with the verdict
+  instead (`Detected::{Unset, Null, Mime}`). IR 30 / LIR 24 carry the validator's
+  `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and `overrideMimeType`.
+
+The proof is `tests/file_type.rs`: file-type 22.3.0 in Node beside `detect()` on 92,543
+inputs, every signature placement taken from the source's syntax tree with its
+truncations, byte flips and tails of up to 40,000 bytes, structured generators per format
+(ZIP entry orders, data descriptors, limits and text forms; TIFF, PNG, EBML, ASF, ID3,
+BOM, ASAR, tar, ISO 9660, gzip), random and zero-heavy bytes, and real files (sample 29's
+JPEG; generated PNG, APNG, GIF, PDF, MP3, MP4, WebM, docx, xlsx, epub, jar, apk, ...): 0
+differences under Node.js 26.15.0 and 22.24.0. Negative controls made it fail: a sample
+filled with ones, a changed BMP signature, a ZIP fallback without its scan-limit clause
+and an ASCII-only `toLowerCase`. In the difftest, `sample-29-file-upload` is the official
+sample again (20 cases) and `multer` covers the options (27 new cases). The engine grew by
+66,736 bytes (12,922,672 before the detector was linked, at `462cbb8`, and 12,989,408 at
+`6102550`; `cargo build --release -p nest-ultrafast-engine`, Apple M5).
+
+Rejected:
+
+- **Detecting on the first 4,100 bytes only**: wrong for ZIP, TIFF, ID3, PNG, EBML, ASF
+  and ISO 9660, which read past them.
+- **The Rust crates `infer` or `tree_magic`**: other signatures in another order, so other
+  answers.
+- **Running file-type at build time, or a generated table** (what helmet and Swagger setup
+  do): the input exists only at request time, and the detector is code, not data.
+- **file-type in an embedded JavaScript runtime** (the planned `engine-js`): its spike
+  comes after M17, and it would add about 100 MB and Rust 1.95 to the default engine for
+  one function; the owner's goal is everything in Rust, so the port is the end state.
+- **Refusing the deep formats** (ZIP, PNG, TIFF, ...) with a 500 at run time: every docx,
+  xlsx or PNG upload would be a known difference. The work landed in that order (one commit
+  refused ZIP until the next ported it), but nothing is released that way.
+- **Keeping the refusal** and documenting `skipMagicNumbersValidation: true`: sample 29
+  would stay refused.
+- **Nest's path for a missing file-type** (a warning, then nothing detected): it needs a
+  broken install, and `NU0010` at the validator is more precise.
+
 ### @nestjs/jwt
 
 `@nestjs/jwt` (`>=12.0.5 <13.0.0`, M11) is a thin service over jsonwebtoken, so the
@@ -1938,7 +2025,7 @@ query, as a TypeORM query:
 **Exactly 7.10.1, and not Prisma 6.** The compiler is one engine hash and the port is one
 client release, and every Prisma release ships its own engine whose plans may differ, so
 `@prisma/client`, `prisma`, `@prisma/adapter-pg` and the generated client are exactly
-7.10.1 (the only exact package pins besides mime-types and mime-db; [version
+7.10.1 (with mime-types, mime-db and, since M16b, file-type the only exact pins; [version
 policy](#version-policy)). A newer 7.x means a new pin, a new engine revision and a diff of
 the client's TypeScript. Prisma 6 and 5 have no query compiler: they run a different Rust
 engine (the library engine, `c2990dc` for 6.19.3) that executes queries itself, so their
@@ -2148,9 +2235,10 @@ What makes a range safe rather than hopeful is the daily drift workflow
 reads the ranges from the registries below, installs the newest in-range version of
 everything with no lockfile, and runs `nest-ultrafast check` on every difftest app and
 the difftest in both modes, plus `cargo test -p nest-ultrafast-runtime --test
-serve_static --test config`, the tests that compare the runtime's ports of npm code
-(send's helpers, mime-types' table, dotenv's parser, es-toolkit's `toPath`) with the
-installed packages. A release that changes an answer turns that workflow red the day it
+serve_static --test config --test jwt --test file_type --test file_type_inflate`, the tests
+that compare the runtime's ports of npm code (send's helpers, mime-types' table, dotenv's
+parser, es-toolkit's `toPath`, since M11 jsonwebtoken and ms, since M16b file-type and its
+inflater) with the installed packages. A release that changes an answer turns that workflow red the day it
 is published; the fix is support for the new behavior or a ceiling below that release.
 `node scripts/ci/drift.mjs --pin name@version` measures one version the same way in a
 scratch copy, which is how a floor is raised. The earlier policy pinned
@@ -2178,6 +2266,32 @@ every registry entry is the policy's range or one of the exact pins documented b
 | `rxjs` (observables in handlers and interceptors run on the runtime's port, `js/rx.rs`) | `@nestjs/core` | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer` (at `new ValidationPipe()`) | `@nestjs/common` (its `loadPackage`) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer` (at `ClassSerializerInterceptor`) | `@nestjs/common` | `>=0.5.1 <0.6.0` |
+| `file-type` (at `FileTypeValidator` without `skipMagicNumbersValidation`, M16b) | `@nestjs/common` | `22.3.0`, exact (below) |
+| `strtok3`, `token-types`, `@tokenizer/inflate`, `uint8array-extras` (with it) | `file-type` | `>=10.8.0 <11.0.0`, `>=6.2.0 <7.0.0`, `>=0.6.1 <0.7.0`, `>=1.6.0 <2.0.0` |
+| `@borewit/text-codec` (with it) | `token-types` | `>=0.2.3 <0.3.0` |
+
+**The exception: file-type, exactly 22.3.0 (M16b).** Where `FileTypeValidator` reads the
+file's bytes, the file-type that `@nestjs/common` loads is checked at the validator and
+must be 22.3.0, the way mime-db is pinned and for the same reason: file-type is a table of
+signatures that grows, and each minor changes what is detected (22.1.0 to 22.2.0 added
+`caf` and `dff`, 409 changed lines; 22.2.0 to 22.3.0 changed 271 lines of its source). Under
+a range, a newer file-type would make the binary answer "not detected", or an older type,
+for a file Node now names, and only for formats no difftest case uploads, so the drift
+workflow could stay green while the answers differ. The pin costs nothing today: every
+supported `@nestjs/common`, 12.5.0 to 12.7.2, declares `"file-type": "22.3.0"` exactly as a
+regular dependency, so every install of a supported Nest has it. When a later
+`@nestjs/common` moves it, the build fails with `NU0010` at the validator and the drift
+workflow turns red that day; the fix is porting the new release's differences and moving
+the pin. What file-type runs follows the normal rule, since the port reproduces mechanical
+reads there, not a table: the ranges in the table above. The oracle test gave 0
+differences with the lockfile's strtok3 10.8.0 and token-types 6.2.0, and with npm's
+newest, 10.10.1 and 6.2.1, too (that run predates the ZIP reader, whose answers the drift
+workflow's run of the same test covers); @tokenizer/inflate 0.6.1, @borewit/text-codec
+0.2.3 and uint8array-extras 1.6.0 were npm's newest. With `skipMagicNumbersValidation:
+true` Nest never loads file-type, and nothing is checked. Rejected: `>=22.3.0 <23.0.0` with
+the drift workflow as the guard (a new signature changes answers only for its own format);
+reading the installed file-type into the binary at build time (it is code, not data, so
+each release needs a port anyway). [How the detector is ported](#file-type-m16b).
 
 **The floors since M16: 12.5.0, and `@nestjs/swagger` 12.1.2.** They are the releases
 e-invoice-eu installs. Lowering a floor below a release that changed behaviour means the
@@ -2365,7 +2479,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 23: LIR 1 had no enhancers, entities or packages,
+**Versioning.** `LIR_VERSION` (now 24: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
 custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
@@ -2377,7 +2491,8 @@ for every standard library call; M14 LIR 17 `Op::Function` and async closures, f
 values passed to package code; M15 LIR 18 the bootstrap as code; M16 LIR 19 `abortOnError`
 for the ExceptionsZone, LIR 20 `Program.blob` and `GetIndex` for Swagger setup, LIR 21
 uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code,
-LIR 23 `Bootstrap.serveFiles`, the release of `serveFiles()` the static layer follows)
+LIR 23 `Bootstrap.serveFiles`, the release of `serveFiles()` the static layer follows;
+M16b LIR 24 the options of a `FileTypeValidator` that reads the file's bytes)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -2689,7 +2804,7 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 65 apps match real Nest in engine
-mode (4677/4677 cases at `3c448bd`, the default `nest new` app, the three
+mode (4708/4708 cases at `6102550`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
 M13 apps, since 0.8.0 the four Prisma apps of M14, since 0.9.0 the six bootstrap apps
@@ -2702,7 +2817,8 @@ default; `--native` runs the same checks on the native build). In the corpus, th
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
 since M16 `check` passes for 10 (`11-swagger` and `19-auth-jwt`, whose copies match in
-the difftest; the sample corpus was not run again).
+the difftest; the sample corpus was not run again), and since M16b, on `main`, for 11
+(`29-file-upload` unchanged, at `7394b20`).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
 in the frontend, 21 of them in their modules, measured again at `a68bfa5` (after M16)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
@@ -2996,7 +3112,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-29: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+30: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -3019,7 +3135,9 @@ every standard library call; M14's 23 function values passed to package code; M1
 bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record and
 `index` reads, 27 uploaded files, package enhancer options and `ParseFilePipe`, 28
 `contextStatus` and `index` assignment targets, and 29 `bootstrap.serveFiles`, whether the
-installed `@nestjs/platform-express` wraps static files in `serveFiles()`). On the Rust side it is
+installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b's 30 a
+`FileTypeValidator`'s `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and
+`overrideMimeType`). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 

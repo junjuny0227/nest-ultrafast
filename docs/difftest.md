@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 65 apps match in both modes (4677/4677 each, at
-`3c448bd`), the ten of M7, `hello-world` (29/29), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 65 apps match in both modes (4708/4708 each, at
+`6102550`), the ten of M7, `hello-world` (29/29), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -187,7 +187,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
 (38/38), and the eleven of M16 (since 0.10.0), `zone-abort`, `zone-rethrow`,
 `zone-abort-plain`, `zone-rethrow-plain` and `zone-load` (5/5 each), `swagger-setup`
-(76/76), `sample-11-swagger` (22/22), `multer` (82/82), `sample-29-file-upload` (16/16),
+(76/76), `sample-11-swagger` (22/22), `multer` (109/109), `sample-29-file-upload` (20/20),
 `einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
@@ -195,7 +195,7 @@ has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode a
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 93/93 and 11/11 in both modes (at `a68bfa5`). The wiring is checked before anything is lowered,
+match 16/16, 3/3, 6/6, 93/93 and 11/11 in both modes (at `6102550`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -856,7 +856,7 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
 - `difftest/apps/sample-11-swagger` (M16, its own `package.json`): **22/22 matched**.
   nestjs/nest's `11-swagger` sample, its sources unchanged except
   `listen(process.env.PORT ?? 3000)` and `node` in the tsconfig's `types`.
-- `difftest/apps/multer` (M16, its own `package.json`): **82/82 matched**. Uploads with no module options (the
+- `difftest/apps/multer` (M16, its own `package.json`): **109/109 matched**. Uploads with no module options (the
   file object, `raw` JSON with a Buffer, latin1 and `filename*` names, `preservePath`,
   field charsets, append-field's nesting, arrays and gaps, `__proto__` and
   `constructor[prototype]` fields, nesting 32, the array index limit); errors (no
@@ -866,12 +866,23 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
   `FileFieldsInterceptor` form with its handler's 400s, a route's limits over the
   module's, `defParamCharset`); `registerAsync()` limits from an injected service;
   `ParseFilePipe` (by class, sizes at the boundary, a message and 422, type alternatives
-  and 415, `errorMessage`, arrays, files by field), `memoryStorage()`. Case bodies are
-  written as `multipart` parts or `bodyBase64` (`difftest/lib.mjs`).
-- `difftest/apps/sample-29-file-upload` (M16, its own `package.json`): **16/16 matched**.
-  nestjs/nest's `29-file-upload`, unchanged except the port, `node` types and
-  `skipMagicNumbersValidation: true` in its two `addFileTypeValidator()` calls (the
-  sample itself needs the file-type package); its 6 e2e cases and 10 more.
+  and 415, `errorMessage`, arrays, files by field), `memoryStorage()`. Since M16b
+  `src/detect.controller.ts` (`/detect/*`, 27 cases) has `FileTypeValidator` read the
+  bytes of generated PNG, JPEG and GIF files: detected, not detected and 1-byte files,
+  `fallbackToMimetype` with and without Nest's suffix, `skipMagicNumbersValidation` with
+  the fallback (no suffix), `overrideMimeType` (the handler's echo, and a later validator
+  that skips the bytes reading the overridden type), `errorMessage` with 415, the regular
+  expressions `/^image\//` and `/png$|^text\/plain/` from a `const`, `FilesInterceptor`
+  arrays through both validators (size first, then type) and a `FileFieldsInterceptor`
+  object. Case bodies are written as `multipart` parts or `bodyBase64`
+  (`difftest/lib.mjs`).
+- `difftest/apps/sample-29-file-upload` (M16, its own `package.json`): **20/20 matched**.
+  nestjs/nest's `29-file-upload`, unchanged except `listen(process.env.PORT ?? 3000)` and
+  `node` in the tsconfig's `types`; since M16b its two `addFileTypeValidator()` calls read
+  the file's bytes as in the sample (until then the copy set `skipMagicNumbersValidation:
+  true`). Its 6 e2e cases and 14 more, among them a JPEG to `fail-validation` (the
+  detected type in the message) and, since M16b, a `.json` sent as `image/jpeg`, a 0-byte
+  file, a PNG sent as `image/jpeg` and a PNG to `fail-validation`.
 - `difftest/apps/einvoice-nest` (M16; `cases/einvoice-nest.env.json`: `MAX_SIZE_MB=1`):
   **28/28 matched**. e-invoice-eu's Nest layer: its `main.ts` (Swagger setup, the port
   from `ConfigService`), `AppModule` with its `LoggingInterceptor` verbatim, the config
@@ -897,7 +908,9 @@ gave 22/28 with `array[i] = v` a no-op, 27/28 with `send(Buffer)` sent as JSON, 
 log scenario 0/1 with `response.statusCode` always 200. The refused forms of Swagger setup
 and multer are asserted with their messages and locations in
 `crates/nest-ultrafast-cli/tests/swagger_setup.rs` (9) and `tests/multer.rs` (10).
-All were reverted.
+M16b: with the detected type's message changed, `sample-29-file-upload` gave 16/20 and
+`multer` failed its six message cases; with `overrideMimeType` ignored as well, `multer`
+gave 101/109. All were reverted.
 
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
@@ -1323,13 +1336,15 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
 ([`scripts/ci/drift.mjs`](../scripts/ci/drift.mjs)):
 
 1. It reads every range from the registries at run time (`NEST_CORE`,
-   `VALIDATION_PIPE` and `CLASS_SERIALIZER` of `frontend/lib/versions.mjs`, and each
+   `VALIDATION_PIPE`, `CLASS_SERIALIZER` and, since M16b, `FILE_TYPE_VALIDATOR` of
+   `frontend/lib/versions.mjs`, and each
    entry of `PACKAGES` with its `runtime`), so a new package or range is covered without
    touching the script. Each range becomes a root npm `override` (and the same spec on
    the difftest apps' direct dependencies, as npm requires); the overrides also win over
    exact pins inside packages (`@nestjs/config` pins dotenv and es-toolkit,
-   `@nestjs/platform-express` pins express). The exact pins (`mime-types`, `mime-db`) get
-   no override, so a new `mime-db` reaches the install and fails the check. Then `npm
+   `@nestjs/platform-express` pins express). The exact pins (`mime-types`, `mime-db`,
+   `file-type`) get no override, so a new `mime-db`, or a `@nestjs/common` that brings
+   another file-type, reaches the install and fails the check. Then `npm
    install --no-package-lock`.
 2. It prints a table, also in the job summary: per range the tested floor, the
    lockfile's version, the version installed where Node loads it, and `tested`, `newer
@@ -1338,7 +1353,9 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs` and, since
    M16, `startup.mjs` and `logs.mjs`, then
    `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
-   jwt` (since M11 also the jsonwebtoken and ms ports).
+   jwt --test file_type --test file_type_inflate` (since M11 also the jsonwebtoken and ms
+   ports, since M16b the file-type port and its inflater against the newest strtok3,
+   token-types and @tokenizer/inflate in range).
    A failed step does not stop the others, so the summary is complete; any failure
    exits 1, and on red the summary says what to do (reproduce with `--pin`, then raise
    the floor after re-measuring, fix the reproduction, or lower the ceiling).
