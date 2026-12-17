@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 65 apps match in both modes (4643/4643 each, at
-`a68bfa5`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 65 apps match in both modes (4671/4671 each, at
+`29c9959`), the ten of M7, `hello-world` (28/28), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -183,11 +183,11 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
 (27/27), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
-`bootstrap-code` (14/14), `express-settings` (47/47), `express-defaults` (16/16),
+`bootstrap-code` (14/14), `express-settings` (62/62), `express-defaults` (16/16),
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
 (38/38), and the eleven of M16 (on `main`, not released yet), `zone-abort`, `zone-rethrow`,
 `zone-abort-plain`, `zone-rethrow-plain` and `zone-load` (5/5 each), `swagger-setup`
-(63/63), `sample-11-swagger` (22/22), `multer` (82/82), `sample-29-file-upload` (16/16),
+(76/76), `sample-11-swagger` (22/22), `multer` (82/82), `sample-29-file-upload` (16/16),
 `einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
@@ -798,7 +798,7 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
   `credentials`, methods from a computed array, `maxAge: Number(...)`). The cases cover
   the wrapped routes under the prefix, the excluded route, the whitelist, the reflected
   and refused origins, preflights, CORS on a 404 and `HEAD`.
-- `difftest/apps/express-settings` (`cases/express-settings.env.json`): **47/47
+- `difftest/apps/express-settings` (`cases/express-settings.env.json`): **62/62
   matched**. `trust proxy` as `loopback` (`X-Forwarded-For` walked to the first untrusted
   hop, spaces, empty and garbage entries, IPv6, `X-Forwarded-Host` cut at the comma),
   `x-powered-by` off, a strong `etag`, `rawBody: true` with `useBodyParser()` for JSON
@@ -841,7 +841,7 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
   code, `new X()` of a decorator, a dynamic module's argument) ends the start with status
   1, not the `.catch()` handler's; its 3 startup scenarios check it.
 - `difftest/apps/swagger-setup` (M16; `cases/swagger-setup.env.json`):
-  **63/63 matched**. Every artifact of `SwaggerModule.setup()`: the UI page, the init
+  **76/76 matched**. Every artifact of `SwaggerModule.setup()`: the UI page, the init
   script and its doubled path, the JSON and YAML documents; swagger-ui-dist's files (css,
   the bundle, a png, a `.map`) with 304, 206, 416, 412 and `HEAD`, a dotfile and a
   traversal; the stock-file guard for `GET`, `HEAD`, `POST` and `DELETE` on `index.html`

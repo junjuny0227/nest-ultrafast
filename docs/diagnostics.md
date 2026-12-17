@@ -1391,7 +1391,7 @@ registers; the build refuses a call it sees running after one (later in a block 
 it, in the callback of `app.listen()`, or in a function of the application called after
 it) at the call, and the binary refuses any other at startup, naming the call
 (`` `SwaggerModule.setup()` (src/main.ts:9:3) after `app.listen()` (Express mounts it
-after the router then) ``). `difftest/apps/swagger-setup` (63 cases) and the
+after the router then) ``). `difftest/apps/swagger-setup` (76 cases) and the
 official sample `difftest/apps/sample-11-swagger` (22 cases) compare every answer with
 real Nest in both modes; at the floors (`@nestjs/core` 12.5.0, `@nestjs/swagger` 12.1.2,
 whose guard answers 404 for every method where 12.1.3 answers only GET and HEAD) alike.
@@ -1802,7 +1802,7 @@ behavioural change against real Nest 12.5.0, 12.6.0 and 12.6.3 on Node 26.15.0:
 | `@nestjs/platform-express` 12.6.1 | multer's body may hold `__proto__` (an own key of the null-prototype body) and `constructor[prototype]`; a `NaN` `parts`, `fieldNestingDepth` or `fieldArrayIndexLimit` limit is passed to multer (which refuses it when the interceptor is created) | yes | modelled: the installed release decides (`crates/nest-ultrafast-runtime/tests/multer.rs` against 12.5.0) |
 | `@nestjs/platform-express` 12.7.0 | `fieldNestingDepth` defaults to 32 (5 from 12.7.0); a file name with a NUL character is accepted (`Invalid file name` from 12.7.0); a route's `NaN` limit replaces the module's | yes | modelled, as above |
 | `@nestjs/common` 12.7.0 | `ParseFilePipe` gives files grouped by field to each validator as one file; an empty `fileType` matches every type | yes | modelled, as above |
-| `@nestjs/platform-express` 12.7.0 | `app.useStaticAssets()`, and the swagger-ui-dist mount `SwaggerModule.setup()` makes with it, serves a path that is not in plain form; from 12.7.0 `serveFiles()` passes it on to the next handler (Nest's 404 unless another one answers): a backslash, an empty, `.` or `..` segment, or a `%XX` escape of `/`, `\`, an ASCII letter or digit, `-`, `.`, `_` or `~` (`isCanonicalFilePath`; the query string does not count). `ServeStaticModule` mounts `express.static` itself and is not affected | yes (`/static/h%65llo.txt`, `/static//hello.txt`, `/docs/swagger%2Dui.css`: the file at 12.5.0 to 12.6.3, a 404 from 12.7.0) | modelled: the build reads the release `@nestjs/core` loads (`frontend/lib/versions.mjs` `MODELLED_IN.serveFiles`, LIR `Bootstrap.serveFiles`), the runtime's static layer checks the path as `serveFiles()` does (`crates/nest-ultrafast-runtime/src/packages/serve_static/mod.rs` `is_plain_file_path`); 15 cases in `express-settings` and 13 in `swagger-setup` |
+| `@nestjs/platform-express` 12.7.0 | `app.useStaticAssets()`, and the swagger-ui-dist mount `SwaggerModule.setup()` makes with it, serves a path that is not in plain form; from 12.7.0 `serveFiles()` passes it on to the next handler (Nest's 404 unless another one answers): a backslash, an empty, `.` or `..` segment, or a `%XX` escape of `/`, `\`, an ASCII letter or digit, `-`, `.`, `_` or `~` (`isCanonicalFilePath`; the query string does not count; a `#` fragment does, which the binary never sees: a [known difference](#known-differences)). `ServeStaticModule` mounts `express.static` itself and is not affected | yes (`/static/h%65llo.txt`, `/static//hello.txt`, `/docs/swagger%2Dui.css`: the file at 12.5.0 to 12.6.3, a 404 from 12.7.0) | modelled: the build reads the release `@nestjs/core` loads (`frontend/lib/versions.mjs` `MODELLED_IN.serveFiles`, LIR `Bootstrap.serveFiles`), the runtime's static layer checks the path as `serveFiles()` does (`crates/nest-ultrafast-runtime/src/packages/serve_static/mod.rs` `is_plain_file_path`); 15 cases in `express-settings` and 13 in `swagger-setup` |
 | `@nestjs/common` 12.6.0 | `@Res()` of an overriding method inherits the `passthrough` of the method it overrides (real Nest 12.5.0 sends the return value, 12.6.0 leaves the response to the handler) | no: a parameter decorator on a method that is not a route handler is NU0001, a decorated method of a base class NU0007 | nothing to refuse |
 | `@nestjs/core` 12.6.0 | the response object a custom parameter decorator returns goes through its pipes (`ParseIntPipe` answers 400 at 12.5.0) | no: a decorator made with `createParamDecorator` reads only `getRequest()` and `request.res` is NU0004 | nothing to refuse |
 | `@nestjs/common` 12.6.0 | `normalizePath()` of a path starting with `{/` made the group required | no: only `RouterModule` calls it (unsupported), and controller/route paths starting with `{/` route alike at 12.5.0 (and optional groups are NU0002) | nothing to refuse |
@@ -2230,6 +2230,29 @@ are listed here so that the difference is never silent.
 
 Behavior that nest-ultrafast knowingly does not reproduce, with no diagnostic because
 the source code does not show it:
+
+- **A request target with a fragment or in absolute-form.** Node gives Express the
+  request target as the client sent it (`req.url`), with a `#` fragment
+  (`GET /docs/#x`) and with the scheme and host of an absolute-form target
+  (`GET http://host/path`, the form proxies send). The binary's HTTP layer cannot keep
+  either: hyper parses the target with the `http` crate, which drops everything from `#`
+  on (`PathAndQuery::from_shared`) before any of the binary's code runs, and hyper keeps
+  no copy of the raw request line, so a fragment can be neither reproduced nor detected
+  and refused. The binary's `req.url` is the path and query alone. Routing, `req.path`,
+  `req.query`, route parameters, statics and Swagger's files answer the same, since
+  Express reads them with `parseurl`, which leaves the fragment, scheme and host out as
+  well. What differs, measured at `@nestjs/platform-express` 12.6.3 and 12.7.2 in both
+  modes: `req.url` and `req.originalUrl` read by the application (`@Req()`); the message
+  of Nest's 404 (`Cannot GET /nope#x` and `Cannot GET http://127.0.0.1/nope` in Node,
+  `Cannot GET /nope` in the binary); Swagger UI's page for `/docs#/` and `/docs/#x` (Nest
+  picks the page whose links start with `./docs/` by whether the target, fragment
+  included, ends with `/`, so the two get each other's page); and, from
+  `@nestjs/platform-express` 12.7.0, a static file or swagger-ui-dist file whose fragment
+  makes the target non-plain (`/static/hello.txt#/../x`, `/docs/swagger-ui.css#/..`,
+  `#%2D`): `serveFiles()` checks the target up to `?` only and answers 404, where the
+  binary serves the file (a plain fragment, `#x`, is served by both). Browsers, `curl` and
+  `fetch()` never send a fragment, and absolute-form targets come only from proxies; a
+  raw client (Node's `http.request()` with such a `path`) can send both.
 
 - **Swagger UI's files carry the build machine's dates.** The binary serves
   swagger-ui-dist's files as they were when it was built, with the size and modification

@@ -494,7 +494,12 @@ handler. The build reads the release `@nestjs/core` loads and the static layer f
 it (LIR `Bootstrap.serveFiles`), so the binary answers as the installed release does at
 12.5.0 and at 12.7.x alike ([releases before a fix](diagnostics.md#releases-before-a-fix)).
 The difference is one check on the path, so it is modelled rather than refused (as
-multer's version flags are).
+multer's version flags are). Nest checks `req.url`, `#` fragment included; the binary's
+HTTP layer (hyper with the `http` crate's URI parser) drops the fragment before any of its
+code runs and keeps no raw request line, so a fragment that makes the target non-plain
+(`/hello.txt#/../x`) is a [known difference](diagnostics.md#known-differences), as is the
+`req.url` of a target with a fragment or in absolute-form. Rebuilding the raw target would
+mean framing HTTP/1 requests in front of hyper, a second parser.
 
 As with CORS, these are ports compared with Express, not configurations of a Rust
 library: a setting changes several observable things at once (`trust proxy` changes the
@@ -1581,10 +1586,11 @@ parameters, the swc and webpack builders and tsconfig `paths`, and a `setup()` a
 `app.listen()` (behind Nest's router and 404 handler in Express). The swagger-ui-dist
 mount follows the installed `@nestjs/platform-express` like `useStaticAssets()` (above:
 `serveFiles()` from 12.7.0). Known differences: the
-files' `ETag`/`Last-Modified` are those of the build machine's copy, and the document is
-frozen at build ([known differences](diagnostics.md#known-differences)).
+files' `ETag`/`Last-Modified` are those of the build machine's copy, the document is
+frozen at build, and a target with a `#` fragment gets the page or file its path alone
+would get ([known differences](diagnostics.md#known-differences)).
 
-Proof: `difftest/apps/swagger-setup` (63 cases: every artifact, the assets with 304, 206,
+Proof: `difftest/apps/swagger-setup` (76 cases: every artifact, the assets with 304, 206,
 416, 412 and `HEAD`, the guard per method, 404s inside and outside the prefix, `OPTIONS`,
 a `useGlobalPrefix` setup, an env-gated one, the plugin with JSDoc comments) and
 `sample-11-swagger` (22, nestjs/nest's sample) match real Nest in both modes under Node.js
@@ -2370,7 +2376,8 @@ fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecke
 for every standard library call; M14 LIR 17 `Op::Function` and async closures, function
 values passed to package code; M15 LIR 18 the bootstrap as code; M16 LIR 19 `abortOnError`
 for the ExceptionsZone, LIR 20 `Program.blob` and `GetIndex` for Swagger setup, LIR 21
-uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code)
+uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code,
+LIR 23 `Bootstrap.serveFiles`, the release of `serveFiles()` the static layer follows)
 changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -2682,7 +2689,7 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 65 apps match real Nest in engine
-mode (4643/4643 cases at `a68bfa5`, the default `nest new` app, the three
+mode (4671/4671 cases at `29c9959`, the default `nest new` app, the three
 `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
 apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
 M13 apps, since 0.8.0 the four Prisma apps of M14, since 0.9.0 the six bootstrap apps
