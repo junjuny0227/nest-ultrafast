@@ -9,7 +9,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 ## 비교 기준 {#what-the-behavior-is-compared-against}
 
-[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
+[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). M16(`main`, 아직 배포 전)부터는 drift 워크플로의 `floor` 작업이 받아들이는 가장 오래된 릴리스, 곧 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2에서 매일 이를 실행합니다(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 그 릴리스에서 다르게 응답하는 형태 때문에 거부). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
 
 0.6.0(M12)부터 nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
 
@@ -21,13 +21,13 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 | 확인하는 것 | 범위 |
 | --- | --- |
-| `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` | `>=12.6.2 <13.0.0` |
+| `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` | `>=12.5.0 <13.0.0`(M16부터, 0.9.0은 `>=12.6.2`) |
 | `express`(`@nestjs/platform-express`가 로드) | `>=5.3.0 <6.0.0` |
 | `rxjs`(핸들러와 인터셉터의 observable) | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer`(`new ValidationPipe()`가 있는 곳) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer`(`ClassSerializerInterceptor`가 있는 곳) | `>=0.5.1 <0.6.0` |
 
-그 밖의 설치된 버전과 모든 프리릴리스는 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다. 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. Express 자신의 의존성(qs, body-parser, router, path-to-regexp 등)은 하나하나 확인하지 않습니다. [drift 워크플로](./verification#the-drift-workflow)가 매일 모든 범위의 최신 버전과 그에 따라 Express가 해석하는 버전을 설치하고 두 모드로 차등 테스트를 실행합니다.
+그 밖의 설치된 버전과 모든 프리릴리스는 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다. 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 0.2.1부터 실패했습니다. 그 버전들은 테스트한 적이 없기 때문입니다(M16부터는 12.0~12.4.x). 하한과 최신 릴리스 사이에서 서브셋의 동작을 바꾼 릴리스는 새 쪽으로 재현하고, 그보다 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 짚어 거부합니다([수정 전 릴리스](./packages#version-policy)). Express 자신의 의존성(qs, body-parser, router, path-to-regexp 등)은 하나하나 확인하지 않습니다. [drift 워크플로](./verification#the-drift-workflow)가 매일 모든 범위의 최신 버전과 그에 따라 Express가 해석하는 버전을 설치하고 두 모드로 차등 테스트를 실행합니다.
 
 두 빌드 방식을 모두 비교합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode)와 네이티브 빌드(`--native`)는 같은 런타임에서 같은 lowering된 프로그램을 실행하고, 차등 테스트와 코퍼스의 같은 케이스에서 실제 Nest와 일치하며, 아래의 차이는 두 방식 모두에 해당합니다. lowering이 표현할 수 없는 것은 두 방식 모두에서 `NU0011`로 실패합니다.
 
@@ -54,7 +54,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 - **`ClassSerializerInterceptor`는 실행하는 것이 아니라 재현한 것입니다.** 빌드가 받아들이는 데코레이터에 대해서입니다.
 - **`@nestjs/serve-static`은 실행하는 것이 아니라 재현한 것입니다.** 파일은 `send`처럼 통째로 읽어 `Content-Length`와 함께 보내지만 스트리밍하지는 않습니다. 보내는 도중 바뀌는 파일이나 첫 바이트 이후의 읽기 오류는 다르게 끝납니다.
 - **Nest 로거 줄은 바이너리 고유의 형태입니다.** 바이너리는 Nest의 시작 로그(`[NestFactory]`, `[InstanceLoader]`, `[RoutesResolver]` 등, Observe가 더하는 모듈의 줄 포함)를 출력하지 않습니다. 바이너리가 Nest 로거로 쓰는 줄(예외의 오류, Observe의 안내문, 0.3.0부터는 `main.ts`에 있는 애플리케이션 자체의 `Logger` 줄, 그리고 M10부터는 프로바이더와 컨트롤러의 `Logger` 필드가 쓰는 줄)은 Nest의 `[Nest] <pid> - <date>` 접두사와 스택 없이 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 갑니다. Nest는 `VERBOSE`, `DEBUG`, `LOG`, `WARN`을 stdout에 씁니다. 어떤 줄이 출력되는지와 그 문구는 Nest와 같으며, `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`가 Nest와 비교합니다. `{ timestamp: true }` 로거의 ` +<ms>ms`는 Nest에 있을 때만 붙고, 그 숫자는 바이너리 자신의 시간입니다. M15부터 애플리케이션 자체의 로거(`app.useLogger(app.get(AppLogger))`)를 쓰면 Nest의 시작 줄과 모든 `Logger` 줄이 Nest에서처럼 대신 그 메서드로 가고, 출력되는 것은 애플리케이션 자신의 출력입니다.
-- **`NestFactory.create()`가 인스턴스를 만드는 중에 실패하는 시작, `.catch()` 핸들러가 있을 때**(0.3.0부터, 차등 테스트하지 않음). Nest의 기본값 `abortOnError: true`에서는 거기서 생성자나 팩토리가 throw하면 Nest가 오류를 로그로 남기고 핸들러를 실행하지 않은 채 상태 코드 1로 종료합니다. 바이너리는 핸들러를 실행하고 그 상태 코드로 종료합니다. 그 뒤에 실패하는 시작(라이프사이클 훅, 포트, 호스트, `listen()` 뒤의 문장)은 양쪽이 같고 차등 테스트합니다.
+- **`NestFactory.create()`가 인스턴스를 만드는 중에 실패하는 시작, `.catch()` 핸들러가 있을 때**(0.3.0~0.9.0). Nest의 기본값 `abortOnError: true`에서는 거기서 생성자나 팩토리가 throw하면 Nest가 오류를 로그로 남기고 핸들러를 실행하지 않은 채 상태 코드 1로 종료합니다. 0.9.0까지 바이너리는 핸들러를 실행하고 그 상태 코드로 종료했습니다. M16(`main`, 아직 배포 전)부터는 두 `abortOnError` 값 모두, 그리고 throw하는 애플리케이션의 동기 메서드에 대해서도 Nest의 ExceptionsZone처럼 동작하며, `difftest/startup.mjs`가 비교합니다(`zone-*` 앱). 그 뒤에 실패하는 시작(라이프사이클 훅, 포트, 호스트, `listen()` 뒤의 문장)은 양쪽이 같고 차등 테스트합니다.
 - **실패한 시작이 애플리케이션의 줄 말고 쓰는 것**(0.3.0부터). 바이너리는 자신의 줄을 stderr에 씁니다. listen하면 `nest-ultrafast: listening on port <n>`을, 시작이 실패하면 그 이유를 말하는 줄(`nest-ultrafast: Address already in use (os error 48)`)을 씁니다. Node는 `.catch()` 핸들러가 거부를 처리하면 자기 줄을 쓰지 않고, 핸들러가 없으면 오류를 스택과 함께 출력합니다. `.catch()` 핸들러의 `console` 줄과 `Logger` 줄은 양쪽이 같습니다. `difftest/startup.mjs`가 실패한 모든 시작의 stdout, stderr, 로거 줄을 비교하며, 바이너리 자신의 `nest-ultrafast:` 줄과 Node의 처리되지 않은 거부 보고는 빼고 비교합니다.
 - **숫자가 아닌, 설정에서 읽은 포트.** `ConfigService`에서 읽은 숫자가 아닌 문자열을 `app.listen()`에 주면 Node는 그 이름의 Unix 소켓이나 named pipe에서 listen합니다. 바이너리는 그렇다고 알리는 메시지와 함께 시작을 거부합니다.
 - **`any` 타입의 `Logger` 인자.** 부트스트랩의 `Logger` 줄에 넘긴 객체는 타입이 그렇다고 말하면 빌드 진단입니다. `any` 타입인데 실행해 보니 객체인 값은, 지원하지 않는다는 런타임 오류로 시작을 실패시킵니다. 메서드 본문에서는(M10) `any`나 `unknown` 타입의 인자가 빌드 진단입니다.
@@ -120,6 +120,12 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **바이너리가 실행하는 범위를 넘는 애플리케이션 미들웨어는 로그를 남기는 500으로 응답합니다.** `next()`를 부르거나 응답하기 전에 I/O나 타이머를 기다리는 미들웨어(`await fetch(...)`, `setTimeout`), `next()`도 부르지 않고 응답도 하지 않는 것(Node는 요청을 열어 둠), 응답을 보낸 뒤의 `next()`나 throw, Express나 body-parser의 오류(http-errors 객체나 `SyntaxError`)를 받는 오류 미들웨어, 미들웨어가 `Content-Type`을 정한 뒤 Nest의 응답으로 답하는 라우트입니다.
 - **`extended: false`의 urlencoded 바디**: 대괄호로 시작하는 키(`[a]=b`)는 로그를 남기는 500으로 응답합니다. 다른 대괄호 키는 qs가 깊이 0으로 읽듯 평평하게 남습니다.
 
+M16(`main`, 아직 배포 전)부터:
+
+- **Swagger UI의 파일에는 빌드한 머신의 날짜가 붙습니다.** 바이너리는 swagger-ui-dist의 파일을 빌드한 머신에 있던 사본의 크기와 수정 시각으로 제공하므로, `ETag`와 `Last-Modified`는 그 머신에서 Node가 보여 주는 값입니다. OpenAPI 문서, UI 페이지, 초기화 스크립트는 바이너리를 빌드할 때 고정됩니다. 시작할 때 환경이 바뀌어도 그대로입니다(그것에 기대게 만드는 형태는 거부함).
+- **잘못된 multipart 본문 몇몇은 Node의 읽기가 어떻게 나뉘는지에 달려 있습니다.** busboy는 소켓 읽기가 줄 때마다 파싱하고, 바이너리는 본문을 한 번의 읽기로 파싱합니다. 올바른 본문과 흔한 잘못된 본문은 어떻게 나뉘든 같게 응답합니다. 경계 줄 뒤에 `-`나 `\r` 하나만 오고 다시 경계가 오는 본문, 또는 끝 구분자 뒤의 파트가 다음 읽기에 오는 본문은 Node에서 다르게 끝날 수 있습니다. 끝 구분자 뒤에서 끝나지 않는 파일 파트는 Node의 요청을 열어 두고, 바이너리는 로그를 남기는 500으로 응답합니다.
+- **애플리케이션 자체의 로거와 ExceptionsZone의 항목.** 시작이 zone에서 끝나고 애플리케이션이 자기 로거를 설정했다면 Nest는 그 로거에 오류 객체를 넘깁니다. 바이너리는 그것을 재현하지 않는다는 줄과 자기 줄을 쓴 뒤 zone처럼 종료하거나 다시 throw합니다.
+
 ## Postgres와 TypeORM {#typeorm}
 
 0.7.0(M13)부터, [`@nestjs/typeorm`](./packages#nestjs-typeorm)과 postgres 드라이버. 바이너리는 node-pg 8처럼 Postgres와 직접 통신하고, 설치된 TypeORM(0.3.x 또는 1.x)이 만드는 그대로 TypeORM의 문장을 만듭니다. Prisma는 [따로 정리](#prisma)했습니다.
@@ -148,7 +154,7 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## `main.ts`의 부트스트랩 {#bootstrap}
 
-0.9.0(M15)부터 부트스트랩은 애플리케이션 코드로 번역됩니다. 진입 파일의 문장은 async 함수 하나가 되고, 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`가 돌려주는 애플리케이션은 값입니다. 각 형태는 차등 테스트 앱 `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes`, `middleware`와 `difftest/startup.mjs` 시나리오가 두 빌드 모드 모두에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)). 거부되는 것은 모두 이유와 위치가 붙은 [`NU0006`](./diagnostics#nu0006)(또는 `NU0004`, `NU0010`)입니다.
+0.9.0(M15)부터 부트스트랩은 애플리케이션 코드로 번역됩니다. 진입 파일의 문장은 async 함수 하나가 되고, 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`가 돌려주는 애플리케이션은 값입니다. 각 형태는 차등 테스트 앱 `bootstrap-code`, `express-settings`, `express-defaults`, `bootstrap-app-logger`, `bootstrap-app-logger-routes`, `middleware`와 `difftest/startup.mjs` 시나리오가 두 빌드 모드 모두에서 실제 Nest 12.6.3과 비교합니다([검증](./verification#current-result)). M16(`main`, 아직 배포 전)부터는 `zone-abort`, `zone-rethrow`, `zone-abort-plain`, `zone-rethrow-plain`, `zone-load`, `swagger-setup`, `sample-11-swagger`, `einvoice-nest`도 비교합니다. 거부되는 것은 모두 이유와 위치가 붙은 [`NU0006`](./diagnostics#nu0006)(또는 `NU0004`, `NU0010`)입니다.
 
 | 영역 | 지원 | 거부 |
 | --- | --- | --- |
@@ -160,6 +166,8 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 | 바디 파서와 정적 파일 | `bodyParser: false`, `rawBody: true`; `'json'`, `'urlencoded'`, `'text'`, `'raw'`의 `useBodyParser(type, options)`; express나 body-parser의 `app.use([path, ]json(options))`와 `urlencoded`, `text`, `raw`의 같은 형태(body-parser 2의 옵션); `useStaticAssets(path, { prefix, ...options })` | 다른 파서 종류, `type`, `verify`, `reviver` 옵션, 빌드할 때 모르는 정적 경로, path-to-regexp `prefix` |
 | 애플리케이션의 로거 | `app.useLogger(app.get(AppLogger))`나 `await app.resolve(AppLogger)`: 모든 `Logger` 줄과 Nest 자체의 시작 줄이 `@nestjs/common`이 부르듯 그 메서드로 감; 모듈 하나인 애플리케이션에서는 `bufferLogs`와 함께 | `logger` 옵션의 로거 객체와 모듈이 둘 이상인 `bufferLogs`(Nest의 `InstanceLoader` 순서), `new AppLogger()`, `ConsoleLogger` 하위 클래스, 다른 패키지의 로거(`app.get(PinoLogger)`), async 로거 메서드, 스코프가 있는 `app.resolve()` |
 | 미들웨어 | 애플리케이션 함수의 `app.use([path, ]fn)`(경로 하나나 경로 목록), `(req, res, next)`나 `(err, req, res, next)`, `async`도, 마지막의 `next()`나 `next(err)`; 빌드할 때 아는 옵션의 [helmet](./packages#helmet) 8; [cookie-parser](./packages#cookie-parser) 1.4 | 마지막이 아니거나 넘겨지는 `next()`, `next('route')`, 호출이 돌려주는 미들웨어(`app.use(makeMw())`), `app.use()` 하나에 둘, compression, express-rate-limit, morgan, pino-http, nestjs-pino |
+| 실패하는 시작(M16) | Nest의 ExceptionsZone: `abortOnError: true`(기본값)에서 `NestFactory.create()`나 애플리케이션의 동기 메서드(`get`, `set`, `useBodyParser`, `use`, `useLogger` 등)가 throw하면 로그를 남기고 버퍼의 줄을 출력한 뒤, 그것을 감싼 `catch`도 `.catch()` 핸들러도 실행하지 않고 1로 종료. `abortOnError: false`에서는 오류가 애플리케이션에 닿음. 파일을 불러오는 중의 throw는 1로 종료 | `abortOnError: false`에서 바이너리가 시작할 때 거부할 호출을 감싼 `try`(애플리케이션에 Express의 오류를 줄 수 없음), `if`의 한 분기에만 붙은 `.catch()` |
+| Swagger 설정(M16) | 체인 하나인 `new DocumentBuilder()....build()`, 빌드할 때 아는 인자의 `SwaggerModule.createDocument(app, config, options)`와 `SwaggerModule.setup(path, app, document, options)`, `if` 안에서도; tsc 빌더의 컴파일러 플러그인([패키지](./packages#swagger-setup)) | 시작할 때 계산한 인자, 읽거나 바꾸거나 헬퍼가 돌려주는 문서, 함수 옵션, `customSwaggerUiPath`, 파라미터가 있는 경로, swc·webpack 빌더, tsconfig `paths` |
 
 ## JavaScript 표준 라이브러리 {#standard-library}
 
@@ -177,4 +185,4 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): M16이 만드는 Swagger 설정, 다른 HTTP 어댑터, 로거 객체, `enableVersioning()`, `process.on()`), 그리고 열두 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): 다른 HTTP 어댑터, 로거 객체, `enableVersioning()`, `process.on()`, 시작할 때 계산한 인자의 Swagger 설정), 애플리케이션이 부르는 라이브러리 코드(`NU0010`에 그 이름이 나옴), 그리고 열세 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.

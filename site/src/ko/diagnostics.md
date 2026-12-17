@@ -10,7 +10,7 @@ description: nest-ultrafast의 NUxxxx 진단 코드, 각 코드의 의미, 그�
 ```txt
 error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res`, `@UploadedFile`, `@UploadedFiles` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ParseFilePipe, ValidationPipe or a pipe class of the application
 error: could not translate /path/to/app (9 errors)
 ```
 
@@ -181,7 +181,7 @@ error[NU0005]: `durable` in a custom provider is not supported yet
 - **`app.get()`**(`listen()` 전): `get`과 `getOrThrow`(중첩 키, 기본값, `{ infer: true }`)를 쓰는 `app.get(ConfigService)`(타입 인자가 있어도 됨), 그리고 앱이 제공하는 클래스의 `app.get(SomeService)`. 그 동기 메서드는 컨트롤러가 받는 것과 같은 인스턴스에서 실행됩니다.
 - **Nest의 `Logger`**: 엔트리 파일이나 부트스트랩의 `new Logger()`, `new Logger(context)`, 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄과 정적 `Logger.*` 줄. `logger` 옵션(레벨 배열, `true`, `false`), `bufferLogs`, `app.useLogger(false | levels | new Logger(ctx))`, `app.flushLogs()`, `NEST_LOG_LEVEL`. 줄은 바이너리 고유의 형태로 stderr에 갑니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
 - **CORS**: `app.enableCors()`, `app.enableCors(options)`, `NestFactory.create()`의 `cors` 옵션. `cors` 미들웨어(2.8.6) 자체의 의미를 따릅니다. `origin`은 `'*'`, 문자열, `true`, 문자열 배열이고, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`이며, 각각 빌드 시점에 알 수 있어야 합니다.
-- **생성 옵션**: `abortOnError`와 `bufferLogs`는 어느 값이든 받습니다. 전역 접두사는 리터럴과 `const`로 빌드 시점에 계산할 수 있습니다.
+- **생성 옵션**: `abortOnError`와 `bufferLogs`는 어느 값이든 받습니다(M16부터, `main`에 있고 아직 배포 전, `abortOnError`는 Nest의 ExceptionsZone처럼 동작합니다. `create()`나 애플리케이션의 동기 메서드에서 throw하면 버퍼의 줄을 출력하고 `.catch()` 핸들러 없이 상태 1로 시작을 끝내거나, `false`에서는 애플리케이션에 닿습니다. `false`에서 바이너리가 시작할 때 거부할 호출을 감싼 `try`는 `NU0006`입니다). 전역 접두사는 리터럴과 `const`로 빌드 시점에 계산할 수 있습니다.
 
 **0.9.0(M15)부터 부트스트랩은 애플리케이션 코드입니다.** 위의 형태로 설명되지 않는 부트스트랩은 애플리케이션의 다른 코드처럼 번역되고([`NU0004`](#nu0004)의 부분 집합), `app`은 값입니다. 진입 파일의 문장은 async 함수 하나가 되고, `bootstrap()`과 그것이 부르는 함수는 평범한 함수이며, `NestFactory.create()`와 애플리케이션의 메서드는 코드가 부르는 그 자리에서 실행됩니다. 그래서 `app`을 받는 헬퍼, 그것을 돌려주는 `createApp()`, `try` 안에서 대입하는 `let app`, `if`, 반복문, `bootstrap().then(() => ...)`, 어떤 값이든 받는 `app.listen(port, host, callback)`, 시작할 때 계산한 CORS 옵션이 동작합니다. `useGlobal*()`, `setGlobalPrefix()`, `enableShutdownHooks()`는 빌드할 때 고정되며, 그런 호출은 소스 순서대로 정확히 한 번 실행되어야 하고 아니면 그 호출을 짚어 시작이 실패합니다. Express의 설정, 바디 파서, `rawBody`, `useStaticAssets()`, 애플리케이션 자체의 로거, helmet과 cookie-parser를 포함한 `app.use()` 미들웨어도 지원합니다. [전체 목록](./compatibility#bootstrap)을 참고하세요. 부트스트랩 코드의 진단은 문장마다 보고됩니다.
 
@@ -225,7 +225,7 @@ error[NU0006]: `process.argv` is not supported: the binary is started with its o
 ```
 
 
-`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, 다른 HTTP 어댑터(`new FastifyAdapter()`), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `dotenv.config()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), Swagger 설정(`SwaggerModule.setup()`, `DocumentBuilder`: 아직 문서를 제공하지 않으며 M16에서 만듭니다. `@nestjs/swagger`의 데코레이터는 M10부터 지원).
+`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, 다른 HTTP 어댑터(`new FastifyAdapter()`), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `dotenv.config()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), 그리고 M16부터는 빌드가 계산할 수 없는 Swagger 설정 형태(시작할 때 계산한 인자, 읽거나 바꾸는 문서, 함수 옵션. [Swagger 설정](./packages#swagger-setup) 자체는 M16부터 지원하며, `main`에 있고 아직 배포 전).
 
 `NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, M15부터 어느 값이든 받는 `bodyParser`와 `rawBody`, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다(`4582fe2` 기준).
 
@@ -315,11 +315,9 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
   --> src/app.module.ts:35:48
 ```
 
-`@nestjs/swagger`(M10, 0.4.0부터)의 데코레이터는 클래스를 정의할 때 인자를 실행하므로 그 인자를 확인하고, `nest-cli.json`의 컴파일러 플러그인도 확인합니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger`의 결과입니다(`d09acd1` 기준, 14개 중 4개, `help` 줄은 생략).
+`@nestjs/swagger`(M10, 0.4.0부터)의 데코레이터는 클래스를 정의할 때 인자를 실행하므로 그 인자를 확인하고, `nest-cli.json`의 컴파일러 플러그인도 확인합니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger`의 결과입니다(`56d7118` 기준, 11개 중 3개, `help` 줄은 생략. M16부터 그 `@nestjs/swagger` 플러그인 항목은 받아들입니다).
 
 ```txt
-error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
-  --> nest-cli.json:6:7
 error[NU0010]: the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce
   --> nest-cli.json:7:17
 error[NU0010]: `@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here
@@ -328,7 +326,7 @@ error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nest
   --> src/cats.controller.ts:13:10
 ```
 
-컴파일러 플러그인은 tsc나 webpack 빌더에서 모두 진단합니다. 이 빌더들은 플러그인 코드를 출력 JavaScript에 넣기 때문입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 빌드가 받아들입니다.
+`@nestjs/swagger`의 것을 뺀 컴파일러 플러그인은 tsc나 webpack 빌더에서 모두 진단합니다. 이 빌더들은 플러그인 코드를 출력 JavaScript에 넣기 때문입니다. M16부터 빌드는 tsc 빌더에서 `nest build`처럼 `@nestjs/swagger` 플러그인으로 애플리케이션을 내보냅니다(webpack이나 tsconfig `paths`에서는 여전히 `NU0010`). swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 빌드가 받아들입니다.
 
 0.5.0(M11)부터 swagger 인자는 축약 속성, 객체 리터럴 spread, 리터럴 인덱스의 배열 요소, 정규식의 `source`와 `flags`, 원시값의 `+`, 배열 리터럴 `const`의 spread를 거쳐 리터럴 값을 읽어도 됩니다([패키지](./packages#nestjs-swagger)). 그 이웃 형태는 위치와 함께 남습니다. 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/swagger-values`에서(`6ddc6c5`, 열 개 중 세 개, `help` 줄 생략):
 
@@ -368,12 +366,12 @@ error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does
   --> src/app.module.ts:28:7
 ```
 
-**설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략).
+**설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략, `@nestjs/core` 줄은 `56d7118`의 범위).
 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.6.2 <13.0.0
+error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0
   --> src/main.ts:5:21
 error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0
   --> src/main.ts:5:21

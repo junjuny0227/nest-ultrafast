@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열두 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열세 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(`main`, 아직 배포 전) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -14,36 +14,39 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | 보내는 것 없음: 연결되지 않은 상태로 재현 |
-| `@nestjs/swagger` | `>=12.1.3 <13.0.0` | 없음: 데코레이터는 메타데이터만 기록하고, 빌드는 이를 빼고 만듭니다 |
+| `@nestjs/swagger` | `>=12.1.2 <13.0.0`(M16부터, 전에는 `>=12.1.3`) | 실행 시에는 없음: 데코레이터는 메타데이터만 기록하고, M16부터 빌드가 설치된 패키지를 실행해 `SwaggerModule.setup()`이 제공하는 것을 swagger-ui-dist의 파일까지 계산합니다 |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0`(jws와 jwa는 jsonwebtoken 자신의 범위를 따름) |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`. 전략 `passport-jwt` `>=4.0.1 <5.0.0`(`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`)과 `passport-local` `>=1.0.0 <2.0.0`(`passport-strategy` `>=1.0.0 <2.0.0`) |
 | `@nestjs/typeorm` | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` 또는 `>=1.1.3 <2.0.0`(둘이 다른 곳에서 바이너리는 설치된 메이저를 따름), `pg` `>=8.21.0 <9.0.0`(바이너리가 node-pg 8.23.1처럼 Postgres와 직접 통신) |
 | `@prisma/client` | 정확히 `7.10.1` | `prisma`와 생성된 클라이언트도 정확히 7.10.1(`clientVersion` 7.10.1, 엔진 `d1b3f37`), `@prisma/adapter-pg` 정확히 7.10.1, `pg` `>=8.21.0 <9.0.0`(바이너리가 Prisma의 쿼리 컴파일러를 실행하고, adapter-pg와 node-pg처럼 Postgres와 직접 통신) |
 | `helmet` | `>=8.0.0 <9.0.0` | 실행 시에는 없음: 빌드가 설치된 helmet을 애플리케이션의 옵션으로 실행하고, 바이너리는 그것이 설정하는 헤더를 재생합니다(M15, 0.9.0부터) |
 | `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0`(포팅, M15, 0.9.0부터) |
+| `@nestjs/platform-express`를 통한 multer | `>=12.5.0 <13.0.0` | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0`, `type-is` `>=1.6.18 <2.0.0`, `media-typer` `>=0.3.0 <0.4.0`(포팅, M16, 아직 배포 전) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
 ## 버전 정책 {#version-policy}
 
-**테스트한 버전부터 다음 메이저 전까지**(오너 결정. 0.2.1부터). 패키지 지원은 한 버전을 기준으로 작성하고 차등 테스트합니다. 그 버전이 범위의 하한이고, 범위는 다음 메이저 전까지(포함하지 않음)입니다. 0.x 패키지는 semver상 0.x의 마이너가 호환성을 깰 수 있으므로 다음 마이너 전까지입니다. 지원이 실행하고 재현하는 패키지도 Node가 로드하는 곳에서 찾아 같은 방식으로 확인하며, [Nest 코어](./compatibility#what-the-behavior-is-compared-against)(`>=12.6.2 <13.0.0`)도 마찬가지입니다. 하한보다 낮은 버전은 비교한 적이 없고, 다음 메이저는 호환성을 깨는 변경을 알리는 곳입니다. 둘 다, 그리고 모든 프리릴리스(`13.0.0-beta.1`)는 다르게 응답할 수도 있는 바이너리를 만드는 대신 패키지를 사용하는 곳에서 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다.
+**테스트한 버전부터 다음 메이저 전까지**(오너 결정. 0.2.1부터). 패키지 지원은 한 버전을 기준으로 작성하고 차등 테스트합니다. 그 버전이 범위의 하한이고, 범위는 다음 메이저 전까지(포함하지 않음)입니다. 0.x 패키지는 semver상 0.x의 마이너가 호환성을 깰 수 있으므로 다음 마이너 전까지입니다. 지원이 실행하고 재현하는 패키지도 Node가 로드하는 곳에서 찾아 같은 방식으로 확인하며, [Nest 코어](./compatibility#what-the-behavior-is-compared-against)(M16부터 `>=12.5.0 <13.0.0`, 0.9.0은 `>=12.6.2`)도 마찬가지입니다. 하한보다 낮은 버전은 비교한 적이 없고, 다음 메이저는 호환성을 깨는 변경을 알리는 곳입니다. 둘 다, 그리고 모든 프리릴리스(`13.0.0-beta.1`)는 다르게 응답할 수도 있는 바이너리를 만드는 대신 패키지를 사용하는 곳에서 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다.
 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:9:5
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.3 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.2 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0, @nestjs/typeorm >=12.0.3 <13.0.0, typeorm >=0.3.31 <0.4.0 or >=1.1.3 <2.0.0, @prisma/client 7.10.1, @nestjs/platform-express >=12.5.0 <13.0.0
 ```
 
-(테스트 픽스처 `unsupported-packages`에서 설치된 `@nestjs/serve-static`을 12.0.0으로 바꿔 `6ddc6c5`에서 실행한 출력입니다.)
+(테스트 픽스처 `unsupported-packages`에서 설치된 `@nestjs/serve-static`을 12.0.0으로 바꿔 `6ddc6c5`에서 실행한 출력입니다. help 줄은 `56d7118`의 프론트엔드가 쓰는 그대로입니다.)
 
 **범위 안의 새 버전은 매일 차등 테스트합니다.** [drift 워크플로](./verification#the-drift-workflow)가 lockfile 없이 모든 범위의 최신 버전을 설치하고 두 빌드 모드로 차등 테스트를 실행합니다. 다르게 응답하는 릴리스가 나오면 그날 워크플로가 실패합니다. 그러면 새 동작을 지원하거나, 그 릴리스 아래로 상한을 낮춥니다.
+
+**M16부터의 하한: Nest 12.5.0과 `@nestjs/swagger` 12.1.2.** e-invoice-eu가 설치하는 릴리스입니다. 범위 안의 릴리스가 서브셋 애플리케이션의 동작을 바꿨다면 그 수정 버전과 함께 적어 둡니다(`frontend/lib/versions.mjs`의 `FIXED_IN`). 바이너리는 수정한 릴리스처럼 동작하고, 그보다 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 짚는 위치 표시 진단이 됩니다. 거부하는 것은 둘입니다. `@nestjs/core` 12.6.1 전에서 `/`로 끝나는 `app.setGlobalPrefix()`의 `exclude` 항목, `@nestjs/swagger` 12.1.3 전에서 throw하는 `getSchemaPath()`/`refs()` 인자입니다. `@nestjs/platform-express` 12.6.1·12.7.0과 `@nestjs/common` 12.7.0의 multer 차이는 설치된 릴리스대로 재현하고, Swagger 가드의 메서드 검사는 빌드할 때 설치된 릴리스에서 읽습니다. drift 워크플로의 **`floor` 작업**은 매일 네 하한 릴리스에서 차등 테스트 전체를 두 모드로 실행합니다. 수정 전 릴리스 때문에만 거부된 앱은 이름을 밝혀 빼므로, 그 밖의 차이는 모두 작업을 실패시킵니다(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 끝 슬래시 항목 때문에 거부).
 
 **정확히 고정한 두 개: `mime-types` 3.0.2와 `mime-db` 1.54.0.** 런타임의 Content-Type 표가 이 둘에서 생성되고, 새 `mime-db`는 차등 테스트가 요청하지 않는 확장자의 타입을 바꿉니다. 그래서 다른 버전은 옛 타입으로 응답하는 대신 빌드를 실패시킵니다(drift 워크플로도 릴리스 당일 실패합니다). 갱신은 표를 다시 생성하고 고정 버전을 옮기는 것입니다.
 
 **Prisma의 정확한 고정: `@prisma/client`, `prisma`, `@prisma/adapter-pg` 7.10.1**(M14부터). 바이너리는 7.10.1 클라이언트가 싣는 엔진 하나(`d1b3f37`)의 쿼리 컴파일러와 그 클라이언트 TypeScript의 포팅을 링크하고, Prisma는 릴리스마다 자기 엔진을 싣습니다. 그래서 빌드는 생성된 클라이언트의 버전과 엔진 해시도 확인합니다. 더 새로운 7.x는 새 고정을 뜻합니다.
 
 ::: warning 0.2.0에서 바뀐 점
-0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다.
+0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다(M16부터는 12.5.0 이상).
 :::
 
 범위는 `@nestjs/observe`가 먼저 가졌습니다(0.2.0). `nest new`는 `^0.3.0`을 쓰고 Observe는 90일 동안 35번 릴리스됐으므로, 정확한 버전에 고정하면 새로 만든 앱이 릴리스 며칠 뒤마다 모두 실패했습니다. drift 워크플로 말고도, 재현하는 것은 매번 실행하는 `difftest/observe.mjs`와, push마다·매일 최신 `@nestjs/cli` 12.x로 새 앱을 만드는 CI 워크플로가 비교합니다.
@@ -134,9 +137,21 @@ export class AppModule {}
 
 **인자**는 Node가 로드하는 모든 파일에서 클래스를 정의할 때 실행되므로 빌드가 그 자리에서 확인합니다. 리터럴, 객체와 배열 리터럴, 원시값의 템플릿, 함수(호출하지 않음), 그때 이미 있는 모듈 수준 값, enum·클래스·namespace import·객체 리터럴 `const`의 프로퍼티, `getSchemaPath()`, `refs()`, `Object.values()`/`Object.keys()`를 받아들입니다. 그 밖의 것, 나중에 선언되거나 순환 import 뒤에 있는 값, 그리고 `@nestjs/swagger`가 throw하거나 경고하는 형태(객체를 받은 `@ApiTags()`, `x-`로 시작하지 않는 `@ApiExtension()` 키, 객체 리터럴이 아닌 `@ApiResponse()` 옵션, 함수 `enum`)는 [`NU0010`](./diagnostics#nu0010)입니다.
 
-**컴파일러 플러그인.** tsc나 webpack 빌더에서 `nest-cli.json`의 `@nestjs/swagger` 플러그인은 클래스를 정의하는 동안 실행되는 코드를 더합니다(각 DTO 필드의 초기화식을 `default`로, enum과 응답 타입을 선언한 파일의 `require()`). 빌드는 이를 재현하지 않으므로 플러그인 항목에서 `NU0010`입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 받아들입니다. 다른 플러그인도 tsc와 webpack에서는 모두 `NU0010`입니다.
+**컴파일러 플러그인.** tsc나 webpack 빌더에서 `nest-cli.json`의 `@nestjs/swagger` 플러그인은 클래스를 정의하는 동안 실행되는 코드를 더합니다(각 DTO 필드의 초기화식을 `default`로, enum과 응답 타입을 선언한 파일의 `require()`). M16부터 빌드는 tsc 빌더에서 이를 재현합니다. `nest build`처럼 플러그인으로 애플리케이션을 내보내고, 그 출력이 파일을 불러오는 순서대로 읽습니다. webpack, tsconfig `paths`, 또는 `@nestjs/swagger/plugin`이라고 쓴 경우는 여전히 플러그인 항목에서 `NU0010`입니다. swc 빌더에서는 플러그인이 `metadata.ts`만 만들므로 받아들입니다. 다른 플러그인도 tsc와 webpack에서는 모두 `NU0010`입니다.
 
-**아직 지원하지 않는 것:** `main.ts`의 `SwaggerModule.setup()`과 `DocumentBuilder`([`NU0006`](./diagnostics#nu0006): OpenAPI 문서를 제공하지 않으므로 `/api`는 Nest의 404), 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것.
+### Swagger 설정 {#swagger-setup}
+
+M16부터(`main`, 아직 배포 전). `SwaggerModule.setup()`이 제공하는 것은 요청이 아니라 애플리케이션 코드가 정하므로 빌드가 계산합니다. tsc 빌더의 `nest build`처럼 애플리케이션을 내보내고, `NestFactory.create(AppModule, { preview: true })`로 그 모듈을 Node에서 실행하며(프로바이더를 만들지 않고 훅도 실행하지 않음), 애플리케이션 자체의 `DocumentBuilder` 체인, `createDocument()`, `setup()`을 부릅니다. `setup()`의 각 라우트가 응답하는 것(UI 페이지, `swagger-ui-init.js`, JSON과 YAML 문서), swagger-ui-dist의 기본 파일에 404로 응답하는 가드, 그리고 zstd 프레임 하나에 담은 swagger-ui-dist의 파일을 보관합니다. 실행은 두 번 하고, 둘이 다르면 빌드가 거부합니다. 바이너리는 응답을 Nest의 헤더와 함께, 파일은 `useStaticAssets()`와 같은 `send` 포팅으로 제공합니다(304, 206, 416, `HEAD`). `if` 안의 `setup()`은 시작할 때 코드가 거기에 닿을 때만 제공합니다.
+
+```ts
+const config = new DocumentBuilder().setTitle('Cats').addBearerAuth().build();
+const document = SwaggerModule.createDocument(app, config, { extraModels: [Owner] });
+SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs/openapi.json' });
+```
+
+파일만큼 크기가 늡니다. `setup()` 하나를 넣은 `hello-world`는 엔진 모드에서 12,587,680바이트 대신 14,343,920바이트, `--native`로는 1,917,344바이트 대신 3,973,088바이트였습니다(swagger-ui-dist 5.35.0, 파일 32개 12,467,151바이트를 1,699,148바이트로 압축, `8b6ce48`, Apple M5). zstd 압축 때문에 `check`와 `build`에는 Node.js 22.15 이상이 필요합니다. `difftest/apps/swagger-setup`(케이스 63개)과 공식 샘플 `sample-11-swagger`(22개)가 두 모드에서 실제 Nest와 일치하고, `swagger-setup`은 하한 버전에서도 일치합니다. 이렇게 만든 이유와 버린 대안은 [동작 원리](./how-it-works#swagger-setup)에 있습니다.
+
+**아직 지원하지 않는 것:** 시작할 때 계산한 `DocumentBuilder` 인자(`process.env`, `package.json`에서 읽은 버전, 문자열의 `+`), 변수에 담아 둔 `DocumentBuilder`, 애플리케이션이 읽거나 바꾸거나 헬퍼가 돌려주는 문서, 함수 옵션(`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, 파라미터가 있는 경로, setup의 swc·webpack 빌더와 tsconfig `paths`([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)). 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것. 파일의 `ETag`와 `Last-Modified`는 빌드한 머신의 swagger-ui-dist 것입니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
 
 **0.5.0(M11)부터** 인자 검사는 Node가 클래스를 정의할 때 평가하는 그대로 리터럴 값을 더 멀리 따라갑니다. 객체 리터럴의 축약 속성을 거친 읽기(`EXAMPLES = { INDUSTRY }`, import와 `export *` 배럴을 거쳐도 됨)나 객체 리터럴 spread를 거친 읽기, 리터럴 인덱스로 고른 배열 리터럴의 요소, 정규식 `const`의 `source`와 `flags`, 문자열·숫자·불리언의 `+`, 배열 리터럴 `const`의 spread(`enum: [...ROLES]`)입니다. spread는 내장 배열 이터레이터가 바뀌지 않았고 그 `const` 배열이 정의 뒤에 바뀌지 않는다고 가정합니다. 그 이웃 형태는 정확한 메시지와 함께 여전히 [`NU0010`](./diagnostics#nu0010)입니다(`+`의 객체나 `bigint` 피연산자, `Set`이나 문자열의 spread, 정규식의 다른 속성, spread 뒤나 빈 자리의 인덱스).
 
@@ -253,6 +268,19 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 **아직 지원하지 않는 것:** `cookieParser(secret, options)`(cookie의 `decode`, [`NU0006`](./diagnostics#nu0006))와 `res.cookie(name, value, { signed: true })`로 쿠키에 서명하기.
 
 `difftest/apps/middleware`가 평범한, 따옴표 친, 잘못 이스케이프한, 중복된, 정수 키, `__proto__`, `j:`, 서명된, 변조된, 다른 시크릿의, ASCII가 아닌 쿠키를 두 모드 모두 확인합니다.
+
+## multer {#multer}
+
+M16부터(`main`, 아직 배포 전). `@nestjs/platform-express`를 통한 파일 업로드이며, multer 2.5.0, busboy 1.6.0, append-field를 포팅했습니다. 요청의 multipart 본문은 busboy가 파싱하는 그대로 파싱하고(경계, 헤더 블록, `filename*`, latin1 이름, 모든 제한과 잘림), multer의 제한과 오류를 적용하며, `req.body`는 append-field가 만드는 그대로 만들고, 오류 응답은 Nest의 것입니다(413 `File too large`, 400, 415, busboy의 500). 파일은 multer의 메모리 스토리지처럼 메모리에 둡니다.
+
+- `@UseInterceptors()` 안의 `FileInterceptor(name, options?)`, `FilesInterceptor(name, maxCount?, options?)`, `FileFieldsInterceptor([{ name, maxCount }], options?)`, `AnyFilesInterceptor(options?)`, `NoFilesInterceptor(options?)`. 옵션은 리터럴입니다: `limits`(`NaN`, `Infinity`, 빌드가 계산하는 `const`도 가능), `preservePath`, `defParamCharset`, `defCharset`, `storage: memoryStorage()`
+- `MulterModule.register(options)`, `MulterModule.registerAsync({ imports, inject, useFactory })`(e-invoice-eu의 형태, 주입받은 서비스 위의 팩토리), `MulterModule` 단독
+- 파이프와 함께 쓰는 `@UploadedFile()`(`req.file`)과 `@UploadedFiles()`(`req.files`)
+- 클래스로, `new ParseFilePipe({ validators, fileIsRequired, errorHttpStatusCode })`로, 또는 `new ParseFilePipeBuilder()...build()`로 쓰는 `ParseFilePipe`와 `MaxFileSizeValidator`, `FileTypeValidator({ fileType, skipMagicNumbersValidation: true })`
+
+범위 안의 릴리스끼리 다르며(`@nestjs/platform-express` 12.6.1은 `__proto__` 필드 이름을 거부하고 `NaN` 제한을 기본값으로 바꾸며, 12.7.0은 필드 중첩 깊이를 32에서 5로 낮춤. `@nestjs/common` 12.7.0은 파일을 필드별로 검증), 바이너리는 설치된 릴리스를 따릅니다. `crates/nest-ultrafast-runtime/tests/multer.rs`가 본문 3,607개로 busboy의 이벤트와 바이트를 Node와, 요청 2,400개로 multer를 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0, 12.7.2의 Nest와 비교합니다. `difftest/apps/multer`(케이스 82개)와 공식 샘플 `sample-29-file-upload`(16개)는 두 모드에서 일치합니다.
+
+**아직 지원하지 않는 것:** `dest`와 스토리지 엔진(`diskStorage()`, multer-s3: 파일을 쓰거나 애플리케이션을 다시 부름), `fileFilter`, 시작할 때 계산한 `limits`, 파일의 바이트를 읽는 `FileTypeValidator`(file-type 패키지. 이것 때문에 `29-file-upload` 자체는 여전히 거부됨), 정규식 `fileType`, `@UseInterceptors()` 밖의 인터셉터([`NU0003`](./diagnostics#nu0003), [`NU0010`](./diagnostics#nu0010)). Node에서 결과가 소켓 읽기가 나뉘는 방식에 달린 몇몇 잘못된 본문은 [알려진 차이](./compatibility#behavior-that-is-not-reproduced)입니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

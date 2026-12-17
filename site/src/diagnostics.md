@@ -10,7 +10,7 @@ When an application uses something nest-ultrafast cannot translate, `nest-ultraf
 ```txt
 error[NU0003]: `@Next` is not supported yet
   --> src/cats.controller.ts:20:9
-   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ValidationPipe or a pipe class of the application
+   = help: nest-ultrafast translates `@Param`, `@Query`, `@Body`, `@Headers`, `@Req`, `@Res`, `@UploadedFile`, `@UploadedFiles` and decorators made with `createParamDecorator()`, with ParseIntPipe, ParseFloatPipe, ParseBoolPipe, ParseUUIDPipe, ParseFilePipe, ValidationPipe or a pipe class of the application
 error: could not translate /path/to/app (9 errors)
 ```
 
@@ -181,7 +181,7 @@ Since 0.3.0, the forms real apps use are supported too, each compared with real 
 - **`app.get()`** before `listen()`: `app.get(ConfigService)` (also with type arguments) with `get` and `getOrThrow` (nested keys, defaults, `{ infer: true }`), and `app.get(SomeService)` of a class the app provides, whose synchronous methods run on the instance the controllers get.
 - **Nest's `Logger`**: `new Logger()` and `new Logger(context)` in the entry file or the bootstrap, their `log`/`error`/`warn`/`debug`/`verbose`/`fatal` lines and the static `Logger.*` ones; the `logger` option (an array of levels, `true`, `false`), `bufferLogs`, `app.useLogger(false | levels | new Logger(ctx))`, `app.flushLogs()` and `NEST_LOG_LEVEL`. The lines go to stderr in the binary's own form ([known differences](./compatibility#behavior-that-is-not-reproduced)).
 - **CORS**: `app.enableCors()`, `app.enableCors(options)` and the `cors` option of `NestFactory.create()`, with the `cors` middleware's own semantics (2.8.6): `origin` as `'*'`, a string, `true` or an array of strings, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`, each known at build time.
-- **Create options**: `abortOnError` and `bufferLogs` with either value; a global prefix computed at build time from literals and `const`s.
+- **Create options**: `abortOnError` and `bufferLogs` with either value (since M16, on `main` and not released yet, `abortOnError` behaves as Nest's ExceptionsZone: a throw in `create()` or in a synchronous method of the application ends the start with status 1 and the buffered lines flushed, without the `.catch()` handler, or, under `false`, reaches the application; a `try` around a call the binary would refuse at startup under `false` is an `NU0006`); a global prefix computed at build time from literals and `const`s.
 
 **Since 0.9.0 (M15), the bootstrap is application code.** A bootstrap the forms above do not describe is translated like any other code of the application (the subset of [`NU0004`](#nu0004)), and `app` is a value: the entry file's statements become one async function, `bootstrap()` and the functions it calls are ordinary functions, and `NestFactory.create()` and the methods of the application run where the code calls them. So a helper that takes `app`, `createApp()` returning it, `let app` assigned in a `try`, `if`, loops, `bootstrap().then(() => ...)`, `app.listen(port, host, callback)` with any value and CORS options computed at startup work; `useGlobal*()`, `setGlobalPrefix()` and `enableShutdownHooks()` stay fixed at build, and each such call must run exactly once, in source order, or the start fails naming it. Express's settings, body parsers, `rawBody` and `useStaticAssets()`, the application's own logger, and `app.use()` middleware with helmet and cookie-parser are supported too: [the full list](./compatibility#bootstrap). Diagnostics of bootstrap code are reported statement by statement.
 
@@ -224,7 +224,7 @@ error[NU0006]: `process.argv` is not supported: the binary is started with its o
   --> src/main.ts:14:20
 ```
 
-`rawBody: true` is accepted since M15. Also diagnosed, each with its reason: a `.catch()` handler that does not end with `process.exit()`, other HTTP adapters (`new FastifyAdapter()`), a second `NestFactory.create()`, Sentry and OpenTelemetry setup, undici's `setGlobalDispatcher()`, worker threads and cluster, `dotenv.config()`, `app.get(Logger)` (real Nest throws there too), a logger of another package (`useLogger(app.get(PinoLogger))`), a logger object as the `logger` option and the application's logger with `bufferLogs` in several modules (Nest's `InstanceLoader` order), a `ConsoleLogger` subclass, `useGlobalFilters()`, other Express settings, middleware of other packages (compression, express-rate-limit, morgan, pino), `next()` that is not the last thing a middleware does, a middleware a call returns, `httpsOptions` (the binary serves HTTP only), and Swagger setup (`SwaggerModule.setup()`, `DocumentBuilder`: the document is not served yet, M16; the decorators of `@nestjs/swagger` are supported since M10).
+`rawBody: true` is accepted since M15. Also diagnosed, each with its reason: a `.catch()` handler that does not end with `process.exit()`, other HTTP adapters (`new FastifyAdapter()`), a second `NestFactory.create()`, Sentry and OpenTelemetry setup, undici's `setGlobalDispatcher()`, worker threads and cluster, `dotenv.config()`, `app.get(Logger)` (real Nest throws there too), a logger of another package (`useLogger(app.get(PinoLogger))`), a logger object as the `logger` option and the application's logger with `bufferLogs` in several modules (Nest's `InstanceLoader` order), a `ConsoleLogger` subclass, `useGlobalFilters()`, other Express settings, middleware of other packages (compression, express-rate-limit, morgan, pino), `next()` that is not the last thing a middleware does, a middleware a call returns, `httpsOptions` (the binary serves HTTP only), and, since M16, the Swagger setup forms the build cannot compute (arguments computed at startup, the document read or changed, function options; [Swagger setup](./packages#swagger-setup) itself is supported since M16, on `main` and not released yet).
 
 `NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, since M15 `bodyParser` and `rawBody` with either value, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` (at `4582fe2`):
 
@@ -314,11 +314,9 @@ error[NU0010]: `stores` is not supported yet: nest-ultrafast reproduces the in-m
   --> src/app.module.ts:35:48
 ```
 
-For `@nestjs/swagger` (M10, since 0.4.0), whose decorators run their arguments when the class is defined, and for the compiler plugins in `nest-cli.json`; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` (at `d09acd1`, four of its fourteen, `help` lines left out):
+For `@nestjs/swagger` (M10, since 0.4.0), whose decorators run their arguments when the class is defined, and for the compiler plugins in `nest-cli.json`; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-swagger` (at `56d7118`, 3 of its 11, `help` lines left out; since M16 its `@nestjs/swagger` plugin entry is accepted):
 
 ```txt
-error[NU0010]: the compiler plugin of @nestjs/swagger is not supported: with the tsc builder it adds code that runs while classes are defined (each DTO field's initializer as `default`, `require()` of the files that declare enums and response types), which the build does not reproduce
-  --> nest-cli.json:6:7
 error[NU0010]: the compiler plugin `@nestjs/graphql` is not supported: with the tsc builder it rewrites the JavaScript that `nest build` emits, which the build does not reproduce
   --> nest-cli.json:7:17
 error[NU0010]: `@ApiProperty()`: `CONFIG.docs!` could be `null` or `undefined` when this decorator runs: nest-ultrafast reads properties of enums, classes, namespace imports and object literal `const`s here
@@ -327,7 +325,7 @@ error[NU0010]: `@ApiTags()` takes tag names (strings) here: for an object, @nest
   --> src/cats.controller.ts:13:10
 ```
 
-Every compiler plugin is diagnosed with the tsc or webpack builder, which runs it into the emitted JavaScript; with the swc builder the plugin only writes `metadata.ts`, and the build accepts it.
+Every compiler plugin but `@nestjs/swagger`'s is diagnosed with the tsc or webpack builder, which runs it into the emitted JavaScript; since M16 the build emits the application with `@nestjs/swagger`'s plugin under the tsc builder as `nest build` does (under webpack or with tsconfig `paths` it stays `NU0010`); with the swc builder the plugin only writes `metadata.ts`, and the build accepts it.
 
 Since 0.5.0 (M11) the swagger arguments may also read literal values through shorthand properties, spreads of object literals, array elements at a literal index, a regular expression's `source` and `flags`, `+` of primitives and spreads of array-literal `const`s ([packages](./packages#nestjs-swagger)). Their neighbours stay located; from the fixture `crates/nest-ultrafast-cli/tests/fixtures/swagger-values` (at `6ddc6c5`, three of its ten, `help` lines left out):
 
@@ -367,12 +365,12 @@ error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does
   --> src/app.module.ts:28:7
 ```
 
-**The installed version.** Each supported package, the packages it runs, and Nest core accept the version they were difftested against up to the next major (for a 0.x package, the next minor); a newer version inside that range is difftested daily by the [drift workflow](./verification#the-drift-workflow). Anything older, a next major or a prerelease fails where it is used: a package at its call, Nest core (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`) at `NestFactory.create()`, class-validator and class-transformer at `new ValidationPipe()` (class-transformer also at `ClassSerializerInterceptor`). The ranges: [packages](./packages#version-policy), [Nest core](./compatibility#what-the-behavior-is-compared-against). From test apps with one installed `package.json` changed, each the only error of its app (the `help` lines left out):
+**The installed version.** Each supported package, the packages it runs, and Nest core accept the version they were difftested against up to the next major (for a 0.x package, the next minor); a newer version inside that range is difftested daily by the [drift workflow](./verification#the-drift-workflow). Anything older, a next major or a prerelease fails where it is used: a package at its call, Nest core (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`) at `NestFactory.create()`, class-validator and class-transformer at `new ValidationPipe()` (class-transformer also at `ClassSerializerInterceptor`). The ranges: [packages](./packages#version-policy), [Nest core](./compatibility#what-the-behavior-is-compared-against). From test apps with one installed `package.json` changed, each the only error of its app (the `help` lines left out; the `@nestjs/core` line with the range of `56d7118`):
 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.6.2 <13.0.0
+error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0
   --> src/main.ts:5:21
 error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0
   --> src/main.ts:5:21
