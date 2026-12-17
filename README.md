@@ -472,7 +472,8 @@ It costs a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after 
 calls Prisma also compiles Prisma's query compiler crates (the runtime's `prisma` feature,
 which the build turns on only for such an app): a cold release build of `hello-world`'s
 generated project took 18 s without the feature and 65 s with it (Apple M5, other builds
-running beside it, at `1cd787d`).
+running beside it, at `1cd787d`). Since M16b the same holds for file-type's detector (the
+`file-type` feature, on only for an app whose `FileTypeValidator` reads the file's bytes).
 
 ```sh
 ./target/debug/nest-ultrafast build --native --app difftest/apps/hello-world

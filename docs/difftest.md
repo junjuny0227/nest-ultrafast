@@ -1225,8 +1225,9 @@ tests, in the job that caches each difftest app's generated cargo project:
 2. `cargo fmt --all -- --check`
 3. `cargo clippy --workspace --all-targets --locked -- -D warnings`
 4. `cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked`:
-   the runtime without its `prisma` feature, as `--native` compiles it for an app that
-   does not use Prisma (since M14).
+   the runtime without its `prisma` and `file-type` features, as `--native` compiles it
+   for an app that does not use Prisma (since M14) or a byte-reading `FileTypeValidator`
+   (since M16b).
 5. `cargo test --workspace --locked`
 6. `node --test corpus/real/test.mjs`: the real-app corpus harness's own tests and
    negative controls, on copies of `difftest/apps/hello-world`, with no network (the 42
