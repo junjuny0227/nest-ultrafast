@@ -161,11 +161,13 @@ Property names that a JavaScript prototype provides (`toString`, `constructor`, 
 Modules are `@Module()` classes with `imports`, `providers`, `controllers` and `exports`; providers are `@Injectable()` classes, `APP_*` enhancers or custom providers; imports are modules or dynamic modules of the application (see [Modules](./overview/modules)).
 
 ```txt
-error[NU0005]: dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)
-  --> src/app.module.ts:7:5
+error[NU0005]: dynamic modules of packages are not supported yet (`ScheduleModule.forRoot()`)
+  --> src/app.module.ts:108:5
 error[NU0005]: `durable` in a custom provider is not supported yet
   --> src/app.module.ts:7:62
 ```
+
+(The first from `check` of the real app idenplane, whose `@nestjs/schedule` nest-ultrafast does not support yet; the second from the `unsupported` fixture of `crates/nest-ultrafast-cli/tests`.)
 
 After resolving the modules, the build also reports what only the resolution can say, for example a value injected where the code calls methods (`useValue: mockService` for a class type). Since M11 a factory may take class instances: a parameter typed with a class (`(config: ConfigService) => ...`) gets the instance `inject` names and may call its methods; an instance given to a parameter the factory reads as a value, or a value given to one whose methods it calls, is reported here.
 

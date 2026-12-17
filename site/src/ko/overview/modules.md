@@ -62,7 +62,7 @@ error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerServ
 
 | 구문 | 코드 |
 | --- | --- |
-| 지원하지 않는 패키지의 동적 모듈(`TypeOrmModule.forRoot()`, `JwtModule.register()` 등) | [NU0005](../diagnostics#nu0005) |
+| 지원하지 않는 패키지의 동적 모듈(`ScheduleModule.forRoot()`, `ThrottlerModule.forRootAsync()` 등) | [NU0005](../diagnostics#nu0005) |
 | 애플리케이션의 비동기 동적 모듈, `ConfigurableModuleBuilder` | [NU0005](../diagnostics#nu0005) |
 | 지원하는 패키지의 `forRootAsync()` / `registerAsync()` | [NU0010](../diagnostics#nu0010) |
 | `imports` 안의 스프레드 | [NU0005](../diagnostics#nu0005) |

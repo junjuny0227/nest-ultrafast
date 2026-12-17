@@ -161,11 +161,13 @@ JavaScript 프로토타입이 제공하는 프로퍼티 이름(`toString`, `cons
 모듈은 `imports`, `providers`, `controllers`, `exports`를 가진 `@Module()` 클래스이고, 프로바이더는 `@Injectable()` 클래스, `APP_*` enhancer, 커스텀 프로바이더이며, imports는 모듈이나 애플리케이션의 동적 모듈입니다([모듈](./overview/modules) 참고).
 
 ```txt
-error[NU0005]: dynamic modules of packages are not supported yet (`TypeOrmModule.forRoot()`)
-  --> src/app.module.ts:7:5
+error[NU0005]: dynamic modules of packages are not supported yet (`ScheduleModule.forRoot()`)
+  --> src/app.module.ts:108:5
 error[NU0005]: `durable` in a custom provider is not supported yet
   --> src/app.module.ts:7:62
 ```
+
+(첫 줄은 nest-ultrafast가 아직 지원하지 않는 `@nestjs/schedule`을 쓰는 실제 앱 idenplane의 `check` 결과이고, 둘째 줄은 `crates/nest-ultrafast-cli/tests`의 `unsupported` 픽스처에서 나온 것입니다.)
 
 모듈을 해석한 뒤에는 해석 결과만 알 수 있는 것도 보고합니다. 예를 들어 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`)입니다. M11부터 팩토리는 클래스 인스턴스를 받을 수 있습니다. 클래스로 타입을 붙인 파라미터(`(config: ConfigService) => ...`)는 `inject`가 지정한 인스턴스를 받아 그 메서드를 부를 수 있습니다. 팩토리가 값으로 읽는 파라미터에 인스턴스가 오거나, 메서드를 부르는 파라미터에 값이 오면 여기서 보고합니다.
 

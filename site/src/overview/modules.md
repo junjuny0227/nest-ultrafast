@@ -62,7 +62,7 @@ error[NU0009]: Nest can't resolve dependencies of the CatsController (LoggerServ
 
 | Construct | Code |
 | --- | --- |
-| Dynamic modules of packages without support (`TypeOrmModule.forRoot()`, `JwtModule.register()`, ...) | [NU0005](../diagnostics#nu0005) |
+| Dynamic modules of packages without support (`ScheduleModule.forRoot()`, `ThrottlerModule.forRootAsync()`, ...) | [NU0005](../diagnostics#nu0005) |
 | Async dynamic modules of the application, `ConfigurableModuleBuilder` | [NU0005](../diagnostics#nu0005) |
 | `forRootAsync()` / `registerAsync()` of a supported package | [NU0010](../diagnostics#nu0010) |
 | Spread elements in `imports` | [NU0005](../diagnostics#nu0005) |
