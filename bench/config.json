@@ -1,5 +1,5 @@
 {
-  "comment": "Input of bench/run.mjs. Each route is sent unchanged to all three builds of the app; `status` is the status every response must have (checked before and during the load). See bench/README.md.",
+  "comment": "Input of bench/run.mjs. `suites.db` (the default) holds apps on PostgreSQL, `suites.http` the apps without a database (`--suite http`). Each route is sent unchanged to all three builds of the app; `status` is the status every response must have (checked before and during the load); `mask` ([regex, replacement] pairs) masks clock values in the body before the builds' answers are compared. A `db` app takes its seed and variables from difftest/cases/<cases>.db.json and .env.json; `pool` states its connection pool (the app's own code, the same in all three builds). The first route is also the readiness route of the startup measurement. See bench/README.md.",
   "load": {
     "connections": 50,
     "warmupSeconds": 2,
@@ -8,73 +8,198 @@
   "repeats": 3,
   "startups": 10,
   "port": 4300,
-  "apps": [
-    {
-      "name": "hello-world",
-      "source": "difftest/apps/hello-world",
-      "routes": [
-        { "name": "GET / (string)", "method": "GET", "path": "/", "status": 200 },
-        { "name": "GET /info (JSON object)", "method": "GET", "path": "/info", "status": 200 }
-      ]
-    },
-    {
-      "name": "params",
-      "source": "difftest/apps/params",
-      "routes": [
-        { "name": "GET /users/:id/posts/:postId (@Param, ParseIntPipe)", "method": "GET", "path": "/users/42/posts/7", "status": 200 },
+  "suites": {
+    "db": {
+      "apps": [
         {
-          "name": "POST /body (JSON body echo)",
-          "method": "POST",
-          "path": "/body",
-          "headers": { "content-type": "application/json" },
-          "body": "{\"id\":7,\"title\":\"benchmark\",\"done\":false,\"tags\":[\"a\",\"b\",\"c\"],\"owner\":{\"name\":\"ann\",\"roles\":[\"admin\",\"reader\"]},\"ratio\":0.25,\"note\":null}",
-          "status": 201
-        }
-      ]
-    },
-    {
-      "name": "pipeline",
-      "source": "difftest/apps/pipeline",
-      "routes": [
-        { "name": "GET /items (3 guards, 3 interceptors)", "method": "GET", "path": "/items", "status": 200 },
-        {
-          "name": "POST /items (admin, ValidationPipe 400)",
-          "method": "POST",
-          "path": "/items",
-          "headers": { "content-type": "application/json", "x-user": "ann", "x-role": "admin" },
-          "body": "{\"qty\":0,\"code\":\"x\",\"gift\":\"yes\",\"price\":-2}",
-          "status": 400
-        }
-      ]
-    },
-    {
-      "name": "01-cats-app",
-      "corpus": "01-cats-app",
-      "edits": [
-        {
-          "file": "src/main.ts",
-          "from": "app.listen(3000)",
-          "to": "app.listen(process.env.PORT ?? 3000)",
-          "why": "the sample listens on the fixed port 3000; the benchmark runs on its own port"
+          "name": "orm-prisma-relations",
+          "source": "difftest/apps/orm-prisma-relations",
+          "db": true,
+          "pool": "10 connections (PrismaPg max, edited from 1)",
+          "edits": [
+            {
+              "file": "src/prisma.service.ts",
+              "from": "max: 1 })",
+              "to": "max: 10 })",
+              "why": "the difftest app keeps one pooled connection so its statement log is stable; the benchmark uses node-pg's default pool of 10, as the TypeORM apps do (all three builds run the edited code)"
+            }
+          ],
+          "routes": [
+            {
+              "name": "GET /workspaces/:id/members (findMany, include user)",
+              "method": "GET",
+              "path": "/workspaces/o1/members",
+              "status": 200
+            },
+            {
+              "name": "GET /boards/:id (findUnique, nested project, organization, members, files)",
+              "method": "GET",
+              "path": "/boards/1",
+              "status": 200
+            }
+          ]
         },
         {
-          "file": "tsconfig.json",
-          "from": "\"vitest/globals\"",
-          "to": "\"vitest/globals\", \"node\"",
-          "why": "the types of `process` (the sample's own devDependency @types/node), which the first edit uses"
-        }
-      ],
-      "routes": [
-        { "name": "GET /cats/:id (custom ParseIntPipe, 2 interceptors)", "method": "GET", "path": "/cats/1", "status": 200 },
+          "name": "orm-typeorm-qb",
+          "source": "difftest/apps/orm-typeorm-qb",
+          "db": true,
+          "pool": "10 connections (node-pg default; TypeORM sets none)",
+          "routes": [
+            {
+              "name": "GET /qb/articles/by-category/:id (query builder inner join)",
+              "method": "GET",
+              "path": "/qb/articles/by-category/1",
+              "status": 200
+            },
+            {
+              "name": "GET /qb/blogs/paged (left join, getManyAndCount)",
+              "method": "GET",
+              "path": "/qb/blogs/paged",
+              "status": 200
+            }
+          ]
+        },
         {
-          "name": "POST /cats (RolesGuard 403)",
-          "method": "POST",
-          "path": "/cats",
-          "headers": { "content-type": "application/json" },
-          "body": "{\"name\":\"Tom\",\"age\":3,\"breed\":\"tabby\"}",
-          "status": 403
+          "name": "orm-typeorm-write",
+          "source": "difftest/apps/orm-typeorm-write",
+          "db": true,
+          "pool": "10 connections (node-pg default; TypeORM sets none)",
+          "routes": [
+            {
+              "name": "GET /notes (find, ordered list)",
+              "method": "GET",
+              "path": "/notes",
+              "status": 200
+            },
+            {
+              "name": "PUT /notes/:id/vote (findOneBy + save: UPDATE)",
+              "method": "PUT",
+              "path": "/notes/1/vote",
+              "status": 200
+            },
+            {
+              "name": "POST /notes (save(create()): INSERT ... RETURNING)",
+              "method": "POST",
+              "path": "/notes",
+              "headers": {
+                "content-type": "application/json"
+              },
+              "body": "{\"title\":\"Bench\",\"body\":\"b\",\"votes\":2}",
+              "status": 201,
+              "mask": [
+                [
+                  "\"(createdAt|updatedAt)\":\"[+-]?[0-9]{4,6}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\.[0-9]{3}Z\"",
+                  "\"$1\":\"<now>\""
+                ]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "http": {
+      "apps": [
+        {
+          "name": "hello-world",
+          "source": "difftest/apps/hello-world",
+          "routes": [
+            {
+              "name": "GET / (string)",
+              "method": "GET",
+              "path": "/",
+              "status": 200
+            },
+            {
+              "name": "GET /info (JSON object)",
+              "method": "GET",
+              "path": "/info",
+              "status": 200
+            }
+          ]
+        },
+        {
+          "name": "params",
+          "source": "difftest/apps/params",
+          "routes": [
+            {
+              "name": "GET /users/:id/posts/:postId (@Param, ParseIntPipe)",
+              "method": "GET",
+              "path": "/users/42/posts/7",
+              "status": 200
+            },
+            {
+              "name": "POST /body (JSON body echo)",
+              "method": "POST",
+              "path": "/body",
+              "headers": {
+                "content-type": "application/json"
+              },
+              "body": "{\"id\":7,\"title\":\"benchmark\",\"done\":false,\"tags\":[\"a\",\"b\",\"c\"],\"owner\":{\"name\":\"ann\",\"roles\":[\"admin\",\"reader\"]},\"ratio\":0.25,\"note\":null}",
+              "status": 201
+            }
+          ]
+        },
+        {
+          "name": "pipeline",
+          "source": "difftest/apps/pipeline",
+          "routes": [
+            {
+              "name": "GET /items (3 guards, 3 interceptors)",
+              "method": "GET",
+              "path": "/items",
+              "status": 200
+            },
+            {
+              "name": "POST /items (admin, ValidationPipe 400)",
+              "method": "POST",
+              "path": "/items",
+              "headers": {
+                "content-type": "application/json",
+                "x-user": "ann",
+                "x-role": "admin"
+              },
+              "body": "{\"qty\":0,\"code\":\"x\",\"gift\":\"yes\",\"price\":-2}",
+              "status": 400
+            }
+          ]
+        },
+        {
+          "name": "01-cats-app",
+          "corpus": "01-cats-app",
+          "edits": [
+            {
+              "file": "src/main.ts",
+              "from": "app.listen(3000)",
+              "to": "app.listen(process.env.PORT ?? 3000)",
+              "why": "the sample listens on the fixed port 3000; the benchmark runs on its own port"
+            },
+            {
+              "file": "tsconfig.json",
+              "from": "\"vitest/globals\"",
+              "to": "\"vitest/globals\", \"node\"",
+              "why": "the types of `process` (the sample's own devDependency @types/node), which the first edit uses"
+            }
+          ],
+          "routes": [
+            {
+              "name": "GET /cats/:id (custom ParseIntPipe, 2 interceptors)",
+              "method": "GET",
+              "path": "/cats/1",
+              "status": 200
+            },
+            {
+              "name": "POST /cats (RolesGuard 403)",
+              "method": "POST",
+              "path": "/cats",
+              "headers": {
+                "content-type": "application/json"
+              },
+              "body": "{\"name\":\"Tom\",\"age\":3,\"breed\":\"tabby\"}",
+              "status": 403
+            }
+          ]
         }
       ]
     }
-  ]
+  }
 }
