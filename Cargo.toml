@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 # The lowest rustc that builds the workspace with Cargo.lock, Prisma's query compiler
 # included (measured by bisecting 1.88..1.97: 1.88 fails in uuid 1.29.3).
