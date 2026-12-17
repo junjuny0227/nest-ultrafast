@@ -22,7 +22,10 @@ jobs:
   check:
     name: tests, rustfmt, clippy, native-mode difftest
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # About 32 minutes with a warm cache. A Cargo.lock change starts the cache over (its key),
+    # and a run cut off by the limit never saves one, so the limit keeps room for a cold run
+    # (65 apps compiled from scratch: about 45 to 50 minutes).
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
 
