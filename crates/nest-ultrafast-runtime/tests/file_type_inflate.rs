@@ -9,6 +9,8 @@
 //! Needs `node` on PATH (run it under Node 26.15.0 and 22.24.0) and the repository's
 //! `node_modules` (@tokenizer/inflate 0.6.1).
 
+#![cfg(feature = "file-type")]
+
 use std::process::Command;
 
 use nest_ultrafast_runtime::packages::file_type::{InflateError, decompress_deflate_raw};

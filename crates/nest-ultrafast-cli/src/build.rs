@@ -165,7 +165,8 @@ pub(crate) fn render_report(app: &Path, found: &[diagnostics::Diagnostic]) -> St
 
 /// The generated cargo project. The runtime's default features are off: only those the
 /// program needs are on (`runtime_features`), so a native application that does not
-/// use Prisma never compiles Prisma's query compiler. `blob` (the Swagger UI files'
+/// use Prisma never compiles Prisma's query compiler (nor one without a byte-reading
+/// FileTypeValidator file-type's detector). `blob` (the Swagger UI files'
 /// zstd frame) is `src/assets.zst`, which `main.rs` includes.
 fn write_project(project: &Path, main_rs: &str, features: &[&str], blob: &[u8]) -> Result<()> {
     let runtime = paths::runtime_crate()?;

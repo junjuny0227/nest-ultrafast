@@ -43,6 +43,7 @@ pub mod cache_manager;
 pub mod config;
 pub mod cookie_parser;
 pub mod event_emitter;
+#[cfg(feature = "file-type")]
 pub mod file_type;
 pub mod jwt;
 pub mod multer;

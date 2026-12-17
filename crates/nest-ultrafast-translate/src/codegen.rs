@@ -58,8 +58,10 @@ struct Names {
 
 /// The optional features of `nest-ultrafast-runtime` that the generated project needs:
 /// `prisma` when the program calls Prisma's runtime support (`Op::Package` of a
-/// `prisma.*` function). The native backend leaves every other feature off, so an
-/// application that does not use Prisma never compiles Prisma's query compiler.
+/// `prisma.*` function), `file-type` when a `ParseFilePipe` has a `FileTypeValidator`
+/// that reads the file's bytes. The native backend leaves every other feature off, so an
+/// application that does not use Prisma never compiles Prisma's query compiler, and one
+/// without such a validator never compiles file-type's detector and inflater.
 pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
     let mut prisma = false;
     for function in &program.functions {
@@ -73,7 +75,22 @@ pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
             visit(&closure.code, &mut find);
         }
     }
-    if prisma { vec!["prisma"] } else { Vec::new() }
+    // A FileTypeValidator that reads the file's bytes (not `skipMagicNumbersValidation`)
+    // needs the runtime's file-type detector.
+    let file_type = program.routes.iter().flat_map(|route| &route.params).flat_map(|param| &param.pipes).any(|pipe| {
+        matches!(pipe, lir::Enhancer::ParseFilePipe { options } if options.validators.iter().any(|validator| matches!(
+            validator,
+            lir::FileValidator::FileType { skip_magic_numbers_validation: false, .. }
+        )))
+    });
+    let mut features = Vec::new();
+    if prisma {
+        features.push("prisma");
+    }
+    if file_type {
+        features.push("file-type");
+    }
+    features
 }
 
 /// Every instruction of `code`, nested blocks included (closures are separate).

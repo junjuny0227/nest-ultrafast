@@ -11,9 +11,24 @@
 use crate::{
     Thrown, Value,
     js::{self, JsString},
-    packages::file_type,
     pipeline,
 };
+
+/// `(await fileTypeFromBuffer(bytes))?.mime`. Without the `file-type` feature (a native
+/// build whose program has no FileTypeValidator reading the bytes, see the translator's
+/// `runtime_features`) this is never reached; reaching it anyway is a refusal, not a
+/// silent "not detected".
+#[cfg(feature = "file-type")]
+fn detect(bytes: &[u8]) -> Result<Option<&'static str>, Thrown> {
+    Ok(crate::packages::file_type::detect(bytes))
+}
+
+#[cfg(not(feature = "file-type"))]
+fn detect(_bytes: &[u8]) -> Result<Option<&'static str>, Thrown> {
+    Err(Thrown::unsupported(
+        "FileTypeValidator in a build without the file-type detector".to_owned(),
+    ))
+}
 
 /// One validator of the pipe.
 #[derive(Clone, Debug, PartialEq)]
@@ -225,7 +240,11 @@ fn is_valid(
             }
             // `(await fileTypeFromBuffer(file.buffer))?.mime`: a value that is not a Buffer
             // makes it throw, which is read as nothing detected.
-            match js::node::bytes_of(&buffer).and_then(|bytes| file_type::detect(&bytes)) {
+            let detected = match js::node::bytes_of(&buffer) {
+                Some(bytes) => detect(&bytes)?,
+                None => None,
+            };
+            match detected {
                 Some(mime) => {
                     if *override_mime_type {
                         js::set(file, "mimetype", Value::str(mime))?;

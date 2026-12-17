@@ -31,7 +31,7 @@ serde_json = { workspace = true, optional = true }
 libc = { version = "0.2", optional = true }
 # file-type's ZIP entries (`packages::file_type`): raw inflate. MIT OR Zlib OR Apache-2.0,
 # used under MIT/Apache-2.0; checked against Node's zlib by `tests/file_type_inflate.rs`.
-miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"] }
+miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"], optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
@@ -41,7 +41,7 @@ serde_json.workspace = true
 # application that does not use Prisma, so its cargo build never compiles
 # prisma-engines (`nest-ultrafast-cli`'s `build.rs`).
 [features]
-default = ["prisma"]
+default = ["prisma", "file-type"]
 prisma = [
     "dep:query-compiler",
     "dep:psl",
@@ -52,4 +52,9 @@ prisma = [
     "dep:serde_json",
     "dep:libc",
 ]
+# file-type 22.3.0 (`packages::file_type`, FileTypeValidator reading a file's bytes). On
+# by default and always in the prebuilt engine; the native backend turns it on only for an
+# application with such a validator (`runtime_features`), so other native builds skip
+# compiling the detector and its inflater.
+file-type = ["dep:miniz_oxide"]
 
