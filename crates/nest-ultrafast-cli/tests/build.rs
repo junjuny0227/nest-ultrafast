@@ -707,7 +707,7 @@ fn unsupported_request_and_response_forms_fail_the_build_with_every_location() {
         (
             "NU0004",
             "src/files.controller.ts:57:14",
-            "`res.send()` of binary data is not supported yet",
+            "`res.send()` of binary data other than a `Buffer` is not supported yet",
         ),
         (
             "NU0004",

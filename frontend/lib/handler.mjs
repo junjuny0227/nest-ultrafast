@@ -2029,10 +2029,12 @@ class Compiler {
   libraryOf(declaration) {
     const file = declaration?.getSourceFile();
     if (!file?.isDeclarationFile || this.program.isSourceFileDefaultLibrary(file)) return null;
-    const name = file.fileName.split('\\').join('/');
-    if (name.includes('/node_modules/@types/node/')) return null;
     const owner = declaringPackage(file.fileName);
-    return owner ? `the package ${owner}` : null;
+    // Type packages, Nest itself, the packages nest-ultrafast supports parts of (their
+    // other calls keep the subset's messages) and Prisma's generated clients are not
+    // named as a library the build does not read.
+    if (!owner || /^(@types\/|@nestjs\/|@prisma\/|prisma-client|\.prisma)/.test(owner) || LIBRARY_EXCLUDED.has(owner)) return null;
+    return `the package ${owner}`;
   }
 
   /** Declared by the TypeScript default library (`NaN`, `String`, `JSON`, ...). */
@@ -3509,6 +3511,9 @@ export const reflectedStringKeys = [];
 /** Classes created with `new` in translated code: declaration -> IR id, in first-use order. */
 const entityIds = new Map();
 const usedEntityIds = new Set();
+
+/** Packages nest-ultrafast reads or ports parts of (see `libraryOf`). */
+const LIBRARY_EXCLUDED = new Set(['rxjs', 'typeorm', 'express', 'jsonwebtoken', 'passport', 'passport-jwt', 'passport-local', 'multer', 'helmet', 'cookie-parser', 'body-parser', 'class-validator', 'class-transformer', 'reflect-metadata', 'cache-manager', 'eventemitter2', 'pg']);
 
 /** The `name` of the nearest package.json above a file, or null. */
 function declaringPackage(fileName) {

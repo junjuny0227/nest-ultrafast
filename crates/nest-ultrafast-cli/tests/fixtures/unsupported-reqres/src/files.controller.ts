@@ -54,7 +54,7 @@ export class FilesController {
 
   @Get('buffer')
   buffer(@Res() res: Response) {
-    res.send(Buffer.from('x'));
+    res.send(new Uint16Array([1]));
   }
 
   @Get('chained')
