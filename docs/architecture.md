@@ -1676,6 +1676,12 @@ validator's options cross the frontend, the IR and the LIR.
   right after `isValid()` of the same file, so `is_valid` returns it with the verdict
   instead (`Detected::{Unset, Null, Mime}`). IR 30 / LIR 24 carry the validator's
   `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and `overrideMimeType`.
+- **A cargo feature, like `prisma`.** The detector and `miniz_oxide` are behind the
+  runtime's default feature `file-type`: the engine always has it, and a `--native` build
+  turns it on only when a `ParseFilePipe` has a `FileTypeValidator` that reads the bytes
+  (`translate::runtime_features`). Compiled into every native app, they had added 8 to
+  15 s to each app's build in CI (65 apps: the native difftest job ran past its 45-minute
+  limit). Without the feature the call is a refusal, never a silent "not detected".
 
 The proof is `tests/file_type.rs`: file-type 22.3.0 in Node beside `detect()` on 92,543
 inputs, every signature placement taken from the source's syntax tree with its
