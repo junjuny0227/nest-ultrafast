@@ -418,6 +418,16 @@ Node runs once.
   exact error text (V8's `TypeError` messages of proxy-addr, bytes, body-parser) for every
   input, and treating every refusal as a plain rejection (as until M16) ran the
   application's `.catch()` handler where Nest exits with status 1.
+  The runtime never ends the process itself: the teardown is a value, `Thrown::Exit(1)`
+  (`boot::exit`), that no `catch` and no `finally` of the application handles (like a
+  refusal, `catchable()` is false in the VM and in native code); from then on the
+  microtask queue and the waits for I/O stop (`boot::exiting`), as Node runs no
+  JavaScript after `process.exit()`, and the binary's entry point (`boot::finish`, the
+  statement form's `main()`, `App::run`) exits with the status. Rejected: calling
+  `process::exit` inside the runtime, which ended any process that ran the library
+  (a unit test of a failed `NestFactory.create()` killed the whole test binary) and kept
+  the outcome out of the types; and an exit flag alone, without a value travelling up,
+  which would let the rest of the throwing code run.
 - **Failed starts.** A rejection of the entry function is Node's unhandled rejection
   (status 1), or what the `.catch()` handler does.
 
