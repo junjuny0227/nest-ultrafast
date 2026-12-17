@@ -23,8 +23,9 @@
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
 //      NU0010 allowed), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
 //      observe.mjs, startup.mjs and logs.mjs, then `cargo test -p nest-ultrafast-runtime
-//      --test serve_static --test config --test jwt` (the runtime's ports of send,
-//      mime-types, dotenv, es-toolkit, jsonwebtoken and ms against the installed packages).
+//      --test serve_static --test config --test jwt --test file_type --test file_type_inflate`
+//      (the runtime's ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms and
+//      file-type with its strtok3/token-types/@tokenizer/inflate against the installed packages).
 //   5. Below a fixing release (versions.mjs `FIXED_IN`, e.g. `--pin`s at the floors), an
 //      app that the check refuses only with that fix's diagnostics, which name the
 //      installed release, is refused as the policy promises: its cases and the scripts
@@ -46,7 +47,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { PACKAGES } from '../../frontend/lib/packages/index.mjs';
-import { CLASS_SERIALIZER, FIXED_IN, NEST_CORE, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
+import { CLASS_SERIALIZER, FILE_TYPE_VALIDATOR, FIXED_IN, NEST_CORE, VALIDATION_PIPE, installedBefore, readVersion, resolvePackageDir, versionMatches } from '../../frontend/lib/versions.mjs';
 import { generatePrisma } from '../../difftest/lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -64,6 +65,7 @@ function registries() {
     ['Nest core', NEST_CORE],
     ['ValidationPipe', VALIDATION_PIPE],
     ['ClassSerializerInterceptor', CLASS_SERIALIZER],
+    ['FileTypeValidator', FILE_TYPE_VALIDATOR],
     ...PACKAGES.map((pkg) => [pkg.specifier, pkg]),
   ];
 }
@@ -399,7 +401,7 @@ async function main() {
       }
     }
     console.log('\n== the runtime\'s ports of npm code against the installed packages');
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', '--test', 'file_type', '--test', 'file_type_inflate'];
     steps.push({ label: `cargo ${test.join(' ')}`, ok: sh('cargo', test, work).status === 0 });
   } catch (error) {
     steps.push({ label: `stopped: ${error.message}`, ok: false });
