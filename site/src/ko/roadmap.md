@@ -132,11 +132,19 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 **라이브러리 문제.** 읽기 전용 스파이크가 `@e-invoice-eu/core`를 애플리케이션 코드로 컴파일해 봤습니다. 프론트엔드를 두 군데 조금 고치면 컴파일되지만, 그 위에서 실행되는 라우트는 없고 시작조차 못 합니다. 시작할 때 ajv 검증기를 만들기 때문입니다(ajv 2,434줄과 `new Function`으로 생성한 검증기 9개). 소스에 매핑하면 e-invoice-eu는 진단 32개에서 52개가 되고, 새로 생긴 28개 중 25개가 언어 공백 하나(`new`로 만든 클래스의 메서드)입니다. 라이브러리의 모든 함수를 컴파일하면 거기서 268개가 나옵니다(언어 197개, 하한으로 npm 호출 48개). npm JavaScript 자체를 컴파일하는 것도 안 됩니다. Node가 실행한 함수 1,554개 중 194개(12%)만 깨끗이 컴파일됩니다. 다른 곳에서의 이득도 작습니다(xlsx, pdf-lib, jsonpath-plus를 import하는 다른 코퍼스 앱은 없고, ajv는 3개, js-yaml은 6개). 그래서 지금은 e-invoice-eu를 위한 패키지 포팅을 하지 않습니다. 라이브러리가 쓰는 언어 기능(`new`로 만든 클래스의 메서드: 앱 9개에 진단 674개, 계산된 키: 17개에 386개, RegExp: 15개에 140개, 클래스 값: 19개에 90개)은 코퍼스 수치대로 코어 백로그에 들어가고, 그것들이 들어오면 라이브러리를 다시 측정합니다(스파이크 추정: 시작과 라우트 7개까지 마일스톤 2~3개).
 
+## M16b: 파일의 바이트를 읽는 `FileTypeValidator` {#m16b}
+
+공식 샘플 `29-file-upload`의 마지막 블로커이며, 소유자가 정한 순서에서 M17 전의 일입니다. `main`에서 완료했고 아직 배포 전입니다.
+
+59. **file-type 22.3.0의 `fileTypeFromBuffer()`를 런타임에 Rust로 포팅**(약 2,700줄): file-type의 순서와 특이 동작을 그대로 둔 감지기(0으로 채운 4,100바이트 샘플, BOM이나 ID3 태그 뒤의 재시작, TIFF·PNG·EBML·ASF 순회, 32,769바이트 위치의 ISO 9660), 상수 mime인 gzip, 그리고 `miniz_oxide` 압축 해제기 위의 @tokenizer/inflate 0.6.1 ZIP 리더. 입력 92,543개로 Node의 file-type과, 압축 해제기는 deflate 스트림 150,000개로 비교했고 Node 26과 22에서 차이가 없습니다([동작 방식](./how-it-works#file-types-from-the-bytes)).
+60. **`skipMagicNumbersValidation`이 없는 `FileTypeValidator`**(`multer`, `sample-29-file-upload`): 감지한 타입, `fallbackToMimetype`, `overrideMimeType`(핸들러가 감지한 타입을 봄), `errorMessage`와 Nest의 메시지, 그리고 좁은 형태의 정규식 `fileType`(플래그 없는 리터럴로, 글자, 숫자, `-`, `_`, 공백, `.`, `\/`, `\.`, 대안, 그리고 그 양 끝의 `^`나 `$`). file-type은 지원하는 모든 `@nestjs/common`이 고정하는 버전인 정확히 22.3.0만 받아들입니다([패키지](./packages#version-policy)). IR 30 / LIR 24.
+61. **`29-file-upload`가 코드 변경 없이 `check`를 통과합니다**: `7394b20`에서 샘플 39개 중 11개이며, 포트 말고는 샘플 소스 그대로인 그 사본이 일치합니다(20/20). 차등 테스트는 두 모드에서 앱 65개 4708/4708 케이스입니다(`6102550` 기준). 엔진은 66,736바이트 늘었습니다. 측정한 실제 앱 중 `FileTypeValidator`를 쓰는 앱이 없어 실제 앱 코퍼스는 다시 측정하지 않았습니다.
+
 ## 다음 {#next}
 
-소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(10개가 `check` 통과)를 향합니다.
+소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(11개가 `check` 통과)를 향합니다.
 
-- **M17 전에**: 파일의 바이트를 읽는 `FileTypeValidator`(file-type 패키지 포팅, ZIP·gzip 리더를 포함해 약 3,300줄). `29-file-upload`의 마지막 블로커입니다. 그다음 데이터베이스를 쓰는 앱(Postgres 위의 Prisma와 TypeORM)으로 벤치마크를 다시 합니다. `374c06a`에서 측정했습니다([벤치마크](./benchmarks)).
+- **M17 전에**: 완료. 파일의 바이트를 읽는 `FileTypeValidator`는 [M16b](#m16b)이고(`main`, 아직 배포 전), 데이터베이스를 쓰는 앱(Postgres 위의 Prisma와 TypeORM)의 벤치마크는 `374c06a`에서 측정했습니다([벤치마크](./benchmarks)).
 - **M17: `@nestjs/schedule`과 `@nestjs/throttler`**, 가장 많은 앱을 막는 패키지(24개, 18개).
 
 그 밖에 열려 있는 것: **HTTP 계층**(Node는 받아들이고 hyper는 거부하는 요청 대상 바이트, 즉 원시 `<`, `>`, 경로의 백틱, 쿼리의 `"`는 라우팅되지 않고 빈 `400`을 받습니다: [호환성](./compatibility)); **M16이 남긴 것**(애플리케이션 코드로서의 `ConfigModule.forRoot()`의 `validate`, `operationIdFactory` 같은 순수한 Swagger 옵션 함수, `@nestjs/swagger/plugin` 표기, `+`로 이은 `DocumentBuilder` 인자, tsconfig `paths`, 헬퍼가 돌려주는 문서, multer의 `fileFilter`와 스토리지 엔진), **M15가 남긴 부트스트랩 형태**(`logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거는 Nest의 `InstanceLoader` 순서가 필요함, `ConsoleLogger`를 상속하는 로거, **예외 필터**와 `enableVersioning()`, `process.on()`, express-rate-limit, compression, helmet 9), **Prisma 6**(6.19.3의 openclockwork와 이제 orderrestro. Prisma 6의 Rust 엔진 전체를 두 번째로, 더 크게 넣어야 하므로, 그때까지 그런 앱은 Prisma 7.10.1로 옮겨야 합니다), **TypeORM 잔여 항목**(M14 기준 46곳, 그중 45곳이 scrape-dojo: 설정이 고를 수 있는 sql.js·MySQL 옵션, 컬럼 `transformer`, `DataSource.getRepository()`. 호출할 때만 거부되는 것: 엔티티와 함께 읽는 관계, cascade), **정규식**과 **Node I/O**(`node:fs`, `fetch`), **값싼 인증 잔여 항목**(passport-anonymous, 여러 전략의 `AuthGuard([...])`, 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류), **M5가 남긴 것**(세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너).

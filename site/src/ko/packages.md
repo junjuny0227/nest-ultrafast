@@ -21,7 +21,7 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@prisma/client` | 정확히 `7.10.1` | `prisma`와 생성된 클라이언트도 정확히 7.10.1(`clientVersion` 7.10.1, 엔진 `d1b3f37`), `@prisma/adapter-pg` 정확히 7.10.1, `pg` `>=8.21.0 <9.0.0`(바이너리가 Prisma의 쿼리 컴파일러를 실행하고, adapter-pg와 node-pg처럼 Postgres와 직접 통신) |
 | `helmet` | `>=8.0.0 <9.0.0` | 실행 시에는 없음: 빌드가 설치된 helmet을 애플리케이션의 옵션으로 실행하고, 바이너리는 그것이 설정하는 헤더를 재생합니다(M15, 0.9.0부터) |
 | `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0`(포팅, M15, 0.9.0부터) |
-| `@nestjs/platform-express`를 통한 multer | `>=12.5.0 <13.0.0` | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0`, `type-is` `>=1.6.18 <2.0.0`, `media-typer` `>=0.3.0 <0.4.0`(포팅, M16, 0.10.0부터) |
+| `@nestjs/platform-express`를 통한 multer | `>=12.5.0 <13.0.0` | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0`, `type-is` `>=1.6.18 <2.0.0`, `media-typer` `>=0.3.0 <0.4.0`(포팅, M16, 0.10.0부터). `FileTypeValidator`가 파일의 바이트를 읽을 때(M16b)는 `file-type` 정확히 22.3.0과 `strtok3` `>=10.8.0 <11.0.0`, `token-types` `>=6.2.0 <7.0.0`, `@borewit/text-codec` `>=0.2.3 <0.3.0`, `@tokenizer/inflate` `>=0.6.1 <0.7.0`, `uint8array-extras` `>=1.6.0 <2.0.0`(포팅) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -44,6 +44,8 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 **정확히 고정한 두 개: `mime-types` 3.0.2와 `mime-db` 1.54.0.** 런타임의 Content-Type 표가 이 둘에서 생성되고, 새 `mime-db`는 차등 테스트가 요청하지 않는 확장자의 타입을 바꿉니다. 그래서 다른 버전은 옛 타입으로 응답하는 대신 빌드를 실패시킵니다(drift 워크플로도 릴리스 당일 실패합니다). 갱신은 표를 다시 생성하고 고정 버전을 옮기는 것입니다.
 
 **Prisma의 정확한 고정: `@prisma/client`, `prisma`, `@prisma/adapter-pg` 7.10.1**(M14부터). 바이너리는 7.10.1 클라이언트가 싣는 엔진 하나(`d1b3f37`)의 쿼리 컴파일러와 그 클라이언트 TypeScript의 포팅을 링크하고, Prisma는 릴리스마다 자기 엔진을 싣습니다. 그래서 빌드는 생성된 클라이언트의 버전과 엔진 해시도 확인합니다. 더 새로운 7.x는 새 고정을 뜻합니다.
+
+**file-type의 정확한 고정: 22.3.0**(M16b부터, `main`). `FileTypeValidator`가 파일의 바이트를 읽을 때 `@nestjs/common`이 불러오는 file-type은 22.3.0이어야 합니다. mime-db와 같은 이유입니다. file-type은 늘어나는 시그니처 표이고, 마이너마다 감지하는 것이 바뀝니다(22.2.0은 `caf`와 `dff`를 더함). 범위로 받으면 더 새로운 file-type에서 바이너리는 그 버전이 더한 형식에서만 다르게 답하는데, 그런 파일을 올리는 차등 테스트 케이스는 없습니다. 지금은 비용도 없습니다. 지원하는 모든 `@nestjs/common`(12.5.0~12.7.2)이 스스로 file-type 22.3.0을 정확히 고정합니다. 그 고정을 바꾸는 나중 릴리스는 검증기에서 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시키고, drift 워크플로도 그날 실패합니다. file-type이 실행하는 것(strtok3, token-types, @borewit/text-codec, @tokenizer/inflate, uint8array-extras)은 보통의 범위입니다. 포팅의 오라클 테스트는 npm 최신 strtok3 10.10.1과 token-types 6.2.1에서도 통과했고, drift 워크플로가 매일 범위 안의 최신 버전으로 실행합니다.
 
 ::: warning 0.2.0에서 바뀐 점
 0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다(M16부터는 12.5.0 이상).
@@ -277,10 +279,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 - `MulterModule.register(options)`, `MulterModule.registerAsync({ imports, inject, useFactory })`(e-invoice-eu의 형태, 주입받은 서비스 위의 팩토리), `MulterModule` 단독
 - 파이프와 함께 쓰는 `@UploadedFile()`(`req.file`)과 `@UploadedFiles()`(`req.files`)
 - 클래스로, `new ParseFilePipe({ validators, fileIsRequired, errorHttpStatusCode })`로, 또는 `new ParseFilePipeBuilder()...build()`로 쓰는 `ParseFilePipe`와 `MaxFileSizeValidator`, `FileTypeValidator({ fileType, skipMagicNumbersValidation: true })`
+- M16b부터(`main`, 아직 배포 전) `skipMagicNumbersValidation`이 없는 `FileTypeValidator`: file-type 22.3.0이 파일의 바이트로 감지하는 타입([방식](./how-it-works#file-types-from-the-bytes)). `fallbackToMimetype`, `overrideMimeType`(핸들러와 뒤의 검증기가 감지한 타입을 봄), `errorMessage`, 그리고 감지된 타입, 감지 실패, 대체에 대한 Nest의 메시지. `fileType`은 플래그 없는 정규식 리터럴도 되며(직접 또는 `const`를 통해), 글자, 숫자, `-`, `_`, 공백, `.`, `\/`, `\.`, `|`로 이루어지고 `^`나 `$`는 대안의 양 끝에만 옵니다(`/^image\//`).
 
-범위 안의 릴리스끼리 다르며(`@nestjs/platform-express` 12.6.1은 `__proto__` 필드 이름을 거부하고 `NaN` 제한을 기본값으로 바꾸며, 12.7.0은 필드 중첩 깊이를 32에서 5로 낮춤. `@nestjs/common` 12.7.0은 파일을 필드별로 검증), 바이너리는 설치된 릴리스를 따릅니다. `crates/nest-ultrafast-runtime/tests/multer.rs`가 본문 3,607개로 busboy의 이벤트와 바이트를 Node와, 요청 2,400개로 multer를 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0, 12.7.2의 Nest와 비교합니다. `difftest/apps/multer`(케이스 82개)와 공식 샘플 `sample-29-file-upload`(16개)는 두 모드에서 일치합니다.
+범위 안의 릴리스끼리 다르며(`@nestjs/platform-express` 12.6.1은 `__proto__` 필드 이름을 거부하고 `NaN` 제한을 기본값으로 바꾸며, 12.7.0은 필드 중첩 깊이를 32에서 5로 낮춤. `@nestjs/common` 12.7.0은 파일을 필드별로 검증), 바이너리는 설치된 릴리스를 따릅니다. `crates/nest-ultrafast-runtime/tests/multer.rs`가 본문 3,607개로 busboy의 이벤트와 바이트를 Node와, 요청 2,400개로 multer를 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0, 12.7.2의 Nest와 비교합니다. `difftest/apps/multer`(케이스 109개)와 공식 샘플 `sample-29-file-upload`(20개. M16b부터 포트 말고는 소스 그대로)는 두 모드에서 일치하고, M16b부터 `tests/file_type.rs`가 감지기를 입력 92,543개로 Node의 file-type과, `tests/file_type_inflate.rs`가 압축 해제기를 deflate 스트림 150,000개로 비교하며 Node 26과 22에서 차이가 없습니다.
 
-**아직 지원하지 않는 것:** `dest`와 스토리지 엔진(`diskStorage()`, multer-s3: 파일을 쓰거나 애플리케이션을 다시 부름), `fileFilter`, 시작할 때 계산한 `limits`, 파일의 바이트를 읽는 `FileTypeValidator`(file-type 패키지. 이것 때문에 `29-file-upload` 자체는 여전히 거부됨), 정규식 `fileType`, `@UseInterceptors()` 밖의 인터셉터([`NU0003`](./diagnostics#nu0003), [`NU0010`](./diagnostics#nu0010)). Node에서 결과가 소켓 읽기가 나뉘는 방식에 달린 몇몇 잘못된 본문은 [알려진 차이](./compatibility#behavior-that-is-not-reproduced)입니다.
+**아직 지원하지 않는 것:** `dest`와 스토리지 엔진(`diskStorage()`, multer-s3: 파일을 쓰거나 애플리케이션을 다시 부름), `fileFilter`, 시작할 때 계산한 `limits`, 플래그, 그룹, 문자 클래스나 다른 이스케이프가 있는 정규식 `fileType`, 22.3.0이 아닌 file-type, `@UseInterceptors()` 밖의 인터셉터([`NU0003`](./diagnostics#nu0003), [`NU0010`](./diagnostics#nu0010)). Node에서 결과가 소켓 읽기가 나뉘는 방식에 달린 몇몇 잘못된 본문은 [알려진 차이](./compatibility#behavior-that-is-not-reproduced)입니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 
