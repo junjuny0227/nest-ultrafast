@@ -24,6 +24,7 @@ const PAGES = {
   packages: 'packages',
   verification: 'verification',
   bench: 'benchmarks',
+  features: 'features',
   diagnostics: 'diagnostics',
   compat: 'compatibility',
   roadmap: 'roadmap',
@@ -83,6 +84,7 @@ const S: Record<Locale, Strings> = {
       packages: 'Packages',
       verification: 'Verification',
       bench: 'Benchmarks',
+      features: 'Supported features',
       diagnostics: 'Diagnostics',
       compat: 'Known differences',
       roadmap: 'Roadmap',
@@ -144,6 +146,7 @@ const S: Record<Locale, Strings> = {
       packages: '패키지',
       verification: '검증',
       bench: '벤치마크',
+      features: '지원 기능',
       diagnostics: '진단 코드',
       compat: '알려진 차이',
       roadmap: '로드맵',
@@ -189,7 +192,7 @@ function link(locale: Locale, page: Page) {
 }
 
 // The newest area of the docs carries a small red NEW badge, as on docs.nestjs.com.
-const NEW_PAGES: Page[] = ['packages', 'deploy']
+const NEW_PAGES: Page[] = ['features', 'packages', 'deploy']
 
 function badged(locale: Locale, text: string, page: Page) {
   return NEW_PAGES.includes(page) ? `<span class="nu-new">${S[locale].isNew}</span>${text}` : text
@@ -219,7 +222,7 @@ function sidebar(locale: Locale): DefaultTheme.SidebarItem[] {
       ]
     },
     { text: s.groups.internals, collapsed: true, items: [item('how'), item('packages'), item('verification'), item('bench')] },
-    { text: s.groups.reference, collapsed: true, items: [item('diagnostics'), item('compat')] },
+    { text: s.groups.reference, collapsed: true, items: [item('features'), item('diagnostics'), item('compat')] },
     { text: s.groups.project, collapsed: true, items: [item('roadmap'), item('contrib')] }
   ]
 }

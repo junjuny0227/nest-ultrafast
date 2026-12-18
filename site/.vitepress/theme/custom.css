@@ -1275,6 +1275,19 @@ body {
   color: var(--nu-warn);
 }
 
+/* release marker at the end of a supported-features item: "since 0.6.0 (M12)" */
+.nu-since {
+  display: inline-block;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid var(--vp-c-divider);
+  color: var(--vp-c-text-2);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  white-space: nowrap;
+}
+
 /* Korean: break lines between words, not inside them */
 :lang(ko) .vp-doc,
 :lang(ko) .VPSidebar,
