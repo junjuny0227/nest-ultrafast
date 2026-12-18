@@ -412,7 +412,7 @@ cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Ru
 
 ## 진단 보고하기 {#reporting-a-diagnostic}
 
-진단은 nest-ultrafast의 빈 곳을 가리키고, 보고는 실제 애플리케이션이 어떤 빈 곳에 먼저 부딪히는지 알려 줍니다. 0.11.0 이후로 실패한 `check`나 `build`는 요약 줄 다음에 [Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml) 이슈 양식으로 가는 링크를 출력하며, 양식의 필드는 이미 채워져 있습니다. 테스트 픽스처 `unsupported-packages`를 복사해 모듈 한 줄만 남긴 앱의 실제 출력입니다(애플리케이션 경로는 줄였습니다).
+진단은 nest-ultrafast의 빈 곳을 가리키고, 보고는 실제 애플리케이션이 어떤 빈 곳에 먼저 부딪히는지 알려 줍니다. 0.11.1부터 실패한 `check`나 `build`는 요약 줄 다음에 [Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml) 이슈 양식으로 가는 링크를 출력하며, 양식의 필드는 이미 채워져 있습니다. 테스트 픽스처 `unsupported-packages`를 복사해 모듈 한 줄만 남긴 앱의 실제 출력입니다(애플리케이션 경로는 줄였습니다).
 
 ```txt
 error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet
@@ -420,7 +420,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.11.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.11.1%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | 필드 | 채우는 곳 |

@@ -23,7 +23,7 @@ error: could not translate /path/to/app (9 errors)
   0.3.0) prints them as JSON instead ([machine-readable output](#machine-readable-output-check---json)).
 - After the summary line, `check` and `build` print a `note:` with up to three links to
   the prefilled [issue form](#reporting-a-diagnostic-the-issue-link) for what nest-ultrafast
-  does not support yet (after 0.11.0).
+  does not support yet (since 0.11.1).
 
 The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by
 `crates/nest-ultrafast-cli/src/diagnostics.rs`. The translator reports some of them too:
@@ -2105,7 +2105,7 @@ A `--native` build without cargo stops with
 
 ## Reporting a diagnostic: the issue link
 
-After 0.11.0, a failing `check` or `build` prints, after `error: could not translate ...`,
+Since 0.11.1, a failing `check` or `build` prints, after `error: could not translate ...`,
 a `note:` line and up to three links that open
 `.github/ISSUE_TEMPLATE/unsupported.yml` ("Unsupported API or construct") with its fields
 filled in (`crates/nest-ultrafast-cli/src/report.rs`). The user-facing page with a real

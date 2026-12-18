@@ -34,10 +34,11 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.11.0** is on npm
+`--native` compiles the app with cargo instead, from a checkout. Version **0.11.1** is on npm
 (0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
 0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
-upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)).
+upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
+adds a prefilled issue link to each unsupported diagnostic ([reporting](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
