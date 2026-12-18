@@ -73,6 +73,12 @@ jobs:
     # dependency tree (measured at c90750c: 47 minutes for the native difftest alone, about
     # 62 for the job).
     timeout-minutes: 90
+    # One cargo target directory for every native build of an app (difftest, wiring,
+    # shutdown, observe, startup, logs): the runtime crate then compiles once per
+    # feature set instead of once per app (about 90% of an app's cargo time after a
+    # runtime change), and the cache holds one copy of its dependencies, not 65.
+    env:
+      NEST_ULTRAFAST_CARGO_TARGET_DIR: ${{ github.workspace }}/.native-target
     steps:
       - uses: actions/checkout@v7
 
@@ -81,13 +87,14 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      # Caches the workspace target/ and the generated projects of the difftest apps
-      # (`nest-ultrafast build` compiles each app in <app>/.nest-ultrafast/target).
-      # A glob, so every app under difftest/apps/ is covered without listing it here.
+      # Caches the workspace target/ and the one target directory every native build
+      # of a difftest app shares (NEST_ULTRAFAST_CARGO_TARGET_DIR below). `key` names the
+      # layout: the per-app directories cached before it are not restored into it.
       - uses: Swatinem/rust-cache@v2
         with:
+          key: native-shared
           cache-directories: |
-            difftest/apps/*/.nest-ultrafast/target
+            .native-target
 
       # package.json engines: node >= 22. Every job pins the exact Node: it is the difftest
       # oracle, and patch releases change answers (22.24.0 decodes malformed base64 differently
@@ -280,12 +287,13 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
-      # target/ (the CLI and the release engine) and the generated project of each
-      # corpus app's native build.
+      # target/ (the CLI and the release engine) and the target directory the corpus
+      # apps' native builds share (NEST_ULTRAFAST_CARGO_TARGET_DIR, as in `check`).
       - uses: Swatinem/rust-cache@v2
         with:
+          key: native-shared
           cache-directories: |
-            corpus/.cache/nest/sample/*/.nest-ultrafast/target
+            .native-target
 
       - uses: actions/setup-node@v7
         with:
@@ -339,6 +347,7 @@ jobs:
       - name: corpus run (engine and native mode)
         env:
           APPS: ${{ steps.apps.outputs.list }}
+          NEST_ULTRAFAST_CARGO_TARGET_DIR: ${{ github.workspace }}/.native-target
         run: |
           rm -f corpus/results.json
           args=()

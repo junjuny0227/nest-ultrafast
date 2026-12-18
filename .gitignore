@@ -12,3 +12,4 @@ site/.vitepress/cache
 /spikes/js-interop/target
 /spikes/js-interop/nest-app/sea/
 /spikes/js-interop/results/*-quick.*
+/.native-target/
