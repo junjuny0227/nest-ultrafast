@@ -1218,6 +1218,18 @@ only once it builds and starts without external services.
 `ubuntu-latest` with stable Rust and Node.js 22 (the `engines` minimum in
 `package.json`), in six jobs (the npm package job also on `macos-26`).
 
+A `changes` job runs first: `scripts/ci/changes.mjs` diffs the commit against the last
+commit where the workflow passed on the branch (a pull request: its merge base). The
+previous commit is not enough, because a newer push replaces a run still waiting in the
+concurrency queue and that commit is then never tested; against the last green commit,
+an untested code change stays in the diff until a run passes with it. When every changed
+path is documentation (Markdown other than `npm/platform/README.md` and
+`corpus/real/README.md`, which code reads; `site/`, `docs/`, `bench/results/`,
+`pages.yml`), the six jobs are skipped and the run still passes, so the release gate
+finds a green run on every commit. The same job checks that `README.md` stays under the
+65,536 characters npm shows. `nest-new.yml` uses the script the same way; its daily run
+and every `workflow_dispatch` run everything.
+
 **`tests, rustfmt, clippy, native-mode difftest`** (`check`), native mode next to the
 tests, in the job that caches each difftest app's generated cargo project:
 

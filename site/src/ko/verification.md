@@ -372,6 +372,8 @@ M10은 이 7개 앱이 함께 막히는 코어 기능을 고치고 `@nestjs/swag
 5. **npm install, build and serve without Rust**, Linux(`linux-x64-gnu`)와 macOS(`darwin-arm64`)에서: 런처 테스트를 실행한 뒤, CLI와 엔진을 빌드해 npm 패키지로 패킹하고, 일회용 로컬 레지스트리에 올려 `hello-world`의 새 복사본에 `npm i -D nest-ultrafast`로 설치합니다. `PATH`에 `cargo`도 `rustc`도 없는 상태로 앱을 빌드하고, 차등 테스트 케이스 하나하나를 실제 NestJS와 비교합니다.
 6. **examples/docker (linux-x64-musl)**: 패킹한 `linux-x64-musl` 패키지로 [Docker 예제](./deployment#docker)를 빌드하고, 이미지가 `GET /`와 `GET /nope`에 실제 NestJS와 같은 응답을 해야 합니다.
 
+그 앞에서 `changes` job([`scripts/ci/changes.mjs`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/ci/changes.mjs))이 커밋을 바로 앞 커밋이 아니라 이 브랜치에서 CI가 마지막으로 통과한 커밋과 비교합니다(pull request는 merge base와 비교). 새 push가 대기 중인 실행을 대신하기 때문입니다. 바뀐 경로가 모두 문서(`npm/platform/README.md`와 `corpus/real/README.md`를 뺀 Markdown, `site/`, `docs/`, `bench/results/`)이면 여섯 job을 건너뛰고 그 job만으로 통과합니다. 같은 job이 `README.md`가 npm이 보여 주는 65,536자 안에 드는지도 확인합니다. `nest-new.yml`도 매일 실행을 빼고는 같은 방식으로 스캐폴드 job을 건너뜁니다. 두 워크플로 모두 직접 실행하면 항상 전부 돌립니다.
+
 `.github/workflows/nest-new.yml`(M9)은 NestJS 개발자가 오늘 받는 앱을 `main`에 대한 모든 push, 모든 pull request, 그리고 매일 Node.js 24에서 확인합니다(CI에서 Node.js 22의 npm 10은 스캐폴드를 설치하지 못했습니다). `scripts/ci/nest-new.mjs`가 `npx @nestjs/cli@12 new`로 새 앱을 만들고(최신 12.x, 아무것도 고정하지 않음), 스캐폴드가 더 이상 `@nestjs/observe`를 연결하지 않으면 실패하며, `nest-ultrafast check`가 통과해야 하고, 앱을 엔진·네이티브 모드로 빌드해 각 바이너리를 실제 NestJS 위의 앱과 비교합니다. `difftest/cases/nest-new.json`의 모든 케이스와 Observe의 시작 안내문입니다. 기본 앱을 바꾸는 `@nestjs/cli`나 `@nestjs/observe` 릴리스는 이 저장소에 push가 없어도 이 워크플로를 실패시킵니다.
 
 릴리스 워크플로(`.github/workflows/release.yml`)는 무엇이든 배포하기 전에 같은 설치·실행 검사를 여섯 플랫폼 모두에서 실행합니다.
