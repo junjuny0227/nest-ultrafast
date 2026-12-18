@@ -433,7 +433,8 @@ Node runs once.
 
 The statement reader stays for the forms it reads, so the apps and scenarios proven with
 it before M15 run unchanged; a bootstrap it does not describe goes through the new path.
-Both share the runtime's create and listen phases. IR 23 → 24, LIR 17 → 18.
+Both share the runtime's create and listen phases. The code path came with IR 24 and LIR 18
+([history/milestones.md](history/milestones.md#ir-versions)).
 
 Rejected:
 
@@ -706,8 +707,12 @@ container; none of them would fit a wiring that codegen had baked into `main`. M
 the first of them without changing that split.
 
 The costs: every start runs the resolution again (it is not timed separately; the
-[benchmark](benchmarks.md) measures startup as a whole: 6 to 9 ms from spawn to the
-first response). Instances are stored as
+[benchmark](benchmarks.md) measures startup as a whole: in its current run on PostgreSQL
+([2026-12-17-374c06a-db](../bench/results/2026-12-17-374c06a-db.md), Apple M5) an engine
+binary was ready 18 to 19 ms after spawn and a native one 14 to 17 ms, the first database
+read included; the earlier run without a database is in
+[history/measurements.md](history/measurements.md#the-2026-12-13-benchmark-without-a-database)).
+Instances are stored as
 `Arc<dyn Any + Send + Sync>` and downcast once, when the instance that depends on them
 is built; after that a call such as `this.cats.findOne(id)` is a plain Rust method call
 on an `Arc<CatsService>`.
@@ -2408,13 +2413,16 @@ engines come with the npm packages, next to the CLI ([Distribution](#distributio
 a checkout the engine is built there ([The engine binary](#the-engine-binary)).
 
 **When `--native` is the better choice.** The native build links only what the app's
-code reaches and runs handler code that rustc compiled instead of interpreting it. In
-the [benchmark](benchmarks.md) its binaries were 1.35 to 1.60 MiB against the engine's
-2.65 to 2.70, idled at 3.0 to 3.3 MiB against 6.5 to 7.1, were ready 1.6 to 3.0 ms
-sooner, and the engine served 0 to 14% fewer requests per second, the most on the route
-with the most application code per request. It needs a Rust toolchain and a cargo build
-per app (7.7 to 9.3 s cold, 0.9 to 1.6 s after a change, against 0.51 to 0.57 s for an
-engine build).
+code reaches and runs handler code that rustc compiled instead of interpreting it. On
+the [benchmark](benchmarks.md)'s database apps
+([2026-12-17-374c06a-db](../bench/results/2026-12-17-374c06a-db.md), Apple M5) its
+binaries were 3.07 to 9.58 MiB against the engine's 12.30 to 12.38, idled at 5 to 14 MiB
+against 23 to 28, were ready in 14 to 17 ms against 18 to 19, and served 0.87 to 1.53
+times Node's requests per second against the engine's 0.85 to 1.54: there the database
+bounds both. It needs a Rust toolchain and a cargo build per app (15 to 51 s cold, 1.4 to
+2.1 s as a rebuild, against 0.64 to 0.75 s for an engine build). The earlier run without
+a database, where the interpreter's cost showed in requests per second, is in
+[history/measurements.md](history/measurements.md#the-2026-12-13-benchmark-without-a-database).
 
 ### One lowering, two backends
 
@@ -2880,10 +2888,9 @@ The platforms are `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gn
 `npm/nest-ultrafast/lib/platforms.json`: the launcher reads it at run time and the pack
 script builds the packages and the main package's `optionalDependencies` from it. The
 main package lists all six; npm downloads only the one whose `os`/`cpu`/`libc` match the
-machine (the same way as esbuild, Biome and SWC). Measured on the first packs: the main
-package is 82.0 kB packed (298.3 kB unpacked, 53.5 kB of it the README), plus
-`typescript` 6.0.3 (4.5 MB packed); `@nest-ultrafast/darwin-arm64` is 2.3 MB packed and
-5.6 MB unpacked, `@nest-ultrafast/linux-arm64-musl` 2.3 MB and 5.7 MB.
+machine (the same way as esbuild, Biome and SWC). The package sizes measured on the first
+packs (M8, before the engine carried Prisma) are in
+[history/measurements.md](history/measurements.md#the-first-npm-packs-m8).
 
 macOS engines are built and signed (ad hoc, by the linker) on macOS, one per cpu:
 [the payload code](#the-payload-format) handles a thin 64-bit Mach-O only, so there is no
@@ -2891,7 +2898,7 @@ universal binary. The musl builds are static (no loader), so they also run on Al
 distroless and `FROM scratch` images; the glibc builds are for ordinary Linux hosts and
 CI runners, where npm picks them.
 
-**Windows (`win32-x64`) is not a platform in M8.** The runtime's shutdown-signal code is
+**Windows (`win32-x64`) is not a platform.** The runtime's shutdown-signal code is
 a stub there: `enableShutdownHooks()` would compile and the hooks would silently never
 run, a difference from Nest the project does not allow without a diagnostic. The output
 is also named `dist/app` without `.exe`. The launcher says so on Windows and points at

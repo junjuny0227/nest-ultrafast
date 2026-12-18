@@ -73,3 +73,38 @@ with `[global.clone(), vec![...]].concat()` (every route did, even with no enhan
 and each enhancer is made once; where exactly the 16 KB of binary went was not
 measured. A cold `build` (new target directory) stays 6.5 to 7.5 s on this machine,
 almost all of it compiling the runtime and its dependencies, which did not change.
+
+## The 2026-12-13 benchmark without a database
+
+The first [benchmark](../benchmarks.md) run measured four apps without I/O (`hello-world`,
+`params`, `pipeline` and the nestjs/nest `01-cats-app`; now `node bench/run.mjs --suite
+http`) at revision `1f3fc26`, before M14 put Prisma's query compiler into the engine, on
+Node.js v24.21.0 (Apple M5, release CLI;
+[tables](../../bench/results/2026-12-13-1f3fc26.md)). The current run, on PostgreSQL, is
+[2026-12-17-374c06a-db](../../bench/results/2026-12-17-374c06a-db.md); architecture.md
+quotes it in [The core is a runtime container](../architecture.md#the-core-is-a-runtime-container) and
+[Engine mode](../architecture.md#engine-mode).
+
+- **Startup.** The startup the benchmark measures as a whole (the container's resolution
+  included) was 6 to 9 ms from spawn to the first response.
+- **Against Nest on Node** (medians across the four apps; the site's
+  [benchmarks page](https://junjuny0227.github.io/nest-ultrafast/benchmarks.html#history-the-2026-12-13-run-without-a-database)
+  has the whole table): ready after spawn in 160 to 194 ms on Node, 6.0 to 6.9 ms native
+  and 8.3 to 9.4 ms engine; idle RSS 99 to 107 MiB on Node, 3.0 to 3.3 MiB native and 6.5
+  to 7.1 MiB engine; throughput 0.97 to 1.55 times Node's native and 0.84 to 1.47 times
+  engine. The [JS-interop spike](../design/js-interop-spike.md) quotes this run as the
+  status quo.
+- **Native against engine.** Native binaries were 1.35 to 1.60 MiB against the engine's
+  2.65 to 2.70, idled at 3.0 to 3.3 MiB against 6.5 to 7.1, were ready 1.6 to 3.0 ms
+  sooner, and the engine served 0 to 14% fewer requests per second, the most on the route
+  with the most application code per request. A native build took 7.7 to 9.3 s cold and
+  0.9 to 1.6 s after a change, against 0.51 to 0.57 s for an engine build.
+
+## The first npm packs (M8)
+
+Measured on the first packs (M8, 2026-12-14, documented with the packaging in `909ded7`,
+before the engine carried Prisma): the main package `nest-ultrafast` was 82.0 kB packed
+(298.3 kB unpacked, 53.5 kB of it the README), plus `typescript` 6.0.3 (4.5 MB packed);
+`@nest-ultrafast/darwin-arm64` was 2.3 MB packed and 5.6 MB unpacked,
+`@nest-ultrafast/linux-arm64-musl` 2.3 MB and 5.7 MB. The packages themselves are described
+in [architecture.md, The packages](../architecture.md#the-packages).

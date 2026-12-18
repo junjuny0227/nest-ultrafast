@@ -1392,7 +1392,7 @@ escapes into the character failed the config app (75/76) and `dotenv_parse_is_do
 
 The full corpus is run by hand and its results are committed; CI runs the apps
 committed as matching, as a guard. The [benchmark](benchmarks.md) is not part of CI (it
-needs oha and about 12 minutes). Locally, the difftest and the wiring check also matched on
+needs oha and about 15 minutes for the database suite). Locally, the difftest and the wiring check also matched on
 Node.js 22.22 at M3a (8/8, 28/28, 104/104, 45/45, 46/46), and `cargo check` passes on
 Rust 1.89 (at `57473f4`, with and without the runtime's `prisma` feature).
 
