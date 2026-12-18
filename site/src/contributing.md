@@ -50,15 +50,41 @@ spikes/js-interop/                the JS-interop spike's prototype (its own Carg
 site/                             this documentation site (VitePress)
 ```
 
+### Module map {#module-map}
+
+What each part of the repository is, with a link to its main file:
+
+| Path | What it is |
+|---|---|
+| [`crates/nest-ultrafast-cli`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-cli/src/main.rs) | The `nest-ultrafast` binary: runs the frontend, renders diagnostics, calls the translator, attaches the program to the engine and signs it (`engine.rs`), or with `--native` writes `<app>/.nest-ultrafast/` and runs `cargo build` (`build.rs`); `check` (`check.rs`), the `--target` platforms (`target.rs`), and where the frontend, engine and runtime are, installed or in a checkout (`paths.rs`) |
+| [`crates/nest-ultrafast-translate`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-translate/src/lib.rs) | IR types (`ir.rs`), Nest semantics (`nest.rs`), DI wiring check (`wiring.rs`), lowering to LIR for both backends (`lower.rs`), the native backend's Rust printed from LIR (`codegen.rs`, bodies in `codegen/body.rs`), `packages/` |
+| [`crates/nest-ultrafast-lir`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-lir/src/lib.rs) | The lowered program (LIR) both backends share: types, JSON codec with a version check, `verify`, and the payload format that attaches it to the engine (`payload.rs`, with Mach-O signature handling) |
+| [`crates/nest-ultrafast-engine`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of the default build: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
+| [`crates/nest-ultrafast-runtime`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs` (the `cors` middleware of `app.enableCors()`), `server.rs` (hyper), `io.rs` (the one tokio runtime, database I/O), `pg/` (a Postgres client that behaves like node-pg), `signal.rs`, `env.rs` (`process.env`), `log.rs` (Nest's `Logger` and its levels, since M15 also the application's own logger), `boot.rs` (M15: the application value, `NestFactory.create()` and `app.*` as operations), `settings.rs` (M15: Express's settings, `trust proxy` with proxy-addr), `packages/` (since M15 also cookie-parser) |
+| [`frontend/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`, reads a TypeScript 5 app's tsconfig with TypeScript 5's rules), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
+| [`difftest/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `startup.mjs` (what `main.ts` does at startup), `logs.mjs` (the application's `Logger` lines), `apps/<app>/` (66 unchanged Nest apps, 65 with cases, since M16; 55 and 54 at M15), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
+| [`corpus/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine`, `native` or `both`), `cases/`, generated `results.json` |
+| [`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md) | The real-app corpus: 42 GitHub apps pinned by commit in `apps.toml` (fetched, since M15, into a cache outside the repository: `~/.cache/nest-ultrafast/corpus-real`, or `NEST_ULTRAFAST_REAL_CACHE`, `XDG_CACHE_HOME` or `run.mjs --cache <dir>`; `corpus/.cache/real` before), `run.mjs` (fetch, Nest 11 bump, install, `check --json`, the app's own `tsc` where the check stops at `NU0000`), `attribute.mjs`, `analyze.mjs` (the ranked blockers), `test.mjs`, generated `results.json` |
+| [`bench/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md) | The benchmark of Node, native and engine builds: `run.mjs`, `config.json`, `results/` |
+| [`compat/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/compat/README.md) | Plan for porting nestjs/nest's own tests; nothing ported yet |
+| [`spikes/js-interop/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/spikes/js-interop/README.md) | The JS-interop spike's prototype: QuickJS, Boa and V8 in a Rust host against Node, its own Cargo workspace, outside CI ([report](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md)) |
+| [`docs/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md) | Architecture, diagnostics, difftest, benchmarks, releasing; `design/` (the JS-interop spike) |
+| [`npm/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/npm/nest-ultrafast/package.json) | The npm packages: `nest-ultrafast` (the launcher `bin/nest-ultrafast.mjs`, `lib/platform.mjs`, and `lib/platforms.json`, the one table of platforms) and the `@nest-ultrafast/<platform>` template; `test/launcher.test.mjs` |
+| [`scripts/npm/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/npm/pack.mjs) | `pack.mjs` assembles and packs the seven packages from `dist-bin/<platform>/`, checking every binary; `registry.mjs` runs a throwaway local registry (verdaccio) |
+| [`scripts/release/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/release/publish.mjs) | The release's steps: `stage.sh`, `version.mjs`, `publish.mjs` (a dry run unless in the release workflow), `e2e.sh` and `compare.mjs` (install, build without Rust, compare with real Nest), `docker-e2e.sh` |
+| [`scripts/ci/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/ci/nest-new.mjs) | `nest-new.mjs`: scaffolds a fresh `nest new` app, checks it, builds it in both modes and compares it with real Nest; `drift.mjs`: installs the newest version inside every supported range and runs check and the difftest in both modes |
+| [`examples/docker/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md) | A Nest app as one binary on distroless: `Dockerfile` (build in the image) and `Dockerfile.target` (copy a `--target` build) |
+| [`.github/workflows/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/.github/workflows/ci.yml) | `ci.yml` (every push), `nest-new.yml` (a fresh `nest new` app on every push and pull request and daily), `drift.yml` (the newest in-range versions, daily), `release.yml` (build, pack, test and publish; [docs/releasing.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/releasing.md)), `pages.yml` (the documentation site) |
+
 ## Checks
 
-CI runs every one of these on every push to `main` and every pull request:
+CI runs these on every push to `main` and every pull request, except the ones marked daily or by hand:
 
 ```bash
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
-cargo fmt --all --check
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 65 apps against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
@@ -72,11 +98,14 @@ node difftest/observe.mjs --native
 node difftest/startup.mjs --native
 node difftest/logs.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
-node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions, both modes (the drift workflow)
+node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions in a scratch copy, both modes (the drift workflow; network, ~4.5 min on an M5)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
-npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
+npm run corpus                                              # = node corpus/run.mjs: by hand: all 39 samples in both modes (network on first run; rewrites corpus/results.json; CI rebuilds the matching apps)
+node corpus/run.mjs --app 01-cats-app --mode engine         # by hand: one app, one mode (engine, native or both)
 node --test corpus/real/test.mjs                            # the real-app corpus harness (no network; in CI too)
-node corpus/real/run.mjs                                    # the 42 real GitHub apps (network, ~47 GB of disk)
+node --test difftest/jwt.test.mjs                           # the JWT comparison and its negative controls (9 tests; in CI too)
+node corpus/real/run.mjs                                    # by hand: the 42 real GitHub apps (network, ~47 GB of disk; rewrites corpus/real/results.json)
+node corpus/real/analyze.mjs --write                        # by hand: the blocker tables of corpus/real/README.md, from results.json
 ```
 
 ## Rules of the project
