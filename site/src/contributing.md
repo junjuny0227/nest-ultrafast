@@ -7,6 +7,15 @@ description: How to work on nest-ultrafast - the repository layout, the checks t
 
 nest-ultrafast is developed on [GitHub](https://github.com/junjuny0227/nest-ultrafast) and licensed under **Apache-2.0**.
 
+## Reporting a problem {#reporting-a-problem}
+
+[New issue](https://github.com/junjuny0227/nest-ultrafast/issues/new/choose) offers two forms:
+
+- **[Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml)**: one `NU` diagnostic that stops the build of an application `nest build` builds. You rarely need to open it yourself: a failing `check` or `build` prints a link to it with the code, location, message, package, source line and versions filled in ([Reporting a diagnostic](./diagnostics#reporting-a-diagnostic)).
+- **[Different from NestJS](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=difference.yml)**: a built binary answers a request differently from the same application on Nest. This is the most serious kind of bug here, because nothing warns about it: the project's rule is to fail the build rather than approximate. Give the request, both responses, the build mode and a minimal application or a repository link.
+
+Questions (how to use it, whether something is supported, what a diagnostic means) go to [Discussions](https://github.com/junjuny0227/nest-ultrafast/discussions/categories/q-a). Anything else, such as a crash of the CLI or the frontend, an install problem or a mistake in these docs, can be a blank issue.
+
 ## Repository layout
 
 ```txt

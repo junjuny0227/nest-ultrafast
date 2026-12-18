@@ -17,6 +17,7 @@ error: could not translate /path/to/app (9 errors)
 - 위치는 애플리케이션 루트(`--app`) 기준의 상대 경로이며, 1부터 세는 `file:line:column`입니다.
 - `= help:` 줄은 진단에 도움말이 있을 때만 나옵니다. 여러 줄짜리 도움말(Nest 자신의 메시지, `NU0009`)은 첫 줄 아래에 들여 씁니다.
 - 프론트엔드는 첫 문제에서 멈추지 않으므로 한 번의 실행으로 최대한 많은 문제를 보고합니다. 다만 TypeScript 오류(`NU0000`)와 프로젝트 오류(`NU0008`)는 나머지를 모두 멈춥니다. 타입 검사를 통과하지 않는 프로그램에서는 아무것도 번역하지 않기 때문입니다.
+- 요약 줄 다음에는 nest-ultrafast가 아직 지원하지 않는 것을 미리 채워진 이슈로 여는 링크와 함께 `note:`가 나옵니다([진단 보고하기](#reporting-a-diagnostic)).
 
 ::: tip 코드는 재사용하지 않습니다
 한 번 어떤 의미로 배포된 코드는 그 의미를 유지합니다. 구문이 지원되면 그 코드가 더 이상 나오지 않을 뿐이고, 새로운 종류의 문제는 다음 미사용 번호를 받습니다. 대부분의 메시지는 "not supported yet"으로 끝나는데, 이는 현재 마일스톤의 빈 곳이라는 뜻이지 그 구문을 거부한다는 뜻이 아닙니다.
@@ -408,6 +409,32 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 ```
 
 cargo가 없는 머신에서 `--native`로 빌드하면 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``로 멈춥니다.
+
+## 진단 보고하기 {#reporting-a-diagnostic}
+
+진단은 nest-ultrafast의 빈 곳을 가리키고, 보고는 실제 애플리케이션이 어떤 빈 곳에 먼저 부딪히는지 알려 줍니다. 0.11.0 이후로 실패한 `check`나 `build`는 요약 줄 다음에 [Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml) 이슈 양식으로 가는 링크를 출력하며, 양식의 필드는 이미 채워져 있습니다. 테스트 픽스처 `unsupported-packages`를 복사해 모듈 한 줄만 남긴 앱의 실제 출력입니다(애플리케이션 경로는 줄였습니다).
+
+```txt
+error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet
+  --> src/app.module.ts:7:5
+   = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
+error: could not translate /path/to/app (1 error)
+note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.11.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+```
+
+| 필드 | 채우는 곳 |
+| --- | --- |
+| 진단 코드, 위치, 메시지 | 진단(이슈 제목은 코드와 메시지) |
+| 패키지와 버전 | 메시지가 이름을 댄 패키지와 그 설치 버전. 메시지에 패키지 이름이 없으면 비워 둡니다 |
+| 예제 코드 | 위치가 가리키는 줄을 애플리케이션 파일에서 읽어 앞뒤 공백을 뺀 것. 링크가 약 8 KB를 넘으면 `…`로 자릅니다 |
+| 환경 | nest-ultrafast, 애플리케이션의 `@nestjs/core`, `node`의 버전과 운영체제 |
+
+- **어떤 진단인가.** `NU0000`과 `NU0009`를 뺀 모든 코드입니다. TypeScript 오류는 `tsc`도 보고하고, 와이어링 오류는 실제 Nest가 시작할 때 멈추는 바로 그 오류이므로 둘 다 애플리케이션이 고칠 문제입니다. 애플리케이션 자신의 `tsc`는 통과하는데 nest-ultrafast가 `NU0000`을 보고한다면 양식을 직접 여세요.
+- **몇 개인가.** 서로 다른 코드와 메시지마다 링크 하나, 출력 순서대로 최대 세 개이며, 나머지는 개수를 세는 한 줄로 나옵니다. 진단이 많은 애플리케이션이라면 `npx nest-ultrafast check --json`의 출력(소스 줄 없이 모든 진단)을 이슈에 붙이세요.
+- **무엇이 내 컴퓨터를 떠나는가.** 양식을 제출하기 전에는 아무것도 없습니다. 링크에는 소스 한 줄과 메시지가 들어 있으니, 제출하기 전에 양식을 검토하고 비밀 값과 공개하면 안 되는 코드를 지우세요. `check --json`은 링크를 출력하지 않습니다.
+
+빌드는 되지만 바이너리가 요청에 Nest와 다르게 응답한다면 그것은 다른, 더 심각한 버그입니다. [Different from NestJS](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=difference.yml) 양식으로 보고해 주세요. 질문은 [Discussions](https://github.com/junjuny0227/nest-ultrafast/discussions/categories/q-a)에 남겨 주세요. [기여하기: 문제 보고하기](./contributing#reporting-a-problem)도 참고하세요.
 
 ## 기계가 읽는 출력: `check --json` {#machine-readable-output}
 

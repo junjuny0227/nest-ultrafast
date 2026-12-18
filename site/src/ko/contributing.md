@@ -7,6 +7,15 @@ description: nest-ultrafast 개발 방법. 저장소 구조, 실행할 검사, �
 
 nest-ultrafast는 [GitHub](https://github.com/junjuny0227/nest-ultrafast)에서 개발하며 **Apache-2.0** 라이선스입니다.
 
+## 문제 보고하기 {#reporting-a-problem}
+
+[New issue](https://github.com/junjuny0227/nest-ultrafast/issues/new/choose)에는 양식이 두 개 있습니다.
+
+- **[Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml)**: `nest build`로는 빌드되는 애플리케이션의 빌드를 막는 `NU` 진단 하나. 직접 열 일은 드뭅니다. 실패한 `check`나 `build`가 코드, 위치, 메시지, 패키지, 소스 줄, 버전을 채운 링크를 출력하기 때문입니다([진단 보고하기](./diagnostics#reporting-a-diagnostic)).
+- **[Different from NestJS](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=difference.yml)**: 빌드한 바이너리가 같은 애플리케이션을 Nest로 실행했을 때와 다르게 요청에 응답하는 경우. 아무 경고도 없기 때문에 이 프로젝트에서 가장 심각한 종류의 버그입니다. 프로젝트의 규칙은 근사하지 말고 빌드를 실패시키는 것입니다. 요청, 두 응답, 빌드 모드, 그리고 최소 애플리케이션이나 저장소 링크를 적어 주세요.
+
+질문(사용법, 무엇이 지원되는지, 진단이 무슨 뜻인지)은 [Discussions](https://github.com/junjuny0227/nest-ultrafast/discussions/categories/q-a)에 남겨 주세요. 그 밖의 것, 예를 들어 CLI나 프론트엔드의 충돌, 설치 문제, 이 문서의 오류는 빈 이슈로 열어도 됩니다.
+
 ## 저장소 구조 {#repository-layout}
 
 ```txt

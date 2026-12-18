@@ -17,6 +17,7 @@ error: could not translate /path/to/app (9 errors)
 - The location is `file:line:column`, 1-based, relative to the application root (`--app`).
 - The `= help:` line appears only when the diagnostic carries help text. Help that spans several lines (Nest's own messages, `NU0009`) is indented under its first line.
 - The frontend keeps going after the first problem, so one run reports as many problems as it can find. TypeScript errors (`NU0000`) and project errors (`NU0008`) stop everything else, because nothing is translated from a program that does not type-check.
+- After the summary line comes a `note:` with links that open a prefilled issue for what nest-ultrafast does not support yet ([Reporting a diagnostic](#reporting-a-diagnostic)).
 
 ::: tip Codes are never reused
 Once a code has shipped with a meaning, it keeps that meaning. If a construct becomes supported, its code just stops firing; a new kind of problem gets the next unused number. Most messages end in "not supported yet": that marks a gap in the current milestone, not a rejection of the construct.
@@ -407,6 +408,32 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 ```
 
 A `--native` build on a machine without cargo stops with ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
+
+## Reporting a diagnostic {#reporting-a-diagnostic}
+
+A diagnostic marks a gap in nest-ultrafast, and a report tells us which gaps real applications hit first. After 0.11.0, a failing `check` or `build` prints, after its summary line, a link to the [Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml) issue form with the fields already filled in. Real output, from a copy of the test fixture `unsupported-packages` with one module line (the application path shortened):
+
+```txt
+error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet
+  --> src/app.module.ts:7:5
+   = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
+error: could not translate /path/to/app (1 error)
+note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.11.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+```
+
+| Field | Filled in from |
+| --- | --- |
+| Diagnostic code, location, message | the diagnostic (the issue title is the code and the message) |
+| Package and version | the package the message names, with its installed version; left empty when the message names none |
+| Sample code | the line the location points at, read from the application's file and trimmed; cut with `…` if the link would pass about 8 KB |
+| Environment | the versions of nest-ultrafast, the application's `@nestjs/core` and `node`, and the operating system |
+
+- **Which diagnostics.** Every code but `NU0000` and `NU0009`: a TypeScript error is reported by `tsc` too, and the wiring errors are the ones real Nest stops with at startup, so both are for the application to fix. If the application's own `tsc` passes and nest-ultrafast still reports `NU0000`, open the form yourself.
+- **How many.** One link per distinct code and message, at most three, in the order printed; a line counts the rest. For an application with many diagnostics, attach the output of `npx nest-ultrafast check --json` (every diagnostic, without source lines) to the issue.
+- **What leaves your machine.** Nothing, until you submit the form. The link carries one line of your source and the message: review the form and remove secrets and private code first. `check --json` prints no links.
+
+A binary that builds and then answers a request differently from Nest is a different, more serious bug: report it with the [Different from NestJS](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=difference.yml) form. Questions go to [Discussions](https://github.com/junjuny0227/nest-ultrafast/discussions/categories/q-a). See also [Contributing: reporting a problem](./contributing#reporting-a-problem).
 
 ## Machine-readable output: `check --json` {#machine-readable-output}
 

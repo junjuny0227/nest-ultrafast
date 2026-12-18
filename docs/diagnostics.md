@@ -21,6 +21,9 @@ error: could not translate /path/to/app (9 errors)
   anything, and exits 1 as well (0 when there are none; see
   [exit statuses](#installation-check-and---target-errors)). `check --json` (since
   0.3.0) prints them as JSON instead ([machine-readable output](#machine-readable-output-check---json)).
+- After the summary line, `check` and `build` print a `note:` with up to three links to
+  the prefilled [issue form](#reporting-a-diagnostic-the-issue-link) for what nest-ultrafast
+  does not support yet (after 0.11.0).
 
 The codes are defined in `frontend/lib/diagnostics.mjs` and rendered by
 `crates/nest-ultrafast-cli/src/diagnostics.rs`. The translator reports some of them too:
@@ -2099,6 +2102,61 @@ error: cannot find the nest-ultrafast engine at <checkout>/target/release/nest-u
 
 A `--native` build without cargo stops with
 ``cannot run `cargo`: Rust (cargo) is needed only for `--native` builds; install it (https://rustup.rs) or build without `--native` (engine mode needs no Rust)``.
+
+## Reporting a diagnostic: the issue link
+
+After 0.11.0, a failing `check` or `build` prints, after `error: could not translate ...`,
+a `note:` line and up to three links that open
+`.github/ISSUE_TEMPLATE/unsupported.yml` ("Unsupported API or construct") with its fields
+filled in (`crates/nest-ultrafast-cli/src/report.rs`). The user-facing page with a real
+example is the site's [Diagnostics: reporting a diagnostic](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic).
+
+```
+error: could not translate /path/to/app (7 errors)
+note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
+  NU0010 src/app.module.ts:10:17: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A10%3A17&environment=...&message=...&title=...&snippet=rootPath%3A%20where%2C
+  NU0010 src/app.module.ts:11:7: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&...
+  NU0010 src/app.module.ts:12:18: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&...
+  4 more distinct diagnostics: add the output of `npx nest-ultrafast check --json` to the issue
+```
+
+GitHub fills an issue form's fields from query parameters named after the field ids, so
+the form's ids and `report.rs`'s keys are one contract: `code`, `location`, `message`,
+`package`, `snippet`, `environment` (plus the issue's `title`; the form's optional
+`check-json` field is left for the user).
+
+- **Which codes.** All but `NU0000` and `NU0009`. A TypeScript error is reported by `tsc`
+  and so by `nest build` too, and an `NU0009` is the exception real Nest stops with at
+  startup, word for word (`difftest/wiring.mjs`): both are the application's to fix.
+  `NU0008` keeps its link: the project is read the way `nest build` reads it, so a project
+  `nest build` builds that stops here is a gap (all three corpus apps that stopped at it
+  were). The form's text tells a user whose own `tsc` passes to file an `NU0000` by hand.
+- **How many.** One link per distinct `(code, message)`, the first three in printed order,
+  then one line counting the rest. In `corpus/real/results.json` (41 apps checked as they
+  are) an app has a median of 28 diagnostics and up to 2,135, and still a median of 16
+  and up to 433 distinct reportable `(code, message)` pairs; a link is about 700 to 8,000
+  bytes, so a link each would bury the diagnostics. The same message at forty call sites
+  is one gap, which is why links go per distinct message; `check --json` has them all.
+- **Fields.** The code, `file:line:column` and the message come from the diagnostic. The
+  package is filled in only when the message names one (`<pkg> <version> is installed`,
+  `<pkg> runs <dep> <version>`, `the package <pkg>`, else the first scoped name such as
+  `@nestjs/serve-static`), with the version the message states or else the one in the
+  nearest `node_modules/<pkg>/package.json` above the application; never guessed from the
+  location. The snippet is the located line of the application's file, trimmed, counted
+  with TypeScript's line breaks (`\n`, `\r\n`, `\r`, U+2028, U+2029), so it is the line
+  the location means. The environment is the CLI's version, the resolved `@nestjs/core`,
+  `node --version` (run only when a link is printed) and the OS and architecture; what
+  is unknown is left blank.
+- **Length.** Every value is percent-encoded (everything but `A-Za-z0-9-._~`). A link is
+  at most 8,000 bytes, under the roughly 8 KB GitHub accepts: the identifying fields go
+  whole, the title is cut to 100 characters, and the snippet takes what is left, cut with
+  `…` at a character boundary.
+- **Output contracts.** The note comes after the summary line, so the diagnostics and
+  that line are unchanged: `corpus/run.mjs` reads `error[NU....]` heads and the summary,
+  `difftest/wiring.mjs` reads an `NU0009`'s help until the next `error` line, and
+  `check --json` (the real-app corpus's input) has no links and the same shape.
+  `crates/nest-ultrafast-cli/tests/check.rs` (`issue_links`) decodes a link of a fixture
+  with CRLF line ends and a U+2028 and checks every field.
 
 ## Machine-readable output: `check --json`
 
