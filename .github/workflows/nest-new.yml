@@ -4,7 +4,9 @@
 # dependencies, requires `nest-ultrafast check` to pass, builds it in engine and native
 # mode and compares each binary with the app on real NestJS (difftest/cases/nest-new.json
 # and Observe's startup notice). Nothing is pinned, so it also runs daily: a release of
-# @nestjs/cli, its schematics or @nestjs/observe can break it with no push here.
+# @nestjs/cli, its schematics or @nestjs/observe can break it with no push here. A push or
+# PR that changes documentation only skips the scaffold job (scripts/ci/changes.mjs, as in
+# ci.yml); the daily run and workflow_dispatch always run it.
 name: nest new
 
 on:
@@ -17,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: nest-new-${{ github.ref }}
@@ -26,8 +29,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: code or documentation only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: code or documentation only, since the last green run
+        id: changes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/changes.mjs --workflow nest-new.yml
+
   scaffold:
     name: fresh nest new app (check, engine and native mode)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

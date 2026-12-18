@@ -1,13 +1,19 @@
-# The local gates of docs/difftest.md and README.md, on every push to main and every PR.
+# The local gates of docs/difftest.md, on every push to main and every PR. The `changes`
+# job runs first: when everything since the last green run is documentation (Markdown,
+# site/, docs/, bench/results/; scripts/ci/changes.mjs), the code jobs are skipped and the
+# run passes in about a minute. workflow_dispatch always runs everything.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
+  # changes.mjs reads this workflow's earlier runs to find the last green commit.
+  actions: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -17,10 +23,49 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    name: code or documentation only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.changes.outputs.code }}
+    steps:
+      # Full history (without file contents) to diff against the last green commit.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.24.0
+
+      - name: documentation-only rule tests
+        run: node --test scripts/ci/changes.test.mjs
+
+      - name: code or documentation only, since the last green run
+        id: changes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/ci/changes.mjs --workflow ci.yml
+
+      # npm shows a package's README only up to 65,536 characters, and
+      # scripts/npm/pack.mjs ships README.md as it is.
+      - name: README fits the npm page
+        run: |
+          size=$(wc -c < README.md)
+          echo "README.md: $size bytes"
+          if [ "$size" -ge 65536 ]; then
+            echo "::error::README.md is $size bytes; npm cuts a README at 65,536 characters"
+            exit 1
+          fi
+
   # Native mode (`build --native`) runs here, next to the tests: the job that caches each
   # difftest app's generated cargo project. The default, engine mode, is the `difftest` job.
   check:
     name: tests, rustfmt, clippy, native-mode difftest
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # About 32 minutes with a warm cache. A Cargo.lock change starts the cache over (its key),
     # and a run cut off by the limit never saves one (the post step is skipped), so the limit
@@ -112,6 +157,8 @@ jobs:
   # gets its own rust-cache entry and runs next to `check`.
   difftest:
     name: difftest (engine mode, the default)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -223,6 +270,8 @@ jobs:
   # without touching this file.
   corpus:
     name: corpus parity (matching apps, engine and native mode)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -330,6 +379,8 @@ jobs:
   # and on macOS; the release workflow repeats it on every platform before publishing.
   package:
     name: npm install, build and serve without Rust (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -369,6 +420,8 @@ jobs:
   # distroless static run stage), run and curled.
   docker:
     name: examples/docker (linux-x64-musl)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -396,6 +449,8 @@ jobs:
 
   msrv:
     name: rust-version (1.89)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
