@@ -1,0 +1,11 @@
+# Blank issues stay allowed: the two forms cover a build that fails with a diagnostic and
+# a binary that answers differently from Nest, and nothing else (a CLI or frontend crash,
+# an install problem, a mistake in the docs) has a form of its own.
+blank_issues_enabled: true
+contact_links:
+  - name: Questions
+    url: https://github.com/junjuny0227/nest-ultrafast/discussions/categories/q-a
+    about: How to use nest-ultrafast, whether something is supported, or what a diagnostic means.
+  - name: Documentation
+    url: https://junjuny0227.github.io/nest-ultrafast/
+    about: Getting started, supported features, every diagnostic code and the known differences from NestJS.

@@ -1,0 +1,69 @@
+# A built binary answers a request differently from the same application on real Nest.
+name: Different from NestJS
+description: A binary built by nest-ultrafast answers a request differently from the same application running on NestJS.
+labels: ["difference", "bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is the most serious kind of bug for nest-ultrafast. The project's rule is that an application nest-ultrafast cannot reproduce fails the build with a diagnostic; a binary that builds and then answers differently from Nest, without a word, breaks that rule, and nobody notices until production does.
+
+        Compare the two on the same request: `node dist/main.js` (after `nest build`) and `./dist/app` (after `npx nest-ultrafast build`), with the same environment variables. Differences that are already known (and documented) are listed under [Known differences](https://junjuny0227.github.io/nest-ultrafast/compatibility.html). A build that fails with an `NU` diagnostic goes in [Unsupported API or construct](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml) instead.
+  - type: textarea
+    id: request
+    attributes:
+      label: Request
+      description: Method, path with the query string, the headers that matter and the body. A `curl -i` command line is ideal.
+      placeholder: |
+        curl -i -X POST 'http://localhost:8080/cats?limit=2' -H 'content-type: application/json' -d '{"name":"Tom"}'
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: nest-response
+    attributes:
+      label: NestJS's response
+      description: "Status line, headers and body from `node dist/main.js` (`curl -i` prints all three). Log lines too, if the difference is in the log."
+      render: http
+    validations:
+      required: true
+  - type: textarea
+    id: binary-response
+    attributes:
+      label: The binary's response
+      description: The same, from `./dist/app`.
+      render: http
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Build mode
+      description: How the binary was built.
+      options:
+        - engine (the default, `nest-ultrafast build`)
+        - native (`nest-ultrafast build --native`)
+        - both
+        - not tried
+    validations:
+      required: true
+  - type: textarea
+    id: app
+    attributes:
+      label: Application
+      description: A link to a repository (and commit) or a minimal application that shows the difference, with the controller and module involved. Remove secrets and private source.
+      render: typescript
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: The versions of nest-ultrafast, `@nestjs/core` and Node.js, and the operating system.
+      value: |
+        nest-ultrafast:
+        @nestjs/core:
+        Node.js:
+        OS:
+    validations:
+      required: true

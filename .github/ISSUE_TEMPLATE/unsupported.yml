@@ -1,0 +1,74 @@
+# One NU diagnostic that stops the build of an application `nest build` builds.
+# `nest-ultrafast check` and `build` print a link to this form with the fields below
+# filled in: the field ids are the URL query keys the CLI writes
+# (crates/nest-ultrafast-cli/src/report.rs), so rename them together.
+name: Unsupported API or construct
+description: A diagnostic (NU0001 to NU0011) stops the build of an application that `nest build` builds.
+labels: ["unsupported"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One report per diagnostic, please. A failing `nest-ultrafast check` or `nest-ultrafast build` prints a link to this form with the fields filled in from the diagnostic; check them before you submit.
+
+        Not for this form: `NU0000` (a TypeScript error, which `tsc` reports too) and `NU0009` (wiring that real Nest refuses at startup with the same message) are problems of the application. If the application's own `tsc` passes and nest-ultrafast still reports `NU0000`, this form is right. A built binary that answers differently from Nest goes in [Different from NestJS](https://github.com/junjuny0227/nest-ultrafast/issues/new?template=difference.yml), questions in [Discussions](https://github.com/junjuny0227/nest-ultrafast/discussions/categories/q-a). What each code means: [Diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html).
+  - type: input
+    id: code
+    attributes:
+      label: Diagnostic code
+      description: The code in `error[NU....]`.
+      placeholder: NU0010
+    validations:
+      required: true
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: "`file:line:column` from the `-->` line, relative to the application root."
+      placeholder: src/app.module.ts:15:5
+    validations:
+      required: true
+  - type: textarea
+    id: message
+    attributes:
+      label: Diagnostic message
+      description: The text after `error[NU....]:`, word for word.
+      placeholder: "`ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet"
+    validations:
+      required: true
+  - type: input
+    id: package
+    attributes:
+      label: Package and version
+      description: The npm package the construct belongs to and its installed version, or `application` when it is the application's own code.
+      placeholder: "@nestjs/serve-static 12.1.1"
+    validations:
+      required: true
+  - type: textarea
+    id: snippet
+    attributes:
+      label: Sample code
+      description: The link fills in the line the diagnostic points at. Review it and replace it with a minimal reproducer if one line does not show the construct. Remove secrets and private source before you submit.
+      render: typescript
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: The versions of nest-ultrafast, `@nestjs/core` and Node.js, and the operating system.
+      value: |
+        nest-ultrafast:
+        @nestjs/core:
+        Node.js:
+        OS:
+    validations:
+      required: true
+  - type: textarea
+    id: check-json
+    attributes:
+      label: Output of `npx nest-ultrafast check --json` (optional)
+      description: Every diagnostic of the application at once, as one JSON document. Useful when there are many; it holds file names and messages, not source lines.
+      render: json
+    validations:
+      required: false
