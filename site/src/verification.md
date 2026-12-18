@@ -116,13 +116,13 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `zone-load` (a throw while the files load) | M16, 0.10.0 | 5/5 |
 | `swagger-setup` (every artifact of `setup()`, swagger-ui-dist's files with 304/206/416/`HEAD`, the stock-file guard, the compiler plugin) | M16, 0.10.0 | 76/76 |
 | `sample-11-swagger` (nestjs/nest's `11-swagger`, unchanged but the port) | M16, 0.10.0 | 22/22 |
-| `multer` (the interceptors, module options, limits and errors, `ParseFilePipe`; since M16b `FileTypeValidator` reading the bytes) | M16, 0.10.0; M16b | 109/109 |
-| `sample-29-file-upload` (nestjs/nest's `29-file-upload`; since M16b its sources unchanged but the port) | M16, 0.10.0; M16b | 20/20 |
+| `multer` (the interceptors, module options, limits and errors, `ParseFilePipe`; since M16b `FileTypeValidator` reading the bytes) | M16, 0.10.0; M16b, 0.11.0 | 109/109 |
+| `sample-29-file-upload` (nestjs/nest's `29-file-upload`; since M16b its sources unchanged but the port) | M16, 0.10.0; M16b, 0.11.0 | 20/20 |
 | `einvoice-nest` (e-invoice-eu's Nest layer, its library calls replaced by application code) | M16, 0.10.0 | 28/28 |
 | `sample-19-auth-jwt` (nestjs/nest's `19-auth-jwt`, unchanged but the port) | M16, 0.10.0 | 24/24 |
 | **total** | | **4708/4708** |
 
-The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0, those marked 0.9.0 in 0.9.0, those marked 0.10.0 in 0.10.0; M16b's changes are on `main`, not released yet. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `6102550`, M16b's last code commit (macOS arm64, Apple M5, Node.js 26.15.0; ten of M16's eleven apps, and M16b's `sample-29-file-upload` and `multer` cases, also under Node.js 22.24.0, CI's Node). `cargo test --workspace` runs 458 tests (at `6102550` too, macOS arm64, Node.js 26.15.0). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0, those marked 0.9.0 in 0.9.0, those marked 0.10.0 in 0.10.0; M16b's changes are in 0.11.0. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `6102550`, M16b's last code commit (macOS arm64, Apple M5, Node.js 26.15.0; ten of M16's eleven apps, and M16b's `sample-29-file-upload` and `multer` cases, also under Node.js 22.24.0, CI's Node). `cargo test --workspace` runs 458 tests (at `6102550` too, macOS arm64, Node.js 26.15.0). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 16/16 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
@@ -152,7 +152,7 @@ For each app the runner installs the dependencies, builds it in engine mode (`ne
 
 **Current state: 8/39 build, 6 match, in both modes.** The two modes agree on every app, down to every located diagnostic of the 31 that do not build. (Before M5 it was 5/39 building and 3 matching; at M4 and M3b, 1/39.) The M9 rerun changed no status: `@nestjs/config` now translates in `39-file-storage`, which still needs `@nestjs/storage`, multer and more, and six apps report other diagnostics than before (for example `NestFactory.create()` options are now reported at the option). The `nest new` app is not a nestjs/nest sample; the difftest and the `nest new` workflow cover it.
 
-M16 (0.10.0) and M16b did not run the sample corpus again (it binds port 3000). `nest-ultrafast check --json` on all 39 at `7394b20` (Node.js 26.15.0) passes for 11: the 8 below, `11-swagger` and `19-auth-jwt` (since M16), whose sources run as the difftest apps `sample-11-swagger` (22/22) and `sample-19-auth-jwt` (24/24) and match in both modes, and `29-file-upload` (since M16b, on `main`), whose sources unchanged but the port run as `sample-29-file-upload` (20/20). Before M16b (`56d7118`) it stopped at its two `FileTypeValidator`s (2 `NU0003`).
+M16 (0.10.0) and M16b did not run the sample corpus again (it binds port 3000). `nest-ultrafast check --json` on all 39 at `7394b20` (Node.js 26.15.0) passes for 11: the 8 below, `11-swagger` and `19-auth-jwt` (since M16), whose sources run as the difftest apps `sample-11-swagger` (22/22) and `sample-19-auth-jwt` (24/24) and match in both modes, and `29-file-upload` (M16b, since 0.11.0), whose sources unchanged but the port run as `sample-29-file-upload` (20/20). Before M16b (`56d7118`) it stopped at its two `FileTypeValidator`s (2 `NU0003`).
 
 | App | Status (engine and native) | Cases |
 | --- | --- | --- |

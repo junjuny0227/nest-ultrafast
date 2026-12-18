@@ -34,9 +34,9 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.10.0** is on npm
-(0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. On
-`main`, not released yet, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
+`--native` compiles the app with cargo instead, from a checkout. Version **0.11.0** is on npm
+(0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
+0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
 upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
@@ -199,8 +199,8 @@ listed fails the build with a located diagnostic.
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
 **11 pass `check`** at `7394b20` (Node.js 26.15.0): 8 since M5, `11-swagger` and
-`19-auth-jwt` since M16 (0.10.0), and `29-file-upload` since M16b (on `main`, not released
-yet). The sample corpus itself (`corpus/results.json`) was not run again for M16 or M16b
+`19-auth-jwt` since M16 (0.10.0), and `29-file-upload` since M16b (0.11.0). The
+sample corpus itself (`corpus/results.json`) was not run again for M16 or M16b
 and still records 8/39 build, 6 match, in both modes; the newer three run as difftest apps.
 
 | Sample | Status (engine and native) | Cases |
@@ -238,7 +238,7 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [Standard library](https://junjuny0227.github.io/nest-ultrafast/features.html#standard-library) | string, number and `Math` methods, `Date`, `Map`/`Set`, array methods, `Object.*`, `JSON`, `crypto` hashes, `Buffer`, `node:path`, `URL` |
 | [Databases](https://junjuny0227.github.io/nest-ultrafast/features.html#databases) | Postgres through TypeORM (0.3.x, 1.x) and Prisma 7.10.1 |
 | [Authentication](https://junjuny0227.github.io/nest-ultrafast/features.html#authentication) | `@nestjs/jwt` with HMAC secrets, `@nestjs/passport` with passport-jwt and passport-local |
-| [File uploads](https://junjuny0227.github.io/nest-ultrafast/features.html#file-uploads) | multer's interceptors and memory storage, `ParseFilePipe`; on `main`, `FileTypeValidator` from the file's bytes |
+| [File uploads](https://junjuny0227.github.io/nest-ultrafast/features.html#file-uploads) | multer's interceptors and memory storage, `ParseFilePipe`; since 0.11.0, `FileTypeValidator` from the file's bytes |
 | [OpenAPI](https://junjuny0227.github.io/nest-ultrafast/features.html#swagger) | `@nestjs/swagger` decorators, `SwaggerModule.setup()` computed at build |
 | [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors |
 
@@ -259,7 +259,7 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 | [`@nestjs/typeorm`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-typeorm) | `>=12.0.3 <13.0.0` (typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`) |
 | [`@prisma/client`](https://junjuny0227.github.io/nest-ultrafast/packages.html#prisma-client) | `7.10.1` exactly, with `prisma` and `@prisma/adapter-pg` |
 | [`@nestjs/observe`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-observe) | `>=0.3.30 <0.4.0`, unconnected only |
-| [multer](https://junjuny0227.github.io/nest-ultrafast/packages.html#multer) via `@nestjs/platform-express` | `>=12.5.0 <13.0.0` (multer `>=2.5.0 <3.0.0`; on `main`, file-type 22.3.0 exactly) |
+| [multer](https://junjuny0227.github.io/nest-ultrafast/packages.html#multer) via `@nestjs/platform-express` | `>=12.5.0 <13.0.0` (multer `>=2.5.0 <3.0.0`; since 0.11.0, file-type 22.3.0 exactly) |
 | [`helmet`](https://junjuny0227.github.io/nest-ultrafast/packages.html#helmet) | `>=8.0.0 <9.0.0` |
 | [`cookie-parser`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cookie-parser) | `>=1.4.7 <2.0.0` |
 
@@ -311,7 +311,7 @@ fresh `nest new` app daily, and a daily drift workflow with its `floor` job (Nes
 | M13, M14 | 0.7.0, 0.8.0 | Postgres through TypeORM, then Prisma 7.10.1 |
 | M15 | 0.9.0 | the bootstrap as application code, Express settings, the app's own logger, middleware with helmet and cookie-parser |
 | M16 | 0.10.0 | the Nest layer of e-invoice-eu: `SwaggerModule.setup()` at build, floors 12.5.0 and swagger 12.1.2, ExceptionsZone, file uploads through multer |
-| M16b | on `main`, not released | file-type 22.3.0 ported, so `FileTypeValidator` reads the file's bytes |
+| M16b | 0.11.0 | file-type 22.3.0 ported, so `FileTypeValidator` reads the file's bytes |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
 official samples (11 pass `check`). M17 is `@nestjs/schedule` (24 apps blocked) and

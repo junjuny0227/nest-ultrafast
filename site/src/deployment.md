@@ -46,7 +46,7 @@ A build only attaches the program to an engine, and the program is the same for 
 
 ```bash
 npm ci
-npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.10.0   # the version of your nest-ultrafast
+npm i --no-save --force @nest-ultrafast/linux-x64-musl@0.11.0   # the version of your nest-ultrafast
 npx nest-ultrafast build --target linux-x64-musl --out dist/app-linux
 ```
 

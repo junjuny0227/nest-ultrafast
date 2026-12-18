@@ -134,7 +134,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## M16b: 파일의 바이트를 읽는 `FileTypeValidator` {#m16b}
 
-공식 샘플 `29-file-upload`의 마지막 블로커이며, 소유자가 정한 순서에서 M17 전의 일입니다. `main`에서 완료했고 아직 배포 전입니다.
+공식 샘플 `29-file-upload`의 마지막 블로커이며, 소유자가 정한 순서에서 M17 전의 일입니다. 완료해 0.11.0으로 배포했습니다.
 
 59. **file-type 22.3.0의 `fileTypeFromBuffer()`를 런타임에 Rust로 포팅**(약 2,700줄): file-type의 순서와 특이 동작을 그대로 둔 감지기(0으로 채운 4,100바이트 샘플, BOM이나 ID3 태그 뒤의 재시작, TIFF·PNG·EBML·ASF 순회, 32,769바이트 위치의 ISO 9660), 상수 mime인 gzip, 그리고 `miniz_oxide` 압축 해제기 위의 @tokenizer/inflate 0.6.1 ZIP 리더. 입력 92,543개로 Node의 file-type과, 압축 해제기는 deflate 스트림 150,000개로 비교했고 Node 26과 22에서 차이가 없습니다([동작 방식](./how-it-works#file-types-from-the-bytes)).
 60. **`skipMagicNumbersValidation`이 없는 `FileTypeValidator`**(`multer`, `sample-29-file-upload`): 감지한 타입, `fallbackToMimetype`, `overrideMimeType`(핸들러가 감지한 타입을 봄), `errorMessage`와 Nest의 메시지, 그리고 좁은 형태의 정규식 `fileType`(플래그 없는 리터럴로, 글자, 숫자, `-`, `_`, 공백, `.`, `\/`, `\.`, 대안, 그리고 그 양 끝의 `^`나 `$`). file-type은 지원하는 모든 `@nestjs/common`이 고정하는 버전인 정확히 22.3.0만 받아들입니다([패키지](./packages#version-policy)). IR 30 / LIR 24.
@@ -144,7 +144,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(11개가 `check` 통과)를 향합니다.
 
-- **M17 전에**: 완료. 파일의 바이트를 읽는 `FileTypeValidator`는 [M16b](#m16b)이고(`main`, 아직 배포 전), 데이터베이스를 쓰는 앱(Postgres 위의 Prisma와 TypeORM)의 벤치마크는 `374c06a`에서 측정했습니다([벤치마크](./benchmarks)).
+- **M17 전에**: 완료. 파일의 바이트를 읽는 `FileTypeValidator`는 [M16b](#m16b)이고(0.11.0으로 배포), 데이터베이스를 쓰는 앱(Postgres 위의 Prisma와 TypeORM)의 벤치마크는 `374c06a`에서 측정했습니다([벤치마크](./benchmarks)).
 - **M17: `@nestjs/schedule`과 `@nestjs/throttler`**, 가장 많은 앱을 막는 패키지(24개, 18개).
 
 그 밖에 열려 있는 것: **HTTP 계층**(Node는 받아들이고 hyper는 거부하는 요청 대상 바이트, 즉 원시 `<`, `>`, 경로의 백틱, 쿼리의 `"`는 라우팅되지 않고 빈 `400`을 받습니다: [호환성](./compatibility). 이를 받아들이려면 hyper 앞에서 요청 줄을 처리해야 합니다); **M16이 남긴 것**(애플리케이션 코드로서의 `ConfigModule.forRoot()`의 `validate`, `operationIdFactory` 같은 순수한 Swagger 옵션 함수, `@nestjs/swagger/plugin` 표기, `+`로 이은 `DocumentBuilder` 인자, tsconfig `paths`, 헬퍼가 돌려주는 문서, multer의 `fileFilter`와 스토리지 엔진), **M15가 남긴 부트스트랩 형태**(`logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거는 Nest의 `InstanceLoader` 순서가 필요함, `ConsoleLogger`를 상속하는 로거, **예외 필터**와 `enableVersioning()`, `process.on()`, express-rate-limit, compression, helmet 9), **Prisma 6**(6.19.3의 openclockwork와 이제 orderrestro, 그 모듈에서 버전 거부 612개. Prisma 6의 Rust 엔진 전체를 두 번째로, 더 크게 넣어야 하므로, 그때까지 그런 앱은 Prisma 7.10.1로 옮겨야 합니다), **TypeORM 잔여 항목**(M14 기준 46곳, 그중 45곳이 scrape-dojo: 설정이 고를 수 있는 sql.js·MySQL 옵션, 컬럼 `transformer`, `DataSource.getRepository()`. 호출할 때만 거부되는 것: 엔티티와 함께 읽는 관계, cascade), **정규식**과 **Node I/O**(`node:fs`, `fetch`), **값싼 인증 잔여 항목**(passport-anonymous, 여러 전략의 `AuthGuard([...])`, 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류), **M5가 남긴 것**(세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너).

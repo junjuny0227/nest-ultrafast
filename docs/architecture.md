@@ -2801,7 +2801,7 @@ startup scenarios and the 11 runs of the application's `Logger` lines (`node dif
 default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-`check` passes for 11 on `main` at `7394b20`: those 8, `11-swagger` and `19-auth-jwt`
+`check` passes for 11 at `7394b20`: those 8, `11-swagger` and `19-auth-jwt`
 (since M16), whose copies match in the difftest, and `29-file-upload` (since M16b,
 unchanged); the sample corpus was not run again.
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop

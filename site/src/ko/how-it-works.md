@@ -198,7 +198,7 @@ Node는 이벤트 루프 콜백 하나를 실행한 뒤 다음 콜백 전에 마
 
 ## 바이트로 읽는 파일 타입 {#file-types-from-the-bytes}
 
-M16b부터(`main`, 아직 배포 전). `skipMagicNumbersValidation`이 없는 `FileTypeValidator`는 업로드된 파일이 무엇인지 npm 패키지 file-type에 그 바이트로 묻고, Nest는 답의 `mime`만 읽습니다. Swagger 설정과 달리 입력은 요청 시점에만 있으므로 **런타임이 그 함수를 포팅합니다**. file-type 22.3.0의 `fileTypeFromBuffer()`를 문장 단위로, 그 순서대로 옮겼고(Rust 약 2,700줄), 답을 정하는 특이 동작도 그대로입니다. 검사는 매번 0으로 채운 4,100바이트 샘플과 비교하므로 파일 끝을 넘는 검사는 0과 비교됩니다. UTF-8 BOM이나 ID3 태그가 있으면 그 뒤에서 감지를 다시 시작합니다. ZIP, TIFF, ISO 9660은 샘플 너머까지 읽으므로 파일 전체가 답에 영향을 줍니다. gzip은 상수 `application/gzip`이며, Nest가 볼 수 있는 것은 그것뿐입니다. file-type이 압축을 푸는 ZIP 항목 두 개는 `miniz_oxide` crate로 풀고, 그 텍스트는 런타임 자체의 `TextDecoder`, `trim()`, `toLowerCase()`로 처리합니다.
+0.11.0(M16b)부터. `skipMagicNumbersValidation`이 없는 `FileTypeValidator`는 업로드된 파일이 무엇인지 npm 패키지 file-type에 그 바이트로 묻고, Nest는 답의 `mime`만 읽습니다. Swagger 설정과 달리 입력은 요청 시점에만 있으므로 **런타임이 그 함수를 포팅합니다**. file-type 22.3.0의 `fileTypeFromBuffer()`를 문장 단위로, 그 순서대로 옮겼고(Rust 약 2,700줄), 답을 정하는 특이 동작도 그대로입니다. 검사는 매번 0으로 채운 4,100바이트 샘플과 비교하므로 파일 끝을 넘는 검사는 0과 비교됩니다. UTF-8 BOM이나 ID3 태그가 있으면 그 뒤에서 감지를 다시 시작합니다. ZIP, TIFF, ISO 9660은 샘플 너머까지 읽으므로 파일 전체가 답에 영향을 줍니다. gzip은 상수 `application/gzip`이며, Nest가 볼 수 있는 것은 그것뿐입니다. file-type이 압축을 푸는 ZIP 항목 두 개는 `miniz_oxide` crate로 풀고, 그 텍스트는 런타임 자체의 `TextDecoder`, `trim()`, `toLowerCase()`로 처리합니다.
 
 포팅은 입력 92,543개(소스의 구문 트리에서 뽑은 모든 시그니처와 그 잘림, 바이트 뒤집기, 꼬리, 형식별 생성기, 무작위 바이트, 실제 파일)로 Node의 file-type과, 압축 해제기는 deflate 스트림 150,000개로 비교했고 Node 26과 22에서 차이가 없습니다. 엔진에는 66,736바이트가 더해집니다. file-type은 지원하는 모든 `@nestjs/common`이 고정하는 버전인 22.3.0만 받아들입니다([이유](./packages#version-policy)).
 

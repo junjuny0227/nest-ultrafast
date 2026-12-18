@@ -116,13 +116,13 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `zone-load`(파일을 불러오는 중의 throw) | M16, 0.10.0 | 5/5 |
 | `swagger-setup`(`setup()`의 모든 산출물, 304/206/416/`HEAD`를 포함한 swagger-ui-dist 파일, 기본 파일 가드, 컴파일러 플러그인) | M16, 0.10.0 | 76/76 |
 | `sample-11-swagger`(nestjs/nest의 `11-swagger`, 포트 말고는 그대로) | M16, 0.10.0 | 22/22 |
-| `multer`(인터셉터, 모듈 옵션, 제한과 오류, `ParseFilePipe`. M16b부터 바이트를 읽는 `FileTypeValidator`) | M16, 0.10.0; M16b | 109/109 |
-| `sample-29-file-upload`(nestjs/nest의 `29-file-upload`. M16b부터 포트 말고는 그대로) | M16, 0.10.0; M16b | 20/20 |
+| `multer`(인터셉터, 모듈 옵션, 제한과 오류, `ParseFilePipe`. M16b부터 바이트를 읽는 `FileTypeValidator`) | M16, 0.10.0; M16b, 0.11.0 | 109/109 |
+| `sample-29-file-upload`(nestjs/nest의 `29-file-upload`. M16b부터 포트 말고는 그대로) | M16, 0.10.0; M16b, 0.11.0 | 20/20 |
 | `einvoice-nest`(e-invoice-eu의 Nest 계층, 라이브러리 호출은 애플리케이션 코드로 바꿈) | M16, 0.10.0 | 28/28 |
 | `sample-19-auth-jwt`(nestjs/nest의 `19-auth-jwt`, 포트 말고는 그대로) | M16, 0.10.0 | 24/24 |
 | **합계** | | **4708/4708** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. M16b의 변경은 `main`에 있고 아직 배포 전입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M16b의 마지막 코드 커밋인 `6102550` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개와 M16b의 `sample-29-file-upload`, `multer` 케이스는 CI의 Node인 Node.js 22.24.0으로도). `cargo test --workspace`는 테스트 458개를 실행합니다(역시 `6102550`, macOS arm64, Node.js 26.15.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. M16b의 변경은 0.11.0으로 배포했습니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M16b의 마지막 코드 커밋인 `6102550` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개와 M16b의 `sample-29-file-upload`, `multer` 케이스는 CI의 Node인 Node.js 22.24.0으로도). `cargo test --workspace`는 테스트 458개를 실행합니다(역시 `6102550`, macOS arm64, Node.js 26.15.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
@@ -152,7 +152,7 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 **현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다. (M5 전에는 5/39가 빌드되고 3개가 일치했고, M4와 M3b에서는 1/39였습니다.) M9 재실행에서 상태가 바뀐 앱은 없습니다. `39-file-storage`에서 `@nestjs/config`는 이제 번역되지만 여전히 `@nestjs/storage`, multer 등이 필요하고, 여섯 개 앱은 이전과 다른 진단을 보고합니다(예: `NestFactory.create()` 옵션을 이제 그 옵션 위치에서 보고). `nest new` 앱은 nestjs/nest 샘플이 아니므로 차등 테스트와 `nest new` 워크플로가 다룹니다.
 
-M16(0.10.0)과 M16b는 샘플 코퍼스를 다시 실행하지 않았습니다(포트 3000을 씀). `7394b20`에서 39개 모두에 `nest-ultrafast check --json`을 실행하면(Node.js 26.15.0) 11개가 통과합니다. 아래 8개, `11-swagger`와 `19-auth-jwt`(M16부터)이며 이 둘의 소스는 차등 테스트 앱 `sample-11-swagger`(22/22)와 `sample-19-auth-jwt`(24/24)로 두 모드에서 일치합니다. 그리고 `29-file-upload`(M16b부터, `main`)이며, 포트 말고는 그대로인 그 소스가 `sample-29-file-upload`(20/20)로 실행됩니다. M16b 전(`56d7118`)에는 `FileTypeValidator` 두 곳에서 멈췄습니다(`NU0003` 2개).
+M16(0.10.0)과 M16b는 샘플 코퍼스를 다시 실행하지 않았습니다(포트 3000을 씀). `7394b20`에서 39개 모두에 `nest-ultrafast check --json`을 실행하면(Node.js 26.15.0) 11개가 통과합니다. 아래 8개, `11-swagger`와 `19-auth-jwt`(M16부터)이며 이 둘의 소스는 차등 테스트 앱 `sample-11-swagger`(22/22)와 `sample-19-auth-jwt`(24/24)로 두 모드에서 일치합니다. 그리고 `29-file-upload`(M16b, 0.11.0부터)이며, 포트 말고는 그대로인 그 소스가 `sample-29-file-upload`(20/20)로 실행됩니다. M16b 전(`56d7118`)에는 `FileTypeValidator` 두 곳에서 멈췄습니다(`NU0003` 2개).
 
 | 앱 | 상태(엔진, 네이티브 공통) | 케이스 |
 | --- | --- | --- |
