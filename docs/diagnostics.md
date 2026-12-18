@@ -2134,7 +2134,7 @@ the form's ids and `report.rs`'s keys are one contract: `code`, `location`, `mes
 - **How many.** One link per distinct `(code, message)`, the first three in printed order,
   then one line counting the rest. In `corpus/real/results.json` (41 apps checked as they
   are) an app has a median of 28 diagnostics and up to 2,135, and still a median of 16
-  and up to 433 distinct reportable `(code, message)` pairs; a link is about 700 to 8,000
+  and up to 433 distinct reportable `(code, message)` pairs; a link is about 600 to 8,000
   bytes, so a link each would bury the diagnostics. The same message at forty call sites
   is one gap, which is why links go per distinct message; `check --json` has them all.
 - **Fields.** The code, `file:line:column` and the message come from the diagnostic. The
