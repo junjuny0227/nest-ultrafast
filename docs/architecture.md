@@ -2818,7 +2818,8 @@ JSON reader, where a `--native` binary links only what the app's code reaches. T
 build is the frontend plus lowering, copying, appending and signing, the same for every
 app, and needs no Rust toolchain.
 
-On the [benchmark](benchmarks.md)'s database apps (at `374c06a`, Apple M5, release CLI) an
+On the [benchmark](benchmarks.md)'s database apps
+([2026-12-17-374c06a-db](../bench/results/2026-12-17-374c06a-db.md), Apple M5, release CLI) an
 engine binary was 12.30 to 12.38 MiB and a native one 3.07 to 9.58 MiB; an engine build took
 0.64 to 0.75 s, a native one 15 to 51 s cold and 1.4 to 2.1 s as a rebuild. The numbers
 measured at M6, before the engine carried Prisma (engine apps 2,776,288 to 2,826,448 B,
