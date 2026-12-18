@@ -41,6 +41,8 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 
 **The floors since M16: Nest 12.5.0 and `@nestjs/swagger` 12.1.2**, the releases e-invoice-eu installs. A release inside a range that changed what an application of the subset does is listed with its fixing version (`FIXED_IN` in `frontend/lib/versions.mjs`): the binary does what the fixing release does, and under an older installed release each form that answers differently is a located diagnostic naming both versions. Two are refused: an `exclude` entry of `app.setGlobalPrefix()` ending with `/` under `@nestjs/core` before 12.6.1, and `getSchemaPath()`/`refs()` arguments that throw under `@nestjs/swagger` before 12.1.3. multer's differences in `@nestjs/platform-express` 12.6.1 and 12.7.0 and `@nestjs/common` 12.7.0 are reproduced for the installed release, and the Swagger guard's method check is read from the installed release at build. The drift workflow's **`floor` job** runs the whole difftest in both modes at the four floor releases every day; an app refused only for a release before a fix is left out and named, so any other difference turns it red (4,327/4,327 in 53 apps per mode at `0c6aa64`, with `bootstrap` refused for its trailing-slash entry).
 
+**What Express runs is checked too** (since M15), where the bootstrap uses it for the application's settings, parsers and static files: body-parser `>=2.4.0 <3.0.0` (bytes `>=3.1.2 <4.0.0`, raw-body `>=3.0.2 <4.0.0`, qs `>=6.17.2 <7.0.0`), proxy-addr `>=2.0.8 <3.0.0` (forwarded `>=0.2.0 <0.3.0`, ipaddr.js `>=1.9.1 <2.0.0`), and serve-static and send as for `@nestjs/serve-static`.
+
 **Two exact pins: `mime-types` 3.0.2 and `mime-db` 1.54.0.** The runtime's Content-Type table is generated from them, and a newer `mime-db` changes the types of extensions no difftest requests, so any other version fails the build (and the drift workflow, the day it is published) instead of answering an old type. Updating means regenerating the table and moving the pin.
 
 **Exact pins for Prisma: `@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1** (since M14). The binary links the query compiler of the one engine the 7.10.1 client ships (`d1b3f37`) and a port of that client's TypeScript, and every Prisma release ships its own engine, so the build checks the generated client's version and engine hash too. A newer 7.x means a new pin.
@@ -61,6 +63,8 @@ The runtime reproduces serve-static 2.2.1 and `send` 1.2.1 byte for byte: conten
 
 **Not yet:** `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, regular expressions in `exclude`.
 
+`difftest/apps/serve-static` (60 cases) and the corpus app `24-serve-static` (23) check it in both modes.
+
 ## @nestjs/cache-manager
 
 ```ts [difftest/apps/cache-manager/src/app.module.ts]
@@ -77,6 +81,8 @@ export class AppModule {}
 
 **Not yet:** `registerAsync()`, cache stores (`stores`), other `register()` options (`max`, `namespace`, `refreshThreshold`, ...), a `@CacheKey()` factory.
 
+`difftest/apps/cache-manager` (60 cases) and the corpus app `20-cache` (15) check it in both modes.
+
 ## @nestjs/event-emitter
 
 - `EventEmitterModule.forRoot()` (global by default) with `global`.
@@ -84,6 +90,8 @@ export class AppModule {}
 - `@OnEvent()` listeners in providers and controllers with a string event, `priority` and `prependListener`, subscribed at bootstrap in the real loader's order. Each listener is wrapped so that its error is logged and stops nothing.
 
 **Not yet:** wildcards and the other emitter options, `async`/`nextTick`/`promisify` listeners, `suppressErrors: false`, array or symbol events.
+
+`difftest/apps/event-emitter` (42 cases, stdout compared) and the corpus app `30-event-emitter` (17) check it in both modes.
 
 ## @nestjs/config
 
@@ -102,7 +110,9 @@ ConfigModule.forRoot({
 - **`ConfigService`**: `get(path, default)` (the configuration, then `process.env` unless `skipProcessEnv`, then the default; property paths such as `database.port` and `a[0]`; own properties only; `{ infer: true }`) and `getOrThrow()` (Nest's `TypeError`, a 500 from a handler). `isGlobal`, `cache` (changes nothing observable) and `ConfigModule` imported by itself are supported too.
 - **In `main.ts`** (since 0.3.0): `app.get(ConfigService)` with `get` and `getOrThrow`, so the port and host of `app.listen()` can come from the configuration (`config.get('PORT')`, `config.get<number>('PORT') || 3000`, `config.getOrThrow('app.port', { infer: true })`), read when the binary starts. A global prefix from the configuration is still a diagnostic: the prefix is part of every route's path, fixed at build time ([`NU0006`](./diagnostics#nu0006)).
 
-**Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): `expandVariables`, `validate`, `validationSchema` and `validationOptions`, a custom `parser`, a second `forRoot()`, `set()`, `changes$` and the other `ConfigService` members, injecting a namespace by its `KEY` (`@Inject(databaseConfig.KEY)`: inject `ConfigService` and `get('database')` instead), a computed `envFilePath`. Two [known differences](./compatibility#behavior-that-is-not-reproduced) remain: the files are read before any of the application's code runs, and a `ConfigService` created during startup may not yet see another module's configuration.
+**Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): `expandVariables`, `validate`, `validationSchema` and `validationOptions`, a custom `parser`, a second `forRoot()` with other env options, `set()`, `changes$` and the other `ConfigService` members, injecting a namespace by its `KEY` (`@Inject(databaseConfig.KEY)`: inject `ConfigService` and `get('database')` instead), a computed `envFilePath`. Two [known differences](./compatibility#behavior-that-is-not-reproduced) remain: the files are read before any of the application's code runs, and a `ConfigService` created during startup may not yet see another module's configuration. Since 0.10.0 (M16): several `forRoot()` with the same env options, and a class that extends `ConfigService`, overriding `get`/`getOrThrow` or not; `validate` stays refused.
+
+`difftest/apps/config` (76 cases), `config-override` (10) and `config-ignore` (6), each with variables of the process from `difftest/cases/<app>.env.json`, check it in both modes.
 
 ## @nestjs/observe
 
@@ -130,6 +140,8 @@ The default app of `nest new` wires Nest's APM agent, and `main.ts` passes `inst
 
 **Never sends telemetry.** Observe's license (source-available since 0.3.21) forbids derivative works that change where telemetry goes, so its sending is neither ported nor faked, and whatever would make it send fails: keys that are not the placeholders, `appKey: process.env.X` with no placeholder fallback (what `npx @nestjs/observe link` writes), the export options (`endpoint`, `otlp`, `openTelemetry`, `forwardLogs`, `runtimeMetrics`, `serviceVersion`, ...), other options, `forRootAsync()`, `createObserveModule()` with options, `TracerService` and `@Objective()` are [`NU0010`](./diagnostics#nu0010) at build. At startup, unless `enabled: false`, the binary resolves the keys as the agent does and stops with exit status 1 if `OBSERVE_APP_KEY` or `OBSERVE_APP_SECRET` holds a key or `OBSERVE_ENDPOINT` is set, naming the variable and never its value.
 
+`difftest/apps/nest-new` (18 cases), `difftest/apps/observe` (15), `difftest/observe.mjs` (6 log-line checks) and the `nest new` workflow check it.
+
 ## @nestjs/swagger
 
 Since 0.4.0 (M10). Its decorators only record OpenAPI metadata (`Reflect.defineMetadata()` under `swagger/` keys, read in its `dist/decorators` source: they register no route, replace no class or method and write no key of Nest, class-validator or class-transformer), so the build accepts them where they are written and leaves them out:
@@ -153,7 +165,7 @@ SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs/openapi.json
 
 The files cost size: `hello-world` with one `setup()` built to 14,343,920 bytes instead of 12,587,680 in engine mode and 3,973,088 instead of 1,917,344 with `--native` (swagger-ui-dist 5.35.0, 32 files, 12,467,151 bytes packed into 1,699,148; at `8b6ce48`, Apple M5). `check` and `build` need Node.js 22.15 or later for the zstd compression. `difftest/apps/swagger-setup` (76 cases) and the official sample `sample-11-swagger` (22) match real Nest in both modes, and `swagger-setup` at the floors too. Why it is built this way, and what was rejected: [how it works](./how-it-works#swagger-setup).
 
-**Not yet:** `DocumentBuilder` arguments computed at startup (`process.env`, a version read from `package.json`, a `+` of strings), a `DocumentBuilder` kept in a variable, the document read or changed by the application or returned by a helper, function options (`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, a path with parameters, the swc and webpack builders and tsconfig `paths` for setup ([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)); mapped types (`PartialType`, ...), `@ApiLink`, `@ApiDefaultGetter`, and reading `swagger/` metadata with `Reflector`. The files' `ETag` and `Last-Modified` are those of the build machine's swagger-ui-dist ([known differences](./compatibility#behavior-that-is-not-reproduced)).
+**Not yet:** `DocumentBuilder` arguments computed at startup (`process.env`, a version read from `package.json` such as `npm_package_version`, a `+` of strings), a `DocumentBuilder` kept in a variable, the document read or changed by the application (`document.x = ...`, nestjs-zod's `cleanupOpenApiDoc()`) or returned by a helper, function options (`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, a path with parameters, the swc and webpack builders and tsconfig `paths` for setup ([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)); mapped types (`PartialType`, ...), `@ApiLink`, `@ApiDefaultGetter`, and reading `swagger/` metadata with `Reflector`. The files' `ETag` and `Last-Modified` are those of the build machine's swagger-ui-dist ([known differences](./compatibility#behavior-that-is-not-reproduced)).
 
 **Since 0.5.0 (M11)** the argument check follows literal values further, as Node evaluates them when the class is defined: a property read through an object literal's shorthand (`EXAMPLES = { INDUSTRY }`, also through imports and `export *` barrels) or through spreads of object literals, an array literal's element at a literal index, `source` and `flags` of a regular expression `const`, `+` of strings, numbers and booleans, and spreads of array-literal `const`s (`enum: [...ROLES]`). The spreads assume that the built-in array iterator is not replaced and that the `const` array is not changed after it is defined. Their neighbours stay [`NU0010`](./diagnostics#nu0010) with a precise message (an object or `bigint` operand of `+`, a spread of a `Set` or a string, other properties of a regular expression, an index after a spread or at a hole).
 
@@ -182,7 +194,7 @@ Since 0.5.0 (M11), with passport 0.7, passport-jwt 4 and passport-local 1. A str
 
 **Not yet:** other strategies (OAuth, API keys, passport-anonymous), `AuthGuard()` without a name, `AuthGuard([...])` with several strategies, `PassportModule.registerAsync()`, a `property` other than `'user'`, an application function as `jwtFromRequest`, replacing `getRequest()`, `getResponse()` or `getAuthenticateOptions()`, and reading `handleRequest`'s `context` ([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport's own `session` strategy is refused at run time.
 
-`difftest/apps/passport` (121 cases, both modes) and two `difftest/startup.mjs` scenarios check it.
+`difftest/apps/passport` (121 cases, both modes; 86 when M11 added it) and two `difftest/startup.mjs` scenarios check it.
 
 ## @nestjs/typeorm
 
@@ -219,7 +231,7 @@ export class AppModule {}
 
 **Not yet:** other drivers (MySQL, sql.js, ...), TLS (`ssl`), `synchronize` and `logging` other than `false`, named data sources, `relations` and `leftJoinAndSelect` (entities of joined relations), cascades, eager and lazy relations, `@ManyToMany`, `@DeleteDateColumn`, column `transformer`s, `upsert`, `softDelete`, `remove`, `transaction()`, `DataSource.getRepository()` ([`NU0010`](./diagnostics#nu0010) at build, or a logged 500 when called: [what is supported](./compatibility#typeorm)).
 
-Six difftest apps check it in both modes: `orm-typeorm-basic` (27 checks), `-root` (7), `-read` (49), `-write` (39), `-migrate` (6) and `-qb` (50), each count with its statement log and table dump; typeorm 0.3.31 and pg 8.21.0 were checked in pair runs outside the repository.
+Six difftest apps check it in both modes: `orm-typeorm-basic` (27 checks), `-root` (7), `-read` (49), `-write` (39), `-migrate` (6) and `-qb` (50), each count with its statement log and table dump (25, 5, 47, 37, 4 and 48 cases without them); typeorm 0.3.31 and pg 8.21.0 were checked in pair runs outside the repository.
 
 ## @prisma/client {#prisma-client}
 
@@ -253,7 +265,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 **Not yet:** the `prisma-client` (TypeScript) generator, other `PrismaClient` options and adapters, a `PrismaClient` used directly, `$extends` and the other `$` methods, `$transaction([...])`, a nested `tx.$transaction()`, a query inside `Promise.all([...])` or not awaited, BigInt results, reading or printing a Prisma error's message, and Prisma 6 and older ([`NU0010`](./diagnostics#nu0010) at build, or a logged 500 when called: [what is supported](./compatibility#prisma)).
 
-Four difftest apps check it in both modes: `orm-prisma-read` (36 checks), `-relations` (62), `-write` (56) and `-tx` (27), each count with its statement log and table dump.
+Four difftest apps check it in both modes: `orm-prisma-read` (36 checks), `-relations` (62), `-write` (56) and `-tx` (27), each count with its statement log and table dump (34, 60, 54 and 25 cases without them).
 
 ## helmet
 
@@ -261,7 +273,7 @@ Since 0.9.0 (M15), with helmet 8. `app.use(helmet(options))` and `app.use(path, 
 
 **Not yet:** options computed at startup, options with functions (a CSP directive computed per request), options that make helmet throw (its message is quoted in the diagnostic), helmet's single middlewares (`helmet.frameguard()`, ...), and helmet 9 ([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)).
 
-`difftest/apps/middleware` checks helmet's defaults and helmet with options, on a route and a 404, under a case-insensitive mount, in both modes.
+`difftest/apps/middleware` (part of its 38 cases) checks helmet's defaults and helmet with options, on a route and a 404, under a case-insensitive mount, in both modes.
 
 ## cookie-parser
 
@@ -269,7 +281,7 @@ Since 0.9.0 (M15), with cookie-parser 1.4 over cookie 0.7 and cookie-signature 1
 
 **Not yet:** `cookieParser(secret, options)` (cookie's `decode`; [`NU0006`](./diagnostics#nu0006)) and signing a cookie with `res.cookie(name, value, { signed: true })`.
 
-`difftest/apps/middleware` checks plain, quoted, badly escaped, duplicate, integer-key, `__proto__`, `j:`, signed, tampered, other-secret and non-ASCII cookies in both modes.
+`difftest/apps/middleware` (part of its 38 cases) checks plain, quoted, badly escaped, duplicate, integer-key, `__proto__`, `j:`, signed, tampered, other-secret and non-ASCII cookies in both modes.
 
 ## multer {#multer}
 

@@ -122,7 +122,7 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `sample-19-auth-jwt` (nestjs/nest's `19-auth-jwt`, unchanged but the port) | M16, 0.10.0 | 24/24 |
 | **total** | | **4708/4708** |
 
-The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0, those marked 0.9.0 in 0.9.0, those marked 0.10.0 in 0.10.0; M16b's changes are on `main`, not released yet. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `6102550`, M16b's last code commit (macOS arm64, Apple M5, Node.js 26.15.0; ten of M16's eleven apps, and M16b's `sample-29-file-upload` and `multer` cases, also under Node.js 22.24.0, CI's Node). Five more checks run against real Nest:
+The apps marked 0.3.0 are new in 0.3.0, those marked 0.4.0 in 0.4.0, those marked 0.5.0 in 0.5.0, those marked 0.6.0 in 0.6.0, those marked 0.7.0 in 0.7.0, those marked 0.8.0 in 0.8.0, those marked 0.9.0 in 0.9.0, those marked 0.10.0 in 0.10.0; M16b's changes are on `main`, not released yet. Each `orm-typeorm-*` and `orm-prisma-*` count includes its [statement log and table dump](#a-database). The numbers are at `6102550`, M16b's last code commit (macOS arm64, Apple M5, Node.js 26.15.0; ten of M16's eleven apps, and M16b's `sample-29-file-upload` and `multer` cases, also under Node.js 22.24.0, CI's Node). `cargo test --workspace` runs 458 tests (at `6102550` too, macOS arm64, Node.js 26.15.0). Five more checks run against real Nest:
 
 - `node difftest/wiring.mjs`: for each wiring fixture, real Nest refuses to start and `nest-ultrafast build` refuses to build, **with the same message**. 16/16 match.
 - `node difftest/shutdown.mjs`: `app.enableShutdownHooks()` on `SIGTERM`, `SIGINT` and `SIGHUP`, comparing the hook lines each process prints and how it ended. 3/3 match.
@@ -140,7 +140,7 @@ To check that the runner can actually fail, behavior in the runtime was temporar
 
 ## The corpus
 
-The corpus measures progress against real-world code: the **39 sample apps** of the nestjs/nest repository (`sample/01-cats-app` to `sample/39-file-storage`), pinned to commit `41d2d064e13c48999ef71f60cbefd6e549b88012` and built unchanged.
+The corpus measures progress against real-world code: the **39 sample apps** of the nestjs/nest repository (`sample/01-cats-app` to `sample/39-file-storage`), pinned to commit `41d2d064e13c48999ef71f60cbefd6e549b88012` (`41d2d06`) and built unchanged.
 
 ```bash
 npm run corpus                                       # node corpus/run.mjs: all 39 apps, both modes
@@ -150,7 +150,7 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 For each app the runner installs the dependencies, builds it in engine mode (`nest-ultrafast build`) and then in native mode (`nest-ultrafast build --native`), and, if a build succeeded and `corpus/cases/<app>.json` exists, compares that build with real Nest using the difftest's code before the next one replaces it. The result is `corpus/results.json`, with one result per app and mode, deterministic so that a diff shows only real changes. The runner ends by saying whether the two modes' results differ anywhere.
 
-**Current state: 8/39 build, 6 match, in both modes.** The two modes agree on every app, down to every located diagnostic of the 31 that do not build. The M9 rerun changed no status: `@nestjs/config` now translates in `39-file-storage`, which still needs `@nestjs/storage`, multer and more, and six apps report other diagnostics than before (for example `NestFactory.create()` options are now reported at the option). The `nest new` app is not a nestjs/nest sample; the difftest and the `nest new` workflow cover it.
+**Current state: 8/39 build, 6 match, in both modes.** The two modes agree on every app, down to every located diagnostic of the 31 that do not build. (Before M5 it was 5/39 building and 3 matching; at M4 and M3b, 1/39.) The M9 rerun changed no status: `@nestjs/config` now translates in `39-file-storage`, which still needs `@nestjs/storage`, multer and more, and six apps report other diagnostics than before (for example `NestFactory.create()` options are now reported at the option). The `nest new` app is not a nestjs/nest sample; the difftest and the `nest new` workflow cover it.
 
 M16 (0.10.0) and M16b did not run the sample corpus again (it binds port 3000). `nest-ultrafast check --json` on all 39 at `7394b20` (Node.js 26.15.0) passes for 11: the 8 below, `11-swagger` and `19-auth-jwt` (since M16), whose sources run as the difftest apps `sample-11-swagger` (22/22) and `sample-19-auth-jwt` (24/24) and match in both modes, and `29-file-upload` (since M16b, on `main`), whose sources unchanged but the port run as `sample-29-file-upload` (20/20). Before M16b (`56d7118`) it stopped at its two `FileTypeValidator`s (2 `NU0003`).
 
@@ -164,7 +164,7 @@ M16 (0.10.0) and M16b did not run the sample corpus again (it binds port 3000). 
 | `30-event-emitter` | matches | 17/17 (stdout compared) |
 | `08-webpack`, `34-hmr-esm` | builds | none: the real apps exit right after listening (`module.hot` in an ES module), so there is nothing to compare |
 
-The other **31 apps stop with located diagnostics** (`unsupported`); none installs or builds wrongly. 28 of them need the runtime of a package (TypeORM, Mongoose, Sequelize, GraphQL, microservices, websockets, Fastify, Swagger, `@nestjs/jwt`, Bull, `@nestjs/schedule`, multer, ...), and 3 need larger core features: a Babel build (`09-babel-example`), a standalone application context (`18-context`) and server-sent events (`28-sse`).
+The other **31 apps stop with located diagnostics** (`unsupported`); none installs or builds wrongly. 28 of them need the runtime of a package (TypeORM, Mongoose, Sequelize, GraphQL, microservices, websockets, Fastify, Swagger, `@nestjs/jwt`, Bull, `@nestjs/schedule`, multer, ...), and 3 need larger core features: a Babel build (`09-babel-example`), a standalone application context (`18-context`) and server-sent events (`28-sse`). Diagnostic codes by the number of apps that hit them: `NU0005` 16, `NU0004` 13, `NU0006` 11, `NU0001` 10, `NU0007` 8, `NU0003` 4, `NU0000` 3, `NU0008` 3; app by app in [corpus/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md#what-blocks-the-31-unsupported-apps).
 
 | Status | Meaning |
 | --- | --- |
