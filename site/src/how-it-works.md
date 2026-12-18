@@ -24,7 +24,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 29), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 30), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: The nest-ultrafast pipeline from TypeScript to a native binary - th
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 23), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 24), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -60,7 +60,7 @@ Each layer owns one kind of knowledge, so when a behavior is wrong there is one 
 
 ## The IR boundary
 
-The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 29; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24 and M16 versions 25 to 29), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
+The frontend and the translator meet at a versioned JSON document (`irVersion`, currently 30; M10 added versions 13 to 17, M11 versions 18 to 21, M12 version 22, one node for every standard library call, M14 version 23, M15 version 24, M16 versions 25 to 29 and M16b version 30), defined on the Rust side in `crates/nest-ultrafast-translate/src/ir.rs` with `deny_unknown_fields`. A breaking change bumps the version in both halves, and the translator refuses a mismatched one.
 
 - **Each half can be replaced.** The TypeScript reader can move to another TypeScript implementation without touching the Rust side.
 - **Each half can be tested alone.** `tests/codegen.rs` feeds a hand-written IR document to the code generator; no Node is involved.
@@ -72,7 +72,7 @@ The frontend pins **TypeScript 6.0.3**: it needs the programmatic compiler API (
 
 `nest.rs` holds the Nest rules that need no JavaScript evaluation: path joining, default status codes, `@Header` order, the built-in exceptions, which request part each parameter decorator reads, the global prefix and its exclusions, and the registration order. `wiring.rs` resolves the module graph with the runtime's own container. `lower.rs` then writes down everything that decides *what* the application does, once, as LIR: the routes in the order Express sees them, the dependency injection graph, the guards, interceptors and pipes of each route in Nest's order, and every method body as **stack code with one instruction per JavaScript operation** (`load`, `binary`, `template`, `throwBuiltin`, ...), each of which is one call into the runtime.
 
-```ts [difftest/apps/params/src/users.controller.ts]
+```ts [difftest/apps/params/src/users.controller.ts, lines 26-33]
 @Delete(':id')
 @HttpCode(204)
 remove(@Param('id', new ParseIntPipe()) id: number) {
@@ -113,7 +113,7 @@ fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
 }
 ```
 
-`===` on numbers, `${id}` through `String()`, the key order of `{ removed: id }`: each is a call into the runtime's `js` module, which follows JavaScript's rules. LIR has slots, not names, so the parameter `id` is `s0`; comments in the generated code point back to the TypeScript source lines.
+`===` on numbers, `${id}` through `String()`, the key order of `{ removed: id }`: each is a call into the runtime's `js` module, which follows JavaScript's rules. LIR has slots, not names, so the parameter `id` is `s0`; comments in the generated code point back to the TypeScript source lines. In engine mode, the default, the same stack code (`build --emit` prints it) runs in the engine's VM, one call of the same runtime functions per instruction. `ParseIntPipe` answers `x` with Nest's `{"message":"Validation failed (numeric string is expected)","error":"Bad Request","statusCode":400}`, and the 204 drops the body the way Express does.
 
 ## Engine mode
 
@@ -127,7 +127,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 - **One lowering, two backends.** Both backends build from the same LIR, so what the lowering cannot express fails either build with the same [`NU0011`](./diagnostics#nu0011), and one never falls back to the other. A difference between the two is a bug in one backend's execution, never two readings of Nest.
 - **Versioned.** The build reads the LIR version from the engine binary and refuses an engine of another version; the engine refuses a program of another version, or a damaged payload, before running anything. Run without a program, the engine says so and exits 1.
 - **What it runs today.** All 65 difftest apps match real Nest in engine mode (4708/4708 cases at `6102550`, the default `nest new` app, the three `@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven apps of M10, since 0.5.0 the three of M11, since 0.6.0 the five of M12, since 0.7.0 the six Postgres and TypeORM apps of M13, since 0.8.0 the four Prisma apps of M14 since 0.9.0 the six bootstrap apps of M15 and, since 0.10.0, the eleven apps of M16 included), and so do the 16 wiring errors, the 3 shutdown signals, the 6 checks of `@nestjs/observe`'s log lines, the 93 startup scenarios and the 11 runs of the application's `Logger` lines; in the corpus, the same 8 of 39 nestjs/nest samples build and the same 6 match as with `--native`. None of the 42 apps of the [real-app corpus](./verification#the-real-app-corpus) gets that far yet: the 41 that install all stop in the frontend.
-- **What it costs.** An engine build takes about as long as the TypeScript frontend (0.51 to 0.57 s for the four apps of the [benchmark](./benchmarks)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB before M9, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches; since M14 that includes Prisma's query compiler, and the engine is 12,093,904 bytes at `9bd2716` (4,771,552 in 0.7.0), 12,587,680 at `8b6ce48` (M16), and 12,989,408 at `6102550` (M16b, whose file-type port added 66,736 bytes). It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the benchmark, the most on the route with the most application code per request.
+- **What it costs.** An engine build takes about as long as the TypeScript frontend (0.64 to 0.75 s for the three database apps of the [benchmark](./benchmarks) at `374c06a`; 0.51 to 0.57 s for the four apps of the [2026-12-13 run](./benchmarks#history-the-2026-12-13-run-without-a-database)) and needs no Rust toolchain. The output is larger, about 2.8 MB instead of 1.4 to 1.7 MB before M9, because the engine carries the whole runtime and every supported package, where a native build links only what the app reaches; since M14 that includes Prisma's query compiler, and the engine is 12,093,904 bytes at `9bd2716` (4,771,552 in 0.7.0), 12,587,680 at `8b6ce48` (M16), and 12,989,408 at `6102550` (M16b, whose file-type port added 66,736 bytes). It interprets the program in its VM, so it served 0 to 14% fewer requests per second than the native build on the 2026-12-13 benchmark, the most on the route with the most application code per request.
 
 ::: info Opt-in in M6, the default since M7
 M6 added engine mode as an opt-in (`--engine`). M7 made it the default build; the cargo path stays as `--native`, and `--engine` is still accepted as a deprecated alias. Since M8 the prebuilt engines come in the npm packages, one per platform, so building for another platform is [picking another engine](./deployment#build-for-another-platform); in a checkout the engine is built there. See the [Roadmap](./roadmap).
@@ -205,6 +205,15 @@ The port is compared with file-type in Node on 92,543 inputs (every signature ta
 ::: info Rejected designs
 **Detecting on the first 4,100 bytes**: wrong for ZIP, TIFF, ID3, PNG, EBML, ASF and ISO 9660, which read past them. **The Rust crates `infer` or `tree_magic`**: other signatures in another order, so other answers. **A table computed at build**: the detector is code, and its input arrives with the request. **file-type in an embedded JavaScript runtime**: about 100 MB more for one function, against the goal of everything in Rust. **Refusing ZIP or PNG with a 500**: every docx, xlsx or PNG upload would differ from Nest.
 :::
+
+## Why Rust? {#why-rust}
+
+Where a binary can differ from Nest on Node, and where it does not. The numbers are from [the 2026-12-13 benchmark](./benchmarks#history-the-2026-12-13-run-without-a-database) (apps without a database); [the current one](./benchmarks#results) measures apps on PostgreSQL.
+
+- **Startup.** Nest on Node loads and compiles its modules and `node_modules`, scans the module graph, reads decorator metadata and resolves providers before it listens. The binary loads no modules and reads no decorators: the graph is data (or, with `--native`, generated code), which the runtime container resolves again on every start, before it creates the instances, runs the lifecycle hooks and opens the socket. Measured from spawn to the first good response: 6.0 to 6.9 ms native, 8.3 to 9.4 ms engine, 160 to 194 ms Node.
+- **Memory.** No V8 heap, no loaded `node_modules` and no JIT: idle RSS 3.0 to 3.3 MiB native, 6.5 to 7.1 MiB engine, 99 to 107 MiB Node. Values that handler code touches are still dynamic JavaScript values (`Value` in the runtime), so an app whose own data dominates memory gains less.
+- **One artifact.** The output is a single executable, about 2.8 MB in engine mode and 1.4 to 1.7 MB with `--native` on macOS arm64 (the 10 difftest apps there were before M9: 2,776,288 to 2,826,448 bytes, the engine alone 2,788,672; 1,410,592 bytes for `hello-world` to 1,677,536 for `pipeline` with `--native`; `stat -f%z` of `dist/app` on an Apple M5, 2026-12-14), with no Node.js or `node_modules` needed at run time. An engine-mode binary is larger because the engine is built before any app exists: it carries the whole runtime and every supported package, where a native build links only what the app's code reaches. The engine has grown with the packages since: 4,771,552 bytes in 0.7.0, and 12,093,904 bytes with M14's final code, which links Prisma's query compiler into it (clean `cargo build --release --locked -p nest-ultrafast-engine` on an Apple M5, at `9bd2716`). An engine-mode binary is the engine plus the app's program, so it grew by the same 7.3 MB; a `--native` build links Prisma's crates only into an app that calls Prisma. M16b's file-type detector, with its ZIP reader and the `miniz_oxide` inflater, added 66,736 bytes: 12,922,672 before it was linked (`462cbb8`), 12,989,408 at `6102550` (the same command, Apple M5).
+- **Where it does not help (yet).** Handler code runs under the realm lock, one request at a time as on Node, so there is no multi-core parallelism for application code: in the benchmark the binaries used at most 2.6 cores of 10. Every JavaScript operation goes through the runtime's dynamic `Value` type, and in engine mode through the VM; a hot loop is not expected to beat V8's JIT. On the benchmark app with three guards and three interceptors per request, the binaries serve no more requests per second than Node.
 
 ## Packages
 
