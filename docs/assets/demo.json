@@ -1,0 +1,125 @@
+{
+  "recordedAt": "2026-12-18T08:46:16.336Z",
+  "version": "0.11.0",
+  "port": "4300",
+  "shellPath": "/opt/homebrew/bin:/usr/bin:/bin",
+  "nestCore": "12.7.3",
+  "node": "v26.13.0",
+  "chip": "Apple M5",
+  "memBytes": 34359738368,
+  "macos": "27.2.1",
+  "offCameraSetupSeconds": 10.166,
+  "npmInstallSeconds": 1.7,
+  "rawDuration": 38.212819542,
+  "demoDuration": 38.212819542,
+  "startupLines": [
+    "node dist/main  ready in 194 ms   RSS 96.6 MiB   (median of 3: 298 191 194 ms)",
+    "./dist/app      ready in   5 ms   RSS 21.5 MiB   (median of 3: 7 5 5 ms)"
+  ],
+  "session": [
+    {
+      "text": "# a fresh `nest new` app; `nest build` already ran (dist/main.js) off-camera",
+      "start": 0.002404,
+      "sent": 2.140949292,
+      "end": 2.141356083,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "command -v cargo rustc || echo \"no Rust toolchain on PATH\"",
+      "start": 2.642074042,
+      "sent": 5.489987333,
+      "end": 5.490745667,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "export PORT=4300",
+      "start": 5.991867,
+      "sent": 7.142008,
+      "end": 7.142139458,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "npm i -D nest-ultrafast@0.11.0 --no-audit --no-fund --loglevel=error",
+      "start": 7.643287292,
+      "sent": 10.9759245,
+      "end": 12.703877917,
+      "exit": 0,
+      "speedUp": true
+    },
+    {
+      "text": "npx nest-ultrafast check",
+      "start": 13.20500875,
+      "sent": 14.703715292,
+      "end": 16.578792208,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "npx nest-ultrafast build",
+      "start": 17.079893042,
+      "sent": 18.555396,
+      "end": 19.869159458,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "./dist/app &",
+      "start": 20.369680917,
+      "sent": 21.344610875,
+      "end": 21.345483083,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "curl -s localhost:4300/; echo",
+      "start": 22.246168542,
+      "sent": 23.932069125,
+      "end": 23.946657583,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "ls -lh dist/app",
+      "start": 24.447680417,
+      "sent": 25.546998292,
+      "end": 25.5547485,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "kill %1; wait",
+      "start": 26.055850875,
+      "sent": 27.093913542,
+      "end": 27.095879667,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "# startup.mjs: spawn, poll GET / until the first 200, then ps -o rss=",
+      "start": 27.396046625,
+      "sent": 29.362297792,
+      "end": 29.362735042,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "node startup.mjs node dist/main",
+      "start": 29.863914958,
+      "sent": 31.617454458,
+      "end": 32.436231042,
+      "exit": 0,
+      "speedUp": false
+    },
+    {
+      "text": "node startup.mjs ./dist/app",
+      "start": 32.937353583,
+      "sent": 34.567303083,
+      "end": 34.710382583,
+      "exit": 0,
+      "speedUp": false
+    }
+  ]
+}
