@@ -12,13 +12,14 @@ The one version is `[workspace.package] version` in `Cargo.toml`; `scripts/npm/p
 stamps it into every `package.json`, and a release tag must be `v` plus that version. How
 the packages are laid out and why: [architecture.md, Distribution](architecture.md#distribution).
 
-**0.1.0 is published** (2026-12-14): all seven packages are on registry.npmjs.org
-(`npm view <package> dist-tags.latest` answers `0.1.0` for each), and the GitHub Release
-[v0.1.0](https://github.com/junjuny0227/nest-ultrafast/releases/tag/v0.1.0) holds the six
-per-platform `tar.gz` files and `SHA256SUMS`. It went out [way B](#first-release-way-b-by-hand-from-your-machine),
-by hand; see [First release, as it went](#first-release-as-it-went). Later releases
-still need the one-time [trusted publishing](#trusted-publishing-for-every-release-after-the-first)
-setup, which only the owner of the project can do.
+**Current state** (checked 2026-12-18): releases go out through `release.yml` with npm
+trusted publishing. The repository variable `NPM_TRUSTED_PUBLISHING` is `true` (set
+2026-12-14) and no `NPM_TOKEN` secret exists (`gh variable list`, `gh secret list`); every
+version from 0.1.1 to 0.10.0, the current `latest`, carries npm provenance
+(`npm view 'nest-ultrafast@>=0.1.0' dist.attestations.provenance.predicateType`). The seven
+packages require 2FA and disallow tokens in their npm settings. 0.1.0, the first release
+(2026-12-14), went out [way B](#first-release-way-b-by-hand-from-your-machine), by hand;
+how it went is in [history/milestones.md](history/milestones.md#the-first-release).
 
 ## What `release.yml` does
 
@@ -110,39 +111,15 @@ npm has been changing how CI publishes. What its documentation says, read on 202
 So a first release goes out one of two ways (0.1.0 went way B), and every later one
 with trusted publishing.
 
-### First release, way A: a short-lived token (before January 2027)
-
-1. npmjs.com, avatar menu, Access Tokens, Generate New Token (a granular token):
-   - name `nest-ultrafast release`, expiration 7 days;
-   - *Bypass two-factor authentication*: ticked (CI cannot answer a 2FA prompt);
-   - Packages and scopes: *Read and write (publish and stage)*, **All Packages**. The
-     unscoped `nest-ultrafast` cannot be picked from the list before it exists; with
-     *Only select packages and scopes* the token would cover the `@nest-ultrafast`
-     scope but not the main package. Whether npm lets such a token create brand-new
-     names has not been tried here; if the publish fails with `E404` on `PUT`, use way B.
-2. Store it as the repository secret (the command asks for the value; do not put it on
-   the command line):
-
-   ```sh
-   gh secret set NPM_TOKEN --repo junjuny0227/nest-ultrafast
-   ```
-
-3. Release as in [Releasing a version](#releasing-a-version) (for 0.1.0 there is no
-   version to bump: tag `v0.1.0`).
-4. After it succeeded, set up trusted publishing (below) before the next release, then
-   delete the secret and revoke the token on npmjs.com:
-
-   ```sh
-   gh secret delete NPM_TOKEN --repo junjuny0227/nest-ultrafast
-   ```
-
-   `release.yml` prefers `NPM_TOKEN` whenever it is set, so a leftover secret would keep
-   being used instead of trusted publishing.
+Way A, a short-lived granular token with *Bypass two-factor authentication* stored as the
+`NPM_TOKEN` secret, is moot now that the packages exist and disallow tokens; its steps are in
+[history/milestones.md](history/milestones.md#way-a-a-short-lived-token-before-january-2027).
+Way B stays below as the fallback for publishing by hand.
 
 ### First release, way B: by hand, from your machine
 
 This works whatever npm does with tokens, because you publish interactively with 2FA.
-0.1.0 went out this way ([as it went](#first-release-as-it-went)).
+0.1.0 went out this way ([as it went](history/milestones.md#the-first-release-as-it-went)).
 
 1. Push the tag as in [Releasing a version](#releasing-a-version), with neither
    `NPM_TOKEN` nor `NPM_TRUSTED_PUBLISHING` set. Every job runs; the publish job's dry
@@ -175,54 +152,10 @@ This works whatever npm does with tokens, because you publish interactively with
    gh release create v0.1.0 target/assets/* --repo junjuny0227/nest-ultrafast --verify-tag --title "nest-ultrafast 0.1.0" --generate-notes
    ```
 
-#### First release, as it went
-
-0.1.0 was published on 2026-12-14 as above. Tag `v0.1.0` was pushed with neither
-`NPM_TOKEN` nor trusted publishing set up; release run
-[49192393583](https://github.com/junjuny0227/nest-ultrafast/actions/runs/49192393583)
-built, packed and install-tested all six platforms, and its publish job stopped with
-`no way to publish`, as designed. The `npm-packages` artifact was downloaded and
-published by hand in manifest order with `npm login --auth-type=web` and
-`npm publish <tarball> --access public --auth-type=web`. What to expect:
-
-- **2FA needs a TTY.** Run from a script or a CI-like shell whose stdin is not a
-  terminal, `npm publish` fails at once with `EOTP`. In a real terminal it prints an
-  `https://www.npmjs.com/auth/cli/<id>` URL and waits until you approve it in the
-  browser. Each package asks once: seven approvals.
-- **New names are staged first.** npm put each brand-new package name through staged
-  publishing on its own. Right after `npm publish`, the name showed only a public
-  placeholder, `0.0.0-stage` ("Temporary Holding Version"), and
-  `npm view <package>@0.1.0` answered 404. The real 0.1.0 replaced it with no manual
-  approval within about 2 to 5 minutes (the main package and the darwin ones after
-  about 2, the last linux one after about 5). Don't panic and don't publish again:
-  wait, then verify.
-- **Verify** from a directory outside the repository:
-
-  ```sh
-  for p in nest-ultrafast @nest-ultrafast/darwin-arm64 @nest-ultrafast/darwin-x64 \
-      @nest-ultrafast/linux-x64-gnu @nest-ultrafast/linux-arm64-gnu \
-      @nest-ultrafast/linux-x64-musl @nest-ultrafast/linux-arm64-musl; do
-    echo "$p $(npm view "$p" dist-tags.latest)"   # 0.1.0 for each
-  done
-  ```
-
-  then, in a fresh copy of `difftest/apps/hello-world`: `npm install`,
-  `npm i -D nest-ultrafast`, `npx nest-ultrafast --version`, `npx nest-ultrafast check`,
-  `npx nest-ultrafast build`, `./dist/app`. For 0.1.0 on macOS arm64 that installed only
-  `@nest-ultrafast/darwin-arm64`; with no `cargo` or `rustc` on `PATH` it printed
-  `nest-ultrafast 0.1.0`, `check` and `build` exited 0, and `./dist/app` answered 200
-  `Hello World!`. `npm ci` from the `package-lock.json` made there (npm 11.20.0), which
-  lists all six platform packages, installed exactly the matching one in
-  `node:24-alpine` (linux-arm64-musl) and `node:24-bookworm-slim` (linux-arm64-gnu), and
-  each built and served `Hello World!` with no cargo.
-
-What remains, once, before the next release: [trusted
-publishing](#trusted-publishing-for-every-release-after-the-first) for each of the seven
-packages and the repository variable `NPM_TRUSTED_PUBLISHING=true`.
-
 ### Trusted publishing, for every release after the first
 
-Once the seven packages exist, for each of them (`nest-ultrafast` and the six
+This is the setup releases use today (see the current state at the top); redo it when a
+trusted publisher was deleted or expired. Once the seven packages exist, for each of them (`nest-ultrafast` and the six
 `@nest-ultrafast/<platform>`): npmjs.com, the package, Settings, Trusted Publisher,
 GitHub Actions:
 
@@ -248,15 +181,15 @@ disallow tokens).
 
 ## Releasing a version
 
-1. Bump the version (0.1.0 is taken): `[workspace.package] version` in `Cargo.toml`
-   (for example `0.1.1`), then refresh the lockfile, which the release builds read with
+1. Bump the version (a published version cannot be published again):
+   `[workspace.package] version` in `Cargo.toml` (`<version>` below), then refresh the lockfile, which the release builds read with
    `--locked`:
 
    ```sh
    cargo update --workspace
    ```
 
-2. Run the checks in [README, From source](../README.md#from-source), commit the version
+2. Run the [checks](https://junjuny0227.github.io/nest-ultrafast/contributing.html#checks), commit the version
    bump on `main`, push it, and wait for CI to be green on that commit. The last run of
    the [drift workflow](difftest.md#ci) must be green too: it checks the newest versions
    inside the supported ranges, which CI's lockfile never installs. Check it, or run it
@@ -272,8 +205,8 @@ disallow tokens).
    publishing is set up; there is no confirmation step after it.
 
    ```sh
-   git tag v0.1.1
-   git push origin v0.1.1
+   git tag v<version>
+   git push origin v<version>
    ```
 
    A tag that is not `v` plus the workspace version stops the run in its first job.
@@ -289,14 +222,14 @@ disallow tokens).
 6. Check what npm serves, from a directory outside the repository:
 
    ```sh
-   npm view nest-ultrafast@0.1.1 version optionalDependencies
-   npx -y nest-ultrafast@0.1.1 --version     # nest-ultrafast 0.1.1
+   npm view nest-ultrafast@<version> version optionalDependencies
+   npx -y nest-ultrafast@<version> --version     # nest-ultrafast <version>
    ```
 
-   and, in a Nest app, `npm i -D nest-ultrafast@0.1.1`, `npx nest-ultrafast check`,
+   and, in a Nest app, `npm i -D nest-ultrafast@<version>`, `npx nest-ultrafast check`,
    `npx nest-ultrafast build`, `./dist/app`. For the first release npm showed brand-new
    names as a `0.0.0-stage` placeholder for a few minutes ([as it
-   went](#first-release-as-it-went)); if 0.1.1 is not there at once, wait before
+   went](history/milestones.md#the-first-release-as-it-went)); if `<version>` is not there at once, wait before
    concluding anything.
 
 If a run fails after some packages were published, fix the cause and re-run the failed
