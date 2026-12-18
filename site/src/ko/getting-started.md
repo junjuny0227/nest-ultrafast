@@ -128,7 +128,19 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 
 `main.ts`는 실제 앱이 쓰는 방식대로 써도 됩니다(0.3.0부터). `const` 화살표 함수이거나 import한 부트스트랩, `process.exit()`로 끝나는 `bootstrap().catch()`, 리터럴과 `process.env`의 `const`, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `app.get()`, Nest의 `Logger`, `useLogger()`, `app.enableCors()`입니다. 전체 목록과 아직 진단으로 남는 것은 [`NU0006`](./diagnostics#nu0006)에 있습니다.
 
-설치된 CLI는 프론트엔드를 `nest-ultrafast` 패키지에서, 엔진을 자기 옆, 즉 `@nest-ultrafast/<platform>`에서 찾으며, 두 패키지의 버전이 같아야 합니다. 체크아웃에서 빌드한 CLI는 그 체크아웃의 `frontend/index.mjs`, 엔진 `target/release/nest-ultrafast-engine`, 그리고 `--native`일 때 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`을 설정하세요. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제이고 어떻게 고치는지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다.
+설치된 CLI는 프론트엔드를 `nest-ultrafast` 패키지에서, 엔진을 자기 옆, 즉 `@nest-ultrafast/<platform>`에서 찾으며, 두 패키지의 버전이 같아야 합니다. 체크아웃에서 빌드한 CLI는 그 체크아웃의 `frontend/index.mjs`, 엔진 `target/release/nest-ultrafast-engine`, 그리고 `--native`일 때 `crates/nest-ultrafast-runtime`을 찾습니다. 다른 위치를 쓰려면 `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE`, `NEST_ULTRAFAST_RUNTIME`을 설정하세요. 체크아웃에서 `--target`은 `cargo build --release -p nest-ultrafast-engine --target <triple>`이 쓰는 `target/<rust triple>/release/nest-ultrafast-engine`을 씁니다. 엔진이 없거나, 다른 LIR 버전의 엔진이거나, 엔진이 아닌 파일이면 무엇이 문제이고 어떻게 고치는지 밝히는 메시지와 함께 빌드가 실패하며, 몰래 cargo로 대신 빌드하지 않습니다.
+
+## Nest 개발자를 위해 {#for-nest-developers}
+
+**빌드가 읽는 것.** `nest build`가 읽는 것과 같은 프로젝트([위](#your-own-application)에서처럼 고름, [`NU0008`](./diagnostics#nu0008))와, `nest start`가 실행할 엔트리입니다. 먼저 전체 타입 검사를 하며, `tsc`가 거부하는 프로그램은 `NU0000`입니다. 데코레이터와 `NestFactory`는 이름이 아니라 그 심볼이 선언된 곳으로 알아보므로, `import { Get as Read }`도 동작하고 `Get`이라는 이름의 로컬 함수를 Nest의 것으로 착각하지도 않습니다.
+
+**그대로인 것.** 소스 파일, `package.json`, `tsconfig`. 포트는 같은 표현식에서 옵니다(`app.listen(3000)`, `process.env.PORT ?? 3000`, 또는 0.3.0부터 `app.get(ConfigService).get('PORT')`). `@nestjs/config`를 쓰면 바이너리는 시작할 때 작업 디렉터리에서 같은 `.env` 파일을 읽습니다. 응답에는 Express가 보내는 헤더(`X-Powered-By: Express`, 약한 `ETag`, `304`)가 붙고, 오류는 Nest의 JSON 본문입니다.
+
+**바뀌는 것.** 결과물은 `dist/main.js` 대신 `dist/app`이고, 실행하는 데 Node.js도 `node_modules`도 필요 없습니다. 지원하는 부분 집합 밖의 코드는 실행 중의 뜻밖의 일이 아니라 빌드 오류입니다. Nest의 시작 로그는 재현하지 않습니다(대신 바이너리가 stderr에 `nest-ultrafast: listening on port N`을 씁니다). 지원하는 기능이 쓰는 Nest 로거 줄, 예컨대 예외의 오류와 `@nestjs/observe`의 알림, 그리고 0.3.0부터 앱 자체의 `Logger` 줄(M10부터는 프로바이더의 줄도)은 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 나갑니다. 앱의 `console.*` 출력은 Node에서처럼 재현합니다.
+
+**빌드가 실패할 때.** 각 진단은 구문과 그 위치를 알려 줍니다. [진단 코드 레퍼런스](./diagnostics)는 코드마다 대신 지원하는 것을 적어 둡니다. 번역돼야 한다고 생각하는 것이 있으면 진단과 최소한의 앱을 담아 [이슈](https://github.com/junjuny0227/nest-ultrafast/issues)를 열어 주세요.
+
+**TypeScript 버전**(0.3.0부터). 설치된 TypeScript가 tsconfig를 읽는 방식을 정합니다. 5.x면 TypeScript 5의 기본값과 규칙(`strict`, `types`, `esModuleInterop`, 모듈 해석, 추론된 `rootDir`, TypeScript 6의 지원 중단 없음)으로, 6.x, 7.x이거나 설치되지 않았으면 TypeScript 6의 것으로 읽습니다. 어떤 컴파일러 옵션으로도 끌 수 없는 것, 즉 5와 6 사이 TypeScript 체커의 변경은 오류로 남으며, 그 help는 설치된 TypeScript를 밝힙니다(실제 앱 코퍼스의 앱 하나, dyrectorio에 그런 오류가 하나 있습니다). TypeScript 4를 쓰는 앱은 TypeScript 6의 규칙을 받습니다. 코퍼스의 어떤 앱도 TypeScript 4를 설치하지 않고, 표를 증명할 TypeScript 4 컴파일러도 없으며, TypeScript 4의 기본 target인 ES3는 TypeScript 6에서 설정할 수 없기 때문입니다([자세히](./diagnostics#nu0000)).
 
 ## 네이티브 빌드 {#the-native-build}
 
@@ -139,9 +151,9 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 48개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
+결과물은 같은 `<app>/dist/app`이고, 같은 방식으로 실행하며, 똑같이 응답합니다. 차등 테스트 앱 65개 모두가 두 모드에서 실제 Nest와 일치합니다. 두 빌드는 하나의 lowering에서 나오므로 lowering이 표현하지 못하는 것은 어느 쪽에서든 [`NU0011`](./diagnostics#nu0011)로 실패하며, 한쪽이 다른 쪽으로 대신 넘어가는 일은 없습니다.
 
-**언제 쓰나.** [벤치마크](./benchmarks)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다. Prisma를 호출하는 앱은 Prisma의 쿼리 컴파일러 crate도 컴파일합니다. `hello-world`의 생성된 프로젝트를 콜드 릴리스 빌드하면 그것 없이 18초, 그것과 함께 65초였습니다(Apple M5, `1cd787d`).
+**언제 쓰나.** [2026-12-13 벤치마크](./benchmarks#history-the-2026-12-13-run-without-a-database)(데이터베이스 없는 앱)에서 네이티브 바이너리는 더 작았고(2.65~2.70 MiB 대비 1.35~1.60 MiB), 메모리를 절반 정도만 썼으며(유휴 시 6.5~7.1 MiB 대비 3.0~3.3 MiB), 1.6~3.0 ms 더 빨리 준비됐습니다. 엔진은 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다. 대가는 Rust 툴체인과 앱마다의 cargo 빌드입니다. 엔진 빌드가 0.5초 남짓인 데 비해, 처음에는 7.7~9.3초, 변경 뒤에는 0.9~1.6초가 걸립니다. Prisma를 호출하는 앱은 Prisma의 쿼리 컴파일러 crate도 컴파일합니다. `hello-world`의 생성된 프로젝트를 콜드 릴리스 빌드하면 그것 없이 18초, 그것과 함께 65초였습니다(Apple M5, 다른 빌드가 함께 돌던 상태, `1cd787d`). M16b부터는 file-type의 감지기도 마찬가지입니다(`file-type` 기능, `FileTypeValidator`가 파일의 바이트를 읽는 앱에서만 켜짐).
 
 ## 소스에서 빌드 {#from-source}
 
@@ -167,6 +179,11 @@ $ ./target/debug/nest-ultrafast build --app difftest/apps/hello-world
 nest-ultrafast: built /path/to/nest-ultrafast/difftest/apps/hello-world/dist/app (engine /path/to/nest-ultrafast/target/release/nest-ultrafast-engine, 8250 bytes of program)
 $ PORT=3000 ./difftest/apps/hello-world/dist/app
 nest-ultrafast: listening on port 3000
+```
+
+```bash
+$ curl localhost:3000/        # Hello World!
+$ curl localhost:3000/info    # {"10":"integer keys come first in JavaScript","name":"nest-ultrafast","version":1,"ratio":0.5,"tags":["rust","nest"],"nested":{"ok":true,"nothing":null}}
 ```
 
 ## 빌드가 실패할 때 {#when-the-build-fails}
