@@ -1,0 +1,291 @@
+---
+title: 지원 기능
+description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플리케이션 구조, 요청 입력, 핸들러 코드, 비동기 코드, 파이프·가드·인터셉터, 부트스트랩, 로깅, 설정, 표준 라이브러리, 데이터베이스, 인증, 파일 업로드, Swagger, 패키지 계층 - 각각을 가져온 릴리스와 함께 정리합니다.
+---
+
+# 지원 기능
+
+아래의 모든 항목은 [차등 테스트](./verification)나 [코퍼스](./verification#the-corpus)가 실제 Nest와 비교해 확인합니다. 여기에 없는 것은 위치가 표시된 진단과 함께 빌드가 실패합니다([진단 코드](./diagnostics)). Nest의 구성 요소별 설명은 [개요](./overview/controllers) 페이지에, 지원하는 패키지와 그 버전은 [패키지](./packages)에 있습니다.
+
+각 항목 끝에는 그것을 가져온 릴리스가 붙어 있습니다. <span class="nu-since">0.1.0(M1)부터</span>는 마일스톤 M1이 0.1.0으로 배포했다는 뜻이고, <span class="nu-since">M16b, `main`에 있음, 아직 배포 전</span>은 `main`에는 있지만 아직 어느 릴리스에도 들어가지 않았다는 뜻입니다. [릴리스별](#milestone-by-milestone)에 마일스톤을 순서대로 정리했습니다.
+
+**이 페이지:** [영역별](#by-area) · [애플리케이션 구조와 모듈](#application-shape) · [라우트와 요청 입력](#request-input) · [핸들러 코드: JavaScript 부분 집합](#handler-code) · [비동기 코드](#async-code) · [파이프, 가드, 인터셉터](#pipes-guards-interceptors) · [부트스트랩: `main.ts`와 Express](#bootstrap) · [로깅](#logging) · [설정과 환경](#configuration) · [JavaScript 표준 라이브러리](#standard-library) · [데이터베이스](#databases) · [인증](#authentication) · [파일 업로드](#file-uploads) · [OpenAPI: `@nestjs/swagger`](#swagger) · [패키지와 버전](#packages-and-versions) · [릴리스별](#milestone-by-milestone)
+
+## 영역별 {#by-area}
+
+| 영역 | 지원 범위 |
+|---|---|
+| 애플리케이션 구조 | `imports`/`exports`/`providers`/`controllers`를 가진 `@Module`, 재내보내기, `@Global()`; `@Controller`, `@Get`/`@Post`/`@Put`/`@Patch`/`@Delete`; `NestFactory.create(AppModule, options?)` + `app.listen(port, host?)`; 생성된 그대로의 `nest new` 기본 앱 |
+| 요청 입력 | `@Param`, `@Query`, `@Body`, `@Headers`; Express 5의 쿼리·본문 파싱; `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`; `@HttpCode`, `@Header`. 0.4.0(M10)부터: 커스텀 파라미터 데코레이터(`createParamDecorator()`), `ParseUUIDPipe`와 파싱 파이프 옵션, Express 5의 응답을 갖춘 `@Req()`와 `@Res()`. 0.9.0(M15)부터: 애플리케이션의 `trust proxy`에 따른 `@Ip()`와 `req.ip`/`ips`/`protocol`/`secure`/`hostname`. 0.10.0(M16)부터: 구조 분해한 요청(`const { method, url } = request`)이나 Express의 `Request` 타입으로 애플리케이션 메서드에 넘긴 요청, `getResponse()`의 `response.statusCode` |
+| 핸들러 로직 | JavaScript의 의미를 그대로 따르는 JavaScript 부분 집합, `HttpException`과 그 내장 하위 클래스, `console.log` 등, `process.env.NAME`. 0.4.0(M10)부터: `?.`, 구조 분해, 파라미터 기본값, 스프레드, 반복문과 `switch`, `typeof`/`instanceof`; `try`/`catch`/`finally`와 `throw new Error()`; 모듈 수준 `const`·enum·함수; 프로바이더와 컨트롤러의 `Logger` 필드. 0.5.0(M11)부터: 잡은 오류의 `message`, `name`, `String(e)`, 그리고 `Logger`나 `console`로 출력하기(정확하게 또는 실행 시 거부). 0.10.0(M16)부터: `array[index]` 읽기와 쓰기, `res.send(buffer)` |
+| 클래스(M10, 0.4.0부터) | 생성자 본문, getter, static 필드와 메서드, 애플리케이션 클래스 사이의 상속 |
+| DI | `@Injectable()`, 생성자 주입과 `@Inject()` 프로퍼티 주입, `@Optional()`, 클래스·문자열·심볼 토큰의 `useValue`/`useFactory`/`useClass`/`useExisting`, 앱 자체의 동적 모듈; `onModuleInit`, `onApplicationBootstrap`과 종료 훅. 0.5.0(M11)부터: 주입받은 클래스 인스턴스의 메서드를 호출하는 팩토리(`(config: ConfigService) => ...`). 0.10.0(M16)부터: `providers: [Logger]`와 주입받은 `Logger`, `ConfigService`를 상속하는 클래스 |
+| 비동기 | `async`/`await`, `Promise.resolve()`, `Promise.all()`, `new Promise` 안의 `setTimeout`, V8의 마이크로태스크 순서; 0.6.0(M12)부터 `Promise.allSettled()`와 `Promise.race()` |
+| 파이프라인 | 파이프 클래스, class-validator DTO를 쓰는 `ValidationPipe`, `Reflector`를 쓰는 가드, RxJS `map`/`tap`을 쓰는 인터셉터. 전역·클래스·메서드·파라미터 수준에서 Nest의 순서대로 |
+| 부트스트랩 | `useGlobalPipes/Guards/Interceptors`, `APP_PIPE`/`APP_GUARD`/`APP_INTERCEPTOR`, `setGlobalPrefix(prefix, { exclude })`, `enableShutdownHooks()`, `module.hot`; `NestFactory.create()` 옵션 `instrument`(`@nestjs/observe`)와 Nest의 기본값(`bodyParser: true`, ...). 0.3.0부터: `enableCors()`와 `cors` 옵션, `process.env`나 `ConfigService`에서 읽는 포트와 호스트, `ConfigService`나 프로바이더의 `app.get()`, `logger` 옵션·`bufferLogs`·`useLogger()`를 쓰는 Nest의 `Logger`, `process.exit()`로 끝나는 `bootstrap().catch()`, `const` 화살표 함수이거나 import한 부트스트랩, 엔트리 파일의 `const`(목록은 [아래](#bootstrap)). 0.9.0(M15)부터: 애플리케이션 코드로서의 부트스트랩, 헬퍼가 받고 돌려주는 값인 `app`, 분기, `try`, `createApp()`, listen 콜백, 시작할 때 계산한 CORS 옵션; Express 설정, 바디 파서, `rawBody`, `useStaticAssets()`; 애플리케이션 자체의 LoggerService; `app.use()` 미들웨어, helmet과 cookie-parser. 0.10.0(M16)부터: `abortOnError`가 `true`이든 `false`이든, 시작이 실패할 때의 Nest ExceptionsZone |
+| 직렬화 | `@Exclude()`, `@Expose()`, `@Transform()`을 쓰는 `ClassSerializerInterceptor`; `node:crypto`의 `randomUUID()` |
+| OpenAPI(M10, 0.4.0부터) | `@nestjs/swagger`의 데코레이터(메타데이터만). 0.5.0(M11)부터: 축약 프로퍼티, 스프레드, 배열 원소, `+`를 거쳐 리터럴 값을 읽는 인자. 0.10.0(M16)부터: 애플리케이션을 빌드할 때 알 수 있는 인자를 쓰는 `DocumentBuilder`, `createDocument()`, `SwaggerModule.setup()`, 그리고 tsc 빌더의 컴파일러 플러그인. 문서, Swagger UI와 그 파일은 빌드할 때 계산해 Nest가 제공하는 그대로 제공 |
+| 파일 업로드(M16, 0.10.0부터) | 리터럴 `limits`(multer의 메모리 스토리지)를 쓰는 `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor`, `NoFilesInterceptor`, `@UploadedFile()`/`@UploadedFiles()`, `MulterModule.register()`와 `registerAsync()`, `MaxFileSizeValidator`와 `FileTypeValidator`(`skipMagicNumbersValidation: true`; M16b부터 `main`에서는 file-type 22.3.0이 파일의 바이트로 감지하는 타입도, 포팅)를 쓰는 `ParseFilePipe`; multer 2.5, busboy 1.6, append-field를 포팅 |
+| 인증(M11, 0.5.0부터) | `@nestjs/jwt`(`JwtModule`, `JwtService`, HMAC 비밀 키); passport-jwt·passport-local 전략을 쓰는 `@nestjs/passport`, `AuthGuard('name')`와 그것을 상속하는 가드(`super.canActivate()`를 쓰는 `canActivate`, `handleRequest`), `req.user` |
+| JavaScript 표준 라이브러리(M12, 0.6.0부터) | 문자열·숫자·`Math` 메서드; `Date`(로컬 시간은 UTC 시간대에서만); `Map`, `Set`, 그 이터레이터와 실시간 순회, `Array.from`; 콜백을 받는 배열 메서드와 V8의 정렬; `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse`, replacer와 들여쓰기를 쓰는 `JSON.stringify`; Node의 `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`. 호출 대상의 선언으로 판별하며, 나머지는 위치가 표시된 진단 |
+| 데이터베이스(M13, 0.7.0부터) | `@nestjs/typeorm`을 통한 Postgres: postgres 드라이버를 쓰는 `TypeOrmModule.forRoot`/`forRootAsync`, `DataSource.query()`, 메타데이터로서의 엔티티와 그 관계, `forFeature`와 `@InjectRepository`, 연산자를 포함한 find 메서드, `create`/`merge`/`save`/`insert`/`update`/`delete`, 조인과 페이징을 포함한 쿼리 빌더, `migrationsRun`; typeorm 0.3.x와 1.x. 0.8.0(M14)부터: `@prisma/adapter-pg`를 통한 Postgres 위의 Prisma 7.10.1: `PrismaClient`를 상속하는 클래스, 관계와 집계를 포함한 모델 조회, 중첩 쓰기를 포함한 쓰기, raw SQL, `PrismaClientKnownRequestError`, 인터랙티브 트랜잭션(`$transaction(async (tx) => ...)`); Prisma 6 이전은 버전으로 거부 |
+
+## 애플리케이션 구조와 모듈 {#application-shape}
+
+### 컨트롤러와 라우트 {#controllers-and-routes}
+
+- 루트 모듈에 등록한 컨트롤러(`@Module({ controllers: [...] })`). <span class="nu-since">0.1.0(M0)부터</span>
+- `@Get`, `@Post`, `@Put`, `@Patch`, `@Delete`를 쓰는 라우트 핸들러. 동기 핸들러와 `async` 핸들러 모두 동작합니다. <span class="nu-since">0.1.0(M0)부터</span>
+- 경로 세그먼트 전체로서의 라우트 파라미터(`@Get(':id')`, `@Controller('users/:userId')`), Express처럼 퍼센트 디코딩. <span class="nu-since">0.1.0(M1)부터</span>
+
+### 프로바이더, 모듈, 의존성 주입 {#dependency-injection}
+
+- `@Injectable()` 클래스 프로바이더와 타입(TypeScript가 `design:paramtypes`에 쓰는 토큰)에 의한 생성자 주입, 컨트롤러와 프로바이더 모두에. <span class="nu-since">0.1.0(M2)부터</span>
+- `imports`와 `exports`를 가진 여러 모듈, 재내보낸 모듈, Nest의 가시성 규칙. 싱글턴, 선언한 모듈마다 인스턴스 하나. <span class="nu-since">0.1.0(M2)부터</span>
+- Nest의 순서대로 실행되는 `onModuleInit`과 `onApplicationBootstrap`. <span class="nu-since">0.1.0(M2)부터</span>
+- 해석은 런타임 컨테이너(`di.rs`)가 합니다. 빌드는 같은 컨테이너를 앱의 그래프에 실행하므로, Nest가 시작할 때 거부하는 와이어링(없는 프로바이더, 내보내지 않음, 프로바이더나 모듈의 순환, 알 수 없는 export, ...)은 `NU0009`와 Nest 자체의 메시지로, 그 원인 위치에서 빌드를 실패시킵니다. <span class="nu-since">0.1.0(M2)부터</span>
+- 스코프, `forwardRef`, 예외 필터는 아직 없습니다. 이 중 하나라도 쓰면 위치가 표시된 `NUxxxx` 코드와 함께 빌드 오류가 됩니다. <span class="nu-since">0.1.0(M2)부터</span>
+
+### 커스텀 프로바이더, 토큰, 동적 모듈 {#custom-providers}
+
+- 클래스·문자열·심볼 토큰의 커스텀 프로바이더 `{ provide, useValue }`, `{ provide, useFactory, inject }`(동기와 `async` 팩토리, `{ token, optional: true }`), `{ provide, useClass }`, `{ provide, useExisting }`; 토큰으로 내보내기. <span class="nu-since">0.1.0(M4)부터</span>
+- 생성자 파라미터와 프로퍼티의 `@Inject(token)`, 그리고 `@Optional()`. <span class="nu-since">0.1.0(M4)부터</span>
+- 애플리케이션의 동적 모듈: `{ module, imports, providers, controllers, exports, global }`을 돌려주는 `register(options)` 같은 static 메서드. Nest처럼 호출마다 각자의 인자를 가진 별개의 모듈이 됩니다. `@Global()`과 `global: true` 모듈은 어디서나 보이고 먼저 초기화됩니다. <span class="nu-since">0.1.0(M4)부터</span>
+- 파라미터 타입과 다른 클래스를 쓰는 `useClass`는 토큰을 거쳐 호출합니다. 빌드는 해석된 그래프에서 어떤 의존성이 항상 그 타입의 클래스는 아닌지 알아내, 컨테이너가 만든 인스턴스가 무엇이든 그 메서드를 이름으로 호출합니다. [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#how-a-class-holds-a-dependency-static-dynamic-value)를 참고하세요. <span class="nu-since">0.1.0(M4)부터</span>
+- 이런 토큰으로 Nest가 거부하는 와이어링(알 수 없거나 내보내지 않은 토큰, 팩토리나 별칭의 없는 의존성, 알 수 없는 프로퍼티 의존성, 알 수 없는 내보낸 토큰)은 Nest의 메시지 그대로 빌드를 실패시킵니다. <span class="nu-since">0.1.0(M4)부터</span>
+- **클래스 인스턴스를 받는 팩토리**: `inject: [ConfigService]`(또는 애플리케이션 프로바이더)를 쓰는 `useFactory`가 `JwtModule.registerAsync()`와 애플리케이션 자체의 커스텀 프로바이더에서 인스턴스의 메서드 `config.get('JWT_SECRET')`을 호출합니다. <span class="nu-since">0.5.0(M11)부터</span>
+- 지원하는 것 외의 패키지가 만드는 동적 모듈(`TypeOrmModule.forRoot()`, `JwtModule.register()`, ...), `forwardRef()`, `ConfigurableModuleBuilder`, 애플리케이션의 비동기 동적 모듈, 코드가 메서드를 호출하는 곳에 주입된 값(클래스 타입에 `useValue: mockService`)은 위치가 표시된 `NU0005`로 빌드를 실패시킵니다. <span class="nu-since">0.1.0(M4)부터</span>
+
+### 모듈 스코프와 클래스 {#module-scope-and-classes}
+
+- **모듈 스코프와 클래스 구조**(`module-scope`): 시작할 때 Node의 로드 순서대로 한 번 평가하는 모듈 수준 `const`, `enum`, `@nestjs/common`의 enum, 최상위 함수; Nest의 인스턴스 생성 순서대로 실행하는 생성자 본문, getter, static 필드와 메서드, `super(...)`와 `super.method()`를 쓰는 애플리케이션 클래스 사이의 상속. <span class="nu-since">0.4.0(M10)부터</span>
+
+## 라우트와 요청 입력 {#request-input}
+
+### 파라미터, 파싱 파이프, 응답 메타데이터 {#parameters}
+
+- 프로퍼티 이름이 있든 없든 `@Param()`, `@Query()`, `@Body()`, `@Headers()`. 쿼리 문자열은 Express 5처럼(`querystring`), 본문은 Nest의 기본 JSON·urlencoded 파서처럼 파싱하며, 잘못된 JSON에 대한 Nest의 400도 포함합니다. <span class="nu-since">0.1.0(M1)부터</span>
+- Nest의 400 본문을 내는 `ParseIntPipe`, `ParseFloatPipe`, `ParseBoolPipe`(클래스로도 `new X()`로도). <span class="nu-since">0.1.0(M1)부터</span>
+- `@HttpCode(n)`(숫자나 `HttpStatus` 멤버)과 `@Header(name, value)`. <span class="nu-since">0.1.0(M1)부터</span>
+- **라우트 파라미터**(`params-custom`): `createParamDecorator((data, ctx) => ...)`로 만든 애플리케이션의 데코레이터. 요청마다 가드와 인터셉터 뒤에 파이프(`validateCustomDecorators`를 쓰는 `ValidationPipe`)와 함께 실행됩니다. `ParseUUIDPipe`(버전 1~8과 `all`), 파싱 파이프의 `errorHttpStatusCode`와 `optional` 옵션([NU0003](./diagnostics#nu0003)). <span class="nu-since">0.4.0(M10)부터</span>
+
+### `@Req()`와 `@Res()` {#req-and-res}
+
+- **`@Req()`와 `@Res()`**(`req-res`): 가드가 받는 요청 객체와 그 `path`, `get(name)`; 응답의 `status`, 헤더, `type`, `cookie`/`clearCookie`, 그리고 핸들러가 응답을 직접 다룰 때의 `json`, `send`, `end`, `redirect`, `sendStatus`(Express 5의 `ETag`, 신선도 판정, `HEAD`, 콘텐츠 협상 포함). <span class="nu-since">0.4.0(M10)부터</span>
+
+## 핸들러 코드: JavaScript 부분 집합 {#handler-code}
+
+### 문장과 표현식 {#statements-and-expressions}
+
+- 정의된 JavaScript 부분 집합으로 쓴 핸들러 본문: `const`, `if`/`else`, `return`, `throw new NotFoundException(...)`(그리고 `HttpException`과 그 밖의 내장 하위 클래스), 리터럴, 템플릿 리터럴, 프로퍼티 읽기, `+`, `===`, `!==`, `&&`, `||`, `??`, `!`, `?:`, `String()`, `Number()`, `JSON.stringify()`. JavaScript의 의미를 그대로 지키는 런타임 값 타입 위의 Rust로 컴파일됩니다. <span class="nu-since">0.1.0(M1)부터</span>
+- 상태를 가진 서비스: 초기화식이 있는 클래스 필드, `this.field` 읽기와 쓰기, `this.method()`, `this.provider.method()`, `let`, 대입, `++`/`--`, 산술과 비교, 객체 스프레드, `push`, 화살표 함수를 받는 `find`/`findIndex`/`filter`/`map`. 배열과 객체는 JavaScript처럼 참조로 공유되고, 락이 두 요청의 코드가 절대 섞여 실행되지 않는다는 Node의 보장을 지킵니다. <span class="nu-since">0.1.0(M2)부터</span>
+- **일상 문법**(`syntax`): 옵셔널 체이닝, 선언·`for...of`·파라미터의 구조 분해, 파라미터 기본값(라우트 핸들러도), 배열 스프레드, `for`/`while`/`do...while`/`for...of`, `switch`, `typeof`, `instanceof`, `== null`, 모두 V8의 의미대로. <span class="nu-since">0.4.0(M10)부터</span>
+
+### 오류 {#errors}
+
+- **오류**(`exceptions`): `await`를 넘나드는 JavaScript의 완료 규칙을 따르는 `try`/`catch`/`finally`, Nest가 응답하는 그대로 응답하는 `throw new Error(message)`(와 그 밖의 표준 오류 클래스 여섯 개), 그리고 다시 던지거나 `instanceof`로 검사하거나 TypeScript가 `HttpException`임을 아는 곳에서 읽는 잡은 오류. <span class="nu-since">0.4.0(M10)부터</span>
+- **잡은 오류**(`caught-errors`): `e.message`, `e.name`, `String(e)`, `` `${e}` ``, `e?.message`, 그리고 `this.logger.error('failed', e)`, `logger.error(msg, e.stack)`, `console.error(e)`. 바이너리가 텍스트를 아는 경우(애플리케이션의 오류, `HttpException`, jsonwebtoken과 passport의 오류)에는 Node의 텍스트를, V8이 쓴 텍스트라면 로그 한 줄과 500을 냅니다. 출력은 `util.inspect`가 출력하는 그대로이며 V8의 스택 프레임은 빠집니다. 모듈까지 읽히는 코퍼스 앱 7개의 `catch` 절 186개 중 129개(69%)가 이제 잡은 오류를 지원되는 방식으로만 씁니다. 전에는 56개(30%)였습니다(`37af86c`에서 정적 TypeScript 스캔). <span class="nu-since">0.5.0(M11)부터</span>
+- `any` 타입 값에서 읽는 **`payload.sub`**처럼 내장 프로토타입에도 있는 이름: V8처럼 일반 객체의 프로퍼티를 읽거나, V8이 상속된 함수를 돌려줄 경우 로그 한 줄과 500. <span class="nu-since">0.5.0(M11)부터</span>
+
+### e-invoice-eu의 형태 {#e-invoice-eu-forms}
+
+- **e-invoice-eu 자체의 형태**(`einvoice-nest`, `sample-19-auth-jwt`): 구조 분해하거나 애플리케이션 메서드에 넘긴 요청, 인터셉터의 `response.statusCode`, `array[i] = value`, `providers: [Logger]`와 주입받은 `Logger`, `ConfigService`를 상속하는 클래스, env 옵션이 같은 여러 `ConfigModule.forRoot()`, `res.send(buffer)`. 라이브러리 코드는 이제 진단에서 그 이름이 나옵니다(`` `x()` is code of the package js-yaml: calling it is not supported ``). <span class="nu-since">0.10.0(M16)부터</span>
+
+## 비동기 코드 {#async-code}
+
+### Promise와 `await` {#promises-and-await}
+
+- `async` 핸들러, 서비스 메서드와 라이프사이클 훅, `await`, 반환된 promise(Nest는 핸들러의 결과를 await합니다), `Promise.resolve()`, 배열이나 `array.map(...)`에 대한 `Promise.all()`. Promise는 V8의 작업 순서를 따르는 마이크로태스크 큐에서 실행되므로, `await`에서 엇갈리는 비동기 호출은 Node에서와 똑같이 엇갈립니다(갱신을 잃든 잃지 않든). `await` 전이든 뒤든 거부(rejection)는 Nest의 예외 응답이 됩니다. <span class="nu-since">0.1.0(M3a)부터</span>
+- 렐름 락은 Node의 이벤트 루프가 I/O를 기다리지 않는 코드에 하듯 요청의 실행 전체를, 모든 `await`까지 포함해 감쌉니다. 다른 연결의 요청은 절대 섞여 실행되지 않습니다. [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#the-realm-lock-and-await)를 참고하세요. <span class="nu-since">0.1.0(M3a)부터</span>
+- 코어에서: `await new Promise(resolve => setTimeout(resolve, ms))`. Node의 이벤트 루프처럼 그동안 다른 요청이 실행되는 실제 타이머입니다. <span class="nu-since">0.1.0(M5)부터</span>
+- Promise는 await하거나, 반환하거나, `Promise.all`/`Promise.resolve`에 넘겨야 합니다. `.then()`, `new Promise()`(M5의 타이머 형태 외), `Promise.race()` 등, 비동기 콜백, `for await`는 `NU0004`로 빌드를 실패시킵니다. (0.6.0, M12부터 `Promise.allSettled()`와 `Promise.race()`는 지원됩니다. [표준 라이브러리](#standard-library)를 참고하세요.) <span class="nu-since">0.1.0(M3a)부터</span>
+
+## 파이프, 가드, 인터셉터 {#pipes-guards-interceptors}
+
+### 파이프와 `ValidationPipe` {#pipes}
+
+- 애플리케이션의 파이프 클래스(`PipeTransform`, 동기나 비동기, 의존성 포함), 컨트롤러와 핸들러의 `@UsePipes`, 파라미터의 파이프, `app.useGlobalPipes()`와 `APP_PIPE`. Nest의 순서(전역, 클래스, 메서드, 파라미터)대로, Nest의 `ArgumentMetadata`(`type`, `data`, `metatype`)와 함께 적용됩니다. <span class="nu-since">0.1.0(M3b)부터</span>
+- class-validator DTO를 쓰는 `ValidationPipe`: `IsString`, `IsInt`, `IsNumber`, `IsBoolean`, `IsNotEmpty`, `IsOptional`, `Min`, `Max`, `Length`, 그리고 옵션 `whitelist`, `forbidNonWhitelisted`, `transform`, `disableErrorMessages`, `forbidUnknownValues`, `skipMissingProperties`, `stopAtFirstError`. 400 본문은 메시지 순서까지 Nest와 같습니다. <span class="nu-since">0.1.0(M3b)부터</span>
+
+### 가드 {#guards}
+
+- 컨트롤러와 핸들러의 `@UseGuards`, `app.useGlobalGuards()`, `APP_GUARD`로 쓰는 가드(`CanActivate`, 동기나 비동기); `context.switchToHttp().getRequest()`(그 프로퍼티 읽기와 쓰기, 예: `request.user`); `SetMetadata` 위의 `Reflector` `get`, `getAllAndOverride`, `getAllAndMerge`, `Reflector.createDecorator()`, 샘플의 `@Roles` 같은 데코레이터 헬퍼; Nest의 403 `Forbidden resource`. <span class="nu-since">0.1.0(M3b)부터</span>
+
+### 인터셉터 {#interceptors}
+
+- 모든 수준의 인터셉터(`NestInterceptor`, 동기나 비동기 `intercept()`). RxJS 연산자 `map`과 `tap`을 붙인 `next.handle()`을 돌려주고, 시간 측정에 `Date.now()`를 씁니다. 순서는 Nest와 같습니다. 가드, `next.handle()` 전의 인터셉터, 파이프, 핸들러, 그 뒤의 인터셉터(안쪽부터). [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#guards-interceptors-and-pipes)를 참고하세요. <span class="nu-since">0.1.0(M3b)부터</span>
+- 그 밖의 RxJS 연산자(`catchError`, `timeout`, ...), 위에 적은 것 외의 `ExecutionContext` 메서드, 그 밖의 class-validator 데코레이터와 검증 옵션은 위치가 표시된 진단으로 빌드를 실패시킵니다. <span class="nu-since">0.1.0(M3b)부터</span>
+
+### 직렬화 {#serialization}
+
+- class-transformer의 `@Exclude()`, `@Expose()`(필드와 getter), `@Transform()`을 쓰는 애플리케이션 엔티티 위의 `ClassSerializerInterceptor`; 애플리케이션 자체 클래스의 `new`, `Object.assign()`, `node:crypto`의 `randomUUID()`. <span class="nu-since">0.1.0(M4 quick win)부터</span>
+
+## 부트스트랩: `main.ts`와 Express {#bootstrap}
+
+### `NestFactory.create()`와 그 옵션 {#create-options}
+
+- `NestFactory.create(AppModule)`과 `app.listen(port)`로 된 부트스트랩. 포트는 숫자나 `process.env.NAME ?? number`(또는 `||`). <span class="nu-since">0.1.0(M0)부터</span>
+- `NestFactory.create(AppModule, options)`는 옵션 하나하나를 읽습니다. `instrument`, 그리고 Nest의 기본값으로 준 Nest의 옵션(`abortOnError: true`, `autoFlushLogs: true`, `bodyParser: true`, `bufferLogs: false`, `cors: false`, `forceCloseConnections: false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot: false`)은 아무것도 바꾸지 않습니다. 그 밖의 값, `logger`, `httpsOptions`, 알 수 없는 옵션, 두 번째 인자로 준 HTTP 어댑터는 그 옵션 위치에서 각자의 이유와 함께 `NU0006`입니다([진단 코드](./diagnostics#nu0006)). 0.3.0부터 `abortOnError`, `bufferLogs`, `cors`, `logger`는 더 많은 값을 받습니다(아래). <span class="nu-since">0.2.0(M9)부터</span>
+- **create 옵션**: 두 값 모두 받는 `abortOnError`와 `bufferLogs`; 리터럴과 `const`로 빌드할 때 계산하는 전역 접두사. <span class="nu-since">0.3.0(M9)부터</span>
+
+### `bootstrap()`을 쓰는 방식 {#how-bootstrap-is-written}
+
+- **`bootstrap()`을 쓰고 호출하는 방식**: `async function`이나 async 화살표 함수의 `const`, export하거나 애플리케이션의 다른 파일에서 import한 것; `bootstrap();`, `void bootstrap();`, ES 모듈의 `await bootstrap();`, 그리고 `bootstrap().catch(handler)`. 그 핸들러는 `console` 줄(`console.error`, `console.log`, ...)과 오류를 읽지 않는 `Logger` 줄을 쓸 수 있고(그 메시지와 스택은 Node의 텍스트이므로 읽으면 NU0006), `process.exitCode`를 설정할 수 있으며, `process.exit()`이나 `process.exit(n)`으로 끝납니다. 그러면 실패한 시작(훅이 던짐, 잘못되거나 이미 쓰는 포트, 해석되지 않는 호스트, `listen()` 뒤의 throw)은 Node처럼 그 상태로 종료합니다. <span class="nu-since">0.3.0(M9)부터</span>
+- **문장**: 엔트리 파일, 부트스트랩의 파일, 그 함수 안에서 리터럴, `process.env` 읽기, 그것들로 된 표현식, 그것들의 배열을 담은 `const`. <span class="nu-since">0.3.0(M9)부터</span>
+- **포트와 호스트**: `app.listen(port, host)`. 포트는 숫자, `process.env.X ?? n`(또는 `||`), 그것의 `Number(...)`나 `parseInt(..., 10)`, 그것을 담은 `const`, `ConfigService`의 값(`get('PORT')`, `get<number>('PORT') || 3000`, `getOrThrow('app.port', { infer: true })`)이며, 문자열과 범위를 벗어난 포트에는 Node의 `server.listen()` 규칙을 따릅니다. 호스트는 문자열, `const`, `process.env.X`(단독, `??`, `||`), `ConfigService` 값. `await app.getUrl()`은 Nest와 같습니다(`0.0.0.0`은 `127.0.0.1`, `::`는 `[::1]`이 됨). <span class="nu-since">0.3.0(M9)부터</span>
+- **`app.get()`**: `get`과 `getOrThrow`(중첩 키, 기본값, `{ infer: true }`)를 쓰는 `app.get(ConfigService)`(`app.get<ConfigService<E, true>>(...)`와 `app.get(ConfigService<E>)`도), 그리고 애플리케이션이 제공하는 클래스의 `app.get(SomeProvider)`. 컨트롤러가 받는 인스턴스에서 그 동기 메서드를 호출합니다. <span class="nu-since">0.3.0(M9)부터</span>
+- **CORS**: `cors` 미들웨어(2.8.6) 자체의 의미로 동작하는 `app.enableCors()`, `app.enableCors(options)`, `NestFactory.create()`의 `cors` 옵션: `'*'`, 문자열, `true`, 문자열 배열인 `origin`, `methods`, `allowedHeaders`/`headers`, `exposedHeaders`, `credentials`, `maxAge`, `preflightContinue`, `optionsSuccessStatus`. <span class="nu-since">0.3.0(M9)부터</span>
+- 부트스트랩에서 `await app.listen()` 뒤의 문장, 예: ``console.log(`Application is running on: ${await app.getUrl()}`)``. <span class="nu-since">0.1.0(M3b)부터</span>
+
+### 전역 접두사, 종료 훅, `module.hot` {#prefix-shutdown-hot}
+
+- Nest의 경로 결합과 제외 규칙(경로와 `{ path, method }`, path-to-regexp 8 문법, 레거시 `*` 변환)을 따르는 `app.setGlobalPrefix(prefix, { exclude })`. 일치하지 않는 요청은 실제 앱처럼 접두사 아래에서는 Nest의 JSON 404를, 그 밖에서는 Express의 HTML 404 페이지를 받습니다. <span class="nu-since">0.1.0(M4 quick win)부터</span>
+- `app.enableShutdownHooks()`: `SIGTERM`, `SIGINT`, ...를 받으면 앱은 `onModuleDestroy`, `beforeApplicationShutdown(signal)`을 실행하고, 서버를 닫고, `onApplicationShutdown(signal)`을 Nest의 순서대로 실행한 뒤 그 시그널로 종료됩니다(Unix). <span class="nu-since">0.1.0(M4 quick win)부터</span>
+- `listen` 뒤의 webpack `if (module.hot) { ... }`는 일반 Node에서와 똑같이 동작합니다. CommonJS에서는 건너뛰고, ES 모듈에서는 프로세스를 끝내는 `ReferenceError`가 됩니다. <span class="nu-since">0.1.0(M4 quick win)부터</span>
+
+### 애플리케이션 코드로서의 부트스트랩 {#bootstrap-as-code}
+
+- **코드로서의 부트스트랩**(`bootstrap-code`): 엔트리 파일의 문장은 하나의 async 함수이고, `bootstrap()`과 그것이 호출하는 함수(어느 파일에 있든)는 보통의 함수이며, `NestFactory.create()`와 `app`의 메서드는 코드가 호출하는 자리에서 실행되는 바이너리의 연산입니다. `app`을 받는 헬퍼(`setupApp(app)`), 그것을 돌려주는 `createApp()`, `try`에서 대입하는 `let app`, `if`, 반복문과 구조 분해, `bootstrap()` 전의 호출, `require.main === module`, `bootstrap().then(() => ...)`, `new ExpressAdapter()`, 어떤 값이든 받는 `app.listen(port, host, callback)`, 시작할 때 계산한 옵션의 `enableCors(options)`. 라우트를 정하는 것(`useGlobal*()`, `setGlobalPrefix()`, `enableShutdownHooks()`)은 여전히 바이너리를 빌드할 때 고정됩니다. 그런 호출은 각각 소스 순서대로 `listen()` 전에 정확히 한 번 실행돼야 하며, 그렇지 않으면 그 호출을 지목하며 시작이 실패합니다. <span class="nu-since">0.9.0(M15)부터</span>
+
+### Express의 계층 {#express-layer}
+
+- **Express의 계층**(`express-settings`, `express-defaults`): `trust proxy`(proxy-addr 2.0.8 포팅), `x-powered-by`, `etag`, `query parser`의 `app.set()`, `enable()`, `disable()`(`app.getHttpAdapter().getInstance()`에서도); `@Ip()`, `req.ip`, `req.ips`, `req.protocol`, `req.secure`, `req.hostname`; `bodyParser: false`, `rawBody: true`, `app.useBodyParser()`, body-parser 2의 옵션을 쓰는 `app.use([path, ]json|urlencoded|text|raw(options))`; `app.useStaticAssets(path, options)`. 호출 순서대로, `init()`이 더하는 것보다 먼저 마운트됩니다. <span class="nu-since">0.9.0(M15)부터</span>
+
+### 애플리케이션 미들웨어, helmet, cookie-parser {#middleware}
+
+- **애플리케이션 미들웨어**(`middleware`): 애플리케이션 함수의 `app.use([path, ]fn)`(`(req, res, next)`와 `(err, req, res, next)`, `async`도, `next()`는 마지막에). 라우트가 나중에 받는 요청 객체와, 그 뒤의 모든 응답에 설정하는 헤더를 함께 씁니다. helmet 8은 애플리케이션을 빌드할 때 그 리터럴 옵션으로 실행해 요청마다 재생하고, cookie-parser 1.4는 포팅했으며(쿠키, 서명된 쿠키, `j:` 쿠키) 생성한 헤더 4,000개로 Node와 비교했습니다. <span class="nu-since">0.9.0(M15)부터</span>
+- 라우트 뒤의 Express 미들웨어는 Express의 오류 흐름과 Nest의 오류 핸들러를 갖춘 런타임 확장 지점(`middleware.rs`)입니다. 패키지의 서비스, 인터셉터, 데코레이터는 컨테이너의 확장 지점입니다. <span class="nu-since">0.1.0(M5)부터</span>
+
+### Nest의 ExceptionsZone {#exceptions-zone}
+
+- **ExceptionsZone**(`zone-abort`, `zone-rethrow`, `zone-abort-plain`, `zone-rethrow-plain`, `zone-load`): `NestFactory.create()`에서 던지는 생성자나 팩토리, 그리고 던지는 애플리케이션의 동기 메서드(`app.set()`, `useBodyParser()`, ...)는 Nest처럼 시작을 끝냅니다. 기본 `abortOnError`에서는 상태 1로, 버퍼된 로그 줄을 비우고, `create()`를 감싼 `catch`도 `.catch()` 핸들러도 실행하지 않습니다. `abortOnError: false`에서는 오류가 애플리케이션의 `catch`에 도달합니다. 파일을 로드하는 동안의 throw는 1로 종료합니다. `abortOnError: false`에서 바이너리가 시작할 때 거부할 호출을 감싼 `try`는 `NU0006`입니다. <span class="nu-since">0.10.0(M16)부터</span>
+
+### 프로젝트와 그 tsconfig {#project}
+
+- **프로젝트**: tsconfig와 엔트리 파일은 `nest build`와 `nest start`가 고르는 방식으로 고릅니다(`tsConfigPath`, 솔루션 형태 tsconfig가 참조하는 프로젝트, 빌드 출력에서 되짚은 엔트리, Nest 모노레포 프로젝트; [NU0008](./diagnostics#nu0008)). TypeScript 5를 설치한 앱은 그 tsconfig를 TypeScript 5의 기본값과 규칙으로 읽습니다([NU0000](./diagnostics#nu0000)). <span class="nu-since">0.3.0(M9)부터</span>
+
+### 여전히 거부하는 것 {#bootstrap-refused}
+
+다른 HTTP 어댑터, `process.argv`와 `process.on()`, Sentry와 OpenTelemetry 설정, compression, express-rate-limit, pino와 morgan 미들웨어, 시작할 때 계산하는 전역 접두사, `query parser` `'extended'`, `logger` 옵션으로 준 로거 객체, 예외 필터와 버전 관리는 각자의 이유와 함께 위치가 표시된 진단으로 남습니다. <span class="nu-since">0.9.0(M15)부터</span>
+
+## 로깅 {#logging}
+
+### `console`과 Nest의 `Logger` {#console-and-logger}
+
+- Node의 `util.format`과 `util.inspect` 포맷을 따르는 `console.log`/`info`/`debug`(stdout)와 `console.error`/`warn`(stderr). <span class="nu-since">0.1.0(M3a)부터</span>
+- **Nest의 `Logger`**: 엔트리 파일이나 부트스트랩의 `new Logger()`와 `new Logger(context)`, 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄과 static `Logger.*` 줄. 인자는 `ConsoleLogger`가 읽는 방식대로 읽습니다. `logger` 옵션(레벨 배열, `true`, `false`), `bufferLogs: true`(`init()`, `app.flushLogs()`, `Logger.flush()`가 비움), `app.useLogger(false | levels | new Logger(ctx))`, `NEST_LOG_LEVEL`. 줄은 바이너리의 형식으로 stderr에 나갑니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)). <span class="nu-since">0.3.0(M9)부터</span>
+- **프로바이더의 `Logger`**(`logger-providers`, `difftest/logs.mjs`): 프로바이더나 컨트롤러의 필드 `logger = new Logger(X.name)`(또는 리터럴, `const`, 인자 없음, `{ timestamp }`)과, 문자열·숫자·불리언·`null`·`undefined` 타입 인자를 받는 그 `log`/`error`/`warn`/`debug`/`verbose`/`fatal` 줄. 부트스트랩과 같은 로거를 거칩니다. <span class="nu-since">0.4.0(M10)부터</span>
+- **애플리케이션 자체의 로거**(`bootstrap-app-logger`, `-routes`): `app.useLogger(app.get(AppLogger))`나 `await app.resolve(AppLogger)`. 그러면 Nest의 `Logger`가 `@nestjs/common`처럼 그 메서드를 호출하며, Nest 자체의 시작 줄(`NestFactory`, `InstanceLoader`, `RoutesResolver`, `RouterExplorer`, `NestApplication`)도 포함되고, 모듈 하나인 애플리케이션에서는 `bufferLogs`에서 재생하는 것도 됩니다. <span class="nu-since">0.9.0(M15)부터</span>
+
+## 설정과 환경 {#configuration}
+
+### `@nestjs/config`와 `process.env` {#nestjs-config}
+
+- `@nestjs/config`: 바이너리가 시작할 때 dotenv의 파서와 `process.env`의 의미로 읽는 env 파일, 그리고 앱의 설정 팩토리 위의 `ConfigService`. <span class="nu-since">0.2.0(M9)부터</span>
+- 번역된 코드의 `process.env.NAME`(과 `process.env['NAME']`): 바이너리가 시작할 때의 환경에 `@nestjs/config`가 대입한 것을 더한 것. 쓰기와 계산된 이름은 `NU0004`입니다. <span class="nu-since">0.2.0(M9)부터</span>
+
+`ConfigModule.forRoot()`의 `validate`, multer의 `fileFilter`와 스토리지 엔진, 함수인 Swagger 옵션(`operationIdFactory`)은 위치가 표시된 진단으로 남습니다. <span class="nu-since">0.10.0(M16)부터</span>
+
+## JavaScript 표준 라이브러리 {#standard-library}
+
+### 문자열, 숫자, 날짜, 컬렉션, 배열, Node 내장 기능 {#stdlib-groups}
+
+호출은 이름이 아니라 TypeScript가 호출 대상에 주는 선언으로 판별하며, V8과 Node 26이 실행하는 그대로 실행되거나 그 이름을 지목하는 위치가 표시된 `NU0004`로 빌드를 실패시킵니다(전체 목록과 거부로 남는 것은 [진단 코드](./diagnostics)에, 설계는 [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#standard-library-calls-m12)에 있습니다). 그룹마다 자체 difftest 앱이 있고 두 모드에서 확인합니다.
+
+- **문자열, 숫자, `Math`**(`stdlib-strings`): 로케일 데이터나 정규 표현식이 필요 없는 `String.prototype` 메서드(Unicode 18.0과 final sigma를 따르는 대소문자 변환, `split`, 문자열과 `$` 패턴을 쓰는 `replace`/`replaceAll`, `padStart`, ...), 자릿수 하나하나까지 같은 `toFixed`, `toPrecision`, `toString(radix)`, `Math.round`와 그 이웃, `Number.*`, URI 함수. <span class="nu-since">0.6.0(M12)부터</span>
+- **`Date`**(`stdlib-date`): 생성자, `Date.parse`(V8의 ISO 파서 포팅), `Date.UTC`, UTC getter와 setter, `toISOString`, JSON, 산술과 비교. 로컬 시간은 시간대가 UTC일 때만 정확하고, 그 밖에는 로그를 남기는 500. <span class="nu-since">0.6.0(M12)부터</span>
+- **`Map`, `Set`과 순회**(`stdlib-collections`): SameValueZero 키, 삽입 순서, 컬렉션이 바뀌는 동안에도 실시간인 순회, 그 위의 `for...of`, 스프레드와 패턴, `Array.from`. <span class="nu-since">0.6.0(M12)부터</span>
+- **배열, `Object`, `JSON`**(`stdlib-arrays`): 콜백(화살표나 최상위 함수)을 받는 배열 메서드, V8의 TimSort를 포팅한 `sort`/`toSorted`(비교 함수가 같은 쌍을 같은 순서로 받음), `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`, replacer와 들여쓰기를 쓰는 `JSON.stringify`. <span class="nu-since">0.6.0(M12)부터</span>
+- **Node의 내장 기능**(`stdlib-node`): `createHash`/`createHmac`(md5부터 sha512까지), `randomBytes`, `timingSafeEqual`, Node의 인코딩을 쓰는 `Buffer`, POSIX `node:path`, `URL`과 `URLSearchParams`, `process.cwd()`, `Promise.allSettled`와 `Promise.race`. <span class="nu-since">0.6.0(M12)부터</span>
+
+정규 표현식, `Intl`과 로케일에 따라 달라지는 메서드, V8이 자체 fdlibm 포팅으로 계산하는 `Math` 함수, Node의 I/O(`node:fs`, `fetch`)는 위치가 표시된 진단으로 남습니다. <span class="nu-since">0.6.0(M12)부터</span>
+
+## 데이터베이스 {#databases}
+
+### Postgres와 TypeORM {#typeorm}
+
+바이너리는 node-pg 8이 보내는 것을 보내고 node-pg의 타입 파서처럼 값을 읽는 클라이언트로 Postgres와 직접 통신하며, 런타임은 앱이 설치한 쪽에 따라 TypeORM 1.1.3이나 0.3.31이 만드는 그대로 TypeORM의 SQL을 만듭니다(설계는 [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#nestjstypeorm-and-postgres-m13)에, 전체 목록은 [진단 코드](./diagnostics#nu0010)에 있습니다). 조각마다 difftest 앱이 있어, 두 서버를 Postgres 데이터베이스 하나의 각자 사본에 대고 실행해 응답, 각자 보낸 모든 문장, 그 뒤의 테이블을 비교합니다([검증](./verification#a-database)). 두 모드 모두에서입니다.
+
+- **모듈과 raw SQL**(`orm-typeorm-basic`, `orm-typeorm-root`): `type: 'postgres'`와 URL 또는 호스트·포트·자격 증명(빈 곳은 `PG*` 변수와 node-pg의 기본값이 채움)을 쓰는 `TypeOrmModule.forRoot()`와 `forRootAsync()`, 타입으로나 `@InjectDataSource()`로 주입한 `DataSource`, node-pg의 프로토콜 선택·결과 타입·파라미터 직렬화를 따르는 `dataSource.query(sql, parameters)`, `QueryFailedError` 텍스트, 시작 문장과 종료 시 닫는 풀. <span class="nu-since">0.7.0(M13)부터</span>
+- **엔티티와 find**(`orm-typeorm-read`): `@Entity`, `@Column`과 기본 키·생성일·수정일 칼럼, `@JoinColumn`을 쓰는 `@ManyToOne`/`@OneToMany`/`@OneToOne`, `TypeOrmModule.forFeature()`, `@InjectRepository()`, 그리고 `select`, `where`(`In`, `Not`, `IsNull`, `LessThan`, `MoreThan`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or`, ...), `order`, `skip`, `take`를 쓰는 `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy`. <span class="nu-since">0.7.0(M13)부터</span>
+- **쓰기와 마이그레이션**(`orm-typeorm-write`, `orm-typeorm-migrate`): `create`, `merge`, `save`(로드, 비교, `START TRANSACTION`, `INSERT`/`UPDATE ... RETURNING`, `COMMIT`), `insert`, `update`, `delete`; 마이그레이션 클래스와 빌드할 때 읽는 `join(__dirname, '<glob>')`을 쓰는 `migrationsRun`. <span class="nu-since">0.7.0(M13)부터</span>
+- **쿼리 빌더**(`orm-typeorm-qb`): select, where 문자열과 `:name`/`:...list` 파라미터, 메인 별칭의 관계에 대한 inner·left 조인, 정렬, `skip`/`take`(조인이 있으면 TypeORM의 두 쿼리 형태), `getMany`, `getOne`, `getCount`, `getManyAndCount`, `getRawMany`, `getRawOne`을 쓰는 `createQueryBuilder()`, 그리고 빌더의 insert(`orIgnore()`), update, delete. <span class="nu-since">0.7.0(M13)부터</span>
+
+다른 드라이버, TLS, 엔티티와 함께 로드하는 관계(`relations`, `leftJoinAndSelect`), cascade, `transaction()`, 칼럼 transformer, `DataSource.getRepository()`는 진단이나 로그를 남기는 500으로 남습니다. <span class="nu-since">0.7.0(M13)부터</span>
+
+### Prisma 7 {#prisma}
+
+컴파일러를 둘러싼 클라이언트의 TypeScript(쿼리 직렬화와 파라미터화, 플랜 인터프리터, adapter-pg의 변환, 데이터 매퍼, 오류)는 7.10.1에서 포팅했습니다. 그래서 `@prisma/client`, `prisma`, `@prisma/adapter-pg`는 정확히 7.10.1이어야 하고, 다른 엔진을 쓰는 Prisma 6.x와 5.x는 버전으로 거부합니다(설계와 거부한 대안은 [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#prisma-7-m14)에, 전체 목록은 [진단 코드](./diagnostics#nu0010)에 있습니다). 조각마다 데이터베이스 difftest 앱이 있고 두 모드에서 확인합니다.
+
+- **클라이언트와 모델 조회**(`orm-prisma-read`): `super({ adapter: new PrismaPg(...) })`로 `PrismaClient`를 상속하는 애플리케이션 클래스, `$connect()`와 `$disconnect()`, 그리고 스칼라 필터, `select`, `orderBy`, `take`, `skip`을 쓰는 `findUnique`, `findFirst`(와 그 `OrThrow` 형태), `findMany`, `count`; DateTime, Json, enum, null. <span class="nu-since">0.8.0(M14)부터</span>
+- **관계와 그 밖의 조회**(`orm-prisma-relations`): 어떤 깊이에서든 `include`, 중첩 `select`와 `omit`, 관계 필터(`some`, `none`, `every`, `is`), `_count`, `aggregate`, `groupBy`, `cursor`, `distinct`, Decimal과 Bytes 값. 관계는 Prisma의 플랜처럼 실행됩니다. 수준마다 문장 하나, 한 수준의 자식들은 한꺼번에. <span class="nu-since">0.8.0(M14)부터</span>
+- **쓰기, 오류, raw SQL**(`orm-prisma-write`): 중첩 쓰기와 클라이언트 내부 트랜잭션을 포함한 `create`, `createMany`, `update`, `upsert`, `delete`와 그 `Many`/`AndReturn` 형태, 그 값 생성기(`now()`, `@updatedAt`, `uuid()`, `cuid()`), `PrismaClientKnownRequestError`(`code`, `meta`, `clientVersion`, `name`), 그리고 `$queryRaw`/`$executeRaw`(태그나 `Prisma.sql`), 그 `Unsafe` 형태, `Prisma.join`과 `Prisma.raw`. <span class="nu-since">0.8.0(M14)부터</span>
+- **인터랙티브 트랜잭션**(`orm-prisma-tx`): `tx`를 다른 프로바이더의 메서드에 넘기는 `$transaction(async (tx) => ..., options)`, `isolationLevel`, `maxWait`, `timeout`, 오류가 던져지면 롤백. 콜백은 빌드가 패키지 코드에 넘기는 첫 함수 값입니다. 나중에, 감싸는 메서드의 변수 사본 위에서 실행되므로, 그 메서드가 다시 대입하지 않는 변수만 읽을 수 있습니다([docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#function-values-passed-to-package-code-m14)). <span class="nu-since">0.8.0(M14)부터</span>
+
+`prisma-client`(TypeScript) 제너레이터, 그 밖의 `PrismaClient` 옵션, `$extends`, `$transaction([...])`, `Promise.all([...])` 안의 쿼리, BigInt 결과, Prisma 오류의 텍스트 읽기는 진단이나 로그를 남기는 500으로 남습니다. <span class="nu-since">0.8.0(M14)부터</span>
+
+## 인증 {#authentication}
+
+### `@nestjs/jwt`와 `@nestjs/passport` {#jwt-and-passport}
+
+- **`@nestjs/jwt`**(`jwt`): `JwtModule.register()`와 `registerAsync()`, HS256·HS384·HS512로 `JwtService`의 `sign`, `signAsync`, `verify`, `verifyAsync`, `decode`, jsonwebtoken 9의 옵션과 오류(`instanceof TokenExpiredError`도). 토큰은 가리지 않고 검증해서 비교합니다([JWT 비교](./verification#json-web-tokens)). <span class="nu-since">0.5.0(M11)부터</span>
+- **`@nestjs/passport`**(`passport`): passport-jwt(모든 `ExtractJwt` 추출기, HMAC `secretOrKey`)와 passport-local의 `PassportStrategy()`를 상속하는 전략, 그 `validate()`, `AuthGuard('name')`와 그것을 상속하는 가드(`canActivate`와 `handleRequest` 재정의 포함), `req.user`와 `req.authInfo`. <span class="nu-since">0.5.0(M11)부터</span>
+
+## 파일 업로드 {#file-uploads}
+
+### `@nestjs/platform-express`를 통한 multer {#multer}
+
+- **파일 업로드**(`multer`, `sample-29-file-upload`): `@nestjs/platform-express`의 인터셉터, `@UploadedFile(s)`, `MulterModule`, `ParseFilePipe`. multer 2.5.0, busboy 1.6.0, append-field의 포팅 위에서 동작하며, 본문 3,607개와 요청 2,400개로 Node와 비교했습니다. <span class="nu-since">0.10.0(M16)부터</span>
+- **`skipMagicNumbersValidation` 없는 `FileTypeValidator`**(`multer`, 이제 포트만 바꾼 공식 샘플 그대로인 `sample-29-file-upload`): file-type 22.3.0의 `fileTypeFromBuffer()`가 업로드된 바이트로 감지하는 타입. ZIP 리더까지 런타임으로 포팅했고(아는 모든 형식, 거부하는 형식 없음), 생성한 파일·구조를 갖춘 파일·실제 파일 92,543개로, 그 inflater는 deflate 스트림 150,000개로 Node와 비교했습니다. `fallbackToMimetype`, `overrideMimeType`(핸들러와 뒤의 검증기가 감지된 타입을 봄), `errorMessage`, 감지된 타입·감지 안 됨·폴백에 대한 Nest의 메시지. 설치된 file-type은 지원하는 모든 `@nestjs/common`이 고정하는 버전인 정확히 22.3.0이어야 합니다([이유](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#version-policy)). <span class="nu-since">M16b, `main`에 있음, 아직 배포 전</span>
+- 좁은 형태의 **정규 표현식 `fileType`**: 플래그 없는 리터럴(직접이나 `const`를 거쳐)로, 문자, 숫자, `-`, `_`, 공백, `.`, `\/`, `\.`, `|`로 이루어지고 대안의 양 끝에 `^`나 `$`가 올 수 있는 것(`/^image\//`). 플래그, 그룹, 문자 클래스, 그 밖의 이스케이프는 거부로 남습니다. <span class="nu-since">M16b, `main`에 있음, 아직 배포 전</span>
+
+## OpenAPI: `@nestjs/swagger` {#swagger}
+
+### 데코레이터와 그 인자 {#swagger-decorators}
+
+- **`@nestjs/swagger`**(`swagger`): 메타데이터만 기록하는 그 데코레이터. 클래스가 정의될 때 인자가 존재하는지 확인한 뒤, 쓰인 자리에서 받아들이고 빌드에서는 뺍니다([지원 패키지](./packages)). <span class="nu-since">0.4.0(M10)부터</span>
+- **`@nestjs/swagger`의 인자**: 축약 프로퍼티, 객체 리터럴의 스프레드, 리터럴 인덱스의 배열 원소, 정규 표현식의 `source`, 문자열·숫자·불리언의 `+`, 배열 리터럴 `const`의 스프레드([진단 코드](./diagnostics#nu0010)). <span class="nu-since">0.5.0(M11)부터</span>
+
+### Swagger 설정 {#swagger-setup}
+
+- **Swagger 설정**(`swagger-setup`, `sample-11-swagger`): 하나의 체인으로 쓴 `new DocumentBuilder()....build()`, 애플리케이션을 빌드할 때 알 수 있는 인자를 쓰는 `SwaggerModule.createDocument(app, config, options)`와 `SwaggerModule.setup(path, app, document, options)`(`if` 안에서도), tsc 빌더의 `@nestjs/swagger` 컴파일러 플러그인. 빌드는 애플리케이션의 모듈을 Node에서 실행해 `setup()`이 응답하는 것을 보관합니다. 바이너리는 문서와 그 JSON·YAML, Swagger UI와 swagger-ui-dist의 파일을 Nest의 헤더, 304, 206, `HEAD`와 함께 제공하고, 일반 형태가 아닌 자산 경로에는 `@nestjs/platform-express` 12.7.0 이후가 내는 404를 냅니다(`serveFiles()`, `app.useStaticAssets()`에도 해당: 설치된 릴리스가 정함; `#` 프래그먼트는 [알려진 차이](./compatibility#behavior-that-is-not-reproduced))([방식과 이유](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#swagger-setup-m16)). `app.listen()` 뒤의 `setup()`은 위치가 표시된 `NU0006`입니다. <span class="nu-since">0.10.0(M16)부터</span>
+
+## 패키지와 버전 {#packages-and-versions}
+
+### 패키지 계층 {#package-layer}
+
+공식 패키지, 패키지마다 모듈 하나([docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#packages)).
+
+- 패키지 계층: 지원하는 각 패키지(import 지정자로 식별)는 프론트엔드(어떤 export, 어떤 설치 버전, 옵션을 읽는 방법), 번역기(그 모듈이 기여하는 것), 런타임(그것이 하는 일)에 모듈을 하나씩 가지며, 각 절반의 레지스트리 뒤에 있습니다. 코어는 패키지 이름을 부르지 않습니다. 지원하는 것 외의 버전, 지원하지 않는 메서드, 리터럴이 아닌 옵션은 그 옵션을 지목하는 `NU0010`으로 빌드를 실패시킵니다. <span class="nu-since">0.1.0(M5)부터</span>
+- 세 패키지는 [패키지](./packages)에 있습니다. `@nestjs/serve-static`, `@nestjs/cache-manager`, `@nestjs/event-emitter`. <span class="nu-since">0.1.0(M5)부터</span>
+
+### `nest new` 앱과 `@nestjs/observe` {#nest-new-and-observe}
+
+- `nest new`가 생성하는 앱(`@nestjs/cli` 12.0.15)이 코드 변경 없이 빌드됩니다. 이 앱은 `@nestjs/observe`를 연결하고 `NestFactory.create(AppModule, { instrument })`를 호출합니다. Observe는 연결되지 않은 상태로 재현합니다. 시작 알림과, 요청 중에 Nest의 로거 줄에 붙이는 `Trace ID:` 접미사를 `difftest/observe.mjs`가 실제 Nest와 비교합니다. 텔레메트리는 절대 보내지 않으며, 연결하게 만드는 것은 무엇이든 실패합니다([패키지](./packages#nestjs-observe)). <span class="nu-since">0.2.0(M9)부터</span>
+
+### 버전 하한 {#floors}
+
+- **하한**(`bootstrap`, drift의 `floor` 작업): `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`는 12.5.0부터, `@nestjs/swagger`는 12.1.2부터(e-invoice-eu가 설치하는 릴리스). 범위 안의 나중 릴리스가 부분 집합의 동작을 바꿨다면 더 새로운 쪽으로 재현하고, 더 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 지목하며 거부합니다. core 12.6.1 전의 `/`로 끝나는 전역 접두사 `exclude` 항목, swagger 12.1.3 전의 던지는 `getSchemaPath()`/`refs()` 인자. multer의 차이(platform-express 12.6.1과 12.7.0, common 12.7.0)는 설치된 릴리스에 맞춰 재현합니다([표](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). <span class="nu-since">0.10.0(M16)부터</span>
+
+## 릴리스별 {#milestone-by-milestone}
+
+만든 순서대로의 마일스톤입니다. 각각 무엇을 가져왔는지, 그 항목이 위의 어디에 있는지 적었습니다. 마일스톤이 더한 모든 형태는 두 빌드 모드에서 실제 Nest 12.6.3과(M16부터는 릴리스마다 다른 경우 하한에서도) 비교합니다.
+
+- <span id="m0"></span>**M0, 애플리케이션 구조**(0.1.0으로 배포). 항목: [컨트롤러와 라우트](#controllers-and-routes), [`NestFactory.create()`와 그 옵션](#create-options).
+- <span id="m1"></span>**M1, 요청 입력과 핸들러 로직**(0.1.0으로 배포). 항목: [컨트롤러와 라우트](#controllers-and-routes), [파라미터, 파싱 파이프, 응답 메타데이터](#parameters), [문장과 표현식](#statements-and-expressions).
+- <span id="m2"></span>**M2, 의존성 주입**(0.1.0으로 배포). 항목: [프로바이더, 모듈, 의존성 주입](#dependency-injection), [문장과 표현식](#statements-and-expressions).
+- <span id="m3a"></span>**M3a, 비동기 코드**(0.1.0으로 배포). 항목: [Promise와 `await`](#promises-and-await), [`console`과 Nest의 `Logger`](#console-and-logger).
+- <span id="m3b"></span>**M3b, 파이프, 가드, 인터셉터**(0.1.0으로 배포). 항목: [파이프와 `ValidationPipe`](#pipes), [가드](#guards), [인터셉터](#interceptors), [`bootstrap()`을 쓰는 방식](#how-bootstrap-is-written).
+- <span id="m4"></span>**M4, 커스텀 프로바이더, 토큰, 동적 모듈**(0.1.0으로 배포). 항목: [커스텀 프로바이더, 토큰, 동적 모듈](#custom-providers).
+- <span id="m4-quick-wins"></span>**M4 quick win, 코퍼스가 부딪힌 부트스트랩 호출과 serializer**(0.1.0으로 배포). 항목: [직렬화](#serialization), [전역 접두사, 종료 훅, `module.hot`](#prefix-shutdown-hot).
+- <span id="m5"></span>**M5, 공식 패키지, 패키지마다 모듈 하나**(0.1.0으로 배포). 항목: [Promise와 `await`](#promises-and-await), [애플리케이션 미들웨어, helmet, cookie-parser](#middleware), [패키지 계층](#package-layer).
+- <span id="m9"></span>**M9(첫 부분), 기본 `nest new` 앱과 `@nestjs/config`**(0.2.0으로 배포). 항목: [`NestFactory.create()`와 그 옵션](#create-options), [`@nestjs/config`와 `process.env`](#nestjs-config), [`nest new` 앱과 `@nestjs/observe`](#nest-new-and-observe).
+- <span id="m9-main-ts"></span>**M9: 실제 앱이 쓰는 `main.ts` 형태와 tsconfig**(0.3.0으로 배포). 어떤 것이 필요한지는 [실제 앱 코퍼스](./verification#the-real-app-corpus)가 보여 줬습니다. 각 형태는 차등 테스트의 케이스나 `difftest/startup.mjs`가 두 모드에서 실제 Nest 12.6.3과 비교합니다(아직 진단으로 남는 것은 [진단 코드](./diagnostics#nu0006)에 있습니다). 항목: [`NestFactory.create()`와 그 옵션](#create-options), [`bootstrap()`을 쓰는 방식](#how-bootstrap-is-written), [프로젝트와 그 tsconfig](#project), [`console`과 Nest의 `Logger`](#console-and-logger).
+- <span id="m10"></span>**M10: 모듈까지 읽히는 실제 앱 7개의 핵심 블로커, 그리고 `@nestjs/swagger`의 데코레이터**(0.4.0으로 배포). 각 형태는 자체 difftest 앱이 두 모드에서 실제 Nest 12.6.3과 비교합니다. 진단으로 남는 것은 [진단 코드](./diagnostics)에 코드별로 있습니다. 항목: [모듈 스코프와 클래스](#module-scope-and-classes), [파라미터, 파싱 파이프, 응답 메타데이터](#parameters), [`@Req()`와 `@Res()`](#req-and-res), [문장과 표현식](#statements-and-expressions), [오류](#errors), [`console`과 Nest의 `Logger`](#console-and-logger), [데코레이터와 그 인자](#swagger-decorators).
+- <span id="m11"></span>**M11: 인증, 잡은 오류, swagger의 과잉 거부**(0.5.0으로 배포). 각 형태는 자체 difftest 앱이 두 모드에서 실제 Nest 12.6.3과 비교합니다(진단으로 남는 것은 [진단 코드](./diagnostics)에 있습니다). 항목: [커스텀 프로바이더, 토큰, 동적 모듈](#custom-providers), [오류](#errors), [`@nestjs/jwt`와 `@nestjs/passport`](#jwt-and-passport), [데코레이터와 그 인자](#swagger-decorators).
+- <span id="m12"></span>**M12: JavaScript 표준 라이브러리**(0.6.0으로 배포). 항목: [문자열, 숫자, 날짜, 컬렉션, 배열, Node 내장 기능](#stdlib-groups).
+- <span id="m13"></span>**M13: Postgres와 TypeORM**(0.7.0으로 배포). 항목: [Postgres와 TypeORM](#typeorm).
+- <span id="m14"></span>**M14: Prisma 7**(0.8.0으로 배포). 소유자는 2026-12-16에 Prisma를 그 자체의 쿼리 컴파일러, 즉 생성된 클라이언트가 WebAssembly로 싣는 Rust 크레이트를 클라이언트의 엔진 해시(`d1b3f37`)로 런타임에 링크해 실행하기로 결정했고, 그 비용을 받아들였습니다. nest-ultrafast를 빌드하는 Rust 버전이 1.88에서 1.89(그 크레이트를 빌드하는 가장 낮은 버전, 측정값)로, 엔진이 4.8MB에서 12.1MB로 올랐습니다([설계와 거부한 대안](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#prisma-7-m14)). 항목: [Prisma 7](#prisma).
+- <span id="m15"></span>**M15: 애플리케이션 코드로서의 부트스트랩**(0.9.0으로 배포). M15의 범위 보고서는 실제 앱 코퍼스의 부트스트랩 코드에서 진단 456개를 셌고(보이는 것 317개, 나머지는 TypeScript 오류 뒤에 숨음), 대부분은 0.3.0의 문장 리더가 다루지 않던 코드였습니다. M15는 부트스트랩을 애플리케이션의 다른 코드처럼 컴파일하고, 애플리케이션을 값으로 만듭니다(설계와 거부한 대안은 [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#the-bootstrap-as-application-code-m15)에, 전체 목록은 [진단 코드](./diagnostics#nu0006)에 있습니다). 조각마다 자체 difftest 앱과 `difftest/startup.mjs` 시나리오가 있어 두 모드에서 실제 Nest 12.6.3과 비교합니다. 항목: [애플리케이션 코드로서의 부트스트랩](#bootstrap-as-code), [Express의 계층](#express-layer), [애플리케이션 미들웨어, helmet, cookie-parser](#middleware), [여전히 거부하는 것](#bootstrap-refused), [`console`과 Nest의 `Logger`](#console-and-logger).
+- <span id="m16"></span>**M16: e-invoice-eu의 Nest 계층**(0.10.0으로 배포). e-invoice-eu는 가장 가까운 실제 앱이었습니다(진단 32개, 서비스 없음). 그 라우트는 자체 라이브러리와 약 110k줄의 npm JavaScript 위에 얹힌 얇은 Nest 코드이고, 그 부분은 위치가 표시된 거부로 남습니다. 조각마다 두 모드에서, 그리고 릴리스마다 다른 경우 하한에서 실제 Nest 12.6.3과 비교합니다. 항목: [e-invoice-eu의 형태](#e-invoice-eu-forms), [Nest의 ExceptionsZone](#exceptions-zone), [`@nestjs/config`와 `process.env`](#nestjs-config), [`@nestjs/platform-express`를 통한 multer](#multer), [Swagger 설정](#swagger-setup), [버전 하한](#floors).
+- <span id="m16b"></span>**M16b: 파일의 바이트를 읽는 `FileTypeValidator`**(`main`에 있음, 아직 배포 전). 항목: [`@nestjs/platform-express`를 통한 multer](#multer).
