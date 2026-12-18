@@ -2323,13 +2323,8 @@ subset refuses, and a model of an old release's bug would need its own difftest)
 floor without a rule (the drift at the floor would be red, or silently different where the
 difftest has no case).
 
-Before M16 the floor was 12.6.2, one patch below the 12.6.3 the difftest apps install: every corpus
-sample at its pinned nestjs/nest commit pins Nest 12.6.2 exactly, the corpus apps that
-match compare real Nest 12.6.2 with the binary on every CI run, and the whole difftest
-was rerun once against 12.6.2: 656 of 656 cases matched in engine and native mode
-(2026-12-14, macOS arm64 Apple M5, Node 26.13.0; a scratch copy installed without the
-lockfile, with npm `overrides` setting the three packages to 12.6.2; the only other
-installed version that moved was strtok3, 10.8.0 to 10.9.0, which nothing reproduces).
+Before M16 the floor was 12.6.2 (the whole difftest matched 656/656 against it once:
+[history/measurements.md](history/measurements.md#nest-core-floor-before-m16)).
 
 Express's own dependencies (qs, body-parser, router, path-to-regexp, fresh, etag,
 statuses, cookie, finalhandler, type-is, ...) are not checked one by one, although the
@@ -2485,21 +2480,8 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 24: LIR 1 had no enhancers, entities or packages,
-LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
-LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
-custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
-loops, `switch` and the syntax operations, LIR 8 the module scope and top-level functions,
-LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's defined
-fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecked`, LIR 14
-`Op::Package` and LIR 15 the reads of caught errors; M12 LIR 16 `Op::Builtin`, one op
-for every standard library call; M14 LIR 17 `Op::Function` and async closures, function
-values passed to package code; M15 LIR 18 the bootstrap as code; M16 LIR 19 `abortOnError`
-for the ExceptionsZone, LIR 20 `Program.blob` and `GetIndex` for Swagger setup, LIR 21
-uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code,
-LIR 23 `Bootstrap.serveFiles`, the release of `serveFiles()` the static layer follows;
-M16b LIR 24 the options of a `FileTypeValidator` that reads the file's bytes)
-changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
+**Versioning.** `LIR_VERSION` (now 24; what each version added:
+[history/milestones.md](history/milestones.md#lir-versions)) changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
 the payload trailer carries the version, so the engine refuses another one before
@@ -2632,14 +2614,6 @@ route that lists them. LIR expands the global ones into every route; two equal
 `lir::Enhancer`s name the same container instance (or the same `new X()`), so sharing
 the closure is what the native backend did before for the global ones, and it keeps the
 generated file from growing with routes × global enhancers.
-
-**What it no longer has.** `handler.rs` (IR bodies to Rust), the IR-reading half of
-`codegen.rs`, the packages' IR-based `on_module_init` and `items`, and the Rust strings
-`PackageClass` carried next to its engine data are gone; a package's native side now
-prints from the same data the engine reads (`rust_factory`, `rust_layers`,
-`rust_enhancer`, `rust_items`). Local names are gone from the generated code too: LIR
-has slots, not names, so `v_cat` became `s1`. Comments still give each method's source
-location.
 
 Rejected:
 
@@ -2810,23 +2784,20 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 65 apps match real Nest in engine
-mode (4708/4708 cases at `6102550`, the default `nest new` app, the three
-`@nestjs/config` apps, since 0.3.0 the eight `main.ts` apps, since 0.4.0 the seven M10
-apps, since 0.5.0 the three M11 apps, since 0.6.0 the five M12 apps, since 0.7.0 the six
-M13 apps, since 0.8.0 the four Prisma apps of M14, since 0.9.0 the six bootstrap apps
-of M15 and, since 0.10.0, the eleven apps of M16, the database apps with their statement
-logs and table dumps included), and so do
+mode (4708/4708 cases at `6102550`, the database apps with their statement logs and table
+dumps included; [difftest.md](difftest.md#current-result) lists every app with the
+milestone that added it), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
 startup scenarios and the 11 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
 default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-since M16 `check` passes for 10 (`11-swagger` and `19-auth-jwt`, whose copies match in
-the difftest; the sample corpus was not run again), and since M16b, on `main`, for 11
-(`29-file-upload` unchanged, at `7394b20`).
+`check` passes for 11 on `main` at `7394b20`: those 8, `11-swagger` and `19-auth-jwt`
+(since M16), whose copies match in the difftest, and `29-file-upload` (since M16b,
+unchanged); the sample corpus was not run again.
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, 21 of them in their modules, measured again at `a68bfa5` (after M16)
+in the frontend, 21 of them in their modules, measured at `a68bfa5` (after M16)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -2838,53 +2809,21 @@ layers, tested on hand-written IR.
 
 ### Numbers
 
-`difftest/apps/hello-world` on an Apple M5, CLI built in debug, measured at M6 (when the
-native build was the default and engine mode was `--engine`):
+The engine binary is 12,989,408 B at `6102550` (M16b; `cargo build --release -p
+nest-ultrafast-engine`, Apple M5), Prisma's query compiler and the file-type detector
+included ([file-type](#file-type-m16b)). An engine-mode `dist/app` is that engine plus the
+application's program appended ([The payload format](#the-payload-format)), so its size
+hardly depends on the app: it carries the whole runtime, every supported package and the
+JSON reader, where a `--native` binary links only what the app's code reaches. The engine
+build is the frontend plus lowering, copying, appending and signing, the same for every
+app, and needs no Rust toolchain.
 
-| | native (cargo, now `--native`) | engine (now the default) |
-| --- | --- | --- |
-| `build`, cold (new target directory) | 6.2 to 6.7 s (deps and runtime compiled per app) | 0.49 s |
-| `build`, warm, app recompiled | 0.79 s | 0.49 s |
-| `build`, warm, nothing changed | 0.57 s | 0.49 s |
-| of which the frontend | 0.47 s | 0.47 s |
-| `dist/app` size | 1,410,592 B | 2,780,848 B |
-| engine (no app) | | 2,788,672 B |
-
-The sizes were measured on 2026-12-14 (Apple M5, macOS arm64, at `50bf878`):
-`cargo build --release -p nest-ultrafast-engine`, then `cargo run -q -p
-nest-ultrafast-cli -- build --app difftest/apps/<app>` with and without `--engine`, and
-`stat -f%z` of `dist/app`. Across the ten difftest apps a native `dist/app` is 1,410,592 B
-(`hello-world`) to 1,677,536 B (`pipeline`), an engine one 2,776,288 B (`serve-static`)
-to 2,826,448 B (`pipeline`).
-
-An engine app is about 1.1 to 1.4 MB larger (1,370,256 B for `hello-world`, 1,148,912 B
-for `pipeline`): it carries the whole runtime, every supported package and the JSON
-reader, where the native build links only what the app's code reaches. The engine build is the
-frontend plus about 20 ms to lower, copy, append and sign, the same for every app, and
-needs no Rust toolchain.
-
-The [benchmark](benchmarks.md) (M7, release CLI, four apps) measures both builds against
-Nest on Node: build time, size, startup, memory, throughput and latency.
-
-Moving the native backend onto LIR made its output slightly smaller and faster to
-compile (same machine; the app crate rebuilt alone against the same runtime build, two
-rounds each, identical results; `dist/app` after a full `build`):
-
-| | before (IR printer) | after (LIR printer) |
-| --- | --- | --- |
-| hello-world: `main.rs` | 189 lines, 12,088 B | 173 lines, 10,833 B |
-| hello-world: app crate compile (release) | 0.33 s | 0.30 s |
-| hello-world: `dist/app` | 1,427,120 B | 1,410,592 B |
-| params: `main.rs` | 478 lines, 45,698 B | 443 lines, 40,890 B |
-| params: app crate compile (release) | 0.97 s | 0.73 s |
-| params: `dist/app` | 1,527,056 B | 1,510,512 B |
-| `build`, warm, nothing changed (hello-world / params) | 0.51 s / 0.54 s | 0.51 s / 0.54 s |
-
-The visible difference in the generated code is that routes no longer build their lists
-with `[global.clone(), vec![...]].concat()` (every route did, even with no enhancers)
-and each enhancer is made once; where exactly the 16 KB of binary went was not
-measured. A cold `build` (new target directory) stays 6.5 to 7.5 s on this machine,
-almost all of it compiling the runtime and its dependencies, which did not change.
+On the [benchmark](benchmarks.md)'s database apps (at `374c06a`, Apple M5, release CLI) an
+engine binary was 12.30 to 12.38 MiB and a native one 3.07 to 9.58 MiB; an engine build took
+0.64 to 0.75 s, a native one 15 to 51 s cold and 1.4 to 2.1 s as a rebuild. The numbers
+measured at M6, before the engine carried Prisma (engine apps 2,776,288 to 2,826,448 B,
+native ones 1,410,592 to 1,677,536 B), and the native backend's output before and after it
+moved onto LIR are in [history/measurements.md](history/measurements.md#engine-and-native-at-m6).
 
 ### Rejected alternatives
 
@@ -2921,9 +2860,10 @@ npm i -D nest-ultrafast
 npx nest-ultrafast build     # dist/app
 ```
 
-Version 0.1.0 of all seven packages was published on npm on 2026-12-14, by hand, as
-[releasing.md](releasing.md#first-release-as-it-went) describes; the release workflow
-and the owner's steps for later releases are there too.
+Version 0.1.0 of all seven packages was published on npm on 2026-12-14, by hand
+([history/milestones.md](history/milestones.md#the-first-release-as-it-went)); every
+later version (0.1.1 on) went out through the release workflow with npm provenance, as
+[releasing.md](releasing.md) describes.
 
 ### The packages
 
@@ -3118,32 +3058,8 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-30: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
-`console.*` calls; version 5 added guards, interceptors, pipes and metadata on
-controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
-`afterListen`, DTOs with their validation rules, parameter metatypes, and the
-`ExecutionContext`/`Reflector`/RxJS expressions; version 6 added custom providers,
-string and symbol tokens, a dependency's `optional`, `kind` and `usage`, modules'
-`metatype`, `global`, `dynamicImports` and `args`, and exports by token; version 7 the
-bootstrap's global prefix and exclusions, shutdown hooks, `module.hot` and the entities; version 8 a module's `package`
-record, the call of a supported package's dynamic module; version 9 the
-`new Promise(resolve => setTimeout(resolve, ms))` expression; version 10 a package's
-tokens (`Token::Package`), enhancer classes (`Enhancer::Package`) and method decorators
-(`Method.decorators`); version 11 `bootstrap.instrument`; version 12 the `process.env`
-global call, `useFactory` providers in a package module's `providers`, and the method
-`''` of a package module imported by itself; M10's version 13 the syntax forms (optional
-chains, loops, `switch`, `typeof`, `instanceof`), 14 the module scope (`scope`,
-`functions`), 15 `try`/`catch`/`finally` and caught errors, 16 the request and the
-response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`; M11's version 18 factory
-parameters holding class instances (`Receiver::Local`, `Function.objects`), 19
-`checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`; M12's version 22 `Expr::Builtin`, one node for
-every standard library call; M14's 23 function values passed to package code; M15's 24 the
-bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record and
-`index` reads, 27 uploaded files, package enhancer options and `ParseFilePipe`, 28
-`contextStatus` and `index` assignment targets, and 29 `bootstrap.serveFiles`, whether the
-installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b's 30 a
-`FileTypeValidator`'s `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and
-`overrideMimeType`). On the Rust side it is
+30; what each version added:
+[history/milestones.md](history/milestones.md#ir-versions)). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
 

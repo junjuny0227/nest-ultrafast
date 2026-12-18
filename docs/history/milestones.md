@@ -1,0 +1,166 @@
+# Milestone history
+
+How the project got to its current state: what each IR and LIR version added, a refactor
+that changed how the native backend is built, and the first release. The current design is
+in [architecture.md](../architecture.md), the release procedure in
+[releasing.md](../releasing.md), and measurements that later ones replaced in
+[measurements.md](measurements.md). What each milestone and release brought to users is on
+the site's [roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html) and
+[supported features](https://junjuny0227.github.io/nest-ultrafast/features.html) pages.
+
+## IR versions
+
+The IR is the versioned JSON document between the frontend and the translator
+([architecture.md, Why an IR boundary](../architecture.md#why-an-ir-boundary)); `irVersion`
+is 30. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+`console.*` calls; version 5 added guards, interceptors, pipes and metadata on
+controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
+`afterListen`, DTOs with their validation rules, parameter metatypes, and the
+`ExecutionContext`/`Reflector`/RxJS expressions; version 6 added custom providers,
+string and symbol tokens, a dependency's `optional`, `kind` and `usage`, modules'
+`metatype`, `global`, `dynamicImports` and `args`, and exports by token; version 7 the
+bootstrap's global prefix and exclusions, shutdown hooks, `module.hot` and the entities; version 8 a module's `package`
+record, the call of a supported package's dynamic module; version 9 the
+`new Promise(resolve => setTimeout(resolve, ms))` expression; version 10 a package's
+tokens (`Token::Package`), enhancer classes (`Enhancer::Package`) and method decorators
+(`Method.decorators`); version 11 `bootstrap.instrument`; version 12 the `process.env`
+global call, `useFactory` providers in a package module's `providers`, and the method
+`''` of a package module imported by itself; M10's version 13 the syntax forms (optional
+chains, loops, `switch`, `typeof`, `instanceof`), 14 the module scope (`scope`,
+`functions`), 15 `try`/`catch`/`finally` and caught errors, 16 the request and the
+response of `@Req()`/`@Res()`, and 17 a DTO's `defineFields`; M11's version 18 factory
+parameters holding class instances (`Receiver::Local`, `Function.objects`), 19
+`checkedMember`, 20 `Expr::Package` and 21 the reads of caught errors, `CaughtRead`; M12's version 22 `Expr::Builtin`, one node for
+every standard library call; M14's 23 function values passed to package code; M15's 24 the
+bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record and
+`index` reads, 27 uploaded files, package enhancer options and `ParseFilePipe`, 28
+`contextStatus` and `index` assignment targets, and 29 `bootstrap.serveFiles`, whether the
+installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b's 30 a
+`FileTypeValidator`'s `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and
+`overrideMimeType`.
+
+## LIR versions
+
+`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 24. What each version
+added: LIR 1 had no enhancers, entities or packages,
+LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
+LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
+custom parameter decorators, `ParseUUIDPipe` or parse-pipe options; M10 then added LIR 7
+loops, `switch` and the syntax operations, LIR 8 the module scope and top-level functions,
+LIR 9 `try`/`catch`/`finally`, LIR 10 `@Req()`/`@Res()` and LIR 11 the DTO's defined
+fields; M11 LIR 12 `CallValue` for factories' class instances, LIR 13 `GetChecked`, LIR 14
+`Op::Package` and LIR 15 the reads of caught errors; M12 LIR 16 `Op::Builtin`, one op
+for every standard library call; M14 LIR 17 `Op::Function` and async closures, function
+values passed to package code; M15 LIR 18 the bootstrap as code; M16 LIR 19 `abortOnError`
+for the ExceptionsZone, LIR 20 `Program.blob` and `GetIndex` for Swagger setup, LIR 21
+uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code,
+LIR 23 `Bootstrap.serveFiles`, the release of `serveFiles()` the static layer follows;
+M16b LIR 24 the options of a `FileTypeValidator` that reads the file's bytes.
+
+## M6: the native backend moves onto LIR
+
+Until M6 the native backend printed Rust from the IR; since then it prints from the same
+lowered program (LIR) the engine reads
+([architecture.md, The native backend: Rust from LIR](../architecture.md#the-native-backend-rust-from-lir)).
+What that removed: `handler.rs` (IR bodies to Rust), the IR-reading half of
+`codegen.rs`, the packages' IR-based `on_module_init` and `items`, and the Rust strings
+`PackageClass` carried next to its engine data are gone; a package's native side now
+prints from the same data the engine reads (`rust_factory`, `rust_layers`,
+`rust_enhancer`, `rust_items`). Local names are gone from the generated code too: LIR
+has slots, not names, so `v_cat` became `s1`. Comments still give each method's source
+location.
+
+Its effect on the generated code and the binaries is in
+[measurements.md](measurements.md#the-native-backend-on-lir-before-and-after).
+
+## The first release
+
+The state after 0.1.0, as [releasing.md](../releasing.md) described it then:
+
+**0.1.0 is published** (2026-12-14): all seven packages are on registry.npmjs.org
+(`npm view <package> dist-tags.latest` answers `0.1.0` for each), and the GitHub Release
+[v0.1.0](https://github.com/junjuny0227/nest-ultrafast/releases/tag/v0.1.0) holds the six
+per-platform `tar.gz` files and `SHA256SUMS`. It went out [way B](../releasing.md#first-release-way-b-by-hand-from-your-machine),
+by hand; see [The first release, as it went](#the-first-release-as-it-went). Later releases
+still need the one-time [trusted publishing](../releasing.md#trusted-publishing-for-every-release-after-the-first)
+setup, which only the owner of the project can do.
+
+A first release could go out one of two ways
+([releasing.md, How CI may publish](../releasing.md#how-ci-may-publish-what-npm-allows-today)).
+Way B, by hand, is still in [releasing.md](../releasing.md#first-release-way-b-by-hand-from-your-machine)
+as the fallback; way A was:
+
+### Way A: a short-lived token (before January 2027)
+
+1. npmjs.com, avatar menu, Access Tokens, Generate New Token (a granular token):
+   - name `nest-ultrafast release`, expiration 7 days;
+   - *Bypass two-factor authentication*: ticked (CI cannot answer a 2FA prompt);
+   - Packages and scopes: *Read and write (publish and stage)*, **All Packages**. The
+     unscoped `nest-ultrafast` cannot be picked from the list before it exists; with
+     *Only select packages and scopes* the token would cover the `@nest-ultrafast`
+     scope but not the main package. Whether npm lets such a token create brand-new
+     names has not been tried here; if the publish fails with `E404` on `PUT`, use way B.
+2. Store it as the repository secret (the command asks for the value; do not put it on
+   the command line):
+
+   ```sh
+   gh secret set NPM_TOKEN --repo junjuny0227/nest-ultrafast
+   ```
+
+3. Release as in [Releasing a version](../releasing.md#releasing-a-version) (for 0.1.0 there is no
+   version to bump: tag `v0.1.0`).
+4. After it succeeded, set up [trusted publishing](../releasing.md#trusted-publishing-for-every-release-after-the-first) before the next release, then
+   delete the secret and revoke the token on npmjs.com:
+
+   ```sh
+   gh secret delete NPM_TOKEN --repo junjuny0227/nest-ultrafast
+   ```
+
+   `release.yml` prefers `NPM_TOKEN` whenever it is set, so a leftover secret would keep
+   being used instead of trusted publishing.
+
+
+### The first release, as it went
+
+0.1.0 was published on 2026-12-14 as [way B](../releasing.md#first-release-way-b-by-hand-from-your-machine) describes. Tag `v0.1.0` was pushed with neither
+`NPM_TOKEN` nor trusted publishing set up; release run
+[49192393583](https://github.com/junjuny0227/nest-ultrafast/actions/runs/49192393583)
+built, packed and install-tested all six platforms, and its publish job stopped with
+`no way to publish`, as designed. The `npm-packages` artifact was downloaded and
+published by hand in manifest order with `npm login --auth-type=web` and
+`npm publish <tarball> --access public --auth-type=web`. What to expect:
+
+- **2FA needs a TTY.** Run from a script or a CI-like shell whose stdin is not a
+  terminal, `npm publish` fails at once with `EOTP`. In a real terminal it prints an
+  `https://www.npmjs.com/auth/cli/<id>` URL and waits until you approve it in the
+  browser. Each package asks once: seven approvals.
+- **New names are staged first.** npm put each brand-new package name through staged
+  publishing on its own. Right after `npm publish`, the name showed only a public
+  placeholder, `0.0.0-stage` ("Temporary Holding Version"), and
+  `npm view <package>@0.1.0` answered 404. The real 0.1.0 replaced it with no manual
+  approval within about 2 to 5 minutes (the main package and the darwin ones after
+  about 2, the last linux one after about 5). Don't panic and don't publish again:
+  wait, then verify.
+- **Verify** from a directory outside the repository:
+
+  ```sh
+  for p in nest-ultrafast @nest-ultrafast/darwin-arm64 @nest-ultrafast/darwin-x64 \
+      @nest-ultrafast/linux-x64-gnu @nest-ultrafast/linux-arm64-gnu \
+      @nest-ultrafast/linux-x64-musl @nest-ultrafast/linux-arm64-musl; do
+    echo "$p $(npm view "$p" dist-tags.latest)"   # 0.1.0 for each
+  done
+  ```
+
+  then, in a fresh copy of `difftest/apps/hello-world`: `npm install`,
+  `npm i -D nest-ultrafast`, `npx nest-ultrafast --version`, `npx nest-ultrafast check`,
+  `npx nest-ultrafast build`, `./dist/app`. For 0.1.0 on macOS arm64 that installed only
+  `@nest-ultrafast/darwin-arm64`; with no `cargo` or `rustc` on `PATH` it printed
+  `nest-ultrafast 0.1.0`, `check` and `build` exited 0, and `./dist/app` answered 200
+  `Hello World!`. `npm ci` from the `package-lock.json` made there (npm 11.20.0), which
+  lists all six platform packages, installed exactly the matching one in
+  `node:24-alpine` (linux-arm64-musl) and `node:24-bookworm-slim` (linux-arm64-gnu), and
+  each built and served `Hello World!` with no cargo.
+
+What remains, once, before the next release: [trusted
+publishing](../releasing.md#trusted-publishing-for-every-release-after-the-first) for each of the seven
+packages and the repository variable `NPM_TRUSTED_PUBLISHING=true`.
