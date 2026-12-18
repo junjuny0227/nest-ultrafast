@@ -1287,9 +1287,9 @@ parity guard:
 Caches: `corpus/.cache/nest` (the sparse nestjs/nest checkout and each sample's
 installed `node_modules`) under a key of the OS, Node 22, the hash of `apps.toml` and
 the list of guarded apps, so it changes exactly when the pinned commit or the guarded
-apps do; the samples' generated Rust projects
-(`corpus/.cache/nest/sample/*/.nest-ultrafast/target`) are excluded there and cached
-with `target/` by `Swatinem/rust-cache`. The actions run on Node 24 (`checkout@v7`,
+apps do; the samples' generated Rust projects are excluded there: their native builds
+share one cargo target directory, `.native-target` (`NEST_ULTRAFAST_CARGO_TARGET_DIR`, as
+in `check`), cached with `target/` by `Swatinem/rust-cache`. The actions run on Node 24 (`checkout@v7`,
 `setup-node@v7`, `cache@v6`). A sample installed fresh resolves its dependencies'
 ranges again; a version outside the supported range (for example a new `mime-db`, one
 of the two exact pins, or a next major) then fails the app's build with `NU0010`, and
@@ -1299,9 +1299,10 @@ handler (five of its cases), about 15 s per run on each side.
 **`rust-version (1.89)`** (`msrv`) runs `cargo check --workspace --all-targets --locked`
 and `cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked`
 on Rust 1.89, the `rust-version` in `Cargo.toml` (1.88 until M14: Prisma's query compiler
-needs 1.89). Cargo's target directories, including
-the generated projects of the difftest apps (`difftest/apps/*/.nest-ultrafast/target`),
-are cached.
+needs 1.89). Cargo's target directories are cached:
+`target/` and `.native-target`, the one directory every native build of a difftest app
+shares in `check` (`NEST_ULTRAFAST_CARGO_TARGET_DIR`, so the runtime compiles once per
+feature set, not once per app).
 
 **`npm install, build and serve without Rust (<platform>)`** (`package`), on
 `ubuntu-latest` (`linux-x64-gnu`) and `macos-26` (`darwin-arm64`): `node --test

@@ -20,6 +20,17 @@ incremental) and runs `cargo build` against `crates/nest-ultrafast-runtime` (`--
 unless `--debug` is given), then copies the binary to `<app>/dist/app`. See [One
 lowering, two backends](#one-lowering-two-backends).
 
+Each application gets its own cargo target directory, `<app>/.nest-ultrafast/target`, so
+building one app never invalidates another's. `NEST_ULTRAFAST_CARGO_TARGET_DIR` points
+every native build at one directory instead; CI sets it, because after a runtime change
+the runtime crate then compiles once per feature set rather than once per app (measured
+on `params`: 9.4 s of cargo after a runtime change, 1.0 s after an app change, so the
+runtime is about 90% of it). Sharing works only because the generated package is named
+`nest-ultrafast-app-<FNV-1a 64 of the app directory>`: with one name for every app, every
+project has the same package id and the same relative sources, cargo gives them one
+fingerprint, and the next app gets the previous app's binary as up to date (seen as
+0.1 s "builds" in the first measurement).
+
 ## Layer responsibilities
 
 Each layer owns one kind of knowledge. When a behavior is wrong, there is one place to fix it.

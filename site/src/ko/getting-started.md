@@ -144,7 +144,7 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 
 ## 네이티브 빌드 {#the-native-build}
 
-`--native`는 M7 이전의 모든 빌드와 같은 방식으로 애플리케이션을 빌드합니다. lowering된 프로그램을 Rust로 출력해 `<app>/.nest-ultrafast/`(자체 `target/` 포함)에 쓰고, 런타임 크레이트에 대해 cargo로 컴파일합니다. Rust 툴체인과 런타임 소스가 필요한데, npm 패키지에는 런타임 소스가 없습니다. 그래서 npm으로 설치한 CLI에서 `--native`를 쓰면, `--native` 없이 빌드하거나 [체크아웃](#from-source)에서 빌드하라는 메시지와 함께 멈춥니다.
+`--native`는 M7 이전의 모든 빌드와 같은 방식으로 애플리케이션을 빌드합니다. lowering된 프로그램을 Rust로 출력해 `<app>/.nest-ultrafast/`(자체 `target/` 포함. CI처럼 `NEST_ULTRAFAST_CARGO_TARGET_DIR`를 설정하면 모든 네이티브 빌드가 하나를 함께 씀)에 쓰고, 런타임 크레이트에 대해 cargo로 컴파일합니다. Rust 툴체인과 런타임 소스가 필요한데, npm 패키지에는 런타임 소스가 없습니다. 그래서 npm으로 설치한 CLI에서 `--native`를 쓰면, `--native` 없이 빌드하거나 [체크아웃](#from-source)에서 빌드하라는 메시지와 함께 멈춥니다.
 
 ```bash
 ./target/debug/nest-ultrafast build --native --app difftest/apps/hello-world

@@ -144,7 +144,7 @@ An installed CLI finds the frontend in the `nest-ultrafast` package and the engi
 
 ## The native build
 
-`--native` builds the same application the way every build worked before M7: the lowered program is printed as Rust, written to `<app>/.nest-ultrafast/` (with its own `target/`) and compiled by cargo against the runtime crate. It needs a Rust toolchain and the runtime's sources, which the npm package does not ship: from an npm install, `--native` stops and says to build without it, or from a [checkout](#from-source).
+`--native` builds the same application the way every build worked before M7: the lowered program is printed as Rust, written to `<app>/.nest-ultrafast/` (with its own `target/`; `NEST_ULTRAFAST_CARGO_TARGET_DIR` makes every native build share one, as CI does) and compiled by cargo against the runtime crate. It needs a Rust toolchain and the runtime's sources, which the npm package does not ship: from an npm install, `--native` stops and says to build without it, or from a [checkout](#from-source).
 
 ```bash
 ./target/debug/nest-ultrafast build --native --app difftest/apps/hello-world
