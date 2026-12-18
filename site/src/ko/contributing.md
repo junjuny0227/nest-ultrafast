@@ -50,15 +50,41 @@ spikes/js-interop/                the JS-interop spike's prototype (its own Carg
 site/                             this documentation site (VitePress)
 ```
 
+### 모듈 맵 {#module-map}
+
+저장소의 각 부분이 무엇인지, 그 주 파일 링크와 함께 정리했습니다.
+
+| 경로 | 내용 |
+|---|---|
+| [`crates/nest-ultrafast-cli`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-cli/src/main.rs) | `nest-ultrafast` 바이너리: 프론트엔드를 실행하고, 진단을 출력하고, 번역기를 호출하고, 프로그램을 엔진에 붙여 서명하거나(`engine.rs`), `--native`에서는 `<app>/.nest-ultrafast/`를 쓰고 `cargo build`를 실행합니다(`build.rs`). `check`(`check.rs`), `--target` 플랫폼(`target.rs`), 설치본이나 체크아웃에서 프론트엔드·엔진·런타임의 위치(`paths.rs`) |
+| [`crates/nest-ultrafast-translate`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-translate/src/lib.rs) | IR 타입(`ir.rs`), Nest의 의미(`nest.rs`), DI 와이어링 검사(`wiring.rs`), 두 백엔드를 위한 LIR로의 lowering(`lower.rs`), LIR에서 출력하는 네이티브 백엔드의 Rust(`codegen.rs`, 본문은 `codegen/body.rs`), `packages/` |
+| [`crates/nest-ultrafast-lir`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-lir/src/lib.rs) | 두 백엔드가 공유하는 lowering된 프로그램(LIR): 타입, 버전 검사를 갖춘 JSON 코덱, `verify`, 그리고 그것을 엔진에 붙이는 페이로드 형식(`payload.rs`, Mach-O 서명 처리 포함) |
+| [`crates/nest-ultrafast-engine`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-engine/src/lib.rs) | 기본 빌드의 미리 빌드한 엔진: 런타임과 바이트코드 VM(`vm.rs`), LIR로 앱을 조립하는 부분(`app.rs`), 지원하는 패키지의 엔진 쪽(`packages/`) |
+| [`crates/nest-ultrafast-runtime`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-runtime/src/lib.rs) | 엔진이 담고 `--native` 앱이 링크하는 것: `js/`(값, promise, 타이머, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs`(`app.enableCors()`의 `cors` 미들웨어), `server.rs`(hyper), `io.rs`(하나뿐인 tokio 런타임, 데이터베이스 I/O), `pg/`(node-pg처럼 동작하는 Postgres 클라이언트), `signal.rs`, `env.rs`(`process.env`), `log.rs`(Nest의 `Logger`와 그 레벨, M15부터 애플리케이션 자체의 로거도), `boot.rs`(M15: 애플리케이션 값, 연산으로서의 `NestFactory.create()`와 `app.*`), `settings.rs`(M15: Express의 설정, proxy-addr을 쓰는 `trust proxy`), `packages/`(M15부터 cookie-parser도) |
+| [`frontend/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/frontend/index.mjs) | TypeScript 프론트엔드(Node, typescript 6.0.3): `project.mjs`(`nest build`처럼 로드하고, TypeScript 5 앱의 tsconfig는 TypeScript 5의 규칙으로 읽음), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
+| [`difftest/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md) | `run.mjs`(차등 테스트, 기본은 엔진 모드, cargo 빌드는 `--native`), `lib.mjs`(코퍼스와 공유), `wiring.mjs`, `shutdown.mjs`, `observe.mjs`(`@nestjs/observe`의 로그 줄), `startup.mjs`(시작할 때 `main.ts`가 하는 일), `logs.mjs`(애플리케이션의 `Logger` 줄), `apps/<app>/`(코드를 바꾸지 않은 Nest 앱 66개, 케이스가 있는 것 65개, M16부터; M15에서는 55개와 54개), `cases/<app>.json`과 `cases/<app>.env.json`(앱의 프로세스 변수) |
+| [`corpus/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md) | nestjs/nest 샘플 39개: `apps.toml`, `run.mjs`(`--mode engine`, `native`, `both`), `cases/`, 생성되는 `results.json` |
+| [`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md) | 실제 앱 코퍼스: `apps.toml`에 커밋으로 고정한 GitHub 앱 42개(M15부터 저장소 밖의 캐시로 가져옴: `~/.cache/nest-ultrafast/corpus-real`, 또는 `NEST_ULTRAFAST_REAL_CACHE`, `XDG_CACHE_HOME`, `run.mjs --cache <dir>`; 전에는 `corpus/.cache/real`), `run.mjs`(가져오기, Nest 11 버전 올리기, 설치, `check --json`, 검사가 `NU0000`에서 멈추는 곳에서는 앱 자체의 `tsc`), `attribute.mjs`, `analyze.mjs`(순위를 매긴 블로커), `test.mjs`, 생성되는 `results.json` |
+| [`bench/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md) | Node, 네이티브, 엔진 빌드의 벤치마크: `run.mjs`, `config.json`, `results/` |
+| [`compat/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/compat/README.md) | nestjs/nest 자체 테스트를 포팅하는 계획. 아직 포팅한 것 없음 |
+| [`spikes/js-interop/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/spikes/js-interop/README.md) | JS 인터롭 스파이크의 프로토타입: Rust 호스트 안의 QuickJS, Boa, V8을 Node와 비교, 자체 Cargo 워크스페이스, CI 밖([보고서](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md)) |
+| [`docs/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md) | 아키텍처, 진단, difftest, 벤치마크, 릴리스; `design/`(JS 인터롭 스파이크) |
+| [`npm/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/npm/nest-ultrafast/package.json) | npm 패키지: `nest-ultrafast`(런처 `bin/nest-ultrafast.mjs`, `lib/platform.mjs`, 플랫폼 표 하나뿐인 `lib/platforms.json`)와 `@nest-ultrafast/<platform>` 템플릿; `test/launcher.test.mjs` |
+| [`scripts/npm/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/npm/pack.mjs) | `pack.mjs`는 `dist-bin/<platform>/`에서 패키지 일곱 개를 조립해 묶으며 모든 바이너리를 검사합니다. `registry.mjs`는 쓰고 버리는 로컬 레지스트리(verdaccio)를 실행합니다 |
+| [`scripts/release/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/release/publish.mjs) | 릴리스의 단계: `stage.sh`, `version.mjs`, `publish.mjs`(릴리스 워크플로 밖에서는 dry run), `e2e.sh`와 `compare.mjs`(설치, Rust 없이 빌드, 실제 Nest와 비교), `docker-e2e.sh` |
+| [`scripts/ci/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/scripts/ci/nest-new.mjs) | `nest-new.mjs`: 새 `nest new` 앱을 만들어 검사하고, 두 모드로 빌드하고, 실제 Nest와 비교합니다. `drift.mjs`: 지원하는 각 범위 안의 최신 버전을 설치하고 두 모드에서 check와 차등 테스트를 실행합니다 |
+| [`examples/docker/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md) | distroless 위의 바이너리 하나인 Nest 앱: `Dockerfile`(이미지 안에서 빌드)과 `Dockerfile.target`(`--target` 빌드를 복사) |
+| [`.github/workflows/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/.github/workflows/ci.yml) | `ci.yml`(모든 push), `nest-new.yml`(모든 push와 pull request, 그리고 매일 새 `nest new` 앱), `drift.yml`(범위 안의 최신 버전, 매일), `release.yml`(빌드, 패키징, 테스트, 배포; [docs/releasing.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/releasing.md)), `pages.yml`(문서 사이트) |
+
 ## 검사 {#checks}
 
-CI는 `main`에 대한 모든 push와 모든 pull request에서 이 명령을 모두 실행합니다.
+CI는 `main`에 대한 모든 push와 모든 pull request에서 이 명령을 실행합니다. 매일 또는 수동으로 실행한다고 표시한 것은 예외입니다.
 
 ```bash
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
-cargo fmt --all --check
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 65 apps against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
@@ -72,11 +98,14 @@ node difftest/observe.mjs --native
 node difftest/startup.mjs --native
 node difftest/logs.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
-node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions, both modes (the drift workflow)
+node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions in a scratch copy, both modes (the drift workflow; network, ~4.5 min on an M5)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)
-npm run corpus                                              # = node corpus/run.mjs, both modes (network on first run)
+npm run corpus                                              # = node corpus/run.mjs: by hand: all 39 samples in both modes (network on first run; rewrites corpus/results.json; CI rebuilds the matching apps)
+node corpus/run.mjs --app 01-cats-app --mode engine         # by hand: one app, one mode (engine, native or both)
 node --test corpus/real/test.mjs                            # the real-app corpus harness (no network; in CI too)
-node corpus/real/run.mjs                                    # the 42 real GitHub apps (network, ~47 GB of disk)
+node --test difftest/jwt.test.mjs                           # the JWT comparison and its negative controls (9 tests; in CI too)
+node corpus/real/run.mjs                                    # by hand: the 42 real GitHub apps (network, ~47 GB of disk; rewrites corpus/real/results.json)
+node corpus/real/analyze.mjs --write                        # by hand: the blocker tables of corpus/real/README.md, from results.json
 ```
 
 ## 프로젝트의 규칙 {#rules-of-the-project}
