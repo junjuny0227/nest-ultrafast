@@ -122,7 +122,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `sample-19-auth-jwt`(nestjs/nest의 `19-auth-jwt`, 포트 말고는 그대로) | M16, 0.10.0 | 24/24 |
 | **합계** | | **4708/4708** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. M16b의 변경은 `main`에 있고 아직 배포 전입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M16b의 마지막 코드 커밋인 `6102550` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개와 M16b의 `sample-29-file-upload`, `multer` 케이스는 CI의 Node인 Node.js 22.24.0으로도). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. M16b의 변경은 `main`에 있고 아직 배포 전입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M16b의 마지막 코드 커밋인 `6102550` 기준입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개와 M16b의 `sample-29-file-upload`, `multer` 케이스는 CI의 Node인 Node.js 22.24.0으로도). `cargo test --workspace`는 테스트 458개를 실행합니다(역시 `6102550`, macOS arm64, Node.js 26.15.0). 실제 Nest와 비교하는 검사가 다섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
@@ -140,7 +140,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 
 ## 코퍼스 {#the-corpus}
 
-코퍼스는 실제 코드에 대한 진척을 잽니다. nestjs/nest 저장소의 **샘플 앱 39개**(`sample/01-cats-app`부터 `sample/39-file-storage`까지)를 커밋 `41d2d064e13c48999ef71f60cbefd6e549b88012`에 고정하고, 코드를 바꾸지 않고 빌드합니다.
+코퍼스는 실제 코드에 대한 진척을 잽니다. nestjs/nest 저장소의 **샘플 앱 39개**(`sample/01-cats-app`부터 `sample/39-file-storage`까지)를 커밋 `41d2d064e13c48999ef71f60cbefd6e549b88012`(`41d2d06`)에 고정하고, 코드를 바꾸지 않고 빌드합니다.
 
 ```bash
 npm run corpus                                       # node corpus/run.mjs: all 39 apps, both modes
@@ -150,7 +150,7 @@ node corpus/run.mjs --app 01-cats-app --mode native  # one mode: engine, native 
 
 러너는 앱마다 의존성을 설치하고, 엔진 모드(`nest-ultrafast build`)로 빌드한 다음 네이티브 모드(`nest-ultrafast build --native`)로 빌드합니다. 빌드가 성공했고 `corpus/cases/<app>.json`이 있으면, 다음 빌드가 덮어쓰기 전에 차등 테스트의 코드로 그 빌드를 실제 Nest와 비교합니다. 결과는 앱과 모드마다 결과 하나를 담은 `corpus/results.json`이며, diff에 실제 변화만 나타나도록 결정적으로 만들어집니다. 러너는 마지막에 두 모드의 결과가 어디서든 다른지 알려 줍니다.
 
-**현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다. M9 재실행에서 상태가 바뀐 앱은 없습니다. `39-file-storage`에서 `@nestjs/config`는 이제 번역되지만 여전히 `@nestjs/storage`, multer 등이 필요하고, 여섯 개 앱은 이전과 다른 진단을 보고합니다(예: `NestFactory.create()` 옵션을 이제 그 옵션 위치에서 보고). `nest new` 앱은 nestjs/nest 샘플이 아니므로 차등 테스트와 `nest new` 워크플로가 다룹니다.
+**현재 상태: 두 모드 모두 39개 중 8개 빌드, 6개 일치.** 두 모드는 모든 앱에서 같고, 빌드되지 않는 31개의 위치가 표시된 진단까지 하나하나 같습니다. (M5 전에는 5/39가 빌드되고 3개가 일치했고, M4와 M3b에서는 1/39였습니다.) M9 재실행에서 상태가 바뀐 앱은 없습니다. `39-file-storage`에서 `@nestjs/config`는 이제 번역되지만 여전히 `@nestjs/storage`, multer 등이 필요하고, 여섯 개 앱은 이전과 다른 진단을 보고합니다(예: `NestFactory.create()` 옵션을 이제 그 옵션 위치에서 보고). `nest new` 앱은 nestjs/nest 샘플이 아니므로 차등 테스트와 `nest new` 워크플로가 다룹니다.
 
 M16(0.10.0)과 M16b는 샘플 코퍼스를 다시 실행하지 않았습니다(포트 3000을 씀). `7394b20`에서 39개 모두에 `nest-ultrafast check --json`을 실행하면(Node.js 26.15.0) 11개가 통과합니다. 아래 8개, `11-swagger`와 `19-auth-jwt`(M16부터)이며 이 둘의 소스는 차등 테스트 앱 `sample-11-swagger`(22/22)와 `sample-19-auth-jwt`(24/24)로 두 모드에서 일치합니다. 그리고 `29-file-upload`(M16b부터, `main`)이며, 포트 말고는 그대로인 그 소스가 `sample-29-file-upload`(20/20)로 실행됩니다. M16b 전(`56d7118`)에는 `FileTypeValidator` 두 곳에서 멈췄습니다(`NU0003` 2개).
 
@@ -164,7 +164,7 @@ M16(0.10.0)과 M16b는 샘플 코퍼스를 다시 실행하지 않았습니다(�
 | `30-event-emitter` | matches | 17/17(stdout 비교) |
 | `08-webpack`, `34-hmr-esm` | builds | 없음: 실제 앱이 listen 직후 종료하므로(ES 모듈의 `module.hot`) 비교할 대상이 없음 |
 
-나머지 **31개는 위치가 표시된 진단으로 멈춥니다**(`unsupported`). 설치나 빌드가 잘못되는 앱은 없습니다. 이 중 28개는 패키지의 런타임(TypeORM, Mongoose, Sequelize, GraphQL, microservices, websockets, Fastify, Swagger, `@nestjs/jwt`, Bull, `@nestjs/schedule`, multer 등)이 필요하고, 3개는 더 큰 코어 기능이 필요합니다. Babel 빌드(`09-babel-example`), 독립 실행 애플리케이션 컨텍스트(`18-context`), server-sent events(`28-sse`)입니다.
+나머지 **31개는 위치가 표시된 진단으로 멈춥니다**(`unsupported`). 설치나 빌드가 잘못되는 앱은 없습니다. 이 중 28개는 패키지의 런타임(TypeORM, Mongoose, Sequelize, GraphQL, microservices, websockets, Fastify, Swagger, `@nestjs/jwt`, Bull, `@nestjs/schedule`, multer 등)이 필요하고, 3개는 더 큰 코어 기능이 필요합니다. Babel 빌드(`09-babel-example`), 독립 실행 애플리케이션 컨텍스트(`18-context`), server-sent events(`28-sse`)입니다. 진단 코드를 그것에 걸린 앱 수로 보면 `NU0005` 16, `NU0004` 13, `NU0006` 11, `NU0001` 10, `NU0007` 8, `NU0003` 4, `NU0000` 3, `NU0008` 3이며, 앱별로는 [corpus/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md#what-blocks-the-31-unsupported-apps)에 있습니다.
 
 | 상태 | 의미 |
 | --- | --- |
