@@ -511,7 +511,9 @@ mod tests {
 
     #[test]
     fn packages_are_named_only_when_the_message_names_them() {
-        let cases: [(&str, Option<(&str, Option<&str>)>); 9] = [
+        /// A message, and the package and version found in it.
+        type Case<'a> = (&'a str, Option<(&'a str, Option<&'a str>)>);
+        let cases: [Case; 9] = [
             (
                 "@nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0",
                 Some(("@nestjs/core", Some("13.0.0"))),
