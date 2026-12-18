@@ -35,6 +35,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Every native build of a difftest app shares one cargo target directory, as in
+  # ci.yml's `check`: the runtime compiles once per feature set, not once per app.
+  NEST_ULTRAFAST_CARGO_TARGET_DIR: ${{ github.workspace }}/.native-target
 
 jobs:
   drift:
@@ -47,12 +50,13 @@ jobs:
       - name: Install Rust (stable)
         uses: dtolnay/rust-toolchain@stable
 
-      # target/ and each difftest app's generated cargo project (native mode). The script
-      # runs in this checkout (`--in-place`), so the paths are the ones ci.yml caches.
+      # target/ and the native builds' shared target directory. The script runs in this
+      # checkout (`--in-place`), so the paths are the ones ci.yml caches.
       - uses: Swatinem/rust-cache@v2
         with:
+          key: native-shared
           cache-directories: |
-            difftest/apps/*/.nest-ultrafast/target
+            .native-target
 
       # Node 24 (npm 11), as nest-new.yml: what a fresh `nest new` install uses today. Pinned
       # exactly because it is also the difftest oracle here (see ci.yml).
@@ -80,8 +84,9 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          key: native-shared
           cache-directories: |
-            difftest/apps/*/.nest-ultrafast/target
+            .native-target
 
       # The same Node as the drift job above.
       - uses: actions/setup-node@v7
