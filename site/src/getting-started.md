@@ -128,7 +128,19 @@ An unsupported app gives `"status":"unsupported"`, the stage and every diagnosti
 
 `main.ts` may be written the way real apps write it (since 0.3.0): a bootstrap that is a `const` arrow function or imported, `bootstrap().catch()` ending in `process.exit()`, `const`s of literals and `process.env`, the port and host from `process.env` or `ConfigService`, `app.get()`, Nest's `Logger`, `useLogger()` and `app.enableCors()`. The full list, and what is still diagnosed, is under [`NU0006`](./diagnostics#nu0006).
 
-An installed CLI finds the frontend in the `nest-ultrafast` package and the engine next to itself in `@nest-ultrafast/<platform>`; both must be the same version. A CLI built in a checkout finds `frontend/index.mjs`, the engine `target/release/nest-ultrafast-engine` and, for `--native`, `crates/nest-ultrafast-runtime` in that checkout. `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` and `NEST_ULTRAFAST_RUNTIME` point elsewhere. A missing engine, an engine of another LIR version or a file that is not an engine fails the build with a message that says which and how to fix it; there is no silent fallback to cargo.
+An installed CLI finds the frontend in the `nest-ultrafast` package and the engine next to itself in `@nest-ultrafast/<platform>`; both must be the same version. A CLI built in a checkout finds `frontend/index.mjs`, the engine `target/release/nest-ultrafast-engine` and, for `--native`, `crates/nest-ultrafast-runtime` in that checkout. `NEST_ULTRAFAST_FRONTEND`, `NEST_ULTRAFAST_ENGINE` and `NEST_ULTRAFAST_RUNTIME` point elsewhere. `--target` from a checkout takes `target/<rust triple>/release/nest-ultrafast-engine`, what `cargo build --release -p nest-ultrafast-engine --target <triple>` writes. A missing engine, an engine of another LIR version or a file that is not an engine fails the build with a message that says which and how to fix it; there is no silent fallback to cargo.
+
+## For Nest developers {#for-nest-developers}
+
+**What the build reads.** The same project `nest build` reads, chosen as [above](#your-own-application) ([`NU0008`](./diagnostics#nu0008)), and the entry `nest start` would run. It runs a full type check first; a program `tsc` rejects is `NU0000`. Decorators and `NestFactory` are recognized by where their symbol is declared, not by name, so `import { Get as Read }` works and a local function called `Get` is not mistaken for Nest's.
+
+**What stays the same.** Your source files, `package.json` and `tsconfig`. The port comes from the same expression (`app.listen(3000)`, `process.env.PORT ?? 3000` or, since 0.3.0, `app.get(ConfigService).get('PORT')`), and with `@nestjs/config` the binary reads the same `.env` files from its working directory when it starts. Responses carry the headers Express sends (`X-Powered-By: Express`, weak `ETag`, `304`s), and errors are Nest's JSON bodies.
+
+**What changes.** The output is `dist/app` instead of `dist/main.js`, and it needs neither Node.js nor `node_modules` to run. Code outside the supported subset is a build error, not a runtime surprise. Nest's startup log is not reproduced (the binary writes `nest-ultrafast: listening on port N` to stderr instead); the Nest logger lines the supported features write, such as an exception's error and `@nestjs/observe`'s notice, and since 0.3.0 the app's own `Logger` lines (since M10 also those of its providers), go to stderr as `nest-ultrafast: LEVEL [Context] message`; the app's `console.*` output is reproduced as on Node.
+
+**When the build fails.** Each diagnostic names the construct and its location. The [diagnostics reference](./diagnostics) lists, per code, what is supported instead. If you think something should translate, open an [issue](https://github.com/junjuny0227/nest-ultrafast/issues) with the diagnostic and a minimal app.
+
+**TypeScript versions** (since 0.3.0). The installed TypeScript decides how the tsconfig is read: 5.x with TypeScript 5's defaults and rules (`strict`, `types`, `esModuleInterop`, module resolution, the inferred `rootDir`, no TypeScript 6 deprecations), 6.x, 7.x or none with TypeScript 6's. What no compiler option turns off, a change in TypeScript's checker between 5 and 6, stays an error, and its help names the installed TypeScript (one app of the real-app corpus, dyrectorio, has one such error). An app on TypeScript 4 gets TypeScript 6's rules: no app of the corpus installs TypeScript 4, there is no TypeScript 4 compiler to prove a table against, and TypeScript 4's default target ES3 cannot be set in TypeScript 6 ([details](./diagnostics#nu0000)).
 
 ## The native build
 
@@ -139,9 +151,9 @@ An installed CLI finds the frontend in the `nest-ultrafast` package and the engi
 ./target/debug/nest-ultrafast build --native --debug --app difftest/apps/hello-world   # without optimizations
 ```
 
-The result is the same `<app>/dist/app`, run the same way, and answers the same: all 48 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
+The result is the same `<app>/dist/app`, run the same way, and answers the same: all 65 difftest apps match real Nest in both modes. Both builds come from one lowering, so what the lowering cannot express fails either with [`NU0011`](./diagnostics#nu0011), and one never falls back to the other.
 
-**When to use it.** On the [benchmark](./benchmarks), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build. An app that calls Prisma also compiles Prisma's query compiler crates: a cold release build of `hello-world`'s generated project took 18 s without them and 65 s with them (Apple M5, at `1cd787d`).
+**When to use it.** On the [2026-12-13 benchmark](./benchmarks#history-the-2026-12-13-run-without-a-database) (apps without a database), native binaries were smaller (1.35 to 1.60 MiB against 2.65 to 2.70 MiB), used about half the memory (3.0 to 3.3 MiB idle against 6.5 to 7.1 MiB) and were ready 1.6 to 3.0 ms sooner, and the engine served 0 to 14% fewer requests per second, the most on the route with the most application code per request. The price is a Rust toolchain and a cargo build per app: 7.7 to 9.3 s the first time, 0.9 to 1.6 s after a change, against about half a second for an engine build. An app that calls Prisma also compiles Prisma's query compiler crates: a cold release build of `hello-world`'s generated project took 18 s without them and 65 s with them (Apple M5, other builds running beside it, at `1cd787d`). Since M16b the same holds for file-type's detector (the `file-type` feature, on only for an app whose `FileTypeValidator` reads the file's bytes).
 
 ## From source
 
@@ -167,6 +179,11 @@ $ ./target/debug/nest-ultrafast build --app difftest/apps/hello-world
 nest-ultrafast: built /path/to/nest-ultrafast/difftest/apps/hello-world/dist/app (engine /path/to/nest-ultrafast/target/release/nest-ultrafast-engine, 8250 bytes of program)
 $ PORT=3000 ./difftest/apps/hello-world/dist/app
 nest-ultrafast: listening on port 3000
+```
+
+```bash
+$ curl localhost:3000/        # Hello World!
+$ curl localhost:3000/info    # {"10":"integer keys come first in JavaScript","name":"nest-ultrafast","version":1,"ratio":0.5,"tags":["rust","nest"],"nested":{"ok":true,"nothing":null}}
 ```
 
 ## When the build fails
