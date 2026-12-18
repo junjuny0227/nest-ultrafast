@@ -41,6 +41,8 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 
 **M16부터의 하한: Nest 12.5.0과 `@nestjs/swagger` 12.1.2.** e-invoice-eu가 설치하는 릴리스입니다. 범위 안의 릴리스가 서브셋 애플리케이션의 동작을 바꿨다면 그 수정 버전과 함께 적어 둡니다(`frontend/lib/versions.mjs`의 `FIXED_IN`). 바이너리는 수정한 릴리스처럼 동작하고, 그보다 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 짚는 위치 표시 진단이 됩니다. 거부하는 것은 둘입니다. `@nestjs/core` 12.6.1 전에서 `/`로 끝나는 `app.setGlobalPrefix()`의 `exclude` 항목, `@nestjs/swagger` 12.1.3 전에서 throw하는 `getSchemaPath()`/`refs()` 인자입니다. `@nestjs/platform-express` 12.6.1·12.7.0과 `@nestjs/common` 12.7.0의 multer 차이는 설치된 릴리스대로 재현하고, Swagger 가드의 메서드 검사는 빌드할 때 설치된 릴리스에서 읽습니다. drift 워크플로의 **`floor` 작업**은 매일 네 하한 릴리스에서 차등 테스트 전체를 두 모드로 실행합니다. 수정 전 릴리스 때문에만 거부된 앱은 이름을 밝혀 빼므로, 그 밖의 차이는 모두 작업을 실패시킵니다(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 끝 슬래시 항목 때문에 거부).
 
+**Express가 실행하는 것도 검사합니다**(M15부터). 부트스트랩이 애플리케이션의 설정, 파서, 정적 파일에 그것을 쓰는 곳입니다. body-parser `>=2.4.0 <3.0.0`(bytes `>=3.1.2 <4.0.0`, raw-body `>=3.0.2 <4.0.0`, qs `>=6.17.2 <7.0.0`), proxy-addr `>=2.0.8 <3.0.0`(forwarded `>=0.2.0 <0.3.0`, ipaddr.js `>=1.9.1 <2.0.0`), 그리고 serve-static과 send는 `@nestjs/serve-static`과 같습니다.
+
 **정확히 고정한 두 개: `mime-types` 3.0.2와 `mime-db` 1.54.0.** 런타임의 Content-Type 표가 이 둘에서 생성되고, 새 `mime-db`는 차등 테스트가 요청하지 않는 확장자의 타입을 바꿉니다. 그래서 다른 버전은 옛 타입으로 응답하는 대신 빌드를 실패시킵니다(drift 워크플로도 릴리스 당일 실패합니다). 갱신은 표를 다시 생성하고 고정 버전을 옮기는 것입니다.
 
 **Prisma의 정확한 고정: `@prisma/client`, `prisma`, `@prisma/adapter-pg` 7.10.1**(M14부터). 바이너리는 7.10.1 클라이언트가 싣는 엔진 하나(`d1b3f37`)의 쿼리 컴파일러와 그 클라이언트 TypeScript의 포팅을 링크하고, Prisma는 릴리스마다 자기 엔진을 싣습니다. 그래서 빌드는 생성된 클라이언트의 버전과 엔진 해시도 확인합니다. 더 새로운 7.x는 새 고정을 뜻합니다.
@@ -61,6 +63,8 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 
 **아직 지원하지 않음:** `forRootAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식.
 
+`difftest/apps/serve-static`(케이스 60개)과 코퍼스 앱 `24-serve-static`(23)이 두 모드에서 확인합니다.
+
 ## @nestjs/cache-manager {#nestjs-cache-manager}
 
 ```ts [difftest/apps/cache-manager/src/app.module.ts]
@@ -77,6 +81,8 @@ export class AppModule {}
 
 **아직 지원하지 않음:** `registerAsync()`, 캐시 스토어(`stores`), 다른 `register()` 옵션(`max`, `namespace`, `refreshThreshold` 등), `@CacheKey()` 팩토리.
 
+`difftest/apps/cache-manager`(케이스 60개)와 코퍼스 앱 `20-cache`(15)가 두 모드에서 확인합니다.
+
 ## @nestjs/event-emitter {#nestjs-event-emitter}
 
 - `global` 옵션을 받는 `EventEmitterModule.forRoot()`(기본값은 전역).
@@ -84,6 +90,8 @@ export class AppModule {}
 - 프로바이더와 컨트롤러의 `@OnEvent()` 리스너. 문자열 이벤트, `priority`, `prependListener`를 지원하고, 부트스트랩 때 실제 로더와 같은 순서로 구독합니다. 각 리스너는 오류를 로그로 남기고 아무것도 멈추지 않도록 감싸집니다.
 
 **아직 지원하지 않음:** 와일드카드와 다른 emitter 옵션, `async`/`nextTick`/`promisify` 리스너, `suppressErrors: false`, 배열이나 심볼 이벤트.
+
+`difftest/apps/event-emitter`(케이스 42개, stdout 비교)와 코퍼스 앱 `30-event-emitter`(17)가 두 모드에서 확인합니다.
 
 ## @nestjs/config {#nestjs-config}
 
@@ -102,7 +110,9 @@ ConfigModule.forRoot({
 - **`ConfigService`**: `get(path, default)`(설정, 그다음 `skipProcessEnv`가 아니면 `process.env`, 그다음 기본값. `database.port`, `a[0]` 같은 프로퍼티 경로, 자기 프로퍼티만, `{ infer: true }`)와 `getOrThrow()`(Nest의 `TypeError`, 핸들러에서는 500). `isGlobal`, `cache`(관찰 가능한 변화 없음), 단독으로 import한 `ConfigModule`도 지원합니다.
 - **`main.ts`에서**(0.3.0부터): `get`과 `getOrThrow`를 쓰는 `app.get(ConfigService)`. 그래서 `app.listen()`의 포트와 호스트를 설정에서 가져올 수 있고(`config.get('PORT')`, `config.get<number>('PORT') || 3000`, `config.getOrThrow('app.port', { infer: true })`), 바이너리가 시작할 때 읽습니다. 설정에서 읽는 전역 접두사는 여전히 진단입니다. 접두사는 모든 라우트 경로의 일부이고 빌드 시점에 정해지기 때문입니다([`NU0006`](./diagnostics#nu0006)).
 
-**아직 지원하지 않음**(쓴 곳에서 [`NU0010`](./diagnostics#nu0010)): `expandVariables`, `validate`, `validationSchema`, `validationOptions`, 사용자 `parser`, 두 번째 `forRoot()`, `set()`, `changes$`와 그 밖의 `ConfigService` 멤버, `KEY`로 네임스페이스 주입하기(`@Inject(databaseConfig.KEY)`: 대신 `ConfigService`를 주입하고 `get('database')`), 계산된 `envFilePath`. [알려진 차이](./compatibility#behavior-that-is-not-reproduced) 두 가지가 남아 있습니다. 파일을 애플리케이션 코드가 실행되기 전에 읽는다는 것, 그리고 시작 중에 만들어진 `ConfigService`가 다른 모듈의 설정을 아직 못 볼 수 있다는 것입니다.
+**아직 지원하지 않음**(쓴 곳에서 [`NU0010`](./diagnostics#nu0010)): `expandVariables`, `validate`, `validationSchema`, `validationOptions`, 사용자 `parser`, env 옵션이 다른 두 번째 `forRoot()`, `set()`, `changes$`와 그 밖의 `ConfigService` 멤버, `KEY`로 네임스페이스 주입하기(`@Inject(databaseConfig.KEY)`: 대신 `ConfigService`를 주입하고 `get('database')`), 계산된 `envFilePath`. [알려진 차이](./compatibility#behavior-that-is-not-reproduced) 두 가지가 남아 있습니다. 파일을 애플리케이션 코드가 실행되기 전에 읽는다는 것, 그리고 시작 중에 만들어진 `ConfigService`가 다른 모듈의 설정을 아직 못 볼 수 있다는 것입니다. 0.10.0(M16)부터는 env 옵션이 같은 여러 `forRoot()`, 그리고 `get`/`getOrThrow`를 재정의하든 하지 않든 `ConfigService`를 상속하는 클래스를 지원합니다. `validate`는 거부로 남습니다.
+
+`difftest/apps/config`(케이스 76개), `config-override`(10), `config-ignore`(6)가 각각 `difftest/cases/<app>.env.json`의 프로세스 변수와 함께 두 모드에서 확인합니다.
 
 ## @nestjs/observe {#nestjs-observe}
 
@@ -130,6 +140,8 @@ export class AppModule {}
 
 **텔레메트리는 절대 보내지 않습니다.** Observe의 라이선스(0.3.21부터 source-available)는 텔레메트리가 가는 곳을 바꾸는 2차 저작물을 금지하므로, 전송 코드는 옮기지도 흉내 내지도 않고, 전송을 일으킬 것은 모두 실패시킵니다. 자리표시자가 아닌 키, 자리표시자 대체값 없는 `appKey: process.env.X`(`npx @nestjs/observe link`가 쓰는 형태), 내보내기 옵션(`endpoint`, `otlp`, `openTelemetry`, `forwardLogs`, `runtimeMetrics`, `serviceVersion` 등), 그 밖의 옵션, `forRootAsync()`, 옵션을 준 `createObserveModule()`, `TracerService`, `@Objective()`는 빌드에서 [`NU0010`](./diagnostics#nu0010)입니다. 시작할 때는 `enabled: false`가 아니면 바이너리가 에이전트처럼 키를 해석하고, `OBSERVE_APP_KEY`나 `OBSERVE_APP_SECRET`에 키가 있거나 `OBSERVE_ENDPOINT`가 설정되어 있으면 변수 이름만 밝히고(값은 출력하지 않음) 종료 상태 1로 멈춥니다.
 
+`difftest/apps/nest-new`(케이스 18개), `difftest/apps/observe`(15), `difftest/observe.mjs`(로그 줄 검사 6개), `nest new` 워크플로가 이를 확인합니다.
+
 ## @nestjs/swagger {#nestjs-swagger}
 
 0.4.0(M10)부터. 데코레이터는 OpenAPI 메타데이터만 기록합니다(`dist/decorators` 소스를 읽어 보면 `swagger/` 키로 `Reflect.defineMetadata()`를 부를 뿐, 라우트를 등록하거나 클래스나 메서드를 바꾸지 않고 Nest, class-validator, class-transformer의 키도 쓰지 않습니다). 그래서 빌드는 쓰인 자리에서 받아들이고 결과물에서는 뺍니다.
@@ -153,7 +165,7 @@ SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs/openapi.json
 
 파일만큼 크기가 늡니다. `setup()` 하나를 넣은 `hello-world`는 엔진 모드에서 12,587,680바이트 대신 14,343,920바이트, `--native`로는 1,917,344바이트 대신 3,973,088바이트였습니다(swagger-ui-dist 5.35.0, 파일 32개 12,467,151바이트를 1,699,148바이트로 압축, `8b6ce48`, Apple M5). zstd 압축 때문에 `check`와 `build`에는 Node.js 22.15 이상이 필요합니다. `difftest/apps/swagger-setup`(케이스 76개)과 공식 샘플 `sample-11-swagger`(22개)가 두 모드에서 실제 Nest와 일치하고, `swagger-setup`은 하한 버전에서도 일치합니다. 이렇게 만든 이유와 버린 대안은 [동작 원리](./how-it-works#swagger-setup)에 있습니다.
 
-**아직 지원하지 않는 것:** 시작할 때 계산한 `DocumentBuilder` 인자(`process.env`, `package.json`에서 읽은 버전, 문자열의 `+`), 변수에 담아 둔 `DocumentBuilder`, 애플리케이션이 읽거나 바꾸거나 헬퍼가 돌려주는 문서, 함수 옵션(`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, 파라미터가 있는 경로, setup의 swc·webpack 빌더와 tsconfig `paths`([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)). 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것. 파일의 `ETag`와 `Last-Modified`는 빌드한 머신의 swagger-ui-dist 것입니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
+**아직 지원하지 않는 것:** 시작할 때 계산한 `DocumentBuilder` 인자(`process.env`, `npm_package_version` 같은 `package.json`에서 읽은 버전, 문자열의 `+`), 변수에 담아 둔 `DocumentBuilder`, 애플리케이션이 읽거나 바꾸거나(`document.x = ...`, nestjs-zod의 `cleanupOpenApiDoc()`) 헬퍼가 돌려주는 문서, 함수 옵션(`operationIdFactory`, `patchDocumentOnRequest`), `customSwaggerUiPath`, 파라미터가 있는 경로, setup의 swc·webpack 빌더와 tsconfig `paths`([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)). 매핑 타입(`PartialType` 등), `@ApiLink`, `@ApiDefaultGetter`, `Reflector`로 `swagger/` 메타데이터를 읽는 것. 파일의 `ETag`와 `Last-Modified`는 빌드한 머신의 swagger-ui-dist 것입니다([알려진 차이](./compatibility#behavior-that-is-not-reproduced)).
 
 **0.5.0(M11)부터** 인자 검사는 Node가 클래스를 정의할 때 평가하는 그대로 리터럴 값을 더 멀리 따라갑니다. 객체 리터럴의 축약 속성을 거친 읽기(`EXAMPLES = { INDUSTRY }`, import와 `export *` 배럴을 거쳐도 됨)나 객체 리터럴 spread를 거친 읽기, 리터럴 인덱스로 고른 배열 리터럴의 요소, 정규식 `const`의 `source`와 `flags`, 문자열·숫자·불리언의 `+`, 배열 리터럴 `const`의 spread(`enum: [...ROLES]`)입니다. spread는 내장 배열 이터레이터가 바뀌지 않았고 그 `const` 배열이 정의 뒤에 바뀌지 않는다고 가정합니다. 그 이웃 형태는 정확한 메시지와 함께 여전히 [`NU0010`](./diagnostics#nu0010)입니다(`+`의 객체나 `bigint` 피연산자, `Set`이나 문자열의 spread, 정규식의 다른 속성, spread 뒤나 빈 자리의 인덱스).
 
@@ -182,7 +194,7 @@ SwaggerModule.setup('docs', app, document, { jsonDocumentUrl: 'docs/openapi.json
 
 **아직 지원하지 않는 것:** 다른 전략(OAuth, API 키, passport-anonymous), 이름 없는 `AuthGuard()`, 여러 전략의 `AuthGuard([...])`, `PassportModule.registerAsync()`, `'user'`가 아닌 `property`, `jwtFromRequest`로 쓰는 애플리케이션 함수, `getRequest()`, `getResponse()`, `getAuthenticateOptions()` 바꾸기, `handleRequest`의 `context` 읽기([`NU0010`](./diagnostics#nu0010), [`NU0007`](./diagnostics#nu0007), [`NU0004`](./diagnostics#nu0004)). passport 자신의 `session` 전략은 실행 시점에 거부합니다.
 
-`difftest/apps/passport`(케이스 121개, 두 모드)와 `difftest/startup.mjs` 시나리오 두 개가 이를 확인합니다.
+`difftest/apps/passport`(케이스 121개, 두 모드; M11이 추가했을 때는 86개)와 `difftest/startup.mjs` 시나리오 두 개가 이를 확인합니다.
 
 ## @nestjs/typeorm {#nestjs-typeorm}
 
@@ -219,7 +231,7 @@ export class AppModule {}
 
 **아직 지원하지 않는 것:** 다른 드라이버(MySQL, sql.js, ...), TLS(`ssl`), `false`가 아닌 `synchronize`와 `logging`, 이름 있는 데이터 소스, `relations`와 `leftJoinAndSelect`(조인한 관계의 엔티티), cascade, eager·lazy 관계, `@ManyToMany`, `@DeleteDateColumn`, 컬럼 `transformer`, `upsert`, `softDelete`, `remove`, `transaction()`, `DataSource.getRepository()`(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#typeorm)).
 
-차등 테스트 앱 여섯 개가 두 모드에서 확인합니다. `orm-typeorm-basic`(검사 27개), `-root`(7), `-read`(49), `-write`(39), `-migrate`(6), `-qb`(50)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다. typeorm 0.3.31과 pg 8.21.0은 저장소 밖의 짝 실행으로 확인했습니다.
+차등 테스트 앱 여섯 개가 두 모드에서 확인합니다. `orm-typeorm-basic`(검사 27개), `-root`(7), `-read`(49), `-write`(39), `-migrate`(6), `-qb`(50)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다(그것을 빼면 케이스 25, 5, 47, 37, 4, 48개). typeorm 0.3.31과 pg 8.21.0은 저장소 밖의 짝 실행으로 확인했습니다.
 
 ## @prisma/client {#prisma-client}
 
@@ -253,7 +265,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 **아직 지원하지 않는 것:** `prisma-client`(TypeScript) 생성기, 다른 `PrismaClient` 옵션과 어댑터, `PrismaClient`를 직접 쓰는 것, `$extends`와 다른 `$` 메서드, `$transaction([...])`, 중첩 `tx.$transaction()`, `Promise.all([...])` 안의 쿼리나 await하지 않는 쿼리, BigInt 결과, Prisma 오류의 메시지를 읽거나 출력하기, Prisma 6 이하(빌드에서 [`NU0010`](./diagnostics#nu0010), 또는 호출할 때 로그를 남기는 500: [지원 범위](./compatibility#prisma)).
 
-차등 테스트 앱 네 개가 두 모드에서 확인합니다. `orm-prisma-read`(검사 36개), `-relations`(62), `-write`(56), `-tx`(27)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다.
+차등 테스트 앱 네 개가 두 모드에서 확인합니다. `orm-prisma-read`(검사 36개), `-relations`(62), `-write`(56), `-tx`(27)이고, 각 수에는 문장 로그와 테이블 덤프가 들어 있습니다(그것을 빼면 케이스 34, 60, 54, 25개).
 
 ## helmet {#helmet}
 
@@ -261,7 +273,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 **아직 지원하지 않는 것:** 시작할 때 계산한 옵션, 함수가 든 옵션(요청마다 계산하는 CSP 지시문), helmet을 throw하게 만드는 옵션(진단에 그 메시지를 인용함), helmet의 단일 미들웨어(`helmet.frameguard()` 등), helmet 9([`NU0006`](./diagnostics#nu0006), [`NU0010`](./diagnostics#nu0010)).
 
-`difftest/apps/middleware`가 helmet 기본값과 옵션을 준 helmet을 라우트와 404에서, 대소문자를 가리지 않는 마운트 아래에서 두 모드 모두 확인합니다.
+`difftest/apps/middleware`(케이스 38개 중 일부)가 helmet 기본값과 옵션을 준 helmet을 라우트와 404에서, 대소문자를 가리지 않는 마운트 아래에서 두 모드 모두 확인합니다.
 
 ## cookie-parser {#cookie-parser}
 
@@ -269,7 +281,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 **아직 지원하지 않는 것:** `cookieParser(secret, options)`(cookie의 `decode`, [`NU0006`](./diagnostics#nu0006))와 `res.cookie(name, value, { signed: true })`로 쿠키에 서명하기.
 
-`difftest/apps/middleware`가 평범한, 따옴표 친, 잘못 이스케이프한, 중복된, 정수 키, `__proto__`, `j:`, 서명된, 변조된, 다른 시크릿의, ASCII가 아닌 쿠키를 두 모드 모두 확인합니다.
+`difftest/apps/middleware`(케이스 38개 중 일부)가 평범한, 따옴표 친, 잘못 이스케이프한, 중복된, 정수 키, `__proto__`, `j:`, 서명된, 변조된, 다른 시크릿의, ASCII가 아닌 쿠키를 두 모드 모두 확인합니다.
 
 ## multer {#multer}
 
