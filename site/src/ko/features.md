@@ -96,7 +96,7 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 ### Promise와 `await` {#promises-and-await}
 
 - `async` 핸들러, 서비스 메서드와 라이프사이클 훅, `await`, 반환된 promise(Nest는 핸들러의 결과를 await합니다), `Promise.resolve()`, 배열이나 `array.map(...)`에 대한 `Promise.all()`. Promise는 V8의 작업 순서를 따르는 마이크로태스크 큐에서 실행되므로, `await`에서 엇갈리는 비동기 호출은 Node에서와 똑같이 엇갈립니다(갱신을 잃든 잃지 않든). `await` 전이든 뒤든 거부(rejection)는 Nest의 예외 응답이 됩니다. <span class="nu-since">0.1.0(M3a)부터</span>
-- 렐름 락은 Node의 이벤트 루프가 I/O를 기다리지 않는 코드에 하듯 요청의 실행 전체를, 모든 `await`까지 포함해 감쌉니다. 다른 연결의 요청은 절대 섞여 실행되지 않습니다. [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#the-realm-lock-and-await)를 참고하세요. <span class="nu-since">0.1.0(M3a)부터</span>
+- realm lock은 Node의 이벤트 루프가 I/O를 기다리지 않는 코드에 하듯 요청의 실행 전체를, 모든 `await`까지 포함해 감쌉니다. 다른 연결의 요청은 절대 섞여 실행되지 않습니다. [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#the-realm-lock-and-await)를 참고하세요. <span class="nu-since">0.1.0(M3a)부터</span>
 - 코어에서: `await new Promise(resolve => setTimeout(resolve, ms))`. Node의 이벤트 루프처럼 그동안 다른 요청이 실행되는 실제 타이머입니다. <span class="nu-since">0.1.0(M5)부터</span>
 - Promise는 await하거나, 반환하거나, `Promise.all`/`Promise.resolve`에 넘겨야 합니다. `.then()`, `new Promise()`(M5의 타이머 형태 외), `Promise.race()` 등, 비동기 콜백, `for await`는 `NU0004`로 빌드를 실패시킵니다. (0.6.0, M12부터 `Promise.allSettled()`와 `Promise.race()`는 지원됩니다. [표준 라이브러리](#standard-library)를 참고하세요.) <span class="nu-since">0.1.0(M3a)부터</span>
 

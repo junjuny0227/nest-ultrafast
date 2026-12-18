@@ -24,7 +24,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             method bodies (a JavaScript subset, read into IR statements)
         │             └─ unsupported code ──► NUxxxx diagnostics, build fails
         ▼
- JSON IR              versioned (irVersion 29), crates/nest-ultrafast-translate/src/ir.rs
+ JSON IR              versioned (irVersion 30), crates/nest-ultrafast-translate/src/ir.rs
         │
         ▼
  nest-ultrafast-translate  Nest semantics without JS evaluation:
@@ -34,7 +34,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
         │             and every method body as stack code over the runtime's operations
         │             └─ nothing to lower it to ──► NU0011, in both modes
         ▼
- LIR                  versioned (lirVersion 23), crates/nest-ultrafast-lir
+ LIR                  versioned (lirVersion 24), crates/nest-ultrafast-lir
         │
         ├─► engine backend      lir::encode, appended to a copy of the prebuilt engine
         │   (the default)       (the whole runtime + a bytecode VM), signed again on macOS
@@ -60,7 +60,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 ## IR 경계 {#the-ir-boundary}
 
-프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 29. M10이 13부터 17까지, M11이 18부터 21까지, M12가 모든 표준 라이브러리 호출을 담는 노드 하나인 22를, M14가 23을, M15가 24를, M16이 25부터 29까지를 더했습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
+프론트엔드와 번역기는 버전이 붙은 JSON 문서(`irVersion`, 현재 30. M10이 13부터 17까지, M11이 18부터 21까지, M12가 모든 표준 라이브러리 호출을 담는 노드 하나인 22를, M14가 23을, M15가 24를, M16이 25부터 29까지를, M16b가 30을 더했습니다)에서 만납니다. Rust 쪽에서는 `crates/nest-ultrafast-translate/src/ir.rs`에 `deny_unknown_fields`로 정의되어 있습니다. 호환되지 않는 변경은 양쪽의 버전을 함께 올리고, 번역기는 버전이 맞지 않으면 거부합니다.
 
 - **각 절반을 교체할 수 있습니다.** TypeScript 리더를 다른 TypeScript 구현으로 옮겨도 Rust 쪽은 건드리지 않습니다.
 - **각 절반을 따로 테스트할 수 있습니다.** `tests/codegen.rs`는 손으로 쓴 IR 문서를 코드 생성기에 넣습니다. Node는 관여하지 않습니다.
@@ -72,7 +72,7 @@ description: TypeScript에서 네이티브 바이너리까지 nest-ultrafast의 
 
 `nest.rs`에는 JavaScript를 평가하지 않아도 되는 Nest의 규칙이 있습니다. 경로 결합, 기본 상태 코드, `@Header` 순서, 내장 예외, 각 파라미터 데코레이터가 읽는 요청 부분, 전역 접두사와 제외 규칙, 등록 순서입니다. `wiring.rs`는 런타임과 같은 컨테이너로 모듈 그래프를 해석합니다. 그다음 `lower.rs`가 애플리케이션이 *무엇을* 하는지 정하는 모든 것을 한 번에 LIR로 적습니다. Express가 보는 순서대로의 라우트, 의존성 주입 그래프, 라우트마다 Nest의 순서대로 놓인 가드·인터셉터·파이프, 그리고 모든 메서드 본문을 **JavaScript 연산 하나당 명령 하나인 스택 코드**(`load`, `binary`, `template`, `throwBuiltin`, ...)로 적으며, 명령 하나는 런타임 호출 하나입니다.
 
-```ts [difftest/apps/params/src/users.controller.ts]
+```ts [difftest/apps/params/src/users.controller.ts, lines 26-33]
 @Delete(':id')
 @HttpCode(204)
 remove(@Param('id', new ParseIntPipe()) id: number) {
@@ -113,7 +113,7 @@ fn remove(self: &Arc<Self>, mut s0: Value) -> Outcome {
 }
 ```
 
-숫자에 대한 `===`, `String()`을 거치는 `${id}`, `{ removed: id }`의 키 순서는 각각 JavaScript 규칙을 따르는 런타임 `js` 모듈 호출입니다. LIR에는 이름이 아니라 슬롯이 있으므로 파라미터 `id`는 `s0`이 됩니다. 생성된 코드의 주석은 TypeScript 소스의 줄을 가리킵니다.
+숫자에 대한 `===`, `String()`을 거치는 `${id}`, `{ removed: id }`의 키 순서는 각각 JavaScript 규칙을 따르는 런타임 `js` 모듈 호출입니다. LIR에는 이름이 아니라 슬롯이 있으므로 파라미터 `id`는 `s0`이 됩니다. 생성된 코드의 주석은 TypeScript 소스의 줄을 가리킵니다. 기본인 엔진 모드에서는 같은 스택 코드(`build --emit`이 출력함)가 엔진의 VM에서 실행되며, 명령어마다 같은 런타임 함수를 한 번 호출합니다. `ParseIntPipe`는 `x`에 Nest의 `{"message":"Validation failed (numeric string is expected)","error":"Bad Request","statusCode":400}`로 응답하고, 204는 Express처럼 본문을 버립니다.
 
 ## 엔진 모드 {#engine-mode}
 
@@ -127,7 +127,7 @@ cargo build --release -p nest-ultrafast-engine     # target/release/nest-ultrafa
 - **lowering 하나, 백엔드 둘.** 두 백엔드는 같은 LIR에서 빌드하므로, lowering이 표현할 수 없는 것은 어느 빌드에서든 같은 [`NU0011`](./diagnostics#nu0011)로 실패하고, 한쪽이 다른 쪽으로 대신 빌드하는 일은 없습니다. 두 백엔드의 차이는 한쪽 백엔드의 *실행* 버그이지, Nest를 두 가지로 읽은 결과가 아닙니다.
 - **버전 확인.** 빌드는 엔진 바이너리에서 LIR 버전을 읽어 다른 버전의 엔진을 거부하고, 엔진은 다른 버전의 프로그램이나 손상된 페이로드를 아무것도 실행하기 전에 거부합니다. 프로그램 없이 실행한 엔진은 그렇다고 말하고 상태 코드 1로 종료합니다.
 - **지금 실행하는 것.** 차등 테스트 앱 65개 모두가 엔진 모드에서 실제 Nest와 일치하고(`6102550`에서 4708/4708 케이스, 기본 `nest new` 앱, `@nestjs/config` 앱 세 개, 0.3.0부터의 `main.ts` 앱 여덟 개, 0.4.0부터의 M10 앱 일곱 개, 0.5.0부터의 M11 앱 세 개, 0.6.0부터의 M12 앱 다섯 개, 0.7.0부터의 M13 Postgres·TypeORM 앱 여섯 개, 0.8.0부터의 M14 Prisma 앱 네 개, 0.9.0부터의 M15 부트스트랩 앱 여섯 개, 0.10.0부터의 M16 앱 열한 개 포함), 연결 오류 16개, 종료 시그널 3개, `@nestjs/observe` 로그 줄 검사 6개, 시작 시나리오 93개, 애플리케이션 `Logger` 줄 비교 11개도 일치합니다. 코퍼스에서도 `--native`와 똑같이 nestjs/nest 샘플 39개 중 같은 8개가 빌드되고 같은 6개가 일치합니다. [실제 앱 코퍼스](./verification#the-real-app-corpus)의 앱 42개는 아직 여기까지 오지 못합니다. 설치되는 41개는 모두 프론트엔드에서 멈춥니다.
-- **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고([벤치마크](./benchmarks)의 앱 네 개에서 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 M9 전 기준으로 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. M14부터는 Prisma의 쿼리 컴파일러도 들어가 엔진이 12,093,904바이트입니다(`9bd2716`에서 측정, 0.7.0은 4,771,552바이트). `8b6ce48`(M16)에서는 12,587,680바이트, `6102550`(M16b)에서는 12,989,408바이트입니다(file-type 포팅이 66,736바이트를 더함). 엔진은 프로그램을 VM에서 해석하므로, 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
+- **비용.** 엔진 빌드는 TypeScript 프론트엔드와 비슷한 시간이 걸리고(`374c06a`에서 [벤치마크](./benchmarks)의 데이터베이스 앱 세 개에 0.64~0.75초, [2026-12-13 실행](./benchmarks#history-the-2026-12-13-run-without-a-database)의 앱 네 개에 0.51~0.57초) Rust 툴체인이 필요 없습니다. 결과물은 M9 전 기준으로 1.4~1.7MB 대신 약 2.8MB로 더 큽니다. 네이티브 빌드는 앱이 쓰는 것만 링크하지만, 엔진은 런타임 전체와 지원하는 모든 패키지를 담고 있기 때문입니다. M14부터는 Prisma의 쿼리 컴파일러도 들어가 엔진이 12,093,904바이트입니다(`9bd2716`에서 측정, 0.7.0은 4,771,552바이트). `8b6ce48`(M16)에서는 12,587,680바이트, `6102550`(M16b)에서는 12,989,408바이트입니다(file-type 포팅이 66,736바이트를 더함). 엔진은 프로그램을 VM에서 해석하므로, 2026-12-13 벤치마크에서 초당 처리한 요청이 네이티브 빌드보다 0~14% 적었고, 요청당 애플리케이션 코드가 가장 많은 라우트에서 차이가 가장 컸습니다.
 
 ::: info M6에서는 옵트인, M7부터 기본값
 M6은 엔진 모드를 옵트인(`--engine`)으로 추가했습니다. M7에서 기본 빌드가 되었고, cargo 경로는 `--native`로 남으며, `--engine`은 폐기 예정인 별칭으로 계속 받아들입니다. M8부터 미리 빌드한 엔진은 플랫폼마다 하나씩 npm 패키지에 들어 있으므로, 다른 플랫폼용 빌드는 [다른 엔진을 고르는 일](./deployment#build-for-another-platform)입니다. 체크아웃에서는 엔진을 거기서 빌드합니다. [로드맵](./roadmap)을 참고하세요.
@@ -205,6 +205,15 @@ M16b부터(`main`, 아직 배포 전). `skipMagicNumbersValidation`이 없는 `F
 ::: info 채택하지 않은 설계
 **처음 4,100바이트로만 감지**: 그 너머를 읽는 ZIP, TIFF, ID3, PNG, EBML, ASF, ISO 9660에서 틀립니다. **Rust crate `infer`나 `tree_magic`**: 시그니처와 순서가 달라 답도 다릅니다. **빌드할 때 계산한 표**: 감지기는 코드이고 입력은 요청과 함께 옵니다. **내장 JavaScript 런타임의 file-type**: 함수 하나를 위해 약 100 MB가 늘고, 모든 것을 Rust로 한다는 목표에 어긋납니다. **ZIP이나 PNG를 500으로 거부**: docx, xlsx, PNG 업로드마다 Nest와 달라집니다.
 :::
+
+## 왜 Rust인가? {#why-rust}
+
+바이너리가 Node 위의 Nest와 달라질 수 있는 곳과 그렇지 않은 곳입니다. 수치는 [2026-12-13 벤치마크](./benchmarks#history-the-2026-12-13-run-without-a-database)(데이터베이스 없는 앱)에서 나왔고, [현재 벤치마크](./benchmarks#results)는 PostgreSQL을 쓰는 앱을 측정합니다.
+
+- **시작.** Node 위의 Nest는 listen하기 전에 자신의 모듈과 `node_modules`를 로드·컴파일하고, 모듈 그래프를 훑고, 데코레이터 메타데이터를 읽고, 프로바이더를 해석합니다. 바이너리는 모듈을 로드하지 않고 데코레이터도 읽지 않습니다. 그래프는 데이터(또는 `--native`에서는 생성된 코드)이고, 런타임 컨테이너가 시작할 때마다 그것을 다시 해석한 뒤 인스턴스를 만들고, 라이프사이클 훅을 실행하고, 소켓을 엽니다. 실행부터 첫 정상 응답까지 측정하면 네이티브 6.0~6.9 ms, 엔진 8.3~9.4 ms, Node 160~194 ms입니다.
+- **메모리.** V8 힙도, 로드된 `node_modules`도, JIT도 없습니다. 유휴 RSS는 네이티브 3.0~3.3 MiB, 엔진 6.5~7.1 MiB, Node 99~107 MiB입니다. 핸들러 코드가 다루는 값은 여전히 동적인 JavaScript 값(런타임의 `Value`)이므로, 자체 데이터가 메모리를 대부분 차지하는 앱은 이득이 적습니다.
+- **산출물 하나.** 결과물은 실행 파일 하나이며, macOS arm64에서 엔진 모드로 약 2.8MB, `--native`로 1.4~1.7MB입니다(M9 전에 있던 difftest 앱 10개: 2,776,288~2,826,448바이트, 엔진 단독 2,788,672바이트; `--native`로 `hello-world` 1,410,592바이트부터 `pipeline` 1,677,536바이트까지; Apple M5에서 `dist/app`의 `stat -f%z`, 2026-12-14). 실행할 때 Node.js도 `node_modules`도 필요 없습니다. 엔진 모드 바이너리가 더 큰 이유는 엔진이 어떤 앱보다 먼저 빌드되기 때문입니다. 엔진은 런타임 전체와 지원하는 모든 패키지를 담지만, 네이티브 빌드는 앱의 코드가 쓰는 것만 링크합니다. 엔진은 그 뒤 패키지와 함께 커졌습니다. 0.7.0에서 4,771,552바이트, Prisma의 쿼리 컴파일러를 링크한 M14의 최종 코드에서 12,093,904바이트입니다(Apple M5에서 깨끗한 상태로 `cargo build --release --locked -p nest-ultrafast-engine`, `9bd2716`). 엔진 모드 바이너리는 엔진에 앱의 프로그램을 붙인 것이므로 같은 7.3 MB만큼 커졌습니다. `--native` 빌드는 Prisma를 호출하는 앱에만 Prisma의 크레이트를 링크합니다. ZIP 리더와 `miniz_oxide` inflater를 포함한 M16b의 file-type 감지기는 66,736바이트를 더했습니다. 링크되기 전(`462cbb8`)에는 12,922,672바이트, `6102550`에서는 12,989,408바이트입니다(같은 명령, Apple M5).
+- **(아직) 도움이 되지 않는 곳.** 핸들러 코드는 realm lock 아래에서 Node처럼 한 번에 한 요청씩 실행되므로, 애플리케이션 코드에 멀티코어 병렬성은 없습니다. 벤치마크에서 바이너리는 코어 10개 중 많아야 2.6개를 썼습니다. 모든 JavaScript 연산은 런타임의 동적 `Value` 타입을, 엔진 모드에서는 VM까지 거칩니다. 핫 루프가 V8의 JIT를 이길 것이라고 기대하지는 않습니다. 요청마다 가드 세 개와 인터셉터 세 개를 거치는 벤치마크 앱에서 바이너리는 Node보다 초당 요청을 더 많이 처리하지 못합니다.
 
 ## 패키지 {#packages}
 
