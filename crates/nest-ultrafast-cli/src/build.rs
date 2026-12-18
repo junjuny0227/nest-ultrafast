@@ -152,7 +152,8 @@ pub(crate) fn report(app: &Path, found: &[diagnostics::Diagnostic]) {
     eprint!("{}", render_report(app, found));
 }
 
-/// The diagnostics and the one-line summary, as `report` prints them.
+/// The diagnostics, the one-line summary, and after it the prefilled issue links for
+/// what nest-ultrafast does not support yet ([`crate::report`]), as `report` prints them.
 pub(crate) fn render_report(app: &Path, found: &[diagnostics::Diagnostic]) -> String {
     let mut out: String = found.iter().map(diagnostics::render).collect();
     out.push_str(&format!(
@@ -161,6 +162,7 @@ pub(crate) fn render_report(app: &Path, found: &[diagnostics::Diagnostic]) -> St
         found.len(),
         if found.len() == 1 { "" } else { "s" }
     ));
+    out.push_str(&crate::report::render(app, found));
     out
 }
 

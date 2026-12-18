@@ -9,6 +9,7 @@ mod diagnostics;
 mod engine;
 mod frontend;
 mod paths;
+mod report;
 mod target;
 
 use std::{path::PathBuf, process::ExitCode};

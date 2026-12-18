@@ -119,7 +119,151 @@ fn an_unsupported_application_gets_the_diagnostics_build_prints() {
         ),
         "{stderr}"
     );
-    assert!(stderr.ends_with("(9 errors)\n"), "{stderr}");
+    // The summary line, then the prefilled issue links (`issue_links` below).
+    let (diagnostics, links) = stderr.split_once(NOTE).expect("issue links");
+    assert!(diagnostics.ends_with("(9 errors)\n"), "{stderr}");
+    assert_eq!(links.matches(FORM).count(), 3, "{stderr}");
+    assert!(
+        links.ends_with(
+            "  6 more distinct diagnostics: add the output of `npx nest-ultrafast check --json` \
+             to the issue\n"
+        ),
+        "{stderr}"
+    );
+}
+
+/// How the note before the issue links starts, and the form they open.
+const NOTE: &str = "note: report what nest-ultrafast does not support yet in one click";
+const FORM: &str =
+    "https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&";
+
+/// A link's query, decoded as GitHub reads it: every byte outside `A-Za-z0-9-._~` must
+/// be percent-encoded.
+fn query(link: &str) -> Vec<(String, String)> {
+    link.strip_prefix(FORM)
+        .expect("a link to the form")
+        .split('&')
+        .map(|pair| {
+            let (key, value) = pair.split_once('=').expect("key=value");
+            let mut bytes = Vec::new();
+            let mut raw = value.bytes();
+            while let Some(byte) = raw.next() {
+                if byte == b'%' {
+                    let hex = [raw.next().unwrap(), raw.next().unwrap()];
+                    bytes.push(u8::from_str_radix(std::str::from_utf8(&hex).unwrap(), 16).unwrap());
+                } else {
+                    assert!(
+                        byte.is_ascii_alphanumeric() || b"-._~".contains(&byte),
+                        "unencoded {:?} in {link}",
+                        char::from(byte)
+                    );
+                    bytes.push(byte);
+                }
+            }
+            (key.to_owned(), String::from_utf8(bytes).unwrap())
+        })
+        .collect()
+}
+
+fn installed(package: &str) -> String {
+    let manifest = repo()
+        .join("node_modules")
+        .join(package)
+        .join("package.json");
+    let manifest: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
+    manifest["version"].as_str().unwrap().to_owned()
+}
+
+#[test]
+fn issue_links() {
+    // One unsupported package call, with CRLF line ends and a U+2028 in a comment: the
+    // link's source line must be the line the location counts, as TypeScript counts.
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("check-issue-link");
+    let _ = std::fs::remove_dir_all(&app);
+    let packages = PathBuf::from(fixture("unsupported-packages"));
+    copy_dir(&packages.join("src"), &app.join("src"));
+    std::fs::copy(packages.join("tsconfig.json"), app.join("tsconfig.json")).unwrap();
+    let module = [
+        "import { Module } from '@nestjs/common';",
+        "import { ServeStaticModule } from '@nestjs/serve-static';",
+        "/* one line\u{2028}and the next one, for TypeScript */",
+        "@Module({",
+        "  imports: [",
+        "    ServeStaticModule.forRootAsync({ useFactory: () => [] }),",
+        "  ],",
+        "})",
+        "export class AppModule {}",
+        "",
+    ]
+    .join("\r\n");
+    std::fs::write(app.join("src/app.module.ts"), module).unwrap();
+
+    let (code, _, stderr) = nest_ultrafast(&["check", "--app", app.to_str().unwrap()], None);
+    assert_eq!(code, Some(1), "{stderr}");
+    assert!(
+        stderr.starts_with(
+            "error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not \
+             supported yet\n  --> src/app.module.ts:7:5\n"
+        ),
+        "{stderr}"
+    );
+    let (_, links) = stderr.split_once(NOTE).expect("issue links");
+    let lines: Vec<&str> = links.lines().collect();
+    assert_eq!(lines.len(), 2, "one link: {stderr}");
+    let link = lines[1]
+        .strip_prefix("  NU0010 src/app.module.ts:7:5: ")
+        .expect("code and location before the link");
+    assert!(link.len() <= 8_000, "{}", link.len());
+    let fields = query(link);
+    let get = |key: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_else(|| panic!("no {key} in {link}"))
+    };
+    assert_eq!(get("code"), "NU0010");
+    assert_eq!(get("location"), "src/app.module.ts:7:5");
+    assert_eq!(
+        get("message"),
+        "`ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet"
+    );
+    assert_eq!(
+        get("title"),
+        "NU0010: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not supported yet"
+    );
+    assert_eq!(
+        get("package"),
+        format!("@nestjs/serve-static {}", installed("@nestjs/serve-static"))
+    );
+    assert_eq!(
+        get("snippet"),
+        "ServeStaticModule.forRootAsync({ useFactory: () => [] }),"
+    );
+    let environment = get("environment");
+    for line in [
+        format!("nest-ultrafast: {}\n", env!("CARGO_PKG_VERSION")),
+        format!("@nestjs/core: {}\n", installed("@nestjs/core")),
+        "Node.js: v".to_owned(),
+        format!("OS: {} {}", std::env::consts::OS, std::env::consts::ARCH),
+    ] {
+        assert!(environment.contains(&line), "{line} in {environment}");
+    }
+
+    // `build` prints the same; `--json` prints no link.
+    let (_, _, build_err) = nest_ultrafast(&["build", "--app", app.to_str().unwrap()], None);
+    assert_eq!(build_err, stderr);
+    let (_, document) = check_json(app.to_str().unwrap(), None);
+    assert!(!document.to_string().contains("issues/new"), "{document}");
+
+    // A wiring error, which real Nest reports at startup word for word, gets none.
+    let (_, _, stderr) = nest_ultrafast(
+        &["check", "--app", &fixture("wiring/missing-provider")],
+        None,
+    );
+    assert!(stderr.contains("error[NU0009]"), "{stderr}");
+    assert!(!stderr.contains("issues/new"), "{stderr}");
 }
 
 fn check_json(app: &str, frontend: Option<&str>) -> (Option<i32>, serde_json::Value) {
@@ -182,8 +326,24 @@ fn json_output_has_the_outcome_the_text_has() {
             rest = &rest[at + head.len()..];
         }
         let n = items.len();
+        // After the summary line, one issue link per distinct diagnostic that is not
+        // NU0000 or NU0009 (at most 3).
+        let (rest, links) = rest.split_once(NOTE).unwrap_or((rest, ""));
         assert!(
             rest.ends_with(&format!("({n} error{})\n", if n == 1 { "" } else { "s" })),
+            "{name}: {text}"
+        );
+        let mut distinct: Vec<(&str, &str)> = items
+            .iter()
+            .map(|d| (d["code"].as_str().unwrap(), d["message"].as_str().unwrap()))
+            .filter(|(code, _)| !["NU0000", "NU0009"].contains(code))
+            .collect();
+        distinct.dedup();
+        distinct.sort_unstable();
+        distinct.dedup();
+        assert_eq!(
+            links.matches(FORM).count(),
+            distinct.len().min(3),
             "{name}: {text}"
         );
     }

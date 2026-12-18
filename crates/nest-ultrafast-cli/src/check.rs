@@ -27,7 +27,7 @@ const UNSUPPORTED: u8 = 1;
 const ENVIRONMENT: u8 = 2;
 
 pub fn run(app: &Path, json: bool) -> ExitCode {
-    let (code, report) = match check(app) {
+    let (code, report) = match check(app, json) {
         Ok(found) => found,
         Err(error) => (
             ENVIRONMENT,
@@ -51,14 +51,19 @@ struct Report {
     json: serde_json::Value,
 }
 
-fn check(app: &Path) -> Result<(u8, Report)> {
+fn check(app: &Path, json: bool) -> Result<(u8, Report)> {
     let app = build::app_root(app)?;
     let (program, lowered) = match build::analyze(&app)? {
         Analysis::Supported(supported) => (supported.program, supported.lowered),
         Analysis::Unsupported(stage, found) => {
             let report = Report {
-                // Word for word what `build` prints.
-                text: build::render_report(&app, &found),
+                // Word for word what `build` prints. Not made for `--json`, which
+                // prints no text (the issue links it holds look up versions).
+                text: if json {
+                    String::new()
+                } else {
+                    build::render_report(&app, &found)
+                },
                 json: json!({ "status": "unsupported", "stage": stage.name(), "diagnostics": found }),
             };
             return Ok((UNSUPPORTED, report));
