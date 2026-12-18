@@ -49,11 +49,114 @@ nest-ultrafast는 **pre-alpha** 단계입니다. 지금까지의 마일스톤은
 | M16 | e-invoice-eu의 Nest 계층, Node 위의 Nest와 똑같이 또는 거부: 12.5.0부터의 Nest 코어와 12.1.2부터의 `@nestjs/swagger`(수정 전 릴리스에서 다르게 동작하는 형태는 거부, 그 하한에서 매일 drift 작업), 시작이 실패할 때의 Nest ExceptionsZone, 빌드할 때 계산해 바이트 단위로 그대로 제공하는 `SwaggerModule.setup()`, [multer](./packages#multer)를 통한 파일 업로드, e-invoice-eu의 설정·로거·요청 형태. 그 라이브러리는 위치가 표시된 거부로 남음. 0.10.0으로 배포([로드맵](./roadmap#m16)) | <span class="nu-yes">완료</span> |
 | M16b | 파일의 바이트를 읽는 `FileTypeValidator`, Node 위의 Nest와 똑같이: ZIP 리더까지 포함한 file-type 22.3.0의 Rust 포팅이며 정확히 그 버전만 받아들임. 그래서 공식 샘플 `29-file-upload`가 코드 변경 없이 빌드됨. `main`에서 완료, 아직 배포 전([로드맵](./roadmap#m16b)) | <span class="nu-yes">완료</span> |
 
-nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/master/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). 엔진 모드와 `--native` 모두 그렇습니다. CI는 push마다 이 여섯 개를 두 모드에서 모두 확인합니다. 나머지 31개는 두 모드에서 똑같이 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. M9는 코퍼스 상태를 바꾸지 않았습니다. `@nestjs/config`를 쓰는 유일한 샘플은 여전히 `@nestjs/storage`가 필요하고, `nest new` 앱은 샘플이 아니기 때문입니다. 0.10.0(M16)에서는 `56d7118` 기준 39개 중 10개가 `check`를 통과합니다. `11-swagger`와 `19-auth-jwt`가 더해졌고, 그 소스는 차등 테스트 앱으로 실제 Nest와 일치합니다(22/22, 24/24, 두 모드). 아직 배포 전인 `main`의 M16b에서는 `7394b20` 기준 11개입니다. `29-file-upload`가 더해졌고, 그 사본은 일치합니다(20/20). 샘플 코퍼스는 M16과 M16b에서 다시 실행하지 않았습니다. [차등 테스트](./verification)의 앱 65개는 기본 `nest new` 앱과 공식 샘플 세 개를 포함해 두 모드 모두에서 4708/4708 케이스로 실제 Nest와 일치하고(M16b, `6102550` 기준, TypeORM 앱 여섯 개와 Prisma 앱 네 개는 Postgres로 보낸 모든 문장과 테이블 내용까지), `main.ts` 시작 시나리오 93/93(0.3.0부터)와 애플리케이션 `Logger` 줄 비교 11/11(M10부터)도 일치하며, CI 워크플로가 push마다, 그리고 매일 새 `nest new` 앱을 만들어 확인합니다. [검증](./verification#the-corpus)을 참고하세요.
+nestjs/nest 저장소의 [샘플 애플리케이션](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample) 39개 중 **8개가 코드 변경 없이 빌드되고**, **6개가 코퍼스 테스트의 모든 케이스에서 실제 Nest와 똑같이 응답합니다**(`01-cats-app`, `20-cache`, `21-serializer`, `24-serve-static`, `25-dynamic-modules`, `30-event-emitter`). 엔진 모드와 `--native` 모두 그렇습니다. CI는 push마다 이 여섯 개를 두 모드에서 모두 확인합니다. 나머지 31개는 두 모드에서 똑같이 위치가 표시된 진단으로 멈추며, 크래시하는 앱은 없습니다. M9는 코퍼스 상태를 바꾸지 않았습니다. `@nestjs/config`를 쓰는 유일한 샘플은 여전히 `@nestjs/storage`가 필요하고, `nest new` 앱은 샘플이 아니기 때문입니다. 0.10.0(M16)에서는 `56d7118` 기준 39개 중 10개가 `check`를 통과합니다. `11-swagger`와 `19-auth-jwt`가 더해졌고, 그 소스는 차등 테스트 앱으로 실제 Nest와 일치합니다(22/22, 24/24, 두 모드). 아직 배포 전인 `main`의 M16b에서는 `7394b20` 기준 11개입니다. `29-file-upload`가 더해졌고, 그 사본은 일치합니다(20/20). 샘플 코퍼스는 M16과 M16b에서 다시 실행하지 않았습니다. [차등 테스트](./verification)의 앱 65개는 기본 `nest new` 앱과 공식 샘플 세 개를 포함해 두 모드 모두에서 4708/4708 케이스로 실제 Nest와 일치하고(M16b, `6102550` 기준, TypeORM 앱 여섯 개와 Prisma 앱 네 개는 Postgres로 보낸 모든 문장과 테이블 내용까지), `main.ts` 시작 시나리오 93/93(0.3.0부터)와 애플리케이션 `Logger` 줄 비교 11/11(M10부터)도 일치하며, CI 워크플로가 push마다, 그리고 매일 새 `nest new` 앱을 만들어 확인합니다. [검증](./verification#the-corpus)을 참고하세요.
 
 **실제 애플리케이션은 아직 빌드되지 않습니다. 42개 중 0개입니다.** [실제 앱 코퍼스](./verification#the-real-app-corpus)는 GitHub의 NestJS 앱 42개를 커밋으로 고정합니다. Nest 12 앱 20개는 그대로, Nest 11 앱 22개는 의존성 버전만 Nest 12로 올려(`upgraded`로 표시) 측정합니다. 측정한 41개는 모두 `check`에서 위치가 표시된 진단으로 멈추고, 1개는 저장소만으로는 설치할 수 없습니다. 이번 라운드의 수정 뒤 `1012db9`에서 다시 측정했습니다. TypeScript 오류는 더 이상 벽이 아닙니다(전에는 24개 앱이 거기서 멈췄고 지금은 13개이며, 그중 12개는 앱 자체의 `tsc`도 실패). 프로젝트 구성에서 멈추는 앱은 없고(전에는 3개), 21개는 `main.ts`에서 멈추며 7개는 그것을 지나 모듈까지 읽힙니다(전에는 0개). 이어서 M10이 이 7개를 다뤘습니다. `544d7df`에서 다시 측정하니 진단이 1,992개에서 1,095개로 줄었습니다. M11(0.5.0, `db01ad0`에서 측정)은 이를 1,042개로, M12(0.6.0, `74bf5e1`에서 측정)는 905개로, M13(0.7.0, `4119e9d`에서 측정)은 836개로, M14(0.8.0, `57473f4`에서 측정)는 canvhq의 Prisma 7 위치를 풀어 762개로 줄였습니다. M15(0.9.0, `920252b`에서 측정)는 `main.ts` 자체를 다뤘습니다. 이제 41개 중 21개 앱이 그것을 지나 모듈까지 읽히고(전에는 7개), 그래서 그 모듈 진단이 처음으로 세어지며(twenty를 뺀 40개 앱에서 1,211개에서 11,300개로), 부트스트랩 자체의 진단은 322개에서 296개로 줄었습니다. 그중 앞자리는 Swagger 설정이었습니다. M16(0.10.0, `a68bfa5`에서 측정)은 40개 앱의 진단을 11,300개에서 11,205개로, 부트스트랩의 진단을 296개에서 262개로 줄였고, 앱 6개에서 Swagger 설정이 사라졌습니다. 여전히 21개가 모듈까지 읽히며, e-invoice-eu는 32개에서 12개가 됐고 모두 그 라이브러리의 위치가 표시된 거부이며 Nest 계층의 것은 없습니다. 아직 `check`를 통과하는 앱은 없습니다. 그 뒤에서는 패키지가 압도적입니다. 앱마다 nest-ultrafast가 재현하지 않는 패키지가 중앙값 20개입니다. 코퍼스와 `check --json`은 0.3.0에서 새로 나왔습니다.
 
-macOS arm64에서 바이너리 크기는 엔진 모드에서 약 2.8MB, `--native`로는 약 1.4~1.7MB였습니다(M9 전에 있던 difftest 앱 10개, Apple M5, 2026-12-14 측정). M14부터 엔진에 Prisma의 쿼리 컴파일러가 들어가 엔진은 12,093,904바이트입니다(`9bd2716`에서 측정, 0.7.0은 4,771,552바이트). 엔진 모드 바이너리는 엔진에 앱의 프로그램을 붙인 것입니다. M16b의 file-type 포팅은 엔진에 66,736바이트를 더했습니다(`6102550`에서 12,989,408바이트). M16부터 `SwaggerModule.setup()`을 부르는 앱은 swagger-ui-dist의 파일을 zstd 프레임 하나에 담습니다. `setup()` 하나를 넣은 `hello-world`는 엔진 모드에서 12,587,680바이트 대신 14,343,920바이트, `--native`로는 1,917,344바이트 대신 3,973,088바이트였습니다(`8b6ce48`에서 측정). [벤치마크](./benchmarks)(앱 네 개, 다른 작업과 함께 쓰던 Apple M5 한 대, Node.js v24.21.0)에서 두 빌드는 Node 위의 Nest가 160~194 ms 걸린 데 비해 6~9 ms 만에 준비됐고, 유휴 메모리는 99~107 MiB 대비 3~7 MiB였으며, 초당 요청 처리량은 Node의 0.84~1.55배였습니다. 요청당 가드와 인터셉터가 가장 많은 앱에서는 Node보다 빠르지 않았습니다.
+macOS arm64에서 바이너리 크기는 엔진 모드에서 약 2.8MB, `--native`로는 약 1.4~1.7MB였습니다(M9 전에 있던 difftest 앱 10개, Apple M5, 2026-12-14 측정). M14부터 엔진에 Prisma의 쿼리 컴파일러가 들어가 엔진은 12,093,904바이트입니다(`9bd2716`에서 측정, 0.7.0은 4,771,552바이트). 엔진 모드 바이너리는 엔진에 앱의 프로그램을 붙인 것입니다. M16b의 file-type 포팅은 엔진에 66,736바이트를 더했습니다(`6102550`에서 12,989,408바이트). M16부터 `SwaggerModule.setup()`을 부르는 앱은 swagger-ui-dist의 파일을 zstd 프레임 하나에 담습니다. `setup()` 하나를 넣은 `hello-world`는 엔진 모드에서 12,587,680바이트 대신 14,343,920바이트, `--native`로는 1,917,344바이트 대신 3,973,088바이트였습니다(`8b6ce48`에서 측정). [벤치마크](./benchmarks)(Prisma와 TypeORM으로 PostgreSQL을 쓰는 앱 세 개, `374c06a`, Apple M5, Node.js v26.13.0)에서 기본 빌드는 Node 위의 Nest가 233~247 ms 걸린 데 비해 실행 후 18~19 ms 만에 준비됐고, 유휴 메모리는 107~133 MiB 대비 23~28 MiB였으며, 초당 요청 처리량은 데이터베이스에 묶여 Node의 0.85~1.54배였습니다. [데이터베이스 없는 이전 실행](./benchmarks#history-the-2026-12-13-run-without-a-database)(2026-12-13, 앱 네 개, 다른 작업과 함께 쓰던 Apple M5 한 대, Node.js v24.21.0)에서는 두 빌드가 Node 위의 Nest가 160~194 ms 걸린 데 비해 6~9 ms 만에 준비됐고, 유휴 메모리는 99~107 MiB 대비 3~7 MiB였으며, 초당 요청 처리량은 Node의 0.84~1.55배였습니다. 요청당 가드와 인터셉터가 가장 많은 앱에서는 Node보다 빠르지 않았습니다.
+
+## Nest와 똑같이 보입니다 {#looks-like-nest}
+
+### 그대로인 cats 샘플 {#the-cats-sample-unchanged}
+
+nestjs/nest의 [`sample/01-cats-app`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample/01-cats-app)을 코퍼스 커밋의 모습 그대로 씁니다. `Reflector`로 메타데이터를 읽는 가드, 샘플 자체의 `ParseIntPipe` 클래스, class-validator DTO를 쓰는 전역 `ValidationPipe`, 그리고 `APP_INTERCEPTOR` 두 개가 들어 있습니다.
+
+```ts [sample/01-cats-app/src/cats/cats.controller.ts, lines 9-33]
+@UseGuards(RolesGuard)
+@Controller('cats')
+export class CatsController {
+  constructor(private readonly catsService: CatsService) {}
+
+  @Post()
+  @Roles(['admin'])
+  async create(@Body() createCatDto: CreateCatDto) {
+    this.catsService.create(createCatDto);
+  }
+
+  @Get()
+  async findAll(): Promise<Cat[]> {
+    return this.catsService.findAll();
+  }
+
+  @Get(':id')
+  findOne(
+    @Param('id', new ParseIntPipe())
+    id: number,
+  ) {
+    // Retrieve a Cat instance by ID
+    console.log(id);
+  }
+}
+```
+
+```ts [sample/01-cats-app/src/common/guards/roles.guard.ts, lines 5-21]
+@Injectable()
+export class RolesGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const roles = this.reflector.get(Roles, context.getHandler());
+    if (!roles) {
+      return true;
+    }
+    const request = context.switchToHttp().getRequest();
+    const user = request.user;
+    const hasRole = () =>
+      user.roles.some((role: string) => !!roles.find(item => item === role));
+
+    return user && user.roles && hasRole();
+  }
+}
+```
+
+`nest-ultrafast build --app <sample>`로 빌드해(macOS arm64, Apple M5, 2026-12-14 기준 2,782,960바이트 실행 파일, `--native`로는 1,528,016바이트) 실행하면 실제 앱과 똑같이 응답합니다. 코퍼스는 모드마다 20개 케이스로 실제 Nest와 비교하며 20개 모두 일치합니다(아래에서는 `Date` 헤더를 뺐습니다).
+
+```text
+$ curl -i localhost:3000/cats
+HTTP/1.1 200 OK
+X-Powered-By: Express
+Content-Type: application/json; charset=utf-8
+Content-Length: 11
+Etag: W/"b-EFAlOux7Kcr/ZEgGkn2r+oFAbu4"
+
+{"data":[]}
+
+$ curl localhost:3000/cats/abc
+{"message":"Validation failed","error":"Bad Request","statusCode":400}
+
+$ curl -X POST localhost:3000/cats -H 'content-type: application/json' -d '{"name":"Tom","age":3,"breed":"tabby"}'
+{"message":"Forbidden resource","error":"Forbidden","statusCode":403}
+```
+
+목록은 샘플의 `TransformInterceptor`가 `{ data }`로 감쌉니다. `abc`는 샘플 자체의 파이프에서 실패합니다. 생성 요청이 403인 이유는 샘플이 `request.user`를 설정하지 않아 `RolesGuard`가 모든 `POST`를 거부하기 때문입니다(Nest에서처럼 `ValidationPipe`보다 먼저 실행됩니다). 로깅 인터셉터의 `Before...` / `After... 0ms` 줄은 Node에서처럼 stdout으로 나갑니다.
+
+핸들러가 TypeScript에서 lowering된 프로그램으로, 그리고 그것이 출력하는 Rust로 어떻게 바뀌는지는 [동작 원리](./how-it-works#translate-nest-semantics)에, 빌드가 거부하는 것은 [빌드가 실패할 때](./getting-started#when-the-build-fails)에 있습니다.
+
+## FAQ {#faq}
+
+**기존 `dist/main.js`를 그대로 실행할 수 있나요?**\
+아니요. nest-ultrafast는 JavaScript 엔진이 아닙니다. TypeScript 소스와 그에 대한 타입 체커의 관점을 읽고, 이해하는 것을 자체 프로그램으로 lowering한 뒤, 미리 빌드한 엔진에 붙이거나(기본) Rust로 출력합니다(`--native`). npm 패키지의 코드를 위해 바이너리에 JavaScript 엔진도 넣어야 하는지는 [JS 인터롭 스파이크](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md)가 측정했습니다. 크기나 속도를 대가로 순수 패키지는 실행할 수 있지만 Node의 I/O는 전혀 할 수 없으며, 그것을 다음 마일스톤으로 삼지 말라는 것이 그 권고입니다([로드맵](./roadmap#next)).
+
+**이해하지 못하는 코드는 어떻게 되나요?**\
+위치가 표시된 `NUxxxx` 진단과 함께 빌드가 실패합니다. 조용히 다르게 동작하는 바이너리는 절대 내놓지 않습니다. 런타임이 아직 파싱하지 못하는 몇 가지 요청 형태는 로그를 남기는 500을 받으며, [문서화돼 있습니다](./diagnostics#requests-the-build-cannot-see).
+
+**어떤 버전을 지원하나요?**\
+NestJS 12.6.3(그리고 12.6.2, M16부터 12.5.0)과 Express 5.3.0 위의 `@nestjs/platform-express`, TypeScript 6.0.3, class-validator 0.15.1, class-transformer 0.5.1로 테스트합니다. 0.2.1부터 빌드는 Nest 코어, Express, rxjs, class-validator, class-transformer와 지원하는 각 패키지를 검사하고, 테스트한 버전부터 다음 메이저 전까지(0.x는 다음 마이너 전까지) 받아들입니다. NestJS는 `>=12.5.0 <13.0.0`(M16부터, 0.9.0에서는 `>=12.6.2`), 나머지는 [패키지](./packages#version-policy)에 있는 대로입니다. 매일 실행하는 워크플로가 범위 안의 최신 버전을 차등 테스트합니다. TypeScript는 프론트엔드 자체의 것(6.0.3)이며, 0.3.0부터 TypeScript 5를 쓰는 앱의 tsconfig는 TypeScript 5의 규칙으로 읽습니다([TypeScript 버전](./getting-started#for-nest-developers)). `nest new`의 기본 앱은 `@nestjs/cli` 12.0.15로 확인했습니다. CI는 Node.js 22.24.0에서 실행합니다. 실제 앱 코퍼스 실행은 Node.js 26.13.0을, 벤치마크는 Node.js 26.13.0(2026-12-13 실행은 24.21)을 썼고, 이 페이지의 차등 테스트 수치는 Node.js 26.15.0에서 측정했습니다.
+
+**Rust가 필요한가요?**\
+아니요. `npm i -D nest-ultrafast`가 그 머신용으로 미리 빌드한 CLI와 엔진을 가져오고, 기본 빌드는 앱을 그 엔진에 붙입니다. cargo는 `--native` 빌드에만, 그리고 모든 앱에 대해 필요하며 체크아웃도 필요합니다.
+
+**Windows에서 동작하나요?**\
+M8 기준으로는 아닙니다. 런타임이 아직 그곳의 종료 시그널을 처리하지 않아 `enableShutdownHooks()`가 훅을 절대 실행하지 않기 때문입니다. Linux 패키지가 동작하는 WSL2나 Docker를 쓰세요([Docker](./deployment#docker)).
+
+**더 빠른가요?**\
+[벤치마크](./benchmarks)(Prisma와 TypeORM으로 PostgreSQL을 쓰는 앱 세 개, 머신 한 대)에서 기본 빌드는 Node 위의 Nest보다 약 13배 빨리 준비되고, 유휴 메모리는 약 4.7배, 부하 중 메모리는 8~9배 적게 씁니다. 처리량은 데이터베이스에 묶여 Node의 0.85~1.54배입니다. 데이터베이스 없이(2026-12-13 실행) 재면 0.84~1.55배였고, 요청당 가드와 인터셉터가 가장 많은 앱에서는 Node보다 빠르지 않았습니다. 측정 방법과 그 한계는 [bench/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md)에 있습니다.
+
+**NestJS와 관련이 있나요?**\
+아니요. 독립 프로젝트입니다. [상표](https://github.com/junjuny0227/nest-ultrafast/blob/main/README.md#trademarks)를 참고하세요.
+
+**라이선스는 무엇인가요?**\
+Apache License 2.0입니다. [라이선스](https://github.com/junjuny0227/nest-ultrafast/blob/main/LICENSE)를 참고하세요.
 
 ## 다음으로 볼 곳 {#where-to-go-next}
 
@@ -61,5 +164,6 @@ macOS arm64에서 바이너리 크기는 엔진 모드에서 약 2.8MB, `--nativ
   <a class="nu-card" href="./getting-started.html"><strong>시작하기</strong><span>nest-ultrafast를 devDependency로 설치하고, Nest 앱을 검사·빌드하고, 바이너리를 실행합니다.</span></a>
   <a class="nu-card" href="./overview/controllers.html"><strong>개요</strong><span>컨트롤러, 프로바이더, 모듈, 파이프, 가드, 인터셉터: 무엇이 번역되고 무엇이 빌드를 실패시키는지.</span></a>
   <a class="nu-card" href="./how-it-works.html"><strong>동작 원리</strong><span>프론트엔드, JSON IR, 번역기, 런타임, 그리고 계층을 이렇게 나눈 이유.</span></a>
+  <a class="nu-card" href="./features.html"><strong>지원 기능</strong><span>번역되는 모든 것을 주제별로, 그것을 가져온 릴리스와 함께.</span></a>
   <a class="nu-card" href="./diagnostics.html"><strong>진단 코드</strong><span>모든 <code>NUxxxx</code> 코드와 실제 컴파일러 출력.</span></a>
 </div>
