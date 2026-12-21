@@ -15,12 +15,18 @@
 // reproduce there (`dest`, `storage`, `fileFilter`, a `limits` function) stops the
 // application at startup with the reason; written in an interceptor's own options it
 // fails the build here.
+//
+// Below @nestjs/platform-express 12.5.0 (../versions.mjs `FIXED_IN.multerUploads`) the
+// interceptors answer uploads differently (Nest's wrapper changed in 12.0.4, 12.1.0,
+// 12.1.1, 12.2.0, 12.3.0, 12.4.2 and 12.5.0, and multer 2.2.0 to 2.4.0 runs before
+// 12.3.0): every form of this module is refused there by `refusedBefore`, naming both
+// releases (collect.mjs `refusedRelease`), while the version range stays 12.5.0's.
 
 import ts from 'typescript';
 
 import { compileExpression } from '../handler.mjs';
 import { packageExport } from '../symbols.mjs';
-import { installedBefore } from '../versions.mjs';
+import { FIXED_IN, installedBefore } from '../versions.mjs';
 import { Problem, followConst, literal, objectEntries, unwrap } from './values.mjs';
 
 const SPECIFIER = '@nestjs/platform-express';
@@ -56,6 +62,12 @@ export default {
     ['media-typer', '>=0.3.0 <0.4.0'],
   ],
   help,
+  // Under an older installed release, inside Nest's own range: refused naming both
+  // releases (the form scripts/ci/drift.mjs leaves out at the floors).
+  refusedBefore: {
+    ...FIXED_IN.multerUploads,
+    why: "answers file uploads with other error messages and limits (Nest's multer interceptors changed up to 12.5.0, and it runs multer 2.2.0 to 2.4.0 before 12.3.0)",
+  },
   modules: {
     MulterModule: { register: readRegister, registerAsync: readRegisterAsync },
   },

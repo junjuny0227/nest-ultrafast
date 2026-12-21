@@ -30,9 +30,9 @@ import {
 } from './handler.mjs';
 import { LoadOrder } from './loadorder.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
-import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
+import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { CLASS_SERIALIZER, FILE_TYPE_HELP, NEST_HELP, VALIDATION_PIPE, checkVersions, packageDirOf } from './versions.mjs';
+import { CLASS_SERIALIZER, FILE_TYPE_HELP, NEST_HELP, VALIDATION_PIPE, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
 
 const ROUTE_DECORATORS = new Map([
   ['Get', 'GET'],
@@ -290,6 +290,7 @@ class AppReader {
         // A supported package's module class imported as it is (`imports: [ConfigModule]`):
         // one module, however often it is imported.
         const owner = ts.isIdentifier(node) || ts.isPropertyAccessExpression(node) ? classDeclarationOf(this.checker, node) : null;
+        if (owner && isFromPackage(owner) && refusedRelease(bag, node, owner, `\`${owner.name.text}\``)) return;
         const record = owner && isFromPackage(owner) ? readPackageStaticModule(bag, node, owner) : undefined;
         if (record === null) return;
         if (record) {
@@ -417,6 +418,7 @@ class AppReader {
       // A supported package's module: its package module reads the call.
       // A package's `registerAsync()` makes an options provider and imports modules the
       // way the application's own providers and imports are read.
+      if (refusedRelease(bag, call, owner, `\`${owner.name.text}.${callee.name.text}()\``)) return null;
       const hooks = { factoryProvider: (token, fn, list, source) => this.factoryProvider(host, token, fn, list, [], source) };
       const record = readPackageModule(this.project, bag, call, owner, callee.name.text, hooks);
       if (record) return { call, declaration: owner, package: record };
@@ -1263,8 +1265,8 @@ class AppReader {
           bag.at(at, code, message, { help: PARSE_FILE_HELP });
           return null;
         },
-        (at, message) => {
-          bag.at(at, Code.PACKAGE, message, { help: FILE_TYPE_HELP });
+        (at, message, help = FILE_TYPE_HELP) => {
+          bag.at(at, Code.PACKAGE, message, { help });
           return null;
         },
       );
@@ -1277,6 +1279,8 @@ class AppReader {
     // the class it is, one per name (`AuthGuard()` memoizes it).
     if (ts.isCallExpression(node)) {
       // An interceptor class a package makes per call (`FileInterceptor('file')`).
+      const factory = resolveSymbol(checker, unwrapExpression(node.expression))?.declarations?.[0];
+      if (factory && refusedRelease(bag, node, factory, `\`${unwrapExpression(node.expression).getText()}()\``)) return null;
       const made = readPackageEnhancerFactory(this.project, bag, node, kind, { instanceOnly });
       if (made !== undefined) return made;
       const base = readPackageBase(this.project, bag, node);
@@ -1780,6 +1784,23 @@ class AppReader {
 }
 
 /** The `Logger` class of @nestjs/common that `node` names, or null. */
+/**
+ * Whether `declaration` (a module class or an export of a registered package) comes from
+ * a release before the one its package module reads from (`refusedBefore`, a
+ * versions.mjs `FIXED_IN` entry of that package with `why`): then the form `what` at
+ * `node` is reported naming both releases (`<package> <installed>, before <fix>,`, the
+ * text scripts/ci/drift.mjs leaves the floors' apps out by), before the version range
+ * would refuse the release without them.
+ */
+function refusedRelease(bag, node, declaration, what) {
+  const found = packageOf(declaration);
+  const fixed = found?.pkg.refusedBefore;
+  const older = fixed ? installedBefore(found.dir, fixed.version) : null;
+  if (!older) return false;
+  bag.at(node, Code.PACKAGE, `${what} of ${fixed.specifier} ${older}, before ${fixed.version}, ${fixed.why}, which nest-ultrafast does not reproduce: update ${fixed.specifier} to ${fixed.version} or later`, { help: found.pkg.help });
+  return true;
+}
+
 function nestLoggerClass(checker, node) {
   node = unwrapExpression(node);
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isQualifiedName(node)) return null;

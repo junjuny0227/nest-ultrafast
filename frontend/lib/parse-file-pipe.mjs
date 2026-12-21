@@ -7,12 +7,18 @@
 // parse_file.rs; without `skipMagicNumbersValidation` it detects the type from the
 // file's bytes with the runtime's port of file-type, packages/file_type). The options
 // are read as literals.
+//
+// Below @nestjs/common 12.5.0 (versions.mjs `FIXED_IN.parseFilePipe`) every form is
+// refused, naming both releases: the pipe changed in 12.0.2 and 12.5.0 (12.5.0 validates
+// a list of files one at a time, up to the first that fails), `FileTypeValidator` in
+// 12.1.3, 12.2.0 and 12.3.0, and the file-type release it detects types with is 22.3.0
+// only from 12.3.3 on (`FIXED_IN.fileTypeDetection`, which this refusal includes).
 
 import ts from 'typescript';
 
 import { constantStatus } from './handler.mjs';
 import { packageExport } from './symbols.mjs';
-import { FILE_TYPE_VALIDATOR, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
+import { FILE_TYPE_VALIDATOR, FIXED_IN, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
 import { resolveSymbol } from './symbols.mjs';
 import { Problem, followConst, literal, objectEntries, unwrap } from './packages/values.mjs';
 
@@ -21,6 +27,8 @@ const HTTP_ERROR_BY_CODE = new Set([400, 401, 403, 404, 405, 406, 408, 409, 410,
 
 export const PARSE_FILE_HELP =
   'nest-ultrafast reads `new ParseFilePipe({ validators, fileIsRequired, errorHttpStatusCode })`, `ParseFilePipe` by itself and `new ParseFilePipeBuilder().addMaxSizeValidator({ ... }).addFileTypeValidator({ ... }).build({ ... })`, with `MaxFileSizeValidator({ maxSize, message, errorMessage })` and `FileTypeValidator({ fileType, skipMagicNumbersValidation, fallbackToMimetype, overrideMimeType, errorMessage })` as literals';
+
+const RELEASE_HELP = `nest-ultrafast reproduces \`ParseFilePipe\`, \`ParseFilePipeBuilder\` and their validators as ${FIXED_IN.parseFilePipe.specifier} ${FIXED_IN.parseFilePipe.version} and later run them`;
 
 function common(checker, node) {
   return packageExport(checker, node, ['@nestjs/common']);
@@ -38,8 +46,19 @@ function from1270(checker, node) {
 }
 
 /**
+ * Null after refusing `what` at `node` when the @nestjs/common that declares `reference`
+ * is a release before `FIXED_IN.parseFilePipe`, else undefined.
+ */
+function refusedRelease(checker, reference, node, what, failPackage) {
+  const fixed = FIXED_IN.parseFilePipe;
+  const older = installedBefore(commonDir(checker, reference), fixed.version);
+  if (!older) return undefined;
+  return failPackage(node, `\`${what}\` of ${fixed.specifier} ${older}, before ${fixed.version}, validates uploaded files with other code (its file pipe and validators changed up to ${fixed.version}, and it detects types with another file-type release before 12.3.3), which nest-ultrafast does not reproduce: update ${fixed.specifier} to ${fixed.version} or later`, RELEASE_HELP);
+}
+
+/**
  * `node` as `ParseFilePipe`: the IR enhancer, null after `fail(node, message)` (or
- * `failPackage(node, message)` for what the installed packages do not allow), or
+ * `failPackage(node, message, help?)` for what the installed packages do not allow), or
  * undefined when it is none of its forms.
  */
 export function readParseFilePipe(project, node, fail, failPackage) {
@@ -47,9 +66,11 @@ export function readParseFilePipe(project, node, fail, failPackage) {
   node = unwrap(node);
   // `ParseFilePipe`: created by Nest with options `{}`.
   if (ts.isIdentifier(node) && common(checker, node)?.name === 'ParseFilePipe') {
+    if (refusedRelease(checker, node, node, 'ParseFilePipe', failPackage) === null) return null;
     return { kind: 'parseFilePipe', options: { validators: [], from1270: from1270(checker, node) } };
   }
   if (ts.isNewExpression(node) && common(checker, node.expression)?.name === 'ParseFilePipe') {
+    if (refusedRelease(checker, node.expression, node.expression, 'ParseFilePipe', failPackage) === null) return null;
     const [arg, ...rest] = node.arguments ?? [];
     if (rest.length > 0) return fail(rest[0], '`new ParseFilePipe()` takes one options object');
     const options = readOptions(project, arg, fail, true, failPackage);
@@ -65,6 +86,7 @@ export function readParseFilePipe(project, node, fail, failPackage) {
       at = unwrap(callee.expression);
     }
     if (!ts.isNewExpression(at) || common(checker, at.expression)?.name !== 'ParseFilePipeBuilder') return undefined;
+    if (refusedRelease(checker, at.expression, at.expression, 'ParseFilePipeBuilder', failPackage) === null) return null;
     if ((at.arguments ?? []).length > 0) return fail(at.arguments[0], '`new ParseFilePipeBuilder()` takes no arguments');
     const last = chain.pop();
     if (!last || last.method !== 'build') return fail(node, '`ParseFilePipeBuilder` makes a pipe with `.build()` here');
