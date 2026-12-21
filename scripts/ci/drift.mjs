@@ -133,6 +133,11 @@ const LEFT_OUT = [
   // ParseUUIDPipe's `version` is `'3' | '4' | '5' | '7'` before 12.1.2 (TS2322 on
   // `version: 7` and `'all'`); params-custom keeps every option the older types have.
   { app: 'params-uuid', specifier: '@nestjs/common', version: '12.1.2', reason: 'its options are not in @nestjs/common <12.1.2 types' },
+  // Below 12.2.0, Logger.error(msg, e.stack) of a multi-line message prints V8's stack
+  // frames as the context (GET /log/lines); the binary refuses that request at run time
+  // (500 + a nest-ultrafast line), which a build-time check cannot leave out. The app's
+  // other requests are checked at the floor by hand in each milestone's verify node.
+  { app: 'caught-errors', specifier: '@nestjs/common', version: '12.2.0', reason: 'GET /log/lines is refused at run time below @nestjs/common 12.2.0 (V8 stack frames printed as the context)' },
 ];
 
 /**
