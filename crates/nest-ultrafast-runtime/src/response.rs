@@ -10,17 +10,23 @@
 //! `res.sendStatus()`. The methods follow `express/lib/response.js` 5.x, Node's
 //! `ServerResponse` (`setHeader`, `end`) and the packages Express uses (`cookie` 0.7,
 //! `content-type` 2.1, `negotiator` 1.1 through `accepts` 2, `vary`, `encodeurl`).
+//! Below express 5.3.0 (`@nestjs/platform-express` before 12.2.0 installs express 5.2.1,
+//! [`releases::Releases::express_53`] `false`) `res.send()` and `res.redirect()` answer
+//! as express 5.2.1 does: a string's Content-Type through content-type 1.0.5
+//! ([`content_type_105`]), `setCharset` for a `null` body too, a Content-Length beside a
+//! Transfer-Encoding, and a redirect's HTML body as one `<p>`.
 //! Values that come from `mime-types`/`statuses` (a `Content-Type` a handler sets, a
 //! status text) are worked out by the frontend from the application's own packages.
 
 use std::sync::Arc;
 
 use crate::{
-    dispatch,
+    content_type_105, dispatch,
     exception::Thrown,
     express::{self, Outgoing, RequestHead},
     js::{self, JsString, Object, Value, json},
     log::{self, Level},
+    releases,
     request::Request,
 };
 
@@ -137,13 +143,22 @@ fn end(out: &Out, request: &RequestHead, chunk: Option<Vec<u8>>) -> Outgoing {
 
 /// `res.send(body)` of Express 5 for a string, `null` or `undefined`.
 fn send(out: &mut Out, request: &RequestHead, body: Body) -> Result<Outgoing, Thrown> {
+    let express_53 = releases::get().express_53;
     let chunk = match body {
-        Body::Text(text) => {
+        Body::Text(text) if express_53 => {
             let content_type = match out.get_one("Content-Type") {
                 Some(given) => express_content_type(&set_charset(&given)?),
                 None => express::TEXT_HTML.to_owned(),
             };
             out.set_one("Content-Type", content_type);
+            Some(text.to_utf8())
+        }
+        Body::Text(text) => {
+            if !out.has("Content-Type") {
+                // `this.type('html')`
+                out.set_one("Content-Type", express::TEXT_HTML.to_owned());
+            }
+            set_charset_521(out)?;
             Some(text.to_utf8())
         }
         Body::Bytes(bytes) => {
@@ -153,12 +168,19 @@ fn send(out: &mut Out, request: &RequestHead, body: Body) -> Result<Outgoing, Th
             }
             Some(bytes)
         }
-        Body::Null => Some(Vec::new()),
+        Body::Null => {
+            // express 5.2.1 makes `null` the string `''` before it reflects the charset.
+            if !express_53 {
+                set_charset_521(out)?;
+            }
+            Some(Vec::new())
+        }
         Body::Undefined => None,
     };
     let generate_etag = !out.has("ETag");
     if let Some(chunk) = &chunk {
-        if !out.has("Transfer-Encoding") {
+        // express 5.3.0 leaves Content-Length out beside a Transfer-Encoding.
+        if !express_53 || !out.has("Transfer-Encoding") {
             out.set_one("Content-Length", chunk.len().to_string());
         }
         if generate_etag {
@@ -562,10 +584,14 @@ pub fn redirect(res: &Value, status: u16, text: &str, url: &Value) -> Result<Val
             }
             Some(true) => {
                 out.set_one("Content-Type", express::TEXT_HTML.to_owned());
-                format!(
-                    "<!DOCTYPE html><head><title>{text}</title></head><body><p>{text}. Redirecting to {}</p></body>",
-                    express::escape_html(&address)
-                )
+                let address = express::escape_html(&address);
+                if releases::get().express_53 {
+                    format!(
+                        "<!DOCTYPE html><head><title>{text}</title></head><body><p>{text}. Redirecting to {address}</p></body>"
+                    )
+                } else {
+                    format!("<p>{text}. Redirecting to {address}</p>")
+                }
             }
             None => String::new(),
         };
@@ -968,6 +994,18 @@ fn set_charset(content_type: &str) -> Result<String, Thrown> {
     Ok(out)
 }
 
+/// express 5.2.1's `res.send()` of a string: `if (typeof type === 'string')
+/// this.set('Content-Type', setCharset(type, 'utf-8'))`, with content-type 1.0.5, whose
+/// `TypeError` leaves `res.send()`.
+fn set_charset_521(out: &mut Out) -> Result<(), Thrown> {
+    if let Some(given) = out.get_one("Content-Type") {
+        let formatted = content_type_105::set_charset(&given, "utf-8")
+            .map_err(|error| Thrown::exact_error(format!("TypeError: {}", error.0)))?;
+        out.set_one("Content-Type", express_content_type(&formatted));
+    }
+    Ok(())
+}
+
 /// `res.set('Content-Type', value)` applies `mime.contentType(value)`: a value that
 /// already names a charset stays; `setCharset()` always names one, and only its
 /// empty result is no type (`false`).
@@ -1079,5 +1117,85 @@ mod tests {
         assert!(set_charset("nonsense").is_err());
         assert_eq!(parse_float(" 0.5x"), 0.5);
         assert!(parse_float("x").is_nan());
+    }
+
+    const EXPRESS_521: releases::Releases = releases::Releases {
+        express_53: false,
+        ..releases::Releases::LATEST
+    };
+
+    /// `res.send(body)` on a response with `headers`: the headers sent, or the error.
+    fn sent(headers: &[(&str, &str)], body: Body) -> Result<Vec<(String, String)>, String> {
+        let mut out = Out {
+            status: 200,
+            headers: headers
+                .iter()
+                .map(|(n, v)| ((*n).to_owned(), vec![(*v).to_owned()]))
+                .collect(),
+        };
+        match send(&mut out, &head("GET", None), body) {
+            Ok(outgoing) => Ok(outgoing.headers),
+            Err(Thrown::Error(error)) => {
+                assert!(error.is_exact(), "{}", error.text());
+                Err(error.text().to_owned())
+            }
+            Err(other) => panic!("{other:?}"),
+        }
+    }
+
+    fn header(headers: &[(String, String)], name: &str) -> Option<String> {
+        headers
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn express_521_formats_the_charset_with_content_type_105() {
+        let text = || Body::Text(JsString::from("x"));
+        let csv = [("Content-Type", "text/csv; header=present")];
+        let ours = releases::with(EXPRESS_521, || sent(&csv, text())).unwrap();
+        assert_eq!(
+            header(&ours, "content-type").unwrap(),
+            "text/csv; charset=utf-8; header=present"
+        );
+        let newest = sent(&csv, text()).unwrap();
+        assert_eq!(
+            header(&newest, "content-type").unwrap(),
+            "text/csv; header=present; charset=utf-8"
+        );
+        // content-type 1.0.5 throws where 2.x quotes.
+        let odd = [("Content-Type", "text/plain; a=b?c")];
+        assert_eq!(
+            releases::with(EXPRESS_521, || sent(&odd, text())),
+            Err("TypeError: invalid parameter format".to_owned())
+        );
+        assert_eq!(
+            header(&sent(&odd, text()).unwrap(), "content-type").unwrap(),
+            "text/plain; a=\"b?c\"; charset=utf-8"
+        );
+        // No type: `this.type('html')` in both.
+        let html = releases::with(EXPRESS_521, || sent(&[], text())).unwrap();
+        assert_eq!(header(&html, "content-type").unwrap(), express::TEXT_HTML);
+    }
+
+    #[test]
+    fn express_521_reflects_the_charset_for_null_and_keeps_length_beside_transfer_encoding() {
+        let typed = [("Content-Type", "text/plain; a=b")];
+        let ours = releases::with(EXPRESS_521, || sent(&typed, Body::Null)).unwrap();
+        assert_eq!(
+            header(&ours, "content-type").unwrap(),
+            "text/plain; a=b; charset=utf-8"
+        );
+        let newest = sent(&typed, Body::Null).unwrap();
+        assert_eq!(header(&newest, "content-type").unwrap(), "text/plain; a=b");
+        let chunked = [("Transfer-Encoding", "chunked")];
+        let text = || Body::Text(JsString::from("abc"));
+        let ours = releases::with(EXPRESS_521, || sent(&chunked, text())).unwrap();
+        assert_eq!(header(&ours, "content-length").as_deref(), Some("3"));
+        assert_eq!(
+            header(&sent(&chunked, text()).unwrap(), "content-length"),
+            None
+        );
     }
 }
