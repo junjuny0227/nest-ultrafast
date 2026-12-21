@@ -515,7 +515,7 @@ mod tests {
         type Case<'a> = (&'a str, Option<(&'a str, Option<&'a str>)>);
         let cases: [Case; 9] = [
             (
-                "@nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0",
+                "@nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.0.0 <13.0.0",
                 Some(("@nestjs/core", Some("13.0.0"))),
             ),
             (

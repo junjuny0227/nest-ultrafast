@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 30;
+pub const IR_VERSION: u32 = 31;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -228,6 +228,10 @@ pub struct Bootstrap {
     /// `serveFiles()` (12.7.0 and later): [`nest_ultrafast_lir::Bootstrap::serve_files`].
     #[serde(default)]
     pub serve_files: bool,
+    /// The installed Nest's releases (M18, `frontend/lib/versions.mjs` `releasesOf`): a
+    /// switch the frontend leaves out is `true`.
+    #[serde(default)]
+    pub releases: nest_ultrafast_lir::Releases,
     /// `SwaggerModule.createDocument()` and `setup()`, as the build computed them.
     #[serde(default)]
     pub swagger: Option<Swagger>,

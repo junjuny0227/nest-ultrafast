@@ -20,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /** NestJS itself. Nest loads `@nestjs/common` and `@nestjs/platform-express` from `@nestjs/core`. */
-const NEST = '>=12.5.0 <13.0.0';
+const NEST = '>=12.0.0 <13.0.0';
 
 /**
  * Releases inside a supported range that changed what an application in the subset
@@ -74,6 +74,20 @@ export const FIXED_IN = {
   // throttler.guard.js `onModuleInit`: an empty throttler list logs `WARN
   // [ThrottlerGuard] No throttlers are configured, so no request is limited. ...`.
   throttlerEmptyList: { specifier: '@nestjs/throttler', version: '6.7.1' },
+  // M18 (Nest core from 12.0.0): file uploads below 12.5.0 stay refused. multer 2.2.0,
+  // 2.3.0 and 2.4.0 (pinned by @nestjs/platform-express 12.0.0, 12.0.2 and 12.0.3) and
+  // Nest's wrapper of it (multer.utils.js, the interceptors) answer differently: other
+  // messages (`Unexpected field`), other limits (a file of exactly `fileSize` is a 413).
+  // packages/multer.mjs refuses `FileInterceptor` & co. and `MulterModule`.
+  multerUploads: { specifier: '@nestjs/platform-express', version: '12.5.0' },
+  // pipes/file/parse-file.pipe.js (12.0.2, 12.5.0) and its validators
+  // (file-type.validator.js 12.1.3, 12.2.0, 12.3.0): parse-file-pipe.mjs refuses
+  // `ParseFilePipe` and its validators below it.
+  parseFilePipe: { specifier: '@nestjs/common', version: '12.5.0' },
+  // `FileTypeValidator`'s byte detection: @nestjs/common pins file-type exactly, 22.3.0
+  // from 12.3.3 on (22.0.2, 22.1.0, 22.1.1 and 22.2.0 before, each detecting other
+  // types), which is the one the runtime ports (`FILE_TYPE_VALIDATOR`).
+  fileTypeDetection: { specifier: '@nestjs/common', version: '12.3.3' },
 };
 
 /**
@@ -98,7 +112,97 @@ export const MODELLED_IN = {
   // throttler.service.js `increment`: an expired block is reset before the hit is
   // recorded (after it before, which differs for `limit: 0`).
   throttlerBlockOrder: { specifier: '@nestjs/throttler', version: '6.8.0' },
+  // M18, Nest core below 12.5.0: the switches of the `releases` record (`RELEASES`,
+  // `releasesOf`), each true when every package it names (`specifier`, and `also`) is
+  // installed at the fixing release or later. The runtime reads them
+  // (crates/nest-ultrafast-runtime/src/releases.rs) and never a version.
+  //
+  // R1 adapters/express-adapter.js `setNotFoundHandler()` mounts Nest's 404 handler under
+  // the prefix normalized (`normalizePrefix()`: `/api`); before, as written, and
+  // `app.use('api', ...)` never matches: an unmatched request under a prefix without a
+  // leading slash gets Express's HTML 404.
+  prefixNotFound: { specifier: '@nestjs/platform-express', version: '12.0.2' },
+  // R2 router/routes-resolver.js `getExcludedRoutePaths()` hands the excluded paths to
+  // the adapter, whose `setNotFoundHandler()` mounts the 404 handler on each: before
+  // (in either package), an excluded path no route matches gets Express's HTML 404.
+  excludedNotFound: { specifier: '@nestjs/core', also: ['@nestjs/platform-express'], version: '12.1.3' },
+  // R3 exceptions/*.exception.js: the built-in subclasses of `HttpException` pass
+  // `errorCode` of their options to `createBody()`; before, the body has none.
+  builtinErrorCode: { specifier: '@nestjs/common', version: '12.0.2' },
+  // R4 pipes/parse-uuid.pipe.js: `version: '3'` requires the RFC variant `[89AB]`.
+  uuidV3Variant: { specifier: '@nestjs/common', version: '12.0.2' },
+  // R4 pipes/parse-uuid.pipe.js: `'all'` (the default) is a v1-v8 UUID with the RFC
+  // variant, or the nil or max UUID; before, any 8-4-4-4-12 hexadecimal string.
+  uuidAll: { specifier: '@nestjs/common', version: '12.0.3' },
+  // R5-R7 services/console-logger.service.js, logger.service.js: `fatal` goes to stderr
+  // with its stack read (before: stdout, like `log`), `NEST_LOG_LEVEL` sets the default
+  // levels (before: ignored), and a `Logger` follows levels set after its first use.
+  consoleLogger1211: { specifier: '@nestjs/common', version: '12.1.1' },
+  // R8 services/console-logger.service.js: how `error(message, x)` tells a stack from a
+  // context (one argument first, an `undefined` second argument, the stack regex).
+  loggerArgs: { specifier: '@nestjs/common', version: '12.2.0' },
+  // R9 utils/strip-proto-keys.util.js: a `constructor` key with a falsy value is stripped
+  // from a `ValidationPipe` body too (before, it survives).
+  stripFalsyConstructor: { specifier: '@nestjs/common', version: '12.2.0' },
+  // R10 express 5.3.0 (@nestjs/platform-express 12.2.0 and later pin it; read from express
+  // itself, as overrides can mix): `res.redirect()`'s HTML document, `res.send()`'s
+  // Content-Type through content-type 2 (1.0.5: `charset` first, and throws for types 2.x
+  // takes), and no Content-Length beside a Transfer-Encoding.
+  express53: { specifier: 'express', version: '5.3.0' },
+  // R11 injector/injector.js: a provider's hierarchy level counts its property-injected
+  // dependencies too (`Math.max(depth, propertiesDepth) + 1`), which orders the hooks.
+  propertyHierarchy: { specifier: '@nestjs/core', version: '12.4.1' },
+  // R12 nest-application(-context).js `init()`: a failed `init()` flushes the lines
+  // `bufferLogs` kept (before, they are lost).
+  flushOnInitFailure: { specifier: '@nestjs/core', version: '12.1.3' },
+  // R13 nest-application.js `init()` flushes the buffered lines (before, only the
+  // callback of the server's `listen()` did): an application logger that throws while
+  // they are replayed makes `app.listen()` reject; before, the throw is uncaught in the
+  // listen callback. Probed (M18 n0) with difftest/apps/bootstrap-app-logger and
+  // `THROW_ON`: no `listen failed:` line at 12.0.2 and 12.1.0, one at 12.1.1-12.1.3.
+  listenFlush: { specifier: '@nestjs/core', version: '12.1.1' },
 };
+
+/** The switches of the `releases` record, in the order of the runtime's `Releases`. */
+export const RELEASES = [
+  'prefixNotFound',
+  'excludedNotFound',
+  'builtinErrorCode',
+  'uuidV3Variant',
+  'uuidAll',
+  'consoleLogger1211',
+  'loggerArgs',
+  'stripFalsyConstructor',
+  'express53',
+  'propertyHierarchy',
+  'flushOnInitFailure',
+  'listenFlush',
+];
+
+/**
+ * The `releases` record (IR `program.bootstrap.releases`) of the Nest core installed in
+ * `coreDir` (where `NestFactory` is declared): each switch of `RELEASES` is true when
+ * every package it names is installed at its fixing release or later, `@nestjs/common`
+ * and `@nestjs/platform-express` resolved from `@nestjs/core` and express from
+ * `@nestjs/platform-express`, as Nest loads them. A package that is not readable counts
+ * as fixed: the version policy reports it.
+ */
+export function releasesOf(coreDir) {
+  const from = (start, name) => (start ? resolvePackageDir(realDir(start), name) : null);
+  const platform = from(coreDir, '@nestjs/platform-express');
+  const dirs = new Map([
+    ['@nestjs/core', coreDir],
+    ['@nestjs/common', from(coreDir, '@nestjs/common')],
+    ['@nestjs/platform-express', platform],
+    ['express', from(platform, 'express')],
+  ]);
+  return Object.fromEntries(
+    RELEASES.map((name) => {
+      const { specifier, also = [], version } = MODELLED_IN[name];
+      return [name, [specifier, ...also].every((pkg) => !installedBefore(dirs.get(pkg) ?? null, version))];
+    }),
+  );
+}
 
 /**
  * Nest core as a spec like a package's (packages/index.mjs): `@nestjs/core` where
@@ -112,7 +216,7 @@ export const NEST_CORE = {
   runtime: [
     ['@nestjs/common', NEST, '@nestjs/core'],
     ['@nestjs/platform-express', NEST, '@nestjs/core'],
-    ['express', '>=5.3.0 <6.0.0', '@nestjs/platform-express'],
+    ['express', '>=5.2.1 <6.0.0', '@nestjs/platform-express'],
     // Observables in interceptors and handlers run on the runtime's own port (js/rx.rs).
     ['rxjs', '>=7.8.2 <8.0.0', '@nestjs/core'],
   ],
@@ -134,9 +238,9 @@ export const VALIDATION_PIPE = {
 /**
  * What `FileTypeValidator` loads from `@nestjs/common` when it reads a file's bytes
  * (without `skipMagicNumbersValidation`): file-type's `fileTypeFromBuffer()`, ported to
- * the runtime (packages/file_type). Every supported @nestjs/common pins file-type
- * exactly, and each of its minors changes what it detects, so it is supported at that
- * one version (docs/architecture.md#version-policy); the packages it reads the bytes
+ * the runtime (packages/file_type). @nestjs/common pins file-type exactly (22.3.0 from
+ * 12.3.3 on, `FIXED_IN.fileTypeDetection`), and each of its minors changes what it
+ * detects, so it is supported at that one version (docs/architecture.md#version-policy); the packages it reads the bytes
  * with float under its carets and take the usual ranges.
  */
 export const FILE_TYPE_VALIDATOR = {
@@ -152,7 +256,7 @@ export const FILE_TYPE_VALIDATOR = {
 };
 
 export const FILE_TYPE_HELP =
-  "nest-ultrafast's `FileTypeValidator` detects a file's type as file-type 22.3.0 does (the version every supported @nestjs/common pins), read with strtok3 >=10.8.0 <11.0.0, token-types >=6.2.0 <7.0.0, @borewit/text-codec >=0.2.3 <0.3.0, @tokenizer/inflate >=0.6.1 <0.7.0 and uint8array-extras >=1.6.0 <2.0.0: the versions it was tested against";
+  "nest-ultrafast's `FileTypeValidator` detects a file's type as file-type 22.3.0 does (the version @nestjs/common 12.3.3 and later pin), read with strtok3 >=10.8.0 <11.0.0, token-types >=6.2.0 <7.0.0, @borewit/text-codec >=0.2.3 <0.3.0, @tokenizer/inflate >=0.6.1 <0.7.0 and uint8array-extras >=1.6.0 <2.0.0: the versions it was tested against";
 
 /** What `ClassSerializerInterceptor` loads: class-transformer's `classToPlain`. */
 export const CLASS_SERIALIZER = {
@@ -160,7 +264,7 @@ export const CLASS_SERIALIZER = {
   runtime: [['class-transformer', '>=0.5.1 <0.6.0', '@nestjs/common']],
 };
 
-export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
+export const NEST_HELP = `nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) ${NEST} on express >=5.2.1 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)`;
 
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 
@@ -246,6 +350,17 @@ export function resolvePackageDir(dir, name) {
     }
     if (path.dirname(current) === current) return null;
   }
+}
+
+/**
+ * The real directory of the package `name` as Node loads it from code in the directory
+ * `from`, or null: a `node_modules` walk, never `require.resolve('<name>/package.json')`,
+ * which goes through the package's `exports` (@nestjs/* list `./package.json` there only
+ * from 12.2.0; before, `./*` maps it to a `package.json.js` that does not exist).
+ */
+export function loadedPackageDir(from, name) {
+  const found = resolvePackageDir(realDir(from), name);
+  return found && realDir(found);
 }
 
 /**

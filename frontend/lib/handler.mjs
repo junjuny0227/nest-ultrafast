@@ -44,6 +44,7 @@ import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin3
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
+import { loadedPackageDir } from './versions.mjs';
 
 /**
  * Property names that some value a method can hold inherits (`toString`,
@@ -177,9 +178,11 @@ const expressCache = new Map();
 function expressPackages(fileName) {
   const dir = path.dirname(fileName);
   if (!expressCache.has(dir)) {
-    const platform = createRequire(fileName).resolve('@nestjs/platform-express/package.json');
-    const express = createRequire(platform).resolve('express/package.json');
-    const load = createRequire(express);
+    // Not through `exports` (versions.mjs `loadedPackageDir`).
+    const platform = loadedPackageDir(dir, '@nestjs/platform-express');
+    const express = platform && loadedPackageDir(platform, 'express');
+    if (!express) throw new Error(`\`express\` is not installed where @nestjs/platform-express would load it from ${dir}`);
+    const load = createRequire(path.join(express, 'package.json'));
     expressCache.set(dir, { mime: load('mime-types'), statuses: load('statuses') });
   }
   return expressCache.get(dir);

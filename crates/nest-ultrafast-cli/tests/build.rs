@@ -69,7 +69,7 @@ fn emit_prints_ir_and_generated_rust() {
         app.to_str().unwrap(),
     ]);
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":30"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":31"), "{stdout}");
     assert!(
         stdout.contains("fn get_hello(self: &Arc<Self>) -> Outcome {"),
         "{stdout}"
@@ -203,7 +203,7 @@ fn emit_translates_guards_interceptors_and_validation() {
     ]);
     assert!(success, "{stderr}");
     for expected in [
-        "\"irVersion\":30",
+        "\"irVersion\":31",
         "container.instance::<AppGuard>(1, 3, di::Role::Enhancer)",
         "container.instance::<OuterInterceptor>(1, 4, di::Role::Enhancer)",
         ": pipeline::Pipe = validation::validation_pipe(",
@@ -1556,12 +1556,12 @@ fn nest_core_needs_a_tested_version() {
         files.extend_from_slice(extra);
         scratch_app(name, &files)
     };
-    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.5.0 <13.0.0 on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0";
+    let help = "help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.0.0 <13.0.0 on express >=5.2.1 <6.0.0 and rxjs >=7.8.2 <8.0.0";
     for version in [
-        "12.4.9",
+        "11.2.14",
         "13.0.0",
         "13.0.0-beta.1",
-        "12.5.0-rc.1",
+        "12.0.0-alpha.7",
         "12.7.0-rc.1",
     ] {
         let core = package_json("@nestjs/core", version);
@@ -1576,7 +1576,7 @@ fn nest_core_needs_a_tested_version() {
             "NU0010",
             &[(
                 &format!(
-                    "@nestjs/core {version} is installed; nest-ultrafast supports >=12.5.0 <13.0.0"
+                    "@nestjs/core {version} is installed; nest-ultrafast supports >=12.0.0 <13.0.0"
                 ),
                 "src/main.ts:5:21",
             )],
@@ -1584,7 +1584,7 @@ fn nest_core_needs_a_tested_version() {
         assert!(stderr.contains(help), "{stderr}");
     }
 
-    for version in ["12.5.0", "12.6.2", "12.9.9"] {
+    for version in ["12.0.0", "12.0.1", "12.4.2", "12.5.0", "12.6.2", "12.9.9"] {
         let core = package_json("@nestjs/core", version);
         let newer = app(
             &format!("nest-core-{version}"),
@@ -1594,34 +1594,46 @@ fn nest_core_needs_a_tested_version() {
         assert!(success, "{version}: {stderr}");
     }
 
-    // Nest loads `@nestjs/platform-express` from `@nestjs/core`, and Express from it.
+    // Nest loads `@nestjs/platform-express` from `@nestjs/core`, and Express from it:
+    // 5.2.1 (what @nestjs/platform-express before 12.2.0 pins) up to the next major.
     let core = package_json("@nestjs/core", "12.6.3");
     let adapter = package_json("@nestjs/platform-express", "12.6.3");
-    let express = package_json("express", "6.0.0");
-    let express6 = app(
-        "nest-core-express-6",
-        &[
-            ("node_modules/@nestjs/core/package.json", &core),
-            (
-                "node_modules/@nestjs/core/node_modules/@nestjs/platform-express/package.json",
-                &adapter,
-            ),
-            (
-                "node_modules/@nestjs/core/node_modules/@nestjs/platform-express/node_modules/express/package.json",
-                &express,
-            ),
-        ],
-    );
-    let (success, _, stderr) = nest_ultrafast(&["check", "--app", express6.to_str().unwrap()]);
-    assert!(!success, "{stderr}");
-    assert_diagnostics(
-        &stderr,
-        "NU0010",
-        &[(
-            "@nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0",
-            "src/main.ts:5:21",
-        )],
-    );
+    for (version, supported) in [
+        ("6.0.0", false),
+        ("5.2.0", false),
+        ("5.2.1", true),
+        ("5.3.0", true),
+    ] {
+        let express = package_json("express", version);
+        let installed = app(
+            &format!("nest-core-express-{version}"),
+            &[
+                ("node_modules/@nestjs/core/package.json", &core),
+                (
+                    "node_modules/@nestjs/core/node_modules/@nestjs/platform-express/package.json",
+                    &adapter,
+                ),
+                (
+                    "node_modules/@nestjs/core/node_modules/@nestjs/platform-express/node_modules/express/package.json",
+                    &express,
+                ),
+            ],
+        );
+        let (success, _, stderr) = nest_ultrafast(&["check", "--app", installed.to_str().unwrap()]);
+        assert_eq!(success, supported, "express {version}: {stderr}");
+        if !supported {
+            assert_diagnostics(
+                &stderr,
+                "NU0010",
+                &[(
+                    &format!(
+                        "@nestjs/core runs express {version}, which nest-ultrafast does not reproduce: it supports express >=5.2.1 <6.0.0"
+                    ),
+                    "src/main.ts:5:21",
+                )],
+            );
+        }
+    }
 }
 
 /// `ValidationPipe` takes the class-validator and class-transformer that

@@ -1173,6 +1173,7 @@ impl<'a> Lowering<'a> {
             no_abort_on_error: b.abort_on_error == Some(false),
             static_assets: b.static_assets.clone(),
             serve_files: b.serve_files,
+            releases: b.releases,
             swagger: b.swagger.as_ref().map(|s| lir::swagger::Swagger {
                 documents: s.documents.clone(),
                 setups: s.setups.clone(),

@@ -1,7 +1,8 @@
-//! The floors of the version policy (frontend/lib/versions.mjs): Nest core 12.5.0 and
+//! The floors of the version policy (frontend/lib/versions.mjs): Nest core 12.0.0 and
 //! @nestjs/swagger 12.1.2 are accepted, and each form whose behaviour a later release
 //! inside the range changed (`FIXED_IN`) is a located diagnostic under an older installed
-//! release, naming both versions, and accepted from the fixing release on.
+//! release, naming both versions, and accepted from the fixing release on. What the
+//! runtime reproduces per release (`MODELLED_IN`) reaches it as the `releases` record.
 //!
 //! These need Node.js and `npm install` at the repository root (for TypeScript and the
 //! `@nestjs/*` type declarations); the installed versions are faked with a
@@ -93,7 +94,7 @@ fn an_excluded_path_with_a_trailing_slash_needs_core_12_6_1() {
         ),
         ("'/', ''", "", "is empty", "", "/", "7:47"),
     ];
-    for core in ["12.5.0", "12.6.0"] {
+    for core in ["12.0.1", "12.5.0", "12.6.0"] {
         for (index, (exclude, path, shape, written, fixed, at)) in cases.iter().enumerate() {
             let (success, stderr) = prefix_app(
                 &format!("floor-prefix-{core}-{index}"),
@@ -121,8 +122,8 @@ fn an_excluded_path_with_a_trailing_slash_needs_core_12_6_1() {
         assert!(success, "12.6.1 {exclude}: {stderr}");
     }
     let (success, stderr) = prefix_app(
-        "floor-prefix-12.5.0-plain",
-        "12.5.0",
+        "floor-prefix-12.0.1-plain",
+        "12.0.1",
         &prefix_main("'plain', '/', { path: 'ping', method: RequestMethod.GET }"),
     );
     assert!(success, "{stderr}");
@@ -130,12 +131,12 @@ fn an_excluded_path_with_a_trailing_slash_needs_core_12_6_1() {
     // Only the statement form reads webpack's hot-reload block: the refusal keeps that
     // form's reading, so it is the only error (as `difftest/apps/bootstrap` at the floor).
     let hot = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\ndeclare const module: any;\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  app.setGlobalPrefix('api', { exclude: ['health/'] });\n  await app.listen(3000);\n\n  if (module.hot) {\n    module.hot.accept();\n    module.hot.dispose(() => app.close());\n  }\n}\nvoid bootstrap();\n";
-    let (success, stderr) = prefix_app("floor-prefix-hot-12.5.0", "12.5.0", hot);
+    let (success, stderr) = prefix_app("floor-prefix-hot-12.0.1", "12.0.1", hot);
     assert!(!success, "{stderr}");
     assert!(
         stderr.contains(&format!(
             "{}\n  --> src/main.ts:8:42\n",
-            message("health/", "ends with `/`", "12.5.0", "/health/", "/health")
+            message("health/", "ends with `/`", "12.0.1", "/health/", "/health")
         )) && stderr.contains("(1 error)"),
         "{stderr}"
     );
@@ -144,12 +145,12 @@ fn an_excluded_path_with_a_trailing_slash_needs_core_12_6_1() {
 
     // The bootstrap as application code: `app` passed to a helper.
     let helper = "import { INestApplication } from '@nestjs/common';\nimport { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nfunction configure(app: INestApplication) {\n  app.setGlobalPrefix('api', { exclude: ['health/'] });\n}\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  configure(app);\n  await app.listen(3000);\n}\nbootstrap();\n";
-    let (success, stderr) = prefix_app("floor-prefix-code-12.5.0", "12.5.0", helper);
+    let (success, stderr) = prefix_app("floor-prefix-code-12.0.1", "12.0.1", helper);
     assert!(!success, "{stderr}");
     assert!(
         stderr.contains(&format!(
             "{}\n  --> src/main.ts:6:42\n",
-            message("health/", "ends with `/`", "12.5.0", "/health/", "/health")
+            message("health/", "ends with `/`", "12.0.1", "/health/", "/health")
         )),
         "{stderr}"
     );
@@ -211,4 +212,160 @@ fn schema_paths_that_throw_under_swagger_12_1_2_are_located() {
 
     let (success, _, stderr) = check("12.1.3");
     assert!(success, "{stderr}");
+}
+
+/// The switches of the `releases` record (versions.mjs `MODELLED_IN`), in the IR's names,
+/// with the runtime's field names.
+const RELEASES: &[(&str, &str)] = &[
+    ("prefixNotFound", "prefix_not_found"),
+    ("excludedNotFound", "excluded_not_found"),
+    ("builtinErrorCode", "builtin_error_code"),
+    ("uuidV3Variant", "uuid_v3_variant"),
+    ("uuidAll", "uuid_all"),
+    ("consoleLogger1211", "console_logger_1211"),
+    ("loggerArgs", "logger_args"),
+    ("stripFalsyConstructor", "strip_falsy_constructor"),
+    ("express53", "express_53"),
+    ("propertyHierarchy", "property_hierarchy"),
+    ("flushOnInitFailure", "flush_on_init_failure"),
+    ("listenFlush", "listen_flush"),
+];
+
+/// The installed releases reach the runtime as the `releases` record: computed by the
+/// frontend from `@nestjs/core` and the packages Nest loads from it (IR), lowered to the
+/// LIR the engine reads at startup (left out when every switch is `true`), and written
+/// into the native `main()`. `@nestjs/common` and `@nestjs/platform-express` are faked
+/// inside `@nestjs/core`'s own `node_modules` (where Nest loads them from), so that the
+/// application's types still come from the repository's.
+#[test]
+fn the_installed_releases_reach_the_runtime() {
+    let app = |name: &str, main: &str, versions: [&str; 4]| {
+        let [core, common, platform, express] = versions;
+        let inner = "node_modules/@nestjs/core/node_modules";
+        let mut files = [
+            (
+                "@nestjs/core",
+                core,
+                "node_modules/@nestjs/core/package.json".to_owned(),
+            ),
+            (
+                "@nestjs/common",
+                common,
+                format!("{inner}/@nestjs/common/package.json"),
+            ),
+            (
+                "@nestjs/platform-express",
+                platform,
+                format!("{inner}/@nestjs/platform-express/package.json"),
+            ),
+            ("express", express, format!("{inner}/express/package.json")),
+        ]
+        .map(|(name, version, path)| (path, package_json(name, version)));
+        // The types of the faked `@nestjs/common` are the repository's (the version is
+        // all that is faked), so that `NestFactory.create()` returns the real
+        // `INestApplication`.
+        let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../node_modules/@nestjs/common/index.d.ts")
+            .canonicalize()
+            .expect("npm install at the repository root");
+        files[1].1 = format!(
+            r#"{{ "name": "@nestjs/common", "version": "{common}", "types": {:?} }}"#,
+            real.to_str().unwrap()
+        );
+        let mut all = vec![
+            ("tsconfig.json", TSCONFIG),
+            ("src/main.ts", main),
+            ("src/app.module.ts", HEALTH_MODULE),
+            ("node_modules/@nestjs/core/index.d.ts", CORE_TYPES),
+        ];
+        all.extend(
+            files
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_str())),
+        );
+        scratch_app(name, &all)
+    };
+    // (core, common, platform-express, express, the switches that are `false`)
+    let installs: &[(&str, &str, &str, &str, &[&str])] = &[
+        (
+            "12.0.1",
+            "12.0.0",
+            "12.0.1",
+            "5.2.1",
+            &RELEASES.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        ),
+        // A mixed install (npm overrides): each switch follows its own package.
+        (
+            "12.4.1",
+            "12.0.2",
+            "12.1.2",
+            "5.3.0",
+            &[
+                "excludedNotFound",
+                "uuidAll",
+                "consoleLogger1211",
+                "loggerArgs",
+                "stripFalsyConstructor",
+            ],
+        ),
+        (
+            "12.1.0",
+            "12.6.3",
+            "12.6.3",
+            "5.3.0",
+            &[
+                "excludedNotFound",
+                "propertyHierarchy",
+                "flushOnInitFailure",
+                "listenFlush",
+            ],
+        ),
+        ("12.5.0", "12.5.0", "12.5.0", "5.3.0", &[]),
+    ];
+    // The statement form of main.ts, and the bootstrap as application code (`app` passed
+    // to a helper): each computes the record.
+    let statements = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nbootstrap();\n";
+    let code = "import { INestApplication } from '@nestjs/common';\nimport { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nfunction configure(app: INestApplication) {\n  app.setGlobalPrefix('api');\n}\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  configure(app);\n  await app.listen(3000);\n}\nbootstrap();\n";
+    for ((core, common, platform, express, off), (form, main)) in
+        installs.iter().flat_map(|install| {
+            [("statements", statements), ("code", code)].map(|form| (install, form))
+        })
+    {
+        let dir = app(
+            &format!("floor-releases-{core}-{common}-{platform}-{form}"),
+            main,
+            [core, common, platform, express],
+        );
+        let dir = dir.to_str().unwrap();
+        // Engine: the IR (compact JSON), then the LIR (pretty).
+        let (success, stdout, stderr) = nest_ultrafast(&["build", "--emit", "--app", dir]);
+        assert!(success, "{core} {form}: {stderr}");
+        for (name, _) in RELEASES {
+            let fixed = !off.contains(name);
+            assert!(
+                stdout.contains(&format!("\"{name}\":{fixed}")),
+                "{core} {form}: IR {name} {fixed}\n{stdout}"
+            );
+            // The LIR leaves the record out when every switch is `true`.
+            let lir = format!("\"{name}\": {fixed}");
+            assert_eq!(
+                stdout.contains(&lir),
+                !off.is_empty(),
+                "{core} {form}: LIR {lir}\n{stdout}"
+            );
+        }
+        // Native: `main()` sets the runtime's record first.
+        let (success, stdout, stderr) =
+            nest_ultrafast(&["build", "--native", "--emit", "--app", dir]);
+        assert!(success, "{core} {form}: {stderr}");
+        let fields: Vec<String> = RELEASES
+            .iter()
+            .map(|(name, field)| format!("{field}: {}", !off.contains(name)))
+            .collect();
+        let set = format!(
+            "fn main() -> ExitCode {{\n    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases {{ {}, }});\n",
+            fields.join(", ")
+        );
+        assert!(stdout.contains(&set), "{core} {form}: {set}\n{stdout}");
+    }
 }

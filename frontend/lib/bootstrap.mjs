@@ -19,7 +19,7 @@ import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { ClassRef, RequestMethodRef, SWAGGER_HELP, exportedName } from './swagger-capture.mjs';
 import { classDeclarationOf, isFromPackage, packageExport, resolveSymbol } from './symbols.mjs';
-import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, packageDirOf, resolvePackageDir } from './versions.mjs';
+import { FIXED_IN, MODELLED_IN, NEST_CORE, NEST_HELP, checkVersions, installedBefore, loadedPackageDir, packageDirOf, releasesOf, resolvePackageDir } from './versions.mjs';
 
 const UNSUPPORTED_HELP =
   'bootstrap supports `NestFactory.create(AppModule, options)`, `app.useGlobalPipes/Guards/Interceptors(new X())`, `app.enableCors(options)`, `app.setGlobalPrefix(prefix, { exclude })`, `app.enableShutdownHooks()`, `app.get(ConfigService)` or `app.get(SomeProvider)` and calls of their methods, `Logger` and `console` lines, `app.useLogger(...)`, `const`s of such values, `app.listen(port, host)` and, after it, statements such as `console.log(`...${await app.getUrl()}`)`';
@@ -633,6 +633,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     ...(bufferLogs ? { bufferLogs } : {}),
     ...(abortOnError ? {} : { abortOnError }),
     appGets: context.appGets,
+    releases: releasesOf(coreDir),
   };
 }
 
@@ -1923,6 +1924,7 @@ function readBootstrapCode(project, bag) {
     bodyParser: state.bodyParser,
     staticAssets: state.staticAssets,
     ...(serveFiles(state) ? { serveFiles: true } : {}),
+    releases: releasesOf(state.coreDir),
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
     ...(state.swagger.setups.length > 0 || state.swagger.documents.length > 0 ? { swagger: swaggerRequest(project, bag, state) } : {}),
   };
@@ -2120,8 +2122,12 @@ function bootRegistry(project, bag, state) {
   const checkExpress = (node, pkg, list, from = null) => {
     let dir;
     try {
-      // Nest's own Express (`from` null), or the package a file of the application imports.
-      const start = from ?? createRequire(project.entryFile.fileName).resolve('@nestjs/platform-express/package.json');
+      // Nest's own Express (`from` null), or the package a file of the application
+      // imports. @nestjs/platform-express is found by a `node_modules` walk: before
+      // 12.2.0 its `exports` do not list `./package.json` (versions.mjs `loadedPackageDir`).
+      const platform = from ? null : loadedPackageDir(path.dirname(project.entryFile.fileName), '@nestjs/platform-express');
+      if (!from && !platform) throw new Error('@nestjs/platform-express is not installed');
+      const start = from ?? path.join(platform, 'package.json');
       dir = path.dirname(createRequire(start).resolve(`${pkg}/package.json`));
     } catch {
       throw refuse(node, `\`${pkg}\` is not installed where Node would load it from`, NEST_HELP);
@@ -2130,7 +2136,7 @@ function bootRegistry(project, bag, state) {
     if (state.expressChecked.has(key)) return;
     state.expressChecked.add(key);
     const runtime = pkg === 'body-parser' ? list.filter(([name]) => !['body-parser', 'proxy-addr', 'forwarded', 'ipaddr.js'].includes(name)) : list;
-    const problem = checkVersions({ specifier: pkg, versions: [pkg === 'express' ? '>=5.3.0 <6.0.0' : '>=2.4.0 <3.0.0'], runtime }, dir);
+    const problem = checkVersions({ specifier: pkg, versions: [pkg === 'express' ? '>=5.2.1 <6.0.0' : '>=2.4.0 <3.0.0'], runtime }, dir);
     if (problem) throw refuse(node, problem, NEST_HELP);
   };
   /** `app.getHttpAdapter()`: the application it is called on, else null. */

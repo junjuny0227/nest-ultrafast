@@ -89,6 +89,7 @@ fn program() -> Program {
             serve_files: false,
             swagger: None,
             route_lines: Vec::new(),
+            releases: Releases::LATEST,
         },
         graph: Graph {
             classes: vec![ClassDef {

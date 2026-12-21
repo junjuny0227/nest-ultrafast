@@ -18,7 +18,7 @@ export default {
   // newer mime-db changes types the difftest never requests
   // (docs/architecture.md#version-policy).
   runtime: [
-    ['express', '>=5.3.0 <6.0.0'],
+    ['express', '>=5.2.1 <6.0.0'],
     ['serve-static', '>=2.2.1 <3.0.0'],
     ['send', '>=1.2.1 <2.0.0'],
     ['mime-types', '3.0.2'],

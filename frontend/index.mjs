@@ -22,7 +22,7 @@ import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 30;
+export const IR_VERSION = 31;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -71,6 +71,8 @@ function main() {
               ...(bootstrap.bodyParser === false ? { bodyParser: false } : {}),
               ...(bootstrap.staticAssets?.length > 0 ? { staticAssets: bootstrap.staticAssets } : {}),
               ...(bootstrap.serveFiles ? { serveFiles: true } : {}),
+              // The installed Nest's releases (versions.mjs `releasesOf`).
+              releases: bootstrap.releases,
               ...(swagger ? { swagger } : {}),
             },
             modules,

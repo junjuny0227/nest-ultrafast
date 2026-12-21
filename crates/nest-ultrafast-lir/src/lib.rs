@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 25;
+pub const LIR_VERSION: u32 = 26;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -233,6 +233,104 @@ pub struct Bootstrap {
     /// them ([`BootCall::SwaggerDocument`], [`BootCall::Swagger`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swagger: Option<swagger::Swagger>,
+    /// The installed Nest's releases (M18): left out when every switch is `true`.
+    #[serde(default, skip_serializing_if = "Releases::is_latest")]
+    pub releases: Releases,
+}
+
+/// The installed Nest's releases, as switches of what changed below Nest core 12.5.0
+/// (`frontend/lib/versions.mjs` `MODELLED_IN`, `releasesOf`): each `true` when every
+/// package it is about is installed at the release that changed it, or later. The
+/// runtime answers as that release does (`nest_ultrafast_runtime::releases`); it never
+/// reads a version. [`Default`]: every switch `true`, the newest behaviour.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Releases {
+    /// R1: `@nestjs/platform-express` 12.0.2 mounts Nest's 404 handler under a global
+    /// prefix without a leading slash (before, Express's HTML 404 answers there).
+    #[serde(default = "fixed")]
+    pub prefix_not_found: bool,
+    /// R2: `@nestjs/core` and `@nestjs/platform-express` 12.1.3 mount Nest's 404
+    /// handler on the excluded paths of the global prefix.
+    #[serde(default = "fixed")]
+    pub excluded_not_found: bool,
+    /// R3: `@nestjs/common` 12.0.2: the built-in `HttpException` subclasses put
+    /// `errorCode` of their options in the body.
+    #[serde(default = "fixed")]
+    pub builtin_error_code: bool,
+    /// R4: `@nestjs/common` 12.0.2: `ParseUUIDPipe` `version: '3'` requires the RFC
+    /// variant.
+    #[serde(default = "fixed")]
+    pub uuid_v3_variant: bool,
+    /// R4: `@nestjs/common` 12.0.3: `ParseUUIDPipe` `'all'` (the default) is a v1-v8
+    /// UUID with the RFC variant, or the nil or max UUID (before, any 8-4-4-4-12
+    /// hexadecimal string).
+    #[serde(default = "fixed")]
+    pub uuid_all: bool,
+    /// R5-R7: `@nestjs/common` 12.1.1: `fatal` to stderr with its stack,
+    /// `NEST_LOG_LEVEL`, and a `Logger` following levels set after its first use.
+    #[serde(default = "fixed")]
+    pub console_logger_1211: bool,
+    /// R8: `@nestjs/common` 12.2.0: how `ConsoleLogger.error(message, x)` tells a stack
+    /// from a context.
+    #[serde(default = "fixed")]
+    pub logger_args: bool,
+    /// R9: `@nestjs/common` 12.2.0: `ValidationPipe` strips a `constructor` key with a
+    /// falsy value too.
+    #[serde(default = "fixed")]
+    pub strip_falsy_constructor: bool,
+    /// R10: express 5.3.0 is installed (`@nestjs/platform-express` 12.2.0 and later):
+    /// `res.redirect()`'s HTML document, `res.send()`'s Content-Type through content-
+    /// type 2, no Content-Length beside a Transfer-Encoding.
+    #[serde(default = "fixed")]
+    pub express_53: bool,
+    /// R11: `@nestjs/core` 12.4.1: a provider's hierarchy level (the order of the
+    /// lifecycle hooks) counts its property-injected dependencies too.
+    #[serde(default = "fixed")]
+    pub property_hierarchy: bool,
+    /// R12: `@nestjs/core` 12.1.3: a failed `init()` flushes the lines `bufferLogs`
+    /// kept.
+    #[serde(default = "fixed")]
+    pub flush_on_init_failure: bool,
+    /// R13: `@nestjs/core` 12.1.1: `init()` flushes the buffered lines, so an
+    /// application logger that throws while they are replayed makes `app.listen()`
+    /// reject (before, only the callback of the server's `listen()` flushed them, and
+    /// the throw is uncaught there).
+    #[serde(default = "fixed")]
+    pub listen_flush: bool,
+}
+
+fn fixed() -> bool {
+    true
+}
+
+impl Releases {
+    /// Every switch `true`.
+    pub const LATEST: Releases = Releases {
+        prefix_not_found: true,
+        excluded_not_found: true,
+        builtin_error_code: true,
+        uuid_v3_variant: true,
+        uuid_all: true,
+        console_logger_1211: true,
+        logger_args: true,
+        strip_falsy_constructor: true,
+        express_53: true,
+        property_hierarchy: true,
+        flush_on_init_failure: true,
+        listen_flush: true,
+    };
+
+    /// Whether every switch is `true` (then the LIR leaves the record out).
+    pub fn is_latest(&self) -> bool {
+        *self == Self::LATEST
+    }
+}
+
+impl Default for Releases {
+    fn default() -> Self {
+        Self::LATEST
+    }
 }
 
 /// A `LOG` line of Nest's own logger ([`Bootstrap::route_lines`]).

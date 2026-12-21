@@ -27,10 +27,11 @@ const CASES: &[(&str, &str, bool)] = &[
     (">=12.1.1 <13.0.0", "13.0.0-beta.1", false),
     (">=12.6.2 <13.0.0", "12.7.0-rc.1", false),
     (">=12.6.2 <13.0.0", "12.6.2-alpha", false),
-    // The floors: Nest core 12.5.0 (e-invoice-eu's), @nestjs/swagger 12.1.2.
-    (">=12.5.0 <13.0.0", "12.5.0", true),
-    (">=12.5.0 <13.0.0", "12.4.9", false),
-    (">=12.5.0 <13.0.0", "12.5.0-rc.1", false),
+    // The floors: Nest core 12.0.0 (M18; its first 12.x release), @nestjs/swagger 12.1.2.
+    (">=12.0.0 <13.0.0", "12.0.0", true),
+    (">=12.0.0 <13.0.0", "12.4.2", true),
+    (">=12.0.0 <13.0.0", "11.2.14", false),
+    (">=12.0.0 <13.0.0", "12.0.0-alpha.7", false),
     (">=12.1.2 <13.0.0", "12.1.2", true),
     (">=12.1.2 <13.0.0", "12.1.1", false),
     // Build metadata is ignored.
@@ -168,13 +169,16 @@ fn installed_before_a_fixing_release_in_the_frontend() {
     let packages = packages
         .canonicalize()
         .expect("frontend/lib/packages/index.mjs");
+    // Nest's own packages take Nest core's range (`@nestjs/platform-express` is also the
+    // specifier of its multer module, whose own floor stays 12.5.0).
     let fixes = frontend(&format!(
-        "async (v) => {{ const {{ PACKAGES, PENDING_PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES, ...PENDING_PACKAGES]; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
+        "async (v) => {{ const {{ PACKAGES, PENDING_PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES, ...PENDING_PACKAGES]; const nest = ['@nestjs/core', '@nestjs/common', '@nestjs/platform-express']; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, nest.includes(f.specifier) ? v.NEST_CORE.versions : specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
         format!("file://{}", packages.display())
     ));
     let fixes = fixes.as_array().unwrap();
-    // Nest core, swagger, and M17's schedule (3) and throttler (4).
-    assert_eq!(fixes.len(), 9, "{fixes:?}");
+    // Nest core (1, and M18's 3 refusals below 12.5.0), swagger, and M17's schedule (3)
+    // and throttler (4).
+    assert_eq!(fixes.len(), 12, "{fixes:?}");
     for fix in fixes {
         let (specifier, version) = (fix[0].as_str().unwrap(), fix[1].as_str().unwrap());
         let ranges = fix[2].as_array().expect(specifier);
@@ -186,6 +190,170 @@ fn installed_before_a_fixing_release_in_the_frontend() {
             "{specifier} {version} is not above the floor of {ranges:?}"
         );
     }
+}
+
+/// The `releases` record (M18, `MODELLED_IN`, `releasesOf`): every switch names a fixing
+/// release inside its package's range above the floor (express: the range Nest core runs
+/// it in), and is `false` exactly while a package it names is installed before it, each
+/// package resolved as Nest loads it from `@nestjs/core`.
+#[test]
+fn release_switches_follow_the_installed_packages() {
+    let switches = frontend(
+        "(v) => v.RELEASES.map((name) => { const m = v.MODELLED_IN[name]; const range = (s) => s === 'express' ? v.NEST_CORE.runtime.find(([n]) => n === 'express')[1] : v.NEST_CORE.versions[0]; return [name, [m.specifier, ...(m.also ?? [])], m.version, [m.specifier, ...(m.also ?? [])].map(range)] })",
+    );
+    let switches = switches.as_array().unwrap();
+    assert_eq!(switches.len(), 12, "{switches:?}");
+    for switch in switches {
+        let version = switch[2].as_str().unwrap();
+        for range in switch[3].as_array().unwrap() {
+            let range = range.as_str().unwrap();
+            assert!(
+                version_matches(range, version) && !range.starts_with(&format!(">={version} ")),
+                "{switch:?}: {version} is not above the floor of {range}"
+            );
+        }
+    }
+    // An install laid out as npm nests it: @nestjs/common and @nestjs/platform-express in
+    // @nestjs/core's own node_modules, express in @nestjs/platform-express's.
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("releases-of");
+    let install = |name: &str, core: &str, common: &str, platform: &str, express: &str| {
+        let core_dir = root.join(name).join("node_modules/@nestjs/core");
+        let platform_dir = core_dir.join("node_modules/@nestjs/platform-express");
+        for (dir, package, version) in [
+            (core_dir.clone(), "@nestjs/core", core),
+            (
+                core_dir.join("node_modules/@nestjs/common"),
+                "@nestjs/common",
+                common,
+            ),
+            (platform_dir.clone(), "@nestjs/platform-express", platform),
+            (
+                platform_dir.join("node_modules/express"),
+                "express",
+                express,
+            ),
+        ] {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(
+                dir.join("package.json"),
+                format!(r#"{{ "name": "{package}", "version": "{version}" }}"#),
+            )
+            .unwrap();
+        }
+        core_dir
+    };
+    let _ = std::fs::remove_dir_all(&root);
+    let cases: &[(&str, [&str; 4], &[&str])] = &[
+        (
+            "floor",
+            ["12.0.1", "12.0.0", "12.0.1", "5.2.1"],
+            &[
+                "prefixNotFound",
+                "excludedNotFound",
+                "builtinErrorCode",
+                "uuidV3Variant",
+                "uuidAll",
+                "consoleLogger1211",
+                "loggerArgs",
+                "stripFalsyConstructor",
+                "express53",
+                "propertyHierarchy",
+                "flushOnInitFailure",
+                "listenFlush",
+            ],
+        ),
+        // Each boundary: the release before it, then the fixing release.
+        (
+            "12.0.2",
+            ["12.0.2", "12.0.2", "12.0.2", "5.2.1"],
+            &[
+                "excludedNotFound",
+                "uuidAll",
+                "consoleLogger1211",
+                "loggerArgs",
+                "stripFalsyConstructor",
+                "express53",
+                "propertyHierarchy",
+                "flushOnInitFailure",
+                "listenFlush",
+            ],
+        ),
+        (
+            "12.1.1",
+            ["12.1.1", "12.1.1", "12.1.1", "5.2.1"],
+            &[
+                "excludedNotFound",
+                "loggerArgs",
+                "stripFalsyConstructor",
+                "express53",
+                "propertyHierarchy",
+                "flushOnInitFailure",
+            ],
+        ),
+        (
+            "12.1.3",
+            ["12.1.3", "12.1.3", "12.1.3", "5.2.1"],
+            &[
+                "loggerArgs",
+                "stripFalsyConstructor",
+                "express53",
+                "propertyHierarchy",
+            ],
+        ),
+        (
+            "12.4.0",
+            ["12.4.0", "12.4.0", "12.4.0", "5.3.0"],
+            &["propertyHierarchy"],
+        ),
+        ("12.4.1", ["12.4.1", "12.4.1", "12.4.1", "5.3.0"], &[]),
+        // A mixed install: excludedNotFound needs both core and platform-express.
+        (
+            "mixed",
+            ["12.1.3", "12.5.0", "12.1.2", "5.3.0"],
+            &["excludedNotFound", "propertyHierarchy"],
+        ),
+        (
+            "prerelease",
+            ["12.1.3-rc.1", "12.6.3", "12.6.3", "5.3.0"],
+            &[
+                "excludedNotFound",
+                "propertyHierarchy",
+                "flushOnInitFailure",
+            ],
+        ),
+    ];
+    let dirs: Vec<String> = cases
+        .iter()
+        .map(|(name, [core, common, platform, express], _)| {
+            install(name, core, common, platform, express)
+                .display()
+                .to_string()
+        })
+        .collect();
+    let got = frontend(&format!(
+        "(v) => {}.map((dir) => v.releasesOf(dir))",
+        serde_json::to_string(&dirs).unwrap()
+    ));
+    for (index, (name, _, off)) in cases.iter().enumerate() {
+        let record = got[index].as_object().unwrap();
+        assert_eq!(record.len(), 12, "{name}: {record:?}");
+        for (switch, fixed) in record {
+            assert_eq!(
+                fixed.as_bool().unwrap(),
+                !off.contains(&switch.as_str()),
+                "{name}: {switch}"
+            );
+        }
+    }
+    // Nothing readable installed: every switch `true` (the version policy reports it).
+    let none = frontend("(v) => v.releasesOf(null)");
+    assert!(
+        none.as_object()
+            .unwrap()
+            .values()
+            .all(|v| v.as_bool() == Some(true)),
+        "{none}"
+    );
 }
 
 /// The documented exact pins (docs/architecture.md#version-policy): a dependency whose

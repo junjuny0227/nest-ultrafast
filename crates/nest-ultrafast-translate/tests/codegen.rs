@@ -11,7 +11,7 @@ fn native(program: &Program) -> Result<String, String> {
 }
 
 const IR: &str = r#"{
-  "irVersion": 30,
+  "irVersion": 31,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -250,6 +250,7 @@ impl CatsController {
 
 /// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.
 fn main() -> ExitCode {
+    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, });
     let graph = Graph {
         classes: vec![
             /* 0 */ ClassDef::new("CatsService", vec![]),
@@ -365,14 +366,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 30", "\"irVersion\": 7")).unwrap_err();
+    let error = parse_ir(&IR.replace("\"irVersion\": 31", "\"irVersion\": 7")).unwrap_err();
     assert!(error.contains("IR version 7"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 30", "\"irVersion\": 30, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 31", "\"irVersion\": 31, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 

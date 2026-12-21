@@ -27,6 +27,8 @@ use crate::{
 /// Starts the application and serves until the process is stopped, like the
 /// `bootstrap()` of the native backend's `main()`.
 pub fn run(program: &'static lir::Program) -> ExitCode {
+    // The installed Nest's releases, before anything of the application runs.
+    nest_ultrafast_runtime::releases::set(releases(&program.bootstrap.releases));
     if program.bootstrap.no_abort_on_error {
         boot::abort_on_error(false);
     }
@@ -53,6 +55,24 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
         }
         // Its lines are written: no other line, no `.catch()` handler.
         Err(NotStarted::Ended { status, .. }) => ExitCode::from(status),
+    }
+}
+
+/// The runtime's record of the installed Nest's releases ([`lir::Releases`]).
+pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::Releases {
+    nest_ultrafast_runtime::releases::Releases {
+        prefix_not_found: releases.prefix_not_found,
+        excluded_not_found: releases.excluded_not_found,
+        builtin_error_code: releases.builtin_error_code,
+        uuid_v3_variant: releases.uuid_v3_variant,
+        uuid_all: releases.uuid_all,
+        console_logger_1211: releases.console_logger_1211,
+        logger_args: releases.logger_args,
+        strip_falsy_constructor: releases.strip_falsy_constructor,
+        express_53: releases.express_53,
+        property_hierarchy: releases.property_hierarchy,
+        flush_on_init_failure: releases.flush_on_init_failure,
+        listen_flush: releases.listen_flush,
     }
 }
 
@@ -990,6 +1010,41 @@ pub fn graph(graph: &lir::Graph) -> Graph {
 mod tests {
     use super::*;
 
+    /// Each switch of the LIR's `releases` reaches the runtime's field of the same name:
+    /// one switch `false` at a time gives a runtime record with only that field `false`.
+    /// (`run()` hands the record to `releases::set`; it is process-wide, so the test
+    /// converts without setting it.)
+    #[test]
+    fn each_release_switch_reaches_the_runtime() {
+        let latest = serde_json::to_value(lir::Releases::LATEST).unwrap();
+        let names: Vec<&String> = latest.as_object().unwrap().keys().collect();
+        assert_eq!(names.len(), 12, "{names:?}");
+        assert_eq!(
+            releases(&lir::Releases::LATEST),
+            nest_ultrafast_runtime::releases::Releases::LATEST
+        );
+        let mut seen = Vec::new();
+        for name in names {
+            let mut value = latest.clone();
+            value[name.as_str()] = serde_json::Value::Bool(false);
+            let one: lir::Releases = serde_json::from_value(value).unwrap();
+            let printed = format!("{:?}", releases(&one));
+            assert_eq!(printed.matches("false").count(), 1, "{name}: {printed}");
+            // `prefixNotFound` -> `prefix_not_found`, `express53` -> `express_53`.
+            let at = printed.find(": false").unwrap();
+            let field = printed[..at].rsplit(' ').next().unwrap().to_owned();
+            assert_eq!(
+                field.replace('_', "").to_lowercase(),
+                name.to_lowercase(),
+                "{printed}"
+            );
+            seen.push(field);
+        }
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen.len(), 12);
+    }
+
     fn source() -> lir::Source {
         lir::Source {
             file: "src/app.ts".into(),
@@ -1040,6 +1095,7 @@ mod tests {
                 serve_files: false,
                 swagger: None,
                 route_lines: Vec::new(),
+                releases: lir::Releases::LATEST,
             },
             graph: lir::Graph {
                 classes: vec![

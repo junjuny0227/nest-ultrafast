@@ -1781,6 +1781,7 @@ mod tests {
                 serve_files: false,
                 swagger: None,
                 route_lines: Vec::new(),
+                releases: lir::Releases::LATEST,
             },
             graph: lir::Graph {
                 classes: vec![],

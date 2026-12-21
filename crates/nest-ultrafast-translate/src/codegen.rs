@@ -353,6 +353,14 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         "/// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.",
     );
     line(w, "fn main() -> ExitCode {");
+    // The installed Nest's releases, before anything of the application runs.
+    line(
+        w,
+        &format!(
+            "    nest_ultrafast_runtime::releases::set({});",
+            releases_code(&program.bootstrap.releases)
+        ),
+    );
     if program.bootstrap.no_abort_on_error {
         line(
             w,
@@ -953,6 +961,25 @@ fn entry_main(
     line(w, "    nest_ultrafast_runtime::boot::finish(outcome)");
     line(w, "}");
     Ok(())
+}
+
+/// The runtime's `releases::Releases` of the installed Nest ([`lir::Releases`]).
+fn releases_code(r: &lir::Releases) -> String {
+    format!(
+        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, }}",
+        r.prefix_not_found,
+        r.excluded_not_found,
+        r.builtin_error_code,
+        r.uuid_v3_variant,
+        r.uuid_all,
+        r.console_logger_1211,
+        r.logger_args,
+        r.strip_falsy_constructor,
+        r.express_53,
+        r.property_hierarchy,
+        r.flush_on_init_failure,
+        r.listen_flush,
+    )
 }
 
 /// `cors::Cors` with the options of `app.enableCors()`.
