@@ -21,7 +21,7 @@
 //      Express's own dependencies (not checked one by one: the drift workflow watches
 //      them), also into the GitHub job summary ($GITHUB_STEP_SUMMARY).
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
-//      NU0010 allowed), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
+//      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
 //      observe.mjs, startup.mjs, logs.mjs and schedule.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
 //      --test file_type_inflate --test cron` (the runtime's ports of send, mime-types,
@@ -179,6 +179,15 @@ function writeJson(file, value) {
 
 function appNames(work) {
   return fs.readdirSync(path.join(work, APPS)).filter((name) => fs.existsSync(path.join(work, APPS, name, 'package.json'))).sort();
+}
+
+/**
+ * Every difftest app, with or without a package.json of its own (most use the root's
+ * dependencies): what the check runs on, so that an app refused for a release before a fix
+ * is found whichever way it installs (einvoice-nest's multer forms at the floor).
+ */
+function allApps(work) {
+  return fs.readdirSync(path.join(work, APPS)).filter((name) => fs.existsSync(path.join(work, APPS, name, 'src'))).sort();
 }
 
 /** Root `overrides` plus the same spec on every app's direct dependency of that name. */
@@ -435,7 +444,7 @@ async function main() {
     for (const [app, why] of leftOut) console.log(`   ${app} is left out by name: ${why}`);
     let refused = 0;
     let nu0010 = 0;
-    for (const app of appNames(work)) {
+    for (const app of allApps(work)) {
       if (leftOut.has(app)) continue;
       // An app with a Prisma schema reads the client `prisma generate` writes (run.mjs
       // generates it before its oracle build; check comes first here).
