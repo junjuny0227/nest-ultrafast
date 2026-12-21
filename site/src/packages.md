@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Thirteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Fifteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since M17 (to be released in 0.12.0), `@nestjs/schedule` and `@nestjs/throttler`. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -22,6 +22,8 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `helmet` | `>=8.0.0 <9.0.0` | nothing at run time: the build runs the installed helmet with the application's options and the binary replays the headers it sets (M15, since 0.9.0) |
 | `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0` (ported; M15, since 0.9.0) |
 | multer, through `@nestjs/platform-express` | `>=12.5.0 <13.0.0` | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0`, `type-is` `>=1.6.18 <2.0.0`, `media-typer` `>=0.3.0 <0.4.0` (ported; M16, since 0.10.0); where `FileTypeValidator` reads the file's bytes (M16b), `file-type` 22.3.0 exactly with `strtok3` `>=10.8.0 <11.0.0`, `token-types` `>=6.2.0 <7.0.0`, `@borewit/text-codec` `>=0.2.3 <0.3.0`, `@tokenizer/inflate` `>=0.6.1 <0.7.0`, `uint8array-extras` `>=1.6.0 <2.0.0` (ported) |
+| `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 4.4.0 exactly (every 12.x release pins it), `luxon` `>=3.7.0 <4.0.0` (ported), and the IANA time zone database of the oracle Node's ICU, 2026e, bundled in the binary (M17, since 0.12.0) |
+| `@nestjs/throttler` | `>=6.6.0 <7.0.0` | nothing else: its guard, in-memory storage and IP normalization are reproduced for the installed release (M17, since 0.12.0) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. Prisma 6.x and 5.x, which run another engine than Prisma 7, fail with [`NU0010`](./diagnostics#nu0010) naming the installed version.
 
@@ -32,10 +34,10 @@ Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:9:5
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.2 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0, @nestjs/typeorm >=12.0.3 <13.0.0, typeorm >=0.3.31 <0.4.0 or >=1.1.3 <2.0.0, @prisma/client 7.10.1, @nestjs/platform-express >=12.5.0 <13.0.0
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.2 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0, @nestjs/typeorm >=12.0.3 <13.0.0, typeorm >=0.3.31 <0.4.0 or >=1.1.3 <2.0.0, @prisma/client 7.10.1, @nestjs/platform-express >=12.5.0 <13.0.0, @nestjs/throttler >=6.6.0 <7.0.0, @nestjs/schedule >=12.0.0 <13.0.0
 ```
 
-(The test fixture `unsupported-packages` with the installed `@nestjs/serve-static` faked as 12.0.0, at `6ddc6c5`; the help line as the frontend of `56d7118` writes it.)
+(The test fixture `unsupported-packages` with the installed `@nestjs/serve-static` faked as 12.0.0, at `6ddc6c5`; the help line as the frontend of `8edcd0e` writes it.)
 
 **Newer versions inside a range are difftested every day.** The [drift workflow](./verification#the-drift-workflow) installs the newest version inside every range, with no lockfile, and runs the difftest in both build modes; a release that answers differently turns it red the day it is published. The fix is then support for the new behavior, or a ceiling below that release.
 
@@ -48,6 +50,10 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 **Exact pins for Prisma: `@prisma/client`, `prisma` and `@prisma/adapter-pg` 7.10.1** (since M14). The binary links the query compiler of the one engine the 7.10.1 client ships (`d1b3f37`) and a port of that client's TypeScript, and every Prisma release ships its own engine, so the build checks the generated client's version and engine hash too. A newer 7.x means a new pin.
 
 **An exact pin for file-type: 22.3.0** (M16b, since 0.11.0). Where `FileTypeValidator` reads the file's bytes, the file-type that `@nestjs/common` loads must be 22.3.0, as for mime-db and for the same reason: it is a table of signatures that grows, and each minor changes what is detected (22.2.0 added `caf` and `dff`). Under a range, a newer file-type would make the binary answer differently only for the formats it adds, which no difftest case uploads. The pin costs nothing today: every supported `@nestjs/common`, 12.5.0 to 12.7.2, pins file-type 22.3.0 exactly itself. A later one that moves it fails the build with [`NU0010`](./diagnostics#nu0010) at the validator, and the drift workflow turns red that day. What file-type runs (strtok3, token-types, @borewit/text-codec, @tokenizer/inflate, uint8array-extras) has the usual ranges: the port's oracle test passed with npm's newest strtok3 10.10.1 and token-types 6.2.1 too, and the drift workflow runs it against the newest in range every day.
+
+**The floors of M17: `@nestjs/schedule` 12.0.0 and `@nestjs/throttler` 6.6.0** (owner decision: every 12.x release of schedule, and throttler from 6.6.0, its first release whose peers accept Nest 12). The same rule as for Nest's floors: what changed inside the range is reproduced for the installed release where that is one exact switch, the throttler's default tracker (IPv6 normalized from 6.7.0, NAT64 from 6.8.0) and the order in which an expired block is lifted (6.8.0); under an older release, each form that answers differently is refused naming both versions: `initialDelay` before schedule 12.0.2, `waitForCompletion` and a job named `__proto__` before 12.0.3, a class with jobs that is also provided through `useExisting` before 12.0.4, and a throttler `limit`, `ttl` or `blockDuration` that is not a positive number before 6.7.1 ([the table](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). The `floor` job pins both; the four schedule apps and the three throttler apps were also run with each release swapped in (schedule 12.0.0, throttler 6.6.0, 6.7.0, 6.7.1) and matched in both modes, apart from the two schedule apps refused for `waitForCompletion` at 12.0.0.
+
+**An exact pin for cron: 4.4.0** (M17, since 0.12.0). Every `@nestjs/schedule` 12.x declares `cron` 4.4.0 exactly, so the pin costs nothing, and the runtime ports cron's parser, its messages and its search for the next fire instant, which another release may change for expressions no test has. A later `@nestjs/schedule` that moves it fails the build at `ScheduleModule.forRoot()`, and the drift workflow that day. The time zone data is pinned the same way, outside npm: the binary bundles the IANA database release of the oracle Node's ICU (2026e; a test compares it with `process.versions.tz`), never the machine's zoneinfo, which can be another release.
 
 ::: warning Changed since 0.2.0
 In 0.2.0 every package except `@nestjs/observe` was pinned to one exact version, and Nest itself was not checked. With the ranges, a newer patch or minor of a supported package or of a package it runs (for example a `keyv` 5.6.1 under `cache-manager`'s `^5.6.0`, which a lockless install would take) no longer fails the build. In turn, an app on NestJS 12.0 to 12.6.1, which 0.2.0 built, now fails with `NU0010` at `NestFactory.create()`: those versions were never tested. Updating `@nestjs/*` to 12.6.2 or later within 12.x is the fix (12.5.0 or later since M16).
@@ -296,6 +302,80 @@ Since 0.10.0 (M16). File uploads through `@nestjs/platform-express`, with multer
 Releases differ inside the range (`@nestjs/platform-express` 12.6.1 rejects `__proto__` field names and defaults `NaN` limits, 12.7.0 lowers the field nesting depth from 32 to 5; `@nestjs/common` 12.7.0 validates files field by field), and the binary follows the installed release. `crates/nest-ultrafast-runtime/tests/multer.rs` compares busboy's events and bytes with Node on 3,607 bodies and multer with Nest on 2,400 requests at 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0 and 12.7.2; `difftest/apps/multer` (109 cases) and the official sample `sample-29-file-upload` (20; since M16b its sources unchanged but the port) match in both modes, and since M16b `tests/file_type.rs` compares the detector with file-type in Node on 92,543 inputs and `tests/file_type_inflate.rs` its inflater on 150,000 deflate streams, with no difference under Node 26 and 22.
 
 **Not yet:** `dest` and storage engines (`diskStorage()`, multer-s3: they write files or call the application back), `fileFilter`, `limits` computed at startup, a regular expression `fileType` with flags, groups, character classes or other escapes, a file-type other than 22.3.0, and the interceptors outside `@UseInterceptors()` ([`NU0003`](./diagnostics#nu0003), [`NU0010`](./diagnostics#nu0010)). A few malformed bodies whose outcome in Node depends on how the socket's reads split them are a [known difference](./compatibility#behavior-that-is-not-reproduced).
+
+## @nestjs/schedule {#nestjs-schedule}
+
+Since M17 (to be released in 0.12.0). @nestjs/schedule runs jobs on cron 4.4.0 and luxon 3.7, both JavaScript over Node's timers and ICU's time zones; the runtime ports what they do: cron's parser and its search for the next fire instant with luxon's rules for the times a DST change skips or repeats, over the IANA time zone database of the oracle Node (2026e) bundled in the binary, cron's `CronJob` with its timer, and Nest's explorer, orchestrator and `SchedulerRegistry` ([how it works](./how-it-works#scheduled-jobs-and-time-zones)). The official sample `27-scheduling` builds unchanged:
+
+```ts [sample/27-scheduling/src/tasks/tasks.service.ts]
+@Injectable()
+export class TasksService {
+  private readonly logger = new Logger(TasksService.name);
+
+  @Cron('45 * * * * *')
+  handleCron() {
+    this.logger.debug('Called when the second is 45');
+  }
+
+  @Interval(10000)
+  handleInterval() {
+    this.logger.debug('Called every 10 seconds');
+  }
+
+  @Timeout(5000)
+  handleTimeout() {
+    this.logger.debug('Called once after 5 seconds');
+  }
+}
+```
+
+- `ScheduleModule.forRoot()` and `ScheduleModule.forRoot({ cronJobs, intervals, timeouts })` with literal booleans;
+- on methods of providers and controllers, `@Cron(expression, options)` with a constant expression (a string, `CronExpression.X`, a `const`, a template or arithmetic the build folds) and the constant options `name`, `timeZone` (an IANA name, `UTC±h[:mm]`, `local`), `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay` and `unrefTimeout`; `@Interval([name,] ms)` and `@Timeout([name,] ms)`;
+- registration in Nest's order (controllers, then providers, each method in declaration order; unnamed jobs get a random UUID), mounting in `onApplicationBootstrap` (timeouts, intervals, then cron jobs), and stopping in `beforeApplicationShutdown`, where a running `waitForCompletion` job is awaited;
+- a job's error logged as Nest logs it (`ERROR [Scheduler]`, printed as `util.inspect` prints it, without V8's frames), which stops neither the job nor the others; cron's missed-deadline warning and `threshold`;
+- an injected `SchedulerRegistry`: `doesExist()`, `getCronJob()` with the job's `start()`, `stop()`, `lastDate()` and `fireOnTick()`, `getCronJobs()` (the `Map`), `deleteCronJob()`, `getIntervals()`, `getTimeouts()`, `deleteInterval()` and `deleteTimeout()`, on the jobs the decorators declare, with Nest's errors for a missing name.
+
+What cron would reject when Nest mounts the job (an invalid expression, zone or offset, `timeZone` with `utcOffset`, a date that never comes) is a located [`NU0010`](./diagnostics#nu0010) quoting cron's message, and so are two jobs of one kind under one name.
+
+**Not yet:** jobs made at run time (`new CronJob()`, `CronJob.from()`, `addCronJob()`, `addInterval()`, `addTimeout()`), the objects of `getInterval()`/`getTimeout()`, a job's `nextDate()`/`nextDates()`, importing `cron` in the application (all with M17b), `ScheduleModule.forRootAsync()`, decorator arguments that are not constants, and zones Node's ICU knows but the IANA database lacks (`PST`, `+09:00`, refused when the job is mounted). The lines of jobs that throw a V8 error, and cron's warnings, are [known differences](./compatibility#scheduled-jobs-and-rate-limiting).
+
+`difftest/apps/schedule` (17 cases) checks the registry and what the jobs did over HTTP, and `difftest/schedule.mjs` compares the lines the jobs of `sample-27-scheduling` (the sample's sources unchanged but the port), `schedule-jobs` and `schedule-shutdown` write, both programs started at the same instant ([Verification](./verification#scheduled-jobs)), in both modes.
+
+## @nestjs/throttler {#nestjs-throttler}
+
+Since M17 (to be released in 0.12.0). `ThrottlerGuard` with the in-memory storage, as 6.6.0 to 6.8.x answer, for the release the application installs:
+
+```ts [difftest/apps/throttler-named/src/app.module.ts]
+@Module({
+  imports: [
+    ThrottlerModule.forRootAsync({
+      imports: [],
+      useFactory: async () => ({
+        throttlers: [
+          { name: 'long', ttl: 60_000, limit: 3 },
+          { name: 'short', ttl: 20_000, limit: 2, blockDuration: 15_000 },
+          { name: 'quiet', ttl: 60_000, limit: 1, setHeaders: false },
+        ],
+        errorMessage: 'Slow down',
+      }),
+    }),
+    LimitsModule,
+  ],
+  controllers: [QuietController],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+})
+export class AppModule {}
+```
+
+- `ThrottlerModule.forRoot(throttlers)` and `forRoot({ throttlers, setHeaders, errorMessage, ipv6SubnetPrefix })` (a string `errorMessage`), `forRootAsync({ imports, inject, useFactory })`; each throttler's `name`, `ttl`, `limit`, `blockDuration` and `setHeaders`;
+- `ThrottlerGuard` as `APP_GUARD` and in `@UseGuards()`, and classes that extend it and override `getTracker`, `generateKey`, `shouldSkip`, `throwThrottlingException`, `getErrorMessage` or `canActivate`, with `super.canActivate(context)`, `super.getTracker(req)` and `super.throwThrottlingException(...)`;
+- `@Throttle({ name: { limit, ttl, blockDuration } })` and `@SkipThrottle()` (also `{ name: false }`) on controllers and handlers, with constants, `seconds()` to `weeks()` included;
+- the 429 `ThrottlerException` with Nest's body and the `Retry-After`, `X-RateLimit-Limit`, `-Remaining` and `-Reset` headers (suffixed with the throttler's name except for `default`), which stay on the 429 reply; `ThrottlerException` thrown by the application and tested with `instanceof`;
+- the default tracker of the installed release: `req.ip` before 6.7.0; from 6.7.0 IPv4-mapped IPv6 as IPv4 and other IPv6 masked to `ipv6SubnetPrefix` bits (/64), from 6.8.0 NAT64 as IPv4 too; under `trust proxy` as the application sets it.
+
+**Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): `storage` (Redis and application storages: the binary keeps the in-memory one only), `@InjectThrottlerStorage()`, `@InjectThrottlerOptions()`, the options `skipIf`, `getTracker`, `generateKey`, `ignoreUserAgents` and a function `errorMessage` (override the guard's method instead), values that are not constants in `@Throttle()`, an empty throttler list, `useClass`/`useExisting`, a constructor in a class that extends the guard, and the guard's other members ([`NU0007`](./diagnostics#nu0007)). A hit's expiry differs from 6.6.0 and 6.7.0 only when their timers run late ([known differences](./compatibility#scheduled-jobs-and-rate-limiting)).
+
+`difftest/apps/throttler` (46 cases), `throttler-named` (19) and `throttler-guard` (16) check it in both modes, at 6.8.0 and with 6.6.0, 6.7.0 and 6.7.1 swapped in.
 
 ## One module per package, in each half
 

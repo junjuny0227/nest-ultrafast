@@ -369,6 +369,21 @@ error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does
   --> src/app.module.ts:28:7
 ```
 
+`@nestjs/schedule`과 `@nestjs/throttler`(M17)의 경우: 차등 테스트 앱 `schedule`(실행 중에 추가하는 작업, 오지 않는 날짜, cron이 모르는 시간대)과 `throttler`(저장소와 `skipIf`)의 사본을 `8edcd0e`에서 실행한 것이며, help 줄은 뺐습니다. cron이 거부하는 것은 Node의 시작이 그 메시지로 끝나므로 cron 자신의 메시지를 인용합니다.
+
+```txt
+error[NU0010]: `addTimeout()` of `SchedulerRegistry` (@nestjs/schedule) is not supported yet
+  --> src/jobs.controller.ts:31:19
+error[NU0010]: `@Cron("0 0 30 2 *")` fails when Nest mounts the job, which ends its start: CronError: Something went wrong. No execution date was found in the next 8 years. ...
+  --> src/jobs.service.ts:28:9
+error[NU0010]: `@Cron("* * * * *")` fails when Nest mounts the job, which ends its start: CronError: Invalid timezone.
+  --> src/jobs.service.ts:31:9
+error[NU0010]: `storage` replaces ThrottlerModule's in-memory `ThrottlerStorageService`: nest-ultrafast reproduces the in-memory storage only (a Redis storage keeps its counts in a server it does not reach)
+  --> src/app.module.ts:13:61
+error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls with the `ExecutionContext`; override `shouldSkip()` in a class that extends `ThrottlerGuard`
+  --> src/app.module.ts:13:81
+```
+
 **설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략, `@nestjs/core` 줄은 `56d7118`의 범위).
 
 ```txt

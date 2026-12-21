@@ -368,6 +368,21 @@ error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does
   --> src/app.module.ts:28:7
 ```
 
+For `@nestjs/schedule` and `@nestjs/throttler` (M17): copies of the difftest apps `schedule` (a job added at run time, a date that never comes, a zone cron does not know) and `throttler` (a storage and `skipIf`), at `8edcd0e`, help lines left out. What cron rejects is quoted with cron's own message, since Node's start would end with it:
+
+```txt
+error[NU0010]: `addTimeout()` of `SchedulerRegistry` (@nestjs/schedule) is not supported yet
+  --> src/jobs.controller.ts:31:19
+error[NU0010]: `@Cron("0 0 30 2 *")` fails when Nest mounts the job, which ends its start: CronError: Something went wrong. No execution date was found in the next 8 years. ...
+  --> src/jobs.service.ts:28:9
+error[NU0010]: `@Cron("* * * * *")` fails when Nest mounts the job, which ends its start: CronError: Invalid timezone.
+  --> src/jobs.service.ts:31:9
+error[NU0010]: `storage` replaces ThrottlerModule's in-memory `ThrottlerStorageService`: nest-ultrafast reproduces the in-memory storage only (a Redis storage keeps its counts in a server it does not reach)
+  --> src/app.module.ts:13:61
+error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls with the `ExecutionContext`; override `shouldSkip()` in a class that extends `ThrottlerGuard`
+  --> src/app.module.ts:13:81
+```
+
 **The installed version.** Each supported package, the packages it runs, and Nest core accept the version they were difftested against up to the next major (for a 0.x package, the next minor); a newer version inside that range is difftested daily by the [drift workflow](./verification#the-drift-workflow). Anything older, a next major or a prerelease fails where it is used: a package at its call, Nest core (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`) at `NestFactory.create()`, class-validator and class-transformer at `new ValidationPipe()` (class-transformer also at `ClassSerializerInterceptor`). The ranges: [packages](./packages#version-policy), [Nest core](./compatibility#what-the-behavior-is-compared-against). From test apps with one installed `package.json` changed, each the only error of its app (the `help` lines left out; the `@nestjs/core` line with the range of `56d7118`):
 
 ```txt

@@ -1,6 +1,6 @@
 ---
 title: 지원 기능
-description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플리케이션 구조, 요청 입력, 핸들러 코드, 비동기 코드, 파이프·가드·인터셉터, 부트스트랩, 로깅, 설정, 표준 라이브러리, 데이터베이스, 인증, 파일 업로드, Swagger, 패키지 계층 - 각각을 가져온 릴리스와 함께 정리합니다.
+description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플리케이션 구조, 요청 입력, 핸들러 코드, 비동기 코드, 파이프·가드·인터셉터, 부트스트랩, 로깅, 설정, 표준 라이브러리, 데이터베이스, 인증, 파일 업로드, Swagger, 예약 작업과 요청 제한, 패키지 계층 - 각각을 가져온 릴리스와 함께 정리합니다.
 ---
 
 # 지원 기능
@@ -9,7 +9,7 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 
 각 항목 끝에는 그것을 가져온 릴리스가 붙어 있습니다. <span class="nu-since">0.1.0(M1)부터</span>는 마일스톤 M1이 0.1.0으로 배포했다는 뜻입니다. [릴리스별](#milestone-by-milestone)에 마일스톤을 순서대로 정리했습니다.
 
-**이 페이지:** [영역별](#by-area) · [애플리케이션 구조와 모듈](#application-shape) · [라우트와 요청 입력](#request-input) · [핸들러 코드: JavaScript 부분 집합](#handler-code) · [비동기 코드](#async-code) · [파이프, 가드, 인터셉터](#pipes-guards-interceptors) · [부트스트랩: `main.ts`와 Express](#bootstrap) · [로깅](#logging) · [설정과 환경](#configuration) · [JavaScript 표준 라이브러리](#standard-library) · [데이터베이스](#databases) · [인증](#authentication) · [파일 업로드](#file-uploads) · [OpenAPI: `@nestjs/swagger`](#swagger) · [패키지와 버전](#packages-and-versions) · [릴리스별](#milestone-by-milestone)
+**이 페이지:** [영역별](#by-area) · [애플리케이션 구조와 모듈](#application-shape) · [라우트와 요청 입력](#request-input) · [핸들러 코드: JavaScript 부분 집합](#handler-code) · [비동기 코드](#async-code) · [파이프, 가드, 인터셉터](#pipes-guards-interceptors) · [부트스트랩: `main.ts`와 Express](#bootstrap) · [로깅](#logging) · [설정과 환경](#configuration) · [JavaScript 표준 라이브러리](#standard-library) · [데이터베이스](#databases) · [인증](#authentication) · [파일 업로드](#file-uploads) · [OpenAPI: `@nestjs/swagger`](#swagger) · [예약 작업과 요청 제한](#scheduling-and-rate-limiting) · [패키지와 버전](#packages-and-versions) · [릴리스별](#milestone-by-milestone)
 
 ## 영역별 {#by-area}
 
@@ -28,6 +28,8 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 | 파일 업로드(M16, 0.10.0부터) | 리터럴 `limits`(multer의 메모리 스토리지)를 쓰는 `FileInterceptor`, `FilesInterceptor`, `FileFieldsInterceptor`, `AnyFilesInterceptor`, `NoFilesInterceptor`, `@UploadedFile()`/`@UploadedFiles()`, `MulterModule.register()`와 `registerAsync()`, `MaxFileSizeValidator`와 `FileTypeValidator`(`skipMagicNumbersValidation: true`; 0.11.0(M16b)부터는 file-type 22.3.0이 파일의 바이트로 감지하는 타입도, 포팅)를 쓰는 `ParseFilePipe`; multer 2.5, busboy 1.6, append-field를 포팅 |
 | 인증(M11, 0.5.0부터) | `@nestjs/jwt`(`JwtModule`, `JwtService`, HMAC 비밀 키); passport-jwt·passport-local 전략을 쓰는 `@nestjs/passport`, `AuthGuard('name')`와 그것을 상속하는 가드(`super.canActivate()`를 쓰는 `canActivate`, `handleRequest`), `req.user` |
 | JavaScript 표준 라이브러리(M12, 0.6.0부터) | 문자열·숫자·`Math` 메서드; `Date`(로컬 시간은 UTC 시간대에서만); `Map`, `Set`, 그 이터레이터와 실시간 순회, `Array.from`; 콜백을 받는 배열 메서드와 V8의 정렬; `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse`, replacer와 들여쓰기를 쓰는 `JSON.stringify`; Node의 `createHash`/`createHmac`, `randomBytes`, `Buffer`, `node:path`, `URL`, `URLSearchParams`. 호출 대상의 선언으로 판별하며, 나머지는 위치가 표시된 진단 |
+| 예약 작업(M17, 0.12.0부터) | `@nestjs/schedule`: `ScheduleModule.forRoot()`, 시간대와 UTC 오프셋을 쓰는 `@Cron()`(cron 4.4.0의 파서와 DST 규칙, Node의 ICU가 가진 IANA 데이터베이스), `@Interval()`, `@Timeout()`, Nest처럼 로그로 남기는 작업 오류, 데코레이터가 선언한 작업에 대한 `SchedulerRegistry`, 종료 시 작업 정지 |
+| 요청 제한(M17, 0.12.0부터) | `@nestjs/throttler`: `ThrottlerModule.forRoot()`/`forRootAsync()`, 이름 붙은 throttler, 전역·라우트별·상속해 재정의한 `ThrottlerGuard`, `@Throttle()`/`@SkipThrottle()`, Nest의 본문과 `Retry-After`, `X-RateLimit-*` 헤더를 갖춘 429, 메모리 저장소 |
 | 데이터베이스(M13, 0.7.0부터) | `@nestjs/typeorm`을 통한 Postgres: postgres 드라이버를 쓰는 `TypeOrmModule.forRoot`/`forRootAsync`, `DataSource.query()`, 메타데이터로서의 엔티티와 그 관계, `forFeature`와 `@InjectRepository`, 연산자를 포함한 find 메서드, `create`/`merge`/`save`/`insert`/`update`/`delete`, 조인과 페이징을 포함한 쿼리 빌더, `migrationsRun`; typeorm 0.3.x와 1.x. 0.8.0(M14)부터: `@prisma/adapter-pg`를 통한 Postgres 위의 Prisma 7.10.1: `PrismaClient`를 상속하는 클래스, 관계와 집계를 포함한 모델 조회, 중첩 쓰기를 포함한 쓰기, raw SQL, `PrismaClientKnownRequestError`, 인터랙티브 트랜잭션(`$transaction(async (tx) => ...)`); Prisma 6 이전은 버전으로 거부 |
 
 ## 애플리케이션 구조와 모듈 {#application-shape}
@@ -250,6 +252,23 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 
 - **Swagger 설정**(`swagger-setup`, `sample-11-swagger`): 하나의 체인으로 쓴 `new DocumentBuilder()....build()`, 애플리케이션을 빌드할 때 알 수 있는 인자를 쓰는 `SwaggerModule.createDocument(app, config, options)`와 `SwaggerModule.setup(path, app, document, options)`(`if` 안에서도), tsc 빌더의 `@nestjs/swagger` 컴파일러 플러그인. 빌드는 애플리케이션의 모듈을 Node에서 실행해 `setup()`이 응답하는 것을 보관합니다. 바이너리는 문서와 그 JSON·YAML, Swagger UI와 swagger-ui-dist의 파일을 Nest의 헤더, 304, 206, `HEAD`와 함께 제공하고, 일반 형태가 아닌 자산 경로에는 `@nestjs/platform-express` 12.7.0 이후가 내는 404를 냅니다(`serveFiles()`, `app.useStaticAssets()`에도 해당: 설치된 릴리스가 정함; `#` 프래그먼트는 [알려진 차이](./compatibility#behavior-that-is-not-reproduced))([방식과 이유](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#swagger-setup-m16)). `app.listen()` 뒤의 `setup()`은 위치가 표시된 `NU0006`입니다. <span class="nu-since">0.10.0(M16)부터</span>
 
+## 예약 작업과 요청 제한 {#scheduling-and-rate-limiting}
+
+### `@nestjs/schedule` {#schedule}
+
+- **데코레이터로 선언한 작업**(`schedule`, `schedule-jobs`, `schedule-shutdown`, `sample-27-scheduling`): `ScheduleModule.forRoot()`(`cronJobs`, `intervals`, `timeouts` 포함), 그리고 프로바이더와 컨트롤러의 메서드에 붙는 `@Cron(expression, options)`(상수 표현식: 문자열, `CronExpression.X`, `const`)과 옵션 `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout`, `@Interval([name,] ms)`, `@Timeout([name,] ms)`. Nest의 순서대로 등록하고, 마운트하고(timeout, interval, cron 작업 순), 종료 시 멈춥니다. `waitForCompletion` 작업은 실행 중에 온 틱을 건너뛰고 종료 시 기다려지며, 작업이 던진 오류는 `ERROR [Scheduler]`로 로그에 남고 아무것도 멈추지 않습니다. <span class="nu-since">0.12.0(M17)부터</span>
+- **시간대와 DST**: 오류 메시지까지 같은 cron 4.4.0의 파서, 그리고 DST 변경이 건너뛰거나 반복하는 시각에 대한 luxon 3.7의 규칙을 따르는 다음 실행 시각. 오라클 Node의 ICU가 가진 IANA 시간대 데이터베이스(2026e)를 바이너리에 넣어 씁니다. 생성한 케이스 158,060개(23개 시간대의 2015~2036년 모든 DST 변경 포함)로 Node의 cron, luxon과 비교했습니다([동작 방식](./how-it-works#scheduled-jobs-and-time-zones)). <span class="nu-since">0.12.0(M17)부터</span>
+- **선언한 작업에 대한 `SchedulerRegistry`**: `doesExist()`, 작업의 `start()`, `stop()`, `lastDate()`, `fireOnTick()`을 포함한 `getCronJob()`, `getCronJobs()`, `deleteCronJob()`, `getIntervals()`, `getTimeouts()`, `deleteInterval()`, `deleteTimeout()`. 없는 이름에는 Nest의 오류를 냅니다. <span class="nu-since">0.12.0(M17)부터</span>
+
+실행 중에 만드는 작업(`new CronJob()`, `addCronJob()`, `addInterval()`, `addTimeout()`), `nextDate()`, `cron` 가져오기, `ScheduleModule.forRootAsync()`는 M17b까지 위치가 표시된 진단으로 남습니다. ICU는 알지만 IANA 데이터베이스에는 없는 시간대(`PST`, `+09:00`)는 작업을 마운트할 때 거부합니다. <span class="nu-since">0.12.0(M17)부터</span>
+
+### `@nestjs/throttler` {#throttler}
+
+- **요청 제한**(`throttler`, `throttler-named`, `throttler-guard`): 하나 또는 여러 개의 이름 붙은 throttler(`ttl`, `limit`, `blockDuration`, `setHeaders`), `errorMessage`, `ipv6SubnetPrefix`를 쓰는 `ThrottlerModule.forRoot()`와 `forRootAsync()`. `APP_GUARD`나 `@UseGuards()` 안의 `ThrottlerGuard`. 컨트롤러와 핸들러의 `@Throttle()`, `@SkipThrottle()`, `seconds()`~`weeks()`. Nest의 본문, `Retry-After`, `X-RateLimit-*` 헤더(던지기 전에 설정한 것도)를 갖춘 429, 설치된 릴리스의 기본 tracker(6.7.0부터 IPv6을 /64로 마스킹), `ThrottlerException`. <span class="nu-since">0.12.0(M17)부터</span>
+- **`ThrottlerGuard`를 상속하는 가드**: `getTracker`, `generateKey`, `shouldSkip`, `throwThrottlingException`, `getErrorMessage`, `canActivate`를 재정의하고 `super.`로 호출하는 형태. <span class="nu-since">0.12.0(M17)부터</span>
+
+Redis와 애플리케이션 저장소, `@InjectThrottlerStorage()`, 함수 옵션(`skipIf`, `getTracker`, `generateKey`, 함수인 `errorMessage`), `ignoreUserAgents`는 위치가 표시된 진단으로 남습니다. <span class="nu-since">0.12.0(M17)부터</span>
+
 ## 패키지와 버전 {#packages-and-versions}
 
 ### 패키지 계층 {#package-layer}
@@ -266,6 +285,7 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 ### 버전 하한 {#floors}
 
 - **하한**(`bootstrap`, drift의 `floor` 작업): `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`는 12.5.0부터, `@nestjs/swagger`는 12.1.2부터(e-invoice-eu가 설치하는 릴리스). 범위 안의 나중 릴리스가 부분 집합의 동작을 바꿨다면 더 새로운 쪽으로 재현하고, 더 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 지목하며 거부합니다. core 12.6.1 전의 `/`로 끝나는 전역 접두사 `exclude` 항목, swagger 12.1.3 전의 던지는 `getSchemaPath()`/`refs()` 인자. multer의 차이(platform-express 12.6.1과 12.7.0, common 12.7.0)는 설치된 릴리스에 맞춰 재현합니다([표](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). <span class="nu-since">0.10.0(M16)부터</span>
+- **M17의 하한**: `@nestjs/schedule`은 12.0.0부터, `@nestjs/throttler`는 6.6.0(Nest 12를 받아들이는 첫 릴리스)부터, 같은 규칙으로. throttler의 tracker(6.7.0, 6.8.0)와 차단 순서(6.8.0)는 설치된 릴리스를 따르고, schedule 12.0.2 전의 `initialDelay`, 12.0.3 전의 `waitForCompletion`, 12.0.4 전에 `useExisting` 별칭 뒤에 있는 작업 클래스, 6.7.1 전에 양수가 아닌 throttler 값은 두 버전을 지목하며 거부합니다. drift의 `floor` 작업이 둘 다 고정합니다. <span class="nu-since">0.12.0(M17)부터</span>
 
 ## 릴리스별 {#milestone-by-milestone}
 
@@ -289,3 +309,4 @@ description: nest-ultrafast가 번역하는 모든 것을 주제별로 - 애플�
 - <span id="m15"></span>**M15: 애플리케이션 코드로서의 부트스트랩**(0.9.0으로 배포). M15의 범위 보고서는 실제 앱 코퍼스의 부트스트랩 코드에서 진단 456개를 셌고(보이는 것 317개, 나머지는 TypeScript 오류 뒤에 숨음), 대부분은 0.3.0의 문장 리더가 다루지 않던 코드였습니다. M15는 부트스트랩을 애플리케이션의 다른 코드처럼 컴파일하고, 애플리케이션을 값으로 만듭니다(설계와 거부한 대안은 [docs/architecture.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/architecture.md#the-bootstrap-as-application-code-m15)에, 전체 목록은 [진단 코드](./diagnostics#nu0006)에 있습니다). 조각마다 자체 difftest 앱과 `difftest/startup.mjs` 시나리오가 있어 두 모드에서 실제 Nest 12.6.3과 비교합니다. 항목: [애플리케이션 코드로서의 부트스트랩](#bootstrap-as-code), [Express의 계층](#express-layer), [애플리케이션 미들웨어, helmet, cookie-parser](#middleware), [여전히 거부하는 것](#bootstrap-refused), [`console`과 Nest의 `Logger`](#console-and-logger).
 - <span id="m16"></span>**M16: e-invoice-eu의 Nest 계층**(0.10.0으로 배포). e-invoice-eu는 가장 가까운 실제 앱이었습니다(진단 32개, 서비스 없음). 그 라우트는 자체 라이브러리와 약 110k줄의 npm JavaScript 위에 얹힌 얇은 Nest 코드이고, 그 부분은 위치가 표시된 거부로 남습니다. 조각마다 두 모드에서, 그리고 릴리스마다 다른 경우 하한에서 실제 Nest 12.6.3과 비교합니다. 항목: [e-invoice-eu의 형태](#e-invoice-eu-forms), [Nest의 ExceptionsZone](#exceptions-zone), [`@nestjs/config`와 `process.env`](#nestjs-config), [`@nestjs/platform-express`를 통한 multer](#multer), [Swagger 설정](#swagger-setup), [버전 하한](#floors).
 - <span id="m16b"></span>**M16b: 파일의 바이트를 읽는 `FileTypeValidator`**(0.11.0으로 배포). 항목: [`@nestjs/platform-express`를 통한 multer](#multer).
+- <span id="m17"></span>**M17: `@nestjs/schedule`과 `@nestjs/throttler`**(0.12.0으로 배포 예정). 실제 앱 24개와 18개가 가져오는 패키지이고, 공식 샘플 `27-scheduling`을 막던 유일한 것이었습니다. 형태마다 두 모드와 하한에서 실제 Nest와 비교합니다. HTTP 응답은 difftest로, 작업이 쓰는 줄은 `difftest/schedule.mjs`로, cron의 시간 계산은 Node와 비교하는 생성 테스트로. 항목: [`@nestjs/schedule`](#schedule), [`@nestjs/throttler`](#throttler), [버전 하한](#floors).

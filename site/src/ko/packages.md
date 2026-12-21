@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열세 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열다섯 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0으로 배포 예정) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -22,6 +22,8 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `helmet` | `>=8.0.0 <9.0.0` | 실행 시에는 없음: 빌드가 설치된 helmet을 애플리케이션의 옵션으로 실행하고, 바이너리는 그것이 설정하는 헤더를 재생합니다(M15, 0.9.0부터) |
 | `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0`(포팅, M15, 0.9.0부터) |
 | `@nestjs/platform-express`를 통한 multer | `>=12.5.0 <13.0.0` | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0`, `type-is` `>=1.6.18 <2.0.0`, `media-typer` `>=0.3.0 <0.4.0`(포팅, M16, 0.10.0부터). `FileTypeValidator`가 파일의 바이트를 읽을 때(M16b)는 `file-type` 정확히 22.3.0과 `strtok3` `>=10.8.0 <11.0.0`, `token-types` `>=6.2.0 <7.0.0`, `@borewit/text-codec` `>=0.2.3 <0.3.0`, `@tokenizer/inflate` `>=0.6.1 <0.7.0`, `uint8array-extras` `>=1.6.0 <2.0.0`(포팅) |
+| `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 정확히 4.4.0(모든 12.x 릴리스가 고정), `luxon` `>=3.7.0 <4.0.0`(포팅), 그리고 바이너리에 넣은 오라클 Node의 ICU와 같은 IANA 시간대 데이터베이스 2026e(M17, 0.12.0부터) |
+| `@nestjs/throttler` | `>=6.6.0 <7.0.0` | 그 밖에는 없음: 가드, 메모리 저장소, IP 정규화를 설치된 릴리스대로 재현(M17, 0.12.0부터) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -32,10 +34,10 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:9:5
-   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.2 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0, @nestjs/typeorm >=12.0.3 <13.0.0, typeorm >=0.3.31 <0.4.0 or >=1.1.3 <2.0.0, @prisma/client 7.10.1, @nestjs/platform-express >=12.5.0 <13.0.0
+   = help: nest-ultrafast supports @nestjs/serve-static >=12.1.1 <13.0.0, @nestjs/cache-manager >=12.0.5 <13.0.0, @nestjs/event-emitter >=12.0.3 <13.0.0, @nestjs/observe >=0.3.30 <0.4.0, @nestjs/config >=12.1.1 <13.0.0, @nestjs/swagger >=12.1.2 <13.0.0, @nestjs/jwt >=12.0.5 <13.0.0, @nestjs/passport >=12.0.2 <13.0.0, @nestjs/typeorm >=12.0.3 <13.0.0, typeorm >=0.3.31 <0.4.0 or >=1.1.3 <2.0.0, @prisma/client 7.10.1, @nestjs/platform-express >=12.5.0 <13.0.0, @nestjs/throttler >=6.6.0 <7.0.0, @nestjs/schedule >=12.0.0 <13.0.0
 ```
 
-(테스트 픽스처 `unsupported-packages`에서 설치된 `@nestjs/serve-static`을 12.0.0으로 바꿔 `6ddc6c5`에서 실행한 출력입니다. help 줄은 `56d7118`의 프론트엔드가 쓰는 그대로입니다.)
+(테스트 픽스처 `unsupported-packages`에서 설치된 `@nestjs/serve-static`을 12.0.0으로 바꿔 `6ddc6c5`에서 실행한 출력입니다. help 줄은 `8edcd0e`의 프론트엔드가 쓰는 그대로입니다.)
 
 **범위 안의 새 버전은 매일 차등 테스트합니다.** [drift 워크플로](./verification#the-drift-workflow)가 lockfile 없이 모든 범위의 최신 버전을 설치하고 두 빌드 모드로 차등 테스트를 실행합니다. 다르게 응답하는 릴리스가 나오면 그날 워크플로가 실패합니다. 그러면 새 동작을 지원하거나, 그 릴리스 아래로 상한을 낮춥니다.
 
@@ -48,6 +50,10 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 **Prisma의 정확한 고정: `@prisma/client`, `prisma`, `@prisma/adapter-pg` 7.10.1**(M14부터). 바이너리는 7.10.1 클라이언트가 싣는 엔진 하나(`d1b3f37`)의 쿼리 컴파일러와 그 클라이언트 TypeScript의 포팅을 링크하고, Prisma는 릴리스마다 자기 엔진을 싣습니다. 그래서 빌드는 생성된 클라이언트의 버전과 엔진 해시도 확인합니다. 더 새로운 7.x는 새 고정을 뜻합니다.
 
 **file-type의 정확한 고정: 22.3.0**(M16b, 0.11.0부터). `FileTypeValidator`가 파일의 바이트를 읽을 때 `@nestjs/common`이 불러오는 file-type은 22.3.0이어야 합니다. mime-db와 같은 이유입니다. file-type은 늘어나는 시그니처 표이고, 마이너마다 감지하는 것이 바뀝니다(22.2.0은 `caf`와 `dff`를 더함). 범위로 받으면 더 새로운 file-type에서 바이너리는 그 버전이 더한 형식에서만 다르게 답하는데, 그런 파일을 올리는 차등 테스트 케이스는 없습니다. 지금은 비용도 없습니다. 지원하는 모든 `@nestjs/common`(12.5.0~12.7.2)이 스스로 file-type 22.3.0을 정확히 고정합니다. 그 고정을 바꾸는 나중 릴리스는 검증기에서 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시키고, drift 워크플로도 그날 실패합니다. file-type이 실행하는 것(strtok3, token-types, @borewit/text-codec, @tokenizer/inflate, uint8array-extras)은 보통의 범위입니다. 포팅의 오라클 테스트는 npm 최신 strtok3 10.10.1과 token-types 6.2.1에서도 통과했고, drift 워크플로가 매일 범위 안의 최신 버전으로 실행합니다.
+
+**M17의 하한: `@nestjs/schedule` 12.0.0과 `@nestjs/throttler` 6.6.0**(소유자 결정: schedule은 12.x의 모든 릴리스, throttler는 피어가 Nest 12를 받아들이는 첫 릴리스 6.6.0부터). Nest의 하한과 같은 규칙입니다. 범위 안에서 바뀐 것 중 정확한 스위치 하나로 되는 것은 설치된 릴리스대로 재현합니다. throttler의 기본 tracker(6.7.0부터 IPv6 정규화, 6.8.0부터 NAT64)와 만료된 차단을 푸는 순서(6.8.0)입니다. 더 오래된 릴리스에서 다르게 응답하는 형태는 두 버전을 지목하며 거부합니다. schedule 12.0.2 전의 `initialDelay`, 12.0.3 전의 `waitForCompletion`과 `__proto__`라는 이름의 작업, 12.0.4 전에 `useExisting`으로도 제공되는 작업 클래스, 6.7.1 전에 양수가 아닌 throttler의 `limit`, `ttl`, `blockDuration`입니다([표](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). `floor` 작업이 둘 다 고정하며, schedule 앱 네 개와 throttler 앱 세 개를 각 릴리스(schedule 12.0.0, throttler 6.6.0, 6.7.0, 6.7.1)로 바꿔 넣고도 실행해 두 모드에서 일치했습니다. 12.0.0에서 `waitForCompletion` 때문에 거부되는 schedule 앱 두 개는 제외입니다.
+
+**cron의 정확한 고정: 4.4.0**(M17, 0.12.0부터). `@nestjs/schedule` 12.x는 모두 `cron` 4.4.0을 정확히 선언하므로 고정의 비용은 없습니다. 런타임은 cron의 파서와 메시지, 다음 실행 시각 탐색을 포팅했고, 다른 릴리스는 테스트에 없는 표현식에서 이를 바꿀 수 있습니다. 이를 옮기는 나중의 `@nestjs/schedule`은 `ScheduleModule.forRoot()`에서 빌드를 실패시키고, 그날 drift 워크플로도 실패합니다. 시간대 데이터도 npm 밖에서 같은 방식으로 고정합니다. 바이너리는 오라클 Node의 ICU와 같은 릴리스의 IANA 데이터베이스(2026e. 테스트가 `process.versions.tz`와 비교)를 넣어 쓰고, 다른 릴리스일 수 있는 머신의 zoneinfo는 쓰지 않습니다.
 
 ::: warning 0.2.0에서 바뀐 점
 0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다(M16부터는 12.5.0 이상).
@@ -296,6 +302,80 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 범위 안의 릴리스끼리 다르며(`@nestjs/platform-express` 12.6.1은 `__proto__` 필드 이름을 거부하고 `NaN` 제한을 기본값으로 바꾸며, 12.7.0은 필드 중첩 깊이를 32에서 5로 낮춤. `@nestjs/common` 12.7.0은 파일을 필드별로 검증), 바이너리는 설치된 릴리스를 따릅니다. `crates/nest-ultrafast-runtime/tests/multer.rs`가 본문 3,607개로 busboy의 이벤트와 바이트를 Node와, 요청 2,400개로 multer를 12.5.0, 12.6.0, 12.6.1, 12.6.3, 12.7.0, 12.7.2의 Nest와 비교합니다. `difftest/apps/multer`(케이스 109개)와 공식 샘플 `sample-29-file-upload`(20개. M16b부터 포트 말고는 소스 그대로)는 두 모드에서 일치하고, M16b부터 `tests/file_type.rs`가 감지기를 입력 92,543개로 Node의 file-type과, `tests/file_type_inflate.rs`가 압축 해제기를 deflate 스트림 150,000개로 비교하며 Node 26과 22에서 차이가 없습니다.
 
 **아직 지원하지 않는 것:** `dest`와 스토리지 엔진(`diskStorage()`, multer-s3: 파일을 쓰거나 애플리케이션을 다시 부름), `fileFilter`, 시작할 때 계산한 `limits`, 플래그, 그룹, 문자 클래스나 다른 이스케이프가 있는 정규식 `fileType`, 22.3.0이 아닌 file-type, `@UseInterceptors()` 밖의 인터셉터([`NU0003`](./diagnostics#nu0003), [`NU0010`](./diagnostics#nu0010)). Node에서 결과가 소켓 읽기가 나뉘는 방식에 달린 몇몇 잘못된 본문은 [알려진 차이](./compatibility#behavior-that-is-not-reproduced)입니다.
+
+## @nestjs/schedule {#nestjs-schedule}
+
+M17부터(0.12.0으로 배포 예정). @nestjs/schedule은 cron 4.4.0과 luxon 3.7 위에서 작업을 실행하며, 둘 다 Node의 타이머와 ICU 시간대 위의 JavaScript입니다. 런타임은 이들이 하는 일을 포팅합니다. cron의 파서와 다음 실행 시각 탐색(DST 변경이 건너뛰거나 반복하는 시각에 대한 luxon의 규칙 포함)을 바이너리에 넣은 오라클 Node의 IANA 시간대 데이터베이스(2026e) 위에서, 타이머를 가진 cron의 `CronJob`을, 그리고 Nest의 explorer, orchestrator, `SchedulerRegistry`를([동작 방식](./how-it-works#scheduled-jobs-and-time-zones)). 공식 샘플 `27-scheduling`이 그대로 빌드됩니다.
+
+```ts [sample/27-scheduling/src/tasks/tasks.service.ts]
+@Injectable()
+export class TasksService {
+  private readonly logger = new Logger(TasksService.name);
+
+  @Cron('45 * * * * *')
+  handleCron() {
+    this.logger.debug('Called when the second is 45');
+  }
+
+  @Interval(10000)
+  handleInterval() {
+    this.logger.debug('Called every 10 seconds');
+  }
+
+  @Timeout(5000)
+  handleTimeout() {
+    this.logger.debug('Called once after 5 seconds');
+  }
+}
+```
+
+- `ScheduleModule.forRoot()`와 리터럴 불리언을 쓰는 `ScheduleModule.forRoot({ cronJobs, intervals, timeouts })`;
+- 프로바이더와 컨트롤러의 메서드에 붙는 `@Cron(expression, options)`(상수 표현식: 문자열, `CronExpression.X`, `const`, 빌드가 접는 템플릿이나 산술)과 상수 옵션 `name`, `timeZone`(IANA 이름, `UTC±h[:mm]`, `local`), `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout`. `@Interval([name,] ms)`와 `@Timeout([name,] ms)`;
+- Nest의 순서대로 등록(컨트롤러, 그다음 프로바이더, 각 메서드는 선언 순서. 이름 없는 작업은 무작위 UUID), `onApplicationBootstrap`에서 마운트(timeout, interval, cron 작업 순), `beforeApplicationShutdown`에서 정지하며 실행 중인 `waitForCompletion` 작업을 기다림;
+- Nest처럼 로그로 남기는 작업 오류(`ERROR [Scheduler]`, V8 프레임 없이 `util.inspect`처럼 출력). 그 작업도 다른 작업도 멈추지 않습니다. cron의 기한 초과 경고와 `threshold`;
+- 주입받은 `SchedulerRegistry`: 데코레이터가 선언한 작업에 대한 `doesExist()`, 작업의 `start()`, `stop()`, `lastDate()`, `fireOnTick()`을 포함한 `getCronJob()`, `getCronJobs()`(그 `Map`), `deleteCronJob()`, `getIntervals()`, `getTimeouts()`, `deleteInterval()`, `deleteTimeout()`. 없는 이름에는 Nest의 오류.
+
+Nest가 작업을 마운트할 때 cron이 거부할 것(잘못된 표현식, 시간대, 오프셋, `utcOffset`과 함께 쓴 `timeZone`, 오지 않는 날짜)은 cron의 메시지를 인용하는 위치가 표시된 [`NU0010`](./diagnostics#nu0010)이며, 한 종류의 작업 두 개가 같은 이름을 쓰는 것도 그렇습니다.
+
+**아직 아님:** 실행 중에 만드는 작업(`new CronJob()`, `CronJob.from()`, `addCronJob()`, `addInterval()`, `addTimeout()`), `getInterval()`/`getTimeout()`의 객체, 작업의 `nextDate()`/`nextDates()`, 애플리케이션이 `cron`을 가져오는 것(모두 M17b), `ScheduleModule.forRootAsync()`, 상수가 아닌 데코레이터 인자, Node의 ICU는 알지만 IANA 데이터베이스에는 없는 시간대(`PST`, `+09:00`. 작업을 마운트할 때 거부). V8 오류를 던지는 작업의 줄과 cron의 경고는 [알려진 차이](./compatibility#scheduled-jobs-and-rate-limiting)입니다.
+
+`difftest/apps/schedule`(케이스 17개)이 레지스트리와 작업이 한 일을 HTTP로 확인하고, `difftest/schedule.mjs`가 `sample-27-scheduling`(포트 말고는 샘플 소스 그대로), `schedule-jobs`, `schedule-shutdown`의 작업이 쓰는 줄을 두 프로그램을 같은 순간에 시작해 비교합니다([검증](./verification#scheduled-jobs)). 두 모드에서.
+
+## @nestjs/throttler {#nestjs-throttler}
+
+M17부터(0.12.0으로 배포 예정). 메모리 저장소를 쓰는 `ThrottlerGuard`를, 애플리케이션이 설치한 릴리스에 맞춰 6.6.0~6.8.x가 응답하는 대로:
+
+```ts [difftest/apps/throttler-named/src/app.module.ts]
+@Module({
+  imports: [
+    ThrottlerModule.forRootAsync({
+      imports: [],
+      useFactory: async () => ({
+        throttlers: [
+          { name: 'long', ttl: 60_000, limit: 3 },
+          { name: 'short', ttl: 20_000, limit: 2, blockDuration: 15_000 },
+          { name: 'quiet', ttl: 60_000, limit: 1, setHeaders: false },
+        ],
+        errorMessage: 'Slow down',
+      }),
+    }),
+    LimitsModule,
+  ],
+  controllers: [QuietController],
+  providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+})
+export class AppModule {}
+```
+
+- `ThrottlerModule.forRoot(throttlers)`와 `forRoot({ throttlers, setHeaders, errorMessage, ipv6SubnetPrefix })`(문자열 `errorMessage`), `forRootAsync({ imports, inject, useFactory })`. 각 throttler의 `name`, `ttl`, `limit`, `blockDuration`, `setHeaders`;
+- `APP_GUARD`와 `@UseGuards()`의 `ThrottlerGuard`, 그리고 이를 상속해 `getTracker`, `generateKey`, `shouldSkip`, `throwThrottlingException`, `getErrorMessage`, `canActivate`를 재정의하고 `super.canActivate(context)`, `super.getTracker(req)`, `super.throwThrottlingException(...)`을 부르는 클래스;
+- 컨트롤러와 핸들러의 `@Throttle({ name: { limit, ttl, blockDuration } })`와 `@SkipThrottle()`(`{ name: false }`도), 상수로. `seconds()`~`weeks()` 포함;
+- Nest의 본문과 `Retry-After`, `X-RateLimit-Limit`, `-Remaining`, `-Reset` 헤더(`default`가 아니면 throttler 이름이 접미사로 붙음)를 갖춘 429 `ThrottlerException`. 헤더는 429 응답에도 남습니다. 애플리케이션이 던지고 `instanceof`로 확인하는 `ThrottlerException`;
+- 설치된 릴리스의 기본 tracker: 6.7.0 전에는 `req.ip` 그대로, 6.7.0부터 IPv4-mapped IPv6은 IPv4로, 그 밖의 IPv6은 `ipv6SubnetPrefix` 비트(/64)로 마스킹, 6.8.0부터 NAT64도 IPv4로. 애플리케이션이 설정한 `trust proxy` 아래에서.
+
+**아직 아님**(쓴 곳에서 [`NU0010`](./diagnostics#nu0010)): `storage`(Redis와 애플리케이션 저장소. 바이너리는 메모리 저장소만 유지), `@InjectThrottlerStorage()`, `@InjectThrottlerOptions()`, 옵션 `skipIf`, `getTracker`, `generateKey`, `ignoreUserAgents`, 함수인 `errorMessage`(대신 가드의 메서드를 재정의), `@Throttle()`의 상수가 아닌 값, 빈 throttler 목록, `useClass`/`useExisting`, 가드를 상속하는 클래스의 생성자, 가드의 다른 멤버([`NU0007`](./diagnostics#nu0007)). 히트의 만료는 6.6.0과 6.7.0의 타이머가 늦게 돌 때만 다릅니다([알려진 차이](./compatibility#scheduled-jobs-and-rate-limiting)).
+
+`difftest/apps/throttler`(케이스 46개), `throttler-named`(19개), `throttler-guard`(16개)가 두 모드에서, 6.8.0과 6.6.0, 6.7.0, 6.7.1로 바꿔 넣은 상태에서 확인합니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

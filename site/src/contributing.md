@@ -41,6 +41,7 @@ difftest/shutdown.mjs             enableShutdownHooks() hook order and exit agai
 difftest/observe.mjs              @nestjs/observe's log lines against Nest
 difftest/startup.mjs              what main.ts does at startup against Nest (stdout, Logger lines, exit status)
 difftest/logs.mjs                 the application's Logger lines at startup and per request against Nest
+difftest/schedule.mjs             the lines @nestjs/schedule's jobs write, both programs started at one instant
 difftest/cases/<app>.json         requests per app (<app>.env.json: the process's variables)
 difftest/apps/<app>/              unchanged NestJS apps
 corpus/                           nestjs/nest sample apps: list, runner (run.mjs), results.json
@@ -71,7 +72,7 @@ What each part of the repository is, with a link to its main file:
 | [`crates/nest-ultrafast-engine`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-engine/src/lib.rs) | The prebuilt engine of the default build: the runtime plus the bytecode VM (`vm.rs`), the assembly of the app from its LIR (`app.rs`) and the engine's side of the supported packages (`packages/`) |
 | [`crates/nest-ultrafast-runtime`](https://github.com/junjuny0227/nest-ultrafast/blob/main/crates/nest-ultrafast-runtime/src/lib.rs) | What the engine contains and `--native` apps link: `js/` (values, promises, timers, `JSON`, `util.inspect`, RxJS `map`/`tap`), `realm.rs`, `di.rs`, `router.rs`, `body.rs`, `querystring.rs`, `express.rs`, `exception.rs`, `pipeline.rs`, `pipes.rs`, `validation.rs`, `serializer.rs`, `middleware.rs`, `cors.rs` (the `cors` middleware of `app.enableCors()`), `server.rs` (hyper), `io.rs` (the one tokio runtime, database I/O), `pg/` (a Postgres client that behaves like node-pg), `signal.rs`, `env.rs` (`process.env`), `log.rs` (Nest's `Logger` and its levels, since M15 also the application's own logger), `boot.rs` (M15: the application value, `NestFactory.create()` and `app.*` as operations), `settings.rs` (M15: Express's settings, `trust proxy` with proxy-addr), `packages/` (since M15 also cookie-parser) |
 | [`frontend/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/frontend/index.mjs) | TypeScript frontend (Node, typescript 6.0.3): `project.mjs` (loads like `nest build`, reads a TypeScript 5 app's tsconfig with TypeScript 5's rules), `symbols.mjs`, `collect.mjs`, `loadorder.mjs`, `handler.mjs`, `bootstrap.mjs`, `diagnostics.mjs`, `packages/` |
-| [`difftest/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `startup.mjs` (what `main.ts` does at startup), `logs.mjs` (the application's `Logger` lines), `apps/<app>/` (66 unchanged Nest apps, 65 with cases, since M16; 55 and 54 at M15), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
+| [`difftest/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md) | `run.mjs` (the differential test, engine mode by default, `--native` for the cargo build), `lib.mjs` (shared with the corpus), `wiring.mjs`, `shutdown.mjs`, `observe.mjs` (`@nestjs/observe`'s log lines), `startup.mjs` (what `main.ts` does at startup), `logs.mjs` (the application's `Logger` lines), `schedule.mjs` (the lines scheduled jobs write, since M17), `apps/<app>/` (73 unchanged Nest apps, 69 with cases, since M17; 66 and 65 at M16), `cases/<app>.json` and `cases/<app>.env.json` (the process's variables for an app) |
 | [`corpus/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md) | The 39 nestjs/nest samples: `apps.toml`, `run.mjs` (`--mode engine`, `native` or `both`), `cases/`, generated `results.json` |
 | [`corpus/real/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md) | The real-app corpus: 42 GitHub apps pinned by commit in `apps.toml` (fetched, since M15, into a cache outside the repository: `~/.cache/nest-ultrafast/corpus-real`, or `NEST_ULTRAFAST_REAL_CACHE`, `XDG_CACHE_HOME` or `run.mjs --cache <dir>`; `corpus/.cache/real` before), `run.mjs` (fetch, Nest 11 bump, install, `check --json`, the app's own `tsc` where the check stops at `NU0000`), `attribute.mjs`, `analyze.mjs` (the ranked blockers), `test.mjs`, generated `results.json` |
 | [`bench/`](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md) | The benchmark of Node, native and engine builds: `run.mjs`, `config.json`, `results/` |
@@ -93,19 +94,21 @@ CI runs these on every push to `main` and every pull request, except the ones ma
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs: all 65 apps against real Nest, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 69 apps against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)
 node difftest/observe.mjs                                   # @nestjs/observe's log lines against Nest's
 node difftest/startup.mjs                                   # main.ts at startup: stdout, Logger lines, exit status, hosts
 node difftest/logs.mjs                                      # the application's Logger lines against Nest's
-node difftest/run.mjs --native                              # the same six with build --native
+node difftest/schedule.mjs                                  # the lines scheduled jobs write against Nest's (M17)
+node difftest/run.mjs --native                              # the same seven with build --native
 node difftest/wiring.mjs --native
 node difftest/shutdown.mjs --native
 node difftest/observe.mjs --native
 node difftest/startup.mjs --native
 node difftest/logs.mjs --native
+node difftest/schedule.mjs --native
 node scripts/ci/nest-new.mjs --cli 12 --mode both           # a fresh nest new app, both modes (the nest new workflow)
 node scripts/ci/drift.mjs                                   # daily, not per push: the newest in-range versions in a scratch copy, both modes (the drift workflow; network, ~4.5 min on an M5)
 node --test npm/test/launcher.test.mjs                      # the npm launcher (= npm run npm:test)

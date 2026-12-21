@@ -17,6 +17,8 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 0.8.0(M14)부터 [Prisma 7](#prisma)은 **Prisma 7.10.1**(`@prisma/client`, `prisma`, `@prisma/adapter-pg`, prisma-client-js 생성기)과 node-pg 8.23.1로 같은 PostgreSQL 18.7에 대고 같은 세 가지로 비교합니다. 쿼리 컴파일러는 7.10.1 클라이언트가 싣는 엔진(`d1b3f37`)의 Prisma 자체 crate이므로 그 계획은 구조상 Prisma의 것입니다. 그 주변의 클라이언트 TypeScript는 포팅했고, 문장 로그가 그 포팅을 확인합니다.
 
+0.12.0(M17)부터 [예약 작업과 요청 제한](#scheduled-jobs-and-rate-limiting)은 **cron 4.4.0**과 luxon 3.7.2 위의 **`@nestjs/schedule` 12.0.4**, **`@nestjs/throttler` 6.8.0**과 비교하고, 하한인 schedule 12.0.0과 throttler 6.6.0(6.7.0, 6.7.1도)에서도 비교합니다. cron의 시간 계산은 생성한 테스트로 Node의 cron, luxon과, 작업이 쓰는 줄은 두 프로그램을 같은 순간에 시작하는 `difftest/schedule.mjs`로, throttler의 응답은 차등 테스트로 비교합니다. 시간대는 오라클 Node의 ICU가 가진 IANA 데이터베이스 tz 2026e(Node 26.15.0과 22.24.0 모두)를 바이너리에 넣어 씁니다.
+
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
 | 확인하는 것 | 범위 |
@@ -126,6 +128,10 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **Node는 받아들이고 hyper는 거부하는 요청 대상 바이트.** Node의 HTTP 파서는 요청 대상에 들어 있는 몇몇 원시 바이트를 받아들이지만, hyper는 바이너리의 코드가 실행되기 전에 그것을 거부합니다. 그러면 바이너리는 Node가 요청을 라우팅하는 곳에서 빈 본문과 `Content-Length: 0`으로 `400 Bad Request`를 응답합니다. 대상 어디든 있는 원시 `<`나 `>`, 경로의 백틱, 쿼리의 `"`가 그렇습니다(`GET /api/cats?x="a"`: Node는 200, 바이너리는 400). 경로의 원시 `"`, 쿼리의 백틱, 경로나 쿼리 어디든 있는 `{`, `}`, `|`, `\`, `^`, `[`, `]`는 똑같이 응답합니다. absolute-form 대상의 권한 부분에 있는 `"`, `<`, `>`, `\`, `^`, 백틱, `{`, `|`, `}`는 양쪽 모두 `400`을 받고, 바이너리만 `Content-Length: 0`을 더합니다. 원시 제어 바이트(0x01, 탭, 0x7F)나 ASCII가 아닌 바이트는 양쪽 모두 `400`을 받지만 바이너리는 `Content-Length: 0`을 더합니다. 모든 릴리스가 이렇게 다릅니다(`@nestjs/platform-express` 12.5.0, 12.6.3, 12.7.2에서 측정). 브라우저는 이런 바이트를 퍼센트 인코딩하고, `curl`은 입력한 그대로 보냅니다. 이것을 받아들이는 일은 [로드맵](./roadmap)의 HTTP 계층 항목입니다.
 - **Swagger UI의 파일에는 빌드한 머신의 날짜가 붙습니다.** 바이너리는 swagger-ui-dist의 파일을 빌드한 머신에 있던 사본의 크기와 수정 시각으로 제공하므로, `ETag`와 `Last-Modified`는 그 머신에서 Node가 보여 주는 값입니다. OpenAPI 문서, UI 페이지, 초기화 스크립트는 바이너리를 빌드할 때 고정됩니다. 시작할 때 환경이 바뀌어도 그대로입니다(그것에 기대게 만드는 형태는 거부함).
 - **잘못된 multipart 본문 몇몇은 Node의 읽기가 어떻게 나뉘는지에 달려 있습니다.** busboy는 소켓 읽기가 줄 때마다 파싱하고, 바이너리는 본문을 한 번의 읽기로 파싱합니다. 올바른 본문과 흔한 잘못된 본문은 어떻게 나뉘든 같게 응답합니다. 경계 줄 뒤에 `-`나 `\r` 하나만 오고 다시 경계가 오는 본문, 또는 끝 구분자 뒤의 파트가 다음 읽기에 오는 본문은 Node에서 다르게 끝날 수 있습니다. 끝 구분자 뒤에서 끝나지 않는 파일 파트는 Node의 요청을 열어 두고, 바이너리는 로그를 남기는 500으로 응답합니다.
+- **V8이 문구를 만드는 예약 작업의 오류**(M17). Nest는 작업이 던진 것을 `util.inspect`로 출력한 오류와 함께 `ERROR [Scheduler]`로 로그에 남깁니다. 바이너리는 애플리케이션의 오류, `HttpException`, 포팅한 패키지의 오류에 대해 V8 프레임만 빼고 같은 줄을 쓰고, V8이 텍스트를 만드는 오류(`undefined`의 프로퍼티를 읽은 `TypeError`)에는 재현하지 않는다는 자신의 줄을 씁니다. 작업은 양쪽 모두 계속 실행됩니다.
+- **cron의 기한 초과 경고**(M17). cron은 작업의 타이머가 늦게 실행되면 `[Cron] Missed execution deadline by <n>ms ...`를 씁니다. 바이너리는 같은 조건에서 같은 줄을 쓰지만, 타이머가 늦는지와 얼마나 늦는지는 동작이 아니라 각 프로세스의 스케줄링입니다.
+- **시작할 때 만들 수 없는 작업**(M17). 클래스가 두 모듈에서 제공돼 같은 이름의 작업이 두 개가 되면 Nest의 메시지로 시작이 실패하며, 바이너리가 실패한 시작을 출력하는 방식(Node의 소스 줄과 프레임 없이)으로 출력됩니다. Node의 ICU는 알지만 넣은 IANA 데이터베이스에는 없는 시간대(`PST`, `SystemV/*`, `+09:00`)나 정확히 IANA 이름이 아닌 프로세스 시간대(`TZ`, `/etc/localtime`)는, Node라면 작업을 실행할 곳에서 시간대를 지목하며 시작을 실패시킵니다. 다음 실행 시각을 찾지 못하는 cron 작업(cron은 현재 날짜가 든 오류로 알림)은 그렇다는 줄과 함께 다시 예약하지 않습니다. 빌드는 실행되지 않는 리터럴 표현식을 모두 거부합니다.
+- **@nestjs/throttler 6.6.0과 6.7.0은 타이머로 히트를 지웁니다**(M17). 바이너리는 모든 릴리스에서 6.7.1 이후처럼 만료 시각을 유지합니다. 히트는 정확히 `ttl` 밀리초 동안 세어지는데, 6.6.0과 6.7.0에서는 바쁜 이벤트 루프가 타이머를 늦게 실행하면 조금 더 오래 세어집니다. 창의 끝에서 그만큼 가까이 온 요청에서만 응답이 다릅니다.
 - **애플리케이션 자체의 로거와 ExceptionsZone의 항목.** 시작이 zone에서 끝나고 애플리케이션이 자기 로거를 설정했다면 Nest는 그 로거에 오류 객체를 넘깁니다. 바이너리는 그것을 재현하지 않는다는 줄과 자기 줄을 쓴 뒤 zone처럼 종료하거나 다시 throw합니다.
 
 ## Postgres와 TypeORM {#typeorm}
@@ -185,6 +191,18 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 | `Object`, `JSON` | `Object.keys`/`values`/`entries`/`fromEntries`/`hasOwn`; `JSON.parse(text)`, `JSON.stringify(value, replacer, space)` | reviver를 받는 `JSON.parse`, `Object.freeze`/`create`/`defineProperty` |
 | Node | `createHash`/`createHmac`(md5, sha1, sha224, sha256, sha384, sha512), `randomBytes(size)`, `timingSafeEqual`, `randomUUID`; `Buffer.from`/`alloc`/`concat`/`byteLength`/`isBuffer`, `toString`, `toJSON`, `equals`, `subarray`, `readInt*`/`readUInt*` 메서드; POSIX `node:path`(`join`, `resolve`, `normalize`, `isAbsolute`, `dirname`, `basename`, `extname`, `relative`); `URL`, `URL.canParse`, `URLSearchParams`; `process.cwd()`; `Promise.allSettled`, `Promise.race` | 콜백을 받는 `randomBytes`, 해시 옵션, `path.win32`, `createCipheriv`와 목록에 없는 함수, `node:fs`와 그 밖의 I/O, `fetch`, `Promise.any` |
 
+## 예약 작업과 요청 제한 {#scheduled-jobs-and-rate-limiting}
+
+0.12.0(M17)부터, [`@nestjs/schedule`](./packages#nestjs-schedule) 12.x와 [`@nestjs/throttler`](./packages#nestjs-throttler) 6.6.0~6.8.x로. 다른 점은 [위](#behavior-that-is-not-reproduced)에 있습니다.
+
+| 영역 | 지원 | 거부 |
+| --- | --- | --- |
+| schedule 모듈 | 리터럴 `cronJobs`, `intervals`, `timeouts`를 쓰는 `ScheduleModule.forRoot()` | `forRootAsync()`, 파일 최상위의 `forRoot()`(빌드) |
+| 작업 | 프로바이더와 컨트롤러의 메서드에 상수 인자로 붙는 `@Cron()`, `@Interval()`, `@Timeout()`. cron의 옵션 `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout` | 상수가 아닌 인자, 한 메서드의 schedule 데코레이터 두 개, 같은 이름을 쓰는 한 종류의 작업 두 개, cron이 거부하는 것(잘못된 표현식, 시간대, 오프셋, 오지 않는 날짜), 12.0.2 전의 `initialDelay`, 12.0.3 전의 `waitForCompletion`(빌드). ICU는 알지만 IANA 데이터베이스에는 없는 시간대(시작) |
+| `SchedulerRegistry` | 선언한 작업에 대한 `doesExist`, `getCronJob`(`start`, `stop`, `lastDate`, `fireOnTick`), `getCronJobs`, `deleteCronJob`, `getIntervals`, `getTimeouts`, `deleteInterval`, `deleteTimeout` | `addCronJob`, `addInterval`, `addTimeout`, `getInterval`, `getTimeout`, 작업의 `nextDate`/`nextDates`, `cron` 가져오기(빌드. M17b) |
+| throttler 모듈 | `ThrottlerModule.forRoot()`(목록, 또는 `throttlers`, `setHeaders`, 문자열 `errorMessage`, `ipv6SubnetPrefix`), `forRootAsync({ imports, inject, useFactory })`. `name`, `ttl`, `limit`, `blockDuration`, `setHeaders`. 메모리 저장소 | `storage`(Redis, 애플리케이션 클래스), `skipIf`, `getTracker`, `generateKey`, `ignoreUserAgents`, 함수인 `errorMessage`, 빈 목록, `useClass`/`useExisting`, 6.7.1 전의 양수가 아닌 값(빌드). 팩토리가 돌려주는 함수 값(요청이 만났을 때) |
+| 가드와 데코레이터 | `APP_GUARD`나 `@UseGuards()`의 `ThrottlerGuard`. 이를 상속해 `canActivate`, `getTracker`, `generateKey`, `shouldSkip`, `throwThrottlingException`, `getErrorMessage`를 재정의하는 클래스. 상수를 쓰는 `@Throttle()`, `@SkipThrottle()`. `ThrottlerException` | `@InjectThrottlerStorage()`, `@InjectThrottlerOptions()`, 하위 클래스의 생성자나 가드의 다른 멤버, `new ThrottlerGuard()`, 상수가 아니거나 함수인 `@Throttle()` 값(빌드) |
+
 ## 아직 지원하지 않는 것 {#not-supported-yet}
 
-그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): 다른 HTTP 어댑터, 로거 객체, `enableVersioning()`, `process.on()`, 시작할 때 계산한 인자의 Swagger 설정), 애플리케이션이 부르는 라이브러리 코드(`NU0010`에 그 이름이 나옴), 그리고 열세 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
+그 밖에 빌드가 번역하지 않는 모든 것은 위치가 표시된 진단으로 실패합니다. 구성 요소별로는 [개요](./overview/controllers) 페이지를, 모든 코드는 [진단 코드](./diagnostics)를 참고하세요. 현재 가장 큰 빈 곳은 Prisma 6 이하, 위에 없는 Prisma와 TypeORM([Prisma](#prisma), [TypeORM](#typeorm)), 정규식과 [위](#standard-library)에 없는 나머지 JavaScript 표준 라이브러리, 예외 필터, 요청 스코프, `forwardRef()`, 아직 진단으로 남은 `main.ts` 형태([위](#bootstrap): 다른 HTTP 어댑터, 로거 객체, `enableVersioning()`, `process.on()`, 시작할 때 계산한 인자의 Swagger 설정), 애플리케이션이 부르는 라이브러리 코드(`NU0010`에 그 이름이 나옴), `@nestjs/schedule`으로 실행 중에 만드는 작업(M17b), 그리고 열다섯 개의 [지원 패키지](./packages)를 제외한 모든 패키지입니다.
