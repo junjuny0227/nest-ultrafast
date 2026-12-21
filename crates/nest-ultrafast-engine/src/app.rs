@@ -140,7 +140,8 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             Ok(match &bootstrap.global_prefix {
                 Some(prefix) => {
                     let excluded: Vec<&str> = prefix.excluded.iter().map(String::as_str).collect();
-                    app.global_prefix(&prefix.prefix, &excluded)
+                    let written = prefix.written.as_deref().unwrap_or(&prefix.prefix);
+                    app.global_prefix_written(written, &prefix.prefix, &excluded)
                 }
                 None => app,
             })
@@ -288,7 +289,8 @@ pub fn build(program: &'static lir::Program) -> Result<App, NotStarted> {
     }
     if let Some(prefix) = &bootstrap.global_prefix {
         let excluded: Vec<&str> = prefix.excluded.iter().map(String::as_str).collect();
-        app = app.global_prefix(&prefix.prefix, &excluded);
+        let written = prefix.written.as_deref().unwrap_or(&prefix.prefix);
+        app = app.global_prefix_written(written, &prefix.prefix, &excluded);
     }
     if let Some(host) = &bootstrap.host {
         app = app.host(match host {

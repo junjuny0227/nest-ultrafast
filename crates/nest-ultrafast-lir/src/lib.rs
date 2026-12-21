@@ -627,6 +627,10 @@ pub enum Port {
 pub struct GlobalPrefix {
     pub prefix: String,
     pub excluded: Vec<String>,
+    /// The prefix as the application wrote it, when that is not `prefix` (`'api'`):
+    /// `@nestjs/platform-express` before 12.0.2 mounts Nest's not-found handler there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
 }
 
 /// Where something came from in the application's sources.

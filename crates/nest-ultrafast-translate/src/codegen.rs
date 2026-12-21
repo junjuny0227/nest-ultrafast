@@ -680,11 +680,18 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
         let mounts: Vec<String> = prefix.excluded.iter().map(|m| format!("{m:?}")).collect();
         line(
             w,
-            &format!(
-                "        .global_prefix({:?}, &[{}])",
-                prefix.prefix,
-                mounts.join(", ")
-            ),
+            &match &prefix.written {
+                Some(written) => format!(
+                    "        .global_prefix_written({written:?}, {:?}, &[{}])",
+                    prefix.prefix,
+                    mounts.join(", ")
+                ),
+                None => format!(
+                    "        .global_prefix({:?}, &[{}])",
+                    prefix.prefix,
+                    mounts.join(", ")
+                ),
+            },
         );
     }
     if let Some(host) = &bootstrap.host {
@@ -879,11 +886,18 @@ fn entry_main(
         let mounts: Vec<String> = prefix.excluded.iter().map(|m| format!("{m:?}")).collect();
         line(
             w,
-            &format!(
-                "        .global_prefix({:?}, &[{}])",
-                prefix.prefix,
-                mounts.join(", ")
-            ),
+            &match &prefix.written {
+                Some(written) => format!(
+                    "        .global_prefix_written({written:?}, {:?}, &[{}])",
+                    prefix.prefix,
+                    mounts.join(", ")
+                ),
+                None => format!(
+                    "        .global_prefix({:?}, &[{}])",
+                    prefix.prefix,
+                    mounts.join(", ")
+                ),
+            },
         );
     }
     line(w, "    )");

@@ -1142,6 +1142,7 @@ impl<'a> Lowering<'a> {
                 // `normalizePrefix`: a leading slash, no trailing one; `''` mounts nothing.
                 let normalized = normalize_prefix(&prefix.prefix);
                 (!normalized.is_empty()).then(|| lir::GlobalPrefix {
+                    written: (prefix.prefix != normalized).then(|| prefix.prefix.clone()),
                     prefix: normalized,
                     excluded: prefix.exclude.iter().map(|r| r.mount.clone()).collect(),
                 })
