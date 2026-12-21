@@ -504,7 +504,7 @@ Nest wraps it in `serveFiles()`, which passes a path that is not in plain form (
 or dot segment, a backslash, an escaped `/`, `\`, letter, digit or `-._~`) on to the next
 handler. The build reads the release `@nestjs/core` loads and the static layer follows
 it (LIR `Bootstrap.serveFiles`), so the binary answers as the installed release does at
-12.5.0 and at 12.7.x alike ([releases before a fix](diagnostics.md#releases-before-a-fix)).
+12.0.x and at 12.7.x alike ([releases before a fix](diagnostics.md#releases-before-a-fix)).
 The difference is one check on the path, so it is modelled rather than refused (as
 multer's version flags are). Nest checks `req.url`, `#` fragment included; the binary's
 HTTP layer (hyper with the `http` crate's URI parser) drops the fragment before any of its
@@ -1622,7 +1622,7 @@ Proof: `difftest/apps/swagger-setup` (76 cases: every artifact, the assets with 
 416, 412 and `HEAD`, the guard per method, 404s inside and outside the prefix, `OPTIONS`,
 a `useGlobalPrefix` setup, an env-gated one, the plugin with JSDoc comments) and
 `sample-11-swagger` (22, nestjs/nest's sample) match real Nest in both modes under Node.js
-26.15.0 and 22.24.0, and `swagger-setup` matches at the floors (core 12.5.0, swagger
+26.15.0 and 22.24.0, and `swagger-setup` matches at the floors (core 12.5.0 in M16, 12.0.1 since M18; swagger
 12.1.2) in both modes, the guard on `POST`/`DELETE` included.
 
 ### multer (M16)
@@ -2411,9 +2411,9 @@ every registry entry is the policy's range or one of the exact pins documented b
 
 | Checked | Resolved from | Range |
 | --- | --- | --- |
-| `@nestjs/core` | the file that declares `NestFactory` | `>=12.5.0 <13.0.0` |
-| `@nestjs/common`, `@nestjs/platform-express` | `@nestjs/core` (Nest loads the adapter from there) | `>=12.5.0 <13.0.0` |
-| `express` | `@nestjs/platform-express` | `>=5.3.0 <6.0.0` |
+| `@nestjs/core` | the file that declares `NestFactory` | `>=12.0.0 <13.0.0` (since M18; `>=12.5.0` from M16) |
+| `@nestjs/common`, `@nestjs/platform-express` | `@nestjs/core` (Nest loads the adapter from there) | `>=12.0.0 <13.0.0` |
+| `express` | `@nestjs/platform-express` | `>=5.2.1 <6.0.0` (the adapter pins 5.2.1 below 12.2.0, 5.3.0 from it) |
 | `rxjs` (observables in handlers and interceptors run on the runtime's port, `js/rx.rs`) | `@nestjs/core` | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer` (at `new ValidationPipe()`) | `@nestjs/common` (its `loadPackage`) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer` (at `ClassSerializerInterceptor`) | `@nestjs/common` | `>=0.5.1 <0.6.0` |
@@ -2429,8 +2429,9 @@ signatures that grows, and each minor changes what is detected (22.1.0 to 22.2.0
 a range, a newer file-type would make the binary answer "not detected", or an older type,
 for a file Node now names, and only for formats no difftest case uploads, so the drift
 workflow could stay green while the answers differ. The pin costs nothing today: every
-supported `@nestjs/common`, 12.5.0 to 12.7.2, declares `"file-type": "22.3.0"` exactly as a
-regular dependency, so every install of a supported Nest has it. When a later
+`@nestjs/common` whose `FileTypeValidator` is accepted, 12.5.0 to 12.7.2, declares `"file-type": "22.3.0"` exactly as a
+regular dependency, so every install of a supported Nest has it (below 12.5.0, since M18,
+`ParseFilePipe` and its validators are refused: [diagnostics.md](diagnostics.md#releases-before-a-fix)). When a later
 `@nestjs/common` moves it, the build fails with `NU0010` at the validator and the drift
 workflow turns red that day; the fix is porting the new release's differences and moving
 the pin. What file-type runs follows the normal rule, since the port reproduces mechanical
@@ -2444,7 +2445,7 @@ the drift workflow as the guard (a new signature changes answers only for its ow
 reading the installed file-type into the binary at build time (it is code, not data, so
 each release needs a port anyway). [How the detector is ported](#file-type-m16b).
 
-**The floors since M16: 12.5.0, and `@nestjs/swagger` 12.1.2.** They are the releases
+**The floors of M16: 12.5.0, and `@nestjs/swagger` 12.1.2.** They are the releases
 e-invoice-eu installs. Lowering a floor below a release that changed behaviour means the
 binary must answer as each installed release does, so a floor came with a rule: the
 packages' `dist` was diffed between the new floor and the old one (12.5.0 to 12.6.2,
@@ -2457,16 +2458,73 @@ differently is a located diagnostic whose message names both versions (a global 
 `exclude` entry ending with `/` before core 12.6.1, `getSchemaPath()`/`refs()` arguments
 that throw before swagger 12.1.3; the table is in
 [diagnostics.md](diagnostics.md#releases-before-a-fix)). The `floor` job of
-`.github/workflows/drift.yml` runs the whole difftest in both modes at the four floor
+`.github/workflows/drift.yml` runs the whole difftest in both modes at the floor
 releases every day; `scripts/ci/drift.mjs` leaves out (and names) an app the check refuses
 only for such a release, so the job stays green with `bootstrap` refused and fails on any
-other difference. Measured at `0c6aa64`: `bootstrap` refused, 4,327/4,327 cases in the
-other 53 apps in each mode; with the refusal turned off, `bootstrap` matched 54/56 at
-12.5.0 (the two trailing-slash cases), which is the rule's negative control. Rejected:
+other difference (M16's measurement at 12.5.0:
+[history/measurements.md](history/measurements.md#nest-core-floor-1250-m16)). Rejected:
 modelling every difference (most are microtask scheduling inside Nest or features the
 subset refuses, and a model of an old release's bug would need its own difftest), and a
 floor without a rule (the drift at the floor would be red, or silently different where the
 difftest has no case).
+
+**Nest core from 12.0.0 (M18).** The owner's wish (2026-12-18) was the whole 12.x major
+below the tested release, under M16's rule rather than by widening the spec. The `dist` of
+the three packages was diffed release by release from 12.0.0 to 12.5.0 (17 releases;
+common and core change in 13 steps each, the adapter in 9), and every change a form
+of the subset can reach was probed against real Nest on both sides of its fix. Thirteen
+groups of differences (R1 to R13, plus three that the probes found: core's `errorCode` for
+a string response, and the adapter's Content-Type check at 12.1.2 and 12.2.0) are
+**reproduced** per installed release, because none can be refused at build time: each
+depends on the request, the environment or a failed start, and refusing their forms
+(`setGlobalPrefix()`, `ParseUUIDPipe`, `Logger`, `ValidationPipe`) would refuse nearly every
+application on 12.0 to 12.4, which defeats the floor. The forms that cannot be reproduced
+exactly are **refused** naming both releases: file uploads below 12.5.0 (decision D1:
+multer 2.2 to 2.4 and four file-type releases would be ports of their own, and engine size),
+`ParseUUIDPipe` `version` 1, 2, 6, 8 and `'all'` below common 12.1.2, and `Logger`s the
+runtime cannot tell apart once the application sets levels below common 12.1.1. Every row,
+with what differs and how it is proven, is in
+[diagnostics.md](diagnostics.md#releases-before-a-fix).
+
+*The `releases` record.* The frontend computes one record of named booleans,
+`releasesOf(coreDir)` in `frontend/lib/versions.mjs`, where `bootstrap.mjs` resolves
+`@nestjs/core`: each switch of `MODELLED_IN` (`prefixNotFound`, `excludedNotFound`,
+`builtinErrorCode`, `uuidV3Variant`, `uuidAll`, `consoleLogger1211`, `loggerArgs`,
+`stripFalsyConstructor`, `express53`, `propertyHierarchy`, `flushOnInitFailure`,
+`listenFlush`, `filterErrorCode`, `jsonContentType`, `objectBodyWarning`) is `true` when
+every package it names is installed at its fixing release or later, `@nestjs/common` and
+`@nestjs/platform-express` resolved from `@nestjs/core` and express from the adapter, as
+Nest loads them. It travels as IR `program.bootstrap.releases` (IR 31) and LIR
+`Bootstrap.releases` (LIR 26; left out of the JSON when every switch is `true`, so an
+application on 12.5.0 or later lowers to the same program as before), and the runtime holds
+it in `crates/nest-ultrafast-runtime/src/releases.rs`: the engine sets it first thing at
+startup, native `main()` does the same from generated code, and runtime code reads a
+field (`releases::get().uuid_all`); a missing field defaults to `true`. Why this shape:
+`versions.mjs` stays the one place that knows releases (`FIXED_IN` for refusals,
+`MODELLED_IN` for switches, both read by `scripts/ci/drift.mjs` too); each switch is about
+named packages, so a mixed install (common 12.0 with core 12.5, which npm overrides can
+produce) is described exactly (`excludedNotFound` needs core and the adapter, `express53`
+reads express itself); and a later floor change adds a field with a default, not an IR
+format. Rejected: **a version number in the IR** that the runtime compares (the runtime
+would have to know which release fixed what, a second copy of that knowledge in Rust,
+and a mixed install has no single version); **loose bootstrap fields** like M16's
+`serveFiles` (fifteen IR fields and an IR change for every later switch); **refusing the
+old releases' forms** (above). One switch needed more than the record: R1 depends on the
+prefix as written (`'api'` against `'/api'`), which the lowering normalizes, so LIR
+`GlobalPrefix.written` keeps it when it differs.
+
+*The floor job* pins `@nestjs/core` 12.0.1, `@nestjs/common` 12.0.0 and
+`@nestjs/platform-express` 12.0.1: core and the adapter at 12.0.0 declare `@nestjs/*` ^11
+peers and install only with `--legacy-peer-deps`, which would change how npm resolves every
+other peer in the job (decision D2), and 12.0.1's JavaScript is 12.0.0's. It pins
+`express` 5.2.1 too, since `drift.mjs` turns each range into an npm override and would
+otherwise put express 5.3.0 under the adapter 12.0.1. Two applications are left out by
+name below a release (`LEFT_OUT`): `params-uuid`, whose `ParseUUIDPipe` options the older
+types lack, and `caught-errors`, one of whose requests is refused at run time
+([diagnostics.md](diagnostics.md#releases-before-a-fix) has the run).
+The frontend never resolves `<package>/package.json` through `require.resolve`: Nest's
+packages add `./package.json` to their `exports` only at 12.2.0, so below it that resolve
+fails; `versions.mjs` `resolvePackageDir`/`loadedPackageDir` walk `node_modules` instead.
 
 **M17's floors: `@nestjs/schedule` 12.0.0 and `@nestjs/throttler` 6.6.0** (owner
 decision: the whole 12.x of schedule, and throttler from its first release that accepts Nest
@@ -2501,7 +2559,7 @@ loads it itself, not through dotenv). Per dependency, the choice and why:
 
 | Package (range) | Runs | Spec | Why |
 | --- | --- | --- | --- |
-| `@nestjs/serve-static` `>=12.1.1 <13.0.0` | `express` | `>=5.3.0 <6.0.0` | as the core |
+| `@nestjs/serve-static` `>=12.1.1 <13.0.0` | `express` | `>=5.2.1 <6.0.0` | as the core |
 | | `serve-static`, `send` | `>=2.2.1 <3.0.0`, `>=1.2.1 <2.0.0` | range: a byte-for-byte hand port (headers, ranges, redirects, ETag); acceptable because the drift workflow runs the serve-static difftest app (60 cases) and `tests/serve_static.rs` against the newest |
 | | `mime-types`, `mime-db` | `3.0.2`, `1.54.0`, exact | the runtime's Content-Type table is generated from them (`mime_table.rs`), and a newer mime-db changes types of extensions the difftest never requests: exact, so a new mime-db fails the build (and the drift workflow, the day it is published) instead of answering an old type. Reading the installed table into the binary at build time would make any version exact by construction, but it carries the table through the IR, the LIR (a version bump), both backends and the runtime for a database released about once a year; the update today is `node crates/nest-ultrafast-runtime/src/packages/serve_static/mime_table.mjs` and a new pin |
 | `@nestjs/cache-manager` `>=12.0.5 <13.0.0` | `cache-manager`, `keyv` | `>=7.2.9 <8.0.0`, `>=5.6.0 <6.0.0` | range: expiry and by-reference values are hand-written; the cache-manager difftest app (60 cases) checks them against the newest |
@@ -2646,7 +2704,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 25; what each version added:
+**Versioning.** `LIR_VERSION` (now 26; what each version added:
 [history/milestones.md](history/milestones.md#lir-versions)) changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -2949,8 +3007,8 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 69 apps match real Nest in engine
-mode (4806/4806 cases at `8edcd0e`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 70 apps match real Nest in engine
+mode (4847/4847 cases at `5a21bc4`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
@@ -2960,12 +3018,12 @@ scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mj
 engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-`check` passes for 12 at `8edcd0e`: those 8, `11-swagger` and `19-auth-jwt`
+`check` passes for 12 at `3f9733b` (M18): those 8, `11-swagger` and `19-auth-jwt`
 (since M16), whose copies match in the difftest, `29-file-upload` (since M16b,
 unchanged), and `27-scheduling` (since M17), whose copy matches in `difftest/schedule.mjs`;
 the sample corpus was not run again.
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, 21 of them in their modules, measured at `8edcd0e` (after M17)
+in the frontend, 21 of them in their modules, measured at `3f9733b` (after M18)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -2977,12 +3035,15 @@ layers, tested on hand-written IR.
 
 ### Numbers
 
-The engine binary is 13,558,512 B at `8edcd0e` (M17), against 12,989,440 B at `fa56d18`
-(0.11.1's code), so +569,072 B for @nestjs/schedule (cron, luxon's zone arithmetic and the
-tz data) and @nestjs/throttler; each a clean `cargo build --release --locked -p
-nest-ultrafast-engine` into an empty target directory, Apple M5, 2026-12-21. Prisma's query
-compiler and the file-type detector are included ([file-type](#file-type-m16b)); M16b's
-number was 12,989,408 B at `6102550`. An engine-mode `dist/app` is that engine plus the
+The engine binary is 13,626,096 B at `40bf871` (M18), against 13,558,496 B at `b5f812d`
+(0.12.0), so +67,600 B (0.5%) for Nest core from 12.0.0 (the `releases` switches, the
+older releases' Logger, 404 and exception paths, and content-type 1.0.5's port); each a
+clean `cargo build --release --locked -p nest-ultrafast-engine` into an empty target
+directory, Apple M5, rustc 1.98.1, 2026-12-22. Prisma's query compiler, the file-type
+detector and cron's zone data are included ([file-type](#file-type-m16b)); M17 measured
+13,558,512 B at `8edcd0e` (before the version bump), up 569,072 B from 12,989,440 B at
+`fa56d18` (0.11.1's code) for @nestjs/schedule and @nestjs/throttler, and M16b
+12,989,408 B at `6102550`. An engine-mode `dist/app` is that engine plus the
 application's program appended ([The payload format](#the-payload-format)), so its size
 hardly depends on the app: it carries the whole runtime, every supported package and the
 JSON reader, where a `--native` binary links only what the app's code reaches. The engine

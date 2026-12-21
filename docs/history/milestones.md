@@ -12,7 +12,7 @@ the site's [roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html) 
 
 The IR is the versioned JSON document between the frontend and the translator
 ([architecture.md, Why an IR boundary](../architecture.md#why-an-ir-boundary)); `irVersion`
-is 30. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+is 31. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -37,11 +37,12 @@ bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record a
 `contextStatus` and `index` assignment targets, and 29 `bootstrap.serveFiles`, whether the
 installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b's 30 a
 `FileTypeValidator`'s `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and
-`overrideMimeType`.
+`overrideMimeType`; M18's 31 `bootstrap.releases`, the record of switches that say which
+fixes the installed Nest core has.
 
 ## LIR versions
 
-`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 25. What each version
+`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 26. What each version
 added: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
@@ -59,7 +60,62 @@ M16b LIR 24 the options of a `FileTypeValidator` that reads the file's bytes; M1
 the data of `@nestjs/schedule` (the scheduled methods and `forRoot()`'s options) and of
 `@nestjs/throttler` (its storage). M17 changed no IR format: the decorators and the guard
 are existing IR nodes (package decorators, package bases, `Expr::Package`), so `irVersion`
-stays 30.
+stays 30. M18 LIR 26 `Bootstrap.releases` (left out of the JSON when every switch is on)
+and `GlobalPrefix.written`, the global prefix as the application wrote it.
+
+## M18: Nest core from 12.0.0
+
+The owner's wish of 2026-12-18 (cover the whole 12.x major below the tested release, with
+M16's floor rule, not by widening the spec) had waited behind M17; it ran unattended on
+the night of 2026-12-21 at `569e3fe` (0.12.0) as a dag: a read-only scope report (every
+12.x release and its pins, the `dist` diff from 12.0.0 to 12.5.0 with 13 reachable
+differences and 3 refusals, probes at 14 releases and the repository's difftest at 12.0.0's
+JavaScript), a skeleton (the `releases` record end to end, IR 31 / LIR 26, the `exports`
+fix), five build nodes at the same time on disjoint files (404s, exception bodies and
+pipes; Express 5.2.1; Logger and lifecycle; the upload refusals; the difftest and the floor
+job), one repair node, a re-measure of the real-app corpus, these docs and a read-only
+verification. The run's decisions, defaults taken for the owner under his standing wish: file uploads below 12.5.0 stay refused;
+the floor job pins 12.0.1 (12.0.0's JavaScript, installable without
+`--legacy-peer-deps`) with express 5.2.1; a difference only a pathological body reaches
+(common 12.3.3's `stripProtoKeys` on bodies nested about 10⁴ deep) is a known difference;
+wiring-error texts keep the newest wording.
+
+What came up on the way:
+
+- Below 12.2.0 the Nest packages' `exports` lack `./package.json`, so
+  `require.resolve('@nestjs/platform-express/package.json')` threw and the frontend crashed
+  (exit 2) on any app at the floor; it now walks `node_modules`.
+- R1 could not be reproduced from the runtime alone: the lowering normalized the global
+  prefix, so `'api'` and `'/api'` looked alike; LIR `GlobalPrefix.written` was added by the
+  repair node, which owned the LIR files the runtime node lacked.
+- The probes found three differences the dist diff had grouped elsewhere: core 12.0.2 adds
+  `errorCode` to a string response's body (keyed on core, apart from common's switch, since
+  overrides can mix them), and the adapter's Content-Type check changed at 12.1.2 and
+  12.2.0; fixing that check for old releases showed two bugs at the newest one too
+  (`text/json` did not warn, and a preset `application/problem+json` was replaced), and
+  Express's 404 after middleware headers sent two Content-Type values. All three are fixed
+  at every release.
+- R13's boundary was 12.1.1, neither 12.0.2 nor 12.1.3 as the scope guessed (probed at
+  five releases), and U1 (the "object is expected" 400) came in common 12.2.0, not 12.5.0.
+- Below common 12.1.1 Nest writes FATAL to stdout, so `startup.mjs` and `logs.mjs` sorted
+  the binary's (correct) lines differently from Nest's; they now take the stdout levels
+  from the installed release.
+- The R7 switch tells `Logger`s apart by context and `timestamp` option only (the runtime
+  has no identity per `new Logger()`); the ambiguous cases are refused when the
+  application sets levels. R8's `e.stack` printed as a context with V8's frames is refused
+  at run time, which no build-time check sees, so the floor job leaves `caught-errors` out
+  by name.
+- `drift.mjs` stopped on every run once Nest core and multer ranged
+  `@nestjs/platform-express` differently (`>=12.0.0` and `>=12.5.0`); it now takes the range
+  both accept, reports the rows of a registry refused at the floor instead of failing,
+  and checks every difftest app, with or without a `package.json` of its own.
+- Two timer checks failed under the load of five gate runs at once (a runtime unit test of
+  a 10 ms interval, and the oracle's order of 60 and 80 ms timeouts); both now wait for
+  counts and wider delays.
+
+The result, the numbers and what stays refused are on the site's
+[roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m18) and in
+[diagnostics.md](../diagnostics.md#releases-before-a-fix).
 
 ## M17: @nestjs/schedule and @nestjs/throttler
 

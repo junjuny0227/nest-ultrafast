@@ -164,17 +164,17 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 69 apps match in both modes (4806/4806 each, at
-`8edcd0e`), the ten of M7, `hello-world` (29/29), `params` (104/104), `di` (45/45),
-`providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
+always runs. The table is empty: all 70 apps match in both modes (4847/4847 each, at
+`5a21bc4`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+`providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
 0.3.0, `bootstrap-forms` (12/12), `bootstrap-imported` (6/6), `cors-default` (16/16),
 `cors-options` (19/19), `cors-continue` (16/16), `cors-fixed` (16/16),
 `bootstrap-config` (7/7) and `bootstrap-logger` (4/4), and the seven of M10,
-`params-custom` (80/80), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
-(31/31), `exceptions` (62/62), `req-res` (72/72) and `swagger` (35/35), and the three of
+`params-custom` (76/76), `logger-providers` (10/10), `syntax` (68/68), `module-scope`
+(31/31), `exceptions` (71/71), `req-res` (72/72) and `swagger` (35/35), and the three of
 M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71), and the five of M12 (since 0.6.0), `stdlib-strings` (252/252), `stdlib-date`
 (317/317), `stdlib-collections` (387/387), `stdlib-arrays` (670/670) and `stdlib-node`
@@ -190,7 +190,8 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (76/76), `sample-11-swagger` (22/22), `multer` (109/109), `sample-29-file-upload` (20/20),
 `einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24), and the four of M17,
 `throttler` (46/46), `throttler-named` (19/19), `throttler-guard` (16/16) and `schedule`
-(17/17).
+(17/17), and M18's `params-uuid` (9/9; M18 also added cases to `params`, `exceptions`,
+`pipeline` and `providers`, and moved four from `params-custom`).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs. M6 kept the list of engine-mode apps in
@@ -199,7 +200,7 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
 (below) take the same flags and match 16/16, 3/3, 6/6, 93/93, 11/11 and 3/3 in both modes
-(at `8edcd0e`). The wiring is checked before anything is lowered,
+(at `5a21bc4`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -312,7 +313,9 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   trailing slash; percent-encoded paths; duplicate routes (the first one wins); the
   default status for each method; Nest's 404 body with the raw query; wrong method;
   OPTIONS; and `If-None-Match` / `Cache-Control: no-cache` freshness.
-- `difftest/apps/params` (M1): **104/104 matched**. The cases cover route parameters
+- `difftest/apps/params` (M1): **122/122 matched** (since M18 with 18 `ParseUUIDPipe`
+  cases on `/uuid/*`: the default `'all'` and `version: '3'`, whose patterns changed in
+  `@nestjs/common` 12.0.2 and 12.0.3). The cases cover route parameters
   (percent-decoding, an encoded `/`, `+` kept, malformed escapes as Nest's 400 even for a
   route of another method, case-insensitive literals, trailing slash, empty segments,
   registration order against a literal route); `@Query` (repeated keys as arrays,
@@ -364,7 +367,9 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   run of the `log` and `create` cases gave byte-identical `console.log` lines (Nest's
   own logger lines aside), and `tests/js_semantics.rs` compares the formatting with Node
   on generated values.
-- `difftest/apps/pipeline` (M3b): **59/59 matched**. Guards, interceptors and pipes at
+- `difftest/apps/pipeline` (M3b): **67/67 matched** (since M18 with 8 cases of a falsy
+  `constructor` key, top-level and nested, which `@nestjs/common` before 12.2.0 lets
+  through; appended after the trace case so its answer is unchanged). Guards, interceptors and pipes at
   every level: a global `ValidationPipe`, a global guard instance and interceptor
   instance (`useGlobal*`), an async `APP_GUARD` reading `@Public()` metadata and an
   `APP_INTERCEPTOR` from a `CoreModule`, a controller `RolesGuard` with
@@ -383,7 +388,9 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   thrown by a guard, and `@Header` kept or dropped as in Nest. See
   `difftest/cases/pipeline.json`. The `console.log` of the logging interceptor goes to
   stdout, which is not compared.
-- `difftest/apps/providers` (M4): **43/43 matched**. Every custom provider kind under
+- `difftest/apps/providers` (M4): **44/44 matched** (since M18 with `/hooks/order`, the
+  `onModuleInit` and `onApplicationBootstrap` order of five providers with property,
+  constructor and mixed dependencies, which `@nestjs/core` 12.4.1 changed). Every custom provider kind under
   every token kind: a `useValue` object under a string token, shared by reference (a
   write through one injection is seen by all, including an `@Inject()` property alias),
   `useFactory` with `inject` over a string and an optional missing token, an `async`
@@ -558,12 +565,17 @@ the [real-app corpus](../corpus/real/README.md) found real apps writing it, and
 The M10 apps (since 0.4.0): each one covers the forms the 7 real apps that
 reach their modules write most, and came with negative controls (below).
 
-- `difftest/apps/params-custom`: **80/80 matched**. Decorators of the application made
+- `difftest/apps/params-custom`: **76/76 matched**. Decorators of the application made
   with `createParamDecorator()` (with and without `data`, used as a key, with pipes and
   `ValidationPipe` under `validateCustomDecorators`, a throw inside the factory, the order
   against guards and interceptors, the last parameter first), `ParseUUIDPipe` as a class
-  and with `version` 1 to 8 and `'all'`, and the parse pipes' `errorHttpStatusCode` and
-  `optional`.
+  and with the versions `@nestjs/common` 12.0.0's types allow, and the parse pipes'
+  `errorHttpStatusCode` and `optional`. M18 moved its `version: 7` and `'all'` routes to
+  `params-uuid`, so that it compiles at the floor.
+- `difftest/apps/params-uuid` (M18): **9/9 matched**. `ParseUUIDPipe` with `version: 7`
+  and `'all'` (the nil, max and v8 UUIDs, wrong variants), options the `.d.ts` of
+  `@nestjs/common` gains in 12.1.2: the `floor` job leaves it out by name below that
+  release, where `nest build` fails too.
 - `difftest/apps/logger-providers`: **10/10 matched**. `Logger` fields of providers and
   controllers (`X.name`, literals, `const`s, none, `{ timestamp: true }`) and the static
   `Logger`, at startup and per request; the lines themselves are compared by `logs.mjs`
@@ -583,7 +595,10 @@ reach their modules write most, and came with negative controls (below).
   a base constructor before a subclass's fields), getters, statics, inheritance
   (`super.method()`, abstract methods called from the base, a subclass without a
   constructor injected through its base) and an entity chain with `instanceof`.
-- `difftest/apps/exceptions`: **62/62 matched**. Caught built-in exceptions with string,
+- `difftest/apps/exceptions`: **71/71 matched** (since M18 with 9 `errorCode` cases on
+  `/codes/*`: built-in subclasses with and without a description, an empty code, an object
+  body, and `HttpException` with an object and a string body, whose bodies differ below
+  `@nestjs/common` and `@nestjs/core` 12.0.2). Caught built-in exceptions with string,
   object, array and no responses, `getStatus()`/`getResponse()` (the same object),
   `instanceof` along Nest's classes and JavaScript's error classes, rethrow and conversion
   from awaited methods, `finally` across `await` with an observable tick counter,
@@ -1091,10 +1106,11 @@ port, with the scenario's variables, and compares:
   [known differences](diagnostics.md#known-differences);
 - the application's `Logger` lines, in the bootstrap and in its `.catch()` handler. Real
   Nest writes `[Nest] <pid>  - <date>     LOG [Context] message`, `VERBOSE`, `DEBUG`,
-  `LOG` and `WARN` on stdout and `ERROR` and `FATAL` on stderr; the binary writes
-  `nest-ultrafast: LOG [Context] message`, all on stderr. Both are reduced to `LOG
-  [Context] message` and grouped the way Nest's streams split them, each group in the
-  order written. Nest's own startup contexts (`NestFactory`, `InstanceLoader`,
+  `LOG` and `WARN` on stdout and `ERROR` and `FATAL` on stderr (`FATAL` on stdout below
+  `@nestjs/common` 12.1.1, read from the app's installed release since M18; `logs.mjs`
+  does the same); the binary writes `nest-ultrafast: LOG [Context] message`, all on
+  stderr. Both are reduced to `LOG [Context] message` and grouped the way Nest's streams
+  split them, each group in the order written. Nest's own startup contexts (`NestFactory`, `InstanceLoader`,
   `RoutesResolver`, `RouterExplorer`, `NestApplication`, `ExceptionHandler`), which the
   binary does not print ([known differences](diagnostics.md#known-differences)), are left
   out, and so are the V8 frames (`    at ` lines) that follow such an entry on stderr
@@ -1291,7 +1307,7 @@ repository's `node_modules` changed other apps' TypeScript results), are install
 checked with `nest-ultrafast check --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `8edcd0e` after M17; 41 stop with located diagnostics, 21 of them in
+42, measured again at `3f9733b` after M18; 41 stop with located diagnostics, 21 of them in
 their modules, and one cannot be installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -1461,22 +1477,39 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    exits 1, and on red the summary says what to do (reproduce with `--pin`, then raise
    the floor after re-measuring, fix the reproduction, or lower the ceiling).
 
-**The `floor` job** (since M16) runs the same script with `--pin @nestjs/core@12.5.0
---pin @nestjs/common@12.5.0 --pin @nestjs/platform-express@12.5.0 --pin
-@nestjs/swagger@12.1.2`, and since M17 `--pin @nestjs/schedule@12.0.0 --pin
-@nestjs/throttler@6.6.0` (where `schedule-jobs` and `schedule-shutdown` are left out for
-`waitForCompletion`, which answers differently before 12.0.3): the whole difftest in both modes at the oldest releases the
-ranges accept. Under a release before a fix (`FIXED_IN` of `frontend/lib/versions.mjs`)
-the check refuses the forms that would answer differently, with a message naming
-`<package> <installed>, before <fix>,`; an app refused only by such messages is left out
-and named in the summary (and a script whose fixed app it is, such as `shutdown.mjs` for
-`bootstrap`, is skipped and named), so the job stays green while any other refusal or
-mismatch fails it. Measured at `0c6aa64` (Apple M5, Node.js 26.15.0): `bootstrap`
-refused (its `'Mixed/Case/'` exclude entry), 4,327/4,327 cases in the other 53 apps,
-wiring 16/16, observe 6/6, startup 68/68, logs 10/10 in each mode; the newest releases in
-the same run stayed green (4,383/4,383 in 54 apps per mode). That run predates M16's
-later apps; `swagger-setup` was checked at the floors separately (63/63 in both modes),
-and multer's release differences by `tests/multer.rs` at 12.5.0 to 12.7.2. Details:
+**The `floor` job** (since M16) runs the same script pinned to the oldest releases the
+ranges accept, in both modes: since M18 `--pin @nestjs/core@12.0.1 --pin
+@nestjs/common@12.0.0 --pin @nestjs/platform-express@12.0.1 --pin express@5.2.1` (core and
+the adapter at 12.0.0 need `--legacy-peer-deps`; 12.0.1 runs the same JavaScript; express
+is pinned because each range becomes an override, which would otherwise put 5.3.0 under the
+adapter 12.0.1), `--pin @nestjs/swagger@12.1.2`, and since M17 `--pin
+@nestjs/schedule@12.0.0 --pin @nestjs/throttler@6.6.0`. Under a release before a fix
+(`FIXED_IN` of `frontend/lib/versions.mjs`) the check refuses the forms that would answer
+differently, with a message naming `<package> <installed>, before <fix>,`; an app refused
+only by such messages is left out and named in the summary (and a script whose fixed app
+it is, such as `shutdown.mjs` for `bootstrap`, is skipped and named), so the job stays
+green while any other refusal or mismatch fails it. At the M18 floors that leaves out
+`bootstrap` (its `'Mixed/Case/'` exclude entry, before core 12.6.1), `multer`,
+`sample-29-file-upload` and `einvoice-nest` (file uploads, before 12.5.0), and
+`schedule-jobs` and `schedule-shutdown` (`waitForCompletion`, before schedule 12.0.3). Rule
+6 of the script (since M18) leaves out by name, below a release, an app that cannot be
+compared there for another reason (`LEFT_OUT`): `params-uuid` below common 12.1.2, whose
+`ParseUUIDPipe` options the older types lack (`nest build` fails too), and `caught-errors`
+below common 12.2.0, whose `GET /log/lines` the binary refuses at run time. M18 also made
+the script take the range two registries both accept for one package (Nest core's
+`@nestjs/platform-express >=12.0.0` and multer's `>=12.5.0`), list instead of fail the rows
+of a registry the check refuses at the floor (multer's, file-type 22.0.2 under common
+12.0.0, whose port tests are then left out), and check every difftest app, with or without
+a `package.json` of its own. What the reproduced switches answer at the floor is proven
+there: the cases M18 added (`exceptions`' `/codes/*`, `params`' `/uuid/*`, `pipeline`'s
+falsy `constructor` keys, `providers`' `/hooks/order`) answer differently at 12.0.1 than at
+12.6.3 in real Nest (22 of them), and the prefix apps' 404s (R1, R2), `req-res` and
+`middleware` (R10), `startup.mjs` and `logs.mjs` (R5 to R8, R12, R13) did before the
+switches landed. Measured locally at `5a21bc4` in both modes (Apple M5, Node.js 26.15.0):
+the only failing rows were `caught-errors`' `GET /log/lines`, now left out by name
+(`3f9733b`). M16's floor run at 12.5.0 is in
+[history/measurements.md](history/measurements.md#nest-core-floor-1250-m16); multer's
+release differences are checked by `tests/multer.rs` at 12.5.0 to 12.7.2. Details:
 [Releases before a fix](diagnostics.md#releases-before-a-fix).
 
 Locally, `node scripts/ci/drift.mjs [--mode engine|native|both] [--pin name@version]`

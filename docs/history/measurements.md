@@ -8,10 +8,26 @@ site's [benchmarks page](https://junjuny0227.github.io/nest-ultrafast/benchmarks
 [bench/README.md](../../bench/README.md). What changed in the design along the way is in
 [milestones.md](milestones.md).
 
+## Nest core floor 12.5.0 (M16)
+
+From M16 (0.10.0) to M17 (0.12.0) the floors were `@nestjs/core`, `@nestjs/common` and
+`@nestjs/platform-express` 12.5.0 and `@nestjs/swagger` 12.1.2; M18 lowered Nest core to
+12.0.0 ([diagnostics.md, Releases before a fix](../diagnostics.md#releases-before-a-fix)).
+The `floor` job at those releases, measured locally at `0c6aa64` (Node 26.15.0, Apple M5,
+macOS 27.2.1; `node scripts/ci/drift.mjs --mode engine --pin @nestjs/core@12.5.0 --pin
+@nestjs/common@12.5.0 --pin @nestjs/platform-express@12.5.0 --pin @nestjs/swagger@12.1.2`):
+`bootstrap` refused for its `'Mixed/Case/'` (the only refusal), 4,327/4,327 cases in the
+other 53 apps, wiring 16/16, observe 6/6, startup 68/68, logs 10/10, the runtime's port
+tests green; the same with `--mode native` gave the same numbers, and the drift at the
+latest releases stayed green in both modes (4,383/4,383 in 54 apps each, all six suites);
+`shutdown.mjs` was left out with its app (no file of Nest's lifecycle hooks or
+`nest-application*.js` changed between 12.5.0 and 12.6.2). The negative control in the
+same tree: with the refusal turned off, `bootstrap` matched 54/56 at 12.5.0 and at 12.6.0
+(the two `'Mixed/Case/'` cases failed), and 56/56 at 12.6.1 with it on.
+
 ## Nest core floor before M16
 
-The supported Nest core range starts at 12.5.0 since M16
-([architecture.md, Version policy](../architecture.md#version-policy)).
+The supported Nest core range started at 12.5.0 from M16 (above).
 Before M16 the floor was 12.6.2, one patch below the 12.6.3 the difftest apps install: every corpus
 sample at its pinned nestjs/nest commit pins Nest 12.6.2 exactly, the corpus apps that
 match compare real Nest 12.6.2 with the binary on every CI run, and the whole difftest

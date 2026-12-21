@@ -1401,8 +1401,8 @@ it) at the call, and the binary refuses any other at startup, naming the call
 (`` `SwaggerModule.setup()` (src/main.ts:9:3) after `app.listen()` (Express mounts it
 after the router then) ``). `difftest/apps/swagger-setup` (76 cases) and the
 official sample `difftest/apps/sample-11-swagger` (22 cases) compare every answer with
-real Nest in both modes; at the floors (`@nestjs/core` 12.5.0, `@nestjs/swagger` 12.1.2,
-whose guard answers 404 for every method where 12.1.3 answers only GET and HEAD) alike.
+real Nest in both modes; at the floors (`@nestjs/core` 12.0.1 since M18, 12.5.0 before,
+and `@nestjs/swagger` 12.1.2, whose guard answers 404 for every method where 12.1.3 answers only GET and HEAD) alike.
 
 The files cost size: `difftest/apps/hello-world` with one `setup()` added (swagger-ui-dist
 5.35.0, 32 files, 12,467,151 bytes, packed into a 1,699,148-byte zstd frame) builds to 14,343,920
@@ -1617,12 +1617,12 @@ checks two things where the package is used:
 
 | Package | Versions | What runs with it (checked) | Translated |
 | --- | --- | --- | --- |
-| `@nestjs/serve-static` | `>=12.1.1 <13.0.0` | `express` `>=5.3.0 <6.0.0` (as the core), `serve-static` `>=2.2.1 <3.0.0`, `send` `>=1.2.1 <2.0.0`, `mime-types` 3.0.2 and `mime-db` 1.54.0 exactly ([why](architecture.md#version-policy)) | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
+| `@nestjs/serve-static` | `>=12.1.1 <13.0.0` | `express` `>=5.2.1 <6.0.0` (as the core), `serve-static` `>=2.2.1 <3.0.0`, `send` `>=1.2.1 <2.0.0`, `mime-types` 3.0.2 and `mime-db` 1.54.0 exactly ([why](architecture.md#version-policy)) | `ServeStaticModule.forRoot(...options)` with `rootPath`, `serveRoot`, `useGlobalPrefix`, `exclude` and `serveStaticOptions` (`fallthrough`, `redirect`, `index`, `extensions`, `dotfiles`, `etag`, `lastModified`, `cacheControl`, `maxAge`, `immutable`, `acceptRanges`) |
 | `@nestjs/cache-manager` | `>=12.0.5 <13.0.0` | `cache-manager` `>=7.2.9 <8.0.0`, `keyv` `>=5.6.0 <6.0.0` | `CacheModule.register(options?)` with `ttl` (milliseconds) and `isGlobal`; `CacheInterceptor` by class (`@UseInterceptors()` on a controller or handler, or an `APP_INTERCEPTOR` provider with `useClass`); `@CacheTTL(ms)` and `@CacheKey(key)` with literals, on a handler or a class; `get`, `set`, `del` and `clear` of the cache injected as `@Inject(CACHE_MANAGER)` or by the `Cache` class |
 | `@nestjs/event-emitter` | `>=12.0.3 <13.0.0` | `eventemitter2` `>=6.4.9 <7.0.0` | `EventEmitterModule.forRoot(options?)` with `global`; `emit` and `emitAsync` of an injected `EventEmitter2`; `@OnEvent(event, options?)` on methods of providers and controllers with a string event and `prependListener`, `priority` (a finite number) and `suppressErrors: true` |
 | `@nestjs/config` | `>=12.1.1 <13.0.0` | `dotenv` `>=18.0.3 <19.0.0`, `es-toolkit` `>=1.53.1 <2.0.0` (both loaded by the package) | `ConfigModule.forRoot(options?)` once per application, with `envFilePath` (a path or an array of paths), `load` (configuration factories), and `true`/`false` for `isGlobal`, `cache`, `ignoreEnvFile`, `override`, `skipProcessEnv` (and `validatePredefined`/`ignoreEnvVars`, which change nothing without validation); `ConfigModule.forFeature(config)`; `ConfigModule` imported by itself; `registerAs(name, factory)` with a string name; `get` and `getOrThrow` of an injected `ConfigService`. A configuration factory (a function, `registerAs(name, function)`, or a `const` or default export of one) is translated like a `useFactory`, with the NU0004 subset |
 | `@nestjs/swagger` | `>=12.1.2 <13.0.0` | `SwaggerModule.setup()`'s answers and swagger-ui-dist's files, computed at build time ([Swagger setup](#swagger-setup)); its decorators only record metadata, which the build leaves out | its decorators that only record OpenAPI metadata (`@ApiTags`, `@ApiOperation`, `@ApiResponse` and its `@Api*Response` and `@ApiDefaultResponse` shortcuts, `@ApiProperty`, `@ApiPropertyOptional`, `@ApiResponseProperty`, `@ApiHideProperty`, `@ApiParam`, `@ApiQuery`, `@ApiBody`, `@ApiHeader`, `@ApiHeaders`, `@ApiBearerAuth`, `@ApiBasicAuth`, `@ApiCookieAuth`, `@ApiOAuth2`, `@ApiSecurity`, `@ApiExcludeEndpoint`, `@ApiIncludeEndpoint`, `@ApiExcludeController`, `@ApiExtraModels`, `@ApiConsumes`, `@ApiProduces`, `@ApiSchema`, `@ApiExtension`, `@ApiCallbacks`, `@ApiWebhook`) on controllers, route handlers, DTOs and classes created with `new`; `getSchemaPath()` and `refs()` |
-| `@nestjs/platform-express` (file uploads, M16) | `>=12.5.0 <13.0.0` (as the core) | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0` and `type-is` `>=1.6.18 <2.0.0` (`media-typer` `>=0.3.0 <0.4.0`), as multer loads them | `FileInterceptor(name, options?)`, `FilesInterceptor(name, maxCount?, options?)`, `FileFieldsInterceptor([{ name, maxCount? }], options?)`, `AnyFilesInterceptor(options?)` and `NoFilesInterceptor(options?)` in `@UseInterceptors()`, with literal names and counts and literal options `limits` (numbers, arithmetic on them), `preservePath`, `defParamCharset`, `defCharset`; `MulterModule.register(options?)`, `MulterModule.registerAsync({ imports, inject, useFactory })` and `MulterModule` by itself; files kept in memory ([file uploads](#file-uploads-multer)) |
+| `@nestjs/platform-express` (file uploads, M16) | `>=12.5.0 <13.0.0` (since M18 above Nest core's floor: below 12.5.0 the multer forms are refused, [releases before a fix](#releases-before-a-fix)) | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0` and `type-is` `>=1.6.18 <2.0.0` (`media-typer` `>=0.3.0 <0.4.0`), as multer loads them | `FileInterceptor(name, options?)`, `FilesInterceptor(name, maxCount?, options?)`, `FileFieldsInterceptor([{ name, maxCount? }], options?)`, `AnyFilesInterceptor(options?)` and `NoFilesInterceptor(options?)` in `@UseInterceptors()`, with literal names and counts and literal options `limits` (numbers, arithmetic on them), `preservePath`, `defParamCharset`, `defCharset`; `MulterModule.register(options?)`, `MulterModule.registerAsync({ imports, inject, useFactory })` and `MulterModule` by itself; files kept in memory ([file uploads](#file-uploads-multer)) |
 | `@nestjs/jwt` | `>=12.0.5 <13.0.0` | `jsonwebtoken` `>=9.0.2 <10.0.0`, `ms` `>=2.1.3 <3.0.0` (jws and jwa float under jsonwebtoken's own ranges) | `JwtModule.register(options)` (`global` written as `true`/`false`; with `@nestjs/config`, no `process.env` read or call in the options: they run where the module is defined), `JwtModule.registerAsync({ imports, inject, useFactory, global })` (a factory that reads `process.env` or values it injects, or, since `d859b70`, calls methods of the class instances it injects: `inject: [ConfigService]`, `useFactory: (config: ConfigService) => ({ secret: config.get('JWT_SECRET') })`, see [NU0005](#nu0005-unsupported-module-metadata-or-provider)), `JwtModule` imported by itself or re-exported (`exports: [JwtModule]`), and `sign`, `signAsync`, `verify`, `verifyAsync`, `decode` of an injected `JwtService` with HMAC secrets (HS256, HS384, HS512); `instanceof JsonWebTokenError`/`TokenExpiredError`/`NotBeforeError`. `useClass`, `useExisting`, `extraProviders`, `secretOrKeyProvider` and `secretOrPrivateKey` written in the call are NU0010 |
 | `@nestjs/passport` | `>=12.0.2 <13.0.0` | `passport` `>=0.7.0 <0.8.0`; strategies: `passport-jwt` `>=4.0.1 <5.0.0` (`jsonwebtoken` `>=9.0.2 <10.0.0`, `passport-strategy` `>=1.0.0 <2.0.0`), `passport-local` `>=1.0.0 <2.0.0` (`passport-strategy` `>=1.0.0 <2.0.0`), each resolved from the application's file that names it | `PassportModule` imported by itself, `PassportModule.register({ defaultStrategy, session, property: 'user' })` (literals; they change nothing for the guards here); strategies `class X extends PassportStrategy(Strategy, name?)` of passport-jwt and passport-local, with or without a constructor, code before `super(...)`, and `super(options)` an object literal evaluated as written (passport-jwt: `jwtFromRequest` one of `ExtractJwt.fromAuthHeaderAsBearerToken()`, `fromAuthHeaderWithScheme(s)`, `fromHeader(n)`, `fromUrlQueryParameter(n)`, `fromBodyField(n)` or `fromExtractors([...])` of them, `secretOrKey` (HMAC), `ignoreExpiration`, `algorithms`, `audience`, `issuer`, `passReqToCallback`; passport-local: `usernameField`, `passwordField`, `passReqToCallback`), and their `validate(...)` (sync or async, a user, a falsy value, `[user, info]`, or a throw); `AuthGuard(name)` in `@UseGuards()`, and classes that extend it: empty, with `canActivate(context)` (calling `super.canActivate(context)`, awaited or not) and with `handleRequest(err, user, info, context, status)` (`err` and `info` may be tested, thrown again — also `throw err \|\| new X()` — compared with `instanceof`, and passed to `super.handleRequest(...)`; `context` only passed on to it); `req.user` and `req.authInfo`. Other strategies (OAuth, API keys, `passport-strategy`'s `Strategy`), `AuthGuard()` without a name, `AuthGuard([...])`, `PassportModule.registerAsync()`, `property` other than `'user'`, `secretOrKeyProvider`, `jsonWebTokenOptions`, an application function as `jwtFromRequest`, `callbackArity`, and replacing `getRequest`, `getResponse`, `getAuthenticateOptions`, `logIn` or `options` of `AuthGuard()` (NU0007) are NU0010; reading `handleRequest`'s `context` is NU0004 |
 | `@nestjs/typeorm` (M13) | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (loaded by the package; its `DataSource` is checked where it is used; the two majors send the same statements for these forms, compared at M13 T1, T2 and T3, except that 1.x throws a `TypeORMError` for an `undefined` or `null` where value that 0.3.x leaves out, that `whereInIds()` of one id (the row `save()` loads and updates, `update(id)`, `delete(id)`) is `= $n` in 1.x and `IN ($n)` in 0.3.x, and that 0.3.x writes the names into the statement of `hasTable()` (migrations), and, in query builders (M13 T4), that 0.3.x lists the columns `select()` names in the entity's column order (1.x in the order they were named) and writes an `ORDER BY` of a selection's alias without quotes (1.x quotes it): the binary does what the installed major does), `pg` `>=8.21.0 <9.0.0` (loaded by typeorm; 8.21.0 difftested at M13 T2): the binary talks to Postgres itself, as node-pg does | `TypeOrmModule.forRoot(options)` (with `@nestjs/config`, no `process.env` read in the options: they run where the module is defined) and `TypeOrmModule.forRootAsync({ imports, inject, useFactory })`, once per application, with `type: 'postgres'`, `url` (`postgres://user:password@host:port/database`, no query parameters) or `host`, `port`, `username`, `password`, `database` (node-pg's defaults and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` fill what is missing), `synchronize`, `logging` and `autoLoadEntities` `false`, `entities: [User, ...]` (entity classes), `migrationsRun` (M13 T3) with `migrations: [Migration1700000000000, join(__dirname, '../migrations/*.js')]` (migration classes, or `join()` of node:path with `__dirname` and a glob of `*`, `**` and `?` resolved at build time against the compiled paths of the program's files, which must export migration classes only; a migration class has `up(queryRunner)` made of `await queryRunner.query('<SQL>')` statements and at most a literal `name` field; TypeORM's `migrations` table, the pending migrations by name in timestamp order and their records run in one transaction at startup), `retryAttempts` and `retryDelay`; `DataSource` injected by type or with `@InjectDataSource()`, and its `query(sql, parameters?)` (rows through pg-types' default parsers, `[rows, rowCount]` for `UPDATE`/`DELETE`, `QueryFailedError` with the server's message). Entity classes (M13 T2): `@Entity()`/`@Entity(name)`/`@Entity({ name })` (table names by `DefaultNamingStrategy`), `@Column`, `@PrimaryColumn`, `@PrimaryGeneratedColumn()`/`('increment')`/`('uuid')`, `@CreateDateColumn`, `@UpdateDateColumn` with the options `type`, `name`, `nullable`, `default`, `unique`, `length`, `precision`, `scale`, `comment`, `charset`, `collation` and constraint names, of the types `int`, `int2`, `int4`, `int8`, `integer`, `smallint`, `bigint`, `numeric`, `decimal`, `real`, `float4`, `float8`, `double precision`, `varchar`, `character varying`, `char`, `character`, `text`, `uuid`, `boolean`, `bool`, `timestamp`, `timestamptz`, `timestamp with/without time zone`, `date`, `json`, `jsonb` (or the type `string`/`number`/`boolean`/`Date` gives), `@ManyToOne`/`@OneToMany`/`@OneToOne(() => Entity, inverse?, options?)` with `nullable`, `onDelete`, `onUpdate`, `cascade`, `orphanedRowAction`, `deferrable`, `createForeignKeyConstraints`, `@JoinColumn({ name })`, and `@Index`/`@Unique`/`@Check` with literal arguments; `TypeOrmModule.forFeature([User, ...])` and `@InjectRepository(User)`; the repository's `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy` with `select` (an object), `where` (an object or an array of them; on a relation, a find operator compares its join column), `order` (`'ASC'`/`'DESC'`/`1`/`-1` or `{ direction, nulls }`), `skip`, `take`, and the operators `In`, `Not`, `IsNull`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or` (the SQL is TypeORM's, without joins; rows become instances of the entity class as TypeORM hydrates them; `EntityNotFoundError`, `EntityPropertyNotFoundError` and `TypeORMError` texts are exact). Writes (M13 T3): `create()` and `create(plain)` (an instance of the entity class as `new` makes it, with the fields `useDefineForClassFields` defines, then the plain object's columns), `merge(entity, ...plains)`, `save(entity)` of one entity or plain object (the row loaded by its primary key, the changed columns compared as TypeORM compares them, then `INSERT ... RETURNING` of generated, default and date columns or `UPDATE` of the changed columns with `CURRENT_TIMESTAMP` for the update date column, between `START TRANSACTION` and `COMMIT`, `ROLLBACK` on failure; nullable columns left `undefined` become `null` and the returned values are merged into the same object), `insert(values)` (`InsertResult`), `update(criteria, values)` (`UpdateResult`, `undefined` values left out) and `delete(criteria)` (`DeleteResult`) with an id, an array of ids or an object of columns (values or find operators) as criteria; values written as TypeORM's `preparePersistentValue()` makes them (`design:type` Boolean columns as `1`/`0`, json as `JSON.stringify()`, a `Date` of a `date` column as its local date). Query builders (M13 T4): `repository.createQueryBuilder(alias?)` (the alias defaults to the class name) and on it `select()`/`addSelect()` (strings and arrays of strings, with an alias), `where()`/`andWhere()`/`orWhere()` with condition strings and their parameters, `setParameter()`/`setParameters()`, `innerJoin()`/`leftJoin('alias.relation', 'joined', condition?, parameters?)` of the main alias's many-to-one, one-to-many and one-to-one relations, `orderBy()`/`addOrderBy()` (with `NULLS FIRST`/`LAST`, or an object), `skip()`/`take()` (with joins TypeORM's two queries: the page's distinct primary keys over the query as a subquery, then the rows of those entities), `limit()`/`offset()`, `getMany()`, `getOne()`, `getCount()`, `getManyAndCount()` (the count skipped when the page tells the total, as `lazyCount()` does), `getRawMany()`, `getRawOne()`; `insert().values(object or array).orIgnore().execute()` (`InsertResult`, generated values merged into the value objects by row, `ON CONFLICT DO NOTHING`), `update(Entity?, values?).set(values).where(...).execute()` (`UpdateResult`) and `delete().where(...).execute()` (`DeleteResult`). The SQL is TypeORM's: property names become `"alias"."column"` as its `replacePropertyNamesForTheWholeQuery()` regular expression finds them, `:name` becomes `$n` in the order of appearance (a name used again gets its number again) and `:...list` one parameter per element; `TypeORMError` texts (parameter keys, order directions, numeric inputs, unknown aliases and relations, empty write criteria) and `EntityPropertyNotFoundError`/`UpdateValuesMissingError` are exact. Written in the call: another `type`, `synchronize`/`logging`/`autoLoadEntities` other than `false`, `entities` entries that are no entity classes (glob paths, schemas), `ssl`, `extra`, `name`, any other option, `useClass`/`useExisting`, `dataSourceFactory`, `extraProviders`, `forFeature()`/`@InjectRepository()` of anything but an entity class (custom repositories) or with a data source name, `@InjectDataSource(name)`, a second `forRoot[Async]()`, the other exports of typeorm (`EntityManager`, `Raw`, `Any`, ...), the other methods of the query builders (`leftJoinAndSelect`, `innerJoinAndSelect`, `groupBy`, `having`, `setLock`, `from`, `into`, `orUpdate`, `returning`, `getQuery`, `stream`, ...) and functions (subqueries, `Brackets` factories) or spreads as their arguments and the other repository methods (`upsert`, `softDelete`, `restore`, `remove`, `increment`, `preload`, ...) are NU0010, as are `migrationsRun` other than a boolean, `migrations` entries that are paths (TypeORM reads them relative to the working directory), `join(__dirname, ...)` in an ECMAScript module (no `__dirname`) or with a glob using braces or brackets, migration files that export anything else, and migration classes whose `up()` does anything else (parameters, other calls, conditions) or that have other fields with values, a constructor, static members or a base class, and so is, on an entity class, anything else: methods, accessors, a constructor, static members, a base class, other decorators (class-transformer's, class-validator's) and options (`eager`, `lazy`, `select`, `array`, `enum`, `transformer`, `referencedColumnName`, ...), other column types, `@DeleteDateColumn`, `@VersionColumn`, `@ManyToMany`, `@RelationId`, a column whose type TypeORM cannot guess, an entity without a primary column, relations to an entity with a composite primary key; what a factory returns is checked when the data source is created ([Known differences](#known-differences)) |
@@ -1773,8 +1773,9 @@ class with `RATES[1].code`, so that rejection is needed, not only cautious.
 **Nest itself.** Nest core is checked the same way, where the application calls
 `NestFactory.create()`: `@nestjs/core` (where `NestFactory` is declared),
 `@nestjs/common` and `@nestjs/platform-express` (as Nest loads them from it) must be
-`>=12.5.0 <13.0.0` (since M16; `>=12.6.2` before), Express (from the adapter) `>=5.3.0
-<6.0.0`, and rxjs (from `@nestjs/core`) `>=7.8.2 <8.0.0`. Where the
+`>=12.0.0 <13.0.0` (since M18; `>=12.5.0` from M16, `>=12.6.2` before), Express (from the
+adapter) `>=5.2.1 <6.0.0` (since M18; `>=5.3.0` before: `@nestjs/platform-express` pins
+5.2.1 below 12.2.0), and rxjs (from `@nestjs/core`) `>=7.8.2 <8.0.0`. Where the
 application uses `ValidationPipe`, the class-validator and class-transformer that
 `@nestjs/common` loads must be `>=0.15.1 <0.16.0` and `>=0.5.1 <0.6.0`, reported at the
 `new ValidationPipe()`; `ClassSerializerInterceptor` checks class-transformer alike.
@@ -1787,30 +1788,49 @@ them, reported at the `new FileTypeValidator()` or `addFileTypeValidator`; a mis
 file-type is reported there too (Nest would log a warning and detect nothing).
 Express's own dependencies are left to the [drift workflow](difftest.md#ci)
 ([why](architecture.md#version-policy)). From the tests in
-`crates/nest-ultrafast-cli/tests/build.rs` (scratch apps with one `package.json` changed):
+`crates/nest-ultrafast-cli/tests/build.rs` (scratch apps with one `package.json` changed;
+the texts as the frontend of `5a21bc4` writes them):
 
 ```
-error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0
+error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.0.0 <13.0.0
   --> src/main.ts:5:21
-   = help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.5.0 <13.0.0 on express >=5.3.0 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)
-error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0
+   = help: nest-ultrafast supports NestJS (@nestjs/common, @nestjs/core, @nestjs/platform-express) >=12.0.0 <13.0.0 on express >=5.2.1 <6.0.0 and rxjs >=7.8.2 <8.0.0, class-validator >=0.15.1 <0.16.0 and class-transformer >=0.5.1 <0.6.0: the versions it was difftested against, up to the next major (0.x: the next minor)
+error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.2.1 <6.0.0
   --> src/main.ts:5:21
 error[NU0010]: @nestjs/common runs class-validator 0.14.1, which nest-ultrafast does not reproduce: it supports class-validator >=0.15.1 <0.16.0
   --> src/main.ts:7:22
 ```
 
 (each the only error of its app; the `help` line is the same on all three). A prerelease
-such as `13.0.0-beta.1` or `12.7.0-rc.1` is reported like `13.0.0`.
+such as `13.0.0-beta.1` or `12.7.0-rc.1` is reported like `13.0.0`, and so is 11.x
+(`11.2.14`); express 5.2.0 like 6.0.0.
 
-<a id="releases-before-a-fix"></a>**Releases before a fix (M16).** The floors are the
-releases e-invoice-eu installs, `@nestjs/core`, `@nestjs/common` and
-`@nestjs/platform-express` 12.5.0 and `@nestjs/swagger` 12.1.2. The runtime reproduces the
-newest behaviour of each range; a later release inside it that changed what an
-application of the subset does is listed in `frontend/lib/versions.mjs` `FIXED_IN`, and
-under an older installed release each form that answers differently is a located
-diagnostic naming both versions (the forms around it are accepted). Found by diffing
-each package's `dist` between the floor and 12.6.2 (swagger: 12.1.3) and probing every
-behavioural change against real Nest 12.5.0, 12.6.0 and 12.6.3 on Node 26.15.0:
+An application on Nest 12.0 to 12.4 whose lockfile is old can pass this check and still
+stop at what Express runs where the bootstrap uses it (M15): body-parser `>=2.4.0 <3.0.0`
+and qs `>=6.17.2 <7.0.0` are ranged from the releases the tested Express installs, so a
+body-parser 2.3.0 or a qs 6.16.1 that an old lockfile keeps is a located `NU0006`
+(`express runs body-parser 2.3.0, which nest-ultrafast does not reproduce: it supports
+body-parser >=2.4.0 <3.0.0`); `npm update` of those packages resolves it. The real-app
+corpus has four apps whose lockfile keeps such a release (currencyinfo body-parser 2.3.0;
+orderrestro and swetrix qs 6.16.1, idenplane qs 6.17.1; measured at `3f9733b`).
+
+<a id="releases-before-a-fix"></a>**Releases before a fix (M16, M18).** The floors are
+`@nestjs/core`, `@nestjs/common` and `@nestjs/platform-express` 12.0.0 (since M18; from M16
+12.5.0, the releases e-invoice-eu installs) and `@nestjs/swagger` 12.1.2. The runtime
+reproduces the newest behaviour of each range. A later release inside it that changed what
+an application of the subset does is listed in `frontend/lib/versions.mjs`: in
+`MODELLED_IN` where the runtime answers as the installed release does (one switch of the
+`releases` record each, [architecture.md](architecture.md#version-policy)), or in
+`FIXED_IN` where, under an older installed release, each form that answers differently is a
+located diagnostic naming both versions (the forms around it are accepted). Found by
+diffing each package's `dist` release by release between the floor and 12.6.2 (swagger:
+12.1.3) and probing every behavioural change against real Nest on Node 26.15.0: M16's rows
+at 12.5.0, 12.6.0 and 12.6.3; M18's at the releases on both sides of each fix (one probe
+app at 14 releases from 12.0.1 to 12.5.0, the repository's difftest at 12.0.0's JavaScript,
+and probe apps per switch at the releases around each fix, 12.0.1, 12.0.2, 12.1.0 to
+12.1.3 and 12.2.0, and at the lockfile's 12.6.3, in both modes). `@nestjs/core` and `@nestjs/platform-express` 12.0.0 declare `@nestjs/*` ^11
+peers and do not install without `--legacy-peer-deps`; their JavaScript is 12.0.1's, which
+the probes and the `floor` job install instead:
 
 | Fixed in | What differs before it | Reachable? | Here |
 | --- | --- | --- | --- |
@@ -1829,6 +1849,26 @@ behavioural change against real Nest 12.5.0, 12.6.0 and 12.6.3 on Node 26.15.0:
 | `@nestjs/throttler` 6.7.0 (M17) | the default tracker is `req.ip` as it is; from 6.7.0 `normalizeIp()` (IPv4-mapped IPv6 as IPv4, other IPv6 masked to `ipv6SubnetPrefix`, /64 by default), and from 6.8.0 NAT64 `64:ff9b::/96` as IPv4 | yes | modelled: the installed release decides (`MODELLED_IN.throttlerTracker`; `throttler` has IPv6, mapped, NAT64 and zone cases) |
 | `@nestjs/throttler` 6.7.1 (M17) | `limit`, `ttl` and `blockDuration` are used as they are, with `\|\|` fallbacks (a `0` falls back to the module's value); from 6.7.1 `toNumber()` and `??`. Also: an empty throttler list logs a warning | yes | NU0010 for a value that is not a positive number (`FIXED_IN.throttlerNumbers`); an empty list is refused at every release |
 | `@nestjs/throttler` 6.8.0 (M17) | an expired block is lifted after the hit is recorded (before it from 6.8.0: differs for `limit: 0` only); `skipIf` is not awaited; an `ignoreUserAgents` expression's `lastIndex` is not reset | `limit: 0` only from 6.7.1 on | modelled (`MODELLED_IN.throttlerBlockOrder`); `skipIf` and `ignoreUserAgents` are refused at every release |
+| `@nestjs/platform-express` 12.0.2 (R1, M18) | Nest's 404 handler is mounted at the global prefix as written, and `app.use('api', ...)` never matches: under a prefix without a leading slash (`'api'`, `'api/v1/'`) every unmatched request gets Express's HTML page (`Cannot GET /api/nope`), not Nest's JSON 404; `'/api'` works | yes (11 difftest apps use such prefixes) | modelled (`MODELLED_IN.prefixNotFound`; LIR `GlobalPrefix.written` keeps the prefix as written, since the lowering normalizes it) |
+| `@nestjs/core` and `@nestjs/platform-express` 12.1.3 (R2, M18) | an excluded path that no route matches (`DELETE /health` when only `GET` exists, `GET /health/x`) gets Express's HTML 404: from 12.1.3 core hands the excluded paths to the adapter, which mounts the 404 handler on each, so both packages must have the fix | yes (`bootstrap`) | modelled (`excludedNotFound`, true only when both are 12.1.3 or later) |
+| `@nestjs/common` 12.0.2 (R3, M18) | the 21 built-in subclasses of `HttpException` leave the `errorCode` option out of the body (`{"message":"gone","error":"Not Found","statusCode":404}`); `HttpException` itself keeps it | yes (`exceptions`' `/codes/*`) | modelled (`builtinErrorCode`) |
+| `@nestjs/core` 12.0.2 (M18) | the exception filter adds no `errorCode` to the body of an `HttpException` whose response is not an object (`new HttpException('plain', 409, { errorCode })` answers `{"statusCode":409,"message":"plain"}`) | yes (`exceptions`) | modelled (`filterErrorCode`, keyed on core apart from common's switch, since overrides can mix the two) |
+| `@nestjs/common` 12.0.2 and 12.0.3 (R4, M18) | `ParseUUIDPipe`'s default `'all'` accepts any 8-4-4-4-12 hexadecimal string (from 12.0.3 a v1 to v8 UUID with the RFC variant, or the nil or max UUID), and `version: '3'` any variant (the variant `[89AB]` from 12.0.2) | yes (`params`' `/uuid/*`, `params-custom`'s `/items/any`) | modelled (`uuidAll`, `uuidV3Variant`) |
+| `@nestjs/common` 12.1.2 (M18) | `ParseUUIDPipe` `version` 1, 2, 6 and 8 have no pattern, so every value fails with `Validation failed (uuid v 1 is expected)`, and `'all'` reads `uuid v all is expected` | only through a cast: the older `.d.ts` types `version` as `'3'`, `'4'`, `'5'` or `'7'`, so `nest build` fails there too | NU0010 at `version` (`FIXED_IN.uuidVersions`); the numeric 3, 4, 5 and 7 answer alike and are accepted |
+| `@nestjs/common` 12.1.1 (R5, M18) | `fatal` is written to stdout like `log`, with no stack read | yes | modelled (`consoleLogger1211`); the binary keeps writing every logger line on stderr ([known difference](#known-differences)), and `difftest/startup.mjs` and `logs.mjs` count FATAL as a stdout level below 12.1.1 |
+| `@nestjs/common` 12.1.1 (R6, M18) | `NEST_LOG_LEVEL` is not read: every level is on unless the code sets levels, and an invalid value gives no warning | yes | modelled (`consoleLogger1211`) |
+| `@nestjs/common` 12.1.1 (R7, M18) | a `Logger` keeps the levels its own `ConsoleLogger` got at its first call; levels set later (`app.useLogger(levels)`, the `logger` option) do not reach it, so a `new Logger(ctx)` used before can print what the levels leave out | yes | modelled per context and `timestamp` option (`consoleLogger1211`); where the application sets levels, a `Logger` the runtime cannot tell apart from another one is NU0010 (`FIXED_IN.loggerInstances`): a second `new Logger()` with the same context and option, a field of a class two modules provide, a module's `providers: [Logger]`, one made anew on each call |
+| `@nestjs/common` 12.2.0 (R8, M18) | `ConsoleLogger` tells a stack from a context in `error(message, x)` otherwise: no case for one argument, a second argument is a stack only when it matches `/^(.)+\n\s+at .+:\d+:\d+/`, and `undefined` there is a second message | yes (`caught-errors`) | modelled (`loggerArgs`); an `e.stack` that Nest prints as the context or a message, with V8's frames (`Logger.error('static', e.stack)` of a two-line error), or whose reading depends on V8's first frame (a one-line `TypeError` a built-in threw) answers a 500 and logs why, at run time (below); the `floor` job leaves `caught-errors` out by name |
+| `@nestjs/common` 12.2.0 (R9, M18) | `ValidationPipe`'s `stripProtoKeys` keeps an own `constructor` key whose value is falsy (`0`, `null`, `false`, `""`), at any depth, so a body without `transform` echoes it (class-transformer never copies the key, so `transform` and `whitelist` answer alike) | yes (`pipeline`) | modelled (`stripFalsyConstructor`) |
+| `@nestjs/common` 12.2.0 (M18) | a JSON array or primitive given to a DTO whose rules all pass (only `@IsOptional()`) gets through; from 12.2.0 it is a 400 `Validation failed (object is expected)` | yes | modelled with R9's switch: the same release brought both |
+| express 5.3.0, pinned by `@nestjs/platform-express` 12.2.0 and later (R10, M18) | `res.redirect()`'s body is `<p>Found. Redirecting to ...</p>` (5.3.0: an HTML document); `res.send(string)` sets the charset through content-type 1.0.5, which sorts the parameters (`text/csv; charset=utf-8; header=present`) and throws for types 2.x takes (a 500 with Nest's `ExceptionsHandler` line `TypeError: invalid parameter format`); `res.send(null)` with a type goes through that step; Content-Length is set beside a `Transfer-Encoding` | yes (`req-res`, `middleware`) | modelled (`express53`, read from the express `@nestjs/platform-express` loads, since overrides can mix them); content-type 1.0.5 ported (`content_type_105.rs`, compared with it in Node on 11,083 headers and 2,003 objects) |
+| `@nestjs/core` 12.4.1 (R11, M18) | a provider's hierarchy level counts only its constructor dependencies, so one with only `@Inject()` properties runs `onModuleInit` and the other hooks before its dependency | yes (`providers`' `/hooks/order`) | modelled (`propertyHierarchy`) |
+| `@nestjs/core` 12.1.3 (R12, M18) | with `bufferLogs: true`, a start that fails in `init()` (a hook throws, a bad or taken port) does not flush the buffered lines | yes | modelled (`flushOnInitFailure`) |
+| `@nestjs/core` 12.1.1 (R13, M18) | `init()` does not flush the buffered lines, the server's `listen()` callback does: an application logger that throws while they are replayed is an uncaught exception (status 1, the `.catch()` handler not run) instead of a rejected `listen()` | yes | modelled (`listenFlush`; probed at 12.0.2, 12.1.0, 12.1.1, 12.1.2 and 12.1.3); the binary writes ``nest-ultrafast: the application's logger threw ... in the server's `listen()` callback: an uncaught exception`` where Node prints the error with its stack |
+| `@nestjs/platform-express` 12.1.2 (M18) | `ExpressAdapter.reply()` keeps a `Content-Type` set before it only when it starts with `application/json` as written; any other (`Application/JSON`, `application/problem+json`) is replaced by `application/json` with `WARN [ExpressAdapter] Content-Type doesn't match Reply body, ...` | yes (middleware that sets `Content-Type` before a 404, a thrown exception or `next(err)`) | modelled (`jsonContentType`) |
+| `@nestjs/platform-express` 12.2.0 (M18) | that check skips an object body without a `statusCode` of its own under a status of 400 or more (`new HttpException({ ... }, 404)`) | yes | modelled (`objectBodyWarning`); 12.3.0's change of the same function (an `Error` body) is unreachable: no reply of the subset sends one |
+| `@nestjs/platform-express` 12.5.0 (F1, M18) | multer 2.2.0 to 2.4.0 (2.5.0 from 12.3.0) and Nest's wrapper of it (`multer.utils.js` and the interceptors changed at 12.0.4, 12.1.0, 12.1.1, 12.2.0, 12.3.0, 12.4.2 and 12.5.0) answer uploads with other messages and limits (`Unexpected field - bogus`; a file of exactly `fileSize` bytes is a 413) | yes (`multer`, `sample-29-file-upload`, `einvoice-nest`) | NU0010 at `FileInterceptor()`, `FilesInterceptor()`, `FileFieldsInterceptor()`, `AnyFilesInterceptor()`, `NoFilesInterceptor()`, `MulterModule.register()`/`registerAsync()` and `MulterModule` imported by itself (`FIXED_IN.multerUploads`; decision D1 of M18: no ports of older multer releases); `@UploadedFile()`/`@UploadedFiles()` alone stay accepted (Nest's code for them did not change, and only a refused interceptor fills them) |
+| `@nestjs/common` 12.5.0 (F2, M18) | `ParseFilePipe` and its validators run other code (`parse-file.pipe.js` 12.0.2 and 12.5.0, `file-type.validator.js` 12.1.3, 12.2.0 and 12.3.0), and `FileTypeValidator` detects with file-type 22.0.2 to 22.2.0 before 12.3.3 | yes | NU0010 at `ParseFilePipe`/`ParseFilePipeBuilder` (`FIXED_IN.parseFilePipe`; `fileTypeDetection`, 12.3.3, is subsumed) |
 
 The rest of the 12.5.0 to 12.6.2 changes are microtask scheduling inside Nest's
 pipeline or features the subset refuses (versioning, `routeConflictPolicy`,
@@ -1839,21 +1879,55 @@ installed release rather than refused: each is one check or one constant
 (`crates/nest-ultrafast-runtime/tests/multer.rs` compares them with 12.5.0, 12.6.3 and
 12.7.2 given as `NEST_ULTRAFAST_MULTER_ORACLE`), and so is `serveFiles()` of 12.7.0: the
 committed lockfile installs 12.6.3, the drift job's newest run 12.7.x and its `floor` job
-12.5.0, so its cases run on both sides of the change every day. The `floor` job of `.github/workflows/drift.yml` runs
-the whole difftest in both modes at the four floor releases every day; there an app the
-check refuses only for a release before a fix is left out and named
-(`scripts/ci/drift.mjs`), and any other difference turns it red. Measured locally at
-`0c6aa64` (Node 26.15.0, Apple M5, macOS 27.2.1; `node scripts/ci/drift.mjs --mode
-engine --pin @nestjs/core@12.5.0 --pin @nestjs/common@12.5.0 --pin
-@nestjs/platform-express@12.5.0 --pin @nestjs/swagger@12.1.2`): `bootstrap` refused for
-its `'Mixed/Case/'` (the only refusal), 4,327/4,327 cases in the other 53 apps, wiring
-16/16, observe 6/6, startup 68/68, logs 10/10, the runtime's port tests green; the
-same with `--mode native` gives the same numbers (4,327/4,327 in 53 apps, wiring 16/16,
-observe 6/6, startup 68/68, logs 10/10), and the drift at the latest releases stays green
-in both modes (4,383/4,383 in 54 apps each, all six suites); `shutdown.mjs` is left out with its app (no file of Nest's lifecycle hooks or
-`nest-application*.js` changed between 12.5.0 and 12.6.2). The negative control in the
-same tree: with the refusal turned off, `bootstrap` matches 54/56 at 12.5.0 and at 12.6.0
-(the two `'Mixed/Case/'` cases fail), and 56/56 at 12.6.1 with it on.
+12.0.1, so its cases run on both sides of the change every day.
+
+The rest of the 12.0.0 to 12.5.0 changes (M18) cannot be reached by an application of the
+subset, or answer alike, area by area: versioning (`route-path-factory.js` 12.1.3 and
+12.5.0, the media-type version 12.1.2 and 12.2.0) is refused; the middleware consumer
+(`middleware/*`, changed at seven releases from 12.1.0 to 12.5.0) is refused as NU0007
+(`configure(consumer)` checked in four module shapes); exception filters, request scopes,
+`forwardRef`, lazy modules and dependency cycles (`injector.js` changed at nine releases)
+are refused, and static DI matched at 12.0.1 (`di`, `providers` apart from R11,
+`module-scope`, `wiring.mjs` 16/16); `@Sse`, `StreamableFile`, the other pipes, the
+serializer's streaming bodies, the JSON logger options, host filtering and `RouterModule`
+(the only caller of common 12.0.2's `normalizePath`) are refused or unread; `ValidationPipe`'s
+other changes concern `exceptionFactory`, nested validation, binary values, sparse arrays
+or error lists over 1,000,000 characters; the body parsers' errors (12.3.0 to 12.5.0)
+answer alike (`express-settings`' 413 cases); and a second signal during shutdown (core
+12.0.2 and 12.1.3) is ignored at every release (two `SIGTERM`s 0 and 2 ms apart at 12.0.1
+and 12.1.3: one shutdown line and death by the signal, in Nest and in the binary). Two
+stay as they are on purpose: the wiring errors whose text changed in 12.1.0
+(`INVALID_PROVIDER_MESSAGE`) and 12.3.0 (`UNDEFINED_MODULE_ENTRY_MESSAGE`) keep the newest
+wording, since the application fails to start at every release and only NU0009's text
+differs; and common 12.3.3's `stripProtoKeys`, which walks a body with a stack instead of
+recursion, differs only for a body nested deeper than V8's stack (about 10⁴ levels), a
+[known difference](#known-differences) (decision D3 of M18, the default taken for the owner).
+
+The `floor` job of `.github/workflows/drift.yml` runs the whole difftest in both modes every
+day at the floors: `@nestjs/core` 12.0.1, `@nestjs/common` 12.0.0 and
+`@nestjs/platform-express` 12.0.1 (12.0.0's JavaScript; decision D2 of M18, so the job installs
+without `--legacy-peer-deps`), `express` 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule`
+12.0.0 and `@nestjs/throttler` 6.6.0. Express is pinned because `scripts/ci/drift.mjs` turns
+every range into an npm override: unpinned, the job would install express 5.3.0 under
+`@nestjs/platform-express` 12.0.1, a pair npm never installs. An app the check refuses only
+for a release before a fix is left out and named (`bootstrap` for its trailing-slash
+`exclude` entry, `multer`, `sample-29-file-upload` and `einvoice-nest` for F1 and F2,
+`schedule-jobs` and `schedule-shutdown` for `waitForCompletion`), and two apps are left out
+by name below a release (`LEFT_OUT`): `params-uuid` below common 12.1.2, whose options the
+older types lack (`nest build` fails there too), and `caught-errors` below common 12.2.0,
+whose `GET /log/lines` is refused at run time (R8 above), which no check can see. Any other
+difference turns the job red. Measured locally at `5a21bc4` in both modes (Node 26.15.0,
+Apple M5, macOS 27.2.1; `node scripts/ci/drift.mjs --pin @nestjs/core@12.0.1 --pin
+@nestjs/common@12.0.0 --pin @nestjs/platform-express@12.0.1 --pin express@5.2.1 --pin
+@nestjs/swagger@12.1.2 --pin @nestjs/schedule@12.0.0 --pin @nestjs/throttler@6.6.0`): the
+only failing rows were those of `caught-errors`' `GET /log/lines` in `run.mjs` and
+`logs.mjs`, now left out by name (`3f9733b`). The negative controls: the 12.0.1 oracle
+against a binary built with every switch on fails 62 of 175 probe cases (R1 to R4, R9 and
+U1; with the computed record only the 5 that differ at every release, below), and b3's
+five switches forced on fail 11 of 93 startup scenarios (R6, R7, R12, R13); each switch
+flipped the wrong way fails its runtime test. The floor of M16, 12.5.0, and its measurement are in
+[history/measurements.md](history/measurements.md#nest-core-floor-1250-m16).
+
 
 Other messages: ``` `serveRoot` must be a plain path such as `'/assets'` here (no
 trailing slash or path-to-regexp syntax) ```, ``` `serveStaticOptions.setHeaders` is not
@@ -2060,7 +2134,20 @@ interceptor is created. Located NU0010s:
   `maxCount` that is not a literal;
 - `registerAsync()` with `useClass` or `useExisting`, or without `useFactory`;
 - an interceptor made by these functions as a guard or pipe, or given to
-  `useGlobalInterceptors()`.
+  `useGlobalInterceptors()`;
+- since M18, below `@nestjs/platform-express` 12.5.0 (the floor of Nest core is 12.0.0),
+  each interceptor, `MulterModule.register()`/`registerAsync()` and `MulterModule` imported
+  by itself: `` `FileInterceptor()` of @nestjs/platform-express 12.4.2, before 12.5.0,
+  answers file uploads with other error messages and limits (Nest's multer interceptors
+  changed up to 12.5.0, and it runs multer 2.2.0 to 2.4.0 before 12.3.0), which
+  nest-ultrafast does not reproduce: update @nestjs/platform-express to 12.5.0 or later ``,
+  and below `@nestjs/common` 12.5.0 `ParseFilePipe` and `ParseFilePipeBuilder`: ``
+  `ParseFilePipe` of @nestjs/common 12.4.2, before 12.5.0, validates uploaded files with
+  other code (its file pipe and validators changed up to 12.5.0, and it detects types with
+  another file-type release before 12.3.3), which nest-ultrafast does not reproduce: update
+  @nestjs/common to 12.5.0 or later `` (`crates/nest-ultrafast-cli/tests/floor_refusals.rs`;
+  [releases before a fix](#releases-before-a-fix)). `@UploadedFile()` and
+  `@UploadedFiles()` by themselves stay accepted.
 
 Options a `registerAsync()` factory returns are read when the interceptor is created: a
 `dest`, `storage`, `fileFilter`, a `limits` function, a limit that is no number or that
@@ -3114,3 +3201,40 @@ the source code does not show it:
   expression that never fires; should one still meet it, the binary writes
   `nest-ultrafast: the cron job '...' has no next execution date that nest-ultrafast
   reproduces ...` and does not schedule the job again.
+
+- **Bodies nested deeper than V8's stack under `ValidationPipe`, before `@nestjs/common`
+  12.3.3** (M18). Before 12.3.3 `stripProtoKeys` walks a request body recursively; a JSON
+  body nested about 10⁴ levels deep overflows V8's stack there and Nest answers a 500. The
+  binary walks it as 12.3.3 and later do, at every release (decision D3 of M18: refusing
+  `ValidationPipe` below 12.3.3 would refuse most applications on 12.0 to 12.3 for a body no
+  client sends). A cyclic value cannot come from JSON.
+
+- **`e.stack` in a `Logger` line before `@nestjs/common` 12.2.0 is refused at run time**
+  (M18). Below 12.2.0 `ConsoleLogger` prints a caught error's `e.stack` as the context or
+  a message, V8's frames included, when it does not take it for a stack
+  (`Logger.error('static', e.stack)` of an `Error: line one\nline two`), and whether it
+  takes the one-line stack of a `TypeError` a built-in threw for one depends on V8's first
+  frame. The binary has neither, so such a line answers a 500 and logs ``nest-ultrafast
+  does not support `e.stack` of a caught error as the context of a `Logger` line: Nest's
+  `ConsoleLogger` before @nestjs/common 12.2.0 ... yet`` (or `as a message`, or ``e.stack`
+  of a `TypeError` in a `Logger` line``). The same call of an error the application made
+  (`new TypeError('x')`) is read as Nest reads it. The `floor` job leaves `caught-errors`
+  out by name below 12.2.0 for its `GET /log/lines`.
+
+- **An application logger that throws in the `listen()` callback, before `@nestjs/core`
+  12.1.1** (M18). There the server's `listen()` callback replays the lines `bufferLogs`
+  kept; a throw of the application's logger is an uncaught exception, status 1 in both.
+  Node prints the error with its stack; the binary writes ``nest-ultrafast: the
+  application's logger threw ... while Nest flushed the lines `bufferLogs` kept in the
+  server's `listen()` callback: an uncaught exception``.
+
+- **A `//` inside a controller or route path** (every release; found in M18). Nest
+  registers `@Controller('a//b')` with `@Get('c')` as `/a//b/c`: it serves `/a//b/c` and
+  answers 404 for `/a/b/c`. The translator collapses the `//` (`nest.rs` `route_path`), so
+  the binary answers the other way round. Measured at `@nestjs/core` 12.0.1 to 12.6.3 in both
+  modes; no corpus app writes such a path.
+
+- **NU0009's text is the newest release's** (M18). The wiring errors whose wording
+  changed in `@nestjs/core` 12.1.0 (an invalid provider) and 12.3.0 (an undefined module
+  entry) are reported in the newest wording at every release: the application fails to
+  start under each, and only the message differs.
