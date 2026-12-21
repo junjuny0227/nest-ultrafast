@@ -2470,7 +2470,7 @@ difftest has no case).
 
 **Nest core from 12.0.0 (M18).** The owner's wish (2026-12-18) was the whole 12.x major
 below the tested release, under M16's rule rather than by widening the spec. The `dist` of
-the three packages was diffed release by release from 12.0.0 to 12.5.0 (17 releases;
+the three packages was diffed release by release from 12.0.0 to 12.5.0 (the 17 releases before 12.5.0;
 common and core change in 13 steps each, the adapter in 9), and every change a form
 of the subset can reach was probed against real Nest on both sides of its fix. Thirteen
 groups of differences (R1 to R13, plus three that the probes found: core's `errorCode` for

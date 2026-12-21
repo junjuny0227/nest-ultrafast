@@ -397,7 +397,7 @@ error[NU0010]: @nestjs/common runs class-validator 0.14.1, which nest-ultrafast 
   --> src/main.ts:7:22
 ```
 
-**수정 전 릴리스.** 범위 안에서, 더 오래된 설치 릴리스가 다르게 응답하고 바이너리가 그 릴리스에 맞춰 재현하지 않는 형태는 두 릴리스와 수정을 지목하며 거부합니다(M16부터. 12.5.0 아래의 Nest 코어는 M18부터, `main`): `@nestjs/platform-express 12.4.2, before 12.5.0,` 같은 식입니다. 테스트 `crates/nest-ultrafast-cli/tests/floor_refusals.rs`에서 나온 진단입니다(패키지 버전을 12.4.2로 꾸밈).
+**수정 전 릴리스.** 범위 안에서, 더 오래된 설치 릴리스가 다르게 응답하고 바이너리가 그 릴리스에 맞춰 재현하지 않는 형태는 두 릴리스와 수정을 지목하며 거부합니다(M16부터. 12.5.0 아래의 Nest 코어는 0.13.0(M18)부터): `@nestjs/platform-express 12.4.2, before 12.5.0,` 같은 식입니다. 테스트 `crates/nest-ultrafast-cli/tests/floor_refusals.rs`에서 나온 진단입니다(패키지 버전을 12.4.2로 꾸밈).
 
 ```txt
 error[NU0010]: `FileInterceptor()` of @nestjs/platform-express 12.4.2, before 12.5.0, answers file uploads with other error messages and limits (Nest's multer interceptors changed up to 12.5.0, and it runs multer 2.2.0 to 2.4.0 before 12.3.0), which nest-ultrafast does not reproduce: update @nestjs/platform-express to 12.5.0 or later
@@ -443,7 +443,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.12.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.13.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | 필드 | 채우는 곳 |

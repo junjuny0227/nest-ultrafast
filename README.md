@@ -34,14 +34,14 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.12.0** is on npm
+`--native` compiles the app with cargo instead, from a checkout. Version **0.13.0** is on npm
 (0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
 0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
 upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
 adds a prefilled issue link to each unsupported diagnostic ([reporting](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic)). 0.12.0
 adds M17, `@nestjs/schedule` and `@nestjs/throttler` ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17)).
-On `main`, M18 accepts Nest core from 12.0.0, answering like each installed release or
-refusing the form naming both releases; it is to be released in 0.13.0
+0.13.0 adds M18: Nest core accepted from 12.0.0, each release's differences reproduced like
+the installed release or refused naming both releases, file uploads below 12.5.0 refused
 ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m18)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
@@ -251,7 +251,7 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [File uploads](https://junjuny0227.github.io/nest-ultrafast/features.html#file-uploads) | multer's interceptors and memory storage, `ParseFilePipe`; since 0.11.0, `FileTypeValidator` from the file's bytes |
 | [OpenAPI](https://junjuny0227.github.io/nest-ultrafast/features.html#swagger) | `@nestjs/swagger` decorators, `SwaggerModule.setup()` computed at build |
 | [Scheduled jobs and rate limiting](https://junjuny0227.github.io/nest-ultrafast/features.html#scheduling-and-rate-limiting) | since 0.12.0 (M17): `@Cron()` with time zones and DST, `@Interval()`, `@Timeout()`, `SchedulerRegistry`; `ThrottlerGuard`, named throttlers, `@Throttle()`, the 429 with its headers |
-| [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors; on `main` since M18, Nest core from 12.0.0, each release's differences reproduced or refused |
+| [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors; since 0.13.0 (M18), Nest core from 12.0.0, each release's differences reproduced or refused |
 
 Every feature with its limits: [Supported features](https://junjuny0227.github.io/nest-ultrafast/features.html), also
 [release by release](https://junjuny0227.github.io/nest-ultrafast/features.html#milestone-by-milestone).
@@ -278,8 +278,8 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 
 Each package, each package it runs and Nest core accept the version they were difftested
 against up to the next major (0.x: the next minor); mime-types, mime-db, file-type, cron and
-Prisma stay exact. Nest core is `>=12.5.0 <13.0.0` in 0.10.0 to 0.12.0 and, on `main` since
-M18 (to be released in 0.13.0), `>=12.0.0 <13.0.0` with express `>=5.2.1 <6.0.0`. A daily
+Prisma stay exact. Nest core is `>=12.5.0 <13.0.0` in 0.10.0 to 0.12.0 and, since
+0.13.0 (M18), `>=12.0.0 <13.0.0` with express `>=5.2.1 <6.0.0`. A daily
 drift workflow difftests the newest version in every range, its `floor` job the oldest; a
 release inside a range that answers differently is reproduced or refused naming both
 versions ([every release before a fix](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). Every other package fails the build (`NU0005`, or
@@ -303,7 +303,7 @@ versions ([every release before a fix](https://github.com/junjuny0227/nest-ultra
 - Request-target bytes Node accepts and hyper refuses (a raw `<`, `>`, a backtick in the
   path, a `"` in the query) get an empty `400` instead of being routed.
 - `//` inside a controller or route path is collapsed, which Nest keeps, at every release.
-- Since M18 (on `main`), below Nest's fixes: bodies nested deeper than V8's stack (about
+- Since 0.13.0 (M18), below Nest's fixes: bodies nested deeper than V8's stack (about
   10,000 levels) before `@nestjs/common` 12.3.3 get the newer answer, not Nest's 500, and a
   caught error's `e.stack` as a `Logger` line's context before 12.2.0 is refused at run time.
 
@@ -336,7 +336,7 @@ express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/thr
 | M16 | 0.10.0 | the Nest layer of e-invoice-eu: `SwaggerModule.setup()` at build, floors 12.5.0 and swagger 12.1.2, ExceptionsZone, file uploads through multer |
 | M16b | 0.11.0 | file-type 22.3.0 ported, so `FileTypeValidator` reads the file's bytes |
 | M17 | 0.12.0 | `@nestjs/schedule` (cron and its time zones ported) and `@nestjs/throttler`, floors 12.0.0 and 6.6.0, sample `27-scheduling` |
-| M18 | on `main`, to be released in 0.13.0 | Nest core from 12.0.0: each release's differences (R1 to R13) reproduced like the installed release, file uploads below 12.5.0 and two other forms refused, the drift `floor` job at 12.0.1 |
+| M18 | 0.13.0 | Nest core from 12.0.0: each release's differences (R1 to R13) reproduced like the installed release, file uploads below 12.5.0 and two other forms refused, the drift `floor` job at 12.0.1 |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
 official samples (12 pass `check`). M18 came before M17b because the owner asked on
@@ -372,8 +372,8 @@ diagnostic. It never emits a binary that silently differs.
 **Which versions?** Tested against NestJS 12.6.3 (and 12.6.2, since M16 12.5.0, and since
 M18 every release from 12.0.0 that changed what the subset does) with `@nestjs/platform-express`
 on Express 5.3.0 (5.2.1 below 12.2.0), TypeScript 6.0.3, class-validator 0.15.1 and
-class-transformer 0.5.1; NestJS `>=12.5.0 <13.0.0` is accepted in 0.12.0, `>=12.0.0 <13.0.0`
-on `main` (M18, to be released in 0.13.0). CI runs on Node.js 22.24.0.
+class-transformer 0.5.1; NestJS `>=12.0.0 <13.0.0` is accepted since 0.13.0 (M18),
+`>=12.5.0 <13.0.0` in 0.10.0 to 0.12.0. CI runs on Node.js 22.24.0.
 
 **Do I need Rust?** No. Only `--native` builds need cargo, and a checkout.
 
