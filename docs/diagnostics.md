@@ -3007,3 +3007,42 @@ the source code does not show it:
   that do not land within that delay of a window's end. Measured with the
   throttler, throttler-named and throttler-guard difftest apps at 6.6.0, 6.7.0, 6.7.1
   and 6.8.0 in both modes.
+- **cron's missed-deadline warnings depend on the machine's load** (M17). cron 4.4.0
+  writes `[Cron] Missed execution deadline by <n>ms for job ... Executing immediately.`
+  (or `Skipping execution as it exceeds threshold`) with `console.warn` when a job's
+  timer computes a negative delay. The binary ports that code and writes the same line
+  under the same condition, but whether and by how many milliseconds a timer is late
+  is the scheduling of each process, not behaviour: `difftest/schedule.mjs` leaves these
+  lines out (and counts them).
+- **A scheduled job's error whose text is not reproduced is not logged as Nest's line**
+  (M17). @nestjs/schedule catches what a `@Cron()`, `@Interval()` or `@Timeout()` method
+  throws and logs it with `logger.error(error)` of `Logger('Scheduler')`, which prints
+  the error as `util.inspect` does: `ERROR [Scheduler] Error: boom`, V8's frames, and for
+  an HttpException its `response`, `status`, `options`, `cause` and `errorCode`. The
+  binary writes these lines the same way without the frames (as above) for an
+  HttpException, an error the application makes and the errors of ported packages. For
+  an error whose text V8 composes (a `TypeError` of a property read of `undefined`) it
+  writes ``nest-ultrafast: the @Timeout job `v8` threw an error whose text
+  nest-ultrafast does not reproduce, so Nest's `ERROR [Scheduler]` line of it is not
+  written (the runtime's own wording: `TypeError: ...`)`` instead. The job keeps running
+  on both sides. `difftest/schedule.mjs` compares that such a record is there, where,
+  and at which level and context, and masks (and counts) only its text.
+- **Scheduled jobs that cannot be created fail the start with the binary's own report**
+  (M17). What the build sees (a literal expression, zone or UTC offset cron rejects, a
+  date that never comes, two jobs of one kind with one name) is a located NU0010. What
+  only the running process shows fails the start where Node's would end with an
+  uncaught error: a second job under one name because the class is provided in two
+  modules (`Error: Cron Job with the given name (x) already exists. Ignored.`, Nest's
+  text). The binary prints the error as for other failed starts, without the source
+  line and V8's frames of Node's report. A zone ICU knows that the bundled IANA
+  database (jiff-tzdb, the oracle Node's `2026e`) lacks (`PST`, `+09:00`), or a process
+  zone (`TZ`, `/etc/localtime`) that is not exactly a bundled name, is refused when the
+  job is mounted: the start fails with `nest-ultrafast does not support the time zone of
+  the cron job ...`, where Node would run the job (for an unknown process zone, at
+  UTC).
+- **A cron job with no next fire instant stops** (M17). cron throws an error whose text
+  has the current date when it finds no fire instant within 8 years (from a timer
+  callback: an uncaught exception that ends Node). The build refuses every literal
+  expression that never fires; should one still meet it, the binary writes
+  `nest-ultrafast: the cron job '...' has no next execution date that nest-ultrafast
+  reproduces ...` and does not schedule the job again.
