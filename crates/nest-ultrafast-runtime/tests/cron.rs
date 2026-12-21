@@ -49,12 +49,17 @@ fn oracle(mode: &str, input: &Json, tz: &str) -> Option<Json> {
         .stderr(Stdio::inherit())
         .spawn()
         .expect("run node");
-    child
+    // Without cron installed the oracle prints its `skip` answer and exits before it
+    // reads the input, so a large input can meet a closed pipe.
+    match child
         .stdin
         .take()
         .unwrap()
         .write_all(input.to_string().as_bytes())
-        .unwrap();
+    {
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "node failed");
     let answer: Json = serde_json::from_slice(&output.stdout).expect("node prints JSON");
