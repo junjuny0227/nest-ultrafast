@@ -38,14 +38,15 @@ the machine, the build attaches the app's program to it, and no Rust toolchain i
 (0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
 0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
 upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
-adds a prefilled issue link to each unsupported diagnostic ([reporting](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic)).
+adds a prefilled issue link to each unsupported diagnostic ([reporting](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic)). On `main`,
+M17 adds `@nestjs/schedule` and `@nestjs/throttler`, to be released as 0.12.0 ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
 there is never a fallback to a partial or approximate binary. The idea comes from
 [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for Spring Boot.
 
-**Status: pre-alpha; not for production use.** 11 of the 39 nestjs/nest sample apps pass
+**Status: pre-alpha; not for production use.** 12 of the 39 nestjs/nest sample apps pass
 `check`, and 0 of 42 real applications from GitHub build yet (Compatibility, below).
 
 ## What is this?
@@ -199,10 +200,10 @@ listed fails the build with a located diagnostic.
 
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-**11 pass `check`** at `7394b20` (Node.js 26.15.0): 8 since M5, `11-swagger` and
-`19-auth-jwt` since M16 (0.10.0), and `29-file-upload` since M16b (0.11.0). The
-sample corpus itself (`corpus/results.json`) was not run again for M16 or M16b
-and still records 8/39 build, 6 match, in both modes; the newer three run as difftest apps.
+**12 pass `check`** at `8edcd0e`: 8 since M5, `11-swagger` and `19-auth-jwt` since M16
+(0.10.0), `29-file-upload` since M16b (0.11.0), and `27-scheduling` since M17 (on `main`).
+The sample corpus itself (`corpus/results.json`) was not run again for M16, M16b or M17
+and still records 8/39 build, 6 match, in both modes; the newer four run as difftest apps.
 
 | Sample | Status (engine and native) | Cases |
 | --- | --- | ---: |
@@ -210,17 +211,19 @@ and still records 8/39 build, 6 match, in both modes; the newer three run as dif
 | `24-serve-static`, `25-dynamic-modules`, `30-event-emitter` | matches (corpus) | 23/23, 15/15, 17/17 |
 | `08-webpack`, `34-hmr-esm` | builds; the real apps exit right after listening | - |
 | `11-swagger`, `19-auth-jwt`, `29-file-upload` | match as difftest apps `sample-*` | 22/22, 24/24, 20/20 |
-| the other 28 | stop at `check` with located diagnostics, none crashes | - |
+| `27-scheduling` (no routes) | matches by the lines its jobs write (`difftest/schedule.mjs`) | 1/1 scenario |
+| the other 27 | stop at `check` with located diagnostics, none crashes | - |
 
 Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-corpus).
 
 ### Real applications
 
 **0 of 42 build.** The real-app corpus pins 42 NestJS applications from GitHub by commit; 41
-were measured, all stop at `check` with located diagnostics, and 21 reach their modules. M16,
-re-measured at `a68bfa5`, took the 40 apps from 11,300 to 11,205 diagnostics and e-invoice-eu
-from 32 to 12. Packages dominate: a median of **20** per app that nest-ultrafast does not
-reproduce (`@nestjs/schedule` in 24 of the 41 apps, `@nestjs/throttler` in 18). Release by
+were measured, all stop at `check` with located diagnostics, and 21 reach their modules. M17,
+re-measured at `8edcd0e`, took the 42 apps from 11,405 to 11,285 diagnostics (138 of 155
+schedule and throttler sites cleared, the rest precise refusals). Packages dominate: a median
+of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
+`@nestjs/terminus` in 11). Release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
 [corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md).
 
@@ -241,6 +244,7 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [Authentication](https://junjuny0227.github.io/nest-ultrafast/features.html#authentication) | `@nestjs/jwt` with HMAC secrets, `@nestjs/passport` with passport-jwt and passport-local |
 | [File uploads](https://junjuny0227.github.io/nest-ultrafast/features.html#file-uploads) | multer's interceptors and memory storage, `ParseFilePipe`; since 0.11.0, `FileTypeValidator` from the file's bytes |
 | [OpenAPI](https://junjuny0227.github.io/nest-ultrafast/features.html#swagger) | `@nestjs/swagger` decorators, `SwaggerModule.setup()` computed at build |
+| [Scheduled jobs and rate limiting](https://junjuny0227.github.io/nest-ultrafast/features.html#scheduling-and-rate-limiting) | since M17 (on `main`): `@Cron()` with time zones and DST, `@Interval()`, `@Timeout()`, `SchedulerRegistry`; `ThrottlerGuard`, named throttlers, `@Throttle()`, the 429 with its headers |
 | [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors |
 
 Every feature with its limits: [Supported features](https://junjuny0227.github.io/nest-ultrafast/features.html), also
@@ -263,11 +267,14 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 | [multer](https://junjuny0227.github.io/nest-ultrafast/packages.html#multer) via `@nestjs/platform-express` | `>=12.5.0 <13.0.0` (multer `>=2.5.0 <3.0.0`; since 0.11.0, file-type 22.3.0 exactly) |
 | [`helmet`](https://junjuny0227.github.io/nest-ultrafast/packages.html#helmet) | `>=8.0.0 <9.0.0` |
 | [`cookie-parser`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cookie-parser) | `>=1.4.7 <2.0.0` |
+| [`@nestjs/schedule`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-schedule) | `>=12.0.0 <13.0.0` (cron 4.4.0 exactly; M17, on `main`) |
+| [`@nestjs/throttler`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-throttler) | `>=6.6.0 <7.0.0` (in-memory storage; M17, on `main`) |
 
 Each package, each package it runs and Nest core (`>=12.5.0 <13.0.0`) accept the version
 they were difftested against up to the next major (0.x: the next minor); mime-types,
-mime-db and Prisma stay exact. A daily drift workflow difftests the newest version in every
-range, its `floor` job the oldest. Every other package fails the build (`NU0005`, or
+mime-db, file-type, cron and Prisma stay exact. A daily drift workflow difftests the newest
+version in every range, its `floor` job the oldest; a release inside a range that answers
+differently is reproduced or refused naming both versions. Every other package fails the build (`NU0005`, or
 `NU0010` for an unsupported version or option): [Packages](https://junjuny0227.github.io/nest-ultrafast/packages.html),
 [version policy](https://junjuny0227.github.io/nest-ultrafast/packages.html#version-policy).
 
@@ -283,6 +290,8 @@ range, its `floor` job the oldest. Every other package fails the build (`NU0005`
   written, and printed errors have no V8 stack frames.
 - `Date` local time is reproduced only when the zone Node would use is UTC.
 - A database that cannot be reached at startup ends the start at once, without retries.
+- Scheduled jobs: a job's error whose text V8 writes is logged with the binary's own line,
+  and cron's missed-deadline warnings depend on each machine's load.
 - Request-target bytes Node accepts and hyper refuses (a raw `<`, `>`, a backtick in the
   path, a `"` in the query) get an empty `400` instead of being routed.
 
@@ -290,15 +299,16 @@ Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ul
 
 ### Differential test
 
-**65** apps written for it (the default `nest new` app and three official samples among
-them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4708/4708** cases (the
+**69** apps written for it (the default `nest new` app and three official samples among
+them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4806/4806** cases (the
 database apps also on every statement and the tables afterwards), **93/93** startup
-scenarios, **16/16** wiring errors, **3/3** shutdown signals, **6/6** Observe log checks and
-**11/11** application `Logger` runs, in engine mode and with `--native`, at `6102550`
-(macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs **458** tests. CI runs all of
-it on every push, plus an npm install without Rust (Linux, macOS), the Docker example, a
-fresh `nest new` app daily, and a daily drift workflow with its `floor` job (Nest 12.5.0,
-`@nestjs/swagger` 12.1.2): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
+scenarios, **16/16** wiring errors, **3/3** shutdown signals, **6/6** Observe log checks,
+**11/11** application `Logger` runs and **3/3** scheduler scenarios, in engine mode and with
+`--native`, at `8edcd0e` (macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
+**496** tests. CI runs all of it on every push, plus an npm install without Rust (Linux,
+macOS), the Docker example, a fresh `nest new` app daily, and a daily drift workflow with
+its `floor` job (Nest 12.5.0, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0,
+`@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
 
 ## Roadmap
 
@@ -313,10 +323,11 @@ fresh `nest new` app daily, and a daily drift workflow with its `floor` job (Nes
 | M15 | 0.9.0 | the bootstrap as application code, Express settings, the app's own logger, middleware with helmet and cookie-parser |
 | M16 | 0.10.0 | the Nest layer of e-invoice-eu: `SwaggerModule.setup()` at build, floors 12.5.0 and swagger 12.1.2, ExceptionsZone, file uploads through multer |
 | M16b | 0.11.0 | file-type 22.3.0 ported, so `FileTypeValidator` reads the file's bytes |
+| M17 | 0.12.0 (on `main`, not released yet) | `@nestjs/schedule` (cron and its time zones ported) and `@nestjs/throttler`, floors 12.0.0 and 6.6.0, sample `27-scheduling` |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
-official samples (11 pass `check`). M17 is `@nestjs/schedule` (24 apps blocked) and
-`@nestjs/throttler` (18). What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
+official samples (12 pass `check`). M17b is jobs made at run time (`addCronJob()`, ...), then
+Nest core from 12.0.0. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation
 
