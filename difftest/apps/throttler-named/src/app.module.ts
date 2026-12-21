@@ -8,6 +8,8 @@ import { APP_GUARD } from '@nestjs/core';
 @Module({
   imports: [
     ThrottlerModule.forRootAsync({
+      // `imports` is required by the types of 6.6.0 and 6.7.0.
+      imports: [],
       useFactory: async () => ({
         // Listed long first: the guard sorts them by `ttl`.
         throttlers: [
@@ -16,7 +18,6 @@ import { APP_GUARD } from '@nestjs/core';
           { name: 'quiet', ttl: 60_000, limit: 1, setHeaders: false },
         ],
         errorMessage: 'Slow down',
-        ipv6SubnetPrefix: 48,
       }),
     }),
     LimitsModule,
