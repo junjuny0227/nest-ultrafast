@@ -41,7 +41,7 @@ installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b'
 
 ## LIR versions
 
-`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 24. What each version
+`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 25. What each version
 added: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
@@ -55,7 +55,52 @@ values passed to package code; M15 LIR 18 the bootstrap as code; M16 LIR 19 `abo
 for the ExceptionsZone, LIR 20 `Program.blob` and `GetIndex` for Swagger setup, LIR 21
 uploaded files and `ParseFilePipe`, LIR 22 `SetIndex` and the response's status code,
 LIR 23 `Bootstrap.serveFiles`, the release of `serveFiles()` the static layer follows;
-M16b LIR 24 the options of a `FileTypeValidator` that reads the file's bytes.
+M16b LIR 24 the options of a `FileTypeValidator` that reads the file's bytes; M17 LIR 25
+the data of `@nestjs/schedule` (the scheduled methods and `forRoot()`'s options) and of
+`@nestjs/throttler` (its storage). M17 changed no IR format: the decorators and the guard
+are existing IR nodes (package decorators, package bases, `Expr::Package`), so `irVersion`
+stays 30.
+
+## M17: @nestjs/schedule and @nestjs/throttler
+
+The last of the owner's five runs (decided 2026-12-15), started on 2026-12-21 at `fa56d18`
+(0.11.1) as a dag of nodes: a skeleton (registry entries, refusing stubs, LIR 25, constant
+folding of decorator arguments), then the cron and zone port and the throttler at the same
+time, then the schedule layer, a re-measure of the real-app corpus, these docs and a
+read-only verification. The scope report counted 154 visible schedule and throttler
+diagnostics in 10 real apps, none of which would reach zero; the reason to do it was the
+24 and 18 apps that import the packages and the official sample `27-scheduling`, whose
+only blockers they were.
+
+The owner's calls on 2026-12-21: bundle the tz database (jiff with jiff-tzdb, behind a
+runtime cargo feature, the Rust version staying 1.89) rather than read the system's;
+floors at schedule 12.0.0 and throttler 6.6.0 with every in-range difference reproduced or
+refused by version; jobs made at run time, Redis and application storages refused (the
+first come with M17b); sample 27, which has no routes, counted as matching by a log
+comparison of both programs started at the same instant (`difftest/schedule.mjs`); and no
+test-only clock: DST is proven on the pure functions against Node.
+
+What came up on the way:
+
+- Every package needs a module in the engine too, not only in the translator and the
+  runtime: the throttler node had no write access there, native mode passed and engine
+  mode said `this engine does not support @nestjs/throttler` until the module was added
+  (`5cc27cf`).
+- luxon resolves a wall-clock time with the zone's offset *now*, so a fixed oracle needs
+  `Settings.now` fixed per case, and the port takes `now` as an argument; chained
+  fire instants around a fall-back can go backward in Node, and do here.
+- The timer driver's condition-variable wait was coalesced by about 60 ms on macOS, which
+  shifted 30 ms intervals against Node; the driver now parks on the tokio runtime's timer.
+- The oracle test of cron first skipped when cron was not installed, so CI would have
+  passed without running it; once a difftest app depended on @nestjs/schedule (which
+  installs cron 4.4.0 at the root), it fails instead.
+- A known difference first said throttler 6.7.0 counted hits by expiry time; the packages
+  show 6.6.0 and 6.7.0 with a timer per hit and 6.7.1 with expiry times
+  ([diagnostics.md](../diagnostics.md#known-differences) has the corrected text).
+
+The result, the numbers and what stays refused are on the site's
+[roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17) and in
+[architecture.md](../architecture.md#nestjsschedule-m17).
 
 ## M6: the native backend moves onto LIR
 

@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 65 apps match in both modes (4708/4708 each, at
-`6102550`), the ten of M7, `hello-world` (29/29), `params` (104/104), `di` (45/45),
+always runs. The table is empty: all 69 apps match in both modes (4806/4806 each, at
+`8edcd0e`), the ten of M7, `hello-world` (29/29), `params` (104/104), `di` (45/45),
 `providers` (43/43), `async` (46/46), `pipeline` (59/59), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -188,14 +188,18 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (38/38), and the eleven of M16 (since 0.10.0), `zone-abort`, `zone-rethrow`,
 `zone-abort-plain`, `zone-rethrow-plain` and `zone-load` (5/5 each), `swagger-setup`
 (76/76), `sample-11-swagger` (22/22), `multer` (109/109), `sample-29-file-upload` (20/20),
-`einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24).
+`einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24), and the four of M17,
+`throttler` (46/46), `throttler-named` (19/19), `throttler-guard` (16/16) and `schedule`
+(17/17).
 (`difftest/apps/bootstrap-quiet`
-has no cases file: only `startup.mjs` runs it. M6 kept the list of engine-mode apps in
+has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
+`schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
-`node difftest/startup.mjs` and `node difftest/logs.mjs` (below) take the same flags and
-match 16/16, 3/3, 6/6, 93/93 and 11/11 in both modes (at `6102550`). The wiring is checked before anything is lowered,
+`node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
+(below) take the same flags and match 16/16, 3/3, 6/6, 93/93, 11/11 and 3/3 in both modes
+(at `8edcd0e`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -898,6 +902,42 @@ code, each also run under Node 22.24.0, CI's Node, in both modes:
   empty and third-part tokens. Tokens come from `scripts/cases.mjs` (run it to check,
   `--write` to regenerate).
 
+The M17 apps (`@nestjs/throttler` pinned at 6.8.0, `@nestjs/schedule` at 12.0.4, each with
+its own `package.json`), also under Node.js 22.24.0 in both modes:
+
+- `difftest/apps/throttler` (M17): **46/46 matched**. `ThrottlerModule.forRoot([...])`
+  with `seconds()`, `ThrottlerGuard` as `APP_GUARD`: a limit of 3 with its
+  `X-RateLimit-*` headers, the 429 with `Retry-After` and again while blocked, one key per
+  handler, `@Throttle()` with a `const` of `minutes(1)`, a `blockDuration`, a limit
+  without a `ttl`, a throttler name the module has not, `@SkipThrottle()` on a class and
+  `@SkipThrottle({ default: false })` on a handler, the default tracker under `trust
+  proxy` for IPv4, IPv6 (masked to /64), IPv4-mapped, NAT64 and zoned addresses, and
+  `ThrottlerException` thrown by the application and tested with `instanceof`.
+- `difftest/apps/throttler-named` (M17): **19/19 matched**. `forRootAsync()` with three
+  named throttlers listed out of order (the guard sorts them by `ttl`), `errorMessage`,
+  `setHeaders: false` on one throttler, the guard twice (`APP_GUARD` and `@UseGuards()`),
+  and a 429 that keeps the headers set before the throw. It type-checks against 6.6.0's
+  and 6.7.0's declarations too (`imports: []`, no `ipv6SubnetPrefix`), which the `floor`
+  job compiles it with.
+- `difftest/apps/throttler-guard` (M17): **16/16 matched**. Classes that extend
+  `ThrottlerGuard` and override `getTracker` (with `super.getTracker(req)`), `generateKey`
+  (one key shared across routes), `shouldSkip`, `throwThrottlingException` (a 418, and
+  one that does not throw), `getErrorMessage` and `canActivate` (with
+  `super.canActivate(context)`), and one `concurrent: 5` case, compared as a multiset.
+  Every window is at least 15 s (a block 5 s) and each limit is reached within a few
+  requests, so no case depends on timing.
+- `difftest/apps/schedule` (M17): **17/17 matched**. Jobs on a controller and a
+  provider: timeouts fired in delay order (an empty name, an async one), the registry's
+  names in registration order (controllers first; unnamed jobs are UUIDs, an empty timeout
+  name stays `''`, an empty cron name becomes a UUID; the app answers a UUID as `<uuid>`), `doesExist()`
+  for each kind, every-second cron jobs in the process zone, `Asia/Seoul` and `utcOffset:
+  540` with their one `undefined` argument, a disabled job, `getCronJob().stop()`,
+  `start()` and `lastDate()`, `deleteInterval()`, `deleteTimeout()`, `deleteCronJob()`
+  (twice: the second throws), and Nest's errors for missing names as 500s.
+- `difftest/apps/sample-27-scheduling`, `schedule-jobs`, `schedule-shutdown` (M17): no
+  routes or no cases; compared by `difftest/schedule.mjs`
+  ([below](#scheduled-jobs-difftestschedulemjs)).
+
 **Negative controls (M16).** With the zone's `exit(1)` replaced by a rethrow, `zone-abort`
 gave 3/7 startup scenarios (the handler ran, status 3); without the flush, `zone-abort` and
 `zone-rethrow` 5/13 (buffered lines missing); with the Express instance's `set()` zoned,
@@ -910,7 +950,14 @@ and multer are asserted with their messages and locations in
 `crates/nest-ultrafast-cli/tests/swagger_setup.rs` (9) and `tests/multer.rs` (10).
 M16b: with the detected type's message changed, `sample-29-file-upload` gave 16/20 and
 `multer` failed its six message cases; with `overrideMimeType` ignored as well, `multer`
-gave 101/109. All were reverted.
+gave 101/109. M17: with `Retry-After` renamed, `throttler-named` gave 9/19 and
+`throttler-guard` 10/16 (failing cases); with NAT64 moved to 6.9.0, `throttler` 45/46; with
+the providers walked before the controllers, `schedule` 14/17; with empty names turned into
+UUIDs, 12/17; `schedule.mjs` failed `schedule-jobs` with a `waitForCompletion` tick no longer
+skipped and with the logger context `Schedule`, and `schedule-shutdown` with the shutdown
+not waiting for the running job. The refused forms are asserted with their messages and
+locations in `crates/nest-ultrafast-cli/tests/throttler.rs` (6) and `tests/schedule.rs` (5).
+All were reverted.
 
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
 for `SIGTERM`, `SIGINT` and `SIGHUP`, it starts real Nest and the candidate, reads the
@@ -1186,6 +1233,43 @@ that is a random UUIDv7 is masked as `<uuid N>`, numbered by first appearance, s
 same id must appear in the same places; one taken from `x-request-id` is compared as it
 is.
 
+## Scheduled jobs: `difftest/schedule.mjs`
+
+Jobs of `@nestjs/schedule` write lines on their own clock, and the official sample
+`27-scheduling` has no route at all, so `run.mjs` cannot compare them (M17, owner
+decision: the sample counts as matching when this comparison is equal in both modes).
+`node difftest/schedule.mjs [--native] [app...] [--runs n] [--show]` starts real Nest and
+the binary of an app at the same wall-clock instant (aligned to `.100` of a second, or of
+a given second of the minute), lets both run, ends both at the same instant, and compares
+what each wrote. Cron jobs fire on the wall clock, so both sides' ticks fall in the same
+seconds; timeouts and intervals count from each side's own bootstrap. The window ends
+where no job event can fall near its edge on either side: at least 120 ms away from every
+offset at which cron-driven lines are written, and outside `[spawn + d - 100, ready + d +
+150]` for every timer offset `d`.
+
+Records are normalized as in `logs.mjs` (`LEVEL [Context] message`; pid, date and
+` +<n>ms` dropped; V8's frames masked; Nest's own startup contexts and the binary's own
+lines left out) and compared in two sequences, stdout (`LOG`, `DEBUG`, `VERBOSE`, `WARN`,
+`console.log`) and stderr (`ERROR`, `FATAL`), per logger context where a scenario says
+`byContext` (jobs of different contexts that write in the same instant need no order).
+Left out, and counted: cron's `[Cron] Missed execution deadline` warnings (a late timer is
+the machine's load, not behaviour: [known differences](diagnostics.md#known-differences)),
+and the text of an `ERROR [Scheduler]` record where the binary says that the error's text is
+not reproduced (a `TypeError` V8 raises). Each scenario has a least number of compared
+records, so an empty comparison cannot pass; a scenario with a signal also compares how
+each process ended. **3/3 matched** in both modes (at `8edcd0e`, Node.js 26.15.0; in M17 b3 also three runs
+of each, 9/9 per mode, and under Node.js 22.24.0):
+
+- `sample-27-scheduling`: nestjs/nest's `27-scheduling`, unchanged except
+  `listen(process.env.PORT ?? 3000)` and `node` in the tsconfig's `types`, started at
+  second 41 so that its `@Cron('45 * * * * *')` fires inside the window, with its
+  `@Timeout(5000)` and `@Interval(10000)` `DEBUG` lines;
+- `schedule-jobs`: job errors (an `Error`, an `HttpException` after an `await`, an
+  interval's tick, a V8 `TypeError` whose text is not reproduced), overlapping and skipped
+  `waitForCompletion` cron ticks, a disabled job;
+- `schedule-shutdown`: `SIGTERM` in the middle of a `waitForCompletion` tick (the job ends
+  before `onApplicationShutdown`), and `intervals: false`, which mounts no interval.
+
 ## Shared code and the corpus
 
 The start, request and comparison logic lives in `difftest/lib.mjs`
@@ -1207,7 +1291,7 @@ repository's `node_modules` changed other apps' TypeScript results), are install
 checked with `nest-ultrafast check --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `a68bfa5` after M16; 41 stop with located diagnostics, 21 of them in
+42, measured again at `8edcd0e` after M17; 41 stop with located diagnostics, 21 of them in
 their modules, and one cannot be installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -1237,9 +1321,9 @@ tests, in the job that caches each difftest app's generated cargo project:
 2. `cargo fmt --all -- --check`
 3. `cargo clippy --workspace --all-targets --locked -- -D warnings`
 4. `cargo check -p nest-ultrafast-runtime --no-default-features --all-targets --locked`:
-   the runtime without its `prisma` and `file-type` features, as `--native` compiles it
-   for an app that does not use Prisma (since M14) or a byte-reading `FileTypeValidator`
-   (since M16b).
+   the runtime without its `prisma`, `file-type` and `schedule` features, as `--native`
+   compiles it for an app that does not use Prisma (since M14), a byte-reading
+   `FileTypeValidator` (since M16b) or `@nestjs/schedule` (since M17).
 5. `cargo test --workspace --locked`
 6. `node --test corpus/real/test.mjs`: the real-app corpus harness's own tests and
    negative controls, on copies of `difftest/apps/hello-world`, with no network (the 42
@@ -1256,12 +1340,14 @@ tests, in the job that caches each difftest app's generated cargo project:
     ([above](#startup-maints)).
 13. `node difftest/logs.mjs --native`: the application's `Logger` lines
     ([above](#logger-lines)).
+14. `node difftest/schedule.mjs --native`: the lines of `@nestjs/schedule`'s jobs (since
+    M17, [above](#scheduled-jobs-difftestschedulemjs)).
 
 **`difftest (engine mode, the default)`** (`difftest`): it builds the release engine and
 the CLI, runs the engine without a program and requires exit 1 with the "without an
 application" message, then runs `node difftest/run.mjs`, `node difftest/wiring.mjs`,
-`node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`
-and `node difftest/logs.mjs` with no flag. Every app with
+`node difftest/shutdown.mjs`, `node difftest/observe.mjs`, `node difftest/startup.mjs`,
+`node difftest/logs.mjs` and `node difftest/schedule.mjs` with no flag. Every app with
 a cases file runs, so a new app is guarded without touching the workflow. On failure it prints, per app, what `dist/app`
 is, its payload trailer and what it does when started alone.
 
@@ -1364,19 +1450,22 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    lockfile's version, the version installed where Node loads it, and `tested`, `newer
    than tested` or `OUT OF RANGE`; Express's own dependencies are listed for reference.
 3. `nest-ultrafast check` on every difftest app (any refusal or `NU0010` fails it), then
-   per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs` and, since
-   M16, `startup.mjs` and `logs.mjs`, then
+   per mode `difftest/run.mjs`, `wiring.mjs`, `shutdown.mjs`, `observe.mjs`, since
+   M16 `startup.mjs` and `logs.mjs`, and since M17 `schedule.mjs`, then
    `cargo test --locked -p nest-ultrafast-runtime --test serve_static --test config --test
-   jwt --test file_type --test file_type_inflate` (since M11 also the jsonwebtoken and ms
-   ports, since M16b the file-type port and its inflater against the newest strtok3,
-   token-types and @tokenizer/inflate in range).
+   jwt --test file_type --test file_type_inflate --test cron` (since M11 also the
+   jsonwebtoken and ms ports, since M16b the file-type port and its inflater against the
+   newest strtok3, token-types and @tokenizer/inflate in range, since M17 the cron and luxon
+   port against the installed cron and the newest luxon 3.x).
    A failed step does not stop the others, so the summary is complete; any failure
    exits 1, and on red the summary says what to do (reproduce with `--pin`, then raise
    the floor after re-measuring, fix the reproduction, or lower the ceiling).
 
 **The `floor` job** (since M16) runs the same script with `--pin @nestjs/core@12.5.0
 --pin @nestjs/common@12.5.0 --pin @nestjs/platform-express@12.5.0 --pin
-@nestjs/swagger@12.1.2`: the whole difftest in both modes at the oldest releases the
+@nestjs/swagger@12.1.2`, and since M17 `--pin @nestjs/schedule@12.0.0 --pin
+@nestjs/throttler@6.6.0` (where `schedule-jobs` and `schedule-shutdown` are left out for
+`waitForCompletion`, which answers differently before 12.0.3): the whole difftest in both modes at the oldest releases the
 ranges accept. Under a release before a fix (`FIXED_IN` of `frontend/lib/versions.mjs`)
 the check refuses the forms that would answer differently, with a message naming
 `<package> <installed>, before <fix>,`; an app refused only by such messages is left out

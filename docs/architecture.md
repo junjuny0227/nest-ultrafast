@@ -948,6 +948,18 @@ that arrives during the wait can change what the waiting handler reads after it)
 the reply goes out from the timer's callback, with the headers set while the pipeline
 ran.
 
+Since M17 the same module has **callback timers** for package support:
+`setTimeout(callback, ms)`, `setInterval(callback, ms)`, `clearTimeout()`/`clearInterval()`
+and `unref()`, which @nestjs/schedule's jobs run on ([below](#nestjsschedule-m17)).
+Application code still cannot call them (only the promise form above). They follow
+`lib/internal/timers.js` too: an interval is due again `repeat` after the moment its list
+was processed, its id stays the same (so clearing it inside its own callback stops it),
+an `unref()`ed timer keeps nothing waiting, and a callback runs under no request (its
+`Logger` lines carry no request scope). The driver thread now parks on the tokio
+runtime's timer (kqueue on macOS, epoll on Linux) instead of a condition variable: a
+condvar's timed wait was coalesced by about 60 ms on macOS, so a 30 ms interval ticked at
+the wrong times next to Node.
+
 A promise is never left unobserved: the frontend only lets promises be awaited,
 returned or combined, so a rejection always has a handler, as in the Node app (which
 would otherwise crash). A handler promise that is still pending after the queue ran dry
@@ -1731,6 +1743,123 @@ Rejected:
 - **Nest's path for a missing file-type** (a warning, then nothing detected): it needs a
   broken install, and `NU0010` at the validator is more precise.
 
+### @nestjs/schedule (M17)
+
+`@nestjs/schedule` 12.x runs jobs on cron 4.4.0 (`CronJob`, `CronTime`) and luxon 3.7,
+both plain JavaScript over Node's timers and ICU. The runtime ports the three layers
+(`crates/nest-ultrafast-runtime/src/packages/schedule/`), behind the runtime's default
+cargo feature `schedule`:
+
+- **`cron.rs`**: cron's `CronTime`, the parser with cron's exact error messages and the
+  search for the next fire instant (`sendAt()`, `getNextDateFrom()`). The search does what
+  cron does, field by field on a "fake UTC" luxon `DateTime` of the start's wall-clock
+  fields, then reads it back in the job's zone with luxon's `fixOffset` (whose first guess
+  is the zone's offset *now*: chained fire instants around a fall-back can go backward in
+  Node, and do so here) and applies cron's DST fix-ups for skipped and repeated times.
+- **`zone.rs`**: the part of luxon's zone arithmetic cron needs, the offset of a zone at an
+  instant and the resolution of a wall-clock time, over the IANA database that jiff-tzdb
+  bundles (jiff with only its `alloc` feature: never the system's zoneinfo, which can
+  differ from Node's ICU data). jiff-tzdb is pinned exactly to the tz release of the oracle
+  Node's ICU (`=0.1.9`, 2026e; 0.1.10 is already 2026f, which Node 22.24.0 and 26.15.0
+  lack). ICU accepts about 41 ids tzdb lacks (`PST`, `SystemV/*`, two dropped names) and
+  offset ids (`+09:00`): those are refused, never called invalid, since Node would run them.
+- **`job.rs` and `mod.rs`**: cron's `CronJob` as the orchestrator makes it (one
+  `setTimeout` to the next instant, re-armed on each tick; a timer that fires early by the
+  wall clock re-arms for the rest; a missed deadline prints cron's `console.warn` line and
+  fires within `threshold` or skips; `waitForCompletion` skips ticks while the callback
+  runs and makes `stop()` wait), `SchedulerRegistry` (its `cronJobs` is a `Map` the
+  application can hold), and Nest's explorer and orchestrator in one: in `onModuleInit` it
+  walks the controllers, then the providers (aliases left out, as 12.0.4 does), each
+  instance's scheduled methods in declaration order, and registers them by name (the
+  decorator's, else a random UUID; an interval's or timeout's empty name stays `''`); in
+  `onApplicationBootstrap` it mounts the timeouts, then the intervals, then the cron jobs;
+  in `beforeApplicationShutdown` it clears the timers and stops every cron job, waiting for
+  `waitForCompletion` jobs that run. Each tick calls Nest's wrapper, `try { await
+  instance[method](...) } catch (e) { logger.error(e) }` with `Logger('Scheduler')`, so a
+  throw is logged as Nest logs it and stops nothing.
+
+The frontend (`frontend/lib/packages/schedule.mjs`) folds each decorator's arguments to
+constants (`literal(..., { fold: true })` in `packages/values.mjs`: `CronExpression.X`,
+`const`s, templates, arithmetic) and asks the application's own cron, the copy
+@nestjs/schedule loads, the question Node would ask at mount (`CronJob.from()` and
+`sendAt()` with the same arguments): what cron rejects is a located `NU0010` quoting its
+message ([diagnostics.md](diagnostics.md#nestjsschedule-and-nestjsthrottler-m17)). The
+translator (`packages/schedule.rs`) lists the scheduled methods as the package's data
+(LIR 25); the runtime finds their instances in the container at run time, as Nest's
+`DiscoveryService` does. `codegen.rs runtime_features` turns `schedule` on for a
+`--native` build only when the program uses the package, like `prisma` and `file-type`;
+the engine always has it.
+
+The proof is in two parts. `tests/cron.rs` compares `cron.rs` and `zone.rs` with cron and
+luxon in Node: 158,060 generated cases of an expression, a zone and a start (every
+expression the corpus and `CronExpression` use, random and fuzzed expressions, starts
+around every DST change of 2015 to 2036 in 23 zones with 30-minute, 45-minute, two-hour,
+negative and midnight changes, `utcOffset`s, invalid zones), each with cron's error or
+three chained fire instants (346,276 equal), luxon's offsets of every bundled zone at each
+transition of 1970 to 2100 (400,700), the process zone under 8 `TZ` values, and the
+bundled tz release against `process.versions.tz`; equal under Node.js 26.15.0 and 22.24.0
+(M17 b1; about 1 min, Node evaluating in worker threads). Breaking the DST gap, the
+ambiguous-time guess, the fall-back fix-up or step parsing made 3,138 to 12,480 cases
+differ. Timed behaviour is compared by `difftest/schedule.mjs`, which starts real Nest and
+the binary at the same wall-clock instant and compares the lines the jobs write
+([difftest.md](difftest.md#scheduled-jobs-difftestschedulemjs)); the registry's
+answers are ordinary HTTP cases (`difftest/apps/schedule`).
+
+Rejected:
+
+- **A clock the binary could be told to fake** for DST tests in the difftest (owner
+  decision): a test-only path in the product. DST is proven on the pure functions instead,
+  against Node.
+- **The system's zoneinfo** (`/usr/share/zoneinfo`, jiff's default): another tz release
+  than Node's ICU on most machines, so other offsets for recently changed zones.
+- **jiff with its default features**: the M17 scope measured +545,584 B on a hello binary;
+  with `alloc` only the engine grew by 569,072 B for the whole package (below), of which
+  the tz data is 206,788 B.
+- **Running cron's JavaScript** in an embedded engine (the `engine-js` spike comes after
+  M17): the long-term goal is everything in Rust, and the port is about 1,800 lines (`cron.rs`, `zone.rs`, `job.rs`, `mod.rs`).
+- **Jobs made at run time** (`new CronJob()`, `addCronJob()`, `addInterval()`,
+  `addTimeout()`, `nextDate()`'s luxon `DateTime`) in this milestone: they need cron's and
+  luxon's objects as application values; M17b (owner decision), refused meanwhile.
+
+### @nestjs/throttler (M17)
+
+`ThrottlerGuard` is mostly calls on `this`: `canActivate` asks `this.shouldSkip()`, then per
+throttler `this.getTracker()`, `this.generateKey()`, the storage's `increment()`, and on a
+block `this.throwThrottlingException()`. Applications extend it and override exactly those
+methods. So the frontend (`frontend/lib/packages/throttler.mjs`) writes the guard as code of
+the application's class (`classBases`, like passport's `AuthGuard`): an application class
+that extends it gets its overrides called through `this`, and `super.canActivate(context)`
+or `super.getTracker(req)` reach the package's code. That code reaches the package's logic
+through `Op::Package` (`throttler.*` in `crates/nest-ultrafast-runtime/src/packages/
+throttler/mod.rs`): the throttlers sorted by `ttl`, the route's `@Throttle()`/`@SkipThrottle()`
+metadata, the default tracker, the sha256 key, the `X-RateLimit-*` and `Retry-After` headers,
+the error message and `ThrottlerException` (429). Headers set before the throw stay on the
+429 reply, as Express keeps them (`dispatch.rs`/`exception.rs`). The module's options are the
+application's value (`forRoot()`'s argument a `useValue`, `forRootAsync()`'s factory a
+`useFactory`), read by the guard on each request, as the package reads them; the in-memory
+`ThrottlerStorageService` is a container factory (`storage.rs`, one per module, LIR 25).
+Translate (`packages/throttler.rs`) makes `ThrottlerModule` global and provides and exports
+the options and `ThrottlerStorage`.
+
+What changed inside 6.x is reproduced for the installed release, read at build: the
+default tracker (`req.ip`, `normalizeIp()` from 6.7.0, NAT64 from 6.8.0; `ip.rs`, checked on
+73 addresses generated from the real `ip.js` of 6.7.1 and 6.8.0), the block order (6.8.0),
+`toNumber()`/`??` (6.7.1; below it, a value that is not a positive number is refused). The
+storage keeps expiry times as 6.7.1 and later do, also under 6.6.0 and 6.7.0, which use one
+timer per hit: the same answers except for a request that lands within a busy event loop's
+delay of a window's end ([diagnostics.md](diagnostics.md#known-differences)).
+
+Rejected:
+
+- **The guard as a runtime enhancer** with fixed behaviour: subclasses that override
+  `getTracker` or `throwThrottlingException` (the corpus's common form) would need a hook per
+  method; written as class code, they need nothing.
+- **Redis and application storages** (`@nest-lab/throttler-storage-redis`, a class that
+  implements `ThrottlerStorage`): a server the binary does not reach, or application code
+  the guard would call with the package's arguments; refused (owner decision).
+- **Per-hit timers for 6.6.0 and 6.7.0**: a timer per request for a difference only a late
+  event loop shows.
+
 ### @nestjs/jwt
 
 `@nestjs/jwt` (`>=12.0.5 <13.0.0`, M11) is a thin service over jsonwebtoken, so the
@@ -2257,10 +2386,10 @@ What makes a range safe rather than hopeful is the daily drift workflow
 reads the ranges from the registries below, installs the newest in-range version of
 everything with no lockfile, and runs `nest-ultrafast check` on every difftest app and
 the difftest in both modes, plus `cargo test -p nest-ultrafast-runtime --test
-serve_static --test config --test jwt --test file_type --test file_type_inflate`, the tests
-that compare the runtime's ports of npm code (send's helpers, mime-types' table, dotenv's
-parser, es-toolkit's `toPath`, since M11 jsonwebtoken and ms, since M16b file-type and its
-inflater) with the installed packages. A release that changes an answer turns that workflow red the day it
+serve_static --test config --test jwt --test file_type --test file_type_inflate --test
+cron`, the tests that compare the runtime's ports of npm code (send's helpers, mime-types'
+table, dotenv's parser, es-toolkit's `toPath`, since M11 jsonwebtoken and ms, since M16b
+file-type and its inflater, since M17 cron and luxon) with the installed packages. A release that changes an answer turns that workflow red the day it
 is published; the fix is support for the new behavior or a ceiling below that release.
 `node scripts/ci/drift.mjs --pin name@version` measures one version the same way in a
 scratch copy, which is how a floor is raised. The earlier policy pinned
@@ -2339,6 +2468,20 @@ subset refuses, and a model of an old release's bug would need its own difftest)
 floor without a rule (the drift at the floor would be red, or silently different where the
 difftest has no case).
 
+**M17's floors: `@nestjs/schedule` 12.0.0 and `@nestjs/throttler` 6.6.0** (owner
+decision: the whole 12.x of schedule, and throttler from its first release that accepts Nest
+12), under the same rule: the `dist` of every release in between was diffed, and each
+reachable difference is reproduced per installed release (the throttler's tracker and block
+order, `MODELLED_IN`) or refused below its fix (`initialDelay` before schedule 12.0.2,
+`waitForCompletion` and a job named `__proto__` before 12.0.3, a scheduled class behind a
+`useExisting` alias before 12.0.4, throttler values that are not positive numbers before
+6.7.1; `FIXED_IN`). The `floor` job pins them too. Measured by swapping the packed releases
+into a checkout's `node_modules` (not a full `drift.mjs --pin` run): at schedule 12.0.0,
+`schedule` (17/17) and `sample-27-scheduling` (`schedule.mjs` 1/1) match in both modes and
+`schedule-jobs`/`schedule-shutdown` are refused for `waitForCompletion`; the three throttler
+apps match 46/46, 19/19 and 16/16 at 6.6.0, 6.7.0 and 6.7.1 in both modes (M17 b2, b3,
+Node.js 26.15.0).
+
 Before M16 the floor was 12.6.2 (the whole difftest matched 656/656 against it once:
 [history/measurements.md](history/measurements.md#nest-core-floor-before-m16)).
 
@@ -2369,6 +2512,10 @@ loads it itself, not through dotenv). Per dependency, the choice and why:
 | `@prisma/client` `7.10.1` exact (M14) | `prisma`, the generated client, `@prisma/adapter-pg` | `7.10.1` exact (client: `clientVersion` 7.10.1, `engineVersion` `d1b3f37`) | exact: the binary links the query compiler of one engine hash and ports the TypeScript of one client release (serialization, parameterization, interpreter, adapter, data mapper), and each Prisma release ships its own engine hash, whose plans may differ ([above](#prisma-7-m14)) |
 | | `pg` (loaded by the adapter) | `>=8.21.0 <9.0.0` | as for TypeORM: the same node-pg client |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | nothing it sends | | reproduced unconnected; `difftest/observe.mjs` compares the notice texts and trace-id rules, and `nest-new.yml` scaffolds with the newest `@nestjs/cli` 12.x daily |
+| `@nestjs/schedule` `>=12.0.0 <13.0.0` (M17) | `cron` | `4.4.0`, exact | every 12.x release declares `"cron": "4.4.0"` exactly, so the pin costs nothing; the runtime ports cron's parser, its error texts and its next-instant search, which a cron release may change for inputs no difftest has. A later @nestjs/schedule that moves it fails the build at `ScheduleModule.forRoot()` and the drift workflow that day |
+| | `luxon` (loaded by cron) | `>=3.7.0 <4.0.0` | range: cron 4.4.0 takes `~3.7.0`, and 3.7.0 to 3.7.2 differ only in luxon's `VERSION` string; `tests/cron.rs` compares the port with the installed luxon (the drift workflow runs it against the newest) |
+| | the tz database (not npm) | jiff-tzdb `=0.1.9` (2026e) | the release of the oracle Node's ICU (`process.versions.tz`, asserted by `tests/cron.rs`): a newer one changes offsets Node does not have yet. A Node release with new tz data means moving the pin |
+| `@nestjs/throttler` `>=6.6.0 <7.0.0` (M17) | nothing | | 6.6.0 is the first release whose peers accept Nest 12; the guard, the storage and `normalizeIp` are reproduced per installed release (`FIXED_IN`, `MODELLED_IN`) |
 
 The translator checks a package module call's `package.version` from the IR against the
 same specs (`Package::versions`); Nest core's version is not in the IR, so its check is
@@ -2499,7 +2646,7 @@ them, the engine reads them), and nothing else: no runtime, no Nest semantics.
   and the closures of its arrow functions.
 - **`Op`**: the instructions (below).
 
-**Versioning.** `LIR_VERSION` (now 24; what each version added:
+**Versioning.** `LIR_VERSION` (now 25; what each version added:
 [history/milestones.md](history/milestones.md#lir-versions)) changes with every change an older engine could not read or would read differently. It is checked three times: the build reads the
 version from the engine binary's marker (`nest-ultrafast-engine:lir=` and four bytes,
 kept by `#[used]`) and refuses an engine of another version before writing anything;
@@ -2802,21 +2949,23 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 65 apps match real Nest in engine
-mode (4708/4708 cases at `6102550`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 69 apps match real Nest in engine
+mode (4806/4806 cases at `8edcd0e`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
-startup scenarios and the 11 runs of the application's `Logger` lines (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
-`difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, engine mode by
-default; `--native` runs the same checks on the native build). In the corpus, the
+startup scenarios, the 11 runs of the application's `Logger` lines and the 3 scheduler
+scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
+`difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, `difftest/schedule.mjs`,
+engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-`check` passes for 11 at `7394b20`: those 8, `11-swagger` and `19-auth-jwt`
-(since M16), whose copies match in the difftest, and `29-file-upload` (since M16b,
-unchanged); the sample corpus was not run again.
+`check` passes for 12 at `8edcd0e`: those 8, `11-swagger` and `19-auth-jwt`
+(since M16), whose copies match in the difftest, `29-file-upload` (since M16b,
+unchanged), and `27-scheduling` (since M17), whose copy matches in `difftest/schedule.mjs`;
+the sample corpus was not run again.
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, 21 of them in their modules, measured at `a68bfa5` (after M16)
+in the frontend, 21 of them in their modules, measured at `8edcd0e` (after M17)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -2828,9 +2977,12 @@ layers, tested on hand-written IR.
 
 ### Numbers
 
-The engine binary is 12,989,408 B at `6102550` (M16b; `cargo build --release -p
-nest-ultrafast-engine`, Apple M5), Prisma's query compiler and the file-type detector
-included ([file-type](#file-type-m16b)). An engine-mode `dist/app` is that engine plus the
+The engine binary is 13,558,512 B at `8edcd0e` (M17), against 12,989,440 B at `fa56d18`
+(0.11.1's code), so +569,072 B for @nestjs/schedule (cron, luxon's zone arithmetic and the
+tz data) and @nestjs/throttler; each a clean `cargo build --release --locked -p
+nest-ultrafast-engine` into an empty target directory, Apple M5, 2026-12-21. Prisma's query
+compiler and the file-type detector are included ([file-type](#file-type-m16b)); M16b's
+number was 12,989,408 B at `6102550`. An engine-mode `dist/app` is that engine plus the
 application's program appended ([The payload format](#the-payload-format)), so its size
 hardly depends on the app: it carries the whole runtime, every supported package and the
 JSON reader, where a `--native` binary links only what the app's code reaches. The engine
