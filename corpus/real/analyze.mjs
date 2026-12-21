@@ -30,10 +30,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast a68bfa5, M16's last build commit: the Nest layer of
- * e-invoice-eu, Swagger at build time, multer; the file the M17 round started from).
+ * revision (measured at nest-ultrafast 8edcd0e, M17's last build commit: @nestjs/schedule and
+ * @nestjs/throttler; the file the M18 round started from).
  */
-const BASELINE = '56d7118';
+const BASELINE = '21d7d53';
 /** results.json at BASELINE (read when the tables are made: CI's checkout has no history). */
 function readBaseline() {
   const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
