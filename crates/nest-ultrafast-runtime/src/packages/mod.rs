@@ -28,6 +28,8 @@
 //! - [`passport`]: `@nestjs/passport` 12.0.2 on passport 0.7.0 with passport-jwt 4.0.1
 //!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
 //!   reached through [`call`].
+//! - [`schedule`] and [`throttler`]: `@nestjs/schedule` 12.x and `@nestjs/throttler`
+//!   6.6 to 6.8 (M17), not supported yet: their stubs refuse.
 //! - [`typeorm`]: `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 or 0.3.31 and node-pg 8.23.1
 //!   (`TypeOrmModule.forRoot()`/`forRootAsync()` on Postgres, `DataSource.query()`,
 //!   entities, `forFeature()` repositories and their find methods, the find operators
@@ -51,7 +53,9 @@ pub mod observe;
 pub mod passport;
 #[cfg(feature = "prisma")]
 pub mod prisma;
+pub mod schedule;
 pub mod serve_static;
+pub mod throttler;
 pub mod typeorm;
 
 use crate::{Outcome, Thrown, Value, js::path};

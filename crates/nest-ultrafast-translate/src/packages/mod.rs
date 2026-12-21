@@ -46,7 +46,9 @@ mod jwt;
 mod multer;
 mod observe;
 mod passport;
+mod schedule;
 pub(crate) mod serve_static;
+mod throttler;
 mod typeorm;
 
 use crate::{
@@ -224,6 +226,8 @@ pub static PACKAGES: &[&dyn Package] = &[
     &passport::Passport,
     &typeorm::TypeOrm,
     &multer::Multer,
+    &schedule::Schedule,
+    &throttler::Throttler,
 ];
 
 /// The enhancers of package `specifier` that carry a call's options (classes made per

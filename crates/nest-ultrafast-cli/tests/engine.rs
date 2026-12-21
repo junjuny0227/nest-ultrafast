@@ -51,7 +51,7 @@ fn emit_prints_the_lowered_program() {
     );
     assert!(success, "{stderr}");
     assert!(stdout.contains("\"irVersion\":30"), "{stdout}");
-    assert!(stdout.contains("\"lirVersion\": 24"), "{stdout}");
+    assert!(stdout.contains("\"lirVersion\": 25"), "{stdout}");
     assert!(
         stdout.contains("\"name\": \"AppController.getHello\""),
         "{stdout}"

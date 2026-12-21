@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 24;
+pub const LIR_VERSION: u32 = 25;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;

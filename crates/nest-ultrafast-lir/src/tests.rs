@@ -399,3 +399,72 @@ fn package_data_has_one_shape() {
         "{error}"
     );
 }
+
+#[test]
+fn schedule_and_throttler_data_have_one_shape() {
+    use packages::{
+        read,
+        schedule::{Data, Job, Kind, Options, Zone},
+        throttler::{Guard, Release},
+        write,
+    };
+    let data = Data {
+        options: Options {
+            cron_jobs: true,
+            intervals: true,
+            timeouts: false,
+        },
+        jobs: vec![
+            Job {
+                class: 3,
+                method: "handleCron".into(),
+                kind: Kind::Cron {
+                    source: "45 * * * * *".into(),
+                    zone: Zone::Named {
+                        name: "Asia/Seoul".into(),
+                    },
+                    name: None,
+                    wait_for_completion: true,
+                    threshold: None,
+                    disabled: false,
+                    initial_delay: Some(10.0),
+                    unref_timeout: false,
+                },
+            },
+            Job {
+                class: 3,
+                method: "handleInterval".into(),
+                kind: Kind::Interval {
+                    name: Some("tick".into()),
+                    ms: 10000.0,
+                },
+            },
+        ],
+    };
+    let json = write(&data);
+    assert_eq!(json["jobs"][0]["kind"]["kind"], "cron");
+    assert_eq!(json["jobs"][0]["kind"]["waitForCompletion"], true);
+    assert_eq!(json["jobs"][0]["kind"]["zone"]["kind"], "named");
+    assert_eq!(json["jobs"][1]["kind"]["kind"], "interval");
+    assert_eq!(read::<Data>(&json, "the jobs").unwrap(), data);
+    let system = serde_json::json!({ "kind": "system" });
+    assert_eq!(read::<Zone>(&system, "the zone").unwrap(), Zone::System);
+    // An unknown option of a cron job is refused, as everywhere else.
+    let mut extra = json.clone();
+    extra["jobs"][0]["kind"]["runOnInit"] = true.into();
+    let error = read::<Data>(&extra, "the jobs").unwrap_err();
+    assert!(error.contains("runOnInit"), "{error}");
+    let guard = Guard {
+        release: Release {
+            from_6_7_0: true,
+            from_6_7_1: true,
+            from_6_8_0: false,
+        },
+    };
+    let json = write(&guard);
+    assert_eq!(
+        json,
+        serde_json::json!({ "release": { "from670": true, "from671": true, "from680": false } })
+    );
+    assert_eq!(read::<Guard>(&json, "the guard").unwrap(), guard);
+}

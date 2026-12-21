@@ -376,3 +376,186 @@ pub mod jwt {
     /// The token of the module's options (`@Optional() @Inject(JWT_MODULE_OPTIONS)`).
     pub const OPTIONS: &str = "JWT_MODULE_OPTIONS";
 }
+
+/// `@nestjs/schedule` (M17). The translator writes none of these yet: the frontend
+/// refuses every form of the package until its readers land.
+pub mod schedule {
+    use serde::{Deserialize, Serialize};
+
+    pub const SPECIFIER: &str = "@nestjs/schedule";
+
+    /// The `SchedulerRegistry` of `ScheduleModule.forRoot()` (the module exports it): its
+    /// factory has no data ([`super::no_data`]).
+    pub const REGISTRY: &str = "SchedulerRegistry";
+    /// The `SchedulerOrchestrator` of `forRoot()`, which mounts the [`Data::jobs`] in
+    /// `onApplicationBootstrap` and stops them in `beforeApplicationShutdown`: its factory
+    /// has no data ([`super::no_data`]).
+    pub const ORCHESTRATOR: &str = "SchedulerOrchestrator";
+
+    /// [`crate::Package::data`]
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Data {
+        pub options: Options,
+        /// Every `@Cron()`, `@Interval()` and `@Timeout()` method in the order
+        /// `ScheduleExplorer` finds them: controllers, then providers, each class's
+        /// methods as `getAllMethodNames()` lists them. The orchestrator mounts the
+        /// timeouts, then the intervals, then the cron jobs, each kind in this order.
+        pub jobs: Vec<Job>,
+    }
+
+    /// `forRoot()`'s options: which kinds of job it mounts (`true` without the key).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Options {
+        pub cron_jobs: bool,
+        pub intervals: bool,
+        pub timeouts: bool,
+    }
+
+    /// One scheduled method.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Job {
+        /// The graph index of the class whose method it is.
+        pub class: u32,
+        pub method: String,
+        pub kind: Kind,
+    }
+
+    /// The decorator and its arguments, as the application gave them (`None`: the
+    /// option is absent; the runtime applies the defaults cron and the package do).
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(
+        tag = "kind",
+        rename_all = "camelCase",
+        rename_all_fields = "camelCase",
+        deny_unknown_fields
+    )]
+    pub enum Kind {
+        /// `@Cron(source, options)`
+        Cron {
+            /// The cron expression as written (`CronExpression.X` folded to its value).
+            source: String,
+            zone: Zone,
+            /// `name` (a random UUID when it is absent or empty).
+            name: Option<String>,
+            wait_for_completion: bool,
+            /// Milliseconds (250 when absent).
+            threshold: Option<f64>,
+            disabled: bool,
+            /// Milliseconds.
+            initial_delay: Option<f64>,
+            unref_timeout: bool,
+        },
+        /// `@Interval([name,] ms)`
+        Interval { name: Option<String>, ms: f64 },
+        /// `@Timeout([name,] ms)`
+        Timeout { name: Option<String>, ms: f64 },
+    }
+
+    /// Where a cron job's wall clock is.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+    pub enum Zone {
+        /// Neither `timeZone` nor `utcOffset`: the process's zone
+        /// (`Intl.DateTimeFormat().resolvedOptions().timeZone`) when the job is created.
+        System,
+        /// `timeZone`, as written.
+        Named { name: String },
+        /// `utcOffset`, in minutes.
+        UtcOffset { minutes: f64 },
+    }
+}
+
+/// `@nestjs/throttler` (M17). The translator writes none of these yet: the frontend
+/// refuses every form of the package until its readers land.
+pub mod throttler {
+    use serde::{Deserialize, Serialize};
+
+    pub const SPECIFIER: &str = "@nestjs/throttler";
+
+    /// The token of the module's options (`THROTTLER:MODULE_OPTIONS`,
+    /// `@InjectThrottlerOptions()`).
+    pub const OPTIONS: &str = "THROTTLER:MODULE_OPTIONS";
+    /// The token of the storage (`@InjectThrottlerStorage()`): the in-memory
+    /// [`STORAGE_SERVICE`], the only storage nest-ultrafast reproduces.
+    pub const STORAGE: &str = "ThrottlerStorage";
+    /// `ThrottlerStorageService`: its factory has no data ([`super::no_data`]).
+    pub const STORAGE_SERVICE: &str = "ThrottlerStorageService";
+    /// `ThrottlerGuard`: its factory data is [`Guard`].
+    pub const GUARD: &str = "ThrottlerGuard";
+
+    /// The metadata keys `@Throttle()` and `@SkipThrottle()` write on a class or route
+    /// handler, each followed by a throttler's name (`THROTTLER:LIMITdefault`).
+    pub const LIMIT: &str = "THROTTLER:LIMIT";
+    pub const TTL: &str = "THROTTLER:TTL";
+    pub const BLOCK_DURATION: &str = "THROTTLER:BLOCK_DURATION";
+    pub const TRACKER: &str = "THROTTLER:TRACKER";
+    pub const KEY_GENERATOR: &str = "THROTTLER:KEY_GENERATOR";
+    pub const SKIP: &str = "THROTTLER:SKIP";
+
+    /// The factory of a [`GUARD`] class, or of an application class that extends it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Guard {
+        pub release: Release,
+    }
+
+    /// Which differences of the installed release apply
+    /// (frontend/lib/versions.mjs `MODELLED_IN`).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct Release {
+        /// 6.7.0 or later: the default tracker is `normalizeIp(req.ip, prefix)`.
+        #[serde(rename = "from670")]
+        pub from_6_7_0: bool,
+        /// 6.7.1 or later: values go through `toNumber`, fallbacks are `??`.
+        #[serde(rename = "from671")]
+        pub from_6_7_1: bool,
+        /// 6.8.0 or later: an expired block is reset before the hit is recorded.
+        #[serde(rename = "from680")]
+        pub from_6_8_0: bool,
+    }
+
+    /// `ThrottlerModule.forRoot()`'s options read at build time: the array form, or the
+    /// object form's `throttlers` with its common options.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Options {
+        pub throttlers: Vec<Throttler>,
+        /// The object form's options every throttler falls back to.
+        pub common: Common,
+        /// `errorMessage` as a string.
+        pub error_message: Option<String>,
+        pub ipv6_subnet_prefix: Option<f64>,
+    }
+
+    /// One throttler. Numbers are milliseconds where they are times.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Throttler {
+        /// `'default'` when absent.
+        pub name: Option<String>,
+        pub limit: f64,
+        pub ttl: f64,
+        /// `ttl` when absent.
+        pub block_duration: Option<f64>,
+        pub common: Common,
+    }
+
+    /// The options a throttler or the object form may carry as literals.
+    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Common {
+        pub ignore_user_agents: Option<Vec<Pattern>>,
+        pub set_headers: Option<bool>,
+    }
+
+    /// A regular expression literal.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Pattern {
+        pub source: String,
+        pub flags: String,
+    }
+}
