@@ -808,6 +808,17 @@ pub fn listen(
         state.url = Some(url);
         Ok(())
     })?;
+    // Before @nestjs/core 12.1.1, the server's `listen()` callback flushes the lines
+    // `bufferLogs` kept, before it resolves: a throw there is an uncaught exception.
+    if !crate::releases::get().listen_flush
+        && let Err(thrown) = log::flush()
+    {
+        if let Thrown::Exit(_) = thrown {
+            return Err(thrown);
+        }
+        eprintln!("nest-ultrafast: {}", listen_flush_threw(&thrown));
+        return Err(exit(1));
+    }
     if let Some(callback) = callback {
         // Called from the server's `'listening'` event: a throw is an uncaught
         // exception, which ends the process whatever handles the bootstrap's promise.
@@ -824,6 +835,16 @@ pub fn listen(
         js::run_microtasks();
     }
     Ok(Value::Undefined)
+}
+
+/// The binary's line for an application logger that threw while the server's
+/// `listen()` callback flushed the buffered lines (Nest below @nestjs/core 12.1.1): Node
+/// reports the uncaught exception and exits with status 1.
+pub fn listen_flush_threw(thrown: &Thrown) -> String {
+    format!(
+        "the application's logger threw {} while Nest flushed the lines `bufferLogs` kept in the server's `listen()` callback: an uncaught exception",
+        thrown.report()
+    )
 }
 
 /// `await app.getUrl()`.

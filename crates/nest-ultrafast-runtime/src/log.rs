@@ -46,6 +46,14 @@
 //! request into its timers the same way). [`write`] appends the request's
 //! [`RequestLog::suffix`]; outside a request (startup, shutdown) there is none. The
 //! core names no package.
+//!
+//! **Older releases** (M18, [`crate::releases`]). Below `@nestjs/common` 12.1.1
+//! (`console_logger_1211`), `ConsoleLogger` writes `fatal` as `log` (no stack read; on
+//! stdout in Nest, on stderr like every line here), `NEST_LOG_LEVEL` is not read (every level prints until levels are set), and each
+//! `Logger` keeps the levels its own `ConsoleLogger` was made with when it was first
+//! used (`registerLocalInstanceRef`): later `useLogger(levels)` and `logger` options do
+//! not reach it ([`Snapshot`]). Below 12.2.0 (`logger_args`), `error()` tells a stack
+//! from a context as 12.1.x does ([`old_stack_and_messages`]).
 
 use std::{
     cell::RefCell,
@@ -62,7 +70,7 @@ use crate::{
     exception::Thrown,
     express::RequestHead,
     js::{self, Value},
-    realm,
+    realm, releases,
 };
 
 /// A level of Nest's `LogLevel`, as its `ConsoleLogger` prints it.
@@ -212,6 +220,11 @@ struct State {
     defaults: Option<Vec<Level>>,
     /// The calls waiting for a flush (`Logger.isBufferAttached`).
     buffer: Option<Vec<Call>>,
+    /// Below `@nestjs/common` 12.1.1: the levels each `Logger`'s own `ConsoleLogger`
+    /// was made with, at its first call ([`Snapshot`]).
+    instances: Vec<(LoggerKey, Vec<Level>)>,
+    /// The same for the `new Logger(context)` that `useLogger()` made the static logger.
+    target_levels: Option<Vec<Level>>,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -219,7 +232,28 @@ static STATE: Mutex<State> = Mutex::new(State {
     levels: None,
     defaults: None,
     buffer: None,
+    instances: Vec::new(),
+    target_levels: None,
 });
+
+/// A `Logger` as the binary tells them apart: its context and `timestamp` option.
+type LoggerKey = (Option<String>, bool);
+
+/// What `ConsoleLogger` prints of a call's arguments: the messages, the context, a stack.
+type Read = (Vec<Value>, Option<String>, Option<Value>);
+
+/// Which `ConsoleLogger` a `Logger`'s call reaches (`localInstance`), for its levels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Snapshot {
+    /// The `Logger`'s own, made at its first call (`registerLocalInstanceRef`): from
+    /// `@nestjs/common` 12.1.1 it follows `Logger.logLevels` when they change, before it
+    /// keeps the levels it was made with. The binary tells `Logger`s apart by their
+    /// context and `timestamp` option.
+    Own,
+    /// The own one of the `new Logger(context)` set as the static logger: the static
+    /// `Logger.<level>()` calls go through it.
+    Target,
+}
 
 fn state() -> std::sync::MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -307,7 +341,11 @@ fn apply(state: &mut State, setting: Setting) {
     match setting {
         Setting::Levels(levels) => state.levels = Some(levels),
         Setting::Disabled => state.target = Target::Disabled,
-        Setting::Logger(context) => state.target = Target::Logger(context),
+        Setting::Logger(context) => {
+            // A new `Logger`: its own `ConsoleLogger` is made at its first call.
+            state.target_levels = None;
+            state.target = Target::Logger(context);
+        }
         Setting::App(value) => state.target = Target::App(value),
     }
 }
@@ -520,7 +558,7 @@ fn run(call: Call) -> Result<(), Thrown> {
                 )
             }
             _ => {
-                mark_nest_line(&target);
+                mark_nest_line(&target, &context);
                 Ok(())
             }
         },
@@ -543,7 +581,7 @@ fn run(call: Call) -> Result<(), Thrown> {
             }
             _ => {
                 if !names.is_empty() {
-                    mark_nest_line(&target);
+                    mark_nest_line(&target, "InstanceLoader");
                 }
                 Ok(())
             }
@@ -553,27 +591,73 @@ fn run(call: Call) -> Result<(), Thrown> {
             timestamp,
             level,
             args,
-        } => instance(target, context, timestamp, level, args),
+        } => instance(target, context, timestamp, level, args, Snapshot::Own),
         Call::Static { level, args } => match target {
             Target::Disabled => Ok(()),
-            Target::Default => {
-                console(None, false, level, args);
-                Ok(())
-            }
+            Target::Default => console(&levels(), None, false, level, args),
             // `staticInstanceRef.log(...)`: that logger's own method.
-            Target::Logger(context) => {
-                instance(Target::Logger(context.clone()), context, false, level, args)
-            }
+            Target::Logger(context) => instance(
+                Target::Logger(context.clone()),
+                context,
+                false,
+                level,
+                args,
+                Snapshot::Target,
+            ),
             Target::App(logger) => app_call(&logger, level, args),
         },
     }
 }
 
-/// A line of Nest's own that Nest's `ConsoleLogger` prints (and the binary does not):
-/// it is the last printed line now.
-fn mark_nest_line(target: &Target) {
-    if !target.disabled() && enabled_in(Level::Log, &levels()) {
+/// A line of Nest's own (`new Logger(context, { timestamp: true })`) that Nest's
+/// `ConsoleLogger` prints (and the binary does not): it is the last printed line now.
+fn mark_nest_line(target: &Target, context: &str) {
+    if !target.disabled()
+        && enabled_in(
+            Level::Log,
+            &instance_levels(&Some(context.to_owned()), true, Snapshot::Own),
+        )
+    {
         mark_printed();
+    }
+}
+
+/// The levels the `ConsoleLogger` of a `Logger` (with `context` and the `timestamp`
+/// option) prints: from `@nestjs/common` 12.1.1 [`levels`]; before, those
+/// `Logger.logLevels` held when that `ConsoleLogger` was made, at the `Logger`'s first
+/// call (every level when none were set: `NEST_LOG_LEVEL` is not read).
+fn instance_levels(context: &Option<String>, timestamp: bool, snapshot: Snapshot) -> Vec<Level> {
+    if releases::get().console_logger_1211 {
+        return levels();
+    }
+    made_with(&mut state(), context, timestamp, snapshot)
+}
+
+/// [`instance_levels`] below `@nestjs/common` 12.1.1: the levels the `Logger`'s own
+/// `ConsoleLogger` was made with, made now (with `Logger.logLevels`, or every level) at
+/// its first call.
+fn made_with(
+    state: &mut State,
+    context: &Option<String>,
+    timestamp: bool,
+    snapshot: Snapshot,
+) -> Vec<Level> {
+    let made = state.levels.clone().unwrap_or_else(|| LEVELS.to_vec());
+    match snapshot {
+        Snapshot::Target => state.target_levels.get_or_insert(made).clone(),
+        Snapshot::Own => {
+            if let Some((_, levels)) = state
+                .instances
+                .iter()
+                .find(|((c, t), _)| c == context && *t == timestamp)
+            {
+                return levels.clone();
+            }
+            state
+                .instances
+                .push(((context.clone(), timestamp), made.clone()));
+            made
+        }
     }
 }
 
@@ -587,6 +671,7 @@ fn instance(
     timestamp: bool,
     level: Level,
     mut args: Vec<Value>,
+    snapshot: Snapshot,
 ) -> Result<(), Thrown> {
     if target.disabled() {
         return Ok(());
@@ -601,8 +686,8 @@ fn instance(
     if let Target::App(logger) = target {
         return app_call(&logger, level, args);
     }
-    console(context, timestamp, level, args);
-    Ok(())
+    let levels = instance_levels(&context, timestamp, snapshot);
+    console(&levels, context, timestamp, level, args)
 }
 
 /// `localInstance?.<level>(...args)` on the application's own logger: `debug`,
@@ -667,8 +752,12 @@ fn levels() -> Vec<Level> {
 }
 
 /// `getDefaultLogLevels()`: `NEST_LOG_LEVEL` (`getEnvLogLevels`, `filterLogLevels`), or
-/// every level, with a warning when the variable is set to something else.
+/// every level, with a warning when the variable is set to something else. Below
+/// `@nestjs/common` 12.1.1, every level (`DEFAULT_LOG_LEVELS`): the variable is not read.
 fn default_levels() -> (Vec<Level>, Option<String>) {
+    if !releases::get().console_logger_1211 {
+        return (LEVELS.to_vec(), None);
+    }
     let Some(raw) = crate::env::var("NEST_LOG_LEVEL") else {
         return (LEVELS.to_vec(), None);
     };
@@ -708,18 +797,32 @@ fn default_levels() -> (Vec<Level>, Option<String>) {
     (levels, None)
 }
 
-/// `ConsoleLogger.prototype.<level>(...args)` of a `ConsoleLogger` with
+/// `ConsoleLogger.prototype.<level>(...args)` of a `ConsoleLogger` with `levels`,
 /// `own_context` and the `timestamp` option: nothing unless the level is enabled; else
-/// the messages, each on its line, then a stack on stderr.
-fn console(own_context: Option<String>, timestamp: bool, level: Level, args: Vec<Value>) {
-    if !enabled_in(level, &levels()) {
-        return;
+/// the messages, each on its line, then a stack on stderr. Below `@nestjs/common`
+/// 12.1.1, `fatal` reads no stack (it is `log`'s code on stdout); below 12.2.0, `error()`
+/// reads its arguments as 12.1.x does ([`old_stack_and_messages`]), which refuses what
+/// would print V8's stack frames.
+fn console(
+    levels: &[Level],
+    own_context: Option<String>,
+    timestamp: bool,
+    level: Level,
+    args: Vec<Value>,
+) -> Result<(), Thrown> {
+    if !enabled_in(level, levels) {
+        return Ok(());
     }
-    let printed = if level.reads_stack() {
-        context_stack_and_messages(own_context, args)
-    } else {
+    let releases = releases::get();
+    let reads_stack =
+        level.reads_stack() && (level == Level::Error || releases.console_logger_1211);
+    let printed = if !reads_stack {
         let (messages, context) = context_and_messages(own_context, args);
         (messages, context, None)
+    } else if releases.logger_args {
+        context_stack_and_messages(own_context, args)
+    } else {
+        old_stack_and_messages(own_context, args)?
     };
     let (messages, context, stack) = printed;
     for message in &messages {
@@ -735,6 +838,7 @@ fn console(own_context: Option<String>, timestamp: bool, level: Level, args: Vec
         out.push(b'\n');
         let _ = std::io::stderr().lock().write_all(&out);
     }
+    Ok(())
 }
 
 /// `getContextAndMessagesToPrint(args)`: a last string argument is the context (with
@@ -845,6 +949,168 @@ fn is_stack_format(value: &Value) -> bool {
         }
     }
     false
+}
+
+/// `getContextAndStackAndMessagesToPrint(args)` of `@nestjs/common` below 12.2.0: no
+/// case for one argument (a lone stack prints as the stack alone), a second of two
+/// arguments is a stack only when it looks like one (`undefined` is a message), and
+/// [`old_stack_format`]. A caught error's `e.stack` is a string to Nest: where it would
+/// be the context or a message, its V8 frames would be printed, which is refused.
+fn old_stack_and_messages(own_context: Option<String>, args: Vec<Value>) -> Result<Read, Thrown> {
+    let read = old_read(own_context, args)?;
+    if read.0.iter().any(is_stack) {
+        return Err(Thrown::unsupported(
+            "`e.stack` of a caught error as a message of a `Logger` line: Nest's `ConsoleLogger` before @nestjs/common 12.2.0 prints it with its V8 stack frames, which nest-ultrafast does not reproduce".to_owned(),
+        ));
+    }
+    Ok(read)
+}
+
+/// [`old_stack_and_messages`] before its check of the messages.
+fn old_read(own_context: Option<String>, mut args: Vec<Value>) -> Result<Read, Thrown> {
+    if args.len() == 2 {
+        if old_stack_format(&args[1])? {
+            let stack = args.pop();
+            return Ok((args, own_context, stack));
+        }
+        let (messages, context) = old_context_and_messages(own_context, args)?;
+        return Ok((messages, context, None));
+    }
+    if let Some(last) = args.last()
+        && old_stack_format(last)?
+    {
+        let stack = args.pop();
+        let (messages, context) = old_context_and_messages(own_context, args)?;
+        return Ok((messages, context, stack));
+    }
+    let (mut messages, context) = old_context_and_messages(own_context, args)?;
+    if messages.len() <= 1 {
+        return Ok((messages, context, None));
+    }
+    match messages.last() {
+        Some(last) if matches!(last, Value::String(_) | Value::Undefined) || is_stack(last) => {
+            let stack = messages.pop();
+            Ok((messages, context, stack))
+        }
+        _ => Ok((messages, context, None)),
+    }
+}
+
+/// [`context_and_messages`] as Nest below `@nestjs/common` 12.2.0 meets it: a caught
+/// error's `e.stack` is a string there, so it can be the context (the line would print
+/// V8's frames): refused.
+fn old_context_and_messages(
+    own_context: Option<String>,
+    args: Vec<Value>,
+) -> Result<(Vec<Value>, Option<String>), Thrown> {
+    if args.len() > 1 && args.last().is_some_and(is_stack) {
+        return Err(Thrown::unsupported(
+            "`e.stack` of a caught error as the context of a `Logger` line: Nest's `ConsoleLogger` before @nestjs/common 12.2.0 reads it so when it does not look like a stack to it, and prints its V8 stack frames, which nest-ultrafast does not reproduce".to_owned(),
+        ));
+    }
+    Ok(context_and_messages(own_context, args))
+}
+
+/// A first V8 stack frame with a position, and one of a built-in without one.
+const FRAME: &str = "\n    at f (/a.js:1:1)";
+const BUILTIN_FRAME: &str = "\n    at JSON.parse (<anonymous>)";
+
+/// `isStackFormat(value)` of `@nestjs/common` below 12.2.0: a string (or `undefined`,
+/// which reads as `"undefined"`) that matches `/^(.)+\n\s+at .+:\d+:\d+/`. For `e.stack`
+/// of a caught error, its text followed by V8's frames: where the answer depends on
+/// whether the first frame shows a `line:column` (the text is one line), that is taken
+/// for an error V8 did not make itself; for a `TypeError`, `RangeError`,
+/// `SyntaxError`, ... (a built-in's frame is `at JSON.parse (<anonymous>)`) it is refused.
+fn old_stack_format(value: &Value) -> Result<bool, Thrown> {
+    if let Some(text) = stack_text(value) {
+        let framed = old_stack_regex(&format!("{text}{FRAME}"));
+        if framed == old_stack_regex(&format!("{text}{BUILTIN_FRAME}{FRAME}")) {
+            return Ok(framed);
+        }
+        let name = text.split([':', '\n']).next().unwrap_or_default();
+        if NATIVE_ERRORS.contains(&name) {
+            return Err(Thrown::unsupported(format!(
+                "`e.stack` of a `{name}` in a `Logger` line: whether Nest's `ConsoleLogger` before @nestjs/common 12.2.0 reads it as a stack depends on V8's first stack frame, which nest-ultrafast does not know"
+            )));
+        }
+        return Ok(framed);
+    }
+    Ok(match value {
+        Value::String(text) => old_stack_regex(&text.to_string_lossy()),
+        _ => false,
+    })
+}
+
+/// The error classes V8's built-ins throw.
+const NATIVE_ERRORS: [&str; 7] = [
+    "TypeError",
+    "RangeError",
+    "SyntaxError",
+    "URIError",
+    "ReferenceError",
+    "EvalError",
+    "AggregateError",
+];
+
+/// `/^(.)+\n\s+at .+:\d+:\d+/.test(text)`: the first line is not empty and ends with a
+/// `\n`, then white space (JavaScript's `\s`, across lines) and `at ` and, on that line,
+/// `.+:\d+:\d+`.
+fn old_stack_regex(text: &str) -> bool {
+    let text: Vec<char> = text.chars().collect();
+    let Some(end) = text.iter().position(|c| is_line_terminator(*c)) else {
+        return false;
+    };
+    if end == 0 || text[end] != '\n' {
+        return false;
+    }
+    let start = end + 1;
+    let at = text[start..]
+        .iter()
+        .position(|c| !is_js_space(*c))
+        .map_or(text.len(), |p| start + p);
+    at > start && text[at..].starts_with(&['a', 't', ' ']) && position_on_line(&text[at + 3..])
+}
+
+/// JavaScript's line terminators (what `.` does not match).
+fn is_line_terminator(c: char) -> bool {
+    matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}')
+}
+
+/// JavaScript's `\s`.
+fn is_js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ' | '\u{a0}' | '\u{1680}' | '\u{2000}'
+            ..='\u{200a}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202f}'
+                | '\u{205f}'
+                | '\u{3000}'
+                | '\u{feff}'
+    )
+}
+
+/// `.+:\d+:\d+` from the start of `text`, within its first line.
+fn position_on_line(text: &[char]) -> bool {
+    let end = text
+        .iter()
+        .position(|c| is_line_terminator(*c))
+        .unwrap_or(text.len());
+    let line = &text[..end];
+    (1..line.len()).any(|p| {
+        if line[p] != ':' {
+            return false;
+        }
+        let digits = line[p + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .count();
+        let after = p + 1 + digits;
+        digits > 0
+            && line.get(after) == Some(&':')
+            && line.get(after + 1).is_some_and(char::is_ascii_digit)
+    })
 }
 
 /// `stringifyMessage(message)` of a primitive value or a caught error: a string as it
@@ -1057,6 +1323,154 @@ mod tests {
         let diff = timestamp_diff(true);
         assert!(diff.starts_with(" +") && diff.ends_with("ms"), "{diff}");
         assert!(LAST_LINE_AT.load(Ordering::Relaxed) >= now_ms() - 1_000);
+    }
+
+    /// Below @nestjs/common 12.1.1 a `Logger` keeps the levels of its first call; the
+    /// static target's own `ConsoleLogger` is made anew for each `new Logger()` set.
+    #[test]
+    fn old_loggers_keep_the_levels_of_their_first_call() {
+        let mut state = State {
+            target: Target::Default,
+            levels: None,
+            defaults: None,
+            buffer: None,
+            instances: Vec::new(),
+            target_levels: None,
+        };
+        let boot = Some("Boot".to_owned());
+        assert_eq!(made_with(&mut state, &boot, false, Snapshot::Own), LEVELS);
+        apply(&mut state, Setting::Levels(vec![Level::Error]));
+        assert_eq!(made_with(&mut state, &boot, false, Snapshot::Own), LEVELS);
+        // Another context, or the `timestamp` option, is another `Logger`.
+        assert_eq!(
+            made_with(&mut state, &boot, true, Snapshot::Own),
+            [Level::Error]
+        );
+        assert_eq!(
+            made_with(&mut state, &None, false, Snapshot::Own),
+            [Level::Error]
+        );
+        assert_eq!(
+            made_with(&mut state, &boot, false, Snapshot::Target),
+            [Level::Error]
+        );
+        apply(&mut state, Setting::Levels(vec![Level::Warn]));
+        assert_eq!(
+            made_with(&mut state, &boot, false, Snapshot::Target),
+            [Level::Error]
+        );
+        apply(&mut state, Setting::Logger(None));
+        assert_eq!(
+            made_with(&mut state, &boot, false, Snapshot::Target),
+            [Level::Warn]
+        );
+        assert_eq!(made_with(&mut state, &boot, false, Snapshot::Own), LEVELS);
+    }
+
+    /// `/^(.)+\n\s+at .+:\d+:\d+/` (@nestjs/common before 12.2.0), with Node's answers.
+    #[test]
+    fn old_stacks_are_recognized_as_nest_did() {
+        let node = [
+            ("Error: x\n    at f (/a.js:1:2)", true),
+            ("x\n\tat a:1:2", true),
+            ("Error: x\nat f (/a.js:1:2)", false),
+            ("x\n    at :1:2", false),
+            ("x\n    at f (/a.js:1)", false),
+            ("\n    at f (/a.js:1:2)", false),
+            ("Error: line one\nline two\n    at f (/a.js:1:2)", false),
+            ("Error: a\n\n    at f (/a.js:1:2)", true),
+            ("Error: a\r\n    at f (/a.js:1:2)", false),
+            ("Error: a\n\u{a0}\u{3000}at f (/a.js:1:2)", true),
+            ("Error: a\n \u{85}at f (/a.js:1:2)", false),
+            (
+                "Error: a\n    at JSON.parse (<anonymous>)\n    at f (/a.js:1:2)",
+                false,
+            ),
+            ("Error: a\u{2028}\n    at f (/a.js:1:2)", false),
+            (
+                "Error: a\n    at f (/a.js:1:x)\n    at g (/b.js:1:2)",
+                false,
+            ),
+            ("Error: a\n    at x:12:3)", true),
+            ("Error: a\n    at :1:2:3", true),
+            ("Error: a\n   \n  at f (/a.js:1:2)", true),
+            ("Error: a\n  \u{feff}at f (/a.js:1:2)", true),
+            ("Error: a\n  at f (/a.js:\u{661}:2)", false),
+            ("a\nb\n    at f (/a.js:1:2)", false),
+        ];
+        for (text, matches) in node {
+            assert_eq!(old_stack_regex(text), matches, "{text:?}");
+        }
+        assert!(!old_stack_format(&Value::Undefined).unwrap());
+        assert!(!old_stack_format(&Value::Number(1.0)).unwrap());
+        // `e.stack` of a caught error: its text, then V8's frames.
+        let stack = |text: &str| {
+            Value::from_object(js::Object::caught_stack(Arc::new(Thrown::exact_error(
+                text,
+            ))))
+        };
+        assert!(old_stack_format(&stack("Error: one line")).unwrap());
+        assert!(!old_stack_format(&stack("Error: line one\nline two")).unwrap());
+        assert!(old_stack_format(&stack("Error: ends with a newline\n")).unwrap());
+        // A built-in's first frame (`at JSON.parse (<anonymous>)`) has no position: what
+        // Nest read depends on it.
+        assert!(old_stack_format(&stack("SyntaxError: Unexpected token")).is_err());
+        assert!(!old_stack_format(&stack("SyntaxError: a\nb")).unwrap());
+        // Where Nest would print it as the context or a message, with V8's frames.
+        let s = Value::str;
+        assert!(old_stack_and_messages(None, vec![s("m"), stack("Error: a\nb")]).is_err());
+        assert!(old_stack_and_messages(None, vec![stack("Error: a\nb")]).is_err());
+        let (messages, _, read) =
+            old_stack_and_messages(None, vec![s("m"), stack("Error: a")]).unwrap();
+        assert_eq!(messages.len(), 1);
+        assert!(read.is_some_and(|v| is_stack(&v)));
+        let (_, context, read) =
+            old_stack_and_messages(None, vec![s("m"), stack("Error: a\nb"), s("Ctx")]).unwrap();
+        assert_eq!(context.as_deref(), Some("Ctx"));
+        assert!(read.is_some_and(|v| is_stack(&v)));
+    }
+
+    /// `getContextAndStackAndMessagesToPrint` before @nestjs/common 12.2.0.
+    #[test]
+    fn old_error_arguments_are_read_as_nest_read_them() {
+        let s = Value::str;
+        let kind = |read: (Vec<Value>, Option<String>, Option<Value>)| {
+            (read.0.len(), read.1, read.2.map(|v| stringify(&v)))
+        };
+        // One argument that looks like a stack: no message, the stack.
+        let stack = "Error: x\n    at f (/a.js:1:2)";
+        assert_eq!(
+            kind(old_stack_and_messages(None, vec![s(stack)]).unwrap()),
+            (0, None, Some(stack.to_owned()))
+        );
+        // `error(message, undefined)`: two messages (12.2.0 reads a stack).
+        assert_eq!(
+            kind(old_stack_and_messages(None, vec![s("m"), Value::Undefined]).unwrap()),
+            (2, None, None)
+        );
+        assert_eq!(
+            kind(context_stack_and_messages(
+                None,
+                vec![s("m"), Value::Undefined]
+            )),
+            (1, None, Some("undefined".to_owned()))
+        );
+        // A second string that is no stack is the context, as before.
+        assert_eq!(
+            kind(old_stack_and_messages(None, vec![s("m"), s("Ctx")]).unwrap()),
+            (1, Some("Ctx".to_owned()), None)
+        );
+        // `logger.error('m')` of `new Logger('Ctx')`: as 12.2.0.
+        assert_eq!(
+            kind(old_stack_and_messages(None, vec![s("m"), Value::Undefined, s("Ctx")]).unwrap()),
+            (1, Some("Ctx".to_owned()), Some("undefined".to_owned()))
+        );
+        // A stack whose message has two lines is no stack before 12.2.0: the context.
+        let two = "Error: line one\nline two\n    at f (/a.js:1:2)";
+        assert_eq!(
+            kind(old_stack_and_messages(None, vec![s("static"), s(two)]).unwrap()),
+            (1, Some(two.to_owned()), None)
+        );
     }
 
     #[test]

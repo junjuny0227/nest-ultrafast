@@ -41,6 +41,20 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
     crate::io::runtime().block_on(async move {
         let listener = bind(port, host.as_deref()).await?;
         eprintln!("nest-ultrafast: listening on port {port}");
+        // Before @nestjs/core 12.1.1, the server's `listen()` callback flushes the lines
+        // `bufferLogs` kept: a throw there is an uncaught exception (status 1).
+        if !crate::releases::get().listen_flush
+            && let Err(thrown) = crate::log::flush()
+        {
+            if let crate::Thrown::Exit(status) = thrown {
+                return Ok(Some(status));
+            }
+            eprintln!(
+                "nest-ultrafast: {}",
+                crate::boot::listen_flush_threw(&thrown)
+            );
+            return Ok(Some(1));
+        }
         if let Some(listening) = app.listening {
             let url = format!("http://{}", url_host(listener.local_addr()?));
             let _realm = crate::realm::enter();

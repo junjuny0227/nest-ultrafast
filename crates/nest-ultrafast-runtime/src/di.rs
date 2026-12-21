@@ -1232,7 +1232,6 @@ impl Resolver<'_> {
         self.stack.push(key.clone());
         let mut args = Vec::new();
         let mut ok = true;
-        let mut builtin = false;
         // Properties are resolved once the constructor's parameters are.
         for property in [false, true] {
             if property && !ok {
@@ -1240,26 +1239,31 @@ impl Resolver<'_> {
             }
             for (dep, site) in deps.iter().filter(|(d, _)| d.key.is_some() == property) {
                 match self.resolve(module, owner_token.as_ref(), dep, site.clone()) {
-                    Ok(arg) => {
-                        builtin |= arg == Arg::Builtin;
-                        args.push(arg);
-                    }
+                    Ok(arg) => args.push(arg),
                     Err(()) => ok = false,
                 }
             }
         }
         self.stack.pop();
         let planned = ok.then(|| {
+            // Before @nestjs/core 12.4.1 the level counts the constructor's parameters
+            // only (`depth + 1`), not the `@Inject()` properties, which come after them.
+            let counted = if crate::releases::get().property_hierarchy {
+                args.len()
+            } else {
+                deps.iter().filter(|(d, _)| d.key.is_none()).count()
+            };
             // A built-in provider is an instance without dependencies (level 1).
-            let deepest = args
+            let deepest = args[..counted]
                 .iter()
                 .filter_map(|arg| match arg {
                     Arg::Instance(i) => Some(self.levels[*i]),
-                    _ => None,
+                    Arg::Builtin => Some(1),
+                    Arg::Undefined => None,
                 })
                 .max()
                 .unwrap_or(0);
-            let level = 1 + deepest.max(usize::from(builtin));
+            let level = 1 + deepest;
             self.instances.push(Planned {
                 module,
                 role,
@@ -1596,7 +1600,8 @@ impl Container {
     }
 
     /// `app.init()`: `onModuleInit`, then `onApplicationBootstrap`, group by group, and
-    /// then (whether they threw or not) the lines `bufferLogs` kept. An error is what
+    /// then (whether they threw or not, as the installed release does:
+    /// [`Container::initialize`]) the lines `bufferLogs` kept. An error is what
     /// Nest would print before exiting. Nest's own lines around the hooks
     /// (`RoutesResolver`'s with controllers, `Nest application successfully started`
     /// after them) go to the application's own logger, if set; Nest's `ConsoleLogger`
@@ -1623,8 +1628,13 @@ impl Container {
             .and_then(|()| self.call_init_hooks().map_err(InitError::Hook))
             .and_then(|()| crate::log::nest_ready().map_err(InitError::Logger));
         // `finally { this.flushLogsIfAutoFlushEnabled() }`: a throw there replaces the
-        // outcome.
-        crate::log::flush().map_err(InitError::Logger)?;
+        // outcome. Before @nestjs/core 12.1.3 only a successful `init()` flushes (at its
+        // end), and before 12.1.1 none does: the server's `listen()` callback flushes
+        // (`boot::listen`, `server::serve`).
+        let releases = crate::releases::get();
+        if releases.flush_on_init_failure || (releases.listen_flush && result.is_ok()) {
+            crate::log::flush().map_err(InitError::Logger)?;
+        }
         result
     }
 
@@ -2542,6 +2552,38 @@ mod tests {
         assert!(messages(&g)[0].contains("argument \"A\" at index [0] is available"));
         g.classes[0].deps = vec![Dep::new(token("A")).optional()];
         assert_eq!(g.plan().unwrap().instances[0].args, vec![Arg::Undefined]);
+    }
+
+    /// R11: from @nestjs/core 12.4.1 a provider's hierarchy level counts its `@Inject()`
+    /// properties; before, a provider whose only dependency is a property sits on level
+    /// 1 and its hooks run before its dependency's.
+    #[test]
+    fn hierarchy_levels_count_properties_from_core_12_4_1() {
+        let g = Graph {
+            classes: vec![
+                ClassDef::new("ByProperty", vec![Dep::class(1).property("leaf")]),
+                ClassDef::new("Leaf", vec![]),
+                ClassDef::new("ByCtor", vec![Dep::class(0)]),
+            ],
+            modules: vec![ModuleDef::new("AppModule").class_providers(vec![D(0), D(1), D(2)])],
+            symbols: Vec::new(),
+        };
+        let order = || {
+            let plan = g.plan().unwrap();
+            plan.hook_order
+                .iter()
+                .map(|&i| g.classes[plan.instances[i].class().unwrap()].name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(order(), ["Leaf", "ByProperty", "ByCtor"]);
+        let before = crate::releases::Releases {
+            property_hierarchy: false,
+            ..crate::releases::Releases::LATEST
+        };
+        assert_eq!(
+            crate::releases::with(before, order),
+            ["ByProperty", "Leaf", "ByCtor"]
+        );
     }
 
     #[test]
