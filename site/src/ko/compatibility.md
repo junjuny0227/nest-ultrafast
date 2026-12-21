@@ -9,7 +9,7 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 ## 비교 기준 {#what-the-behavior-is-compared-against}
 
-[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). 0.10.0(M16)부터는 drift 워크플로의 `floor` 작업이 받아들이는 가장 오래된 릴리스, 곧 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2에서 매일 이를 실행합니다(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 그 릴리스에서 다르게 응답하는 형태 때문에 거부). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
+[차등 테스트](./verification)는 **Express 5.3.0** 위의 `@nestjs/platform-express`, **NestJS 12.6.3**, **Node 26**과 비교하며, 모든 코퍼스 샘플이 고정한 버전인 NestJS 12.6.2에서도 0.2.1의 차등 테스트 전체가 일치했습니다(두 빌드 모드 모두 656/656, macOS arm64, Apple M5, Node 26.13.0). 0.10.0(M16)부터는 drift 워크플로의 `floor` 작업이 받아들이는 가장 오래된 릴리스에서 매일 이를 실행합니다. 그때는 `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` 12.5.0과 `@nestjs/swagger` 12.1.2였고(`0c6aa64`에서 모드마다 앱 53개 4,327/4,327, `bootstrap`은 그 릴리스에서 다르게 응답하는 형태 때문에 거부), M18부터(`main`에 있음, 0.13.0으로 배포 예정)는 12.0.0의 JavaScript인 `@nestjs/core` 12.0.1, `@nestjs/common` 12.0.0, `@nestjs/platform-express` 12.0.1과 express 5.2.1입니다(`5a21bc4`에서 두 모드로 로컬 측정: 거기서 거부되거나 이름을 밝혀 뺀 앱 말고는 차이 없음). `ValidationPipe`는 class-validator 0.15.1과 class-transformer 0.5.1 기준으로 재현합니다. 기본 `nest new` 앱은 `@nestjs/cli` 12.0.15가 만드는 그대로 확인했고, CI 워크플로가 push마다·매일 최신 12.x로 새 앱을 확인합니다.
 
 0.6.0(M12)부터 nest-ultrafast가 실행하는 [JavaScript 표준 라이브러리 호출](#standard-library)은 차등 테스트의 실제 Nest가 도는 **Node 26**(V8 14.6, Unicode 18.0)과 비교합니다. Rust 테스트의 생성 입력과 `stdlib-*` 차등 테스트 앱으로 비교합니다. V8이나 Node가 버전마다 다르게 동작하는 곳에서는 Node 26을 따릅니다. 원소가 8개보다 적은 `Array.prototype.sort`는 V8 14.6의 이진 삽입 정렬이 고르는 쌍으로 비교 함수를 부르는데, Node 22와 24(V8 12.4와 13.6)는 거기서 TimSort의 run을 돌려 다른 쌍으로 부릅니다(일관된 비교 함수라면 결과 순서는 같습니다). `toUpperCase`/`toLowerCase`는 Unicode 18.0의 매핑을 씁니다(Node 22는 Unicode 17.0). `new URLSearchParams(null)`은 `null=`입니다. CI는 Node 22로 돌기 때문에, 그 테스트와 케이스는 이런 입력을 피합니다.
 
@@ -17,19 +17,21 @@ nest-ultrafast는 정확히 번역할 수 없는 소스 코드에 대해 빌드�
 
 0.8.0(M14)부터 [Prisma 7](#prisma)은 **Prisma 7.10.1**(`@prisma/client`, `prisma`, `@prisma/adapter-pg`, prisma-client-js 생성기)과 node-pg 8.23.1로 같은 PostgreSQL 18.7에 대고 같은 세 가지로 비교합니다. 쿼리 컴파일러는 7.10.1 클라이언트가 싣는 엔진(`d1b3f37`)의 Prisma 자체 crate이므로 그 계획은 구조상 Prisma의 것입니다. 그 주변의 클라이언트 TypeScript는 포팅했고, 문장 로그가 그 포팅을 확인합니다.
 
+M18부터(`main`에 있음, 0.13.0으로 배포 예정) Nest 코어를 **12.0.0**부터 받아들입니다. 12.0.0부터 12.5.0까지 각 릴리스를 diff하고 실제 Nest로 probe했으며, 서브셋 애플리케이션에서 릴리스마다 다른 곳에서는 바이너리가 설치된 릴리스처럼 응답하거나(수정마다 스위치 하나, Nest가 로드하는 패키지로부터 빌드할 때 계산), 두 릴리스를 지목하며 그 형태를 거부합니다([패키지](./packages#version-policy), [표](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)).
+
 0.12.0(M17)부터 [예약 작업과 요청 제한](#scheduled-jobs-and-rate-limiting)은 **cron 4.4.0**과 luxon 3.7.2 위의 **`@nestjs/schedule` 12.0.4**, **`@nestjs/throttler` 6.8.0**과 비교하고, 하한인 schedule 12.0.0과 throttler 6.6.0(6.7.0, 6.7.1도)에서도 비교합니다. cron의 시간 계산은 생성한 테스트로 Node의 cron, luxon과, 작업이 쓰는 줄은 두 프로그램을 같은 순간에 시작하는 `difftest/schedule.mjs`로, throttler의 응답은 차등 테스트로 비교합니다. 시간대는 오라클 Node의 ICU가 가진 IANA 데이터베이스 tz 2026e(Node 26.15.0과 22.24.0 모두)를 바이너리에 넣어 씁니다.
 
 0.2.1부터 빌드는 앱이 `NestFactory.create()`를 호출하는 곳에서 Nest 코어를 [지원하는 패키지](./packages#version-policy)와 같은 방식으로 확인합니다. 각각 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다.
 
 | 확인하는 것 | 범위 |
 | --- | --- |
-| `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` | `>=12.5.0 <13.0.0`(M16부터, 0.9.0은 `>=12.6.2`) |
-| `express`(`@nestjs/platform-express`가 로드) | `>=5.3.0 <6.0.0` |
+| `@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express` | `>=12.0.0 <13.0.0`(M18부터, `main`. 0.10.0부터 0.12.0까지 `>=12.5.0`, 0.9.0은 `>=12.6.2`) |
+| `express`(`@nestjs/platform-express`가 로드) | `>=5.2.1 <6.0.0`(M18부터. 그 전은 `>=5.3.0`) |
 | `rxjs`(핸들러와 인터셉터의 observable) | `>=7.8.2 <8.0.0` |
 | `class-validator`, `class-transformer`(`new ValidationPipe()`가 있는 곳) | `>=0.15.1 <0.16.0`, `>=0.5.1 <0.6.0` |
 | `class-transformer`(`ClassSerializerInterceptor`가 있는 곳) | `>=0.5.1 <0.6.0` |
 
-그 밖의 설치된 버전과 모든 프리릴리스는 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다. 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 0.2.1부터 실패했습니다. 그 버전들은 테스트한 적이 없기 때문입니다(M16부터는 12.0~12.4.x). 하한과 최신 릴리스 사이에서 서브셋의 동작을 바꾼 릴리스는 새 쪽으로 재현하고, 그보다 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 짚어 거부합니다([수정 전 릴리스](./packages#version-policy)). Express 자신의 의존성(qs, body-parser, router, path-to-regexp 등)은 하나하나 확인하지 않습니다. [drift 워크플로](./verification#the-drift-workflow)가 매일 모든 범위의 최신 버전과 그에 따라 Express가 해석하는 버전을 설치하고 두 모드로 차등 테스트를 실행합니다.
+그 밖의 설치된 버전과 모든 프리릴리스는 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시킵니다. 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 0.2.1부터 실패했습니다. 그 버전들은 테스트한 적이 없기 때문입니다(M16부터 M17까지는 12.0~12.4.x, M18부터는 모든 12.x를 받아들임). lockfile이 예전 body-parser(2.3.0)나 qs(6.16.1)를 유지하는 12.0~12.4 앱은 Nest 검사를 통과하고도 부트스트랩이 Express의 파서를 쓰는 곳에서 그 패키지를 지목하는 위치 표시 `NU0006`으로 멈출 수 있습니다. 그 패키지를 `npm update`하면 해결됩니다([Express가 실행하는 것](./packages#version-policy)). 하한과 최신 릴리스 사이에서 서브셋의 동작을 바꾼 릴리스는 새 쪽으로 재현하고, 그보다 오래된 릴리스가 설치돼 있으면 다르게 응답하는 형태마다 두 버전을 짚어 거부합니다([수정 전 릴리스](./packages#version-policy)). Express 자신의 의존성(qs, body-parser, router, path-to-regexp 등)은 하나하나 확인하지 않습니다. [drift 워크플로](./verification#the-drift-workflow)가 매일 모든 범위의 최신 버전과 그에 따라 Express가 해석하는 버전을 설치하고 두 모드로 차등 테스트를 실행합니다.
 
 두 빌드 방식을 모두 비교합니다. 기본값인 [엔진 모드](./how-it-works#engine-mode)와 네이티브 빌드(`--native`)는 같은 런타임에서 같은 lowering된 프로그램을 실행하고, 차등 테스트와 코퍼스의 같은 케이스에서 실제 Nest와 일치하며, 아래의 차이는 두 방식 모두에 해당합니다. lowering이 표현할 수 없는 것은 두 방식 모두에서 `NU0011`로 실패합니다.
 
@@ -133,6 +135,15 @@ Nest 자신의 로거 줄(`[Nest] ... LOG`)은 차등 테스트의 `run.mjs`가 
 - **시작할 때 만들 수 없는 작업**(M17). 클래스가 두 모듈에서 제공돼 같은 이름의 작업이 두 개가 되면 Nest의 메시지로 시작이 실패하며, 바이너리가 실패한 시작을 출력하는 방식(Node의 소스 줄과 프레임 없이)으로 출력됩니다. Node의 ICU는 알지만 넣은 IANA 데이터베이스에는 없는 시간대(`PST`, `SystemV/*`, `+09:00`)나 정확히 IANA 이름이 아닌 프로세스 시간대(`TZ`, `/etc/localtime`)는, Node라면 작업을 실행할 곳에서 시간대를 지목하며 시작을 실패시킵니다. 다음 실행 시각을 찾지 못하는 cron 작업(cron은 현재 날짜가 든 오류로 알림)은 그렇다는 줄과 함께 다시 예약하지 않습니다. 빌드는 실행되지 않는 리터럴 표현식을 모두 거부합니다.
 - **@nestjs/throttler 6.6.0과 6.7.0은 타이머로 히트를 지웁니다**(M17). 바이너리는 모든 릴리스에서 6.7.1 이후처럼 만료 시각을 유지합니다. 히트는 정확히 `ttl` 밀리초 동안 세어지는데, 6.6.0과 6.7.0에서는 바쁜 이벤트 루프가 타이머를 늦게 실행하면 조금 더 오래 세어집니다. 창의 끝에서 그만큼 가까이 온 요청에서만 응답이 다릅니다.
 - **애플리케이션 자체의 로거와 ExceptionsZone의 항목.** 시작이 zone에서 끝나고 애플리케이션이 자기 로거를 설정했다면 Nest는 그 로거에 오류 객체를 넘깁니다. 바이너리는 그것을 재현하지 않는다는 줄과 자기 줄을 쓴 뒤 zone처럼 종료하거나 다시 throw합니다.
+
+M18부터(`main`에 있음, 0.13.0으로 배포 예정), 12.5.0 아래의 Nest 코어에 대해, 그리고 하나는 모든 릴리스에서:
+
+- **`@nestjs/common` 12.3.3 전, V8의 스택보다 깊게 중첩된 본문.** 거기서는 `ValidationPipe`가 요청 본문을 재귀로 훑어서, 약 10,000단계 중첩된 JSON 본문은 V8의 스택을 넘치고 Nest는 500으로 응답합니다. 바이너리는 모든 릴리스에서 12.3.3 이후처럼 훑습니다(대신 12.3.3 아래에서 `ValidationPipe`를 거부하면, 어떤 클라이언트도 보내지 않는 본문 때문에 12.0~12.3의 애플리케이션 대부분을 거부하게 됩니다).
+- **`@nestjs/common` 12.2.0 전, `Logger` 줄의 `e.stack`.** 거기서 Nest의 `ConsoleLogger`는 잡힌 오류의 스택을 스택으로 보지 않으면 컨텍스트나 메시지로, V8의 스택 프레임과 함께 출력하고(두 줄짜리 오류의 `Logger.error('static', e.stack)`), 내장 함수가 던진 `TypeError`의 한 줄짜리 스택을 스택으로 볼지는 V8의 첫 프레임에 달려 있습니다. 바이너리에는 둘 다 없으므로 그런 줄은 로그를 남기는 500으로 응답합니다(``nest-ultrafast does not support `e.stack` of a caught error as the context of a `Logger` line ...``). 애플리케이션이 만든 오류(`new TypeError('x')`)는 Nest가 읽는 대로 읽습니다.
+- **`@nestjs/core` 12.1.1 전, `listen()` 콜백에서 throw하는 애플리케이션 로거.** 거기서는 버퍼의 줄을 서버의 `listen()` 콜백에서 다시 출력하고, 애플리케이션 로거의 throw는 잡히지 않은 예외가 됩니다. 둘 다 상태 코드 1이지만 Node는 오류를 스택과 함께 출력하고 바이너리는 자기 줄을 씁니다.
+- **`@nestjs/common` 12.1.1 전의 `FATAL` 줄**은 Nest에서 `LOG`처럼 stdout으로 갑니다. 바이너리는 위와 같이 모든 로거 줄을 stderr에 씁니다.
+- **NU0009의 문구는 최신 릴리스의 것입니다.** 와이어링 오류의 문구가 바뀐 곳(`@nestjs/core` 12.1.0, 12.3.0)에서 빌드는 모든 릴리스에서 최신 문구로 보고합니다. 애플리케이션은 어느 릴리스에서도 시작하지 못합니다.
+- **컨트롤러나 라우트 경로 안의 `//`**(모든 릴리스). Nest는 `@Controller('a//b')`와 `@Get('c')`를 `/a//b/c`로 등록해서 `/a//b/c`에 응답하고 `/a/b/c`에는 404로 응답합니다. 바이너리는 `//`를 합쳐서 반대로 응답합니다. `@nestjs/core` 12.0.1부터 12.6.3까지 두 모드로 측정했고, 이후 마일스톤에서 고칩니다.
 
 ## Postgres와 TypeORM {#typeorm}
 

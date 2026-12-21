@@ -384,18 +384,26 @@ error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls w
   --> src/app.module.ts:13:81
 ```
 
-**설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략, `@nestjs/core` 줄은 `56d7118`의 범위).
+**설치된 버전.** 지원하는 각 패키지, 그 패키지가 실행하는 패키지, 그리고 Nest 코어는 차등 테스트한 버전부터 다음 메이저 전까지(0.x 패키지는 다음 마이너 전까지) 받아들입니다. 그 범위 안의 새 버전은 [drift 워크플로](./verification#the-drift-workflow)가 매일 차등 테스트합니다. 더 낮은 버전, 다음 메이저, 프리릴리스는 사용하는 곳에서 실패합니다. 패키지는 그 호출에서, Nest 코어(`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`)는 `NestFactory.create()`에서, class-validator와 class-transformer는 `new ValidationPipe()`에서(class-transformer는 `ClassSerializerInterceptor`에서도) 실패합니다. 범위는 [패키지](./packages#version-policy)와 [Nest 코어](./compatibility#what-the-behavior-is-compared-against)에 있습니다. 설치된 `package.json` 하나를 바꾼 테스트 앱들에서 나온 진단이며, 각각 그 앱의 유일한 오류입니다(`help` 줄은 생략, `@nestjs/core`와 express 줄은 M18인 `5a21bc4`의 범위).
 
 ```txt
 error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports >=12.1.1 <13.0.0
   --> src/app.module.ts:4:21
-error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.5.0 <13.0.0
+error[NU0010]: @nestjs/core 13.0.0 is installed; nest-ultrafast supports >=12.0.0 <13.0.0
   --> src/main.ts:5:21
-error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.3.0 <6.0.0
+error[NU0010]: @nestjs/core runs express 6.0.0, which nest-ultrafast does not reproduce: it supports express >=5.2.1 <6.0.0
   --> src/main.ts:5:21
 error[NU0010]: @nestjs/common runs class-validator 0.14.1, which nest-ultrafast does not reproduce: it supports class-validator >=0.15.1 <0.16.0
   --> src/main.ts:7:22
 ```
+
+**수정 전 릴리스.** 범위 안에서, 더 오래된 설치 릴리스가 다르게 응답하고 바이너리가 그 릴리스에 맞춰 재현하지 않는 형태는 두 릴리스와 수정을 지목하며 거부합니다(M16부터. 12.5.0 아래의 Nest 코어는 M18부터, `main`): `@nestjs/platform-express 12.4.2, before 12.5.0,` 같은 식입니다. 테스트 `crates/nest-ultrafast-cli/tests/floor_refusals.rs`에서 나온 진단입니다(패키지 버전을 12.4.2로 꾸밈).
+
+```txt
+error[NU0010]: `FileInterceptor()` of @nestjs/platform-express 12.4.2, before 12.5.0, answers file uploads with other error messages and limits (Nest's multer interceptors changed up to 12.5.0, and it runs multer 2.2.0 to 2.4.0 before 12.3.0), which nest-ultrafast does not reproduce: update @nestjs/platform-express to 12.5.0 or later
+```
+
+그런 릴리스 전부와 각각 바뀐 것: [표](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix).
 
 `@nestjs/observe`를 연결시킬 값은 빌드가 볼 수 없는 환경에서도 올 수 있습니다. `enabled: false`가 아니면, `OBSERVE_APP_KEY`나 `OBSERVE_APP_SECRET`에 키가 있거나 `OBSERVE_ENDPOINT`가 설정되어 있을 때 바이너리는 listen 전에 종료 상태 1로 멈춥니다(`nest-ultrafast: the environment configures @nestjs/observe to connect and send telemetry (appKey is taken from OBSERVE_APP_KEY, which is a key), ...`). 값은 출력하지 않습니다.
 

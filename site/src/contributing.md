@@ -94,7 +94,7 @@ CI runs these on every push to `main` and every pull request, except the ones ma
 cargo test --workspace                                      # unit + end-to-end tests (needs npm install)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-npm run difftest                                            # = node difftest/run.mjs: all 69 apps against real Nest, engine mode (builds the release engine first)
+npm run difftest                                            # = node difftest/run.mjs: all 70 apps against real Nest, engine mode (builds the release engine first)
 node difftest/run.mjs hello-world                           # one app
 node difftest/wiring.mjs                                    # NU0009 against Nest's startup errors
 node difftest/shutdown.mjs                                  # enableShutdownHooks() against Nest (Unix)

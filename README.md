@@ -40,6 +40,9 @@ the machine, the build attaches the app's program to it, and no Rust toolchain i
 upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
 adds a prefilled issue link to each unsupported diagnostic ([reporting](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic)). 0.12.0
 adds M17, `@nestjs/schedule` and `@nestjs/throttler` ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17)).
+On `main`, M18 accepts Nest core from 12.0.0, answering like each installed release or
+refusing the form naming both releases; it is to be released in 0.13.0
+([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m18)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
@@ -200,9 +203,9 @@ listed fails the build with a located diagnostic.
 
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-**12 pass `check`** at `8edcd0e`: 8 since M5, `11-swagger` and `19-auth-jwt` since M16
-(0.10.0), `29-file-upload` since M16b (0.11.0), and `27-scheduling` since M17 (0.12.0).
-The sample corpus itself (`corpus/results.json`) was not run again for M16, M16b or M17
+**12 pass `check`** at `3f9733b` (M18, as at `8edcd0e`): 8 since M5, `11-swagger` and
+`19-auth-jwt` since M16 (0.10.0), `29-file-upload` since M16b (0.11.0), and `27-scheduling`
+since M17 (0.12.0). The sample corpus itself (`corpus/results.json`) was not run again for M16 to M18
 and still records 8/39 build, 6 match, in both modes; the newer four run as difftest apps.
 
 | Sample | Status (engine and native) | Cases |
@@ -221,7 +224,10 @@ Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/n
 **0 of 42 build.** The real-app corpus pins 42 NestJS applications from GitHub by commit; 41
 were measured, all stop at `check` with located diagnostics, and 21 reach their modules. M17,
 re-measured at `8edcd0e`, took the 42 apps from 11,405 to 11,285 diagnostics (138 of 155
-schedule and throttler sites cleared, the rest precise refusals). Packages dominate: a median
+schedule and throttler sites cleared, the rest precise refusals); M18, measured at `3f9733b`,
+took them to 11,282: the four `@nestjs/core` version refusals of apps on Nest 12.0 to 12.4 are
+gone, and those apps stop for other reasons (report-daily at its Fastify adapter,
+currencyinfo at its lockfile's body-parser 2.3.0). Packages dominate: a median
 of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
 `@nestjs/terminus` in 11). Release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
@@ -245,7 +251,7 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [File uploads](https://junjuny0227.github.io/nest-ultrafast/features.html#file-uploads) | multer's interceptors and memory storage, `ParseFilePipe`; since 0.11.0, `FileTypeValidator` from the file's bytes |
 | [OpenAPI](https://junjuny0227.github.io/nest-ultrafast/features.html#swagger) | `@nestjs/swagger` decorators, `SwaggerModule.setup()` computed at build |
 | [Scheduled jobs and rate limiting](https://junjuny0227.github.io/nest-ultrafast/features.html#scheduling-and-rate-limiting) | since 0.12.0 (M17): `@Cron()` with time zones and DST, `@Interval()`, `@Timeout()`, `SchedulerRegistry`; `ThrottlerGuard`, named throttlers, `@Throttle()`, the 429 with its headers |
-| [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors |
+| [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors; on `main` since M18, Nest core from 12.0.0, each release's differences reproduced or refused |
 
 Every feature with its limits: [Supported features](https://junjuny0227.github.io/nest-ultrafast/features.html), also
 [release by release](https://junjuny0227.github.io/nest-ultrafast/features.html#milestone-by-milestone).
@@ -264,17 +270,19 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 | [`@nestjs/typeorm`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-typeorm) | `>=12.0.3 <13.0.0` (typeorm `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0`) |
 | [`@prisma/client`](https://junjuny0227.github.io/nest-ultrafast/packages.html#prisma-client) | `7.10.1` exactly, with `prisma` and `@prisma/adapter-pg` |
 | [`@nestjs/observe`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-observe) | `>=0.3.30 <0.4.0`, unconnected only |
-| [multer](https://junjuny0227.github.io/nest-ultrafast/packages.html#multer) via `@nestjs/platform-express` | `>=12.5.0 <13.0.0` (multer `>=2.5.0 <3.0.0`; since 0.11.0, file-type 22.3.0 exactly) |
+| [multer](https://junjuny0227.github.io/nest-ultrafast/packages.html#multer) via `@nestjs/platform-express` | `>=12.5.0 <13.0.0` (multer `>=2.5.0 <3.0.0`; since 0.11.0, file-type 22.3.0 exactly; refused below 12.5.0 since M18) |
 | [`helmet`](https://junjuny0227.github.io/nest-ultrafast/packages.html#helmet) | `>=8.0.0 <9.0.0` |
 | [`cookie-parser`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cookie-parser) | `>=1.4.7 <2.0.0` |
 | [`@nestjs/schedule`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-schedule) | `>=12.0.0 <13.0.0` (cron 4.4.0 exactly; M17, since 0.12.0) |
 | [`@nestjs/throttler`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-throttler) | `>=6.6.0 <7.0.0` (in-memory storage; M17, since 0.12.0) |
 
-Each package, each package it runs and Nest core (`>=12.5.0 <13.0.0`) accept the version
-they were difftested against up to the next major (0.x: the next minor); mime-types,
-mime-db, file-type, cron and Prisma stay exact. A daily drift workflow difftests the newest
-version in every range, its `floor` job the oldest; a release inside a range that answers
-differently is reproduced or refused naming both versions. Every other package fails the build (`NU0005`, or
+Each package, each package it runs and Nest core accept the version they were difftested
+against up to the next major (0.x: the next minor); mime-types, mime-db, file-type, cron and
+Prisma stay exact. Nest core is `>=12.5.0 <13.0.0` in 0.10.0 to 0.12.0 and, on `main` since
+M18 (to be released in 0.13.0), `>=12.0.0 <13.0.0` with express `>=5.2.1 <6.0.0`. A daily
+drift workflow difftests the newest version in every range, its `floor` job the oldest; a
+release inside a range that answers differently is reproduced or refused naming both
+versions ([every release before a fix](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). Every other package fails the build (`NU0005`, or
 `NU0010` for an unsupported version or option): [Packages](https://junjuny0227.github.io/nest-ultrafast/packages.html),
 [version policy](https://junjuny0227.github.io/nest-ultrafast/packages.html#version-policy).
 
@@ -294,21 +302,25 @@ differently is reproduced or refused naming both versions. Every other package f
   and cron's missed-deadline warnings depend on each machine's load.
 - Request-target bytes Node accepts and hyper refuses (a raw `<`, `>`, a backtick in the
   path, a `"` in the query) get an empty `400` instead of being routed.
+- `//` inside a controller or route path is collapsed, which Nest keeps, at every release.
+- Since M18 (on `main`), below Nest's fixes: bodies nested deeper than V8's stack (about
+  10,000 levels) before `@nestjs/common` 12.3.3 get the newer answer, not Nest's 500, and a
+  caught error's `e.stack` as a `Logger` line's context before 12.2.0 is refused at run time.
 
 Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ultrafast/compatibility.html).
 
 ### Differential test
 
-**69** apps written for it (the default `nest new` app and three official samples among
-them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4806/4806** cases (the
+**70** apps written for it (the default `nest new` app and three official samples among
+them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4847/4847** cases (the
 database apps also on every statement and the tables afterwards), **93/93** startup
 scenarios, **16/16** wiring errors, **3/3** shutdown signals, **6/6** Observe log checks,
 **11/11** application `Logger` runs and **3/3** scheduler scenarios, in engine mode and with
-`--native`, at `8edcd0e` (macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
-**496** tests. CI runs all of it on every push, plus an npm install without Rust (Linux,
+`--native`, at `5a21bc4` (M18; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
+**524** tests. CI runs all of it on every push, plus an npm install without Rust (Linux,
 macOS), the Docker example, a fresh `nest new` app daily, and a daily drift workflow with
-its `floor` job (Nest 12.5.0, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0,
-`@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
+its `floor` job (since M18 Nest core 12.0.1, which runs 12.0.0's JavaScript, common 12.0.0,
+express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
 
 ## Roadmap
 
@@ -324,10 +336,12 @@ its `floor` job (Nest 12.5.0, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.
 | M16 | 0.10.0 | the Nest layer of e-invoice-eu: `SwaggerModule.setup()` at build, floors 12.5.0 and swagger 12.1.2, ExceptionsZone, file uploads through multer |
 | M16b | 0.11.0 | file-type 22.3.0 ported, so `FileTypeValidator` reads the file's bytes |
 | M17 | 0.12.0 | `@nestjs/schedule` (cron and its time zones ported) and `@nestjs/throttler`, floors 12.0.0 and 6.6.0, sample `27-scheduling` |
+| M18 | on `main`, to be released in 0.13.0 | Nest core from 12.0.0: each release's differences (R1 to R13) reproduced like the installed release, file uploads below 12.5.0 and two other forms refused, the drift `floor` job at 12.0.1 |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
-official samples (12 pass `check`). M17b is jobs made at run time (`addCronJob()`, ...), then
-Nest core from 12.0.0. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
+official samples (12 pass `check`). M18 came before M17b because the owner asked on
+2026-12-18 for the whole 12.x major under the M16 floor rule; M17b, jobs made at run time
+(`addCronJob()`, ...), is next, then the engine-js go/no-go spike. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation
 
@@ -355,9 +369,11 @@ the TypeScript it understands to a program of its own ([JS-interop spike](https:
 **What happens to code it does not understand?** The build fails with a located `NUxxxx`
 diagnostic. It never emits a binary that silently differs.
 
-**Which versions?** Tested against NestJS 12.6.3 (and 12.6.2, and since M16 12.5.0) with
-`@nestjs/platform-express` on Express 5.3.0, TypeScript 6.0.3, class-validator 0.15.1 and
-class-transformer 0.5.1; NestJS `>=12.5.0 <13.0.0` is accepted. CI runs on Node.js 22.24.0.
+**Which versions?** Tested against NestJS 12.6.3 (and 12.6.2, since M16 12.5.0, and since
+M18 every release from 12.0.0 that changed what the subset does) with `@nestjs/platform-express`
+on Express 5.3.0 (5.2.1 below 12.2.0), TypeScript 6.0.3, class-validator 0.15.1 and
+class-transformer 0.5.1; NestJS `>=12.5.0 <13.0.0` is accepted in 0.12.0, `>=12.0.0 <13.0.0`
+on `main` (M18, to be released in 0.13.0). CI runs on Node.js 22.24.0.
 
 **Do I need Rust?** No. Only `--native` builds need cargo, and a checkout.
 
