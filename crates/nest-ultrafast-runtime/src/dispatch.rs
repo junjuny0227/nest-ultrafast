@@ -30,6 +30,9 @@ pub(crate) enum NotFound {
     /// `finalhandler`.
     Prefixed {
         prefix: PathPattern,
+        /// The prefix as the application wrote it, when that is not `prefix`: where
+        /// `@nestjs/platform-express` before 12.0.2 mounts the handler instead.
+        written: Option<PathPattern>,
         excluded: Vec<PathPattern>,
     },
 }
@@ -430,9 +433,12 @@ pub(crate) fn start(
         );
     }
 
-    if let NotFound::Prefixed { prefix, excluded } = not_found
-        && !prefix.matches_start(path)
-        && !excluded.iter().any(|route| route.matches(path))
+    if let NotFound::Prefixed {
+        prefix,
+        written,
+        excluded,
+    } = not_found
+        && !nest_answers_not_found(prefix, written.as_ref(), excluded, path)
     {
         // Router 2 answers an `OPTIONS` request its stack left unanswered with the
         // methods of the routes whose path matched (`setup()`'s, outside the prefix).
@@ -472,6 +478,27 @@ pub(crate) fn start(
         &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
     );
     (Dispatched::Ready(reply), set_by_cors)
+}
+
+/// Whether Nest's not-found handler is mounted where Express looks for `path` under
+/// `app.setGlobalPrefix()`, as the installed `@nestjs/platform-express` mounts it:
+/// - before 12.0.2 at the prefix as written (`app.use('api', ...)` never matches), from
+///   12.0.2 at the normalized prefix;
+/// - from 12.1.3 (with `@nestjs/core` 12.1.3, which passes the list) also on each
+///   excluded route's path; before, nowhere there.
+fn nest_answers_not_found(
+    prefix: &PathPattern,
+    written: Option<&PathPattern>,
+    excluded: &[PathPattern],
+    path: &str,
+) -> bool {
+    let releases = crate::releases::get();
+    let mount = match written {
+        Some(written) if !releases.prefix_not_found => written,
+        _ => prefix,
+    };
+    mount.matches_start(path)
+        || (releases.excluded_not_found && excluded.iter().any(|route| route.matches(path)))
 }
 
 /// A body parser's error as `next(err)` passes it: Nest maps it to `thrown`.
@@ -691,6 +718,59 @@ mod tests {
         assert_eq!(
             body(&out),
             r#"{"message":"Cannot POST /?x=1","error":"Not Found","statusCode":404}"#
+        );
+    }
+
+    /// R1 and R2: who answers an unmatched request under `setGlobalPrefix('api', {
+    /// exclude: ['health'] })` (written without a leading slash), per release.
+    #[test]
+    fn prefix_not_found_follows_the_installed_release() {
+        use crate::releases::{self, Releases};
+        let not_found = crate::app::App::new(crate::app::Port::fixed(0))
+            .global_prefix_written("api/", "/api", &["/health"])
+            .not_found;
+        let answer = |record: Releases, method: &str, url: &str| {
+            releases::with(record, || {
+                let out = dispatch(&routes(), &[], &not_found, &request(method, url), b"");
+                let kind = if body(&out).starts_with("<!DOCTYPE html>") {
+                    "express"
+                } else {
+                    "nest"
+                };
+                (out.status, kind)
+            })
+        };
+        let latest = Releases::LATEST;
+        let before_1213 = Releases {
+            excluded_not_found: false,
+            ..latest
+        };
+        let before_1202 = Releases {
+            prefix_not_found: false,
+            ..before_1213
+        };
+        for (url, method) in [("/api/nope", "GET"), ("/api", "GET"), ("/API/x/", "POST")] {
+            assert_eq!(answer(latest, method, url), (404, "nest"), "{url}");
+            assert_eq!(answer(before_1213, method, url), (404, "nest"), "{url}");
+            assert_eq!(answer(before_1202, method, url), (404, "express"), "{url}");
+        }
+        assert_eq!(answer(latest, "DELETE", "/health"), (404, "nest"));
+        assert_eq!(answer(before_1213, "DELETE", "/health"), (404, "express"));
+        assert_eq!(answer(before_1202, "DELETE", "/health"), (404, "express"));
+        for record in [latest, before_1213, before_1202] {
+            assert_eq!(answer(record, "GET", "/nope"), (404, "express"));
+            assert_eq!(answer(record, "GET", "/"), (200, "nest"));
+        }
+        // A prefix written with a leading slash is mounted the same way by every release.
+        let slashed = crate::app::App::new(crate::app::Port::fixed(0))
+            .global_prefix_written("/api/", "/api", &[])
+            .not_found;
+        let out = releases::with(before_1202, || {
+            dispatch(&routes(), &[], &slashed, &request("GET", "/api/nope"), b"")
+        });
+        assert_eq!(
+            body(&out),
+            r#"{"message":"Cannot GET /api/nope","error":"Not Found","statusCode":404}"#
         );
     }
 

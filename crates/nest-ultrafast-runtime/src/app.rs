@@ -402,14 +402,30 @@ impl App {
     /// answers under `prefix` (normalized: a leading slash, no trailing one) and on the
     /// `excluded` routes' paths, Express everywhere else. The routes' own paths already
     /// carry the prefix.
-    pub fn global_prefix(mut self, prefix: &str, excluded: &[&str]) -> Self {
+    pub fn global_prefix(self, prefix: &str, excluded: &[&str]) -> Self {
+        self.global_prefix_written(prefix, prefix, excluded)
+    }
+
+    /// [`App::global_prefix`] with the prefix as the application wrote it (`'api'`,
+    /// `'api/v1/'`): `@nestjs/platform-express` before 12.0.2 mounts Nest's not-found
+    /// handler at `written` itself, with Express's `app.use(written, router)`, which never
+    /// matches a path when `written` has no leading slash
+    /// ([`crate::releases::Releases::prefix_not_found`]).
+    pub fn global_prefix_written(mut self, written: &str, prefix: &str, excluded: &[&str]) -> Self {
         let parse = |path: &str| {
             PathPattern::parse(path).unwrap_or_else(|error| {
                 panic!("the translator only emits valid paths ({path:?}: {error})")
             })
         };
+        // Router 2's `loosen()`: `app.use()` matches its path without trailing slashes.
+        let loosened = if written == "/" {
+            written
+        } else {
+            written.trim_end_matches('/')
+        };
         self.not_found = NotFound::Prefixed {
             prefix: parse(prefix),
+            written: (written != prefix).then(|| parse(loosened)),
             excluded: excluded.iter().map(|path| parse(path)).collect(),
         };
         self

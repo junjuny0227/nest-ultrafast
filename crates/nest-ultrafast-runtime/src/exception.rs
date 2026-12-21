@@ -172,6 +172,9 @@ impl Thrown {
     ///   HttpException.extractDescriptionAndOptionsFrom(descriptionOrOptions);
     /// super(HttpException.createBody(objectOrError, description, 400, options?.errorCode), 400, options);
     /// ```
+    ///
+    /// Before `@nestjs/common` 12.0.2 the body leaves `errorCode` out
+    /// ([`crate::releases::Releases::builtin_error_code`]); the exception keeps it.
     pub fn builtin(status: u16, default_description: &str, args: &[Value]) -> Thrown {
         let object_or_error = args.first().cloned().unwrap_or(Value::Undefined);
         let description_or_options = args.get(1).cloned().unwrap_or(Value::Undefined);
@@ -201,7 +204,11 @@ impl Thrown {
                 (description, Some(other.clone()))
             }
         };
-        let error_code = options.as_ref().and_then(error_code);
+        // `@nestjs/common` before 12.0.2 calls `createBody()` without the error code.
+        let error_code = options
+            .as_ref()
+            .filter(|_| crate::releases::get().builtin_error_code)
+            .and_then(error_code);
         let response = create_body(object_or_error, description, status, error_code);
         // `HttpException` keeps `options.errorCode` as well, for a response that is not an
         // object.
@@ -694,6 +701,44 @@ fn create_body(arg0: Value, arg1: Value, status: u16, error_code: Option<Value>)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// R3: before `@nestjs/common` 12.0.2 the built-in subclasses leave `errorCode` out
+    /// of the body (`HttpException` itself and the exception's own field keep it).
+    #[test]
+    fn builtin_error_code_follows_the_installed_release() {
+        use crate::releases::{self, Releases};
+        let thrown = |status: u16, description: &str| {
+            let options = Value::object(vec![("errorCode", Value::str("E_GONE"))]);
+            Thrown::builtin(status, description, &[Value::str("gone"), options]).describe()
+        };
+        let old = Releases {
+            builtin_error_code: false,
+            ..Releases::LATEST
+        };
+        assert_eq!(
+            thrown(404, "Not Found"),
+            r#"404 {"message":"gone","error":"Not Found","statusCode":404,"errorCode":"E_GONE"}"#
+        );
+        assert_eq!(
+            releases::with(old, || thrown(404, "Not Found")),
+            r#"404 {"message":"gone","error":"Not Found","statusCode":404}"#
+        );
+        for status in [
+            400, 401, 403, 404, 405, 406, 408, 409, 410, 412, 413, 415, 418, 421, 422, 500, 501,
+            502, 503, 504, 505,
+        ] {
+            assert_ne!(builtin_class(status), "HttpException", "{status}");
+            let body = releases::with(old, || thrown(status, "D"));
+            assert!(!body.contains("errorCode"), "{body}");
+            assert!(thrown(status, "D").contains(r#""errorCode":"E_GONE""#));
+        }
+        let http = || {
+            let options = Value::object(vec![("errorCode", Value::str("E1"))]);
+            let response = Value::object(vec![("a", Value::Number(1.0))]);
+            Thrown::http_exception(response, 400, Some(&options)).describe()
+        };
+        assert_eq!(releases::with(old, http), http());
+    }
 
     #[test]
     fn builtin_exception_bodies() {

@@ -272,7 +272,9 @@ async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) 
         js::await_value(Value::Undefined).await?;
         return Err(exception(&options, failures));
     }
-    if ctor_not_equal && dto.has_rules() {
+    // `@nestjs/common` 12.2.0 added this check together with R9's change, so the R9
+    // switch tells whether the installed release has it (U1).
+    if ctor_not_equal && dto.has_rules() && crate::releases::get().strip_falsy_constructor {
         // `await this.hasValidationRules(metatype)`
         js::await_value(Value::Undefined).await?;
         js::await_value(Value::Undefined).await?;
@@ -325,7 +327,9 @@ fn transform_primitive(value: Value, metadata: &ArgumentMetadata) -> Outcome {
 }
 
 /// `stripProtoKeys`: deletes own `__proto__`, `prototype` and `constructor` keys from
-/// every object in the value.
+/// every object in the value. Before `@nestjs/common` 12.2.0 it deletes `constructor`
+/// only when `value.constructor` is truthy, so an own `constructor` with a falsy value
+/// (`0`, `""`, `false`, `null`) stays ([`crate::releases::Releases::strip_falsy_constructor`]).
 fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
     let Some(address) = value.address() else {
         return;
@@ -344,8 +348,18 @@ fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
         Value::Object(object) => {
             let children: Vec<Value> = {
                 let mut object = object.borrow();
-                for key in ["__proto__", "prototype", "constructor"] {
+                for key in ["__proto__", "prototype"] {
                     object.remove(&JsString::from(key));
+                }
+                let constructor = JsString::from("constructor");
+                // Without an own `constructor`, `value.constructor` is the prototype's
+                // (truthy) and the `delete` removes nothing either way.
+                let kept = !crate::releases::get().strip_falsy_constructor
+                    && object
+                        .get(&constructor)
+                        .is_some_and(|value| !value.truthy());
+                if !kept {
+                    object.remove(&constructor);
                 }
                 object.entries().map(|(_, v)| v.clone()).collect()
             };
@@ -360,7 +374,8 @@ fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
 /// class-transformer's `plainToInstance(Dto, value)`: `new Dto()` (which defines the
 /// class's fields, as `undefined`, when it defines fields) with the value's own
 /// properties assigned (nested objects and arrays copied); an array becomes an array of
-/// instances; a primitive stays as it is.
+/// instances; a primitive stays as it is. Keys `__proto__` and `constructor` are never
+/// copied (left only by `stripProtoKeys` before `@nestjs/common` 12.2.0).
 fn plain_to_instance(dto: &Dto, value: &Value) -> Value {
     match value {
         Value::Object(object) => {
@@ -371,7 +386,9 @@ fn plain_to_instance(dto: &Dto, value: &Value) -> Value {
                 }
             }
             for (key, item) in object.borrow().entries() {
-                instance.set(key.clone(), copy(item));
+                if !skipped(key) {
+                    instance.set(key.clone(), copy(item));
+                }
             }
             Value::from_object(instance)
         }
@@ -394,7 +411,9 @@ fn copy(value: &Value) -> Value {
         Value::Object(object) => {
             let mut out = Object::new();
             for (key, item) in object.borrow().entries() {
-                out.set(key.clone(), copy(item));
+                if !skipped(key) {
+                    out.set(key.clone(), copy(item));
+                }
             }
             Value::from_object(out)
         }
@@ -404,6 +423,12 @@ fn copy(value: &Value) -> Value {
         }
         other => other.clone(),
     }
+}
+
+/// class-transformer's key loop: `if (key === '__proto__' || key === 'constructor')
+/// continue;`
+fn skipped(key: &JsString) -> bool {
+    key.eq_str("__proto__") || key.eq_str("constructor")
 }
 
 /// `classToPlain(entity)`
@@ -582,6 +607,112 @@ mod tests {
             run(disabled, r#""x""#),
             r#"400 {"message":"Bad Request","statusCode":400}"#
         );
+    }
+
+    /// R9: before `@nestjs/common` 12.2.0 a falsy own `constructor` survives
+    /// `stripProtoKeys` (and comes back with the value), though class-transformer
+    /// never copies it into the instance.
+    #[test]
+    fn falsy_constructor_follows_the_installed_release() {
+        use crate::releases::{self, Releases};
+        let old = Releases {
+            strip_falsy_constructor: false,
+            ..Releases::LATEST
+        };
+        for (body, kept) in [
+            (r#"{"name":"x","age":1,"constructor":0}"#, true),
+            (r#"{"name":"x","age":1,"constructor":null}"#, true),
+            (r#"{"name":"x","age":1,"constructor":false}"#, true),
+            (r#"{"name":"x","age":1,"constructor":""}"#, true),
+            (r#"{"name":"x","age":1,"constructor":-0}"#, true),
+            (r#"{"name":"x","age":1,"constructor":1}"#, false),
+            (r#"{"name":"x","age":1,"constructor":"a"}"#, false),
+            (r#"{"name":"x","age":1,"constructor":{}}"#, false),
+            (r#"{"name":"x","age":1,"constructor":[]}"#, false),
+        ] {
+            let latest = run(Options::default(), body);
+            assert_eq!(latest, r#"{"name":"x","age":1}"#, "{body}");
+            let before = releases::with(old, || run(Options::default(), body));
+            if kept {
+                assert!(before.contains(r#""constructor""#), "{body}: {before}");
+            } else {
+                assert_eq!(before, latest, "{body}");
+            }
+        }
+        // Nested objects the same; objects inside arrays the same.
+        let nested = r#"{"name":"x","age":1,"o":{"constructor":0,"k":[{"constructor":""}]}}"#;
+        assert_eq!(
+            releases::with(old, || run(Options::default(), nested)),
+            r#"{"name":"x","age":1,"o":{"constructor":0,"k":[{"constructor":""}]}}"#
+        );
+        assert_eq!(
+            run(Options::default(), nested),
+            r#"{"name":"x","age":1,"o":{"k":[{}]}}"#
+        );
+        // What comes back through class-transformer has no `constructor` either way.
+        for options in [
+            Options {
+                transform: true,
+                ..Options::default()
+            },
+            Options {
+                whitelist: Some(true),
+                ..Options::default()
+            },
+            Options {
+                whitelist: Some(true),
+                forbid_non_whitelisted: Some(true),
+                ..Options::default()
+            },
+        ] {
+            let body = r#"{"name":"x","age":1,"constructor":0}"#;
+            assert_eq!(
+                releases::with(old, || run(options, body)),
+                run(options, body)
+            );
+            assert!(!run(options, body).contains("constructor"));
+        }
+    }
+
+    /// U1: `@nestjs/common` 12.2.0 answers an array or a primitive given to a DTO that
+    /// has rules with "object is expected", even when the stand-in passed them.
+    #[test]
+    fn object_expected_follows_the_installed_release() {
+        use crate::releases::{self, Releases};
+        let optional = Arc::new(Dto {
+            name: "OptionalDto",
+            define_fields: false,
+            properties: vec![("nick", vec![Rule::IsString, Rule::IsOptional])],
+        });
+        let run = |body: &str| {
+            let _realm = crate::realm::enter();
+            let value = json::parse(&JsString::from(body)).unwrap();
+            let metadata = ArgumentMetadata {
+                param_type: ParamType::Body,
+                data: None,
+                metatype: Metatype::Class(Arc::clone(&optional)),
+            };
+            let out = (validation_pipe(Options::default()))(value, &metadata).unwrap();
+            js::run_microtasks();
+            let Value::Promise(out) = out else { panic!() };
+            match out.result().unwrap() {
+                Ok(v) => json::stringify(&v).unwrap().unwrap().to_string_lossy(),
+                Err(thrown) => thrown.describe(),
+            }
+        };
+        let old = Releases {
+            strip_falsy_constructor: false,
+            ..Releases::LATEST
+        };
+        for body in ["[]", "[1]", r#""x""#, "1", "true"] {
+            assert_eq!(
+                run(body),
+                r#"400 {"message":["Validation failed (object is expected)"],"error":"Bad Request","statusCode":400}"#,
+                "{body}"
+            );
+            assert_eq!(releases::with(old, || run(body)), body);
+        }
+        assert_eq!(run(r#"{"nick":"x"}"#), r#"{"nick":"x"}"#);
     }
 
     #[test]
