@@ -405,7 +405,7 @@ fn schedule_and_throttler_data_have_one_shape() {
     use packages::{
         read,
         schedule::{Data, Job, Kind, Options, Zone},
-        throttler::{Guard, Release},
+        throttler::Storage,
         write,
     };
     let data = Data {
@@ -454,17 +454,10 @@ fn schedule_and_throttler_data_have_one_shape() {
     extra["jobs"][0]["kind"]["runOnInit"] = true.into();
     let error = read::<Data>(&extra, "the jobs").unwrap_err();
     assert!(error.contains("runOnInit"), "{error}");
-    let guard = Guard {
-        release: Release {
-            from_6_7_0: true,
-            from_6_7_1: true,
-            from_6_8_0: false,
-        },
+    let storage = Storage {
+        reset_before_hit: true,
     };
-    let json = write(&guard);
-    assert_eq!(
-        json,
-        serde_json::json!({ "release": { "from670": true, "from671": true, "from680": false } })
-    );
-    assert_eq!(read::<Guard>(&json, "the guard").unwrap(), guard);
+    let json = write(&storage);
+    assert_eq!(json, serde_json::json!({ "resetBeforeHit": true }));
+    assert_eq!(read::<Storage>(&json, "the storage").unwrap(), storage);
 }

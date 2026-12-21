@@ -28,8 +28,10 @@
 //! - [`passport`]: `@nestjs/passport` 12.0.2 on passport 0.7.0 with passport-jwt 4.0.1
 //!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
 //!   reached through [`call`].
-//! - [`schedule`] and [`throttler`]: `@nestjs/schedule` 12.x and `@nestjs/throttler`
-//!   6.6 to 6.8 (M17), not supported yet: their stubs refuse.
+//! - [`schedule`]: `@nestjs/schedule` 12.x (M17), not supported yet: its stubs refuse.
+//! - [`throttler`]: `@nestjs/throttler` 6.6.0 to 6.8.x (`ThrottlerModule.forRoot()`/
+//!   `forRootAsync()`, `ThrottlerGuard` and classes that extend it, the in-memory
+//!   storage, `ThrottlerException`), reached through [`call`] and the storage's methods.
 //! - [`typeorm`]: `@nestjs/typeorm` 12.0.3 on TypeORM 1.1.3 or 0.3.31 and node-pg 8.23.1
 //!   (`TypeOrmModule.forRoot()`/`forRootAsync()` on Postgres, `DataSource.query()`,
 //!   entities, `forFeature()` repositories and their find methods, the find operators
@@ -69,6 +71,9 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         "passport.authenticate" => passport::authenticate(args),
         other if other.starts_with("config.") => config::call(&other["config.".len()..], args),
         other if other.starts_with("typeorm.") => typeorm::call(&other["typeorm.".len()..], args),
+        other if other.starts_with("throttler.") => {
+            throttler::call(&other["throttler.".len()..], args)
+        }
         #[cfg(feature = "prisma")]
         other if other.starts_with("prisma.") => prisma::call(&other["prisma.".len()..], args),
         other => Err(Thrown::unsupported(format!(

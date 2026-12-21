@@ -478,12 +478,14 @@ pub mod throttler {
     /// The token of the module's options (`THROTTLER:MODULE_OPTIONS`,
     /// `@InjectThrottlerOptions()`).
     pub const OPTIONS: &str = "THROTTLER:MODULE_OPTIONS";
-    /// The token of the storage (`@InjectThrottlerStorage()`): the in-memory
-    /// [`STORAGE_SERVICE`], the only storage nest-ultrafast reproduces.
+    /// The token of the storage (a `Symbol('ThrottlerStorage')` in the package, which
+    /// `ThrottlerGuard` injects): the in-memory [`STORAGE_SERVICE`], the only storage
+    /// nest-ultrafast reproduces.
     pub const STORAGE: &str = "ThrottlerStorage";
-    /// `ThrottlerStorageService`: its factory has no data ([`super::no_data`]).
+    /// `ThrottlerStorageService`: its factory data is [`Storage`].
     pub const STORAGE_SERVICE: &str = "ThrottlerStorageService";
-    /// `ThrottlerGuard`: its factory data is [`Guard`].
+    /// `ThrottlerGuard`: an application class of the frontend's (its `canActivate` and
+    /// the methods it calls are code the frontend writes), never a package class here.
     pub const GUARD: &str = "ThrottlerGuard";
 
     /// The metadata keys `@Throttle()` and `@SkipThrottle()` write on a class or route
@@ -495,67 +497,12 @@ pub mod throttler {
     pub const KEY_GENERATOR: &str = "THROTTLER:KEY_GENERATOR";
     pub const SKIP: &str = "THROTTLER:SKIP";
 
-    /// The factory of a [`GUARD`] class, or of an application class that extends it.
+    /// The factory of the [`STORAGE_SERVICE`] of one `ThrottlerModule`.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
     #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub struct Guard {
-        pub release: Release,
-    }
-
-    /// Which differences of the installed release apply
-    /// (frontend/lib/versions.mjs `MODELLED_IN`).
-    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-    pub struct Release {
-        /// 6.7.0 or later: the default tracker is `normalizeIp(req.ip, prefix)`.
-        #[serde(rename = "from670")]
-        pub from_6_7_0: bool,
-        /// 6.7.1 or later: values go through `toNumber`, fallbacks are `??`.
-        #[serde(rename = "from671")]
-        pub from_6_7_1: bool,
-        /// 6.8.0 or later: an expired block is reset before the hit is recorded.
-        #[serde(rename = "from680")]
-        pub from_6_8_0: bool,
-    }
-
-    /// `ThrottlerModule.forRoot()`'s options read at build time: the array form, or the
-    /// object form's `throttlers` with its common options.
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub struct Options {
-        pub throttlers: Vec<Throttler>,
-        /// The object form's options every throttler falls back to.
-        pub common: Common,
-        /// `errorMessage` as a string.
-        pub error_message: Option<String>,
-        pub ipv6_subnet_prefix: Option<f64>,
-    }
-
-    /// One throttler. Numbers are milliseconds where they are times.
-    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub struct Throttler {
-        /// `'default'` when absent.
-        pub name: Option<String>,
-        pub limit: f64,
-        pub ttl: f64,
-        /// `ttl` when absent.
-        pub block_duration: Option<f64>,
-        pub common: Common,
-    }
-
-    /// The options a throttler or the object form may carry as literals.
-    #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub struct Common {
-        pub ignore_user_agents: Option<Vec<Pattern>>,
-        pub set_headers: Option<bool>,
-    }
-
-    /// A regular expression literal.
-    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    pub struct Pattern {
-        pub source: String,
-        pub flags: String,
+    pub struct Storage {
+        /// 6.8.0 or later: an expired block is lifted before the hit is recorded
+        /// (`MODELLED_IN.throttlerBlockOrder`); after it before.
+        pub reset_before_hit: bool,
     }
 }

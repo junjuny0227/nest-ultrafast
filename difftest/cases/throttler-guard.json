@@ -1,0 +1,18 @@
+[
+  {"name": "getTracker override: client alice, 1st request", "method": "GET", "path": "/clients/a", "headers": {"x-client": "alice"}},
+  {"name": "generateKey override (one key across routes): alice on another route, 2nd request", "method": "GET", "path": "/clients/b", "headers": {"x-client": "alice"}},
+  {"name": "alice 3rd request anywhere: 429 from the inherited throwThrottlingException with getErrorMessage", "method": "GET", "path": "/clients/a", "headers": {"x-client": "alice"}},
+  {"name": "a route with a higher limit shares the key but compares its own limit", "method": "GET", "path": "/clients/roomy", "headers": {"x-client": "alice"}},
+  {"name": "another client has its own count", "method": "GET", "path": "/clients/a", "headers": {"x-client": "bob"}},
+  {"name": "canActivate override: x-api-key internal bypasses the throttler", "method": "GET", "path": "/clients/a", "headers": {"x-client": "alice", "x-api-key": "internal"}},
+  {"name": "without a client header: super.getTracker (the IP)", "method": "GET", "path": "/clients/b"},
+  {"name": "IP, 2nd request", "method": "GET", "path": "/clients/b"},
+  {"name": "IP, 3rd request: 429", "method": "GET", "path": "/clients/b"},
+  {"name": "throwThrottlingException override throwing an HttpException (418): request 1", "method": "GET", "path": "/clients/a", "headers": {"x-client": "teapot"}},
+  {"name": "throwThrottlingException override throwing an HttpException (418): request 2", "method": "GET", "path": "/clients/a", "headers": {"x-client": "teapot"}},
+  {"name": "throwThrottlingException override throwing an HttpException (418): request 3", "method": "GET", "path": "/clients/a", "headers": {"x-client": "teapot"}},
+  {"name": "throwThrottlingException override that does not throw: the request passes, request 1", "method": "GET", "path": "/clients/a", "headers": {"x-client": "lenient"}},
+  {"name": "throwThrottlingException override that does not throw: the request passes, request 2", "method": "GET", "path": "/clients/a", "headers": {"x-client": "lenient"}},
+  {"name": "throwThrottlingException override that does not throw: the request passes, request 3", "method": "GET", "path": "/clients/a", "headers": {"x-client": "lenient"}},
+  {"name": "5 concurrent requests on a limit of 3: three 200 numbered by the guard's order, two 429", "method": "GET", "path": "/shared/burst", "headers": {"x-client": "burst"}, "concurrent": 5}
+]

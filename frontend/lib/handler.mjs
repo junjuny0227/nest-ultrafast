@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageTaggedTemplate, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 
 /**
@@ -1649,6 +1649,18 @@ class Compiler {
     // `throw e` of a caught error: the same error again.
     const caught = ts.isIdentifier(thrown) ? this.localOf(thrown) : null;
     if (caught?.kind === 'caught') return { kind: 'rethrow', value: { kind: 'local', name: caught.name } };
+    // An error class of a registered package (`new ThrottlerException(message)`): what
+    // its runtime support makes of the arguments, thrown.
+    const throwable = ts.isNewExpression(thrown) && ts.isIdentifier(thrown.expression) ? packageThrowable(this.checker, thrown.expression) : undefined;
+    if (throwable?.problem) throw new Unsupported(thrown.expression, throwable.problem, throwable.help, Code.PACKAGE);
+    if (throwable) {
+      const args = [...(thrown.arguments ?? [])];
+      for (const arg of args) {
+        if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported');
+      }
+      if (args.length > throwable.arguments) throw new Unsupported(args[throwable.arguments], `\`new ${throwable.name}()\` takes at most ${throwable.arguments} argument${throwable.arguments === 1 ? '' : 's'} here`);
+      return { kind: 'rethrow', value: { kind: 'package', function: throwable.function, args: args.map((arg) => this.expression(arg)) } };
+    }
     if (ts.isNewExpression(thrown) && ts.isIdentifier(thrown.expression) && this.isErrorClass(thrown.expression)) return this.throwNew(thrown);
     if (!ts.isNewExpression(thrown) || !ts.isIdentifier(thrown.expression)) {
       throw new Unsupported(node.expression, 'only `throw new <HttpException class>(...)`, `throw new Error(message)` and `throw e` of a caught error are supported yet', THROW_HELP);

@@ -341,6 +341,7 @@ pub(crate) fn start(
                 .with_route(route.status, &route.headers)
                 .adopt(express.as_deref()),
         );
+        input.know_self();
         // From the guards to `res.json`, and through every microtask the handler
         // causes, Node runs the request without another request's code in between.
         let _realm = realm::enter();

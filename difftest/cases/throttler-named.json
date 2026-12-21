@@ -1,0 +1,21 @@
+[
+  {"name": "APP_GUARD and @UseGuards: both count, long and short headers (2 hits each)", "method": "GET", "path": "/named/twice"},
+  {"name": "second request: short over its limit of 2: 429 Slow down, Retry-After-short, long headers kept", "method": "GET", "path": "/named/twice"},
+  {"name": "still blocked by short", "method": "GET", "path": "/named/twice"},
+  {"name": "only short counts (@SkipThrottle long and quiet on the handler): request 1", "method": "GET", "path": "/named/short"},
+  {"name": "only short counts (@SkipThrottle long and quiet on the handler): request 2", "method": "GET", "path": "/named/short"},
+  {"name": "only short counts (@SkipThrottle long and quiet on the handler): request 3", "method": "GET", "path": "/named/short"},
+  {"name": "long limit 1, the guard twice: the second run's long blocks; the 429 keeps the headers both runs set before the throw, Retry-After-long", "method": "GET", "path": "/named/kept"},
+  {"name": "still blocked by long", "method": "GET", "path": "/named/kept"},
+  {"name": "@Throttle per name: long 5, short 4 with blockDuration 30 s: request 1", "method": "GET", "path": "/named/raised"},
+  {"name": "@Throttle per name: long 5, short 4 with blockDuration 30 s: request 2", "method": "GET", "path": "/named/raised"},
+  {"name": "@Throttle per name: long 5, short 4 with blockDuration 30 s: request 3", "method": "GET", "path": "/named/raised"},
+  {"name": "@Throttle per name: long 5, short 4 with blockDuration 30 s: request 4", "method": "GET", "path": "/named/raised"},
+  {"name": "@Throttle per name: long 5, short 4 with blockDuration 30 s: request 5", "method": "GET", "path": "/named/raised"},
+  {"name": "only long: request 1 of 3", "method": "GET", "path": "/long-only"},
+  {"name": "only long: request 2 of 3", "method": "GET", "path": "/long-only"},
+  {"name": "only long: request 3 of 3", "method": "GET", "path": "/long-only"},
+  {"name": "only long: request 4 of 3", "method": "GET", "path": "/long-only"},
+  {"name": "quiet (setHeaders false): first request, no headers", "method": "GET", "path": "/quiet"},
+  {"name": "quiet over its limit: 429 without Retry-After", "method": "GET", "path": "/quiet"}
+]

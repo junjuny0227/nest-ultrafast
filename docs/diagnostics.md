@@ -2997,3 +2997,13 @@ the source code does not show it:
   Express reads with Node's legacy `url.parse()` (one containing `#` or a space, or one
   not starting with `/`) answers a 500 the same way. A `redirect('')` writes no
   `express deprecated` warning to stderr.
+- **@nestjs/throttler counts with expiry times, not timers** (M17). The package's
+  in-memory `ThrottlerStorageService` drops a hit when its `ttl` ends: 6.6.0 with one
+  `setTimeout` per hit, 6.7.0 and later by its expiry time, checked on the next hit, with
+  an unref'd sweep every 60 s that only frees memory. The binary keeps expiry times as
+  6.7.0 and later do, at every release: a hit counts for exactly `ttl` milliseconds,
+  where under 6.6.0 a busy event loop runs the timer late and the hit counts a little
+  longer. The answers (`X-RateLimit-*`, `Retry-After`, 429) are the same for requests
+  that do not land within that delay of a window's end. Measured with the
+  throttler, throttler-named and throttler-guard difftest apps at 6.6.0, 6.7.0, 6.7.1
+  and 6.8.0 in both modes.

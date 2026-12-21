@@ -955,6 +955,9 @@ class AppReader {
       }
       params.push([resolveSymbol(this.checker, parameter.name), dep.ir.name, dep.usage === 'object' && !dep.logger ? 'dependency' : 'depValue']);
     }
+    // A package's base class whose constructor Nest injects into (`ThrottlerGuard`): the
+    // class inherits it when no class of the chain has a constructor.
+    if (!runs && owner.base?.deps) deps.push(...owner.base.deps(bag.source(declaration.name)));
     for (const c of chain) {
       if (c === runs || !constructorOf(c)) continue;
       for (const parameter of constructorOf(c).parameters) {
@@ -1181,7 +1184,8 @@ class AppReader {
     }
     const metadata = this.metadataDecorator(decorator, where);
     if (metadata === false) return false;
-    if (metadata) target.metadata.push(metadata);
+    if (Array.isArray(metadata)) target.metadata.push(...metadata);
+    else if (metadata) target.metadata.push(metadata);
     return true;
   }
 
@@ -1197,6 +1201,8 @@ class AppReader {
     if (exported === null) return null;
     // `@ApiTags()`: metadata nothing reads while the application runs, checked where it is.
     if (exported?.inert) return null;
+    // A helper that writes several keys (`@Throttle()`: one per option and throttler).
+    if (exported && Array.isArray(exported.metadata)) return exported.metadata.map((entry) => ({ key: { kind: 'string', value: entry.key }, value: literalExpression(entry.value) }));
     if (exported) return { key: { kind: 'string', value: exported.metadata.key }, value: literalExpression(exported.metadata.value) };
     const fail = (node, message) => {
       bag.at(node, Code.DECORATOR, message, {
@@ -1288,6 +1294,22 @@ class AppReader {
       }
     }
     if (!ts.isIdentifier(reference)) return fail(node, `this ${kind} is not supported yet`);
+    // A guard class of a package used as it is (`@UseGuards(ThrottlerGuard)`): Nest creates
+    // it with its dependencies, which the package's reader names.
+    const classBase = readPackageBase(this.project, bag, reference);
+    if (classBase === null) return null;
+    if (classBase) {
+      if (classBase.kind !== 'guard' || kind !== 'guard') return fail(node, `\`${classBase.text}\` is not ${kind === 'interceptor' ? 'an' : 'a'} ${kind}`);
+      if (isNew || instanceOnly) return fail(node, `\`${classBase.text}\` is supported by class only (\`@UseGuards(${classBase.text})\` or \`{ provide: APP_GUARD, useClass: ${classBase.text} }\`): Nest creates it with its dependencies`);
+      const key = `${classBase.specifier}:${classBase.key}`;
+      if (!this.providers.has(key)) {
+        const id = this.ids.idFor(key, classBase.className);
+        const source = bag.source(node);
+        const methods = classBase.methods(id, new Set()).map((method) => ({ ...method, source }));
+        this.providers.set(key, { id, name: classBase.className, source, deps: classBase.deps?.(source) ?? [], fields: [], methods });
+      }
+      return { kind: 'class', class: this.providers.get(key).id };
+    }
     if (instanceOnly && !isNew) return fail(node, `a global ${kind} must be an instance (\`new ${reference.text}()\`)`);
     const nest = packageExport(checker, reference, ['@nestjs/common']);
     if (nest) {

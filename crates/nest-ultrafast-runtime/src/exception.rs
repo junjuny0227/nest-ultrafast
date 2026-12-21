@@ -157,6 +157,13 @@ impl Thrown {
         }
     }
 
+    /// `new <class>(message, status)` of a package's HttpException class whose
+    /// constructor passes `HttpException` a string and a status
+    /// (`ThrottlerException` of @nestjs/throttler).
+    pub fn package_http(class: &'static str, message: &str, status: u16) -> Thrown {
+        Thrown::http_exception_of(class, Value::str(message), status, None)
+    }
+
     /// `new BadRequestException(objectOrError, descriptionOrOptions)` and the other
     /// built-in subclasses, which share one constructor shape:
     ///

@@ -6,7 +6,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use crate::{
     express::{HeaderValue, Outgoing, RequestHead},
@@ -35,6 +35,9 @@ pub struct Request {
     params_object: OnceLock<Value>,
     headers_object: OnceLock<Value>,
     js_object: OnceLock<Value>,
+    /// The `Arc` the router holds this request in ([`Request::know_self`]): the request
+    /// object then leads back to it ([`of_object`]).
+    this: OnceLock<Weak<Request>>,
     /// Whether an error reply carries the route's `@Header()` headers: Nest sets them
     /// after the guards ran, so an exception from a guard goes out without them.
     route_headers: AtomicBool,
@@ -73,6 +76,41 @@ impl Uploaded {
     }
 }
 
+/// Request objects of the router's requests, by address, and the request each belongs to
+/// ([`Request::know_self`]). An entry goes when its request is dropped.
+static OBJECTS: Mutex<Vec<(usize, Weak<Request>)>> = Mutex::new(Vec::new());
+
+fn register(object: &Value, this: &Weak<Request>) {
+    if let Some(address) = object.address() {
+        let mut objects = OBJECTS.lock().unwrap_or_else(PoisonError::into_inner);
+        objects.retain(|(a, r)| *a != address && r.strong_count() > 0);
+        objects.push((address, this.clone()));
+    }
+}
+
+/// The request whose request object `value` is (`context.switchToHttp().getRequest()`
+/// of a route's guard), if it is one.
+pub fn of_object(value: &Value) -> Option<Arc<Request>> {
+    let address = value.address()?;
+    OBJECTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(a, _)| *a == address)
+        .and_then(|(_, request)| request.upgrade())
+}
+
+impl Drop for Request {
+    fn drop(&mut self) {
+        if self.this.get().is_some() && self.js_object.get().is_some() {
+            OBJECTS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(_, request)| request.strong_count() > 0);
+        }
+    }
+}
+
 /// The request behind the response object of `@Res()`.
 #[derive(Clone)]
 pub struct ResponseRef(pub Arc<Request>);
@@ -95,6 +133,7 @@ impl Request {
             params_object: OnceLock::new(),
             headers_object: OnceLock::new(),
             js_object: OnceLock::new(),
+            this: OnceLock::new(),
             route_headers: AtomicBool::new(true),
             set_headers: Mutex::new(Vec::new()),
             route: OnceLock::new(),
@@ -352,8 +391,11 @@ impl Request {
     /// the parameter decorators read), and keeps whatever the application sets on it,
     /// such as `request.user`. The same object for every guard and interceptor.
     pub fn js_object(&self) -> Value {
-        self.js_object
+        let mut created = false;
+        let object = self
+            .js_object
             .get_or_init(|| {
+                created = true;
                 let mut object = Object::new();
                 let url = Value::String(JsString::from(self.head.original_url.as_str()));
                 object.set(JsString::from("method"), Value::str(&self.head.method));
@@ -389,7 +431,22 @@ impl Request {
                 object.set(JsString::from(QUERY_STRING_KEY), Value::String(qs));
                 Value::from_object(object)
             })
-            .clone()
+            .clone();
+        if created && let Some(this) = self.this.get() {
+            register(&object, this);
+        }
+        object
+    }
+
+    /// The router's request: from now on its request object (`req` of guards, `@Req()`)
+    /// leads back to it ([`of_object`]), for package code that answers through the
+    /// response the way `res.header()` does (`@nestjs/throttler`'s headers).
+    pub(crate) fn know_self(self: &Arc<Self>) {
+        let this = Arc::downgrade(self);
+        if let Some(object) = self.js_object.get() {
+            register(object, &this);
+        }
+        let _ = self.this.set(this);
     }
 
     /// `@Param()`: `req.params`, an object without a prototype, the same one each time.

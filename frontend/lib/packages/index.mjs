@@ -73,6 +73,10 @@
 //                  // method calls the package recognizes by their receiver's type
 //                  // (Prisma's `<client>.<model>.findMany(args)`): `context` has the
 //                  // checker and `expression(node)` to compile an argument
+//     throwables: { ThrottlerException: { function: 'throttler.exception', arguments: 1 } },
+//                  // error classes the application may throw (`throw new X(...)`, at most
+//                  // `arguments` arguments): the IR rethrows what the package function
+//                  // `function` makes of the arguments
 //     errors: { PrismaClientKnownRequestError: ['code', 'meta', 'clientVersion'] },
 //                  // error classes the package throws: `e instanceof X` (also through a
 //                  // namespace, `Prisma.X`) is supported, and a caught error narrowed to
@@ -147,15 +151,15 @@ import throttler from './throttler.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler];
 
 /**
- * Package modules whose readers have not landed yet (M17: @nestjs/schedule,
- * @nestjs/throttler). They are left out of `PACKAGES`, so nothing above finds them and
- * the build refuses their forms with the core's diagnostics, as before they existed. The
- * node that lands a package's readers moves it into `PACKAGES`.
+ * Package modules whose readers have not landed yet (M17: @nestjs/schedule). They are
+ * left out of `PACKAGES`, so nothing above finds them and the build refuses their forms
+ * with the core's diagnostics, as before they existed. The node that lands a package's
+ * readers moves it into `PACKAGES`.
  */
-export const PENDING_PACKAGES = [schedule, throttler];
+export const PENDING_PACKAGES = [schedule];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -411,6 +415,18 @@ export function packageErrorClass(checker, node) {
 /** The same for the static type of a value (a caught error TypeScript narrowed). */
 export function packageErrorOfType(checker, type) {
   return errorOfSymbol(type?.getSymbol());
+}
+
+/**
+ * `new X(...)` in `throw new X(...)` where `X` is an error class a registered package lets
+ * the application throw (`throwables`): `{ function, arguments }`, `{ problem, help }`
+ * when the installed version is not supported, or undefined.
+ */
+export function packageThrowable(checker, node) {
+  const found = packageOfSymbol(resolveSymbol(checker, unwrap(node)));
+  if (!found || !Object.hasOwn(found.pkg.throwables ?? {}, found.name)) return undefined;
+  const problem = checkVersions(found.pkg, found.dir);
+  return problem ? { problem, help: HELP } : { name: found.name, ...found.pkg.throwables[found.name] };
 }
 
 function errorOfSymbol(symbol) {
