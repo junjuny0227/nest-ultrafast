@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열다섯 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0으로 배포 예정) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열다섯 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -305,7 +305,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
 
 ## @nestjs/schedule {#nestjs-schedule}
 
-M17부터(0.12.0으로 배포 예정). @nestjs/schedule은 cron 4.4.0과 luxon 3.7 위에서 작업을 실행하며, 둘 다 Node의 타이머와 ICU 시간대 위의 JavaScript입니다. 런타임은 이들이 하는 일을 포팅합니다. cron의 파서와 다음 실행 시각 탐색(DST 변경이 건너뛰거나 반복하는 시각에 대한 luxon의 규칙 포함)을 바이너리에 넣은 오라클 Node의 IANA 시간대 데이터베이스(2026e) 위에서, 타이머를 가진 cron의 `CronJob`을, 그리고 Nest의 explorer, orchestrator, `SchedulerRegistry`를([동작 방식](./how-it-works#scheduled-jobs-and-time-zones)). 공식 샘플 `27-scheduling`이 그대로 빌드됩니다.
+0.12.0(M17)부터. @nestjs/schedule은 cron 4.4.0과 luxon 3.7 위에서 작업을 실행하며, 둘 다 Node의 타이머와 ICU 시간대 위의 JavaScript입니다. 런타임은 이들이 하는 일을 포팅합니다. cron의 파서와 다음 실행 시각 탐색(DST 변경이 건너뛰거나 반복하는 시각에 대한 luxon의 규칙 포함)을 바이너리에 넣은 오라클 Node의 IANA 시간대 데이터베이스(2026e) 위에서, 타이머를 가진 cron의 `CronJob`을, 그리고 Nest의 explorer, orchestrator, `SchedulerRegistry`를([동작 방식](./how-it-works#scheduled-jobs-and-time-zones)). 공식 샘플 `27-scheduling`이 그대로 빌드됩니다.
 
 ```ts [sample/27-scheduling/src/tasks/tasks.service.ts]
 @Injectable()
@@ -343,7 +343,7 @@ Nest가 작업을 마운트할 때 cron이 거부할 것(잘못된 표현식, �
 
 ## @nestjs/throttler {#nestjs-throttler}
 
-M17부터(0.12.0으로 배포 예정). 메모리 저장소를 쓰는 `ThrottlerGuard`를, 애플리케이션이 설치한 릴리스에 맞춰 6.6.0~6.8.x가 응답하는 대로:
+0.12.0(M17)부터. 메모리 저장소를 쓰는 `ThrottlerGuard`를, 애플리케이션이 설치한 릴리스에 맞춰 6.6.0~6.8.x가 응답하는 대로:
 
 ```ts [difftest/apps/throttler-named/src/app.module.ts]
 @Module({

@@ -5,7 +5,7 @@ description: The official NestJS packages nest-ultrafast supports, their tested 
 
 # Packages
 
-Since M5, official packages are supported one by one, each by a module of its own. Fifteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since M17 (to be released in 0.12.0), `@nestjs/schedule` and `@nestjs/throttler`. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
+Since M5, official packages are supported one by one, each by a module of its own. Fifteen are supported today: two of them since M9 (released in 0.2.0), `@nestjs/swagger`'s decorators since M10 (released in 0.4.0), `@nestjs/jwt` and `@nestjs/passport` since M11 (released in 0.5.0), `@nestjs/typeorm` with Postgres since M13 (released in 0.7.0), Prisma 7's `@prisma/client` since M14 (released in 0.8.0), and, since M15 (released in 0.9.0), the Express middleware packages helmet and cookie-parser, which the bootstrap mounts with `app.use()`, and, since M16 (released in 0.10.0), `SwaggerModule.setup()` of `@nestjs/swagger` and multer's file uploads through `@nestjs/platform-express`, and, since 0.12.0 (M17), `@nestjs/schedule` and `@nestjs/throttler`. Node's built-in modules are not npm packages: what M12 reproduces of `node:crypto`, `Buffer`, `node:path` and `URL` is listed with the [JavaScript standard library](./compatibility#standard-library).
 
 | Package | Versions | What runs with it (checked) |
 | --- | --- | --- |
@@ -305,7 +305,7 @@ Releases differ inside the range (`@nestjs/platform-express` 12.6.1 rejects `__p
 
 ## @nestjs/schedule {#nestjs-schedule}
 
-Since M17 (to be released in 0.12.0). @nestjs/schedule runs jobs on cron 4.4.0 and luxon 3.7, both JavaScript over Node's timers and ICU's time zones; the runtime ports what they do: cron's parser and its search for the next fire instant with luxon's rules for the times a DST change skips or repeats, over the IANA time zone database of the oracle Node (2026e) bundled in the binary, cron's `CronJob` with its timer, and Nest's explorer, orchestrator and `SchedulerRegistry` ([how it works](./how-it-works#scheduled-jobs-and-time-zones)). The official sample `27-scheduling` builds unchanged:
+Since 0.12.0 (M17). @nestjs/schedule runs jobs on cron 4.4.0 and luxon 3.7, both JavaScript over Node's timers and ICU's time zones; the runtime ports what they do: cron's parser and its search for the next fire instant with luxon's rules for the times a DST change skips or repeats, over the IANA time zone database of the oracle Node (2026e) bundled in the binary, cron's `CronJob` with its timer, and Nest's explorer, orchestrator and `SchedulerRegistry` ([how it works](./how-it-works#scheduled-jobs-and-time-zones)). The official sample `27-scheduling` builds unchanged:
 
 ```ts [sample/27-scheduling/src/tasks/tasks.service.ts]
 @Injectable()
@@ -343,7 +343,7 @@ What cron would reject when Nest mounts the job (an invalid expression, zone or 
 
 ## @nestjs/throttler {#nestjs-throttler}
 
-Since M17 (to be released in 0.12.0). `ThrottlerGuard` with the in-memory storage, as 6.6.0 to 6.8.x answer, for the release the application installs:
+Since 0.12.0 (M17). `ThrottlerGuard` with the in-memory storage, as 6.6.0 to 6.8.x answer, for the release the application installs:
 
 ```ts [difftest/apps/throttler-named/src/app.module.ts]
 @Module({

@@ -142,7 +142,7 @@ nest-ultrafast는 마일스톤 단위로 자랍니다. 마일스톤은 그 기�
 
 ## M17: `@nestjs/schedule`과 `@nestjs/throttler` {#m17}
 
-소유자가 정한 다섯 실행의 마지막입니다. 가장 많은 실제 앱을 막던 두 패키지(41개 중 24개와 18개)이고, 공식 샘플 `27-scheduling`의 유일한 블로커였습니다. 소유자는 2026-12-21에 정했습니다. 시간대 데이터베이스를 바이너리에 넣고(Rust 버전은 1.89 유지), 하한은 schedule 12.0.0과 throttler 6.6.0, 실행 중에 만드는 작업은 M17b로 미루고 Redis 저장소는 거부하며, 라우트가 없는 샘플 27은 두 프로그램이 쓰는 줄의 비교로 셉니다. `main`에서 완료했고 0.12.0으로 배포할 예정입니다.
+소유자가 정한 다섯 실행의 마지막입니다. 가장 많은 실제 앱을 막던 두 패키지(41개 중 24개와 18개)이고, 공식 샘플 `27-scheduling`의 유일한 블로커였습니다. 소유자는 2026-12-21에 정했습니다. 시간대 데이터베이스를 바이너리에 넣고(Rust 버전은 1.89 유지), 하한은 schedule 12.0.0과 throttler 6.6.0, 실행 중에 만드는 작업은 M17b로 미루고 Redis 저장소는 거부하며, 라우트가 없는 샘플 27은 두 프로그램이 쓰는 줄의 비교로 셉니다. 완료했고 0.12.0으로 배포했습니다.
 
 62. **cron 4.4.0과 luxon의 시간대 계산 포팅**(런타임의 cargo 기능 `schedule` 뒤에 있으며, `--native`는 작업을 예약하는 앱에서만 켬): 메시지까지 같은 cron의 파서, 그리고 luxon의 DST 규칙을 따르는 다음 실행 시각. 오라클 Node의 ICU와 같은 IANA 데이터베이스(2026e. jiff-tzdb로 넣었고 머신의 zoneinfo는 쓰지 않음) 위에서 동작합니다. Node 26과 22에서 생성한 케이스 158,060개와, 넣은 모든 시간대의 1970~2100년 각 전환 시점 오프셋으로 Node의 cron, luxon과 비교했습니다([동작 방식](./how-it-works#scheduled-jobs-and-time-zones)). 엔진은 569,072바이트 늘었습니다(`8edcd0e`에서 13,558,512).
 63. **[`@nestjs/schedule`](./packages#nestjs-schedule)**(`schedule`, `schedule-jobs`, `schedule-shutdown`, `sample-27-scheduling`): 상수 인자를 쓰는 `@Cron()`, `@Interval()`, `@Timeout()`을 Nest의 순서대로 등록, 마운트, 정지하고, `waitForCompletion`, Nest처럼 로그로 남기는 작업 오류, 선언한 작업에 대한 `SchedulerRegistry`. 런타임에 콜백 타이머가 생겼고, 타이머 스레드는 이제 OS 타이머에서 기다립니다(조건 변수는 macOS에서 약 60 ms 늦었습니다).
