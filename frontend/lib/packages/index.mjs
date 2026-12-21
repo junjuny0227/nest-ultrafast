@@ -140,12 +140,22 @@ import multer from './multer.mjs';
 import observe from './observe.mjs';
 import passport from './passport.mjs';
 import prisma from './prisma.mjs';
+import schedule from './schedule.mjs';
 import serveStatic from './serve-static.mjs';
 import swagger from './swagger.mjs';
+import throttler from './throttler.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
 export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer];
+
+/**
+ * Package modules whose readers have not landed yet (M17: @nestjs/schedule,
+ * @nestjs/throttler). They are left out of `PACKAGES`, so nothing above finds them and
+ * the build refuses their forms with the core's diagnostics, as before they existed. The
+ * node that lands a package's readers moves it into `PACKAGES`.
+ */
+export const PENDING_PACKAGES = [schedule, throttler];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 

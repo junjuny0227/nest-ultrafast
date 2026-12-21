@@ -169,11 +169,12 @@ fn installed_before_a_fixing_release_in_the_frontend() {
         .canonicalize()
         .expect("frontend/lib/packages/index.mjs");
     let fixes = frontend(&format!(
-        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES]; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
+        "async (v) => {{ const {{ PACKAGES, PENDING_PACKAGES }} = await import({:?}); const specs = [v.NEST_CORE, ...PACKAGES, ...PENDING_PACKAGES]; return Object.values(v.FIXED_IN).map((f) => [f.specifier, f.version, specs.find((p) => p.specifier === f.specifier)?.versions ?? null]) }}",
         format!("file://{}", packages.display())
     ));
     let fixes = fixes.as_array().unwrap();
-    assert_eq!(fixes.len(), 2, "{fixes:?}");
+    // Nest core, swagger, and M17's schedule (3) and throttler (4).
+    assert_eq!(fixes.len(), 9, "{fixes:?}");
     for fix in fixes {
         let (specifier, version) = (fix[0].as_str().unwrap(), fix[1].as_str().unwrap());
         let ranges = fix[2].as_array().expect(specifier);
@@ -189,8 +190,9 @@ fn installed_before_a_fixing_release_in_the_frontend() {
 
 /// The documented exact pins (docs/architecture.md#version-policy): a dependency whose
 /// newer version would answer differently where the difftest does not look (file-type:
-/// every supported @nestjs/common pins it exactly, and each minor detects more).
-const EXACT_PINS: &[&str] = &["mime-types", "mime-db", "file-type"];
+/// every supported @nestjs/common pins it exactly, and each minor detects more; cron:
+/// every @nestjs/schedule 12.x pins it exactly, and 4.4.2 rewrote the next-date search).
+const EXACT_PINS: &[&str] = &["cron", "file-type", "mime-db", "mime-types"];
 
 /// Supported packages pinned to one exact version (docs/architecture.md#version-policy):
 /// Prisma's query compiler and plan format change with every release, so its client is
@@ -207,14 +209,14 @@ fn the_frontend_registries_follow_the_policy() {
         .canonicalize()
         .expect("frontend/lib/packages/index.mjs");
     let specs = frontend(&format!(
-        "async (v) => {{ const {{ PACKAGES }} = await import({:?}); return [...PACKAGES, ...PACKAGES.flatMap((p) => Object.values(p.strategies ?? {{}})), v.NEST_CORE, v.VALIDATION_PIPE, v.CLASS_SERIALIZER, v.FILE_TYPE_VALIDATOR].map((p) => [p.specifier, p.versions ?? null, (p.runtime ?? []).map(([name, spec]) => [name, spec])]) }}",
+        "async (v) => {{ const {{ PACKAGES, PENDING_PACKAGES }} = await import({:?}); return [...PACKAGES, ...PACKAGES.flatMap((p) => Object.values(p.strategies ?? {{}})), v.NEST_CORE, v.VALIDATION_PIPE, v.CLASS_SERIALIZER, v.FILE_TYPE_VALIDATOR, ...PENDING_PACKAGES].map((p) => [p.specifier, p.versions ?? null, (p.runtime ?? []).map(([name, spec]) => [name, spec])]) }}",
         format!("file://{}", packages.display())
     ));
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        18,
-        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core and three Nest classes"
+        20,
+        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
     );
     let mut pinned = Vec::new();
     for entry in specs {
@@ -253,5 +255,6 @@ fn the_frontend_registries_follow_the_policy() {
             pinned.push(name);
         }
     }
+    pinned.sort_unstable();
     assert_eq!(pinned, EXACT_PINS);
 }

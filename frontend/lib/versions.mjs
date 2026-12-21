@@ -47,6 +47,33 @@ export const FIXED_IN = {
   // `@ApiSchema()` options of X, and `refs(x)` reads `x.name`, without `?.`: a TypeError
   // when the class is defined for an `@ApiSchema()` without options, or a null `refs` model.
   schemaPathReads: { specifier: '@nestjs/swagger', version: '12.1.3' },
+  // M17 (packages/schedule.mjs, packages/throttler.mjs): the forms each refuses below
+  // the fixing release. Not read yet: both packages are still PENDING_PACKAGES
+  // (packages/index.mjs), refused as unsupported at every version.
+  //
+  // scheduler.orchestrator.js: a cron job's `initialDelay` timer starts the job only
+  // if it is still the job registered under its name (`getCronJob(key) === cronJob`).
+  scheduleInitialDelay: { specifier: '@nestjs/schedule', version: '12.0.2' },
+  // scheduler.orchestrator.js: `beforeApplicationShutdown` returns `closeCronJobs()`,
+  // which awaits `stop()` of every job: shutdown waits for a running
+  // `waitForCompletion` tick (before, the process exits without it).
+  scheduleWaitForCompletion: { specifier: '@nestjs/schedule', version: '12.0.3' },
+  // schedule.explorer.js: `wrapper.isAlias` is skipped, so a class also provided through
+  // `useExisting` registers its jobs once (before, an unnamed job ran twice and a named
+  // one failed the start with "already exists").
+  scheduleAliasedJobs: { specifier: '@nestjs/schedule', version: '12.0.4' },
+  // throttler.guard.js `canActivate`: `skipIf` is awaited (before, a promise was truthy).
+  throttlerAsyncSkipIf: { specifier: '@nestjs/throttler', version: '6.8.0' },
+  // throttler.guard.js `handleRequest`: `lastIndex` of an `ignoreUserAgents` regular
+  // expression is reset before each test (a global or sticky one alternated before).
+  throttlerUserAgentLastIndex: { specifier: '@nestjs/throttler', version: '6.8.0' },
+  // throttler.guard.js: `limit`, `ttl` and `blockDuration` go through `toNumber` (a
+  // string is converted, anything else not a number throws `Invalid "ttl" for the "x"
+  // throttler`), and their fallbacks are `??` instead of `||`, so `0` counts.
+  throttlerNumbers: { specifier: '@nestjs/throttler', version: '6.7.1' },
+  // throttler.guard.js `onModuleInit`: an empty throttler list logs `WARN
+  // [ThrottlerGuard] No throttlers are configured, so no request is limited. ...`.
+  throttlerEmptyList: { specifier: '@nestjs/throttler', version: '6.7.1' },
 };
 
 /**
@@ -64,6 +91,13 @@ export const MODELLED_IN = {
   // segment, an escaped `/`, `\`, letter, digit or `-._~`) on to the next handler.
   // `ServeStaticModule` mounts `express.static` itself and is not affected.
   serveFiles: { specifier: '@nestjs/platform-express', version: '12.7.0' },
+  // M17, not read yet (see FIXED_IN). ip.js: the default tracker is
+  // `normalizeIp(req.ip, ipv6SubnetPrefix)` (IPv4-mapped IPv6 as IPv4, other IPv6 masked
+  // to /64); before, it was `req.ip` as it is.
+  throttlerTracker: { specifier: '@nestjs/throttler', version: '6.7.0' },
+  // throttler.service.js `increment`: an expired block is reset before the hit is
+  // recorded (after it before, which differs for `limit: 0`).
+  throttlerBlockOrder: { specifier: '@nestjs/throttler', version: '6.8.0' },
 };
 
 /**

@@ -18,6 +18,7 @@ import ts from 'typescript';
 
 import { isEsmFile } from '../loadorder.mjs';
 import { nodeBuiltinExport, resolveSymbol } from '../symbols.mjs';
+import { packageDirOf } from '../versions.mjs';
 
 /** Where `process.cwd()` is while paths are computed; replaced at the end. */
 const CWD = '/__nest_ultrafast_cwd__';
@@ -88,8 +89,13 @@ export function objectEntries(project, node) {
 /**
  * The value of an expression: a JavaScript value (`undefined` included), an array or
  * plain object of them, an `FsPathValue`, or a Problem.
+ *
+ * With `{ fold: true }` it also folds constant expressions (`foldConstant`): `*` and `+`
+ * of numbers (`+` joins strings too), enum members, properties of `const` object literals,
+ * template strings of constants, and @nestjs/throttler's `seconds()` to `weeks()`. Readers
+ * opt in; without it every such expression stays a Problem, as before.
  */
-export function literal(project, node) {
+export function literal(project, node, options = {}) {
   const { checker } = project;
   const value = followConst(checker, node);
   if (ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value)) return value.text;
@@ -107,7 +113,7 @@ export function literal(project, node) {
     const items = [];
     for (const element of value.elements) {
       if (ts.isSpreadElement(element) || ts.isOmittedExpression(element)) return new Problem(element, 'spread elements and holes are not supported here');
-      const item = literal(project, element);
+      const item = literal(project, element, options);
       if (item instanceof Problem) return item;
       items.push(item);
     }
@@ -118,15 +124,166 @@ export function literal(project, node) {
     if (entries instanceof Problem) return entries;
     const object = {};
     for (const { key, node: valueNode } of entries) {
-      const item = literal(project, valueNode);
+      const item = literal(project, valueNode, options);
       if (item instanceof Problem) return item;
       object[key] = item;
     }
     return object;
   }
+  if (options.fold) {
+    const folded = foldConstant(project, value, options);
+    if (folded !== NOT_CONSTANT) return folded;
+  }
   const where = pathValue(project, value);
   if (where !== null) return where;
   return new Problem(node, `\`${shorten(node.getText())}\` is not a literal`);
+}
+
+const NOT_CONSTANT = Symbol('not a constant expression');
+
+/**
+ * @nestjs/throttler's time helpers (dist/utilities.js, the same in 6.6.0 to 6.8.0),
+ * written as the package writes them so that each multiplication rounds as Node's does.
+ */
+const THROTTLER_TIME = {
+  seconds: (howMany) => howMany * 1000,
+  minutes: (howMany) => 60 * howMany * THROTTLER_TIME.seconds(1),
+  hours: (howMany) => 60 * howMany * THROTTLER_TIME.minutes(1),
+  days: (howMany) => 24 * howMany * THROTTLER_TIME.hours(1),
+  weeks: (howMany) => 7 * howMany * THROTTLER_TIME.days(1),
+};
+
+/**
+ * The value of a constant expression `node` (after `followConst`) that `literal` folds
+ * with `{ fold: true }`, a Problem, or `NOT_CONSTANT` when `node` is none of these forms:
+ *
+ * - `a * b` of numbers, `a + b` of numbers or of a string and a string or number;
+ * - an enum member (`CronExpression.EVERY_MINUTE`, `Unit['A']`) whose value TypeScript
+ *   computes (`checker.getConstantValue`), the application's own or a package's;
+ * - `X.key` or `X['key']` of a `const` object literal `X` (the last entry of that name,
+ *   through spreads of object literals);
+ * - a template string whose parts are strings and numbers;
+ * - `seconds(n)`, `minutes(n)`, `hours(n)`, `days(n)` and `weeks(n)` of @nestjs/throttler,
+ *   `n` a number.
+ *
+ * Each operand is folded by `literal` again. The values are computed here, in Node, so
+ * they are the ones Node computes. As in `loadTimeProblem`, the application is assumed not
+ * to change these `const`s' contents after they are defined; whether a value is
+ * initialized when it is read is the caller's check (`loadTimeProblem`, the load order).
+ */
+function foldConstant(project, node, options) {
+  const { checker } = project;
+  if (ts.isBinaryExpression(node) && [ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.PlusToken].includes(node.operatorToken.kind)) {
+    const left = literal(project, node.left, options);
+    if (left instanceof Problem) return left;
+    const right = literal(project, node.right, options);
+    if (right instanceof Problem) return right;
+    if (node.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
+      return typeof left === 'number' && typeof right === 'number' ? left * right : new Problem(node, '`*` takes numbers only here');
+    }
+    const kinds = new Set([typeof left, typeof right]);
+    const ok = [...kinds].every((kind) => kind === 'number' || kind === 'string');
+    return ok ? left + right : new Problem(node, '`+` takes numbers and strings only here');
+  }
+  if (ts.isTemplateExpression(node)) {
+    let text = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = literal(project, span.expression, options);
+      if (part instanceof Problem) return part;
+      if (typeof part !== 'string' && typeof part !== 'number') return new Problem(span.expression, 'a template string takes strings and numbers only here');
+      text += `${part}${span.literal.text}`;
+    }
+    return text;
+  }
+  const key = accessKey(node);
+  if (key !== null) {
+    // `getConstantValue` of the access itself answers for `const enum`s only.
+    const symbol = resolveSymbol(checker, ts.isPropertyAccessExpression(node) ? node : node.argumentExpression);
+    const member = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    if (member && ts.isEnumMember(member)) {
+      const value = checker.getConstantValue(member);
+      return value === undefined ? new Problem(node, `\`${shorten(node.getText())}\` is an enum member whose value is computed while the application runs`) : value;
+    }
+    const object = constObject(project, node.expression, 0);
+    const found = object === null || object instanceof Problem ? object : constProperty(project, object, key, 0);
+    if (found instanceof Problem) return new Problem(node, `\`${shorten(node.getText())}\` cannot be read at build time: ${found.message}`);
+    if (object === null) return NOT_CONSTANT;
+    if (found === null) return new Problem(node, `\`${shorten(node.getText())}\` is not a property this object literal has`);
+    return literal(project, found, options);
+  }
+  if (ts.isCallExpression(node) && !node.questionDotToken) {
+    const symbol = resolveSymbol(checker, unwrap(node.expression));
+    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    const helper = declaration && packageDirOf(declaration.getSourceFile().fileName, '@nestjs/throttler') && Object.hasOwn(THROTTLER_TIME, symbol.name) ? THROTTLER_TIME[symbol.name] : null;
+    if (!helper) return NOT_CONSTANT;
+    const [arg, ...extra] = node.arguments;
+    if (!arg || extra.length > 0 || ts.isSpreadElement(arg)) return new Problem(node, `\`${symbol.name}()\` takes one number here`);
+    const howMany = literal(project, arg, options);
+    if (howMany instanceof Problem) return howMany;
+    return typeof howMany === 'number' ? helper(howMany) : new Problem(arg, `\`${symbol.name}()\` takes a number here`);
+  }
+  return NOT_CONSTANT;
+}
+
+/** The key `X.key` or `X['key']` (`X[5]`) reads, or null for any other node. */
+function accessKey(node) {
+  if (node.flags & ts.NodeFlags.OptionalChain) return null;
+  if (ts.isPropertyAccessExpression(node)) return ts.isIdentifier(node.name) ? node.name.text : null;
+  if (!ts.isElementAccessExpression(node)) return null;
+  const argument = unwrap(node.argumentExpression);
+  if (ts.isStringLiteralLike(argument)) return argument.text;
+  return ts.isNumericLiteral(argument) ? String(Number(argument.text.replace(/_/g, ''))) : null;
+}
+
+/**
+ * The object literal `node` stands for: followed through `const`s and the properties of
+ * object literal `const`s (`RATE_LIMITS.login`). Null when it is no such object, a Problem
+ * (its message says why, for the reader's own) when a property on the way cannot be known.
+ */
+function constObject(project, node, depth) {
+  const object = followConst(project.checker, node);
+  if (ts.isObjectLiteralExpression(object)) return object;
+  const key = accessKey(object);
+  if (key === null || depth > 32) return null;
+  const base = constObject(project, object.expression, depth + 1);
+  if (base === null || base instanceof Problem) return base;
+  const found = constProperty(project, base, key, 0);
+  return found === null || found instanceof Problem ? found : constObject(project, found, depth + 1);
+}
+
+/**
+ * The expression of the own property `key` of the object literal `object`: the last entry
+ * of that name, through spreads of other object literals (followed through `const`s). Null
+ * when it has none, a Problem (its message the reason, to follow the expression that reads
+ * it) when the build cannot know: a computed key, a spread of anything else, a method or
+ * accessor, `__proto__`.
+ */
+function constProperty(project, object, key, depth) {
+  if (key === '__proto__') return new Problem(object, '`__proto__` is not read as a property here');
+  if (depth > 32) return new Problem(object, 'its object literals spread too deep');
+  for (let i = object.properties.length - 1; i >= 0; i--) {
+    const property = object.properties[i];
+    if (ts.isSpreadAssignment(property)) {
+      const source = constObject(project, property.expression, depth + 1);
+      if (source instanceof Problem) return source;
+      if (source === null) return new Problem(property, 'its object literal spreads a value that is not an object literal `const`');
+      const found = constProperty(project, source, key, depth + 1);
+      if (found !== null) return found;
+      continue;
+    }
+    const name = propertyKey(property.name);
+    if (name === null) return new Problem(property.name, 'its object literal has a computed key');
+    if (name !== key) continue;
+    if (ts.isPropertyAssignment(property)) return property.initializer;
+    if (ts.isShorthandPropertyAssignment(property)) {
+      const declaration = project.checker.getShorthandAssignmentValueSymbol(property)?.valueDeclaration;
+      return declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && declaration.parent.flags & ts.NodeFlags.Const
+        ? declaration.initializer
+        : new Problem(property, `\`${property.name.text}\` is not a \`const\``);
+    }
+    return new Problem(property, 'it is a method or accessor');
+  }
+  return null;
 }
 
 /** A path computation (`join(...)`, `__dirname`, ...), a Problem, or null for none. */
