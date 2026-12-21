@@ -10,7 +10,8 @@
 //
 // Real Nest writes `[Nest] <pid>  - <date>     LOG [Context] message`, VERBOSE, DEBUG,
 // LOG and WARN on stdout and ERROR and FATAL (with what continues them, such as a
-// stack) on stderr; the binary writes `nest-ultrafast: LOG [Context] message`, all on
+// stack) on stderr (FATAL from @nestjs/common 12.1.1; before, on stdout like LOG:
+// `stderrLevelsOf`); the binary writes `nest-ultrafast: LOG [Context] message`, all on
 // stderr. Both are reduced to `LOG [Context] message` (pid and date dropped, nothing
 // else), a record per line written, with the lines that continue it; stdout's
 // levels before stderr's within a request, each in the order written. A `Logger`
@@ -54,6 +55,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installedBefore, resolvePackageDir } from '../frontend/lib/versions.mjs';
 import { buildOracle, requestBody, run } from './lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -144,6 +146,17 @@ function send(port, testCase) {
 }
 
 /**
+ * The levels Nest's `ConsoleLogger` writes to stderr for the app in `appDir`: `error`,
+ * and `fatal` from @nestjs/common 12.1.1 (before, `fatal` goes to stdout like `log`).
+ */
+function stderrLevelsOf(appDir) {
+  return installedBefore(resolvePackageDir(appDir, '@nestjs/common'), '12.1.1') ? ['ERROR'] : ['ERROR', 'FATAL'];
+}
+
+/** `stderrLevelsOf()` of the scenario that runs. */
+let stderrLevels = ['ERROR', 'FATAL'];
+
+/**
  * The output split into records: a logger line and the lines after it that continue
  * it (a message over several lines, a stack). `binary` says whose output it is.
  */
@@ -157,7 +170,7 @@ function records(text, stream, binary) {
     } else if (match) {
       const [, level, rest] = match;
       const context = /^\[([^\]]*)\] /.exec(rest)?.[1];
-      out.push({ stream: binary ? (['ERROR', 'FATAL'].includes(level) ? 1 : 0) : stream, skip: NEST_CONTEXTS.includes(context), lines: [`${level} ${rest}`] });
+      out.push({ stream: binary ? (stderrLevels.includes(level) ? 1 : 0) : stream, skip: NEST_CONTEXTS.includes(context), lines: [`${level} ${rest}`] });
     } else if (binary && raw.startsWith('nest-ultrafast: ')) {
       // The binary's own line (where it listens): no logger line.
       out.push({ stream, skip: true, lines: [raw] });
@@ -268,6 +281,7 @@ async function main() {
   let failed = 0;
   for (const scenario of scenarios) {
     const appDir = path.join(apps, scenario.app);
+    stderrLevels = stderrLevelsOf(appDir);
     const requests = JSON.parse(fs.readFileSync(path.join(casesDir, `${scenario.app}.json`), 'utf8'));
     const env = scenario.env ?? {};
     const nest = await logsOf(appDir, process.execPath, ['dist/main.js'], env, requests);

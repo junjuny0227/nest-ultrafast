@@ -10,7 +10,8 @@
 // `Logger.warn(...)`), in the bootstrap and in its `.catch()` handler.
 //
 // Real Nest writes a logger line as `[Nest] <pid>  - <date>     LOG [Context] message`,
-// VERBOSE, DEBUG, LOG and WARN on stdout, ERROR and FATAL on stderr; the binary writes
+// VERBOSE, DEBUG, LOG and WARN on stdout, ERROR and FATAL on stderr (FATAL from
+// @nestjs/common 12.1.1; before, on stdout like LOG: `stderrLevelsOf`); the binary writes
 // `nest-ultrafast: LOG [Context] message`, all on stderr. Both are reduced to `LOG
 // [Context] message` (pid and date dropped), the stdout levels' lines before the stderr
 // levels', each in the order written. The lines of Nest's own startup (`NestFactory`,
@@ -35,6 +36,7 @@ import { spawn } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installedBefore, resolvePackageDir } from '../frontend/lib/versions.mjs';
 import { buildOracle, run } from './lib.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -313,6 +315,17 @@ const NEST_LINE = new RegExp(`^\\[Nest\\] \\d+  - .*?\\s(${LEVELS}) (.*)$`);
 const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (.*)$`);
 const NEST_CONTEXTS = ['NestFactory', 'InstanceLoader', 'RoutesResolver', 'RouterExplorer', 'NestApplication', 'ExceptionHandler'];
 
+/**
+ * The levels Nest's `ConsoleLogger` writes to stderr for the app in `appDir`: `error`,
+ * and `fatal` from @nestjs/common 12.1.1 (before, `fatal` goes to stdout like `log`).
+ */
+function stderrLevelsOf(appDir) {
+  return installedBefore(resolvePackageDir(appDir, '@nestjs/common'), '12.1.1') ? ['ERROR'] : ['ERROR', 'FATAL'];
+}
+
+/** `stderrLevelsOf()` of the scenario that runs. */
+let stderrLevels = ['ERROR', 'FATAL'];
+
 /** The application's logger lines, `LEVEL [Context] message`: stdout's levels, then stderr's. */
 function logLines({ stdout, stderr }) {
   const found = [];
@@ -322,7 +335,7 @@ function logLines({ stdout, stderr }) {
     const [, level, rest] = match;
     const context = /^\[([^\]]*)\] /.exec(rest)?.[1];
     if (NEST_CONTEXTS.includes(context)) continue;
-    found.push({ stream: ['ERROR', 'FATAL'].includes(level) ? 1 : 0, line: `${level} ${rest}` });
+    found.push({ stream: stderrLevels.includes(level) ? 1 : 0, line: `${level} ${rest}` });
   }
   // Stable: each stream keeps the order it was written in.
   return found.sort((a, b) => a.stream - b.stream).map((entry) => entry.line);
@@ -345,6 +358,7 @@ async function main() {
   let failed = 0;
   for (const scenario of scenarios) {
     const appDir = path.join(apps, scenario.app);
+    stderrLevels = stderrLevelsOf(appDir);
     const port = await freePort();
     const portValue = scenario.port ?? (scenario.leadingZero ? `0${port}` : String(port));
     const env = { ...(scenario.env ?? {}), PORT: portValue };
