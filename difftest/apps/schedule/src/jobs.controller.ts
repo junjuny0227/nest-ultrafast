@@ -15,14 +15,14 @@ export class JobsController {
     private readonly jobs: JobsService,
   ) {}
 
-  @ScheduleTimeout('ctl', 50)
+  @ScheduleTimeout('ctl', 200)
   onController() {
     this.ctl = true;
   }
 
   @Get('timeouts')
   async timeouts() {
-    await sleep(300);
+    await sleep(1000);
     return { fired: this.jobs.state().fired, ctl: this.ctl };
   }
 

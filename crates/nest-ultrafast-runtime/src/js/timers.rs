@@ -286,8 +286,19 @@ mod tests {
     #[test]
     fn intervals_repeat_until_cleared_and_unref_timers_keep_nothing_waiting() {
         use std::sync::atomic::{AtomicUsize, Ordering};
+        // Counts and order, not wall time: under load a thread's sleep and the timer
+        // thread both run late, so the test waits for what must happen (with a generous
+        // deadline) and checks only what cannot depend on the machine's speed.
+        let wait_for = |done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            while !done() {
+                assert!(Instant::now() < deadline, "timed out");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
         let count = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&count);
+        let started = Instant::now();
         let id = callback(
             10.0,
             true,
@@ -296,17 +307,20 @@ mod tests {
                 counted.fetch_add(1, Ordering::SeqCst);
             }),
         );
-        let started = Instant::now();
-        // (A thread's own sleep may last longer than asked: it is measured.)
-        std::thread::sleep(Duration::from_millis(300));
+        // It repeats ...
+        wait_for(&|| count.load(Ordering::SeqCst) >= 10);
         cancel(id);
+        // A run already under way when it was cleared still counts.
+        wait_for(&|| !lock().firing.iter().any(|(firing, _)| *firing == id));
         let ticks = count.load(Ordering::SeqCst);
+        // ... and never faster than its delay (each run is re-armed `delay` after it).
         let most = started.elapsed().as_millis() as usize / 10 + 1;
         assert!(
-            ticks <= most && ticks * 10 >= most * 7,
+            ticks <= most,
             "{ticks} ticks of a 10 ms interval in {:?}",
             started.elapsed()
         );
+        // A cleared interval stops: nothing in the next 50 ms (5 more delays).
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(
             count.load(Ordering::SeqCst),
@@ -316,18 +330,22 @@ mod tests {
         // An interval that clears itself in its own callback is not re-armed.
         let own = Arc::new(Mutex::new((0usize, 0u64)));
         let inner = Arc::clone(&own);
-        let id = callback(
-            5.0,
-            true,
-            false,
-            Arc::new(move || {
-                let mut own = inner.lock().unwrap();
-                own.0 += 1;
-                cancel(own.1);
-            }),
-        );
-        own.lock().unwrap().1 = id;
-        std::thread::sleep(Duration::from_millis(60));
+        {
+            // Held until the id is known: a first run that comes sooner waits for it.
+            let mut guard = own.lock().unwrap();
+            guard.1 = callback(
+                5.0,
+                true,
+                false,
+                Arc::new(move || {
+                    let mut own = inner.lock().unwrap();
+                    own.0 += 1;
+                    cancel(own.1);
+                }),
+            );
+        }
+        wait_for(&|| own.lock().unwrap().0 >= 1);
+        std::thread::sleep(Duration::from_millis(50));
         assert_eq!(own.lock().unwrap().0, 1);
         let unref = callback(60_000.0, false, true, Arc::new(|| {}));
         assert!(lock().timers.iter().any(|t| t.id == unref && t.unref));

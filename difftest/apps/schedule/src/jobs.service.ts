@@ -20,23 +20,25 @@ export class JobsService {
     return { fired: this.fired, fast: this.fast, slow: this.slow, ticks: this.ticks, zoned: this.zoned, offset: this.offset, disabled: this.disabled };
   }
 
-  @Timeout(NAMES.late, 120)
+  // 100 ms apart, so a loaded machine keeps them in order (`mid` pushes after a 1 ms
+  // sleep of its own, which must still come before `late`).
+  @Timeout(NAMES.late, 600)
   late() {
     this.fired.push('late');
   }
 
-  @Timeout(40)
+  @Timeout(100)
   early() {
     this.fired.push('early');
   }
 
-  @Timeout('mid', 2 * 40)
+  @Timeout('mid', 2 * 200)
   async mid() {
     await sleep(1);
     this.fired.push('mid');
   }
 
-  @Timeout('', 60)
+  @Timeout('', 300)
   blank() {
     this.fired.push('blank');
   }

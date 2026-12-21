@@ -1,5 +1,5 @@
 [
-  {"name": "timeouts fired in delay order (40, 50 on the controller, 60 with the empty name, 80 async, 120), read after 300 ms", "method": "GET", "path": "/timeouts"},
+  {"name": "timeouts fired in delay order (100, 200 on the controller, 300 with the empty name, 400 async, 600), read after 1 s", "method": "GET", "path": "/timeouts"},
   {"name": "registry names in registration order: the controller's timeout first, then the provider's; unnamed jobs are UUIDs, an empty timeout name stays '' and an empty cron name becomes a UUID", "method": "GET", "path": "/registry"},
   {"name": "doesExist for each kind, a missing name, the empty timeout name and a name of another kind", "method": "GET", "path": "/exists"},
   {"name": "after 1.1 s: intervals of 30 and 45 ms ticked, every-second cron jobs (system zone, Asia/Seoul, utcOffset 540) fired with one undefined argument, the disabled job never ran", "method": "GET", "path": "/counts"},
