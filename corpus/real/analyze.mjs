@@ -30,10 +30,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 920252b, M15's last build commit: bootstrap code in
- * `main.ts`; the file the M16 round started from).
+ * revision (measured at nest-ultrafast a68bfa5, M16's last build commit: the Nest layer of
+ * e-invoice-eu, Swagger at build time, multer; the file the M17 round started from).
  */
-const BASELINE = '4582fe2';
+const BASELINE = '56d7118';
 /** results.json at BASELINE (read when the tables are made: CI's checkout has no history). */
 function readBaseline() {
   const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
@@ -63,12 +63,17 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * refused, and none of the three has a diagnostic there (immich stops at NU0000, the other
  * two before those modules), so listing it would drop real blockers without a trace.
  * `@nestjs/swagger` was already listed; since M16 its `SwaggerModule.setup()` runs at build
- * time (no app imports swagger-ui-dist).
+ * time (no app imports swagger-ui-dist). M17 adds `@nestjs/schedule` 12.x (its declared jobs)
+ * and `@nestjs/throttler` 6.6+ (in-memory storage). `cron` stays out: the registry names it
+ * only as @nestjs/schedule's own dependency (exact 4.4.0, a `runtime` check), and an app that
+ * imports `cron` itself (`new CronJob`, `CronTime`) is refused until the dynamic jobs of M17b.
+ * So does `luxon` (cron's dependency; no app's own luxon code is reproduced), and so do the
+ * Redis throttler storages (`@nest-lab/throttler-storage-redis`), which are refused.
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
   'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm', '@prisma/client',
-  'helmet', 'cookie-parser', 'body-parser']);
+  'helmet', 'cookie-parser', 'body-parser', '@nestjs/schedule', '@nestjs/throttler']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
