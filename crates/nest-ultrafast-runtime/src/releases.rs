@@ -41,6 +41,12 @@ pub struct Releases {
     pub logger_args: bool,
     /// R9, `@nestjs/common` 12.2.0: `ValidationPipe` strips a body key `constructor` with a
     /// falsy value too; before, it survives.
+    ///
+    /// U1 rides on it: the same release added `ValidationPipe`'s "Validation failed (object
+    /// is expected)" 400 for an array or a primitive given to a DTO with rules
+    /// (`hasValidationRules`; before, an all-optional DTO lets `[]` through), so both
+    /// answer to one predicate, `@nestjs/common` >= 12.2.0. Give U1 its own switch if
+    /// either release ever moves.
     pub strip_falsy_constructor: bool,
     /// R10, express 5.3.0 (`@nestjs/platform-express` 12.2.0 and later): `res.redirect()`
     /// sends an HTML document, `res.send()` formats the Content-Type through content-type
@@ -60,6 +66,20 @@ pub struct Releases {
     /// the callback of the server's `listen()` flushed them, and the throw is uncaught
     /// there.
     pub listen_flush: bool,
+    /// R3, `@nestjs/core` 12.0.2 (core's exception filter, apart from `@nestjs/common`'s
+    /// [`Releases::builtin_error_code`]: overrides can mix them): the body of an
+    /// `HttpException` whose response is not an object (`new HttpException('plain', 409,
+    /// { errorCode })`) gets `errorCode`; before, only `statusCode` and `message`.
+    pub filter_error_code: bool,
+    /// U2, `@nestjs/platform-express` 12.1.2: `ExpressAdapter.reply()` takes a Content-Type
+    /// set before it for JSON when its media type, lower-cased, starts with
+    /// `application/json` or ends with `+json`, and keeps it; before, only when the header
+    /// starts with `application/json` as written (any other is replaced, with a warning).
+    pub json_content_type: bool,
+    /// U2, `@nestjs/platform-express` 12.2.0: `reply()` also warns (and replaces a
+    /// Content-Type that is not JSON) for an object body without its own `statusCode`
+    /// when the status is 400 or more; before, only for a body whose `statusCode` is.
+    pub object_body_warning: bool,
 }
 
 impl Releases {
@@ -77,6 +97,9 @@ impl Releases {
         property_hierarchy: true,
         flush_on_init_failure: true,
         listen_flush: true,
+        filter_error_code: true,
+        json_content_type: true,
+        object_body_warning: true,
     };
 }
 

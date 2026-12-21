@@ -73,6 +73,12 @@ pub struct JsError {
     /// Its own enumerable properties when the runtime reproduces them (an object, in
     /// their order): what `JSON.stringify` writes and property reads give.
     fields: Option<Value>,
+    /// Made by the application's own `new Error(...)` (`TypeError`, ...; [`Thrown::new_error`]),
+    /// so the first frame of its V8 stack is the application's code, with a `line:column`.
+    /// An error a built-in throws (`JSON.parse`'s `SyntaxError`) starts with a frame
+    /// without one (`at JSON.parse (<anonymous>)`); a package's or the runtime's error is
+    /// not counted as either.
+    app_made: bool,
 }
 
 impl JsError {
@@ -90,6 +96,11 @@ impl JsError {
     /// Why printing it with `util.inspect` is refused, if it is.
     pub fn unprintable(&self) -> Option<&'static str> {
         self.unprintable
+    }
+
+    /// Whether the application's own `new Error(...)` made it (see the field).
+    pub fn is_app_made(&self) -> bool {
+        self.app_made
     }
 
     /// `name` and `message`: the text before and after its first `": "` (no class
@@ -126,7 +137,10 @@ impl Thrown {
     }
 
     /// `new <class>(...)` of an HttpException class whose constructor passed `response`
-    /// to `HttpException`'s.
+    /// to `HttpException`'s. `body` is what `BaseExceptionFilter` answers: the response
+    /// when it is an object, else `{ statusCode, message }` and, from `@nestjs/core`
+    /// 12.0.2 ([`crate::releases::Releases::filter_error_code`]), the exception's
+    /// `errorCode`.
     fn http_exception_of(
         class: &'static str,
         response: Value,
@@ -143,7 +157,10 @@ impl Thrown {
                 Value::Number(f64::from(status)),
             );
             body.set(JsString::from("message"), response.clone());
-            if let Some(code) = options.and_then(error_code) {
+            if let Some(code) = options
+                .filter(|_| crate::releases::get().filter_error_code)
+                .and_then(error_code)
+            {
                 body.set(JsString::from("errorCode"), code);
             }
             Value::from_object(body)
@@ -239,6 +256,7 @@ impl Thrown {
             unprintable: None,
             class: None,
             fields: None,
+            app_made: false,
         })
     }
 
@@ -311,11 +329,18 @@ impl Thrown {
             None | Some(Value::Undefined) => String::new(),
             Some(value) => value.to_js_string()?.to_string_lossy(),
         };
-        Ok(Thrown::exact_error(if message.is_empty() {
+        let error = Thrown::exact_error(if message.is_empty() {
             class.to_owned()
         } else {
             format!("{class}: {message}")
-        }))
+        });
+        Ok(match error {
+            Thrown::Error(error) => Thrown::Error(JsError {
+                app_made: true,
+                ..error
+            }),
+            other => other,
+        })
     }
 
     /// Whether application code can catch it: every error JavaScript code could catch in
@@ -738,6 +763,38 @@ mod tests {
             Thrown::http_exception(response, 400, Some(&options)).describe()
         };
         assert_eq!(releases::with(old, http), http());
+    }
+
+    /// R3, core's part: before `@nestjs/core` 12.0.2 the exception filter's body of an
+    /// `HttpException` with a string response has no `errorCode`; `@nestjs/common`'s
+    /// switch does not change it, nor does core's change the built-in subclasses.
+    #[test]
+    fn filter_error_code_follows_the_installed_core() {
+        use crate::releases::{self, Releases};
+        let plain = || {
+            let options = Value::object(vec![("errorCode", Value::str("E_HTTP"))]);
+            Thrown::http_exception(Value::str("plain"), 409, Some(&options)).describe()
+        };
+        let core = Releases {
+            filter_error_code: false,
+            ..Releases::LATEST
+        };
+        let common = Releases {
+            builtin_error_code: false,
+            ..Releases::LATEST
+        };
+        let with_code = r#"409 {"statusCode":409,"message":"plain","errorCode":"E_HTTP"}"#;
+        assert_eq!(plain(), with_code);
+        assert_eq!(releases::with(common, plain), with_code);
+        assert_eq!(
+            releases::with(core, plain),
+            r#"409 {"statusCode":409,"message":"plain"}"#
+        );
+        let builtin = || {
+            let options = Value::object(vec![("errorCode", Value::str("E_GONE"))]);
+            Thrown::builtin(404, "Not Found", &[Value::str("gone"), options]).describe()
+        };
+        assert_eq!(releases::with(core, builtin), builtin());
     }
 
     #[test]

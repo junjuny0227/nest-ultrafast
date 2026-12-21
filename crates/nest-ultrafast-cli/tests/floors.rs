@@ -229,6 +229,9 @@ const RELEASES: &[(&str, &str)] = &[
     ("propertyHierarchy", "property_hierarchy"),
     ("flushOnInitFailure", "flush_on_init_failure"),
     ("listenFlush", "listen_flush"),
+    ("filterErrorCode", "filter_error_code"),
+    ("jsonContentType", "json_content_type"),
+    ("objectBodyWarning", "object_body_warning"),
 ];
 
 /// The installed releases reach the runtime as the `releases` record: computed by the
@@ -306,6 +309,7 @@ fn the_installed_releases_reach_the_runtime() {
                 "consoleLogger1211",
                 "loggerArgs",
                 "stripFalsyConstructor",
+                "objectBodyWarning",
             ],
         ),
         (

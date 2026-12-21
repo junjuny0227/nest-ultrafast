@@ -450,6 +450,17 @@ fn stack_text(value: &Value) -> Option<String> {
     }
 }
 
+/// Whether `e.stack` is of an error the application's own `new Error(...)` made (its
+/// first V8 frame is the application's code, with a `line:column`).
+fn stack_app_made(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => object.borrow().stack_of().is_some_and(
+            |thrown| matches!(thrown.as_ref(), Thrown::Error(error) if error.is_app_made()),
+        ),
+        _ => false,
+    }
+}
+
 fn is_primitive(value: &Value) -> bool {
     matches!(
         value,
@@ -1019,12 +1030,16 @@ const BUILTIN_FRAME: &str = "\n    at JSON.parse (<anonymous>)";
 /// which reads as `"undefined"`) that matches `/^(.)+\n\s+at .+:\d+:\d+/`. For `e.stack`
 /// of a caught error, its text followed by V8's frames: where the answer depends on
 /// whether the first frame shows a `line:column` (the text is one line), that is taken
-/// for an error V8 did not make itself; for a `TypeError`, `RangeError`,
-/// `SyntaxError`, ... (a built-in's frame is `at JSON.parse (<anonymous>)`) it is refused.
+/// for an error V8 did not make itself and for one the application made (`new
+/// TypeError(...)`: its first frame is the application's code); for a `TypeError`,
+/// `RangeError`, `SyntaxError`, ... a built-in threw (its frame is `at JSON.parse
+/// (<anonymous>)`), or that a package or the runtime made, it is refused.
 fn old_stack_format(value: &Value) -> Result<bool, Thrown> {
     if let Some(text) = stack_text(value) {
         let framed = old_stack_regex(&format!("{text}{FRAME}"));
-        if framed == old_stack_regex(&format!("{text}{BUILTIN_FRAME}{FRAME}")) {
+        if framed == old_stack_regex(&format!("{text}{BUILTIN_FRAME}{FRAME}"))
+            || stack_app_made(value)
+        {
             return Ok(framed);
         }
         let name = text.split([':', '\n']).next().unwrap_or_default();
@@ -1416,6 +1431,16 @@ mod tests {
         // Nest read depends on it.
         assert!(old_stack_format(&stack("SyntaxError: Unexpected token")).is_err());
         assert!(!old_stack_format(&stack("SyntaxError: a\nb")).unwrap());
+        // The application's own `new TypeError('x')`: its first frame is its code, with a
+        // position, so Nest read it as a stack; the same text from a built-in is refused.
+        let app_made = |class: &str, message: &str| {
+            let thrown = Thrown::new_error(class, Some(&Value::str(message))).unwrap();
+            Value::from_object(js::Object::caught_stack(Arc::new(thrown)))
+        };
+        assert!(old_stack_format(&app_made("TypeError", "one line")).unwrap());
+        assert!(old_stack_format(&app_made("RangeError", "out")).unwrap());
+        assert!(!old_stack_format(&app_made("TypeError", "a\nb")).unwrap());
+        assert!(old_stack_format(&stack("TypeError: one line")).is_err());
         // Where Nest would print it as the context or a message, with V8's frames.
         let s = Value::str;
         assert!(old_stack_and_messages(None, vec![s("m"), stack("Error: a\nb")]).is_err());

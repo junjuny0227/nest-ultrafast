@@ -177,7 +177,10 @@ impl Headers {
 
 /// Express's `finalhandler` 2 for a request no layer answered: a 404 HTML page with
 /// `Cannot <METHOD> <pathname>` (the path percent-encoded with `encodeurl` and
-/// HTML-escaped), its security headers, and no body for `HEAD`.
+/// HTML-escaped), its security headers, and no body for `HEAD`. Its `send()` works on
+/// the response the application's middleware left: it removes `Content-Encoding`,
+/// `Content-Language` and `Content-Range`, and `setHeader()` replaces a header of the
+/// same name in place (a `Content-Type` set before is replaced, not repeated).
 pub fn final_handler_not_found(request: &RequestHead) -> Outgoing {
     let pathname = request.path().split('#').next().unwrap_or("");
     let message = format!("Cannot {} {}", request.method, encode_url(pathname));
@@ -187,22 +190,17 @@ pub fn final_handler_not_found(request: &RequestHead) -> Outgoing {
     let body = format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Error</title>\n</head>\n<body>\n<pre>{escaped}</pre>\n</body>\n</html>\n"
     );
-    let mut headers = crate::settings::init_headers();
-    headers.extend([
-        (
-            "Content-Security-Policy".to_owned(),
-            "default-src 'none'".to_owned(),
-        ),
-        ("X-Content-Type-Options".to_owned(), "nosniff".to_owned()),
-        (
-            "Content-Type".to_owned(),
-            "text/html; charset=utf-8".to_owned(),
-        ),
-        ("Content-Length".to_owned(), body.len().to_string()),
-    ]);
+    let mut headers = Headers(crate::settings::init_headers());
+    for name in ["Content-Encoding", "Content-Language", "Content-Range"] {
+        headers.remove(name);
+    }
+    headers.set("Content-Security-Policy", "default-src 'none'".to_owned());
+    headers.set("X-Content-Type-Options", "nosniff".to_owned());
+    headers.set("Content-Type", "text/html; charset=utf-8".to_owned());
+    headers.set("Content-Length", body.len().to_string());
     Outgoing {
         status: 404,
-        headers,
+        headers: headers.0,
         body: if request.method == "HEAD" {
             Vec::new()
         } else {

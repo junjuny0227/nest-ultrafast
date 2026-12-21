@@ -88,6 +88,18 @@ export const FIXED_IN = {
   // from 12.3.3 on (22.0.2, 22.1.0, 22.1.1 and 22.2.0 before, each detecting other
   // types), which is the one the runtime ports (`FILE_TYPE_VALIDATOR`).
   fileTypeDetection: { specifier: '@nestjs/common', version: '12.3.3' },
+  // pipes/parse-uuid.pipe.js: `version` 1, 2, 6 and 8 have a pattern, and `'all'` reads
+  // `uuid is expected`; before, those versions have none (every value fails `uuid v 1
+  // is expected`) and `'all'` reads `uuid v all is expected`. The older .d.ts types
+  // `version` as `'3' | '4' | '5' | '7'`, so only a cast reaches it; collect.mjs refuses
+  // those options.
+  uuidVersions: { specifier: '@nestjs/common', version: '12.1.2' },
+  // services/logger.service.js: a `Logger` follows levels set after its first use; before,
+  // each `Logger` keeps the levels its own `ConsoleLogger` got at its first call (R7,
+  // reproduced per context and `timestamp` option). Two `Logger`s with one context and
+  // option, or one made anew on each call, cannot be told apart that way once the
+  // application sets log levels: collect.mjs refuses them.
+  loggerInstances: { specifier: '@nestjs/common', version: '12.1.1' },
 };
 
 /**
@@ -161,6 +173,24 @@ export const MODELLED_IN = {
   // listen callback. Probed (M18 n0) with difftest/apps/bootstrap-app-logger and
   // `THROW_ON`: no `listen failed:` line at 12.0.2 and 12.1.0, one at 12.1.1-12.1.3.
   listenFlush: { specifier: '@nestjs/core', version: '12.1.1' },
+  // R3 (core's part, found by b5) exceptions/base-exception-filter.js: the body of an
+  // `HttpException` whose response is not an object (`new HttpException('plain', 409,
+  // { errorCode })`) gets `errorCode` (`exception.errorCode`); before, only `statusCode`
+  // and `message`. Keyed on @nestjs/core, not @nestjs/common (`builtinErrorCode`):
+  // overrides can mix them.
+  filterErrorCode: { specifier: '@nestjs/core', version: '12.0.2' },
+  // U2 adapters/express-adapter.js `reply()`: a Content-Type set before Nest's reply is
+  // JSON when its media type, lower-cased, starts with `application/json` or ends with
+  // `+json` (`isJsonContentType`), and such a type is kept (`application/problem+json`);
+  // before, only a header that starts with `application/json` as written is, and any
+  // other is replaced by `application/json` with the warning `Content-Type doesn't match
+  // Reply body, ...` (`Application/JSON`, `application/problem+json`).
+  jsonContentType: { specifier: '@nestjs/platform-express', version: '12.1.2' },
+  // U2 adapters/express-adapter.js `reply()`: the warning (and `application/json`) also
+  // for an object body without a `statusCode` of its own when the reply's status is 400
+  // or more (`new HttpException({ ... }, 404)`); before, only for a body whose
+  // `statusCode` is 400 or more.
+  objectBodyWarning: { specifier: '@nestjs/platform-express', version: '12.2.0' },
 };
 
 /** The switches of the `releases` record, in the order of the runtime's `Releases`. */
@@ -177,6 +207,9 @@ export const RELEASES = [
   'propertyHierarchy',
   'flushOnInitFailure',
   'listenFlush',
+  'filterErrorCode',
+  'jsonContentType',
+  'objectBodyWarning',
 ];
 
 /**

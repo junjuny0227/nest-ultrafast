@@ -73,6 +73,9 @@ pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::R
         property_hierarchy: releases.property_hierarchy,
         flush_on_init_failure: releases.flush_on_init_failure,
         listen_flush: releases.listen_flush,
+        filter_error_code: releases.filter_error_code,
+        json_content_type: releases.json_content_type,
+        object_body_warning: releases.object_body_warning,
     }
 }
 
@@ -1020,7 +1023,7 @@ mod tests {
     fn each_release_switch_reaches_the_runtime() {
         let latest = serde_json::to_value(lir::Releases::LATEST).unwrap();
         let names: Vec<&String> = latest.as_object().unwrap().keys().collect();
-        assert_eq!(names.len(), 12, "{names:?}");
+        assert_eq!(names.len(), 15, "{names:?}");
         assert_eq!(
             releases(&lir::Releases::LATEST),
             nest_ultrafast_runtime::releases::Releases::LATEST
@@ -1044,7 +1047,7 @@ mod tests {
         }
         seen.sort();
         seen.dedup();
-        assert_eq!(seen.len(), 12);
+        assert_eq!(seen.len(), 15);
     }
 
     fn source() -> lir::Source {

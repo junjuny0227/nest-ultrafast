@@ -113,22 +113,35 @@ fn change_headers(express: &Request, changes: &[HeaderChange]) {
     express.keep(out);
 }
 
-/// `ExpressAdapter.reply()`'s warning for a `Content-Type` the response has before an
-/// exception is answered (set by a layer, or by the application's middleware).
-fn warn_content_type(preset: &[(String, String)]) {
+/// `ExpressAdapter.reply(response, body, status)` of Nest's exception filter when the
+/// response has a `Content-Type` before it (set by a layer, in `preset`, or by the
+/// application's middleware): `None` when there is none, or when the reply replaces it
+/// with `application/json`, with Nest's warning (`response::content_type_mismatch`, as
+/// the installed `@nestjs/platform-express` decides); else the type `res.json()` sends,
+/// the one set with its charset reflected (`application/problem+json; charset=utf-8`).
+fn preset_content_type(
+    preset: &[(String, String)],
+    body: &Value,
+    status: u16,
+) -> Result<Option<String>, Thrown> {
     let base = crate::settings::init_headers();
-    let content_type = preset
+    let Some((_, content_type)) = preset
         .iter()
         .chain(base.iter())
-        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
-    if let Some((_, content_type)) = content_type
-        && !content_type.to_ascii_lowercase().contains("json")
-    {
-        log::nest(
-            Level::Warn,
-            "ExpressAdapter",
-            "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
-        );
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+    else {
+        return Ok(None);
+    };
+    if response::content_type_mismatch(content_type, body, Some(status))? {
+        response::warn_content_type();
+        return Ok(None);
+    }
+    match response::reflect_charset(content_type) {
+        Ok(kept) => Ok(Some(kept)),
+        // `res.json()` throws inside the exception filter, past it.
+        Err(_) => Err(Thrown::unsupported(format!(
+            "Nest's error reply after a `Content-Type` that `res.json()` rejects (`{content_type}`)"
+        ))),
     }
 }
 
@@ -379,7 +392,7 @@ pub(crate) fn start(
                                     .to_owned(),
                             ),
                         ),
-                        Ok(value) => reply(&request, status, &headers, &value),
+                        Ok(value) => reply(&request, status, &headers, &value, None),
                         Err(thrown) => reply_thrown(&request, &headers, &thrown),
                     }
                 } else {
@@ -468,9 +481,6 @@ pub(crate) fn start(
     }
     // Nest registers a final handler that throws
     // `new NotFoundException(`Cannot ${method} ${originalUrl}`)`.
-    if express.is_some() {
-        warn_content_type(&[]);
-    }
     let message = format!("Cannot {} {}", request.method, request.original_url);
     let reply = reply_thrown(
         request,
@@ -556,22 +566,23 @@ fn nest_error_handler(request: &RequestHead, response: &Response, error: Error) 
         }
     };
     // `ExpressAdapter.reply` replaces a Content-Type that is not JSON, with a warning.
-    warn_content_type(&response.headers);
     reply_thrown(request, &response.headers, &thrown)
 }
 
-/// `ExpressAdapter.reply(response, body, status)`
+/// `ExpressAdapter.reply(response, body, status)`; `content_type` is a type set before
+/// the reply that it keeps ([`preset_content_type`]).
 fn reply(
     request: &RequestHead,
     status: u16,
     headers: &[(String, String)],
     value: &Value,
+    content_type: Option<String>,
 ) -> Outgoing {
     let payload = match value {
         Value::Undefined | Value::Null => None,
         Value::Array(_) | Value::Object(_) => match json::stringify(value) {
             Ok(body) => Some(Payload {
-                content_type: APPLICATION_JSON.into(),
+                content_type: content_type.map_or(APPLICATION_JSON.into(), Into::into),
                 body: body.expect("objects always serialize").to_utf8(),
             }),
             // `res.json()` throws (a value that contains itself); the exception filter
@@ -579,7 +590,7 @@ fn reply(
             Err(error) => return reply_thrown(request, headers, &Thrown::from(error)),
         },
         primitive => Some(Payload {
-            content_type: TEXT_HTML.into(),
+            content_type: content_type.map_or(TEXT_HTML.into(), Into::into),
             body: primitive
                 .to_js_string()
                 .expect("primitives always convert to strings")
@@ -589,11 +600,22 @@ fn reply(
     express::send(request, status, headers, payload)
 }
 
-/// `BaseExceptionFilter.catch(exception)`
+/// `BaseExceptionFilter.catch(exception)`: the reply (whose warning about a
+/// `Content-Type` set before comes first), then the filter's log line.
 fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Thrown) -> Outgoing {
-    log_thrown(request, thrown);
     let (status, body) = thrown.reply();
-    reply(request, status, headers, &body)
+    // A refusal answers as nest-ultrafast's own 500, whatever was set before.
+    let preset = match thrown {
+        Thrown::Unsupported(_) => Ok(None),
+        _ => preset_content_type(headers, &body, status),
+    };
+    match preset {
+        Ok(content_type) => {
+            log_thrown(request, thrown);
+            reply(request, status, headers, &body, content_type)
+        }
+        Err(refused) => reply_thrown(request, headers, &refused),
+    }
 }
 
 /// What `BaseExceptionFilter` logs about `thrown`.
@@ -901,9 +923,10 @@ mod tests {
 
     #[test]
     fn a_handler_waiting_for_a_timer_lets_other_requests_run() {
-        // `async wait() { await new Promise((r) => setTimeout(r, 200)); return this.n; }`
+        // `async wait() { await new Promise((r) => setTimeout(r, 1000)); return this.n; }`
         // and `bump() { return ++this.n; }`: while `wait` waits, `bump` runs, as on
-        // Node's event loop, and `wait` then reads what `bump` wrote.
+        // Node's event loop, and `wait` then reads what `bump` wrote. (The timer is long
+        // enough for `bump` to come first on a loaded machine too.)
         let counter = std::sync::Arc::new(crate::js::Shared::new(Value::Number(0.0)));
         let (read, write) = (
             std::sync::Arc::clone(&counter),
@@ -913,7 +936,7 @@ mod tests {
             Route::new(Method::Get, "/wait", 200, move |_| {
                 let field = std::sync::Arc::clone(&read);
                 Ok(js::async_fn(async move {
-                    js::await_value(js::timers::delay(&Value::Number(200.0))?).await?;
+                    js::await_value(js::timers::delay(&Value::Number(1000.0))?).await?;
                     Ok(field.borrow().clone())
                 }))
             })

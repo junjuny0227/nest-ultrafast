@@ -263,30 +263,79 @@ fn nest_reply(
         return send(out, request, Body::Undefined);
     }
     let is_object = matches!(body, Value::Object(_) | Value::Array(_));
-    if let Some(content_type) = out.get_one("Content-Type") {
-        let media = content_type
-            .split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_lowercase();
-        let json_type = media.starts_with("application/json") || media.ends_with("+json");
-        let status_code = js::get(body, "statusCode")?;
-        let error_body = js::ge(&status_code, &Value::Number(400.0))?.truthy();
-        if !json_type && (error_body || (is_object && status.is_some_and(|s| s >= 400))) {
-            log::nest(
-                Level::Warn,
-                "ExpressAdapter",
-                "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
-            );
-            out.set_one("Content-Type", "application/json".to_owned());
-        }
+    if let Some(content_type) = out.get_one("Content-Type")
+        && content_type_mismatch(&content_type, body, status)?
+    {
+        warn_content_type();
+        out.set_one("Content-Type", "application/json".to_owned());
     }
     if is_object {
         json_reply(out, request, body)
     } else {
         let text = body.to_js_string()?;
         send(out, request, Body::Text(text))
+    }
+}
+
+/// Whether `ExpressAdapter.reply(response, body, status)` finds the `Content-Type` set
+/// before it at odds with its JSON reply, as the installed `@nestjs/platform-express`
+/// decides: then it warns ([`warn_content_type`]) and sets `application/json`; else the
+/// type stays, and `res.json()` sends it (with its charset reflected).
+///
+/// - JSON is a media type that, lower-cased, starts with `application/json` or ends with
+///   `+json` (`isJsonContentType`, 12.1.2); before 12.1.2 ([`releases::Releases::json_content_type`])
+///   a header that starts with `application/json` as written.
+/// - At odds is a body whose `statusCode` is 400 or more, or (from 12.2.0,
+///   [`releases::Releases::object_body_warning`]) an object body when `status` is.
+pub(crate) fn content_type_mismatch(
+    content_type: &str,
+    body: &Value,
+    status: Option<u16>,
+) -> Result<bool, Thrown> {
+    let releases = releases::get();
+    let json_type = if releases.json_content_type {
+        // `contentType.split(';')[0].trim().toLowerCase()`
+        let media: String = content_type
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim_matches(|c: char| {
+                u16::try_from(u32::from(c)).is_ok_and(js::number::is_js_whitespace)
+            })
+            .to_lowercase();
+        media.starts_with("application/json") || media.ends_with("+json")
+    } else {
+        content_type.starts_with("application/json")
+    };
+    if json_type {
+        return Ok(false);
+    }
+    let status_code = js::get(body, "statusCode")?;
+    let error_body = js::ge(&status_code, &Value::Number(400.0))?.truthy();
+    let is_object = matches!(body, Value::Object(_) | Value::Array(_));
+    Ok(error_body
+        || (releases.object_body_warning && is_object && status.is_some_and(|s| s >= 400)))
+}
+
+/// `ExpressAdapter.reply()`'s warning about a `Content-Type` it replaces.
+pub(crate) fn warn_content_type() {
+    log::nest(
+        Level::Warn,
+        "ExpressAdapter",
+        "Content-Type doesn't match Reply body, you might need a custom ExceptionFilter for non-JSON responses",
+    );
+}
+
+/// The `Content-Type` `res.json()` (or `res.send(string)`) of the installed express
+/// sends for a type set before it: `setCharset(type, 'utf-8')` (content-type 2, or
+/// 1.0.5 below express 5.3.0, whose `TypeError` leaves `res.json()`).
+pub(crate) fn reflect_charset(content_type: &str) -> Result<String, Thrown> {
+    if releases::get().express_53 {
+        Ok(express_content_type(&set_charset(content_type)?))
+    } else {
+        let formatted = content_type_105::set_charset(content_type, "utf-8")
+            .map_err(|error| Thrown::exact_error(format!("TypeError: {}", error.0)))?;
+        Ok(express_content_type(&formatted))
     }
 }
 
@@ -1062,6 +1111,69 @@ pub(crate) fn object(request: Arc<Request>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// U2: `ExpressAdapter.reply()`'s check of a `Content-Type` set before it, per
+    /// installed `@nestjs/platform-express` (12.2.0+, 12.1.2-12.1.3, before 12.1.2), and
+    /// the type `res.json()` then sends per installed express.
+    #[test]
+    fn content_type_check_follows_the_installed_release() {
+        use releases::{Releases, with};
+        let error = Value::object(vec![("statusCode", Value::Number(400.0))]);
+        let custom = Value::object(vec![("custom", Value::Number(1.0))]);
+        let text = Value::str("plain");
+        let check = |content_type: &str, body: &Value, status: Option<u16>| {
+            content_type_mismatch(content_type, body, status).unwrap()
+        };
+        // `isJsonContentType` of the media type, and an object body with a status >= 400.
+        assert!(!check("application/problem+json", &error, Some(400)));
+        assert!(!check("Application/JSON", &error, Some(400)));
+        assert!(!check(" application/vnd.api+json ; x=1", &error, Some(400)));
+        assert!(check("text/json", &error, Some(400)));
+        assert!(check("text/plain", &custom, Some(404)));
+        assert!(!check("text/plain", &custom, Some(302)));
+        assert!(!check("text/plain", &custom, None));
+        assert!(!check("text/plain", &text, Some(404)));
+        let mid = Releases {
+            object_body_warning: false,
+            ..Releases::LATEST
+        };
+        with(mid, || {
+            assert!(!check("text/plain", &custom, Some(404)));
+            assert!(check("text/plain", &error, Some(400)));
+            assert!(!check("application/problem+json", &error, Some(400)));
+        });
+        let old = Releases {
+            json_content_type: false,
+            object_body_warning: false,
+            ..Releases::LATEST
+        };
+        with(old, || {
+            assert!(check("application/problem+json", &error, Some(400)));
+            assert!(check("Application/JSON", &error, Some(400)));
+            assert!(check(" application/json", &error, Some(400)));
+            assert!(!check(
+                "application/json; charset=latin1",
+                &error,
+                Some(400)
+            ));
+            assert!(!check("application/jsonx", &error, Some(400)));
+            assert!(!check("text/plain", &custom, Some(404)));
+        });
+        // The type kept: its charset reflected as each express does.
+        let params = "application/problem+json; b=1; a=2";
+        assert_eq!(
+            reflect_charset(params).unwrap(),
+            "application/problem+json; b=1; a=2; charset=utf-8"
+        );
+        let express_521 = Releases {
+            express_53: false,
+            ..Releases::LATEST
+        };
+        assert_eq!(
+            with(express_521, || reflect_charset(params)).unwrap(),
+            "application/problem+json; a=2; b=1; charset=utf-8"
+        );
+    }
 
     fn head(method: &str, accept: Option<&str>) -> RequestHead {
         RequestHead {

@@ -298,6 +298,18 @@ pub struct Releases {
     /// the throw is uncaught there).
     #[serde(default = "fixed")]
     pub listen_flush: bool,
+    /// R3 (core): `@nestjs/core` 12.0.2: the exception filter adds `errorCode` to the body
+    /// of an `HttpException` whose response is not an object.
+    #[serde(default = "fixed")]
+    pub filter_error_code: bool,
+    /// U2: `@nestjs/platform-express` 12.1.2: `reply()` takes a Content-Type set before
+    /// it for JSON by its media type (`isJsonContentType`: `+json` too, any case).
+    #[serde(default = "fixed")]
+    pub json_content_type: bool,
+    /// U2: `@nestjs/platform-express` 12.2.0: `reply()` also warns for an object body
+    /// without its own `statusCode` when the status is 400 or more.
+    #[serde(default = "fixed")]
+    pub object_body_warning: bool,
 }
 
 fn fixed() -> bool {
@@ -319,6 +331,9 @@ impl Releases {
         property_hierarchy: true,
         flush_on_init_failure: true,
         listen_flush: true,
+        filter_error_code: true,
+        json_content_type: true,
+        object_body_warning: true,
     };
 
     /// Whether every switch is `true` (then the LIR leaves the record out).

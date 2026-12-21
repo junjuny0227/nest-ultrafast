@@ -32,7 +32,7 @@ import { LoadOrder } from './loadorder.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
 import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { CLASS_SERIALIZER, FILE_TYPE_HELP, NEST_HELP, VALIDATION_PIPE, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
+import { CLASS_SERIALIZER, FILE_TYPE_HELP, FIXED_IN, NEST_HELP, VALIDATION_PIPE, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
 
 const ROUTE_DECORATORS = new Map([
   ['Get', 'GET'],
@@ -113,6 +113,7 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
   reader.module(rootModule, []);
   const modules = [...reader.modules.values()].filter(Boolean);
   reader.checkValidatedTypes(globals, modules);
+  checkLoggerInstances(project, bag);
   return {
     globals,
     modules,
@@ -1320,6 +1321,7 @@ class AppReader {
       if (kind === 'pipe' && PIPES.has(nest.name)) {
         if (args.length === 0) return { kind: 'parsePipe', pipe: nest.name };
         const options = this.parsePipeOptions(nest.name, args, fail);
+        if (options && nest.name === 'ParseUUIDPipe' && this.uuidVersionRefused(options, reference, args[0])) return null;
         return options && { kind: 'parsePipe', pipe: nest.name, options };
       }
       if (kind === 'pipe' && nest.name === 'ValidationPipe') {
@@ -1385,6 +1387,26 @@ class AppReader {
     const callee = unwrapExpression(call.expression);
     if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'get') return false;
     return packageExport(this.checker, unwrapExpression(call.arguments[0]), ['@nestjs/core'])?.name === 'Reflector';
+  }
+
+  /**
+   * `ParseUUIDPipe`'s `version` 1, 2, 6, 8 or `'all'` below @nestjs/common 12.1.2
+   * (`FIXED_IN.uuidVersions`, reachable only through a cast: the older .d.ts types it as
+   * `'3' | '4' | '5' | '7'`): reported at the option, naming both releases.
+   */
+  uuidVersionRefused(options, reference, object) {
+    if (!['1', '2', '6', '8', 'all'].includes(options.version)) return false;
+    const fix = FIXED_IN.uuidVersions;
+    const declaration = resolveSymbol(this.checker, reference).declarations[0];
+    const older = installedBefore(packageDirOf(declaration.getSourceFile().fileName, fix.specifier), fix.version);
+    if (!older) return false;
+    const property = unwrapExpression(object).properties.find((p) => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name) && p.name.text === 'version');
+    const why =
+      options.version === 'all'
+        ? 'rejects a value with `Validation failed (uuid v all is expected)`'
+        : `has no pattern for it, so every value fails with \`Validation failed (uuid v ${options.version} is expected)\``;
+    this.bag.at(property ?? object, Code.PACKAGE, `\`ParseUUIDPipe\` \`version: '${options.version}'\` of ${fix.specifier} ${older}, before ${fix.version}, ${why}, which nest-ultrafast does not reproduce: update ${fix.specifier} to ${fix.version} or later`, { help: NEST_HELP });
+    return true;
   }
 
   /**
@@ -1783,7 +1805,6 @@ class AppReader {
   }
 }
 
-/** The `Logger` class of @nestjs/common that `node` names, or null. */
 /**
  * Whether `declaration` (a module class or an export of a registered package) comes from
  * a release before the one its package module reads from (`refusedBefore`, a
@@ -1801,6 +1822,144 @@ function refusedRelease(bag, node, declaration, what) {
   return true;
 }
 
+/**
+ * R7 below @nestjs/common 12.1.1 (`FIXED_IN.loggerInstances`): each `Logger` keeps the
+ * levels its own `ConsoleLogger` got at its first call, and the runtime reproduces that
+ * per context and `timestamp` option (it has no `Logger` identity). Two instances with one
+ * context and option can therefore not be told apart, which only shows once the
+ * application sets log levels (`Logger.logLevels`, set by an array given to the `logger`
+ * option, `useLogger()` or `Logger.overrideLogger()`; without one every `ConsoleLogger`
+ * gets every level). Then every instance after the first of a context and option is
+ * reported, naming both releases: a second `new Logger(...)`, a field of a class two
+ * modules provide, a `Logger` a module provides (`providers: [Logger]`, no context), and a
+ * `new Logger(...)` made anew on each call (in a method, a constructor or a callback).
+ * One made in a top-level function (a declaration, or a `const` holding an arrow or a
+ * function expression) counts once: the bootstrap and its helpers run once.
+ * `useLogger(new Logger(...))` is not counted: the runtime keeps that one apart.
+ */
+function checkLoggerInstances({ program, checker }, bag) {
+  const files = program.getSourceFiles().filter((file) => !file.isDeclarationFile && !file.fileName.split('\\').join('/').includes('/node_modules/'));
+  const sites = [];
+  const classUses = new Map();
+  let levels = false;
+  let commonDir = null;
+  const isArray = (node) => {
+    const type = checker.getTypeAtLocation(node);
+    return checker.isArrayType(type) || checker.isTupleType(type);
+  };
+  const named = (node) => (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && ts.isIdentifier(node.name) ? node.name.text : null;
+  const countClass = (node) => {
+    const declaration = node && ts.isIdentifier(unwrapExpression(node)) ? classDeclarationOf(checker, unwrapExpression(node)) : null;
+    if (declaration) classUses.set(declaration, (classUses.get(declaration) ?? 0) + 1);
+  };
+  // How many times one evaluation of `node` can run: once at the top level of a file, in a
+  // static field, in a top-level function; per instance in a field or the constructor;
+  // else on each call.
+  const runs = (node) => {
+    for (let at = node.parent; at; at = at.parent) {
+      if (ts.isSourceFile(at)) return { once: true };
+      if (ts.isPropertyDeclaration(at) && at.initializer && node.pos >= at.initializer.pos && node.end <= at.initializer.end) {
+        const owner = at.parent;
+        const isStatic = ts.getModifiers(at)?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+        return isStatic || !ts.isClassDeclaration(owner) ? { once: true } : { perInstanceOf: owner };
+      }
+      if (ts.isFunctionDeclaration(at) && ts.isSourceFile(at.parent)) return { once: true };
+      // `const bootstrap = async () => { ... }` at the top level: a top-level function too.
+      if ((ts.isArrowFunction(at) || ts.isFunctionExpression(at)) && ts.isVariableDeclaration(at.parent) && at.parent.initializer === at && ts.isSourceFile(at.parent.parent?.parent?.parent)) return { once: true };
+      if (ts.isConstructorDeclaration(at) && ts.isClassDeclaration(at.parent)) return { perInstanceOf: at.parent };
+      if (ts.isFunctionLike(at)) return { once: false };
+    }
+    return { once: true };
+  };
+  const contextOf = (created) => {
+    const arg = created.arguments?.[0] && unwrapExpression(created.arguments[0]);
+    if (!arg) return { key: 'none', text: '' };
+    const literal = stringLiteral(arg);
+    if (literal !== null && literal !== undefined) return { key: `string:${literal}`, text: arg.getText() };
+    if (ts.isPropertyAccessExpression(arg) && arg.name.text === 'name') {
+      const declaration = classDeclarationOf(checker, unwrapExpression(arg.expression));
+      if (declaration?.name) return { key: `string:${declaration.name.text}`, text: arg.getText() };
+    }
+    if (ts.isIdentifier(arg)) {
+      const declaration = resolveSymbol(checker, arg)?.declarations?.[0];
+      const value = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer ? stringLiteral(unwrapExpression(declaration.initializer)) : null;
+      if (value !== null && value !== undefined) return { key: `string:${value}`, text: arg.getText() };
+    }
+    // Another context is refused where the logger is read: never the same as another.
+    return { key: `site:${created.pos}:${created.getSourceFile().fileName}`, text: arg.getText() };
+  };
+  const timestampOf = (created) => {
+    const options = created.arguments?.[1] && unwrapExpression(created.arguments[1]);
+    const property = options && ts.isObjectLiteralExpression(options) ? options.properties.find((p) => named(p) === 'timestamp') : null;
+    return Boolean(property && ts.isPropertyAssignment(property) && unwrapExpression(property.initializer).kind === ts.SyntaxKind.TrueKeyword);
+  };
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text;
+      if (['useLogger', 'overrideLogger'].includes(method) && node.arguments[0] && isArray(node.arguments[0])) levels = true;
+      if (['create', 'createApplicationContext'].includes(method)) {
+        for (const arg of node.arguments) {
+          const object = unwrapExpression(arg);
+          if (!ts.isObjectLiteralExpression(object)) continue;
+          const logger = object.properties.find((p) => named(p) === 'logger');
+          if (logger && ts.isPropertyAssignment(logger) && isArray(logger.initializer)) levels = true;
+        }
+      }
+    }
+    if (ts.isDecorator(node) && ts.isCallExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Module') {
+      const object = node.expression.arguments[0] && unwrapExpression(node.expression.arguments[0]);
+      for (const property of object && ts.isObjectLiteralExpression(object) ? object.properties : []) {
+        const key = named(property);
+        if (!['providers', 'controllers'].includes(key) || !ts.isPropertyAssignment(property)) continue;
+        const list = unwrapExpression(property.initializer);
+        for (const element of ts.isArrayLiteralExpression(list) ? list.elements : []) {
+          const entry = unwrapExpression(element);
+          const logger = key === 'providers' ? nestLoggerClass(checker, entry) : null;
+          if (logger) {
+            commonDir ??= packageDirOf(logger.getSourceFile().fileName, '@nestjs/common');
+            sites.push({ node: entry, what: '`Logger` provided by a module', key: 'none', timestamp: false, runs: { once: true } });
+          } else if (ts.isObjectLiteralExpression(entry)) {
+            const useClass = entry.properties.find((p) => named(p) === 'useClass');
+            if (useClass && ts.isPropertyAssignment(useClass)) countClass(useClass.initializer);
+          } else countClass(entry);
+        }
+      }
+    }
+    if (ts.isNewExpression(node) && nestLoggerClass(checker, node.expression)) {
+      const parent = node.parent;
+      const target = ts.isCallExpression(parent) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === 'useLogger' && parent.arguments[0] === node;
+      if (!target) {
+        commonDir ??= packageDirOf(nestLoggerClass(checker, node.expression).getSourceFile().fileName, '@nestjs/common');
+        const context = contextOf(node);
+        sites.push({ node, what: `\`new Logger(${context.text})\``, key: context.key, timestamp: timestampOf(node), runs: runs(node) });
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  for (const file of files) visit(file);
+  if (!levels || sites.length === 0) return;
+  const fix = FIXED_IN.loggerInstances;
+  const older = installedBefore(commonDir, fix.version);
+  if (!older) return;
+  const first = new Map();
+  for (const site of sites) {
+    const key = `${site.key}|${site.timestamp}`;
+    const instances = site.runs.perInstanceOf ? Math.max(1, classUses.get(site.runs.perInstanceOf) ?? 0) : 1;
+    let why = null;
+    if (!site.runs.once && !site.runs.perInstanceOf) {
+      why = 'is made anew on each call here, and each keeps the log levels its first call finds';
+    } else if (first.has(key)) {
+      const other = bag.source(first.get(key).node);
+      why = `is another \`Logger\` with the context and \`timestamp\` option of the one at ${other.file}:${other.line}:${other.column}, and each keeps the log levels its first call finds`;
+    } else if (instances > 1) {
+      why = `is made once per instance of \`${site.runs.perInstanceOf.name?.text}\`, which ${instances} modules provide, and each keeps the log levels its first call finds`;
+    }
+    if (!first.has(key)) first.set(key, site);
+    if (why) bag.at(site.node, Code.PACKAGE, `${site.what} of ${fix.specifier} ${older}, before ${fix.version}, ${why} (the application sets log levels), which nest-ultrafast does not reproduce: update ${fix.specifier} to ${fix.version} or later`, { help: NEST_HELP });
+  }
+}
+
+/** The `Logger` class of @nestjs/common that `node` names, or null. */
 function nestLoggerClass(checker, node) {
   node = unwrapExpression(node);
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isQualifiedName(node)) return null;

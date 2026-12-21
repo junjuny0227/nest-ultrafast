@@ -980,7 +980,7 @@ fn entry_main(
 /// The runtime's `releases::Releases` of the installed Nest ([`lir::Releases`]).
 fn releases_code(r: &lir::Releases) -> String {
     format!(
-        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, }}",
+        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, }}",
         r.prefix_not_found,
         r.excluded_not_found,
         r.builtin_error_code,
@@ -993,6 +993,9 @@ fn releases_code(r: &lir::Releases) -> String {
         r.property_hierarchy,
         r.flush_on_init_failure,
         r.listen_flush,
+        r.filter_error_code,
+        r.json_content_type,
+        r.object_body_warning,
     )
 }
 
