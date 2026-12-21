@@ -32,6 +32,9 @@
 //      app that the check refuses only with that fix's diagnostics, which name the
 //      installed release, is refused as the policy promises: its cases and the scripts
 //      that need it are left out (listed in the summary), and any other refusal fails.
+//      The rows of a registry refused there (a package's `refusedBefore`, and
+//      `GROUP_FIXES`) may then be out of their ranges (listed, not failed), and the
+//      runtime tests of its ports are left out.
 //   6. Below a release named in `LEFT_OUT`, that difftest app is left out by name the same
 //      way: it uses an API typed only from that release, so `nest build` itself fails there
 //      and there is no oracle to compare with (not a refusal of nest-ultrafast's).
@@ -64,6 +67,13 @@ const SKIP_NAMES = new Set(['node_modules', '.nest-ultrafast', 'dist', '.DS_Stor
 
 class Usage extends Error {}
 
+/**
+ * The `FIXED_IN` release below which the check refuses every form of a registry that has
+ * no `refusedBefore` of its own (packages/*.mjs carry theirs): under an older release its
+ * rows are expected outside their ranges (rule 5 above).
+ */
+const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection };
+
 /** `[label, spec]` of every version spec the frontend checks, from its registries. */
 function registries() {
   return [
@@ -77,6 +87,12 @@ function registries() {
 
 const isRange = (spec) => /^>=\S+ <\S+$/.test(spec);
 const floorOf = (spec) => (isRange(spec) ? spec.slice(2, spec.indexOf(' ')) : spec);
+const ceilingOf = (spec) => spec.slice(spec.indexOf(' <') + 2);
+/** Orders two `a.b.c` releases (the registries' bounds have no prerelease). */
+const compareReleases = (a, b) => {
+  const [x, y] = [a, b].map((v) => v.split('.').map(Number));
+  return x[0] - y[0] || x[1] - y[1] || x[2] - y[2];
+};
 
 /**
  * One row per checked package: `{ group, name, specs, from }`, `from` being the package
@@ -85,12 +101,13 @@ const floorOf = (spec) => (isRange(spec) ? spec.slice(2, spec.indexOf(' ')) : sp
 function rows() {
   const out = [];
   for (const [group, spec] of registries()) {
-    if (spec.versions) out.push({ group, name: spec.specifier, specs: spec.versions, from: null });
+    const refusedBefore = spec.refusedBefore ?? GROUP_FIXES[group] ?? null;
+    if (spec.versions) out.push({ group, name: spec.specifier, specs: spec.versions, from: null, refusedBefore });
     let previous = spec.specifier;
     for (const [name, wanted, from] of spec.runtime ?? []) {
       // A list of ranges (typeorm's two majors) is left to the lockfile, as two
       // ranges of `versions` are.
-      out.push({ group, name, specs: Array.isArray(wanted) ? wanted : [wanted], from: from ?? previous });
+      out.push({ group, name, specs: Array.isArray(wanted) ? wanted : [wanted], from: from ?? previous, refusedBefore });
       previous = name;
     }
   }
@@ -118,15 +135,26 @@ const LEFT_OUT = [
   { app: 'params-uuid', specifier: '@nestjs/common', version: '12.1.2', reason: 'its options are not in @nestjs/common <12.1.2 types' },
 ];
 
-/** The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s. */
+/**
+ * The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s.
+ * A name two registries range differently (@nestjs/platform-express: Nest core's range
+ * and multer's, which starts at 12.5.0) gets the range both accept, so that the newest
+ * release inside it is in range for each; a `--pin` replaces it anyway.
+ */
 function overridesOf(all, pins) {
   const overrides = { ...OPTIONAL_PEERS };
   for (const row of all) {
     if (row.specs.length !== 1 || !isRange(row.specs[0])) continue;
-    if (overrides[row.name] !== undefined && overrides[row.name] !== row.specs[0]) {
-      throw new Error(`${row.name} has two ranges in the registries: ${overrides[row.name]} and ${row.specs[0]}`);
+    const spec = row.specs[0];
+    const before = overrides[row.name];
+    if (before === undefined || before === spec) {
+      overrides[row.name] = spec;
+      continue;
     }
-    overrides[row.name] = row.specs[0];
+    const floor = compareReleases(floorOf(before), floorOf(spec)) >= 0 ? floorOf(before) : floorOf(spec);
+    const ceiling = compareReleases(ceilingOf(before), ceilingOf(spec)) <= 0 ? ceilingOf(before) : ceilingOf(spec);
+    if (compareReleases(floor, ceiling) >= 0) throw new Error(`${row.name} has two ranges in the registries that no release satisfies: ${before} and ${spec}`);
+    overrides[row.name] = `>=${floor} <${ceiling}`;
   }
   return { ...overrides, ...pins };
 }
@@ -251,7 +279,7 @@ function versionsReport(resolved, deps, pins) {
   const lines = ['### Versions installed by the drift run', '', '| checked for | package | spec | tested floor | CI lockfile | installed | |', '| --- | --- | --- | --- | --- | --- | --- |'];
   for (const r of resolved) {
     const floor = r.specs.map(floorOf).join(', ');
-    const status = !r.ok ? `**OUT OF RANGE**${r.note ? `: ${r.note}` : ''}` : r.installed === floor ? 'tested' : 'newer than tested';
+    const status = r.refused && !r.ok ? `out of range, refused below ${r.refused}` : !r.ok ? `**OUT OF RANGE**${r.note ? `: ${r.note}` : ''}` : r.installed === floor ? 'tested' : 'newer than tested';
     const pinned = pins[r.name] !== undefined ? ' (--pin)' : '';
     lines.push(`| ${r.group} | \`${r.name}\`${r.from ? ` (from \`${r.from}\`)` : ''} | \`${r.specs.join(' or ')}\` | ${floor} | ${r.locked ?? '-'} | ${r.installed ?? 'not installed'}${pinned} | ${status} |`);
   }
@@ -385,10 +413,18 @@ async function main() {
     if (sh('npm', ['install', '--no-package-lock', '--no-audit', '--no-fund'], work).status !== 0) throw new Error('npm install failed');
 
     resolved = resolve(work, lock, all);
+    // A registry the check refuses for the installed release (rule 5): its rows may be
+    // outside their ranges (@nestjs/common 12.0.x pins file-type 22.0.2).
+    for (const r of resolved) {
+      const fix = r.refusedBefore;
+      const installed = fix && installedBefore(installedDir(resolved, fix.specifier), fix.version);
+      if (installed) r.refused = `${fix.specifier} ${fix.version} (${installed} is installed)`;
+    }
     deps = expressDeps(work, lock, resolved);
     const report = versionsReport(resolved, deps, pins);
     console.log(`\n${report.join('\n')}`);
-    steps.push({ label: 'installed versions inside the ranges', ok: resolved.every((r) => r.ok) });
+    const outside = resolved.filter((r) => !r.ok && r.refused).map((r) => r.name);
+    steps.push({ label: `installed versions inside the ranges${outside.length > 0 ? ` (outside, in registries refused for the installed release: ${outside.join(', ')})` : ''}`, ok: resolved.every((r) => r.ok || r.refused) });
 
     console.log('\n== nest-ultrafast check on every difftest app (no NU0010)');
     if (sh('cargo', ['build', '-q', '--locked', '-p', 'nest-ultrafast-cli'], work).status !== 0) throw new Error('cargo build -p nest-ultrafast-cli failed');
@@ -443,8 +479,14 @@ async function main() {
       }
     }
     console.log('\n== the runtime\'s ports of npm code against the installed packages');
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', '--test', 'file_type', '--test', 'file_type_inflate', '--test', 'cron'];
-    steps.push({ label: `cargo ${test.join(' ')}`, ok: sh('cargo', test, work).status === 0 });
+    // file-type's port is compared only where FileTypeValidator's detection is not
+    // refused: older @nestjs/common releases pin other file-type releases (rule 5).
+    const detection = FIXED_IN.fileTypeDetection;
+    const olderDetection = installedBefore(installedDir(resolved, detection.specifier), detection.version);
+    const fileType = olderDetection ? [] : ['--test', 'file_type', '--test', 'file_type_inflate'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, '--test', 'cron'];
+    const testsLeftOut = olderDetection ? ` (file_type and file_type_inflate left out: ${detection.specifier} ${olderDetection}, before ${detection.version})` : '';
+    steps.push({ label: `cargo ${test.join(' ')}${testsLeftOut}`, ok: sh('cargo', test, work).status === 0 });
   } catch (error) {
     steps.push({ label: `stopped: ${error.message}`, ok: false });
     throw error;
