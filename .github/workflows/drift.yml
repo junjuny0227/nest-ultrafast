@@ -9,11 +9,15 @@
 # runs daily: a release inside a range that answers differently turns it red with no push.
 #
 # The `floor` job pins the floors of the Nest core, @nestjs/swagger, @nestjs/schedule and
-# @nestjs/throttler ranges instead (Nest core and swagger: what e-invoice-eu installs;
-# schedule 12.0.0, throttler 6.6.0, the first release that accepts Nest 12): the difftest at
-# those releases in both modes, where an app the
-# check refuses only for a release before a fix (versions.mjs `FIXED_IN`) is left out and
-# listed, and anything else that differs turns it red.
+# @nestjs/throttler ranges instead (Nest core 12.0.0, installed as 12.0.1: the same JS, while
+# 12.0.0's core and platform-express declare @nestjs/* ^11 peers that npm refuses without
+# --legacy-peer-deps; express 5.2.1, the release platform-express pins before 12.2.0;
+# swagger 12.1.2; schedule 12.0.0 and throttler 6.6.0, the first releases that accept
+# Nest 12): the difftest at those releases in both modes, where the runtime reproduces each
+# release's answers (versions.mjs `MODELLED_IN`), an app the check refuses only for a
+# release before a fix (versions.mjs `FIXED_IN`) or one drift.mjs leaves out by name
+# (`LEFT_OUT`: an API typed only in later releases) is left out and listed, and anything
+# else that differs turns it red.
 name: drift
 
 on:
@@ -75,7 +79,7 @@ jobs:
         run: node scripts/ci/drift.mjs --in-place --mode both
 
   floor:
-    name: the floors of the ranges (Nest core 12.5.0, @nestjs/swagger 12.1.2, @nestjs/schedule 12.0.0, @nestjs/throttler 6.6.0; both modes)
+    name: the floors of the ranges (Nest core 12.0.1 = 12.0.0's JS, express 5.2.1, @nestjs/swagger 12.1.2, @nestjs/schedule 12.0.0, @nestjs/throttler 6.6.0; both modes)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -98,10 +102,14 @@ jobs:
       - run: npm ci
 
       # @nestjs/common and @nestjs/platform-express are pinned too: Nest loads them from
-      # @nestjs/core's range, where they would float to the newest 12.x.
+      # @nestjs/core's range, where they would float to the newest 12.x. So is express:
+      # drift.mjs turns its range into an npm override, which would install 5.3.0 under
+      # platform-express 12.0.1, a pair npm itself never installs (it pins express 5.2.1
+      # until 12.1.3).
       - name: install the floor versions, check, difftest in both modes
         run: >-
           node scripts/ci/drift.mjs --in-place --mode both
-          --pin @nestjs/core@12.5.0 --pin @nestjs/common@12.5.0
-          --pin @nestjs/platform-express@12.5.0 --pin @nestjs/swagger@12.1.2
-          --pin @nestjs/schedule@12.0.0 --pin @nestjs/throttler@6.6.0
+          --pin @nestjs/core@12.0.1 --pin @nestjs/common@12.0.0
+          --pin @nestjs/platform-express@12.0.1 --pin express@5.2.1
+          --pin @nestjs/swagger@12.1.2 --pin @nestjs/schedule@12.0.0
+          --pin @nestjs/throttler@6.6.0

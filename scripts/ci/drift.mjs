@@ -32,6 +32,9 @@
 //      app that the check refuses only with that fix's diagnostics, which name the
 //      installed release, is refused as the policy promises: its cases and the scripts
 //      that need it are left out (listed in the summary), and any other refusal fails.
+//   6. Below a release named in `LEFT_OUT`, that difftest app is left out by name the same
+//      way: it uses an API typed only from that release, so `nest build` itself fails there
+//      and there is no oracle to compare with (not a refusal of nest-ultrafast's).
 //
 //   node scripts/ci/drift.mjs [--mode engine|native|both] [--dir <empty dir> | --in-place]
 //                             [--pin <name>@<version>]... [--keep]
@@ -102,6 +105,18 @@ function rows() {
  * resolution: ioredis is still not installed (measured, run 49651127234).
  */
 const OPTIONAL_PEERS = { ioredis: '^5.0.4' };
+
+/**
+ * Difftest apps left out by name while `specifier` is installed in a release before
+ * `version` (rule 6 above): each uses an API that the package's types gain only in that
+ * release, so the app does not compile against older ones. The ranges reach below it
+ * because the rest of each package is supported there, tested by every other app.
+ */
+const LEFT_OUT = [
+  // ParseUUIDPipe's `version` is `'3' | '4' | '5' | '7'` before 12.1.2 (TS2322 on
+  // `version: 7` and `'all'`); params-custom keeps every option the older types have.
+  { app: 'params-uuid', specifier: '@nestjs/common', version: '12.1.2', reason: 'its options are not in @nestjs/common <12.1.2 types' },
+];
 
 /** The npm overrides: every name whose spec is one range, the optional peers, plus `--pin`s. */
 function overridesOf(all, pins) {
@@ -248,15 +263,33 @@ function versionsReport(resolved, deps, pins) {
 }
 
 /**
+ * Where `name` is installed as the frontend's check reads it: the application's own
+ * dependency, else the copy a checked package loads (@nestjs/common and
+ * @nestjs/platform-express from @nestjs/core), or null.
+ */
+function installedDir(resolved, name) {
+  return (resolved.find((r) => r.name === name && r.from === null && r.dir) ?? resolved.find((r) => r.name === name && r.dir))?.dir ?? null;
+}
+
+/**
  * `FIXED_IN` entries whose package is installed in a release before the fix, with the
  * text their diagnostics carry (`<specifier> <installed>, before <version>,`).
  */
 function olderThanFixes(resolved) {
   const out = [];
   for (const fix of Object.values(FIXED_IN)) {
-    const row = resolved.find((r) => r.name === fix.specifier && r.from === null && r.dir);
-    const installed = row && installedBefore(row.dir, fix.version);
+    const installed = installedBefore(installedDir(resolved, fix.specifier), fix.version);
     if (installed) out.push({ ...fix, installed, marker: `${fix.specifier} ${installed}, before ${fix.version},` });
+  }
+  return out;
+}
+
+/** `LEFT_OUT` apps whose package is installed before the release: name -> why. */
+function leftOutBelow(resolved) {
+  const out = new Map();
+  for (const entry of LEFT_OUT) {
+    const installed = installedBefore(installedDir(resolved, entry.specifier), entry.version);
+    if (installed) out.set(entry.app, `${entry.reason} (${entry.specifier} ${installed} is installed)`);
   }
   return out;
 }
@@ -362,9 +395,12 @@ async function main() {
     const cli = path.join(work, 'target', 'debug', process.platform === 'win32' ? 'nest-ultrafast.exe' : 'nest-ultrafast');
     const fixes = olderThanFixes(resolved);
     for (const fix of fixes) console.log(`   ${fix.specifier} ${fix.installed} is before ${fix.version}: its refusals are expected`);
+    const leftOut = leftOutBelow(resolved);
+    for (const [app, why] of leftOut) console.log(`   ${app} is left out by name: ${why}`);
     let refused = 0;
     let nu0010 = 0;
     for (const app of appNames(work)) {
+      if (leftOut.has(app)) continue;
       // An app with a Prisma schema reads the client `prisma generate` writes (run.mjs
       // generates it before its oracle build; check comes first here).
       generatePrisma(path.join(work, APPS, app));
@@ -388,19 +424,22 @@ async function main() {
     }
     const expected = refusedForFix.size > 0 ? `, ${refusedForFix.size} refused for a release before a fix (${[...refusedForFix.keys()].join(', ')})` : '';
     steps.push({ label: `nest-ultrafast check: ${refused} apps refused, ${nu0010} NU0010${expected}`, ok: refused === 0 && nu0010 === 0 });
+    if (leftOut.size > 0) steps.push({ label: `left out by name: ${[...leftOut].map(([app, why]) => `${app} (${why})`).join(', ')}`, ok: true });
+    // Every app a difftest script leaves out: refused for a release before a fix, or by name.
+    const without = new Map([...refusedForFix, ...leftOut]);
 
     for (const mode of modes) {
       const flag = mode === 'native' ? ['--native'] : [];
       for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule']) {
         console.log(`\n== ${mode} mode: difftest/${script}.mjs`);
         const label = `node difftest/${script}.mjs${flag.length ? ' --native' : ''}`;
-        const only = appsLeft(work, script, refusedForFix);
+        const only = appsLeft(work, script, without);
         if (only === null) {
-          steps.push({ label: `${label}: skipped, it needs ${needed(work, script).filter((a) => refusedForFix.has(a)).join(', ')}, refused for a release before a fix`, ok: true });
+          steps.push({ label: `${label}: skipped, it needs ${needed(work, script).filter((a) => without.has(a)).join(', ')}, left out below a release`, ok: true });
           continue;
         }
         const args = [path.join('difftest', `${script}.mjs`), ...flag, ...only];
-        steps.push({ label: only.length > 0 ? `${label} (without ${[...refusedForFix.keys()].join(', ')})` : label, ok: sh(process.execPath, args, work).status === 0 });
+        steps.push({ label: only.length > 0 ? `${label} (without ${[...without.keys()].join(', ')})` : label, ok: sh(process.execPath, args, work).status === 0 });
       }
     }
     console.log('\n== the runtime\'s ports of npm code against the installed packages');
