@@ -3,6 +3,7 @@ import { AppController } from './app.controller';
 import { CoreModule } from './core/core.module';
 import { FlagsModule } from './flags/flags.module';
 import { GreetingService } from './greeting.service';
+import { HooksModule } from './hooks/hooks.module';
 import { LoggerService } from './logger/logger.service';
 import { LoudLogger } from './logger/loud-logger';
 import { OrdersModule } from './orders/orders.module';
@@ -10,7 +11,7 @@ import { AppConfig, CONFIG, PREFIX } from './tokens';
 import { UsersModule } from './users/users.module';
 
 @Module({
-  imports: [CoreModule, FlagsModule.forRoot({ beta: false, limit: 2 }), UsersModule, OrdersModule],
+  imports: [CoreModule, FlagsModule.forRoot({ beta: false, limit: 2 }), UsersModule, OrdersModule, HooksModule],
   controllers: [AppController],
   providers: [
     { provide: CONFIG, useValue: { env: 'test', retries: 3, tags: ['a', 'b'] } },

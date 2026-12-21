@@ -41,5 +41,6 @@
   {"name": "lifecycle events are unchanged by requests", "method": "GET", "path": "/events"},
   {"name": "POST to a GET-only value route is a 404", "method": "POST", "path": "/summary"},
   {"name": "unknown route", "method": "GET", "path": "/providers"},
-  {"name": "users label once more", "method": "GET", "path": "/users/label"}
+  {"name": "users label once more", "method": "GET", "path": "/users/label"},
+  {"name": "hooks run by hierarchy level, counting @Inject() property dependencies", "method": "GET", "path": "/hooks/order"}
 ]

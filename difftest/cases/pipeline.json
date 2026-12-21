@@ -57,5 +57,13 @@
   {"name": "DELETE as admin: 204 with the @Header", "method": "DELETE", "path": "/items/1", "headers": {"x-user": "ann", "x-role": "admin"}},
   {"name": "DELETE as admin with a bad id: 400 keeps the @Header", "method": "DELETE", "path": "/items/x", "headers": {"x-user": "ann", "x-role": "admin"}},
   {"name": "DELETE as admin of a missing item: 404", "method": "DELETE", "path": "/items/1", "headers": {"x-user": "ann", "x-role": "admin"}},
-  {"name": "final trace", "method": "GET", "path": "/trace"}
+  {"name": "final trace", "method": "GET", "path": "/trace"},
+  {"name": "quiet: a constructor key of 0 is stripped", "method": "POST", "path": "/items/quiet", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"n\", \"qty\": 5, \"constructor\": 0}"},
+  {"name": "quiet: a constructor key of null is stripped", "method": "POST", "path": "/items/quiet", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"n\", \"qty\": 5, \"constructor\": null}"},
+  {"name": "quiet: a constructor key of false is stripped", "method": "POST", "path": "/items/quiet", "headers": {"content-type": "application/json"}, "body": "{\"constructor\": false, \"name\": \"n\", \"qty\": 5}"},
+  {"name": "quiet: an empty-string constructor key is stripped", "method": "POST", "path": "/items/quiet", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"n\", \"qty\": 5, \"constructor\": \"\"}"},
+  {"name": "quiet: falsy constructor keys in nested objects and arrays", "method": "POST", "path": "/items/quiet", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"n\", \"qty\": 5, \"x\": [{\"constructor\": 0, \"k\": 1}], \"meta\": {\"constructor\": null, \"prototype\": 0, \"deep\": {\"constructor\": false}}}"},
+  {"name": "quiet: a constructor object is stripped", "method": "POST", "path": "/items/quiet", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"n\", \"qty\": 5, \"constructor\": {\"a\": 1}}"},
+  {"name": "clean: whitelist with a constructor key of 0", "method": "POST", "path": "/items/clean", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"kiwi\", \"qty\": 5, \"constructor\": 0}"},
+  {"name": "strict: forbidNonWhitelisted with a constructor key of null", "method": "POST", "path": "/items/strict", "headers": {"content-type": "application/json"}, "body": "{\"name\": \"kiwi\", \"qty\": 5, \"constructor\": null}"}
 ]

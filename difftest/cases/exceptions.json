@@ -60,5 +60,14 @@
   {"name": "uncaught async: error", "method": "GET", "path": "/errors/async/error"},
   {"name": "uncaught async: options", "method": "GET", "path": "/errors/async/options"},
   {"name": "uncaught async: type-error", "method": "GET", "path": "/errors/async/type-error"},
-  {"name": "handler throws new Error()", "method": "GET", "path": "/errors/direct"}
+  {"name": "handler throws new Error()", "method": "GET", "path": "/errors/direct"},
+  {"name": "errorCode: NotFoundException(message, { errorCode })", "method": "GET", "path": "/codes/not-found"},
+  {"name": "errorCode: BadRequestException with errorCode and a description", "method": "GET", "path": "/codes/bad-request"},
+  {"name": "errorCode: ConflictException with no message, errorCode only", "method": "GET", "path": "/codes/default-message"},
+  {"name": "errorCode: ForbiddenException with an array message", "method": "GET", "path": "/codes/list"},
+  {"name": "errorCode: UnauthorizedException with an object body keeps the object", "method": "GET", "path": "/codes/object"},
+  {"name": "errorCode: an empty errorCode is left out", "method": "GET", "path": "/codes/empty"},
+  {"name": "errorCode: a string description and no options", "method": "GET", "path": "/codes/description"},
+  {"name": "errorCode: HttpException with an object body", "method": "GET", "path": "/codes/http"},
+  {"name": "errorCode: HttpException with a string body", "method": "GET", "path": "/codes/http-string"}
 ]

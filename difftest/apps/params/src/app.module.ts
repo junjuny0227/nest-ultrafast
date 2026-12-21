@@ -6,6 +6,7 @@ import { LogicController } from './logic.controller';
 import { QueryController } from './query.controller';
 import { ReplyController } from './reply.controller';
 import { UsersController } from './users.controller';
+import { UuidController } from './uuid.controller';
 
 @Module({
   controllers: [
@@ -16,6 +17,7 @@ import { UsersController } from './users.controller';
     ErrorsController,
     ReplyController,
     LogicController,
+    UuidController,
   ],
 })
 export class AppModule {}

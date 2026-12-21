@@ -1,0 +1,11 @@
+[
+  {"name": "version 7 (a number) accepts a v7", "method": "GET", "path": "/items/v7/0190a6c5-7d2b-7cc2-9b2a-0d3c1f5e8a11"},
+  {"name": "version 7 (a number) rejects a v4", "method": "GET", "path": "/items/v7/3b241101-e2bb-4255-8caf-4136c566a962"},
+  {"name": "version all accepts a v1", "method": "GET", "path": "/items/all/c232ab00-9414-11ec-b3c8-9f6bdeced846"},
+  {"name": "version all rejects with the plain message", "method": "GET", "path": "/items/all/nope"},
+  {"name": "version 7 (a number) rejects the Nil UUID", "method": "GET", "path": "/items/v7/00000000-0000-0000-0000-000000000000"},
+  {"name": "version 7 (a number) rejects a wrong variant", "method": "GET", "path": "/items/v7/0190a6c5-7d2b-7cc2-cb2a-0d3c1f5e8a11"},
+  {"name": "version all accepts a v8", "method": "GET", "path": "/items/all/3b241101-e2bb-8255-8caf-4136c566a962"},
+  {"name": "version all accepts the Max UUID", "method": "GET", "path": "/items/all/FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF"},
+  {"name": "version all rejects a wrong variant", "method": "GET", "path": "/items/all/3b241101-e2bb-4255-ccaf-4136c566a962"}
+]
