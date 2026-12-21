@@ -20,6 +20,7 @@ mod multer;
 mod observe;
 mod passport;
 pub(crate) mod serve_static;
+mod throttler;
 mod typeorm;
 
 use nest_ultrafast_lir as lir;
@@ -100,6 +101,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &passport::Passport,
     &typeorm::TypeOrm,
     &multer::Multer,
+    &throttler::Throttler,
 ];
 
 /// The engine's support for package `index` of the program.
