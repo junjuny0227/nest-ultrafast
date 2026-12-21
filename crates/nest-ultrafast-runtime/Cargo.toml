@@ -32,6 +32,13 @@ libc = { version = "0.2", optional = true }
 # file-type's ZIP entries (`packages::file_type`): raw inflate. MIT OR Zlib OR Apache-2.0,
 # used under MIT/Apache-2.0; checked against Node's zlib by `tests/file_type_inflate.rs`.
 miniz_oxide = { version = "0.9.1", default-features = false, features = ["with-alloc"], optional = true }
+# @nestjs/schedule's zones (`packages::schedule::zone`): jiff reads the TZif data of the
+# IANA time zone database that jiff-tzdb bundles (never the system's zoneinfo, which can
+# differ from Node's ICU data). Unlicense OR MIT; the tz data is public domain. The data
+# version must equal the oracle Node's `process.versions.tz` (`tests/cron.rs`): jiff-tzdb
+# is pinned exactly (0.1.9 = 2026e; 0.1.10 already has 2026f, which Node 22.24/26.15 lack).
+jiff = { version = "0.2.38", default-features = false, features = ["alloc"], optional = true }
+jiff-tzdb = { version = "=0.1.9", optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
@@ -41,7 +48,7 @@ serde_json.workspace = true
 # application that does not use Prisma, so its cargo build never compiles
 # prisma-engines (`nest-ultrafast-cli`'s `build.rs`).
 [features]
-default = ["prisma", "file-type"]
+default = ["prisma", "file-type", "schedule"]
 prisma = [
     "dep:query-compiler",
     "dep:psl",
@@ -57,4 +64,9 @@ prisma = [
 # application with such a validator (`runtime_features`), so other native builds skip
 # compiling the detector and its inflater.
 file-type = ["dep:miniz_oxide"]
+# @nestjs/schedule 12.x (`packages::schedule`): cron 4.4.0's parser and next fire time,
+# and the zone arithmetic of luxon it uses, over the bundled tz data (about 0.5 MB). On by
+# default and always in the prebuilt engine; meant to be turned on for native builds only
+# when the application schedules jobs (`runtime_features`).
+schedule = ["dep:jiff", "dep:jiff-tzdb"]
 
