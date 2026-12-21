@@ -1,0 +1,19 @@
+[
+  {"name": "timeouts fired in delay order (40, 50 on the controller, 60 with the empty name, 80 async, 120), read after 300 ms", "method": "GET", "path": "/timeouts"},
+  {"name": "registry names in registration order: the controller's timeout first, then the provider's; unnamed jobs are UUIDs, an empty timeout name stays '' and an empty cron name becomes a UUID", "method": "GET", "path": "/registry"},
+  {"name": "doesExist for each kind, a missing name, the empty timeout name and a name of another kind", "method": "GET", "path": "/exists"},
+  {"name": "after 1.1 s: intervals of 30 and 45 ms ticked, every-second cron jobs (system zone, Asia/Seoul, utcOffset 540) fired with one undefined argument, the disabled job never ran", "method": "GET", "path": "/counts"},
+  {"name": "the disabled job: lastDate() is null, getCronJob() returns the Map's value", "method": "GET", "path": "/off"},
+  {"name": "getCronJob('tick').stop(): no tick in the next 1.1 s; lastDate() of a fired job is a Date", "method": "GET", "path": "/stop-tick"},
+  {"name": "getCronJob('tick').start() again: it ticks", "method": "GET", "path": "/start-tick"},
+  {"name": "deleteInterval('fast'): it ticks no more and leaves the list", "method": "GET", "path": "/delete-fast"},
+  {"name": "deleteTimeout('late') of a fired timeout: out of the list", "method": "GET", "path": "/delete-late"},
+  {"name": "deleteCronJob('zoned'): stopped and out of the Map", "method": "GET", "path": "/delete-zoned"},
+  {"name": "registry names after the deletions", "method": "GET", "path": "/registry"},
+  {"name": "getCronJob of a missing name: Nest's Error, 500", "method": "GET", "path": "/missing-cron"},
+  {"name": "getCronJob(''): the message without a name", "method": "GET", "path": "/missing-empty"},
+  {"name": "deleteInterval of a cron job's name: No Interval was found", "method": "GET", "path": "/missing-interval"},
+  {"name": "deleteTimeout of an interval's name: No Timeout was found", "method": "GET", "path": "/missing-timeout"},
+  {"name": "deleteCronJob twice: the second throws", "method": "GET", "path": "/delete-twice"},
+  {"name": "doesExist after the deletions", "method": "GET", "path": "/exists"}
+]

@@ -1,0 +1,26 @@
+{
+  "name": "sample-27-scheduling-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The official nestjs/nest sample 27-scheduling (sample/27-scheduling at Nest 12.6.2: ESM, ScheduleModule.forRoot(), @Cron('45 * * * * *'), @Interval(10000) and @Timeout(5000) writing Logger debug lines). src/ (without the spec files), tsconfig*.json and nest-cli.json are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the harness's port and `node` in tsconfig.json's `types` for its `process`. It has no routes: difftest/schedule.mjs compares its scheduler log lines with real Nest's. vitest is here because tsconfig.json names its types.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/schedule": "12.0.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

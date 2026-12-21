@@ -1,5 +1,7 @@
 //! Node's timers, as far as translated code can use them: the promise of
-//! `new Promise((resolve) => setTimeout(resolve, ms))`.
+//! `new Promise((resolve) => setTimeout(resolve, ms))`, and the callback timers of
+//! package support (`setTimeout(callback, ms)`, `setInterval(callback, ms)`,
+//! `clearTimeout()`/`clearInterval()`, `unref()`: @nestjs/schedule's jobs, [`callback`]).
 //!
 //! A timer is real waiting, the first thing a translated program can wait for. While
 //! it is pending, Node's event loop runs other callbacks (other requests); when it
@@ -18,12 +20,21 @@
 //! - a timer fires once at least its delay has passed; timers that are due fire in
 //!   the order they expire, and timers with the same expiry in the order they were
 //!   created;
-//! - each callback is followed by the microtask queue (`processTicksAndRejections`).
+//! - each callback is followed by the microtask queue (`processTicksAndRejections`);
+//! - an interval is due again `repeat` after the moment its list was processed (libuv's
+//!   `now` before the callback runs), and its id stays the same, so clearing it in its
+//!   own callback stops it;
+//! - an `unref()`ed timer does not keep anything waiting ([`pending`]).
+//!
+//! A callback timer runs under no request: its callback belongs to none
+//! ([`crate::log::scope`] `None`).
 
 use std::{
-    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
     time::{Duration, Instant},
 };
+
+use tokio::sync::Notify;
 
 use super::{
     TypeError, Value,
@@ -34,11 +45,30 @@ use crate::log::{self, RequestLog};
 /// `TIMEOUT_MAX` of Node's timers: 2^31 - 1.
 const TIMEOUT_MAX: f64 = 2_147_483_647.0;
 
+/// A callback of a callback timer ([`callback`]).
+pub type Callback = Arc<dyn Fn() + Send + Sync>;
+
+/// What a timer does when it fires.
+#[derive(Clone)]
+enum Fire {
+    /// Fulfils the promise with `undefined`.
+    Promise(Arc<Promise>),
+    /// Calls a callback of package support.
+    Callback(Callback),
+}
+
 struct Timer {
     due: Instant,
-    /// Creation order, for timers that expire at the same time.
+    /// Creation order, for timers that expire at the same time (an interval gets a new
+    /// one each time it is re-armed, as Node appends it to its list again).
     seq: u64,
-    promise: Arc<Promise>,
+    /// What `clearTimeout()` names it by (an interval keeps it).
+    id: u64,
+    fire: Fire,
+    /// `setInterval`'s delay.
+    repeat: Option<Duration>,
+    /// `unref()`: it keeps nothing waiting.
+    unref: bool,
     /// The log of the request that scheduled it: its callback runs as part of that
     /// request ([`crate::log`]).
     log: Option<Arc<dyn RequestLog>>,
@@ -47,17 +77,26 @@ struct Timer {
 struct Queue {
     timers: Vec<Timer>,
     seq: u64,
-    /// Timers taken out of the queue whose callback has not run yet.
-    firing: usize,
+    /// Timers taken out of the queue whose callback has not run yet: their ids, and
+    /// whether each is ref'd.
+    firing: Vec<(u64, bool)>,
+    /// Intervals cleared while their callback ran: not re-armed.
+    cleared: Vec<u64>,
 }
 
 static QUEUE: Mutex<Queue> = Mutex::new(Queue {
     timers: Vec::new(),
     seq: 0,
-    firing: 0,
+    firing: Vec::new(),
+    cleared: Vec::new(),
 });
-static WAKE: Condvar = Condvar::new();
+/// Wakes the driver when the queue changed (a permit is kept when it is not waiting).
+static WAKE: OnceLock<Notify> = OnceLock::new();
 static DRIVER: OnceLock<()> = OnceLock::new();
+
+fn wake() {
+    WAKE.get_or_init(Notify::new).notify_one();
+}
 
 fn lock() -> MutexGuard<'static, Queue> {
     QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
@@ -92,13 +131,43 @@ pub fn timer(ms: f64) -> (Arc<Promise>, u64) {
     (promise, seq)
 }
 
-/// `clearTimeout()` of a [`timer`]: it never fires.
+/// `clearTimeout()`/`clearInterval()` of a timer: it never fires (again).
 pub fn cancel(id: u64) {
-    lock().timers.retain(|timer| timer.seq != id);
-    WAKE.notify_all();
+    let mut queue = lock();
+    queue.timers.retain(|timer| timer.id != id);
+    if queue.firing.iter().any(|(firing, _)| *firing == id) {
+        queue.cleared.push(id);
+    }
+    drop(queue);
+    wake();
+}
+
+/// `setTimeout(callback, ms)` (`repeat: false`) or `setInterval(callback, ms)` of package
+/// support, `ms` as [`timeout_ms`] made it, `unref()`ed when `unref`: returns its id for
+/// [`cancel`]. The callback runs on the timer thread with the realm held, under no
+/// request, followed by the microtask queue.
+pub fn callback(ms: f64, repeat: bool, unref: bool, callback: Callback) -> u64 {
+    let delay = Duration::from_secs_f64(ms / 1000.0);
+    push(
+        delay,
+        Fire::Callback(callback),
+        repeat.then_some(delay),
+        unref,
+        None,
+    )
 }
 
 fn schedule(delay: Duration, promise: Arc<Promise>) -> u64 {
+    push(delay, Fire::Promise(promise), None, false, log::current())
+}
+
+fn push(
+    delay: Duration,
+    fire: Fire,
+    repeat: Option<Duration>,
+    unref: bool,
+    log: Option<Arc<dyn RequestLog>>,
+) -> u64 {
     DRIVER.get_or_init(|| {
         std::thread::Builder::new()
             .name("nest-ultrafast-timers".to_owned())
@@ -111,17 +180,21 @@ fn schedule(delay: Duration, promise: Arc<Promise>) -> u64 {
     queue.timers.push(Timer {
         due: Instant::now() + delay,
         seq,
-        promise,
-        log: log::current(),
+        id: seq,
+        fire,
+        repeat,
+        unref,
+        log,
     });
-    WAKE.notify_all();
+    wake();
     seq
 }
 
-/// Whether a timer is waiting to fire: what can still settle a pending promise.
+/// Whether a timer that is not `unref()`ed is waiting to fire: what can still settle a
+/// pending promise.
 pub fn pending() -> bool {
     let queue = lock();
-    !queue.timers.is_empty() || queue.firing > 0
+    queue.timers.iter().any(|timer| !timer.unref) || queue.firing.iter().any(|(_, r)| *r)
 }
 
 /// The index of the timer that fires next.
@@ -136,33 +209,72 @@ fn next(queue: &Queue) -> Option<usize> {
 
 /// The driver thread: waits for the next timer, then runs its callback (the promise's
 /// `resolve()`) and the microtask queue with the realm held.
+///
+/// It waits on a timer of its own small tokio runtime (kqueue/epoll with a timeout, as
+/// libuv waits), not on a condition variable's timed wait: macOS coalesces those of a
+/// background process by tens of milliseconds (a 10 ms wait took about 75 ms where
+/// Node's took 10 to 13), which an interval of a few milliseconds shows.
 fn drive() {
+    // With the I/O driver enabled, the runtime parks in kqueue/epoll; with the timer
+    // driver alone it would park on a condition variable again.
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("the timer thread's runtime starts");
+    let notify = WAKE.get_or_init(Notify::new);
     loop {
-        let timer = {
-            let mut queue = lock();
-            loop {
+        let timer = loop {
+            let wait = {
+                let mut queue = lock();
                 let now = Instant::now();
                 match next(&queue) {
-                    None => queue = WAKE.wait(queue).unwrap_or_else(PoisonError::into_inner),
+                    None => None,
                     Some(index) if queue.timers[index].due <= now => {
-                        queue.firing += 1;
-                        break queue.timers.remove(index);
+                        let timer = queue.timers.remove(index);
+                        queue.firing.push((timer.id, !timer.unref));
+                        break (timer, now);
                     }
-                    Some(index) => {
-                        let wait = queue.timers[index].due - now;
-                        queue = WAKE
-                            .wait_timeout(queue, wait)
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .0;
+                    Some(index) => Some(queue.timers[index].due),
+                }
+            };
+            runtime.block_on(async {
+                match wait {
+                    None => notify.notified().await,
+                    Some(due) => {
+                        tokio::select! {
+                            () = notify.notified() => {}
+                            () = tokio::time::sleep_until(due.into()) => {}
+                        }
                     }
                 }
-            }
+            });
         };
-        let _realm = crate::realm::enter();
-        let _scope = log::scope(timer.log);
-        timer.promise.settle(Ok(Value::Undefined));
-        run_microtasks();
-        lock().firing -= 1;
+        let (timer, now) = timer;
+        {
+            let _realm = crate::realm::enter();
+            let _scope = log::scope(timer.log.clone());
+            match &timer.fire {
+                Fire::Promise(promise) => promise.settle(Ok(Value::Undefined)),
+                Fire::Callback(callback) => callback(),
+            }
+            run_microtasks();
+        }
+        let mut queue = lock();
+        if let Some(at) = queue.firing.iter().position(|(id, _)| *id == timer.id) {
+            queue.firing.remove(at);
+        }
+        let cleared = queue.cleared.iter().position(|id| *id == timer.id);
+        if let Some(at) = cleared {
+            queue.cleared.remove(at);
+        } else if let Some(repeat) = timer.repeat {
+            queue.seq += 1;
+            let seq = queue.seq;
+            queue.timers.push(Timer {
+                due: now + repeat,
+                seq,
+                ..timer
+            });
+        }
     }
 }
 
@@ -170,6 +282,57 @@ fn drive() {
 mod tests {
     use super::*;
     use crate::js::{json, push};
+
+    #[test]
+    fn intervals_repeat_until_cleared_and_unref_timers_keep_nothing_waiting() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let count = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&count);
+        let id = callback(
+            10.0,
+            true,
+            false,
+            Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        let started = Instant::now();
+        // (A thread's own sleep may last longer than asked: it is measured.)
+        std::thread::sleep(Duration::from_millis(300));
+        cancel(id);
+        let ticks = count.load(Ordering::SeqCst);
+        let most = started.elapsed().as_millis() as usize / 10 + 1;
+        assert!(
+            ticks <= most && ticks * 10 >= most * 7,
+            "{ticks} ticks of a 10 ms interval in {:?}",
+            started.elapsed()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(
+            count.load(Ordering::SeqCst),
+            ticks,
+            "a cleared interval stops"
+        );
+        // An interval that clears itself in its own callback is not re-armed.
+        let own = Arc::new(Mutex::new((0usize, 0u64)));
+        let inner = Arc::clone(&own);
+        let id = callback(
+            5.0,
+            true,
+            false,
+            Arc::new(move || {
+                let mut own = inner.lock().unwrap();
+                own.0 += 1;
+                cancel(own.1);
+            }),
+        );
+        own.lock().unwrap().1 = id;
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(own.lock().unwrap().0, 1);
+        let unref = callback(60_000.0, false, true, Arc::new(|| {}));
+        assert!(lock().timers.iter().any(|t| t.id == unref && t.unref));
+        cancel(unref);
+    }
 
     #[test]
     fn delays_are_coerced_as_node_does() {

@@ -1,0 +1,24 @@
+{
+  "name": "schedule-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app: @nestjs/schedule's ScheduleModule.forRoot() with @Timeout() (named, unnamed, empty name), @Interval() and @Cron() jobs (CronExpression, timeZone, utcOffset, disabled, an empty name, threshold) on a provider and a controller, read through HTTP routes that wait for them and answer deterministic summaries, and SchedulerRegistry calls on those jobs (doesExist, getCronJob with stop/start/lastDate, getCronJobs, deleteCronJob, getIntervals, getTimeouts, deleteInterval, deleteTimeout and their missing-name errors).",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/schedule": "12.0.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

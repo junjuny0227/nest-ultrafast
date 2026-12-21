@@ -1560,7 +1560,13 @@ impl Container {
         set_discovered(
             plan.discovery
                 .iter()
-                .filter_map(|&i| Some((plan.instances[i].class()?, instances[i].clone())))
+                .filter_map(|&i| {
+                    Some((
+                        plan.instances[i].class()?,
+                        instances[i].clone(),
+                        plan.instances[i].role == Role::Controller,
+                    ))
+                })
                 .collect(),
         );
         let shutdown = graph
@@ -1794,9 +1800,12 @@ fn take_constructed() -> Vec<Constructed> {
     )
 }
 
-static DISCOVERED: std::sync::Mutex<Vec<(usize, Injected)>> = std::sync::Mutex::new(Vec::new());
+/// `(class, instance, is a controller)` in [`Plan::discovery`] order.
+type Discovered = Vec<(usize, Injected, bool)>;
 
-fn set_discovered(found: Vec<(usize, Injected)>) {
+static DISCOVERED: std::sync::Mutex<Discovered> = std::sync::Mutex::new(Vec::new());
+
+fn set_discovered(found: Discovered) {
     *DISCOVERED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner) = found;
@@ -1809,7 +1818,25 @@ pub fn discovered() -> Vec<(usize, Injected)> {
     DISCOVERED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
+        .iter()
+        .map(|(class, injected, _)| (*class, injected.clone()))
+        .collect()
+}
+
+/// [`discovered`] as `[...getControllers(), ...getProviders()]` lists them (what
+/// @nestjs/schedule's explorer walks): the controllers first, each part in its order.
+pub fn discovered_controllers_first() -> Vec<(usize, Injected)> {
+    let all = DISCOVERED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let (controllers, providers): (Vec<_>, Vec<_>) =
+        all.into_iter().partition(|(_, _, controller)| *controller);
+    controllers
+        .into_iter()
+        .chain(providers)
+        .map(|(class, injected, _)| (class, injected))
+        .collect()
 }
 
 /// Dependency `index`, as the class it was planned to be.

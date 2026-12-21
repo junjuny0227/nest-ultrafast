@@ -22,10 +22,12 @@
 //      them), also into the GitHub job summary ($GITHUB_STEP_SUMMARY).
 //   4. In the work tree, unchanged: `nest-ultrafast check` on every difftest app (no
 //      NU0010 allowed), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
-//      observe.mjs, startup.mjs and logs.mjs, then `cargo test -p nest-ultrafast-runtime
-//      --test serve_static --test config --test jwt --test file_type --test file_type_inflate`
-//      (the runtime's ports of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms and
-//      file-type with its strtok3/token-types/@tokenizer/inflate against the installed packages).
+//      observe.mjs, startup.mjs, logs.mjs and schedule.mjs, then `cargo test -p
+//      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
+//      --test file_type_inflate --test cron` (the runtime's ports of send, mime-types,
+//      dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
+//      strtok3/token-types/@tokenizer/inflate, and cron with luxon's zone arithmetic against
+//      the installed packages).
 //   5. Below a fixing release (versions.mjs `FIXED_IN`, e.g. `--pin`s at the floors), an
 //      app that the check refuses only with that fix's diagnostics, which name the
 //      installed release, is refused as the policy promises: its cases and the scripts
@@ -279,8 +281,9 @@ function needed(work, script) {
 function appsLeft(work, script, refusedApps) {
   const apps = needed(work, script);
   if (!apps.some((app) => refusedApps.has(app))) return [];
-  // run.mjs, startup.mjs and logs.mjs take app names; the others run fixed apps.
-  if (!['run', 'startup', 'logs'].includes(script)) return null;
+  // run.mjs, startup.mjs, logs.mjs and schedule.mjs take app names; the others run
+  // fixed apps.
+  if (!['run', 'startup', 'logs', 'schedule'].includes(script)) return null;
   const left = apps.filter((app) => !refusedApps.has(app));
   return left.length > 0 ? left : null;
 }
@@ -388,7 +391,7 @@ async function main() {
 
     for (const mode of modes) {
       const flag = mode === 'native' ? ['--native'] : [];
-      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs']) {
+      for (const script of ['run', 'wiring', 'shutdown', 'observe', 'startup', 'logs', 'schedule']) {
         console.log(`\n== ${mode} mode: difftest/${script}.mjs`);
         const label = `node difftest/${script}.mjs${flag.length ? ' --native' : ''}`;
         const only = appsLeft(work, script, refusedForFix);
@@ -401,7 +404,7 @@ async function main() {
       }
     }
     console.log('\n== the runtime\'s ports of npm code against the installed packages');
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', '--test', 'file_type', '--test', 'file_type_inflate'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', '--test', 'file_type', '--test', 'file_type_inflate', '--test', 'cron'];
     steps.push({ label: `cargo ${test.join(' ')}`, ok: sh('cargo', test, work).status === 0 });
   } catch (error) {
     steps.push({ label: `stopped: ${error.message}`, ok: false });

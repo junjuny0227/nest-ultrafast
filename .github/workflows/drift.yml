@@ -8,8 +8,10 @@
 # ports of npm code with the installed packages. Nothing here is pinned to a version, so it
 # runs daily: a release inside a range that answers differently turns it red with no push.
 #
-# The `floor` job pins the floors of the Nest core and @nestjs/swagger ranges instead (what
-# e-invoice-eu installs): the difftest at those releases in both modes, where an app the
+# The `floor` job pins the floors of the Nest core, @nestjs/swagger, @nestjs/schedule and
+# @nestjs/throttler ranges instead (Nest core and swagger: what e-invoice-eu installs;
+# schedule 12.0.0, throttler 6.6.0, the first release that accepts Nest 12): the difftest at
+# those releases in both modes, where an app the
 # check refuses only for a release before a fix (versions.mjs `FIXED_IN`) is left out and
 # listed, and anything else that differs turns it red.
 name: drift
@@ -73,7 +75,7 @@ jobs:
         run: node scripts/ci/drift.mjs --in-place --mode both
 
   floor:
-    name: the floors of the ranges (Nest core 12.5.0, @nestjs/swagger 12.1.2; both modes)
+    name: the floors of the ranges (Nest core 12.5.0, @nestjs/swagger 12.1.2, @nestjs/schedule 12.0.0, @nestjs/throttler 6.6.0; both modes)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -102,3 +104,4 @@ jobs:
           node scripts/ci/drift.mjs --in-place --mode both
           --pin @nestjs/core@12.5.0 --pin @nestjs/common@12.5.0
           --pin @nestjs/platform-express@12.5.0 --pin @nestjs/swagger@12.1.2
+          --pin @nestjs/schedule@12.0.0 --pin @nestjs/throttler@6.6.0

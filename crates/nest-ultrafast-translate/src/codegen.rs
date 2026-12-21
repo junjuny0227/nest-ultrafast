@@ -83,9 +83,17 @@ pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
             lir::FileValidator::FileType { skip_magic_numbers_validation: false, .. }
         )))
     });
+    // @nestjs/schedule's jobs need cron's parser and the time zone database.
+    let schedule = program
+        .packages
+        .iter()
+        .any(|package| package.specifier == lir::packages::schedule::SPECIFIER);
     let mut features = Vec::new();
     if prisma {
         features.push("prisma");
+    }
+    if schedule {
+        features.push("schedule");
     }
     if file_type {
         features.push("file-type");

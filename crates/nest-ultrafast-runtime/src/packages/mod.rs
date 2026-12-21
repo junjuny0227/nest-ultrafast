@@ -28,7 +28,9 @@
 //! - [`passport`]: `@nestjs/passport` 12.0.2 on passport 0.7.0 with passport-jwt 4.0.1
 //!   and passport-local 1.0.0 (strategies' `super()`, `AuthGuard`'s authentication),
 //!   reached through [`call`].
-//! - [`schedule`]: `@nestjs/schedule` 12.x (M17), not supported yet: its stubs refuse.
+//! - `schedule`: `@nestjs/schedule` 12.0.0 to 12.x on cron 4.4.0 (`ScheduleModule.forRoot()`,
+//!   `@Cron()`/`@Interval()`/`@Timeout()` jobs, `SchedulerRegistry` on the jobs they
+//!   declare), behind the cargo feature `schedule`.
 //! - [`throttler`]: `@nestjs/throttler` 6.6.0 to 6.8.x (`ThrottlerModule.forRoot()`/
 //!   `forRootAsync()`, `ThrottlerGuard` and classes that extend it, the in-memory
 //!   storage, `ThrottlerException`), reached through [`call`] and the storage's methods.
@@ -55,6 +57,7 @@ pub mod observe;
 pub mod passport;
 #[cfg(feature = "prisma")]
 pub mod prisma;
+#[cfg(feature = "schedule")]
 pub mod schedule;
 pub mod serve_static;
 pub mod throttler;
@@ -76,6 +79,21 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
         }
         #[cfg(feature = "prisma")]
         other if other.starts_with("prisma.") => prisma::call(&other["prisma.".len()..], args),
+        // `job.method(...args)` on a cron job of `SchedulerRegistry`.
+        #[cfg(feature = "schedule")]
+        "schedule.job" => {
+            let mut args = args.into_iter();
+            let job = args.next().unwrap_or(Value::Undefined);
+            let method = match args.next() {
+                Some(Value::String(name)) => name.to_string_lossy(),
+                _ => {
+                    return Err(Thrown::unsupported(
+                        "a cron job call without its method".to_owned(),
+                    ));
+                }
+            };
+            crate::di::call_value(&job, &method, &method, args.collect())
+        }
         other => Err(Thrown::unsupported(format!(
             "the package function `{other}`"
         ))),

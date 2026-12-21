@@ -158,6 +158,12 @@ jobs:
       - name: native-mode logger difftest
         run: node difftest/logs.mjs --native
 
+      # The lines @nestjs/schedule's jobs write (sample 27-scheduling unchanged, job
+      # errors, overlapping and skipped ticks, shutdown with a running job), real Nest and
+      # the binary started at the same moment (difftest/schedule.mjs).
+      - name: native-mode scheduler difftest
+        run: node difftest/schedule.mjs --native
+
   # Engine mode, the default (`nest-ultrafast build`): the prebuilt engine plus each
   # app's lowered program, no cargo per app. Every app with a cases file runs, so a new
   # app is guarded without touching this file. A job of its own so the release build
@@ -221,6 +227,9 @@ jobs:
 
       - name: engine-mode logger difftest
         run: node difftest/logs.mjs
+
+      - name: engine-mode scheduler difftest
+        run: node difftest/schedule.mjs
 
       # On failure: what each engine-mode dist/app is and what it does when started alone.
       # The trailer is 32 bytes (length, FNV-1a64, LIR version, format version, "NUAPPLIR"),

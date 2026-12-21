@@ -1,0 +1,24 @@
+{
+  "name": "schedule-jobs-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app for difftest/schedule.mjs: @nestjs/schedule jobs whose log lines are compared with real Nest's: timeouts that throw an Error, an HttpException after an await and a V8 TypeError (ERROR [Scheduler] lines), an interval whose second tick throws, an every-second cron job that runs 1.5 s (overlapping ticks), one with waitForCompletion (skipped ticks), and a disabled one.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@nestjs/schedule": "12.0.4",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

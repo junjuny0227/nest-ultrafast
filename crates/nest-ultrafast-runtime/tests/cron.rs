@@ -37,7 +37,9 @@ use serde_json::{Value as Json, json};
 /// Tests that read or set `TZ` (the process zone) run one at a time.
 static TZ: Mutex<()> = Mutex::new(());
 
-/// The oracle's answer, or `None` (with the reason printed) when cron is not installed.
+/// The oracle's answer. cron 4.4.0 and luxon 3.7.x are installed at the repository root
+/// since difftest apps depend on @nestjs/schedule (`npm ci`), so an oracle that finds no
+/// such cron fails the test instead of skipping it. (`Option` stays for the callers.)
 fn oracle(mode: &str, input: &Json, tz: &str) -> Option<Json> {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cron/oracle.mjs");
     let mut child = Command::new("node")
@@ -64,8 +66,7 @@ fn oracle(mode: &str, input: &Json, tz: &str) -> Option<Json> {
     assert!(output.status.success(), "node failed");
     let answer: Json = serde_json::from_slice(&output.stdout).expect("node prints JSON");
     if let Some(why) = answer.get("skip") {
-        eprintln!("skipped: {why}");
-        return None;
+        panic!("the cron oracle cannot run: {why} (run `npm ci` at the repository root)");
     }
     Some(answer)
 }

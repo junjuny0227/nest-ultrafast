@@ -19,6 +19,7 @@ mod jwt;
 mod multer;
 mod observe;
 mod passport;
+mod schedule;
 pub(crate) mod serve_static;
 mod throttler;
 mod typeorm;
@@ -101,6 +102,7 @@ pub static PACKAGES: &[&dyn Package] = &[
     &passport::Passport,
     &typeorm::TypeOrm,
     &multer::Multer,
+    &schedule::Schedule,
     &throttler::Throttler,
 ];
 

@@ -103,6 +103,10 @@
 //     value: (project, node) => IR | undefined,
 //                  // expressions the package reads as values of its own (typeorm's
 //                  // entity classes in `entities: [...]`)
+//     check(project, bag, loaded) => void,
+//                  // a check over the application's files (`loaded(file)`: whether Node
+//                  // loads it), run once per build: @nestjs/schedule refuses the
+//                  // application's own imports of `cron` there
 //     inert: { ApiTags: { on: ['class', 'method'], read } },
 //                  // decorators that only record metadata nothing reads while the
 //                  // application runs (@nestjs/swagger's): left out of the build, wherever
@@ -151,15 +155,15 @@ import throttler from './throttler.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler];
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, schedule];
 
 /**
- * Package modules whose readers have not landed yet (M17: @nestjs/schedule). They are
- * left out of `PACKAGES`, so nothing above finds them and the build refuses their forms
- * with the core's diagnostics, as before they existed. The node that lands a package's
- * readers moves it into `PACKAGES`.
+ * Package modules whose readers have not landed yet (none since M17). They are left out
+ * of `PACKAGES`, so nothing above finds them and the build refuses their forms with the
+ * core's diagnostics, as before they existed. The change that lands a package's readers
+ * moves it into `PACKAGES`.
  */
-export const PENDING_PACKAGES = [schedule];
+export const PENDING_PACKAGES = [];
 
 const HELP = `nest-ultrafast supports ${PACKAGES.map((p) => `${p.specifier} ${p.versions.join(' or ')}`).join(', ')}`;
 
@@ -750,6 +754,7 @@ export function checkTopLevelPackageCalls(project, bag) {
   checkInertDecorators(project, bag);
   const factoryCalls = new Map();
   const loads = project.entryFile ? (project.loads ??= new LoadOrder(project)) : null;
+  for (const pkg of PACKAGES) pkg.check?.(project, bag, (file) => !loads || loads.bodyStart.has(file));
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
     const loaded = !loads || loads.bodyStart.has(file);
