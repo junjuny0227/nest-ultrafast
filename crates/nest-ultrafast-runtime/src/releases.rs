@@ -1,0 +1,154 @@
+//! The installed Nest's releases (M18): what changed below Nest core 12.5.0 in a form the
+//! subset reaches, as one switch each, computed by the build from the installed
+//! packages (`frontend/lib/versions.mjs` `MODELLED_IN`, `releasesOf`). The runtime never
+//! reads a version: code that answers differently under an older release asks [`get`]
+//! (`releases::get().uuid_all`) and answers as that release does.
+//!
+//! The engine sets the record at startup from the LIR (`Bootstrap::releases`), and the
+//! native `main()` the translator writes sets the same record first thing. Unit tests do
+//! not set it (it is process-wide); [`with`] scopes a record to the calling thread.
+
+use std::{cell::Cell, sync::OnceLock};
+
+/// One switch per difference, `true` when the installed package has the change (the
+/// release named, or later). [`Default`] and [`Releases::LATEST`]: every switch `true`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Releases {
+    /// R1, `@nestjs/platform-express` 12.0.2: Nest's 404 handler answers under a global
+    /// prefix written without a leading slash (`'api'`); before, Express's HTML 404 does.
+    pub prefix_not_found: bool,
+    /// R2, `@nestjs/core` and `@nestjs/platform-express` 12.1.3: Nest's 404 handler answers
+    /// on the excluded paths of the global prefix; before, Express's HTML 404 does.
+    pub excluded_not_found: bool,
+    /// R3, `@nestjs/common` 12.0.2: the built-in `HttpException` subclasses put `errorCode`
+    /// of their options in the body; before, they leave it out.
+    pub builtin_error_code: bool,
+    /// R4, `@nestjs/common` 12.0.2: `ParseUUIDPipe` `version: '3'` requires the RFC variant
+    /// `[89AB]`; before, any variant.
+    pub uuid_v3_variant: bool,
+    /// R4, `@nestjs/common` 12.0.3: `ParseUUIDPipe` `'all'` (the default) is a v1-v8 UUID
+    /// with the RFC variant, or the nil or max UUID; before, any 8-4-4-4-12 hexadecimal
+    /// string.
+    pub uuid_all: bool,
+    /// R5-R7, `@nestjs/common` 12.1.1: `ConsoleLogger` writes `fatal` to stderr with its
+    /// stack read, `NEST_LOG_LEVEL` sets the default levels, and a `Logger` follows levels
+    /// set after its first use; before, `fatal` goes to stdout like `log`, `NEST_LOG_LEVEL`
+    /// is ignored, and a `Logger` keeps its first levels.
+    pub console_logger_1211: bool,
+    /// R8, `@nestjs/common` 12.2.0: how `ConsoleLogger.error(message, x)` tells a stack
+    /// from a context (one argument first, an `undefined` second argument as a stack, and
+    /// another stack pattern).
+    pub logger_args: bool,
+    /// R9, `@nestjs/common` 12.2.0: `ValidationPipe` strips a body key `constructor` with a
+    /// falsy value too; before, it survives.
+    pub strip_falsy_constructor: bool,
+    /// R10, express 5.3.0 (`@nestjs/platform-express` 12.2.0 and later): `res.redirect()`
+    /// sends an HTML document, `res.send()` formats the Content-Type through content-type
+    /// 2, and no Content-Length goes beside a Transfer-Encoding; express 5.2.1 sends
+    /// `<p>...</p>`, content-type 1.0.5 (`charset` first, throws for types 2.x takes), and
+    /// always a Content-Length.
+    pub express_53: bool,
+    /// R11, `@nestjs/core` 12.4.1: a provider's hierarchy level, which orders the lifecycle
+    /// hooks, counts its property-injected dependencies too; before, only its
+    /// constructor's.
+    pub property_hierarchy: bool,
+    /// R12, `@nestjs/core` 12.1.3: a failed `init()` (a throwing hook, a bad or taken port)
+    /// flushes the lines `bufferLogs` kept; before, they are lost.
+    pub flush_on_init_failure: bool,
+    /// R13, `@nestjs/core` 12.1.1: `init()` flushes the buffered lines, so an application
+    /// logger that throws while they are replayed makes `app.listen()` reject; before, only
+    /// the callback of the server's `listen()` flushed them, and the throw is uncaught
+    /// there.
+    pub listen_flush: bool,
+}
+
+impl Releases {
+    /// Every switch `true`: the newest releases' behaviour.
+    pub const LATEST: Releases = Releases {
+        prefix_not_found: true,
+        excluded_not_found: true,
+        builtin_error_code: true,
+        uuid_v3_variant: true,
+        uuid_all: true,
+        console_logger_1211: true,
+        logger_args: true,
+        strip_falsy_constructor: true,
+        express_53: true,
+        property_hierarchy: true,
+        flush_on_init_failure: true,
+        listen_flush: true,
+    };
+}
+
+impl Default for Releases {
+    fn default() -> Self {
+        Self::LATEST
+    }
+}
+
+static RELEASES: OnceLock<Releases> = OnceLock::new();
+
+thread_local! {
+    static SCOPED: Cell<Option<Releases>> = const { Cell::new(None) };
+}
+
+/// Sets the process's record, before the application starts. Setting it again with
+/// another record is a bug: the application would answer as two installs.
+pub fn set(releases: Releases) {
+    let current = RELEASES.get_or_init(|| releases);
+    assert_eq!(
+        *current, releases,
+        "the releases record is set once per process"
+    );
+}
+
+/// The installed Nest's releases: a record [`with`] scoped to this thread, else the one
+/// set at startup ([`set`]), else [`Releases::LATEST`].
+pub fn get() -> Releases {
+    SCOPED
+        .with(Cell::get)
+        .or_else(|| RELEASES.get().copied())
+        .unwrap_or(Releases::LATEST)
+}
+
+/// Runs `f` with `releases` as [`get`]'s answer on this thread (tests of one release's
+/// behaviour; the process-wide record stays as it is).
+pub fn with<T>(releases: Releases, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<Releases>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCOPED.with(|scoped| scoped.set(self.0));
+        }
+    }
+    let _restore = Restore(SCOPED.with(|scoped| scoped.replace(Some(releases))));
+    f()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_switch_is_true_unless_set() {
+        assert_eq!(get(), Releases::LATEST);
+        assert_eq!(Releases::default(), Releases::LATEST);
+    }
+
+    #[test]
+    fn with_scopes_a_record_to_the_thread() {
+        let old = Releases {
+            uuid_all: false,
+            ..Releases::LATEST
+        };
+        let inner = with(old, || {
+            let nested = with(Releases::LATEST, get);
+            assert_eq!(nested, Releases::LATEST);
+            // Another thread still sees the process's record.
+            let other = std::thread::spawn(get).join().unwrap();
+            assert_eq!(other, Releases::LATEST);
+            get()
+        });
+        assert!(!inner.uuid_all);
+        assert_eq!(get(), Releases::LATEST);
+    }
+}

@@ -27,6 +27,7 @@
 mod app;
 pub mod body;
 pub mod boot;
+pub mod content_type_105;
 pub mod cors;
 pub mod di;
 mod dispatch;
@@ -44,6 +45,7 @@ pub mod pipeline;
 pub mod pipes;
 pub mod querystring;
 pub mod realm;
+pub mod releases;
 pub mod request;
 pub mod response;
 pub mod router;
