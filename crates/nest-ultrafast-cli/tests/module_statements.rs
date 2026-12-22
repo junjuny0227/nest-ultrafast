@@ -2,7 +2,9 @@
 //! `checkModuleStatements`): a statement the binary would not run, and a module-level value
 //! nothing translated reads whose computation has an effect or waits, are located NU0004s,
 //! since Node runs them when the file loads and the binary computes only the module-level
-//! values that translated code reads.
+//! values that translated code reads. The same holds for the static field initializers and
+//! `static {}` blocks of the classes those files (the entry file too) define: Node runs them
+//! when the class is defined.
 //!
 //! These need Node.js and `npm install` at the repository root (for TypeScript, the
 //! `@nestjs/*` type declarations, @nestjs/config, @nestjs/throttler, rxjs and dotenv).
@@ -76,6 +78,29 @@ fn refused(name: &str, files: &[(&str, &str)], expected: &[(&str, String, &str)]
 /// An NU0004 for a top-level statement (`kind`) at `at`.
 fn statement<'a>(kind: &str, at: &'a str) -> (&'static str, String, &'a str) {
     ("NU0004", format!("{kind} {TAIL}"), at)
+}
+
+/// An NU0004 for the static field `name` (`Class.field`) nothing translated reads, whose
+/// initializer `what`.
+fn unread_static<'a>(name: &str, what: &str, at: &'a str) -> (&'static str, String, &'a str) {
+    (
+        "NU0004",
+        format!(
+            "`{name}` is not supported yet: Node computes this static field when the class is defined, which {what}, and the binary computes only the static fields that translated code reads, which `{name}` is not"
+        ),
+        at,
+    )
+}
+
+/// An NU0004 for a `static {}` block of `class` whose statements have an effect.
+fn static_block<'a>(class: &str, at: &'a str) -> (&'static str, String, &'a str) {
+    (
+        "NU0004",
+        format!(
+            "the static block of `{class}` is not supported yet: Node runs it when the class is defined, and the binary does not run static blocks yet"
+        ),
+        at,
+    )
 }
 
 /// An NU0004 for the unread module-level value `name` whose computation `what`.
@@ -513,4 +538,252 @@ fn files_of_a_preserve_project_are_in_the_load_order() {
             statement("the call `console.log()`", "src/script.ts:1:1"),
         ],
     );
+}
+
+/// `src/app.module.ts` of the statics tests: a controller whose route reads `Plain.X`,
+/// `Plain.Y` and `Plain.read`, and the provider `Svc`.
+fn statics_module() -> String {
+    lines(&[
+        "import { Controller, Get, Module } from '@nestjs/common';",
+        "import { Plain } from './statics';",
+        "import { Svc } from './svc';",
+        "",
+        "@Controller()",
+        "export class C {",
+        "  @Get()",
+        "  get() {",
+        "    return { x: Plain.X, y: Plain.Y, read: Plain.read };",
+        "  }",
+        "}",
+        "",
+        "@Module({ controllers: [C], providers: [Svc] })",
+        "export class AppModule {}",
+    ])
+}
+
+/// Static fields without effects, one translated code reads, and blocks without effects.
+const PURE_STATICS: [&str; 18] = [
+    "  static readonly X = 'x';",
+    "  static Y = [1, 2];",
+    "  static Z = Reflector.createDecorator<string>();",
+    "  static instance = new Logger('Plain');",
+    "  static handler = () => console.log('later');",
+    "  static read = note('read');",
+    "  static create() {",
+    "    return 1;",
+    "  }",
+    "  static {}",
+    "  static {",
+    "    const local = [1];",
+    "    void local;",
+    "  }",
+    "}",
+    "export function make() {",
+    "  return class {",
+    "    static inner = note('inner');",
+];
+
+/// `src/statics.ts`: `Plain` with `PURE_STATICS`, after `effects` (from line 8 on).
+fn statics_file(effects: &[&str], tail: &[&str]) -> String {
+    let head = [
+        "import { Logger } from '@nestjs/common';",
+        "import { Reflector } from '@nestjs/core';",
+        "",
+        "export function note(text: string): string {",
+        "  return text;",
+        "}",
+        "export class Box {}",
+        "export class Plain {",
+    ];
+    let all: Vec<&str> = head
+        .iter()
+        .chain(effects)
+        .chain(PURE_STATICS.iter())
+        .chain(["  };", "}"].iter())
+        .chain(tail)
+        .copied()
+        .collect();
+    lines(&all)
+}
+
+#[test]
+fn static_fields_and_blocks_with_effects_are_refused() {
+    // Node computes every static field and runs every `static {}` block when the class is
+    // defined: those with an effect that nothing translated reads are refused, in every
+    // class a loaded file defines (provider, class expression, `export default class`, the
+    // entry file's). The provider's block keeps its class-member diagnostic (NU0007) only.
+    let statics = statics_file(
+        &[
+            "  static log = console.log('Plain.log');",
+            "  static env = (process.env.STATIC_SET = 'yes');",
+            "  static noted = note('noted');",
+            "  static logged = Logger.log('Plain', 'Static');",
+            "  static box = new Box();",
+            "  static once = (() => 1)();",
+            "  static first = new this();",
+            "  static second = this.create();",
+            "  static #hidden = Plain.create();",
+            "  static {",
+            "    console.log('block');",
+            "  }",
+        ],
+        &[
+            "export const Expr = class {",
+            "  static hit = note('Expr');",
+            "};",
+            "export default class {",
+            "  static d = console.info('default');",
+            "}",
+        ],
+    );
+    let svc = lines(&[
+        "import { Injectable } from '@nestjs/common';",
+        "import { note } from './statics';",
+        "",
+        "@Injectable()",
+        "export class Svc {",
+        "  static count = note('count');",
+        "  static {",
+        "    note('block');",
+        "  }",
+        "}",
+    ]);
+    let main = MAIN.replace(
+        "\nasync function",
+        "\nclass Entry {\n  static started = console.log('started');\n}\n\nasync function",
+    );
+    refused(
+        "module-statements-statics",
+        &[
+            ("src/main.ts", &main),
+            ("src/app.module.ts", &statics_module()),
+            ("src/statics.ts", &statics),
+            ("src/svc.ts", &svc),
+        ],
+        &[
+            unread_static("Plain.log", "calls `console.log()`", "src/statics.ts:9:16"),
+            unread_static(
+                "Plain.env",
+                "assigns `process.env.STATIC_SET`",
+                "src/statics.ts:10:17",
+            ),
+            unread_static(
+                "Plain.noted",
+                "calls `note()` of the application",
+                "src/statics.ts:11:18",
+            ),
+            unread_static(
+                "Plain.logged",
+                "calls `Logger.log()` of Nest's `Logger`",
+                "src/statics.ts:12:19",
+            ),
+            unread_static(
+                "Plain.box",
+                "creates `Box` of the application",
+                "src/statics.ts:13:16",
+            ),
+            unread_static(
+                "Plain.once",
+                "calls a function where it is written",
+                "src/statics.ts:14:17",
+            ),
+            unread_static(
+                "Plain.first",
+                "creates `this` (an instance of the class)",
+                "src/statics.ts:15:18",
+            ),
+            unread_static(
+                "Plain.second",
+                "calls `this.create()` of the application",
+                "src/statics.ts:16:19",
+            ),
+            unread_static(
+                "Plain.#hidden",
+                "calls `Plain.create()` of the application",
+                "src/statics.ts:17:20",
+            ),
+            static_block("Plain", "src/statics.ts:18:3"),
+            unread_static(
+                "Expr.hit",
+                "calls `note()` of the application",
+                "src/statics.ts:42:16",
+            ),
+            unread_static("default.d", "calls `console.info()`", "src/statics.ts:45:14"),
+            unread_static(
+                "Svc.count",
+                "calls `note()` of the application",
+                "src/svc.ts:6:18",
+            ),
+            (
+                "NU0007",
+                "only fields, methods, getters, static fields and methods and a constructor are supported in classes yet".to_owned(),
+                "src/svc.ts:7:3",
+            ),
+            unread_static("Entry.started", "calls `console.log()`", "src/main.ts:5:20"),
+        ],
+    );
+}
+
+#[test]
+fn statics_that_refused_code_names_wait_for_that_code() {
+    // With a diagnostic already (`**`), `Plain.named` may be read by the refused code: it
+    // is reported once that code compiles; `Plain.lone` is named nowhere and is reported.
+    let statics = lines(&[
+        "export function make() {",
+        "  return 1;",
+        "}",
+        "export class Plain {",
+        "  static named = make();",
+        "  static lone = make();",
+        "}",
+    ]);
+    let app = module(
+        &["import { Plain } from './statics';"],
+        "{ power: Plain.named ** 2 }",
+    );
+    refused(
+        "module-statements-statics-named",
+        &[("src/app.module.ts", &app), ("src/statics.ts", &statics)],
+        &[
+            (
+                "NU0004",
+                "the `**` operator is not supported yet".to_owned(),
+                "src/app.module.ts:8:33",
+            ),
+            unread_static(
+                "Plain.lone",
+                "calls `make()` of the application",
+                "src/statics.ts:6:17",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn statics_without_effects_and_read_statics_check() {
+    // Pure static fields, a static field the route reads (computed like a module-level
+    // value), blocks without effects, a class made inside a function (defined when it is
+    // called) and the entry file's class with a pure static field and an empty block.
+    let svc = lines(&[
+        "import { Injectable } from '@nestjs/common';",
+        "",
+        "@Injectable()",
+        "export class Svc {",
+        "  static readonly NAME = 'svc';",
+        "}",
+    ]);
+    let main = MAIN.replace(
+        "\nasync function",
+        "\nclass Entry {\n  static readonly A = 'entry';\n  static {}\n}\n\nasync function",
+    );
+    let (ok, stderr) = check_files(
+        "module-statements-statics-supported",
+        &[
+            ("src/main.ts", &main),
+            ("src/app.module.ts", &statics_module()),
+            ("src/statics.ts", &statics_file(&[], &[])),
+            ("src/svc.ts", &svc),
+        ],
+    );
+    assert!(ok, "{stderr}");
 }

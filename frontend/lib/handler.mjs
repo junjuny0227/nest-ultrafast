@@ -4827,6 +4827,7 @@ function filesNodeLoads(project) {
 const MODULE_CODE_TAIL = 'Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet';
 const MODULE_CODE_HELP =
   'the binary runs the entry file\'s top-level code, and of the other files only the module-level values that translated code reads (`const`s, `enum`s, static fields, in Node\'s order); move code that must run at startup into the entry file, a provider\'s constructor or `onModuleInit()`';
+const STATIC_BLOCK_TAIL = 'Node runs it when the class is defined, and the binary does not run static blocks yet';
 const MODULE_AWAIT = '`await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting';
 
 /**
@@ -4843,7 +4844,11 @@ const MODULE_AWAIT = '`await` in the initializer of a module-level value is not 
  *   does not read whose initializer has an effect ([`moduleEffect`]: a call of a function or
  *   class of the application, `console.*`, Nest's `Logger`, `process.*`, a function called
  *   where it is written, an assignment), or waits (`await`). A package's call is left alone:
- *   one nothing reads changes nothing that is visible, in the packages measured.
+ *   one nothing reads changes nothing that is visible, in the packages measured;
+ * - of every class the files define while they load, the entry file's too
+ *   ([`classesDefinedOnLoad`]): a `static {}` block with a statement that has an effect,
+ *   and (with `compiled`) a static field translated code does not read whose initializer
+ *   has an effect. Node runs both when the class is defined.
  *
  * A statement or declaration that holds a diagnostic already (dotenv's NU0006, a
  * package's NU0010) is not reported again.
@@ -4913,9 +4918,32 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
       if (kind) report(statement, statement, `${kind} at the top level of a file is not supported yet: ${MODULE_CODE_TAIL}`);
     }
   };
+  // A class's static field initializers and `static {}` blocks run when the class is
+  // defined (the entry file's classes too): a static field translated code reads is
+  // computed like a module-level value; the others, and the blocks, the binary leaves out.
+  const visitStatics = (cls) => {
+    // Node's name of the class: `export default class {}` is `default`.
+    const isDefault = (ts.canHaveModifiers(cls) ? ts.getModifiers(cls) ?? [] : []).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
+    const owner = cls.name?.text ?? (ts.isVariableDeclaration(cls.parent) && ts.isIdentifier(cls.parent.name) ? cls.parent.name.text : isDefault ? 'default' : '(anonymous class)');
+    for (const member of cls.members) {
+      if (ts.isClassStaticBlockDeclaration(member)) {
+        if (member.body.statements.some(hasStatementEffect)) report(member, member, `the static block of \`${owner}\` is not supported yet: ${STATIC_BLOCK_TAIL}`);
+        continue;
+      }
+      if (!compiled || !ts.isPropertyDeclaration(member) || !isStaticMember(member) || !member.initializer || scopeIds.has(member)) continue;
+      const effect = moduleEffect(checker, program, member.initializer);
+      if (!effect) continue;
+      const name = `\`${owner}.${firstLineOf(member.name)}\``;
+      unread.push([member, () => report(member, effect.at, `${name} is not supported yet: Node computes this static field when the class is defined, which ${effect.what}, and the binary computes only the static fields that translated code reads, which ${name} is not`)]);
+    }
+  };
+  // Whether a statement of a static block has an effect.
+  const hasStatementEffect = (statement) =>
+    ts.isVariableStatement(statement) ? statement.declarationList.declarations.some((d) => d.initializer && moduleEffect(checker, program, d.initializer)) : moduleStatementKind(statement) !== null;
   for (const file of filesNodeLoads(project)) {
-    if (file === project.entryFile || /\.json$/i.test(file.fileName)) continue;
-    visitStatements(file.statements);
+    if (/\.json$/i.test(file.fileName)) continue;
+    if (file !== project.entryFile) visitStatements(file.statements);
+    classesDefinedOnLoad(file).forEach(visitStatics);
   }
   const named = incomplete && unread.length > 0 ? namedElsewhere(project, unread.map(([declaration]) => declaration)) : new Set();
   for (const [declaration, refuse] of unread) if (!named.has(declaration)) refuse();
@@ -5065,6 +5093,26 @@ function moduleEffect(checker, program, expression) {
   return found;
 }
 
+/**
+ * The classes Node defines while `file` loads: its class declarations and the class
+ * expressions of its top-level code, outside functions (but one called where it is
+ * written) and outside other classes.
+ */
+function classesDefinedOnLoad(file) {
+  const found = [];
+  const visit = (node) => {
+    if (ts.isTypeNode(node) || (ts.isStatement(node) && isAmbient(node))) return;
+    if (ts.isClassLike(node)) {
+      found.push(node);
+      return;
+    }
+    if (ts.isFunctionLike(node) && !((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isCalledInPlace(node))) return;
+    ts.forEachChild(node, visit);
+  };
+  file.statements.forEach(visit);
+  return found;
+}
+
 /** The first `await` of `expression` outside the functions it makes, or null. */
 function awaitIn(expression) {
   let found = null;
@@ -5087,6 +5135,8 @@ function isCalledInPlace(fn) {
 /** What a call or `new` with an effect does ([`moduleEffect`]), or null. */
 function calleeEffect(checker, program, call, callee, fromApp) {
   if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return 'calls a function where it is written';
+  // `new this()` in a static field's initializer: the class being defined.
+  if (ts.isNewExpression(call) && callee.kind === ts.SyntaxKind.ThisKeyword) return 'creates `this` (an instance of the class)';
   // `console.log()`, `process.exit()`, `Logger.log()`: the base of the callee.
   let base = callee;
   while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base)) base = unwrap(base.expression);
