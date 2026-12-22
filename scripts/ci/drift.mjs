@@ -8,7 +8,9 @@
 //      package of frontend/lib/packages/index.mjs (`PACKAGES`): each one's `versions` and
 //      the `runtime` dependencies it runs. An exact spec (mime-types, mime-db) is left to
 //      npm's own resolution: today that is the pinned version, and a newer one fails the
-//      build with NU0010, which is the alarm the policy promises.
+//      build with NU0010, which is the alarm the policy promises. So is a list of exact
+//      releases (cron 4.4.0, 4.4.1 or 4.4.2): the root's own dependency on such a package
+//      becomes the release the newest pinning package depends on (`paired`).
 //   2. A work tree: a copy of this checkout (default; target/, node_modules/, .git, site/,
 //      corpus/.cache and the lockfile left out), or this checkout itself with `--in-place`
 //      (a disposable CI checkout, so its Rust caches apply). There every range becomes an
@@ -74,6 +76,15 @@ class Usage extends Error {}
  */
 const GROUP_FIXES = { FileTypeValidator: FIXED_IN.fileTypeDetection };
 
+/**
+ * Registries whose package no application installs itself, by the package that loads it:
+ * the copy checked is that package's (luxon: only the `DateTime`s cron hands out are
+ * supported, luxon's own functions are refused, and the check reads the luxon beside the
+ * `@types/luxon` cron depends on). Their rows read it from there, as the dependant
+ * registry's `runtime` rows do.
+ */
+const LOADED_BY = { luxon: 'cron' };
+
 /** `[label, spec]` of every version spec the frontend checks, from its registries. */
 function registries() {
   return [
@@ -102,7 +113,7 @@ function rows() {
   const out = [];
   for (const [group, spec] of registries()) {
     const refusedBefore = spec.refusedBefore ?? GROUP_FIXES[group] ?? null;
-    if (spec.versions) out.push({ group, name: spec.specifier, specs: spec.versions, from: null, refusedBefore });
+    if (spec.versions) out.push({ group, name: spec.specifier, specs: spec.versions, from: LOADED_BY[spec.specifier] ?? null, refusedBefore });
     let previous = spec.specifier;
     for (const [name, wanted, from] of spec.runtime ?? []) {
       // A list of ranges (typeorm's two majors) is left to the lockfile, as two
@@ -195,10 +206,52 @@ function allApps(work) {
   return fs.readdirSync(path.join(work, APPS)).filter((name) => fs.existsSync(path.join(work, APPS, name, 'src'))).sort();
 }
 
-/** Root `overrides` plus the same spec on every app's direct dependency of that name. */
-function rewrite(work, overrides) {
+/**
+ * The root's own dependencies on a package that a checked package pins to one release of
+ * a list (`cron` of @nestjs/schedule, `4.4.0 or 4.4.1 or 4.4.2`): such a spec is no
+ * override (a list has no newest-inside-a-range), and the root depends on it only so that
+ * the difftest apps without a package.json load the same copy as the pinning package (a
+ * difftest app with its own release, schedule-cron-442's cron 4.4.2, would else be hoisted
+ * to the root by an install without a lockfile, and `CronJob`s of two copies do not
+ * type-check against each other). Each becomes the release the newest version of the
+ * pinning package inside its override depends on, as npm pairs them for an application.
+ */
+function paired(all, overrides, manifest) {
+  const pairs = {};
+  for (const row of all) {
+    const own = manifest.dependencies?.[row.name] ?? manifest.devDependencies?.[row.name];
+    // An override of its own (a `--pin`) is set on the root's dependency by `rewrite`.
+    if (row.from === null || own === undefined || row.specs.some(isRange) || overrides[row.from] === undefined || overrides[row.name] !== undefined) continue;
+    const view = (what) => {
+      const result = sh('npm', ['view', '--json', what[0], ...what.slice(1)], root, { capture: true });
+      if (result.status !== 0) throw new Error(`npm view ${what.join(' ')} failed: ${result.stderr}`);
+      return JSON.parse(result.stdout);
+    };
+    const versions = [view([`${row.from}@${overrides[row.from]}`, 'version'])].flat();
+    const newest = versions.sort(compareReleases).at(-1);
+    const pin = view([`${row.from}@${newest}`, `dependencies.${row.name}`]);
+    if (typeof pin !== 'string') throw new Error(`${row.from}@${newest} does not depend on ${row.name}`);
+    pairs[row.name] = pin;
+  }
+  return pairs;
+}
+
+/**
+ * Root `overrides` plus the same spec on every direct dependency of that name (the root's
+ * and the apps'), and the root's dependencies paired with the release a checked package
+ * pins (`paired`).
+ */
+function rewrite(work, overrides, pairs) {
   const rootFile = path.join(work, 'package.json');
-  writeJson(rootFile, { ...readJson(rootFile), overrides });
+  const rootManifest = { ...readJson(rootFile), overrides };
+  // npm refuses (EOVERRIDE) an override that differs from the root's own dependency.
+  const specs = { ...pairs, ...overrides };
+  for (const field of ['dependencies', 'devDependencies']) {
+    for (const name of Object.keys(rootManifest[field] ?? {})) {
+      if (specs[name] !== undefined) rootManifest[field][name] = specs[name];
+    }
+  }
+  writeJson(rootFile, rootManifest);
   for (const app of appNames(work)) {
     const file = path.join(work, APPS, app, 'package.json');
     const manifest = readJson(file);
@@ -293,7 +346,7 @@ function versionsReport(resolved, deps, pins) {
   const lines = ['### Versions installed by the drift run', '', '| checked for | package | spec | tested floor | CI lockfile | installed | |', '| --- | --- | --- | --- | --- | --- | --- |'];
   for (const r of resolved) {
     const floor = r.specs.map(floorOf).join(', ');
-    const status = r.refused && !r.ok ? `out of range, refused below ${r.refused}` : !r.ok ? `**OUT OF RANGE**${r.note ? `: ${r.note}` : ''}` : r.installed === floor ? 'tested' : 'newer than tested';
+    const status = r.refused && !r.ok ? `out of range, refused below ${r.refused}` : !r.ok ? `**OUT OF RANGE**${r.note ? `: ${r.note}` : ''}` : r.specs.map(floorOf).includes(r.installed) ? 'tested' : 'newer than tested';
     const pinned = pins[r.name] !== undefined ? ' (--pin)' : '';
     lines.push(`| ${r.group} | \`${r.name}\`${r.from ? ` (from \`${r.from}\`)` : ''} | \`${r.specs.join(' or ')}\` | ${floor} | ${r.locked ?? '-'} | ${r.installed ?? 'not installed'}${pinned} | ${status} |`);
   }
@@ -418,12 +471,15 @@ async function main() {
   try {
     console.log(`== work tree: ${inPlace ? `${work} (in place)` : `a copy of ${root} in ${work}`}`);
     if (!inPlace) copyCheckout(work);
-    rewrite(work, overrides);
+    const pairs = paired(all, overrides, readJson(path.join(work, 'package.json')));
+    rewrite(work, overrides, pairs);
     fs.rmSync(path.join(work, 'package-lock.json'), { force: true });
     fs.rmSync(path.join(work, 'node_modules'), { recursive: true, force: true });
     for (const app of appNames(work)) fs.rmSync(path.join(work, APPS, app, 'node_modules'), { recursive: true, force: true });
     console.log('\n== npm overrides (newest inside each range)');
     for (const [name, spec] of Object.entries(overrides)) console.log(`   ${name} ${spec}`);
+    console.log('== root dependencies paired with the release a checked package pins');
+    for (const [name, version] of Object.entries(pairs)) console.log(`   ${name} ${version}`);
     if (sh('npm', ['install', '--no-package-lock', '--no-audit', '--no-fund'], work).status !== 0) throw new Error('npm install failed');
 
     resolved = resolve(work, lock, all);

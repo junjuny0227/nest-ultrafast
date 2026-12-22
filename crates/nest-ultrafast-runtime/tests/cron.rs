@@ -31,7 +31,7 @@
 //! sample 27-scheduling), 4.4.1 and 4.4.2 as the npm aliases `cron-4.4.1` and
 //! `cron-4.4.2` there or in the `node_modules` directory `NEST_ULTRAFAST_CRON_COPIES`
 //! names. A missing copy fails its tests when the repository's `package.json` depends on
-//! it (cron 4.4.0 always), else they print why and pass; the tzdata test passes without
+//! it (all three today), else they print why and pass; the tzdata test passes without
 //! Node.
 #![cfg(feature = "schedule")]
 
@@ -61,13 +61,10 @@ const COPIES: [(&str, CronRelease); 3] = [
     ("cron-4.4.2", CronRelease::V4_4_2),
 ];
 
-/// Whether a missing cron copy fails the tests: cron 4.4.0 is installed at the
-/// repository root since difftest apps depend on @nestjs/schedule (`npm ci`); the alias
-/// copies once the root `package.json` depends on them.
+/// Whether a missing cron copy fails the tests: each one the root `package.json` depends
+/// on (cron 4.4.0, the release @nestjs/schedule pins, and the aliases), installed by
+/// `npm ci`.
 fn required(copy: &str) -> bool {
-    if copy == "cron" {
-        return true;
-    }
     let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json");
     let manifest: Json = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
     ["dependencies", "devDependencies"]
