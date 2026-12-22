@@ -191,7 +191,34 @@ export const MODELLED_IN = {
   // or more (`new HttpException({ ... }, 404)`); before, only for a body whose
   // `statusCode` is 400 or more.
   objectBodyWarning: { specifier: '@nestjs/platform-express', version: '12.2.0' },
+  // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
+  // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
+  // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
+  // may differ. 4.4.1: a job scheduled after a repeated DST hour no longer also runs in
+  // it (`_firstMatchBetween(hourTestDate, date) ?? date`); 4.4.2: the non-DST reference
+  // offset is the lower of January's and July's, and the fall-back fix-ups need the
+  // offset to drop (daily jobs no longer fire twice at southern spring-forward jumps).
+  cronRepeatedHour: { specifier: 'cron', version: '4.4.1' },
+  cronSouthernJump: { specifier: 'cron', version: '4.4.2' },
 };
+
+/**
+ * The cron releases nest-ultrafast reproduces (M17b, D2): exactly these, each by its
+ * switches (`cronReleaseOf`). cron 4.2.0 rewrote `time.js`, and luxon floats under other
+ * minors before 4.3.x: other releases are refused with the version message.
+ */
+export const CRON_VERSIONS = ['4.4.0', '4.4.1', '4.4.2'];
+
+/**
+ * The switches of the cron installed in `cronDir` (`MODELLED_IN.cronRepeatedHour`,
+ * `cronSouthernJump`): `{ repeatedHourFix, southernJumpFix }`, each true at its release
+ * or later. A copy that is not readable counts as 4.4.0, the release @nestjs/schedule 12
+ * pins; the version policy reports it.
+ */
+export function cronReleaseOf(cronDir) {
+  const at = (name) => Boolean(cronDir && readVersion(cronDir) && !installedBefore(cronDir, MODELLED_IN[name].version));
+  return { repeatedHourFix: at('cronRepeatedHour'), southernJumpFix: at('cronSouthernJump') };
+}
 
 /** The switches of the `releases` record, in the order of the runtime's `Releases`. */
 export const RELEASES = [

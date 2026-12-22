@@ -447,11 +447,24 @@ pub mod schedule {
             /// Milliseconds.
             initial_delay: Option<f64>,
             unref_timeout: bool,
+            /// The cron @nestjs/schedule loads (`cron.mjs` in the frontend reads its version).
+            release: Release,
         },
         /// `@Interval([name,] ms)`
         Interval { name: Option<String>, ms: f64 },
         /// `@Timeout([name,] ms)`
         Timeout { name: Option<String>, ms: f64 },
+    }
+
+    /// The cron release a job's `CronTime` behaves as (M17b): the changes of `time.js`
+    /// after 4.4.0 as switches, `true` when the installed copy has them.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct Release {
+        /// cron 4.4.1 and later.
+        pub repeated_hour_fix: bool,
+        /// cron 4.4.2 and later.
+        pub southern_jump_fix: bool,
     }
 
     /// Where a cron job's wall clock is.

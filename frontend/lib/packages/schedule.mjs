@@ -3,7 +3,10 @@
 // `SchedulerRegistry` calls on the jobs the decorators declare (`doesExist()`,
 // `getCronJob()` with the job's `start()`, `stop()`, `lastDate()` and `fireOnTick()`,
 // `getCronJobs()`, `deleteCronJob()`, `getIntervals()`, `getTimeouts()`,
-// `deleteInterval()`, `deleteTimeout()`).
+// `deleteInterval()`, `deleteTimeout()`), and (M17b) the jobs the application makes at run
+// time and adds to it: `addCronJob(name, job)` of a `CronJob` of cron (./cron.mjs),
+// `addInterval(name, setInterval(...))` and `addTimeout(name, setTimeout(...))` of Node's
+// timers, and `getInterval()`/`getTimeout()` of those (the `Timeout` itself).
 //
 // The decorators' arguments are constants (literals, `const`s, `CronExpression.X`,
 // folded arithmetic and templates: values.mjs `literal(..., { fold: true })`), recorded
@@ -25,15 +28,16 @@
 //
 // Versions (M17 scope 1.3): every 12.x release pins cron exactly at 4.4.0, and cron 4.4.0
 // floats luxon under `~3.7.0` (3.7.0 to 3.7.2 differ only in luxon's `VERSION` string).
+// An override can install cron 4.4.1 or 4.4.2 under it instead (bookorbit): the decorator
+// jobs run as the installed release does (the `release` switches of each `@Cron()`,
+// ../versions.mjs `cronReleaseOf`); any other release is refused.
 // The forms that answer differently below a 12.0.x release are refused there
 // (../versions.mjs `FIXED_IN.scheduleInitialDelay`, `scheduleWaitForCompletion` (also a
 // job named `__proto__`), and `scheduleAliasedJobs`, which the translator checks).
 //
-// Not supported (M17b, each refused where it is written): jobs made at run time
-// (`new CronJob()`, `CronJob.from()`, `SchedulerRegistry.addCronJob()`,
-// `addInterval(name, setInterval(...))`, `addTimeout()`), the `Timeout` objects of
-// `getInterval()`/`getTimeout()`, `nextDate()`/`nextDates()` (luxon `DateTime`s), the
-// application importing `cron` itself, and `ScheduleModule.forRootAsync()`.
+// Not supported, each refused where it is written: the `Timeout` of a decorator's interval
+// or timeout (`getInterval()`/`getTimeout()` of one; the runtime refuses it), and
+// `ScheduleModule.forRootAsync()`.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -42,11 +46,11 @@ import ts from 'typescript';
 
 import { Code } from '../diagnostics.mjs';
 import { resolveSymbol } from '../symbols.mjs';
-import { FIXED_IN, installedBefore, packageDirOf, resolvePackageDir } from '../versions.mjs';
+import { CRON_VERSIONS, FIXED_IN, cronReleaseOf, installedBefore, packageDirOf, resolvePackageDir } from '../versions.mjs';
 import { Problem, literal, objectEntries } from './values.mjs';
 
 const SPECIFIER = '@nestjs/schedule';
-const HELP = 'nest-ultrafast supports `ScheduleModule.forRoot()` (the literal options `cronJobs`, `intervals`, `timeouts`), `@Cron(expression, options)` with a constant expression (a string, `CronExpression.X`) and the constant options `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout`, `@Interval([name,] ms)` and `@Timeout([name,] ms)` with constants, and `SchedulerRegistry` calls on the jobs the decorators declare; jobs made at run time (`new CronJob()`, `addCronJob()`, `addInterval()`, `addTimeout()`) come with M17b';
+const HELP = 'nest-ultrafast supports `ScheduleModule.forRoot()` (the literal options `cronJobs`, `intervals`, `timeouts`), `@Cron(expression, options)` with a constant expression (a string, `CronExpression.X`) and the constant options `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout`, `@Interval([name,] ms)` and `@Timeout([name,] ms)` with constants, and `SchedulerRegistry` calls on the jobs the decorators declare and on the jobs the application adds at run time (`addCronJob(name, new CronJob(...))`, `addInterval(name, setInterval(...))`, `addTimeout(name, setTimeout(...))`)';
 /** `TIMEOUT_MAX` of Node's timers. */
 const TIMEOUT_MAX = 2 ** 31 - 1;
 const CRON_OPTIONS = ['name', 'timeZone', 'utcOffset', 'waitForCompletion', 'disabled', 'threshold', 'initialDelay', 'unrefTimeout'];
@@ -55,7 +59,7 @@ export default {
   specifier: SPECIFIER,
   versions: ['>=12.0.0 <13.0.0'],
   runtime: [
-    ['cron', '4.4.0', SPECIFIER],
+    ['cron', CRON_VERSIONS, SPECIFIER],
     ['luxon', '>=3.7.0 <4.0.0', 'cron'],
   ],
   help: HELP,
@@ -64,7 +68,7 @@ export default {
   },
   injectables: {
     SchedulerRegistry: {
-      methods: ['doesExist', 'getCronJob', 'getCronJobs', 'deleteCronJob', 'getIntervals', 'getTimeouts', 'deleteInterval', 'deleteTimeout'],
+      methods: ['doesExist', 'getCronJob', 'getCronJobs', 'deleteCronJob', 'getIntervals', 'getTimeouts', 'deleteInterval', 'deleteTimeout', 'addCronJob', 'addInterval', 'addTimeout', 'getInterval', 'getTimeout'],
     },
   },
   decorators: {
@@ -72,26 +76,7 @@ export default {
     Interval: { method: (context, args, node) => readTimer(context, args, node, 'Interval') },
     Timeout: { method: (context, args, node) => readTimer(context, args, node, 'Timeout') },
   },
-  // The `CronJob`s `getCronJob()` returns (and `getCronJobs()`'s `Map` holds): their
-  // methods are the package call `schedule.job(job, method, ...args)`.
-  objects: {
-    CronJob: { function: 'schedule.job', methods: ['start', 'stop', 'lastDate', 'fireOnTick'] },
-  },
-  /**
-   * cron's declarations (its `CronJob` class is the type `getCronJob()` returns) are this
-   * package's: the cron @nestjs/schedule loads, nested in it or beside it.
-   */
-  declares(fileName) {
-    const cronDir = packageDirOf(fileName, 'cron');
-    if (!cronDir) return null;
-    const parent = path.dirname(cronDir);
-    if (path.basename(parent) === 'node_modules' && path.basename(path.dirname(parent)) === 'schedule' && path.basename(path.dirname(path.dirname(parent))) === '@nestjs') {
-      return path.dirname(parent);
-    }
-    const beside = path.join(parent, '@nestjs', 'schedule');
-    return fs.existsSync(path.join(beside, 'package.json')) ? beside : null;
-  },
-  check: checkCronImports,
+  // The `CronJob`s `getCronJob()` returns are cron's objects (./cron.mjs).
 };
 
 /** `ScheduleModule.forRoot(options?)`: `{ cronJobs?, intervals?, timeouts? }`. */
@@ -187,9 +172,14 @@ function secondScheduleDecorator(project, node) {
   return ours.length > 1 && ours[0] !== node;
 }
 
+/** The directory of the cron @nestjs/schedule (installed in `dir`) loads, or null. */
+function cronDirOf(dir) {
+  return dir ? resolvePackageDir(fs.realpathSync(dir), 'cron') : null;
+}
+
 /** The app's cron (`CronJob`), as @nestjs/schedule loads it. */
 function cronOf(dir) {
-  const cronDir = resolvePackageDir(fs.realpathSync(dir), 'cron');
+  const cronDir = cronDirOf(dir);
   return cronDir ? createRequire(path.join(cronDir, 'package.json'))(cronDir) : null;
 }
 
@@ -280,6 +270,8 @@ function readCron({ project, report }, args, node) {
     return null;
   }
   if (out.name && !checkName(project, report, 'Cron Job', out.name, node)) return null;
+  // The switches of the installed cron release (4.4.0 to 4.4.2: the runtime spec).
+  out.release = cronReleaseOf(cronDirOf(dir));
   return out;
 }
 
@@ -323,28 +315,4 @@ function readTimer({ project, report }, args, node, kind) {
     out.name = head;
   }
   return out;
-}
-
-/**
- * The application's own imports of `cron` (`CronJob`, `CronTime`): jobs made at run time
- * and cron's objects are M17b.
- */
-function checkCronImports(project, bag, loaded) {
-  for (const file of project.program.getSourceFiles()) {
-    if (file.isDeclarationFile || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
-    if (!loaded(file)) continue;
-    for (const statement of file.statements) {
-      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-      if (statement.moduleSpecifier.text !== 'cron') continue;
-      const clause = statement.importClause;
-      if (!clause || clause.isTypeOnly) continue;
-      const names = [
-        ...(clause.name ? [clause.name.text] : []),
-        ...(clause.namedBindings && ts.isNamedImports(clause.namedBindings) ? clause.namedBindings.elements.filter((e) => !e.isTypeOnly).map((e) => e.name.text) : []),
-        ...(clause.namedBindings && ts.isNamespaceImport(clause.namedBindings) ? [`* as ${clause.namedBindings.name.text}`] : []),
-      ];
-      if (names.length === 0) continue;
-      bag.at(statement.moduleSpecifier, Code.PACKAGE, `importing \`cron\` (${names.map((n) => `\`${n}\``).join(', ')}) is not supported yet: jobs made at run time (\`new CronJob()\`, \`CronJob.from()\` with \`SchedulerRegistry.addCronJob()\`) and cron's own objects come with M17b; declare the job with \`@Cron()\` instead`, { help: HELP });
-    }
-  }
 }

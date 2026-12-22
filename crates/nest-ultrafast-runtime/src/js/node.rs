@@ -47,6 +47,36 @@ pub enum NodeObject {
     /// (`_idleTimeout`, `_onTimeout`, ...), its primitive (an async id), JSON (a circular
     /// structure) and `util.inspect` form are not reproduced: refused.
     Timeout(Arc<super::timers::Timeout>),
+    /// A luxon `DateTime` cron hands out (`job.nextDate()`, `cronTime.sendAt()`; the
+    /// value is `packages/schedule/datetime.rs`'s): its `toString()`/`toJSON()` text and
+    /// time value, fixed when it is made (a `DateTime` never changes). Its methods are
+    /// the package call `luxon.dateTime`; its properties, other methods and
+    /// `util.inspect` form are not reproduced: refused.
+    DateTime(Box<LuxonDateTime>),
+}
+
+/// The slot of a [`NodeObject::DateTime`].
+#[derive(Clone)]
+pub struct LuxonDateTime {
+    /// `toISO()`: `None` for an invalid `DateTime` (luxon's `null`).
+    pub iso: Option<String>,
+    /// `toMillis()`/`valueOf()`: NaN when invalid.
+    pub millis: f64,
+    /// The package's own value.
+    pub state: Arc<dyn std::any::Any + Send + Sync>,
+}
+
+impl std::fmt::Debug for LuxonDateTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DateTime")
+    }
+}
+
+impl LuxonDateTime {
+    /// `toString()`: the ISO text, or `Invalid DateTime`.
+    pub fn text(&self) -> &str {
+        self.iso.as_deref().unwrap_or("Invalid DateTime")
+    }
 }
 
 /// The state of a [`NodeObject::Opaque`] and what the object is, for messages.
@@ -439,7 +469,8 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
             NodeObject::Decimal(_)
             | NodeObject::Uint8Array(_)
             | NodeObject::Sql(_)
-            | NodeObject::Opaque(_),
+            | NodeObject::Opaque(_)
+            | NodeObject::DateTime(_),
         ) => {
             return Err(Thrown::unsupported(format!(
                 "`{name}()` of a {}",
@@ -487,6 +518,7 @@ fn what(object: &Object) -> &'static str {
         Some(NodeObject::Sql(_)) => "Prisma `Sql`",
         Some(NodeObject::Opaque(opaque)) => opaque.what,
         Some(NodeObject::Timeout(_)) => "`Timeout`",
+        Some(NodeObject::DateTime(_)) => "luxon `DateTime`",
         None => "value",
     }
 }
@@ -720,7 +752,8 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
         | NodeObject::Decimal(_)
         | NodeObject::Uint8Array(_)
         | NodeObject::Opaque(_)
-        | NodeObject::Timeout(_) => {
+        | NodeObject::Timeout(_)
+        | NodeObject::DateTime(_) => {
             return Some(Err(Thrown::unsupported(format!(
                 "reading `{name}` of a {}",
                 what(object)
@@ -771,6 +804,8 @@ pub fn to_string(object: &Object) -> Option<JsString> {
         // Its primitive (`[Symbol.toPrimitive]`, the async id): refused by `ToString`
         // before it gets here.
         NodeObject::Timeout(_) => return None,
+        // luxon's `toString()`: `toISO()`, or `Invalid DateTime`.
+        NodeObject::DateTime(dt) => JsString::from(dt.text()),
         // `%TypedArray%.prototype.toString` is `join()`.
         NodeObject::Uint8Array(bytes) => JsString::from(
             bytes
@@ -795,6 +830,8 @@ pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
         NodeObject::Url(state) => Ok(Value::str(&state.href())),
         NodeObject::Params(_) => Ok(Value::from_object(Object::new())),
         NodeObject::Decimal(text) => Ok(Value::str(text)),
+        // luxon's `toJSON()`: `toISO()` (`null` when invalid).
+        NodeObject::DateTime(dt) => Ok(dt.iso.as_deref().map_or(Value::Null, Value::str)),
         // Its own enumerable properties.
         NodeObject::Sql(state) => Ok(Value::object(vec![
             ("values", Value::array(state.values.clone())),

@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { loadedPackageDir } from './versions.mjs';
 
@@ -2117,6 +2117,10 @@ class Compiler {
       if (this.entity) return { kind: 'member', object: { kind: 'this' }, property: this.propertyName(node.name, node.name.text) };
       return this.thisMember(node, node.name.text);
     }
+    // `job.isActive` of cron's `CronJob`: a getter of a registered package's object.
+    const getter = packagePropertyOf(this.checker, node);
+    if (getter?.problem) throw new Unsupported(node.name, getter.problem, getter.help, Code.PACKAGE);
+    if (getter) return { kind: 'package', function: getter.function, args: [this.expression(node.expression), { kind: 'string', value: node.name.text }] };
     const special = this.specialMember(node, node.expression, node.name.text);
     if (special) return special;
     return this.memberRead(this.expression(node.expression), node.name, node.name.text);
@@ -2641,6 +2645,10 @@ class Compiler {
     const member = packageMemberCall({ checker: this.checker, expression: (n) => this.expression(n), functionValue: (n, options) => this.functionValue(n, options) }, node, callee);
     if (member?.problem) throw new Unsupported(member.node ?? node, member.problem, member.help, Code.PACKAGE);
     if (member) return member.ir;
+    // `CronJob.from({ ... })`: a static method of a registered package's class.
+    const packageStatic = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) ? packageStaticOf(this.checker, callee) : undefined;
+    if (packageStatic?.problem) throw new Unsupported(callee.name, packageStatic.problem, packageStatic.help, Code.PACKAGE);
+    if (packageStatic) return packageStatic.read(this.packageContext(packageStatic), node);
     const response = this.responseRoot(node);
     if (response) return this.responseCall(node, response);
     const requestCall = this.requestCall(node, callee);
@@ -2827,6 +2835,9 @@ class Compiler {
    */
   packageMethodCall(node, callee, method) {
     const name = callee.name.text;
+    if (method.max !== undefined && node.arguments.length > method.max) {
+      throw new Unsupported(node.arguments[method.max], `${method.max === 0 ? 'arguments' : `more than ${method.max} argument${method.max === 1 ? '' : 's'}`} of \`${name}()\` of \`${method.name}\` (${method.specifier}) ${method.max === 0 ? 'are' : 'are'} not supported yet`, method.help, Code.PACKAGE);
+    }
     const args = node.arguments.map((arg) => {
       const value = unwrap(arg);
       if (ts.isArrowFunction(value) || ts.isFunctionExpression(value) || ts.isSpreadElement(value)) {
@@ -3237,6 +3248,10 @@ class Compiler {
       if (ts.isSpreadElement(arg)) throw new Unsupported(arg, 'spread arguments are not supported yet');
     }
     if (!declaration || isFromPackage(declaration)) {
+      // `new CronJob(...)`: a class a registered package lets the application create.
+      const newable = packageNewable(this.checker, callee);
+      if (newable?.problem) throw new Unsupported(node, newable.problem, newable.help, Code.PACKAGE);
+      if (newable) return newable.read(this.packageContext(newable), node);
       // `new DocumentBuilder()` in the bootstrap's code, outside a chain.
       const swagger = bootRegistry?.swaggerCall?.(this, node);
       if (swagger) return swagger;
@@ -3404,12 +3419,33 @@ class Compiler {
     );
   }
 
-  /** `node`, refused where it is a `Timeout` read as a number or a string (`+t`, `${t}`). */
+  /**
+   * `node`, refused where it is a `Timeout` read as a number or a string (`+t`, `${t}`),
+   * or a `CronJob`/`CronTime` of cron (whose `toString()`, the expression's fields, is
+   * not reproduced).
+   */
   notTimeout(node) {
     if (this.isTimeout(node)) {
       throw new Unsupported(node, 'a `Timeout` used as a number or a string is not supported: Node gives its async id (`[Symbol.toPrimitive]`), which nest-ultrafast does not reproduce', SUBSET_HELP);
     }
+    const object = packageObjectName(this.checker, node);
+    if (object?.specifier === 'cron') {
+      throw new Unsupported(node, `a \`${object.name}\` of cron used as a number or a string is not supported: its \`toString()\` is not reproduced`, SUBSET_HELP, Code.PACKAGE);
+    }
     return node;
+  }
+
+  /** What a registered package's reader of `new X(...)` or `X.method(...)` gets. */
+  packageContext(found) {
+    return {
+      checker: this.checker,
+      dir: found.dir,
+      expression: (n) => this.expression(n),
+      functionValue: (n, options) => this.functionValue(n, options),
+      fail: (n, message) => {
+        throw new Unsupported(n, message, found.help, Code.PACKAGE);
+      },
+    };
   }
 
   /**

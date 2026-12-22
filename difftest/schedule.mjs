@@ -21,7 +21,9 @@
 // (ERROR, FATAL, with the lines that continue them). With `byContext`, each sequence is
 // compared per logger context, so jobs of different contexts that write in the same
 // instant need no order between them. The port in `Application is running on:` is
-// masked. Two things are left out, counted: cron's `[Cron] Missed execution deadline`
+// masked. cron's `[Cron] error in callback <error>` lines (a job made at run time whose
+// `onTick` throws, M17b) are records of the stderr sequence, their frames masked. Two
+// things are left out, counted: cron's `[Cron] Missed execution deadline`
 // warnings (`console.warn` when a timer fires late: machine load, not behaviour,
 // docs/diagnostics.md#known-differences), and, as in logs.mjs, the text of an
 // `ERROR [Scheduler]` record where the binary wrote its own line saying the error's text
@@ -86,6 +88,27 @@ export const SCENARIOS = [
     expect: 6,
   },
   {
+    name: "jobs made at run time whose onTick throws (sync, an HttpException after an await, after a waitForCompletion wait): cron's own `[Cron] error in callback` lines, never Nest's logger",
+    app: 'schedule-dynamic',
+    env: { DYNAMIC_MODE: 'errors' },
+    seconds: 3.4,
+    timers: [],
+    cronMarks: [0, 50],
+    expect: 7,
+  },
+  {
+    name: 'SIGTERM: run-time jobs, intervals and timeouts in the registry are stopped before onApplicationShutdown; a job not added keeps running',
+    app: 'schedule-dynamic',
+    env: { DYNAMIC_MODE: 'shutdown' },
+    seconds: 2.2,
+    signal: 'SIGTERM',
+    signalAt: 600,
+    timers: [],
+    cronMarks: [0],
+    byContext: true,
+    expect: 6,
+  },
+  {
     name: 'a timer callback throws an Error: Node prints it and exits 1 at once (no other timer runs)',
     app: 'timers',
     env: { TIMERS_CRASH: 'sync' },
@@ -125,6 +148,8 @@ const BINARY_LINE = new RegExp(`^nest-ultrafast: (${LEVELS}) (.*)$`);
 const NEST_CONTEXTS = ['NestFactory', 'InstanceLoader', 'RoutesResolver', 'RouterExplorer', 'NestApplication'];
 const STACK_FRAMES = /(?:\n {4}at [^\n]*)+/g;
 const MISSED = /^\[Cron\] Missed execution deadline /;
+/** cron's `console.error('[Cron] error in callback', error)` of a job made at run time (M17b). */
+const CRON_ERROR = /^\[Cron\] error in callback /;
 const NOT_REPRODUCED_LINE = /^nest-ultrafast: the @(Cron|Interval|Timeout) job `[^`]*` threw an error whose text nest-ultrafast does not reproduce/;
 const NOT_REPRODUCED = 'ERROR [Scheduler] <text not reproduced>';
 const FATAL_SOURCE = /^(?:\/.*|node:internal\/.*):\d+$/;
@@ -262,10 +287,13 @@ function records(out, binary, counts, ends) {
       } else if (match) {
         const [, level, rest] = match;
         push(['ERROR', 'FATAL'].includes(level) ? 'err' : 'out', level, rest);
+      } else if (CRON_ERROR.test(raw)) {
+        // A record of its own, which the error's frames and property block continue.
+        list.push({ channel: 'err', context: '', skip: false, cron: true, lines: [raw] });
       } else if (binary && raw.startsWith('nest-ultrafast: ')) {
         // The binary's own line (where it listens): no logger line.
         list.push({ channel: 'err', context: '', skip: true, lines: [raw] });
-      } else if (list.length > 0 && list.at(-1).stream === stream && !list.at(-1).plain && !list.at(-1).skip) {
+      } else if (list.length > 0 && list.at(-1).stream === stream && (!list.at(-1).plain || list.at(-1).cron) && !list.at(-1).skip) {
         // A line that continues a record (a stack, a message over several lines); one
         // after a left-out record (Nest's startup) is a line of its own.
         list.at(-1).lines.push(raw);

@@ -1,0 +1,77 @@
+[
+  {
+    "name": "a job made at run time, started, added: getters, nextDate, registry",
+    "method": "GET",
+    "path": "/jobs/make"
+  },
+  {
+    "name": "a second job named a: Nest's registry throws, 500",
+    "method": "GET",
+    "path": "/jobs/dup"
+  },
+  {
+    "name": "the job ticks every second",
+    "method": "GET",
+    "path": "/jobs/wait"
+  },
+  {
+    "name": "nextDate() in zones, UTC offsets and TZ=UTC; DateTime conversions",
+    "method": "GET",
+    "path": "/jobs/zones"
+  },
+  {
+    "name": "nextDates(n) of a Seoul job",
+    "method": "GET",
+    "path": "/jobs/next-dates"
+  },
+  {
+    "name": "CronTime.getNextDateFrom around DST changes, sendAt, getTimeout",
+    "method": "GET",
+    "path": "/jobs/times"
+  },
+  {
+    "name": "cron's error messages",
+    "method": "GET",
+    "path": "/jobs/errors"
+  },
+  {
+    "name": "a CronError escaping a route: 500",
+    "method": "GET",
+    "path": "/jobs/throws"
+  },
+  {
+    "name": "setTime on a running and a stopped job",
+    "method": "GET",
+    "path": "/jobs/set-time"
+  },
+  {
+    "name": "runOnInit fires at once; fireOnTick",
+    "method": "GET",
+    "path": "/jobs/run-on-init"
+  },
+  {
+    "name": "waitForCompletion skips a tick while one runs",
+    "method": "GET",
+    "path": "/jobs/wait-for-completion"
+  },
+  {
+    "name": "addInterval/addTimeout of Node's timers, getInterval/getTimeout are the same objects",
+    "method": "GET",
+    "path": "/jobs/interval"
+  },
+  {
+    "name": "a second timeout named t: 500",
+    "method": "GET",
+    "path": "/jobs/interval-dup"
+  },
+  {
+    "name": "getInterval of a missing name: 500",
+    "method": "GET",
+    "path": "/jobs/missing"
+  },
+  {
+    "name": "deleteCronJob/deleteInterval/deleteTimeout stop them",
+    "method": "GET",
+    "path": "/jobs/delete"
+  }
+]

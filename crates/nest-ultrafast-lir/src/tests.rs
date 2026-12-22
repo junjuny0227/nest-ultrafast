@@ -405,7 +405,7 @@ fn package_data_has_one_shape() {
 fn schedule_and_throttler_data_have_one_shape() {
     use packages::{
         read,
-        schedule::{Data, Job, Kind, Options, Zone},
+        schedule::{Data, Job, Kind, Options, Release, Zone},
         throttler::Storage,
         write,
     };
@@ -430,6 +430,10 @@ fn schedule_and_throttler_data_have_one_shape() {
                     disabled: false,
                     initial_delay: Some(10.0),
                     unref_timeout: false,
+                    release: Release {
+                        repeated_hour_fix: true,
+                        southern_jump_fix: true,
+                    },
                 },
             },
             Job {
@@ -446,6 +450,7 @@ fn schedule_and_throttler_data_have_one_shape() {
     assert_eq!(json["jobs"][0]["kind"]["kind"], "cron");
     assert_eq!(json["jobs"][0]["kind"]["waitForCompletion"], true);
     assert_eq!(json["jobs"][0]["kind"]["zone"]["kind"], "named");
+    assert_eq!(json["jobs"][0]["kind"]["release"]["southernJumpFix"], true);
     assert_eq!(json["jobs"][1]["kind"]["kind"], "interval");
     assert_eq!(read::<Data>(&json, "the jobs").unwrap(), data);
     let system = serde_json::json!({ "kind": "system" });

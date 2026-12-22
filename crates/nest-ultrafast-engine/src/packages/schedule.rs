@@ -31,6 +31,7 @@ fn plan(found: Data) -> runtime::Plan {
                     disabled,
                     initial_delay,
                     unref_timeout,
+                    release,
                 } => runtime::MountKind::Cron {
                     source: leak(source),
                     zone: match zone {
@@ -44,6 +45,10 @@ fn plan(found: Data) -> runtime::Plan {
                     disabled,
                     initial_delay,
                     unref_timeout,
+                    release: runtime::cron::CronRelease {
+                        repeated_hour_fix: release.repeated_hour_fix,
+                        southern_jump_fix: release.southern_jump_fix,
+                    },
                 },
                 Kind::Interval { name, ms } => runtime::MountKind::Interval {
                     name: name.map(leak),

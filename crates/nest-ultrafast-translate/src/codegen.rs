@@ -62,12 +62,17 @@ struct Names {
 /// that reads the file's bytes. The native backend leaves every other feature off, so an
 /// application that does not use Prisma never compiles Prisma's query compiler, and one
 /// without such a validator never compiles file-type's detector and inflater.
+/// `schedule` when the program has `@nestjs/schedule` or makes cron's objects itself
+/// (`Op::Package` of a `cron.*` or `luxon.*` function: `new CronJob()` without
+/// `ScheduleModule`).
 pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
     let mut prisma = false;
+    let mut cron = false;
     for function in &program.functions {
         let mut find = |op: &lir::Op| {
             if let lir::Op::Package { function, .. } = op {
                 prisma |= function.starts_with("prisma.");
+                cron |= function.starts_with("cron.") || function.starts_with("luxon.");
             }
         };
         visit(&function.code, &mut find);
@@ -84,10 +89,11 @@ pub fn runtime_features(program: &lir::Program) -> Vec<&'static str> {
         )))
     });
     // @nestjs/schedule's jobs need cron's parser and the time zone database.
-    let schedule = program
-        .packages
-        .iter()
-        .any(|package| package.specifier == lir::packages::schedule::SPECIFIER);
+    let schedule = cron
+        || program
+            .packages
+            .iter()
+            .any(|package| package.specifier == lir::packages::schedule::SPECIFIER);
     let mut features = Vec::new();
     if prisma {
         features.push("prisma");

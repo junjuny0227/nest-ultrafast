@@ -16,8 +16,9 @@ const MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport { AppMod
 const IMPORTS: &str = "import { Injectable, Module } from '@nestjs/common';\nimport { Cron, CronExpression, Interval, ScheduleModule, SchedulerRegistry, Timeout } from '@nestjs/schedule';\n";
 
 /// `nest-ultrafast check` of an app whose `app.module.ts` is [`IMPORTS`] then `body`,
-/// with @nestjs/schedule at `version` (a copy of the repository's with that version) or
-/// the repository's: success and stderr.
+/// with @nestjs/schedule at `version` (a copy of the repository's with that version;
+/// `cron@4.3.5` fakes the application's own cron instead) or the repository's: success
+/// and stderr.
 fn check(name: &str, body: &str, version: Option<&str>) -> (bool, String) {
     let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&app);
@@ -31,9 +32,13 @@ fn check(name: &str, body: &str, version: Option<&str>) -> (bool, String) {
         std::fs::write(path, text).unwrap();
     }
     if let Some(version) = version {
+        let (package, version) = match version.split_once('@') {
+            Some((package, version)) => (package, version),
+            None => ("@nestjs/schedule", version),
+        };
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules");
-        let to = app.join("node_modules/@nestjs/schedule");
-        copy_dir(&root.join("@nestjs/schedule"), &to);
+        let to = app.join("node_modules").join(package);
+        copy_dir(&root.join(package), &to);
         let manifest = to.join("package.json");
         let text = std::fs::read_to_string(&manifest).unwrap();
         let start = text.find("\"version\": \"").unwrap() + "\"version\": \"".len();
@@ -194,29 +199,92 @@ fn duplicate_names_values_and_options_are_refused() {
     );
 }
 
+/// Jobs made at run time (M17b): `new CronJob()`, `CronJob.from()`, `new CronTime()`, the
+/// registry's `add*`/`get*` calls, a job's getters and `nextDate()` as a luxon `DateTime`.
+const DYNAMIC: &str = "@Injectable()\nexport class Jobs {\n  constructor(private readonly registry: SchedulerRegistry) {}\n\n  add() {\n    this.registry.addCronJob('x', CronJob.from({ cronTime: '* * * * *', onTick: () => {} }));\n    this.registry.addInterval('i', setInterval(() => {}, 10));\n    return new CronJob('* * * * *', async () => {}, null, true, 'UTC').isActive;\n  }\n\n  next() {\n    return this.registry.getCronJob('x').nextDate().toISO();\n  }\n\n  timer() {\n    return new CronTime('0 9 * * *').getNextDateFrom(new Date(0), 'Asia/Seoul').toMillis() + this.registry.getIntervals().length;\n  }\n}\n";
+
 #[test]
-fn jobs_made_at_run_time_and_cron_s_objects_are_refused() {
+fn jobs_made_at_run_time_check() {
+    let body = format!(
+        "import {{ CronJob, CronTime }} from 'cron';\n{}",
+        app(DYNAMIC, "Jobs", ROOT)
+    );
+    let (ok, stderr) = check("schedule-dynamic", &body, None);
+    assert!(ok, "{stderr}");
+    // Another cron release than 4.4.0, 4.4.1 and 4.4.2: the version message, located.
     refused(
-        "schedule-dynamic",
+        "schedule-dynamic-cron-4-3-5",
         &format!(
-            "import {{ CronJob }} from 'cron';\n{}",
+            "import {{ CronTime }} from 'cron';\n{}",
             app(
-                "@Injectable()\nexport class Jobs {\n  constructor(private readonly registry: SchedulerRegistry) {}\n\n  add() {\n    this.registry.addCronJob('x', CronJob.from({ cronTime: '* * * * *', onTick: () => {} }));\n  }\n\n  next() {\n    return this.registry.getCronJob('x').nextDate();\n  }\n\n  timer() {\n    return this.registry.getInterval('x');\n  }\n}\n",
+                "@Injectable()\nexport class Jobs {\n  a() {\n    return new CronTime('* * * * *').getTimeout();\n  }\n}\n",
+                "Jobs",
+                ROOT
+            )
+        ),
+        Some("cron@4.3.5"),
+        &[(
+            "cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2",
+            "7:38",
+        )],
+    );
+}
+
+#[test]
+fn the_forms_of_run_time_jobs_cron_does_not_reproduce_are_refused() {
+    refused(
+        "schedule-dynamic-refused",
+        &format!(
+            "import {{ CronJob, CronTime }} from 'cron';\n{}",
+            app(
+                "@Injectable()\nexport class Jobs {\n  constructor(private readonly registry: SchedulerRegistry) {}\n\n  a() {\n    return new CronJob('* * * * *', () => {}, () => {}).isActive;\n  }\n\n  b() {\n    return new CronJob('* * * * *', () => {}, null, false, 'UTC', this).isActive;\n  }\n\n  c() {\n    return CronJob.from({ cronTime: '* * * * *', onTick: () => {}, errorHandler: () => {} }).isActive;\n  }\n\n  d() {\n    return new CronJob('* * * * *', 'ls').isActive;\n  }\n\n  e() {\n    return new CronJob(new Date(), () => {}).isActive;\n  }\n\n  f() {\n    const job: CronJob = new CronJob('* * * * *', () => job.start());\n    return job.isActive;\n  }\n\n  g(onTick: () => void) {\n    return new CronJob('* * * * *', onTick).isActive;\n  }\n\n  h() {\n    return this.registry.getCronJob('x').nextDate().toFormat('yyyy');\n  }\n\n  i() {\n    return `${new CronTime('* * * * *')}`;\n  }\n\n  j() {\n    return this.registry.getCronJob('x').cronTime;\n  }\n\n  k() {\n    return this.registry.getCronJob('x').nextDate().toISO({ suppressMilliseconds: true });\n  }\n\n  l() {\n    return CronTime.validateCronExpression('* * * * *').valid;\n  }\n}\n",
                 "Jobs",
                 ROOT,
             )
         ),
         None,
         &[
-            ("importing `cron` (`CronJob`) is not supported yet", "3:25"),
             (
-                "`addCronJob()` of `SchedulerRegistry` (@nestjs/schedule)",
-                "9:19",
+                "`onComplete` of `new CronJob()` is not supported yet",
+                "9:47",
             ),
-            ("`nextDate()` of `CronJob` (@nestjs/schedule)", "13:42"),
+            ("`context` of `new CronJob()` is not supported yet", "13:67"),
             (
-                "`getInterval()` of `SchedulerRegistry` (@nestjs/schedule)",
-                "17:26",
+                "`errorHandler` of `CronJob.from()` is not supported yet",
+                "17:82",
+            ),
+            ("a command as `onTick` of `new CronJob()`", "21:37"),
+            (
+                "the time of `new CronJob()` must be a cron expression",
+                "25:24",
+            ),
+            (
+                "`job` is read by a function made while its own declaration is computed",
+                "29:57",
+            ),
+            (
+                "`onTick` of `new CronJob()` must be an arrow function written here",
+                "34:37",
+            ),
+            (
+                "`toFormat()` of `DateTime` (luxon) is not supported yet",
+                "38:53",
+            ),
+            (
+                "a `CronTime` of cron used as a number or a string is not supported",
+                "42:15",
+            ),
+            (
+                "`cronTime` of `CronJob` (cron) is not supported yet",
+                "46:42",
+            ),
+            (
+                "arguments of `toISO()` of `DateTime` (luxon) are not supported yet",
+                "50:59",
+            ),
+            (
+                "`validateCronExpression()` of `CronTime` (cron) is not supported yet",
+                "54:21",
             ),
         ],
     );

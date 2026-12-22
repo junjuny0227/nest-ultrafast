@@ -94,6 +94,11 @@ pub fn call(function: &str, args: Vec<Value>) -> Outcome {
             };
             crate::di::call_value(&job, &method, &method, args.collect())
         }
+        // cron's objects the application makes (`new CronJob()`), luxon's `DateTime`s.
+        #[cfg(feature = "schedule")]
+        other if other.starts_with("cron.") || other.starts_with("luxon.") => {
+            schedule::call(other, args)
+        }
         other => Err(Thrown::unsupported(format!(
             "the package function `{other}`"
         ))),

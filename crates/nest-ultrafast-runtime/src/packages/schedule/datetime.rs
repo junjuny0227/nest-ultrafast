@@ -11,8 +11,16 @@
 //! then `Z` for a fixed zero offset and `±hh:mm` otherwise (`Etc/UTC` and the process zone
 //! write `+00:00`; offsets of local mean time keep their whole minutes, `+08:27`).
 
+use std::sync::Arc;
+
 use super::{cron::civil_from_days, zone::Zone};
-use crate::js::Value;
+use crate::{
+    Outcome, Thrown,
+    js::{
+        Object, Value,
+        node::{LuxonDateTime, NodeObject},
+    },
+};
 
 /// luxon's `DateTime.toString()` of an invalid `DateTime` (`INVALID`).
 pub const INVALID: &str = "Invalid DateTime";
@@ -153,4 +161,53 @@ impl std::fmt::Display for DateTime {
             None => f.write_str(INVALID),
         }
     }
+}
+
+impl DateTime {
+    /// The `DateTime` as the JavaScript value translated code holds
+    /// ([`NodeObject::DateTime`]).
+    pub fn value(self) -> Value {
+        Value::from_object(Object::node_object(NodeObject::DateTime(Box::new(
+            LuxonDateTime {
+                iso: self.to_iso(),
+                millis: self.to_millis(),
+                state: Arc::new(self),
+            },
+        ))))
+    }
+
+    /// The `DateTime` `value` is, if it is one.
+    pub fn of(value: &Value) -> Option<DateTime> {
+        let Value::Object(object) = value else {
+            return None;
+        };
+        match object.borrow().node() {
+            Some(NodeObject::DateTime(dt)) => Arc::clone(&dt.state)
+                .downcast::<DateTime>()
+                .ok()
+                .map(|dt| (*dt).clone()),
+            _ => None,
+        }
+    }
+}
+
+/// `dt.method()` of a `DateTime` (the package call `luxon.dateTime(dt, method)`): the
+/// subset nest-ultrafast reproduces, which the frontend checks too.
+pub fn call(dt: &Value, method: &str) -> Outcome {
+    let Some(date) = DateTime::of(dt) else {
+        return Err(Thrown::unsupported(format!(
+            "`{method}()` of a value that is no luxon `DateTime` of cron"
+        )));
+    };
+    Ok(match method {
+        "toISO" | "toJSON" => date.to_iso().map_or(Value::Null, |iso| Value::str(&iso)),
+        "toString" => Value::str(&date.to_string()),
+        "toMillis" | "valueOf" => Value::Number(date.to_millis()),
+        "toJSDate" => date.to_js_date(),
+        other => {
+            return Err(Thrown::unsupported(format!(
+                "`{other}()` of a luxon `DateTime`"
+            )));
+        }
+    })
 }

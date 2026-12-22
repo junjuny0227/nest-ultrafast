@@ -404,8 +404,10 @@ const EXACT_PINS: &[&str] = &["cron", "file-type", "mime-db", "mime-types"];
 
 /// Supported packages pinned to one exact version (docs/architecture.md#version-policy):
 /// Prisma's query compiler and plan format change with every release, so its client is
-/// supported at exactly the version whose engine nest-ultrafast links.
-const EXACT_PACKAGES: &[&str] = &["@prisma/client"];
+/// supported at exactly the version whose engine nest-ultrafast links. cron (M17b): its
+/// patch releases change the DST search (4.4.1, 4.4.2), so exactly the releases whose
+/// switches the runtime has.
+const EXACT_PACKAGES: &[&str] = &["@prisma/client", "cron"];
 
 /// Every supported package and Nest core take their tested version up to the next
 /// major; what they run is such a range too, or one of the documented exact pins.
@@ -423,8 +425,8 @@ fn the_frontend_registries_follow_the_policy() {
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        20,
-        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
+        22,
+        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, cron and luxon (M17b), two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
     );
     let mut pinned = Vec::new();
     for entry in specs {
@@ -442,11 +444,25 @@ fn the_frontend_registries_follow_the_policy() {
         }
         for dep in entry[2].as_array().unwrap() {
             let name = dep[0].as_str().unwrap();
-            // A list of ranges: any of them (typeorm's two majors).
+            // A list of ranges: any of them (typeorm's two majors); or a list of exact
+            // pins (cron's releases).
             if let Some(specs) = dep[1].as_array() {
+                let mut exact = false;
                 for spec in specs {
                     let spec = spec.as_str().unwrap();
-                    assert!(is_tested_range(spec), "{specifier} runs {name} {spec}");
+                    if is_tested_range(spec) {
+                        continue;
+                    }
+                    assert!(
+                        EXACT_PINS.contains(&name)
+                            && !spec.starts_with(">=")
+                            && version_matches(spec, spec),
+                        "{specifier} runs {name} {spec}: a tested range, or a documented exact pin"
+                    );
+                    exact = true;
+                }
+                if exact {
+                    pinned.push(name);
                 }
                 continue;
             }

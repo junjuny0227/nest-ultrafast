@@ -42,6 +42,8 @@ struct Cron {
     disabled: Option<bool>,
     initial_delay: Option<f64>,
     unref_timeout: Option<bool>,
+    /// The switches of the cron @nestjs/schedule loads (`repeatedHourFix`, `southernJumpFix`).
+    release: engine::Release,
 }
 
 /// `@Interval([name,] ms)` / `@Timeout([name,] ms)` as the frontend writes them.
@@ -151,6 +153,7 @@ fn jobs(
                         disabled: cron.disabled.unwrap_or(false),
                         initial_delay: cron.initial_delay,
                         unref_timeout: cron.unref_timeout.unwrap_or(false),
+                        release: cron.release,
                     }
                 }
                 other => {
@@ -367,6 +370,7 @@ impl Package for Schedule {
                     disabled,
                     initial_delay,
                     unref_timeout,
+                    release,
                 } => {
                     let zone = match zone {
                         engine::Zone::System => format!("{RUNTIME}::MountZone::System"),
@@ -378,10 +382,12 @@ impl Package for Schedule {
                         }
                     };
                     format!(
-                        "{RUNTIME}::MountKind::Cron {{ source: {source:?}, zone: {zone}, name: {}, wait_for_completion: {wait_for_completion}, threshold: {}, disabled: {disabled}, initial_delay: {}, unref_timeout: {unref_timeout} }}",
+                        "{RUNTIME}::MountKind::Cron {{ source: {source:?}, zone: {zone}, name: {}, wait_for_completion: {wait_for_completion}, threshold: {}, disabled: {disabled}, initial_delay: {}, unref_timeout: {unref_timeout}, release: {RUNTIME}::cron::CronRelease {{ repeated_hour_fix: {}, southern_jump_fix: {} }} }}",
                         option_str(name),
                         option_f64(threshold),
                         option_f64(initial_delay),
+                        release.repeated_hour_fix,
+                        release.southern_jump_fix,
                     )
                 }
                 engine::Kind::Interval { name, ms } => format!(

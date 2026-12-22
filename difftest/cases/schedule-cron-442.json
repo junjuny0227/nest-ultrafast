@@ -1,0 +1,17 @@
+[
+  {
+    "name": "CronTime.getNextDateFrom around DST changes as cron 4.4.2 answers",
+    "method": "GET",
+    "path": "/cron/times"
+  },
+  {
+    "name": "a job of cron 4.4.2 made with CronJob.from, started",
+    "method": "GET",
+    "path": "/cron/start"
+  },
+  {
+    "name": "it ticks, stop() freezes it",
+    "method": "GET",
+    "path": "/cron/stop"
+  }
+]

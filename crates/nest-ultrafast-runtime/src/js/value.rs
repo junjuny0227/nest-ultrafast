@@ -382,6 +382,7 @@ impl Object {
                             | super::node::NodeObject::Sql(_)
                             | super::node::NodeObject::Opaque(_)
                             | super::node::NodeObject::Timeout(_)
+                            | super::node::NodeObject::DateTime(_)
                     )
             )
         )
@@ -599,10 +600,25 @@ impl Value {
         }
     }
 
+    /// The time value of a luxon `DateTime` (its `valueOf()`), if the value is one.
+    fn luxon_millis(&self) -> Option<f64> {
+        match self {
+            Value::Object(object) => match object.borrow().node() {
+                Some(super::node::NodeObject::DateTime(dt)) => Some(dt.millis),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// `ToPrimitive(value)` with no hint, for plain objects and arrays: `valueOf` returns
     /// the object itself, so `toString` decides (a `Date` too: its default hint is
     /// `string`).
     pub fn to_primitive(&self) -> Result<Value, TypeError> {
+        // A luxon `DateTime` has a `valueOf()` of its own: its time value (`dt + ''`).
+        if let Some(millis) = self.luxon_millis() {
+            return Ok(Value::Number(millis));
+        }
         match self {
             Value::Array(_) | Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
                 Ok(Value::String(self.to_js_string()?))

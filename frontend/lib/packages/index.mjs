@@ -94,12 +94,25 @@
 //                  // functions the application's code may call: an IR `package` call
 //                  // of that name (runtime `packages::call`)
 //     objects: { SelectQueryBuilder: { function: 'typeorm.qb', methods: ['where'],
-//                  argument } },
+//                  argument, arguments, properties } },
 //                  // classes of the package whose instances the application's code
 //                  // holds (typeorm's query builders): a method call on a value of that
 //                  // type is an IR `package` call of `function` with the object, the
 //                  // method's name and the arguments (`argument(project, node)` may read
-//                  // one as the package's own value); other methods are refused
+//                  // one as the package's own value); other methods are refused. With
+//                  // `arguments` (`{ method: n }`, 0 for the others), a call with more
+//                  // is refused; with `properties`, reading one of them (a getter:
+//                  // cron's `job.isActive`) is the same call without arguments, and
+//                  // reading any other property of the object is refused
+//     newables: { CronJob: read },
+//                  // classes the application creates with `new X(...)`: `read(context,
+//                  // node)` returns the IR (`context.expression(n)`,
+//                  // `context.functionValue(n, options)` compile an argument,
+//                  // `context.fail(n, message)` refuses one, `context.dir` is the
+//                  // installed package)
+//     statics: { CronJob: { from: read } },
+//                  // static methods the application calls (`CronJob.from(...)`), read
+//                  // like `newables`
 //     value: (project, node) => IR | undefined,
 //                  // expressions the package reads as values of its own (typeorm's
 //                  // entity classes in `entities: [...]`)
@@ -142,8 +155,10 @@ import ts from 'typescript';
 
 import cacheManager from './cache-manager.mjs';
 import config from './config.mjs';
+import cron from './cron.mjs';
 import eventEmitter from './event-emitter.mjs';
 import jwt from './jwt.mjs';
+import luxon from './luxon.mjs';
 import multer from './multer.mjs';
 import observe from './observe.mjs';
 import passport from './passport.mjs';
@@ -155,7 +170,9 @@ import throttler from './throttler.mjs';
 import typeormModule, { typeorm } from './typeorm.mjs';
 import { loadTimeProblem, unwrap } from './values.mjs';
 
-export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, schedule];
+// cron before @nestjs/schedule: the cron nested in @nestjs/schedule's own `node_modules`
+// declares `CronJob` too, and its declarations are cron's.
+export const PACKAGES = [serveStatic, cacheManager, eventEmitter, observe, config, swagger, jwt, passport, typeormModule, typeorm, prisma, multer, throttler, cron, luxon, schedule];
 
 /**
  * Package modules whose readers have not landed yet (none since M17). They are left out
@@ -468,7 +485,68 @@ export function packageMethodOf(checker, callee) {
   if (!object.methods.includes(method)) {
     return { problem: `\`${method}()\` of \`${found.name}\` (${found.pkg.specifier}) is not supported yet`, help: `nest-ultrafast supports ${object.methods.map((m) => `\`${m}()\``).join(', ')} of \`${found.name}\`` };
   }
-  return { function: object.function, argument: object.argument };
+  const max = object.arguments ? (object.arguments[method] ?? 0) : undefined;
+  return { function: object.function, argument: object.argument, max, name: found.name, specifier: found.pkg.specifier, help: found.pkg.help };
+}
+
+/**
+ * A property read on an object of a registered package whose spec lists `properties`
+ * (cron's `job.isActive`): `{ function }` for a listed one, `{ problem, help }` for any
+ * other, or undefined.
+ */
+export function packagePropertyOf(checker, member) {
+  const type = checker.getTypeAtLocation(unwrap(member.expression));
+  const found = packageOfSymbol(type.getSymbol() ?? type.aliasSymbol);
+  if (!found || !Object.hasOwn(found.pkg.objects ?? {}, found.name)) return undefined;
+  const object = found.pkg.objects[found.name];
+  if (!object.properties) return undefined;
+  const problem = checkVersions(found.pkg, found.dir);
+  if (problem) return { problem, help: HELP };
+  const name = member.name.text;
+  if (object.properties.includes(name)) return { function: object.function };
+  const supported = [...object.properties.map((p) => `\`${p}\``), ...object.methods.map((m) => `\`${m}()\``)];
+  const what = object.methods.includes(name) ? `reading \`${name}\` of \`${found.name}\` (${found.pkg.specifier}) without calling it` : `\`${name}\` of \`${found.name}\` (${found.pkg.specifier})`;
+  return { problem: `${what} is not supported yet`, help: `nest-ultrafast supports ${supported.join(', ')} of \`${found.name}\`` };
+}
+
+/**
+ * The registered package object `node`'s value is typed as, by name (`CronJob`), when
+ * the package lists `properties` for it (cron's and luxon's objects), or null.
+ */
+export function packageObjectName(checker, node) {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(unwrap(node)));
+  const found = packageOfSymbol(type.getSymbol() ?? type.aliasSymbol);
+  return found && found.pkg.objects?.[found.name]?.properties ? { name: found.name, specifier: found.pkg.specifier } : null;
+}
+
+/**
+ * `new X(...)` of a class a registered package lets the application create
+ * (`newables`): `{ read, dir, help }`, `{ problem, help }`, or undefined.
+ */
+export function packageNewable(checker, callee) {
+  const found = packageOfSymbol(resolveSymbol(checker, unwrap(callee)));
+  if (!found || !Object.hasOwn(found.pkg.newables ?? {}, found.name)) return undefined;
+  const problem = checkVersions(found.pkg, found.dir);
+  if (problem) return { problem, help: HELP };
+  return { read: found.pkg.newables[found.name], dir: found.dir, help: found.pkg.help };
+}
+
+/**
+ * `X.method(...)` of a class of a registered package that lists static methods
+ * (`statics`): `{ read, dir, help }`, `{ problem, help }` for another method or version,
+ * or undefined.
+ */
+export function packageStaticOf(checker, callee) {
+  const found = packageOfSymbol(resolveSymbol(checker, unwrap(callee.expression)));
+  if (!found || !Object.hasOwn(found.pkg.statics ?? {}, found.name)) return undefined;
+  const methods = found.pkg.statics[found.name];
+  const name = callee.name.text;
+  if (!Object.hasOwn(methods, name)) {
+    return { problem: `\`${found.name}.${name}()\` of ${found.pkg.specifier} is not supported yet`, help: found.pkg.help };
+  }
+  const problem = checkVersions(found.pkg, found.dir);
+  if (problem) return { problem, help: HELP };
+  return { read: methods[name], dir: found.dir, help: found.pkg.help };
 }
 
 /**

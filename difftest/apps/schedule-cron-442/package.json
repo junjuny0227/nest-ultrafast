@@ -1,0 +1,14 @@
+{
+  "name": "schedule-cron-442-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Unchanged NestJS app with its own cron 4.4.2 and no @nestjs/schedule (M17b): jobs and times made with `new CronJob()`/`new CronTime()`, whose DST answers differ from cron 4.4.0's (difftest/apps/schedule-dynamic asks the same).",
+  "license": "UNLICENSED",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "cron": "4.4.2"
+  }
+}

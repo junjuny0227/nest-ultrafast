@@ -83,6 +83,8 @@ pub enum MountKind {
         disabled: bool,
         initial_delay: Option<f64>,
         unref_timeout: bool,
+        /// The cron release of the copy @nestjs/schedule loads.
+        release: cron::CronRelease,
     },
     /// `@Interval([name,] ms)`
     Interval { name: Option<&'static str>, ms: f64 },
@@ -108,9 +110,18 @@ pub struct Registry {
 
 #[derive(Default)]
 struct Timers {
-    /// `intervals` and `timeouts`: name and timer id, in insertion order.
-    intervals: Vec<(JsString, u64)>,
-    timeouts: Vec<(JsString, u64)>,
+    /// `intervals` and `timeouts`: name and timer, in insertion order.
+    intervals: Vec<(JsString, Handle)>,
+    timeouts: Vec<(JsString, Handle)>,
+}
+
+/// A timer of the registry.
+#[derive(Clone)]
+enum Handle {
+    /// A decorator's timer, by its id.
+    Id(u64),
+    /// A `Timeout` the application added (`addInterval()`/`addTimeout()`).
+    Timeout(Value),
 }
 
 /// `NO_SCHEDULER_FOUND(kind, name)` as the `Error` the registry throws.
@@ -174,17 +185,57 @@ impl Registry {
             .and_then(|value| CronJob::of(&value))
     }
 
-    /// `addCronJob(name, job)`
-    fn add_cron_job(&self, name: JsString, job: &Arc<CronJob>) -> Result<(), Thrown> {
+    /// `addCronJob(name, job)`: the job object itself goes in the `Map` (what
+    /// `getCronJob()` returns is the same object). Nest also wraps the job's `fireOnTick`
+    /// in a logger, which never logs: cron's `fireOnTick()` never rejects.
+    fn add_cron_job(&self, name: JsString, job: Value) -> Result<(), Thrown> {
         if self.registered(&name).is_some() {
             return Err(duplicate("Cron Job", &name));
         }
-        self.map(|table| table.set(Value::String(name), job.value()));
+        self.map(|table| table.set(Value::String(name), job));
         Ok(())
     }
 
+    /// `addCronJob(name, job)` of translated code.
+    fn add_job_value(&self, name: &Value, job: Value) -> Outcome {
+        let Value::String(name) = name else {
+            return Err(Thrown::unsupported(
+                "`addCronJob()` with a name that is not a string".to_owned(),
+            ));
+        };
+        if CronJob::of(&job).is_none() {
+            return Err(Thrown::unsupported(
+                "`addCronJob()` of a value that is no cron job".to_owned(),
+            ));
+        }
+        self.add_cron_job(name.clone(), job)?;
+        Ok(Value::Undefined)
+    }
+
+    /// `addInterval(name, ref)` / `addTimeout(name, ref)` of translated code: `ref` a
+    /// `Timeout` of `setInterval()`/`setTimeout()`, kept as the object.
+    fn add_timer_value(&self, interval: bool, name: &Value, timer: Value) -> Outcome {
+        let method = if interval {
+            "addInterval"
+        } else {
+            "addTimeout"
+        };
+        let Value::String(name) = name else {
+            return Err(Thrown::unsupported(format!(
+                "`{method}()` with a name that is not a string"
+            )));
+        };
+        if timers::timeout_of(&timer).is_none() {
+            return Err(Thrown::unsupported(format!(
+                "`{method}()` of a value that is no `Timeout`"
+            )));
+        }
+        self.add_timer(interval, name.clone(), Handle::Timeout(timer))?;
+        Ok(Value::Undefined)
+    }
+
     /// `addInterval(name, ref)` / `addTimeout(name, ref)`
-    fn add_timer(&self, interval: bool, name: JsString, id: u64) -> Result<(), Thrown> {
+    fn add_timer(&self, interval: bool, name: JsString, id: Handle) -> Result<(), Thrown> {
         let mut timers = self.timers();
         let list = if interval {
             &mut timers.intervals
@@ -252,7 +303,7 @@ impl Registry {
                 name,
             ));
         };
-        let (_, id) = {
+        let (_, handle) = {
             let mut timers = self.timers();
             if interval {
                 timers.intervals.remove(index)
@@ -260,7 +311,12 @@ impl Registry {
                 timers.timeouts.remove(index)
             }
         };
-        timers::cancel(id);
+        match handle {
+            Handle::Id(id) => timers::cancel(id),
+            Handle::Timeout(timeout) => {
+                timers::clear(&timeout)?;
+            }
+        }
         Ok(Value::Undefined)
     }
 
@@ -280,9 +336,8 @@ impl Registry {
     }
 
     /// The registry's methods by name, for `this.schedulerRegistry.x(...)` in translated
-    /// code. The methods that add a job made at run time (`addCronJob()` and the others)
-    /// and the `Timeout` objects of `getInterval()`/`getTimeout()` are refused by the
-    /// build; here too.
+    /// code. The `Timeout` of a decorator's interval or timeout (`getInterval()`,
+    /// `getTimeout()`) is refused: the binary keeps no such object for it.
     pub fn dispatch(instance: &Instance, method: &str, args: Vec<Value>) -> Option<Outcome> {
         let this = di::cast::<Registry>(instance);
         let name = arg(&args, 0);
@@ -297,20 +352,31 @@ impl Registry {
             "deleteTimeout" => this.delete_timer(false, &name),
             "getInterval" | "getTimeout" => {
                 let interval = method == "getInterval";
-                if this.timer_index(interval, &name).is_none() {
-                    Err(not_found(
+                match this.timer_index(interval, &name) {
+                    None => Err(not_found(
                         if interval { "Interval" } else { "Timeout" },
                         &name,
-                    ))
-                } else {
-                    Err(Thrown::unsupported(format!(
-                        "the `Timeout` object `{method}()` returns"
-                    )))
+                    )),
+                    Some(index) => {
+                        let timers = this.timers();
+                        let list = if interval {
+                            &timers.intervals
+                        } else {
+                            &timers.timeouts
+                        };
+                        match &list[index].1 {
+                            Handle::Timeout(timeout) => Ok(timeout.clone()),
+                            Handle::Id(_) => Err(Thrown::unsupported(format!(
+                                "the `Timeout` object `{method}()` returns for a job of a decorator"
+                            ))),
+                        }
+                    }
                 }
             }
-            "addCronJob" | "addInterval" | "addTimeout" => Err(Thrown::unsupported(format!(
-                "`{method}()` of `SchedulerRegistry` (a job made at run time)"
-            ))),
+            "addCronJob" => this.add_job_value(&name, arg(&args, 1)),
+            "addInterval" | "addTimeout" => {
+                this.add_timer_value(method == "addInterval", &name, arg(&args, 1))
+            }
             _ => return None,
         })
     }
@@ -430,7 +496,7 @@ impl Orchestrator {
                         invoke(&job, Vec::new());
                     }),
                 );
-                this.registry.add_timer(interval, name, id)?;
+                this.registry.add_timer(interval, name, Handle::Id(id))?;
             }
         }
         for (name, job) in crons {
@@ -443,18 +509,21 @@ impl Orchestrator {
                 disabled,
                 initial_delay,
                 unref_timeout,
+                release,
             } = job.mount.kind
             else {
                 continue;
             };
             let zone = match zone {
-                MountZone::System => zone::Zone::system(),
+                // cron names the process zone as ICU does (`Intl.DateTimeFormat()`).
+                MountZone::System => zone::Zone::cron_default(),
                 MountZone::Named(name) => zone::Zone::named(name),
                 MountZone::UtcOffset(minutes) => zone::Zone::utc_offset(minutes),
             }
             .map_err(|message| zone_problem(source, &message))?;
             let time = cron::CronTime::parse(source, zone)
-                .map_err(|message| Thrown::exact_error(format!("Error: {message}")))?;
+                .map_err(|message| Thrown::exact_error(format!("Error: {message}")))?
+                .with_release(release);
             let tick = job.clone();
             let cron_job = CronJob::new(
                 time,
@@ -467,9 +536,9 @@ impl Orchestrator {
             let delay = initial_delay.unwrap_or(0.0);
             // `start: !options.disabled && !options.initialDelay`
             if !disabled && (delay == 0.0 || delay.is_nan()) {
-                cron_job.start();
+                cron_job.start_or_refuse();
             }
-            this.registry.add_cron_job(name.clone(), &cron_job)?;
+            this.registry.add_cron_job(name.clone(), cron_job.value())?;
             if delay > 0.0 && !disabled {
                 let registry = Arc::clone(&this.registry);
                 let delayed = Arc::clone(&cron_job);
@@ -483,7 +552,7 @@ impl Orchestrator {
                             .registered(&name)
                             .is_some_and(|now| Arc::ptr_eq(&now, &delayed))
                         {
-                            delayed.start();
+                            delayed.start_or_refuse();
                         }
                     }),
                 );
@@ -531,6 +600,35 @@ impl Orchestrator {
             js::await_value(all).await?;
             Ok(Value::Undefined)
         }))
+    }
+}
+
+/// The package calls of cron's and luxon's objects the application makes and holds
+/// (M17b): `cron.job` (`new CronJob(...)`), `cron.from` (`CronJob.from({...})`) and
+/// `cron.time` (`new CronTime(...)`), each after the two switches of the cron release
+/// the application imports (`repeatedHourFix`, `southernJumpFix`), and
+/// `luxon.dateTime(dt, method)` (a `DateTime`'s methods).
+pub fn call(function: &str, args: Vec<Value>) -> Outcome {
+    let release = |args: &[Value]| cron::CronRelease {
+        repeated_hour_fix: matches!(args.first(), Some(Value::Bool(true))),
+        southern_jump_fix: matches!(args.get(1), Some(Value::Bool(true))),
+    };
+    let rest = args.get(2..).unwrap_or_default();
+    match function {
+        "cron.job" => job::construct(release(&args), rest),
+        "cron.from" => job::from(release(&args), &arg(rest, 0)),
+        "cron.time" => job::TimeValue::construct(release(&args), rest),
+        "luxon.dateTime" => match args.get(1) {
+            Some(Value::String(method)) => {
+                datetime::call(&arg(&args, 0), &method.to_string_lossy())
+            }
+            _ => Err(Thrown::unsupported(
+                "a `DateTime` call without its method".to_owned(),
+            )),
+        },
+        other => Err(Thrown::unsupported(format!(
+            "the package function `{other}`"
+        ))),
     }
 }
 
