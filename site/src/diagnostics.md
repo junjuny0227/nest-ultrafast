@@ -152,8 +152,10 @@ error[NU0004]: the `**` operator is not supported yet
   --> src/cats.controller.ts:27:21
 error[NU0004]: `work` is async: its promise must be awaited or returned here
   --> src/jobs.service.ts:13:5
-   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
+   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce (cron's `job.stop()` and `job.fireOnTick()`, whose promises never reject, may stand alone as a statement)
 ```
+
+(The help line as the frontend of `5216f6b` writes it; since M17b it names cron's `stop()` and `fireOnTick()`.)
 
 Property names that a JavaScript prototype provides (`toString`, `constructor`, `map`, `then`, ...; `length` is allowed) are rejected, because the runtime models own properties only.
 
@@ -368,11 +370,9 @@ error[NU0010]: `endpoint` configures what Observe sends, and nest-ultrafast does
   --> src/app.module.ts:28:7
 ```
 
-For `@nestjs/schedule` and `@nestjs/throttler` (M17): copies of the difftest apps `schedule` (a job added at run time, a date that never comes, a zone cron does not know) and `throttler` (a storage and `skipIf`), at `8edcd0e`, help lines left out. What cron rejects is quoted with cron's own message, since Node's start would end with it:
+For `@nestjs/schedule` and `@nestjs/throttler` (M17): copies of the difftest apps `schedule` (a date that never comes, a zone cron does not know) and `throttler` (a storage and `skipIf`), at `8edcd0e`, help lines left out. What cron rejects is quoted with cron's own message, since Node's start would end with it:
 
 ```txt
-error[NU0010]: `addTimeout()` of `SchedulerRegistry` (@nestjs/schedule) is not supported yet
-  --> src/jobs.controller.ts:31:19
 error[NU0010]: `@Cron("0 0 30 2 *")` fails when Nest mounts the job, which ends its start: CronError: Something went wrong. No execution date was found in the next 8 years. ...
   --> src/jobs.service.ts:28:9
 error[NU0010]: `@Cron("* * * * *")` fails when Nest mounts the job, which ends its start: CronError: Invalid timezone.
@@ -381,6 +381,19 @@ error[NU0010]: `storage` replaces ThrottlerModule's in-memory `ThrottlerStorageS
   --> src/app.module.ts:13:61
 error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls with the `ExecutionContext`; override `shouldSkip()` in a class that extends `ThrottlerGuard`
   --> src/app.module.ts:13:81
+```
+
+For jobs made at run time and Node's timers (M17b, on `main`): a copy of the difftest app `schedule-dynamic` with a controller added (a function as `onComplete`, luxon's `toFormat()`, an argument after a timer's delay, an interval that clears itself through the variable it is being assigned to), at `5216f6b`, help lines left out; another cron release is refused as `cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`:
+
+```txt
+error[NU0010]: `onComplete` of `new CronJob()` is not supported yet: write `null` or `undefined` there, or leave it out
+  --> src/probe.controller.ts:11:54
+error[NU0010]: `toFormat()` of `DateTime` (luxon) is not supported yet
+  --> src/probe.controller.ts:17:53
+error[NU0004]: arguments of `setTimeout()` after the delay (passed on to the callback) are not supported yet: read those values in the arrow function instead
+  --> src/probe.controller.ts:22:31
+error[NU0004]: `t` is read by a function made while its own declaration is computed: the function copies the variables it reads when it is made, and `t` has no value yet then (V8 reads it when the function runs); store it where the function reads it when it runs, such as a field (`this.timer = setTimeout(...)`)
+  --> src/probe.controller.ts:28:47
 ```
 
 **The installed version.** Each supported package, the packages it runs, and Nest core accept the version they were difftested against up to the next major (for a 0.x package, the next minor); a newer version inside that range is difftested daily by the [drift workflow](./verification#the-drift-workflow). Anything older, a next major or a prerelease fails where it is used: a package at its call, Nest core (`@nestjs/core`, `@nestjs/common`, `@nestjs/platform-express`, `express`, `rxjs`) at `NestFactory.create()`, class-validator and class-transformer at `new ValidationPipe()` (class-transformer also at `ClassSerializerInterceptor`). The ranges: [packages](./packages#version-policy), [Nest core](./compatibility#what-the-behavior-is-compared-against). From test apps with one installed `package.json` changed, each the only error of its app (the `help` lines left out; the `@nestjs/core` and express lines with the ranges of `5a21bc4`, M18):
