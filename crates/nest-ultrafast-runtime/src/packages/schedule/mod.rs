@@ -47,9 +47,39 @@ pub use job::CronJob;
 use crate::{
     Outcome, Thrown,
     di::{self, Injected, Instance},
+    env,
     js::{self, JsString, Object, Value, collections, timers},
     log::{self, Level},
 };
+
+/// A string argument of `@Cron()` as the build read it.
+#[derive(Clone, Copy, Debug)]
+pub enum MountText {
+    /// A constant.
+    Constant(&'static str),
+    /// `process.env.NAME ?? fallback` (`or: false`) or `process.env.NAME || fallback`
+    /// (`or: true`), a module-level value Node computes where the class is defined (M17b).
+    /// The application cannot assign `process.env` and the build refuses the form next to
+    /// @nestjs/config, so reading the variable when the job is mounted gives that value.
+    Env {
+        name: &'static str,
+        fallback: &'static str,
+        or: bool,
+    },
+}
+
+impl MountText {
+    /// The text Nest's decorator got.
+    pub fn value(self) -> String {
+        match self {
+            MountText::Constant(text) => text.to_owned(),
+            MountText::Env { name, fallback, or } => match env::var(name) {
+                Some(value) if !(or && value.is_empty()) => value,
+                _ => fallback.to_owned(),
+            },
+        }
+    }
+}
 
 /// A cron job's zone as the decorator gave it.
 #[derive(Clone, Copy, Debug)]
@@ -57,7 +87,7 @@ pub enum MountZone {
     /// Neither `timeZone` nor `utcOffset`: the process's zone when the job is created.
     System,
     /// `timeZone`
-    Named(&'static str),
+    Named(MountText),
     /// `utcOffset`, in minutes.
     UtcOffset(f64),
 }
@@ -75,7 +105,7 @@ pub struct Mount {
 pub enum MountKind {
     /// `@Cron(source, options)`
     Cron {
-        source: &'static str,
+        source: MountText,
         zone: MountZone,
         name: Option<&'static str>,
         wait_for_completion: bool,
@@ -514,16 +544,19 @@ impl Orchestrator {
             else {
                 continue;
             };
-            let zone = match zone {
-                // cron names the process zone as ICU does (`Intl.DateTimeFormat()`).
-                MountZone::System => zone::Zone::cron_default(),
-                MountZone::Named(name) => zone::Zone::named(name),
-                MountZone::UtcOffset(minutes) => zone::Zone::utc_offset(minutes),
-            }
-            .map_err(|message| zone_problem(source, &message))?;
-            let time = cron::CronTime::parse(source, zone)
-                .map_err(|message| Thrown::exact_error(format!("Error: {message}")))?
-                .with_release(release);
+            // `CronJob.from({ ...options, cronTime })`: `new CronTime(cronTime, timeZone,
+            // utcOffset)`, which names the process zone as ICU does without either.
+            let source = source.value();
+            let (time_zone, utc_offset) = match zone {
+                MountZone::System => (None, None),
+                MountZone::Named(name) => (Some(name.value()), None),
+                MountZone::UtcOffset(minutes) => (None, Some(minutes)),
+            };
+            let time = cron::CronTime::new(&source, time_zone.as_deref(), utc_offset, release)
+                .map_err(|problem| match problem {
+                    cron::CronProblem::Refused(message) => zone_problem(&source, &message),
+                    other => job::problem(other),
+                })?;
             let tick = job.clone();
             let cron_job = CronJob::new(
                 time,
@@ -534,9 +567,11 @@ impl Orchestrator {
                 Arc::new(move || invoke(&tick, vec![Value::Undefined])),
             );
             let delay = initial_delay.unwrap_or(0.0);
-            // `start: !options.disabled && !options.initialDelay`
+            // `start: !options.disabled && !options.initialDelay`: what `start()` throws (no
+            // date within 8 years, which the build refuses for a constant expression) leaves
+            // `CronJob.from()` and ends Nest's start.
             if !disabled && (delay == 0.0 || delay.is_nan()) {
-                cron_job.start_or_refuse();
+                cron_job.start()?;
             }
             this.registry.add_cron_job(name.clone(), cron_job.value())?;
             if delay > 0.0 && !disabled {
@@ -548,11 +583,14 @@ impl Orchestrator {
                     false,
                     Arc::new(move || {
                         // Only the job still registered under this name starts.
+                        // What `start()` throws escapes the timer's callback: an uncaught
+                        // exception.
                         if registry
                             .registered(&name)
                             .is_some_and(|now| Arc::ptr_eq(&now, &delayed))
+                            && let Err(thrown) = delayed.start()
                         {
-                            delayed.start_or_refuse();
+                            timers::uncaught(thrown, false);
                         }
                     }),
                 );
@@ -695,5 +733,29 @@ fn log_error(kind: &str, method: &str, thrown: Thrown) {
             "nest-ultrafast: the {kind} job `{method}` stopped: {}",
             other.report()
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_texts_read_the_variable_as_node_s_operators_do() {
+        env::set("NU_SCHEDULE_TEST_SET", "0 0 * * * *");
+        env::set("NU_SCHEDULE_TEST_EMPTY", "");
+        let text = |name, or| MountText::Env {
+            name,
+            fallback: "fallback",
+            or,
+        };
+        for or in [false, true] {
+            assert_eq!(text("NU_SCHEDULE_TEST_SET", or).value(), "0 0 * * * *");
+            assert_eq!(text("NU_SCHEDULE_TEST_UNSET", or).value(), "fallback");
+        }
+        // `'' ?? x` is `''`, `'' || x` is `x`.
+        assert_eq!(text("NU_SCHEDULE_TEST_EMPTY", false).value(), "");
+        assert_eq!(text("NU_SCHEDULE_TEST_EMPTY", true).value(), "fallback");
+        assert_eq!(MountText::Constant("* * * * *").value(), "* * * * *");
     }
 }

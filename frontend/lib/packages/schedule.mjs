@@ -9,7 +9,14 @@
 // timers, and `getInterval()`/`getTimeout()` of those (the `Timeout` itself).
 //
 // The decorators' arguments are constants (literals, `const`s, `CronExpression.X`,
-// folded arithmetic and templates: values.mjs `literal(..., { fold: true })`), recorded
+// folded arithmetic and templates: values.mjs `literal(..., { fold: true })`), and (M17b)
+// the expression and `timeZone` of `@Cron()` may be `process.env.NAME ?? 'text'` or
+// `process.env.NAME || 'text'`, in place or in module-level `const`s: Node computes them
+// where the class is defined, the runtime reads the same variable when it mounts the job
+// (the application cannot assign `process.env`; next to @nestjs/config, whose env files
+// load partway through loading the files, the form is refused). Every module-level
+// binding an argument reads must be initialized when the class is defined
+// (values.mjs `loadOrderProblem`). The arguments are recorded
 // on the method as the IR's package decorator; the translator lists the scheduled
 // methods (crates/nest-ultrafast-translate/src/packages/schedule.rs) and the runtime
 // registers, mounts and runs them as the package's explorer and orchestrator do
@@ -47,10 +54,10 @@ import ts from 'typescript';
 import { Code } from '../diagnostics.mjs';
 import { resolveSymbol } from '../symbols.mjs';
 import { CRON_VERSIONS, FIXED_IN, cronReleaseOf, installedBefore, packageDirOf, resolvePackageDir } from '../versions.mjs';
-import { Problem, literal, objectEntries } from './values.mjs';
+import { Problem, followConst, literal, loadOrderProblem, objectEntries, unwrap } from './values.mjs';
 
 const SPECIFIER = '@nestjs/schedule';
-const HELP = 'nest-ultrafast supports `ScheduleModule.forRoot()` (the literal options `cronJobs`, `intervals`, `timeouts`), `@Cron(expression, options)` with a constant expression (a string, `CronExpression.X`) and the constant options `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout`, `@Interval([name,] ms)` and `@Timeout([name,] ms)` with constants, and `SchedulerRegistry` calls on the jobs the decorators declare and on the jobs the application adds at run time (`addCronJob(name, new CronJob(...))`, `addInterval(name, setInterval(...))`, `addTimeout(name, setTimeout(...))`)';
+const HELP = 'nest-ultrafast supports `ScheduleModule.forRoot()` (the literal options `cronJobs`, `intervals`, `timeouts`), `@Cron(expression, options)` with a constant expression (a string, `CronExpression.X`) or one read from the environment where the class is defined (`process.env.NAME ?? \'text\'`, `process.env.NAME || \'text\'`, also in a module-level `const`), and the constant options `name`, `timeZone` (also read from the environment so), `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay`, `unrefTimeout`, `@Interval([name,] ms)` and `@Timeout([name,] ms)` with constants, and `SchedulerRegistry` calls on the jobs the decorators declare and on the jobs the application adds at run time (`addCronJob(name, new CronJob(...))`, `addInterval(name, setInterval(...))`, `addTimeout(name, setTimeout(...))`)';
 /** `TIMEOUT_MAX` of Node's timers. */
 const TIMEOUT_MAX = 2 ** 31 - 1;
 const CRON_OPTIONS = ['name', 'timeZone', 'utcOffset', 'waitForCompletion', 'disabled', 'threshold', 'initialDelay', 'unrefTimeout'];
@@ -127,14 +134,77 @@ function fixedIn(key) {
   return { ...FIXED_IN[key], why: WHY[key] };
 }
 
-/** A constant argument, or null after a report. */
-function constant(project, report, node, what) {
-  const value = literal(project, node, { fold: true });
-  if (value instanceof Problem) {
-    report(value.node, `${what}: ${value.message}`);
+const CONSTANTS = 'literals, module-level `const`s, enum members such as `CronExpression.X`';
+const ENV_FORMS = "`process.env.NAME ?? 'text'` and `process.env.NAME || 'text'`, in place or in a module-level `const`";
+
+/**
+ * `process.env.NAME ?? text` or `process.env.NAME || text` (`text` a constant string), as
+ * a string argument of `@Cron()`: the runtime reads the variable when it mounts the job.
+ */
+class EnvText {
+  constructor(env, fallback, operator) {
+    this.env = env;
+    this.fallback = fallback;
+    this.operator = operator;
+  }
+}
+
+/** `NAME` of `process.env.NAME` or `process.env['NAME']` (Node's `process`), or null. */
+function processEnvName(checker, node) {
+  node = unwrap(node);
+  const key = ts.isElementAccessExpression(node) ? unwrap(node.argumentExpression) : null;
+  const name = ts.isPropertyAccessExpression(node) ? node.name.text : key && ts.isStringLiteralLike(key) ? key.text : null;
+  if (name === null || node.questionDotToken) return null;
+  const env = unwrap(node.expression);
+  if (!ts.isPropertyAccessExpression(env) || env.questionDotToken || env.name.text !== 'env' || !ts.isIdentifier(env.expression) || env.expression.text !== 'process') return null;
+  return resolveSymbol(checker, env.expression)?.declarations?.[0]?.getSourceFile().isDeclarationFile ? name : null;
+}
+
+/** An `EnvText` `node` stands for (followed through `const`s), a Problem, or null. */
+function envText(project, node) {
+  const expression = unwrap(followConst(project.checker, node));
+  if (!ts.isBinaryExpression(expression)) return null;
+  const operator = { [ts.SyntaxKind.QuestionQuestionToken]: '??', [ts.SyntaxKind.BarBarToken]: '||' }[expression.operatorToken.kind];
+  const env = operator ? processEnvName(project.checker, expression.left) : null;
+  if (env === null) return null;
+  const fallback = literal(project, expression.right, { fold: true });
+  if (fallback instanceof Problem || typeof fallback !== 'string') {
+    return new Problem(expression.right, `the value of \`process.env.${env} ${operator} ...\` without the variable must be a constant string here`);
+  }
+  return new EnvText(env, fallback, operator);
+}
+
+/** Whether the application imports @nestjs/config, which loads env files partway through loading the files. */
+function loadsEnvFiles(project) {
+  return project.program
+    .getSourceFiles()
+    .some((file) => !file.isDeclarationFile && !file.fileName.includes('/node_modules/') && file.statements.some((s) => ts.isImportDeclaration(s) && ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === '@nestjs/config'));
+}
+
+/**
+ * A constant argument of a decorator on a method of `host` (with `{ text: true }` also an
+ * `EnvText`), or null after a report. Node evaluates it where the class is defined.
+ */
+function constant(project, report, node, what, host, { text = false } = {}) {
+  const order = loadOrderProblem(project, node, host);
+  if (order) {
+    report(order.node, `${what}: ${order.message}`);
     return null;
   }
-  return value;
+  const value = literal(project, node, { fold: true });
+  if (!(value instanceof Problem)) return value;
+  const env = text ? envText(project, node) : null;
+  if (env instanceof Problem) {
+    report(env.node, `${what}: ${env.message}`);
+    return null;
+  }
+  if (env && loadsEnvFiles(project)) {
+    report(node, `${what} reads \`process.env.${env.env}\` where the class is defined: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in, which is not reproduced yet; read the variable in a job made at run time (\`new CronJob(...)\` with \`SchedulerRegistry.addCronJob()\`)`);
+    return null;
+  }
+  if (env) return env;
+  report(value.node, `${what}: ${value.message}: nest-ultrafast reads ${CONSTANTS} here${text ? `, and ${ENV_FORMS}` : ''}`);
+  return null;
 }
 
 /** A delay in milliseconds as Node's timers take it without a warning: an integer from 0 to 2^31 - 1. */
@@ -217,9 +287,10 @@ function readCron({ project, report }, args, node) {
     report(node, '`@Cron()` needs a cron expression');
     return null;
   }
-  const source = constant(project, report, sourceNode, 'the expression of `@Cron()`');
+  const host = ts.findAncestor(node, ts.isClassLike);
+  const source = constant(project, report, sourceNode, 'the expression of `@Cron()`', host, { text: true });
   if (source === null) return null;
-  if (typeof source !== 'string') {
+  if (typeof source !== 'string' && !(source instanceof EnvText)) {
     report(sourceNode, '`@Cron()` takes a constant cron expression (a string or `CronExpression.X`) here; a `Date` (a job that runs once) is not supported yet');
     return null;
   }
@@ -236,9 +307,13 @@ function readCron({ project, report }, args, node) {
         report(keyNode, `\`${key}\` is not an option of \`@Cron()\` (it reads ${CRON_OPTIONS.map((k) => `\`${k}\``).join(', ')}): the package passes it to cron's \`CronJob.from()\` as it is`);
         return null;
       }
-      const v = constant(project, report, valueNode, `\`${key}\` of \`@Cron()\``);
+      const v = constant(project, report, valueNode, `\`${key}\` of \`@Cron()\``, host, { text: key === 'timeZone' });
       if (v === null) return null;
       if (v === undefined) continue;
+      if (v instanceof EnvText) {
+        out[key] = v;
+        continue;
+      }
       const kinds = { name: 'string', timeZone: 'string', utcOffset: 'number', waitForCompletion: 'boolean', disabled: 'boolean', threshold: 'number', initialDelay: 'number', unrefTimeout: 'boolean' };
       if (typeof v !== kinds[key] || (kinds[key] === 'number' && !Number.isFinite(v))) {
         report(valueNode, `\`${key}\` of \`@Cron()\` must be a ${kinds[key] === 'number' ? 'finite number' : kinds[key]} here`);
@@ -264,7 +339,8 @@ function readCron({ project, report }, args, node) {
     report(optionsNode, '`@Cron()` with both `timeZone` and `utcOffset`: cron throws `ExclusiveParametersError` when Nest mounts the job');
     return null;
   }
-  const problem = dir ? cronProblem(dir, source, out) : null;
+  // A value read from the environment is checked by the runtime, as cron checks it then.
+  const problem = dir && !(source instanceof EnvText) && !(out.timeZone instanceof EnvText) ? cronProblem(dir, source, out) : null;
   if (problem) {
     report(sourceNode, `\`@Cron(${JSON.stringify(source)})\` fails when Nest mounts the job, which ends its start: ${problem}`);
     return null;
@@ -287,7 +363,8 @@ function readTimer({ project, report }, args, node, kind) {
     report(node, `\`@${kind}()\` needs the milliseconds`);
     return null;
   }
-  const head = constant(project, report, first, `the first argument of \`@${kind}()\``);
+  const host = ts.findAncestor(node, ts.isClassLike);
+  const head = constant(project, report, first, `the first argument of \`@${kind}()\``, host);
   if (head === null) return null;
   const named = typeof head === 'string';
   if (!named && second) report(second, `\`@${kind}(ms)\` takes no second argument`);
@@ -296,7 +373,7 @@ function readTimer({ project, report }, args, node, kind) {
     report(node, `\`@${kind}(name, ms)\` needs the milliseconds`);
     return null;
   }
-  const ms = named ? constant(project, report, msNode, `the milliseconds of \`@${kind}()\``) : head;
+  const ms = named ? constant(project, report, msNode, `the milliseconds of \`@${kind}()\``, host) : head;
   if (ms === null) return null;
   if (!milliseconds(ms)) {
     report(msNode, `\`@${kind}()\` takes a whole number of milliseconds from 0 to 2^31 - 1 here (Node's timers take other values with a warning or as 1 ms)`);

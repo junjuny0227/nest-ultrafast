@@ -73,5 +73,20 @@
     "name": "deleteCronJob/deleteInterval/deleteTimeout stop them",
     "method": "GET",
     "path": "/jobs/delete"
+  },
+  {
+    "name": "@Cron() jobs whose expression and timeZone are module-level values of process.env (?? and ||, set, empty and unset, through a const, in place, process.env['X']), and a const object's property",
+    "method": "GET",
+    "path": "/env/jobs"
+  },
+  {
+    "name": "fireOnTick() and stop() of decorator jobs left alone: the method runs at once, the job stops",
+    "method": "GET",
+    "path": "/env/fire"
+  },
+  {
+    "name": "a waitForCompletion job: fireOnTick() left alone runs to the first await, stop() left alone waits for the tick",
+    "method": "GET",
+    "path": "/env/settle"
   }
 ]

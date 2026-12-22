@@ -383,6 +383,49 @@ function isImportMetaUrl(node) {
   );
 }
 
+/**
+ * Whether the module-level bindings `node` reads, and through module-level `const`s what
+ * their initializers read, are initialized when `host`'s decorators run
+ * (`project.loads.valueAt`): a Problem at the first that is not (Node throws a
+ * `ReferenceError` there, or reads `undefined` from a file that is still loading), else
+ * null. Functions are not entered: nothing calls them while the file loads.
+ */
+export function loadOrderProblem(project, node, host) {
+  const { checker } = project;
+  const seen = new Set();
+  const check = (root, reader, outer) => {
+    let problem = null;
+    const visit = (n) => {
+      if (problem || ts.isFunctionLike(n)) return;
+      if (ts.isPropertyAccessExpression(n)) {
+        visit(n.expression);
+        return;
+      }
+      if (!ts.isIdentifier(n)) {
+        ts.forEachChild(n, visit);
+        return;
+      }
+      const declaration = resolveSymbol(checker, n)?.declarations?.[0];
+      // Function declarations are hoisted; the language's, Node's and packages' bindings exist before any file of the application loads.
+      if (!declaration || declaration.getSourceFile().isDeclarationFile || ts.isFunctionDeclaration(declaration) || !isModuleLevel(declaration)) return;
+      const at = outer ?? n;
+      const via = outer ? ` (read through \`${outer.text}\`)` : '';
+      const state = project.loads.valueAt(reader, declaration);
+      if (state === 'ReferenceError') {
+        problem = new Problem(at, `\`${n.text}\`${via} is not initialized yet when this decorator runs (it is declared later, or in a file that is still loading): Node throws a \`ReferenceError\` there`);
+      } else if (state === 'undefined') {
+        problem = new Problem(at, `\`${n.text}\`${via} is \`undefined\` when this decorator runs: its file is still loading (a circular import)`);
+      } else if (ts.isVariableDeclaration(declaration) && declaration.initializer && !seen.has(declaration)) {
+        seen.add(declaration);
+        problem = check(declaration.initializer, declaration, at);
+      }
+    };
+    visit(root);
+    return problem;
+  };
+  return check(node, host, null);
+}
+
 const LOAD_TIME_FORMS = 'literals, object and array literals, classes, enums, module-level `const`s and functions (which it does not call)';
 
 /**

@@ -20,13 +20,19 @@ const IMPORTS: &str = "import { Injectable, Module } from '@nestjs/common';\nimp
 /// `cron@4.3.5` fakes the application's own cron instead) or the repository's: success
 /// and stderr.
 fn check(name: &str, body: &str, version: Option<&str>) -> (bool, String) {
+    check_files(
+        name,
+        &[("src/app.module.ts", &format!("{IMPORTS}{body}"))],
+        version,
+    )
+}
+
+/// [`check`] of an app with these files besides `tsconfig.json` and `src/main.ts`.
+fn check_files(name: &str, files: &[(&str, &str)], version: Option<&str>) -> (bool, String) {
     let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&app);
-    for (path, text) in [
-        ("tsconfig.json", TSCONFIG.to_owned()),
-        ("src/main.ts", MAIN.to_owned()),
-        ("src/app.module.ts", format!("{IMPORTS}{body}")),
-    ] {
+    let base = [("tsconfig.json", TSCONFIG), ("src/main.ts", MAIN)];
+    for (path, text) in base.iter().chain(files) {
         let path = app.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -331,4 +337,101 @@ fn forms_that_answer_differently_before_a_fix_are_refused_naming_both_versions()
     );
     let (ok, stderr) = check("schedule-alias-12-0-4", &alias, None);
     assert!(ok, "{stderr}");
+}
+
+/// Arguments of `@Cron()` that are module-level values Node computes where the class is
+/// defined (M17b): `process.env.NAME ?? 'text'` and `|| 'text'` as the expression and
+/// `timeZone`, in place or through `const`s, which the runtime reads when it mounts the
+/// job; and cron's `job.stop()`/`job.fireOnTick()` left alone (their promises never reject).
+const MODULE_SCOPE: &str = "const EXPR = process.env.NU_EXPR ?? '0 0 * * * *';\nconst ZONE = process.env['NU_ZONE'] || 'Asia/Seoul';\nconst ALIAS = EXPR;\n@Injectable()\nexport class Jobs {\n  constructor(private readonly registry: SchedulerRegistry) {}\n\n  @Cron(ALIAS, { name: 'a', timeZone: ZONE })\n  a() {}\n\n  @Cron(process.env.NU_INLINE || CronExpression.EVERY_HOUR)\n  b() {}\n\n  settle() {\n    const job = this.registry.getCronJob('a');\n    job.fireOnTick();\n    job.stop();\n    return job.isActive;\n  }\n}\n";
+
+#[test]
+fn module_scope_arguments_and_settling_promises_check() {
+    let (ok, stderr) = check(
+        "schedule-module-scope",
+        &app(MODULE_SCOPE, "Jobs", ROOT),
+        None,
+    );
+    assert!(ok, "{stderr}");
+}
+
+#[test]
+fn module_scope_arguments_node_reads_otherwise_are_refused() {
+    refused(
+        "schedule-module-scope-refused",
+        &app(
+            "@Injectable()\nexport class Jobs {\n  constructor(private readonly registry: SchedulerRegistry) {}\n\n  @Cron(process.env.NU_X!)\n  b() {}\n\n  @Cron('* * * * *', { name: process.env.NU_NAME ?? 'n' })\n  c() {}\n\n  @Interval(Number(process.env.NU_MS ?? 100))\n  d() {}\n\n  @Cron(process.env.NU_Y ?? (5 as any))\n  e() {}\n\n  async work() {}\n\n  f() {\n    this.work();\n    return 1;\n  }\n\n  g() {\n    const p = this.registry.getCronJob('a').stop();\n    return p === undefined;\n  }\n}\n",
+            "Jobs",
+            ROOT,
+        ),
+        None,
+        &[
+            (
+                "`process.env.NU_X!` is not a literal: nest-ultrafast reads literals, module-level `const`s, enum members such as `CronExpression.X` here, and `process.env.NAME ?? 'text'`",
+                "7:9",
+            ),
+            (
+                "`name` of `@Cron()`: `process.env.NU_NAME ?? 'n'` is not a literal: nest-ultrafast reads literals, module-level `const`s, enum members such as `CronExpression.X` here",
+                "10:30",
+            ),
+            (
+                "the first argument of `@Interval()`: `Number(process.env.NU_MS ?? 100)` is not a literal",
+                "13:13",
+            ),
+            (
+                "the value of `process.env.NU_Y ?? ...` without the variable must be a constant string here",
+                "16:29",
+            ),
+            (
+                "`work` is async: its promise must be awaited or returned here",
+                "22:5",
+            ),
+            ("this promise must be awaited or returned here", "27:15"),
+        ],
+    );
+    // Next to @nestjs/config, whose env files load partway through loading the files.
+    refused(
+        "schedule-module-scope-config",
+        &format!(
+            "import {{ ConfigModule }} from '@nestjs/config';\n{}",
+            app(
+                MODULE_SCOPE,
+                "Jobs",
+                "ConfigModule.forRoot(), ScheduleModule.forRoot()"
+            )
+        ),
+        None,
+        &[(
+            "the expression of `@Cron()` reads `process.env.NU_EXPR` where the class is defined: whether @nestjs/config has loaded the env files by then depends on the order Node loads the files in",
+            "11:9",
+        )],
+    );
+}
+
+/// A constant of a file that is still loading when the decorator runs (a circular import):
+/// `undefined` there in CommonJS, which `@Cron()` cannot take.
+#[test]
+fn module_scope_arguments_of_a_file_still_loading_are_refused() {
+    let jobs = "import { Injectable } from '@nestjs/common';\nimport { Cron } from '@nestjs/schedule';\nimport { EXPR } from './settings';\n\n@Injectable()\nexport class Jobs {\n  @Cron(EXPR)\n  a() {}\n}\n";
+    let settings = "import { Jobs } from './jobs';\n\nexport const EXPR = '* * * * *';\nexport const JOBS = [Jobs];\n";
+    let module = "import { Module } from '@nestjs/common';\nimport { ScheduleModule } from '@nestjs/schedule';\nimport './settings';\nimport { Jobs } from './jobs';\n\n@Module({ imports: [ScheduleModule.forRoot()], providers: [Jobs] })\nexport class AppModule {}\n";
+    let (ok, stderr) = check_files(
+        "schedule-module-scope-circular",
+        &[
+            ("src/app.module.ts", module),
+            ("src/settings.ts", settings),
+            ("src/jobs.ts", jobs),
+        ],
+        None,
+    );
+    assert!(!ok, "accepted:\n{stderr}");
+    let message = "the expression of `@Cron()`: `EXPR` is `undefined` when this decorator runs: its file is still loading (a circular import)";
+    let at = stderr.lines().position(|line| line.contains(message));
+    assert!(
+        at.is_some_and(|i| stderr
+            .lines()
+            .nth(i + 1)
+            .is_some_and(|next| next.contains("src/jobs.ts:7:9"))),
+        "{stderr}"
+    );
 }

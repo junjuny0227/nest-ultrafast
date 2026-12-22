@@ -14,6 +14,21 @@ fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
+fn text(text: Text) -> runtime::MountText {
+    match text {
+        Text::Constant(text) => runtime::MountText::Constant(leak(text)),
+        Text::Env(EnvText {
+            env,
+            fallback,
+            operator,
+        }) => runtime::MountText::Env {
+            name: leak(env),
+            fallback: leak(fallback),
+            or: operator == EnvOperator::Or,
+        },
+    }
+}
+
 fn plan(found: Data) -> runtime::Plan {
     let jobs: Vec<runtime::Mount> = found
         .jobs
@@ -33,10 +48,10 @@ fn plan(found: Data) -> runtime::Plan {
                     unref_timeout,
                     release,
                 } => runtime::MountKind::Cron {
-                    source: leak(source),
+                    source: text(source),
                     zone: match zone {
                         Zone::System => runtime::MountZone::System,
-                        Zone::Named { name } => runtime::MountZone::Named(leak(name)),
+                        Zone::Named { name } => runtime::MountZone::Named(text(name)),
                         Zone::UtcOffset { minutes } => runtime::MountZone::UtcOffset(minutes),
                     },
                     name: name.map(leak),

@@ -33,8 +33,10 @@ struct Options {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Cron {
-    source: String,
-    time_zone: Option<String>,
+    /// A string, or `{ env, fallback, operator }` (a module-level value Node reads from
+    /// the environment where the class is defined).
+    source: engine::Text,
+    time_zone: Option<engine::Text>,
     utc_offset: Option<f64>,
     name: Option<String>,
     wait_for_completion: Option<bool>,
@@ -187,6 +189,21 @@ fn option_str(text: &Option<String>) -> String {
     match text {
         Some(text) => format!("Some({text:?})"),
         None => "None".to_owned(),
+    }
+}
+
+/// A Rust `MountText` of the runtime.
+fn mount_text(text: &engine::Text) -> String {
+    match text {
+        engine::Text::Constant(text) => format!("{RUNTIME}::MountText::Constant({text:?})"),
+        engine::Text::Env(engine::EnvText {
+            env,
+            fallback,
+            operator,
+        }) => format!(
+            "{RUNTIME}::MountText::Env {{ name: {env:?}, fallback: {fallback:?}, or: {} }}",
+            *operator == engine::EnvOperator::Or
+        ),
     }
 }
 
@@ -375,14 +392,15 @@ impl Package for Schedule {
                     let zone = match zone {
                         engine::Zone::System => format!("{RUNTIME}::MountZone::System"),
                         engine::Zone::Named { name } => {
-                            format!("{RUNTIME}::MountZone::Named({name:?})")
+                            format!("{RUNTIME}::MountZone::Named({})", mount_text(name))
                         }
                         engine::Zone::UtcOffset { minutes } => {
                             format!("{RUNTIME}::MountZone::UtcOffset({minutes:?})")
                         }
                     };
                     format!(
-                        "{RUNTIME}::MountKind::Cron {{ source: {source:?}, zone: {zone}, name: {}, wait_for_completion: {wait_for_completion}, threshold: {}, disabled: {disabled}, initial_delay: {}, unref_timeout: {unref_timeout}, release: {RUNTIME}::cron::CronRelease {{ repeated_hour_fix: {}, southern_jump_fix: {} }} }}",
+                        "{RUNTIME}::MountKind::Cron {{ source: {}, zone: {zone}, name: {}, wait_for_completion: {wait_for_completion}, threshold: {}, disabled: {disabled}, initial_delay: {}, unref_timeout: {unref_timeout}, release: {RUNTIME}::cron::CronRelease {{ repeated_hour_fix: {}, southern_jump_fix: {} }} }}",
+                        mount_text(source),
                         option_str(name),
                         option_f64(threshold),
                         option_f64(initial_delay),
@@ -444,5 +462,33 @@ mod tests {
         );
         assert_eq!(release("12.0.3"), (12, 0, 3));
         assert!(release("12.0.3") < (12, 0, 4));
+    }
+
+    /// A string of `@Cron()` read from the environment (M17b): `{ env, fallback, operator }`
+    /// in the IR, a constant stays a plain string, and the generated plan reads either.
+    #[test]
+    fn cron_texts_read_from_the_environment_reach_the_plan() {
+        let cron: Cron = serde_json::from_value(serde_json::json!({
+            "source": { "env": "CRON", "fallback": "0 0 * * * *", "operator": "??" },
+            "timeZone": { "env": "ZONE", "fallback": "Asia/Seoul", "operator": "||" },
+            "release": { "repeatedHourFix": false, "southernJumpFix": false },
+        }))
+        .unwrap();
+        assert_eq!(
+            mount_text(&cron.source),
+            "packages::schedule::MountText::Env { name: \"CRON\", fallback: \"0 0 * * * *\", or: false }"
+        );
+        assert_eq!(
+            mount_text(cron.time_zone.as_ref().unwrap()),
+            "packages::schedule::MountText::Env { name: \"ZONE\", fallback: \"Asia/Seoul\", or: true }"
+        );
+        assert_eq!(
+            mount_text(&"* * * * *".into()),
+            "packages::schedule::MountText::Constant(\"* * * * *\")"
+        );
+        let other = serde_json::json!({ "env": "X", "fallback": "y", "operator": "&&" });
+        assert!(serde_json::from_value::<engine::Text>(other).is_err());
+        let constant = lir::write(&engine::Text::from("* * * * *"));
+        assert_eq!(constant, serde_json::json!("* * * * *"));
     }
 }

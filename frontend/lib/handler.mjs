@@ -465,6 +465,19 @@ export function isAsync(method) {
 }
 
 /** `Promise<T>` or `PromiseLike<T>` (or a union with one). */
+/**
+ * `job.stop()` or `job.fireOnTick()` of cron's `CronJob` (M17b): their promises never
+ * reject (cron catches and prints what the callbacks throw, and `onComplete` and
+ * `errorHandler` can only be `null` here), so leaving one alone crashes nothing in Node.
+ */
+function settlesOnly(checker, call) {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.questionDotToken || !['stop', 'fireOnTick'].includes(callee.name.text)) return false;
+  const declaration = checker.getResolvedSignature(call)?.getDeclaration();
+  const owner = declaration?.parent;
+  return Boolean(owner && ts.isClassDeclaration(owner) && owner.name?.text === 'CronJob' && declaringPackage(declaration.getSourceFile().fileName) === 'cron');
+}
+
 function isPromiseType(type) {
   if (type.isUnion()) return type.types.some(isPromiseType);
   const name = type.getSymbol()?.name;
@@ -990,6 +1003,8 @@ class Compiler {
     if (ts.isExpressionStatement(node)) {
       const call = unwrap(node.expression);
       if (ts.isCallExpression(call) && this.responseRoot(call)) this.responseStatements.add(call);
+      // cron's `job.stop()` and `job.fireOnTick()` may stand alone: their promises never reject.
+      if (ts.isCallExpression(call) && settlesOnly(this.checker, call)) this.promiseOk = true;
       return [{ kind: 'expression', value: this.expression(node.expression) }];
     }
     throw new Unsupported(node, `${describeStatement(node)} statements are not supported yet`, SUBSET_HELP);
@@ -4316,7 +4331,7 @@ export function findMethod(classDeclaration, name, checker = null) {
 const SUBSET_HELP =
   "nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, and calls of JavaScript's standard library: string, number and `Math` functions, `Date`, `Map`/`Set` and their iteration, array methods with arrow callbacks (`map`, `filter`, `reduce`, `sort`, ...), `Object.keys`/`values`/`entries`/`fromEntries`, `JSON.parse`/`stringify`, `Promise.all`/`allSettled`/`race`/`resolve`, `console.log()`, and Node's `Buffer`, `node:path`, `process.cwd()`, `URL`/`URLSearchParams` and `createHash`/`createHmac`/`randomBytes`/`randomUUID` of `node:crypto`; regular expressions and locale-dependent (`Intl`, `toLocale*`) methods are not translated yet";
 const PROMISE_HELP =
-  'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce';
+  'a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce (cron\'s `job.stop()` and `job.fireOnTick()`, whose promises never reject, may stand alone as a statement)';
 const THIS_USE = '`this` can only be used as `this.field`, `this.method()` or `this.provider.method()`';
 const LOGGER_HELP =
   'a `Logger` of @nestjs/common is supported as a field `logger = new Logger(context)` (the context `X.name` of a class, a literal or a `const`; the options `{ timestamp: true }` or `false`) whose `log`, `error`, `warn`, `debug`, `verbose` and `fatal` lines a method writes (`this.logger.log(...)`), and as the static `Logger.log(...)`; their arguments may be strings (template literals too), numbers, booleans, `null` or `undefined`, a caught error (`this.logger.error(message, e)`) or its stack (`this.logger.error(message, e.stack)`), not objects';

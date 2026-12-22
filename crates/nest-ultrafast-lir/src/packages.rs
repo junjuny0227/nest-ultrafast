@@ -435,8 +435,9 @@ pub mod schedule {
     pub enum Kind {
         /// `@Cron(source, options)`
         Cron {
-            /// The cron expression as written (`CronExpression.X` folded to its value).
-            source: String,
+            /// The cron expression as written (`CronExpression.X` folded to its value), or
+            /// read from the environment ([`Text::Env`]).
+            source: Text,
             zone: Zone,
             /// `name` (a random UUID when it is absent or empty).
             name: Option<String>,
@@ -467,6 +468,51 @@ pub mod schedule {
         pub southern_jump_fix: bool,
     }
 
+    /// A string argument of `@Cron()`: a constant, or (M17b) a module-level value Node
+    /// computes from the environment where the class is defined. The application cannot
+    /// assign `process.env` and the build refuses this form next to @nestjs/config (whose
+    /// env files load partway through loading the files), so the runtime reads the same
+    /// variable when it mounts the job and gets the value Node's decorator got.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(untagged)]
+    pub enum Text {
+        /// As written (constants folded).
+        Constant(String),
+        Env(EnvText),
+    }
+
+    impl From<&str> for Text {
+        fn from(text: &str) -> Text {
+            Text::Constant(text.to_owned())
+        }
+    }
+
+    impl From<String> for Text {
+        fn from(text: String) -> Text {
+            Text::Constant(text)
+        }
+    }
+
+    /// `process.env.<env> ?? <fallback>` or `process.env.<env> || <fallback>`.
+    #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    pub struct EnvText {
+        pub env: String,
+        pub fallback: String,
+        pub operator: EnvOperator,
+    }
+
+    /// How [`EnvText::fallback`] replaces the variable.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum EnvOperator {
+        /// `??`: when it is not set.
+        #[serde(rename = "??")]
+        Nullish,
+        /// `||`: when it is not set or empty.
+        #[serde(rename = "||")]
+        Or,
+    }
+
     /// Where a cron job's wall clock is.
     #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
     #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -474,8 +520,8 @@ pub mod schedule {
         /// Neither `timeZone` nor `utcOffset`: the process's zone
         /// (`Intl.DateTimeFormat().resolvedOptions().timeZone`) when the job is created.
         System,
-        /// `timeZone`, as written.
-        Named { name: String },
+        /// `timeZone`, as written or read from the environment ([`Text::Env`]).
+        Named { name: Text },
         /// `utcOffset`, in minutes.
         UtcOffset { minutes: f64 },
     }
