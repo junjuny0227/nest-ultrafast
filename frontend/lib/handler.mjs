@@ -1883,8 +1883,8 @@ class Compiler {
     return this.string(literal, literal.text).value;
   }
 
-  identifier(node) {
-    const symbol = resolveSymbol(this.checker, node);
+  /** `symbol`: the variable a shorthand property (`{ list }`) reads, not the property. */
+  identifier(node, symbol = resolveSymbol(this.checker, node)) {
     if (this.locals.get(symbol)?.kind === 'poisoned') throw POISONED;
     if (this.locals.has(symbol)) {
       const local = this.useLocal(node, symbol);
@@ -2624,7 +2624,7 @@ class Compiler {
         if (property.objectAssignmentInitializer) throw new Unsupported(property, 'this property is not supported');
         // `{ id }`: the value is the variable `id`, not the property symbol.
         const symbol = this.checker.getShorthandAssignmentValueSymbol(property);
-        const value = this.locals.has(symbol) ? { kind: 'local', name: this.locals.get(symbol).name } : this.identifier(property.name);
+        const value = this.locals.has(symbol) ? { kind: 'local', name: this.locals.get(symbol).name } : this.identifier(property.name, symbol && symbol.flags & ts.SymbolFlags.Alias ? this.checker.getAliasedSymbol(symbol) : symbol);
         properties.push({ kind: 'property', key: this.objectKey(property.name, property.name.text), value });
       } else if (ts.isPropertyAssignment(property)) {
         const name = property.name;
@@ -3961,6 +3961,12 @@ function compileScopeValue({ program, checker }, declaration, id, bag) {
   }
   const compiler = new Compiler(program, checker, null, { async: false, route: false, returnsPromise: false });
   compiler.assigned = new Set();
+  // `export const x = await f();` of an ES module: Node waits while the file loads.
+  const awaited = declaration.initializer && awaitIn(declaration.initializer);
+  if (awaited) {
+    bag.at(awaited, Code.HANDLER_BODY, MODULE_AWAIT, { help: MODULE_CODE_HELP });
+    return null;
+  }
   const value = compiler.run(bag, () => compiler.expression(declaration.initializer));
   const shown = ts.isPropertyDeclaration(declaration) ? `${declaration.parent.name?.text}.${name}` : name;
   return value ? { id, name: shown, source, value, declaration, reads: compiler.reads, readsEnv: compiler.readsEnv } : null;
@@ -4777,13 +4783,10 @@ export function loadedByPackage(program, file) {
  * ([`startupRefusal`]) is reported once.
  */
 export function checkEnvFileLoads(project, bag) {
-  const { program, checker } = project;
-  const loads = project.loads ?? null;
+  const { checker } = project;
   const key = (code, file, line, column, message) => `${code} ${file}:${line}:${column} ${message}`;
   const reported = new Set(bag.items.map((d) => key(d.code, d.file, d.line, d.column, d.message)));
-  for (const file of program.getSourceFiles()) {
-    if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file) || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
-    if (loads && !loads.bodyStart.has(file) && !packageLoads.get(program)?.has(file)) continue;
+  for (const file of filesNodeLoads(project)) {
     const visit = (node) => {
       // Types, and the names an import or export binds (their uses are what run).
       if (ts.isTypeNode(node) || ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isNamespaceImport(node)) return;
@@ -4805,6 +4808,246 @@ export function checkEnvFileLoads(project, bag) {
     };
     visit(file);
   }
+}
+
+/**
+ * The application's files that Node runs: those the entry file's imports reach (the load
+ * order of `loadorder.mjs`; every file when it is unknown) and those a package loads
+ * ([`loadedByPackage`]).
+ */
+function filesNodeLoads(project) {
+  const { program } = project;
+  const loads = project.loads ?? null;
+  return program.getSourceFiles().filter((file) => {
+    if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file) || file.fileName.split(path.sep).join('/').includes('/node_modules/')) return false;
+    return !loads || loads.bodyStart.has(file) || Boolean(packageLoads.get(program)?.has(file));
+  });
+}
+
+const MODULE_CODE_TAIL = 'Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet';
+const MODULE_CODE_HELP =
+  'the binary runs the entry file\'s top-level code, and of the other files only the module-level values that translated code reads (`const`s, `enum`s, static fields, in Node\'s order); move code that must run at startup into the entry file, a provider\'s constructor or `onModuleInit()`';
+const MODULE_AWAIT = '`await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting';
+
+/**
+ * The top-level code of the files Node runs other than the entry file (whose top level
+ * runs as code, [`compileEntry`]) that the binary would neither run nor refuse: NU0004,
+ * located. Node runs every top-level statement of a file when the file loads; the binary
+ * evaluates only the module-level values that translated code reads ([`compileEntities`],
+ * in Node's order). Refused:
+ *
+ * - a statement other than an import or export of bindings, a type, a `declare`, a
+ *   function, class or `enum` declaration, a variable statement, an `export default` of a
+ *   value without effects (and an expression statement without one: `'use strict'`, `x`);
+ * - with `compiled` (after [`compileEntities`]): a module-level variable translated code
+ *   does not read whose initializer has an effect ([`moduleEffect`]: a call of a function or
+ *   class of the application, `console.*`, Nest's `Logger`, `process.*`, a function called
+ *   where it is written, an assignment), or waits (`await`). A package's call is left alone:
+ *   one nothing reads changes nothing that is visible, in the packages measured.
+ *
+ * A statement or declaration that holds a diagnostic already (dotenv's NU0006, a
+ * package's NU0010) is not reported again.
+ */
+export function checkModuleStatements(project, bag, { compiled = false } = {}) {
+  const { checker, program } = project;
+  if (!project.loads) return;
+  const reported = new Map();
+  for (const d of bag.items) {
+    if (!reported.has(d.file)) reported.set(d.file, []);
+    reported.get(d.file).push([d.line, d.column]);
+  }
+  // Whether a diagnostic is inside `node` already.
+  const holds = (node) => {
+    const file = node.getSourceFile();
+    const at = reported.get(bag.relative(file.fileName)) ?? [];
+    const start = file.getLineAndCharacterOfPosition(node.getStart(file));
+    const end = file.getLineAndCharacterOfPosition(node.getEnd());
+    const cmp = ([l1, c1], [l2, c2]) => l1 - l2 || c1 - c2;
+    return at.some((p) => cmp(p, [start.line + 1, start.character + 1]) >= 0 && cmp(p, [end.line + 1, end.character + 1]) <= 0);
+  };
+  const report = (node, at, message, help = MODULE_CODE_HELP) => {
+    if (holds(node)) return;
+    bag.at(at, Code.HANDLER_BODY, message, { help });
+  };
+  const unreadVariable = (declaration) => {
+    if (!compiled || !declaration.initializer || scopeIds.has(declaration)) return;
+    const awaited = awaitIn(declaration.initializer);
+    if (awaited) return report(declaration, awaited, MODULE_AWAIT);
+    const effect = moduleEffect(checker, program, declaration.initializer);
+    if (!effect) return;
+    const name = ts.isIdentifier(declaration.name) ? `\`${declaration.name.text}\`` : `\`${firstLineOf(declaration.name)}\``;
+    report(declaration, effect.at, `${name} is not supported yet: Node computes it when its file loads, which ${effect.what}, and the binary computes only the module-level values that translated code reads, which ${name} is not`);
+  };
+  const visitStatements = (statements) => {
+    for (const statement of statements) {
+      if (ts.isVariableStatement(statement)) {
+        if (!isAmbient(statement)) statement.declarationList.declarations.forEach(unreadVariable);
+        continue;
+      }
+      if (ts.isModuleDeclaration(statement)) {
+        // A `namespace` runs its statements where it is written.
+        if (!isAmbient(statement) && statement.body && ts.isModuleBlock(statement.body)) visitStatements(statement.body.statements);
+        continue;
+      }
+      if (ts.isExportAssignment(statement)) {
+        const awaited = awaitIn(statement.expression);
+        const effect = !awaited && moduleEffect(checker, program, statement.expression);
+        if (awaited) report(statement, awaited, MODULE_AWAIT);
+        else if (effect) report(statement, effect.at, `\`${statement.isExportEquals ? 'export =' : 'export default'}\` of a value whose computation ${effect.what} is not supported yet: ${MODULE_CODE_TAIL}`);
+        continue;
+      }
+      const kind = moduleStatementKind(statement);
+      if (kind) report(statement, statement, `${kind} at the top level of a file is not supported yet: ${MODULE_CODE_TAIL}`);
+    }
+  };
+  for (const file of filesNodeLoads(project)) {
+    if (file === project.entryFile || /\.json$/i.test(file.fileName)) continue;
+    visitStatements(file.statements);
+  }
+}
+
+/**
+ * What a top-level statement is (`the call \`f()\``), when the binary would have to run it
+ * and does not; null for one it does not need to run (declarations, imports and exports
+ * of bindings, types, an expression without effects).
+ */
+function moduleStatementKind(statement) {
+  if (
+    ts.isImportDeclaration(statement) ||
+    ts.isImportEqualsDeclaration(statement) ||
+    ts.isExportDeclaration(statement) ||
+    ts.isInterfaceDeclaration(statement) ||
+    ts.isTypeAliasDeclaration(statement) ||
+    ts.isFunctionDeclaration(statement) ||
+    ts.isClassDeclaration(statement) ||
+    ts.isEnumDeclaration(statement) ||
+    ts.isEmptyStatement(statement) ||
+    ts.isMissingDeclaration?.(statement) ||
+    isAmbient(statement)
+  ) {
+    return null;
+  }
+  if (ts.isExpressionStatement(statement)) {
+    const expression = unwrap(statement.expression);
+    const inert = (node) => ts.isIdentifier(node) || ts.isLiteralExpression(node) || node.kind === ts.SyntaxKind.TrueKeyword || node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.NullKeyword;
+    if (inert(expression) || (ts.isVoidExpression(expression) && inert(unwrap(expression.expression)))) return null;
+    if (ts.isCallExpression(expression)) {
+      const callee = unwrap(expression.expression);
+      if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return 'the call of a function where it is written (`(() => ...)()`)';
+      return `the call \`${firstLineOf(callee)}()\``;
+    }
+    if (ts.isAwaitExpression(expression)) return `the \`await\` of \`${firstLineOf(expression.expression)}\``;
+    if (ts.isBinaryExpression(expression) && ASSIGNMENT.has(expression.operatorToken.kind)) return `the assignment to \`${firstLineOf(expression.left)}\``;
+    if ((ts.isPrefixUnaryExpression(expression) || ts.isPostfixUnaryExpression(expression)) && UPDATE.has(expression.operator)) return `the update of \`${firstLineOf(expression.operand)}\``;
+    if (ts.isDeleteExpression(expression)) return `the \`delete\` of \`${firstLineOf(expression.expression)}\``;
+    if (ts.isNewExpression(expression)) return `\`new ${firstLineOf(expression.expression)}()\``;
+    return `the expression statement \`${firstLineOf(statement)}\``;
+  }
+  const names = new Map([
+    [ts.SyntaxKind.IfStatement, 'the `if` statement'],
+    [ts.SyntaxKind.ForStatement, 'the `for` loop'],
+    [ts.SyntaxKind.ForOfStatement, 'the `for...of` loop'],
+    [ts.SyntaxKind.ForInStatement, 'the `for...in` loop'],
+    [ts.SyntaxKind.WhileStatement, 'the `while` loop'],
+    [ts.SyntaxKind.DoStatement, 'the `do...while` loop'],
+    [ts.SyntaxKind.TryStatement, 'the `try` statement'],
+    [ts.SyntaxKind.ThrowStatement, 'the `throw` statement'],
+    [ts.SyntaxKind.SwitchStatement, 'the `switch` statement'],
+    [ts.SyntaxKind.Block, 'the block'],
+    [ts.SyntaxKind.LabeledStatement, 'the labeled statement'],
+  ]);
+  return names.get(statement.kind) ?? `the statement \`${firstLineOf(statement)}\``;
+}
+
+/** `process` methods that only read the process's state. */
+const PROCESS_READS = new Set(['cwd', 'uptime', 'hrtime', 'memoryUsage', 'cpuUsage', 'resourceUsage', 'getuid', 'geteuid', 'getgid', 'getegid', 'getgroups', 'availableMemory', 'constrainedMemory']);
+
+/**
+ * The first effect of computing `expression` when its file loads, without entering the
+ * functions it makes (except one called where it is written): `{ at, what }` (`what`
+ * completes "which ..."), or null. Effects: a call
+ * of a function, method or class of the application, `console.*`, a call on Nest's
+ * `Logger`, `process.*` (but its reads), a function called where it is written, an
+ * assignment, `++`/`--` or `delete`.
+ */
+function moduleEffect(checker, program, expression) {
+  let found = null;
+  const fromApp = (declaration) => declaration && !isFromPackage(declaration) && !declaration.getSourceFile().isDeclarationFile && !isAmbient(declaration);
+  const visit = (node) => {
+    if (found) return;
+    if (ts.isClassLike(node) || ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && !isCalledInPlace(node))) return;
+    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
+      const callee = unwrap(node.expression);
+      const what = calleeEffect(checker, program, node, callee, fromApp);
+      if (what) {
+        found = { at: node, what };
+        return;
+      }
+    }
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) {
+      found = { at: node, what: `assigns \`${firstLineOf(node.left)}\`` };
+      return;
+    }
+    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && UPDATE.has(node.operator)) {
+      found = { at: node, what: `updates \`${firstLineOf(node.operand)}\`` };
+      return;
+    }
+    if (ts.isDeleteExpression(node)) {
+      found = { at: node, what: `deletes \`${firstLineOf(node.expression)}\`` };
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(expression);
+  return found;
+}
+
+/** The first `await` of `expression` outside the functions it makes, or null. */
+function awaitIn(expression) {
+  let found = null;
+  const visit = (node) => {
+    if (found || ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isAwaitExpression(node)) found = node;
+    else ts.forEachChild(node, visit);
+  };
+  visit(expression);
+  return found;
+}
+
+/** A function expression or arrow that is called where it is written (`(() => ...)()`). */
+function isCalledInPlace(fn) {
+  let node = fn;
+  while (node.parent && (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isNonNullExpression(node.parent))) node = node.parent;
+  return ts.isCallExpression(node.parent) && node.parent.expression === node;
+}
+
+/** What a call or `new` with an effect does ([`moduleEffect`]), or null. */
+function calleeEffect(checker, program, call, callee, fromApp) {
+  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return 'calls a function where it is written';
+  // `console.log()`, `process.exit()`, `Logger.log()`: the base of the callee.
+  let base = callee;
+  while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base)) base = unwrap(base.expression);
+  const global = (name) => ts.isIdentifier(base) && base.text === name && (resolveSymbol(checker, base)?.declarations ?? []).every((d) => d.getSourceFile().isDeclarationFile);
+  if (ts.isPropertyAccessExpression(callee) && global('console')) return `calls \`${firstLineOf(callee)}()\``;
+  if (ts.isPropertyAccessExpression(callee) && global('process')) {
+    let first = callee;
+    while (ts.isPropertyAccessExpression(unwrap(first.expression))) first = unwrap(first.expression);
+    if (!PROCESS_READS.has(first.name.text)) return `calls \`${firstLineOf(callee)}()\``;
+    return null;
+  }
+  if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(callee)) {
+    const receiver = unwrap(callee.expression);
+    const type = checker.getTypeAtLocation(receiver);
+    const loggerType = type && (type.getSymbol()?.name === 'Logger') && (type.getSymbol()?.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/common/'));
+    if (isNestLogger(checker, receiver) || loggerType) return `calls \`${firstLineOf(callee)}()\` of Nest's \`Logger\``;
+  }
+  const symbol = ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) ? resolveSymbol(checker, callee) : null;
+  const declaration = symbol?.declarations?.[0];
+  if (fromApp(declaration)) {
+    if (ts.isNewExpression(call) && (ts.isClassLike(declaration) || ts.isVariableDeclaration(declaration))) return `creates \`${firstLineOf(callee)}\` of the application`;
+    if (ts.isCallExpression(call)) return `calls \`${firstLineOf(callee)}()\` of the application`;
+  }
+  return null;
 }
 
 /**

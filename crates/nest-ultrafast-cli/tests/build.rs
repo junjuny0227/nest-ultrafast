@@ -1166,7 +1166,14 @@ fn unsupported_package_options_fail_the_build_with_every_location() {
             "missing {message} at {location} in:\n{stderr}"
         );
     }
-    assert!(stderr.contains("(7 errors)"), "{stderr}");
+    // The fixture's `where = ...` at the top level runs when the file loads in Node.
+    assert!(
+        stderr.contains(
+            "error[NU0004]: the assignment to `where` at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet\n  --> src/app.module.ts:5:1\n"
+        ),
+        "{stderr}"
+    );
+    assert!(stderr.contains("(8 errors)"), "{stderr}");
 }
 
 /// `@nestjs/cache-manager` and `@nestjs/event-emitter` beyond what is reproduced: other

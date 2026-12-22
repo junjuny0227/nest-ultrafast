@@ -54,14 +54,16 @@ export class LoadOrder {
     if (text === undefined) return [];
     const pattern = this.isEsm(file) ? ESM_IMPORT : CJS_REQUIRE;
     const specifiers = [...text.matchAll(pattern)].map((match) => match[1]);
-    const declarations = file.statements.filter(
-      (s) => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier),
-    );
     const files = [];
     for (const specifier of specifiers) {
-      const declaration = declarations.find((d) => d.moduleSpecifier.text === specifier);
-      const target = declaration && this.checker.getSymbolAtLocation(declaration.moduleSpecifier)?.valueDeclaration;
-      if (target && ts.isSourceFile(target) && !target.isDeclarationFile && !files.includes(target)) files.push(target);
+      // Only what the file's own import declarations name (not `require()` in its code);
+      // a file without imports or exports (a script, `import './side'`) has no module
+      // symbol, so it is resolved by name.
+      const declared = file.statements.some(
+        (s) => (ts.isImportDeclaration(s) || ts.isExportDeclaration(s)) && s.moduleSpecifier && ts.isStringLiteral(s.moduleSpecifier) && s.moduleSpecifier.text === specifier,
+      );
+      const target = declared && this.resolve(file, specifier);
+      if (target && !files.includes(target)) files.push(target);
     }
     return files;
   }
@@ -124,6 +126,8 @@ export function isEsmFile(program, file) {
   const { module, target } = program.getCompilerOptions();
   const kind = ts.ModuleKind;
   if (module >= kind.Node16 && module <= kind.NodeNext) return file.impliedNodeFormat === kind.ESNext;
+  // `preserve` keeps each file's `import`s as written: an ES module, unless it is `.cts`.
+  if (module === kind.Preserve) return file.impliedNodeFormat !== kind.CommonJS;
   if (module === undefined) return (target ?? ts.ScriptTarget.ES5) >= ts.ScriptTarget.ES2015;
   return module >= kind.ES2015 && module <= kind.ESNext;
 }

@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { appGetProviders, checkAppLogger, readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
-import { checkEnvFileLoads, compileEntities, moduleScope } from './lib/handler.mjs';
+import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
@@ -40,6 +40,8 @@ function main() {
       checkAppLogger(bootstrap, modules, bag);
       // After the code is compiled: a load the compiler refused is reported once.
       checkEnvFileLoads(project, bag);
+      // Then module-level code the binary would leave out, also unread values (NU0004).
+      checkModuleStatements(project, bag, { compiled: true });
       // `SwaggerModule.setup()`: the application runs in Node at build time, so only once
       // everything else is supported.
       const swagger = !bag.hasErrors() && entities && bootstrap.swagger ? swaggerIr(project, bootstrap, bag) : null;
@@ -89,6 +91,7 @@ function main() {
       }
     } else {
       checkEnvFileLoads(project, bag);
+      checkModuleStatements(project, bag);
     }
   }
   reply(1, { ok: false, diagnostics: bag.items });
