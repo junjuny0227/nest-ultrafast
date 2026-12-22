@@ -40,7 +40,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isLoadTimePure, isWin32Path, LOAD_TIME_CALLS, LOAD_TIME_FRESH, LOAD_TIME_MUTATES, loadTimeBuiltin, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
+import { builtinOf, CALLBACKS, constantOf, hasIterator, isBuiltinDeclaration, isCollectionType, isLoadTimePure, isWin32Path, LOAD_TIME_CALLS, LOAD_TIME_FRESH, LOAD_TIME_MUTATES, loadTimeBuiltin, loadTimeBuiltinOf, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -4827,6 +4827,9 @@ function filesNodeLoads(project) {
 const MODULE_CODE_TAIL = 'Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet';
 const MODULE_CODE_HELP =
   'the binary runs the entry file\'s top-level code, and of the other files only the module-level values that translated code reads (`const`s, `enum`s, static fields, in Node\'s order); move code that must run at startup into the entry file, a provider\'s constructor or `onModuleInit()`';
+const MODULE_CODE_TAIL_USING =
+  'at the top level of a file is not supported yet: Node calls its value\'s `[Symbol.dispose]()` when the file has loaded, and the binary does not run the module-level statements of files other than the entry file yet';
+const PACKAGE_DECORATOR_TAIL = 'and the binary does not run that code then: of a package\'s decorators it computes only the arguments it translates, when the application starts';
 const STATIC_BLOCK_TAIL = 'Node runs it when the class is defined, and the binary does not run static blocks yet';
 const MODULE_AWAIT = '`await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting';
 const CLASS_PART_TAIL = (what) => `Node computes it when the class is defined, which ${what}, and the binary does not run it`;
@@ -4844,14 +4847,18 @@ const DECORATOR_TAIL =
  *   function, class or `enum` declaration, a variable statement, an `export default` of a
  *   value without effects (and an expression statement without one: `'use strict'`, `x`);
  * - with `compiled` (after [`compileEntities`]): a module-level variable translated code
- *   does not read whose initializer has an effect ([`moduleEffect`]: a call of a function or
- *   class of the application, `console.*`, Nest's `Logger`, `process.*`, a function called
- *   where it is written, an assignment), or waits (`await`). A package's call is left alone:
- *   one nothing reads changes nothing that is visible, in the packages measured;
+ *   does not read whose initializer has an effect ([`moduleEffect`]), or waits (`await`);
  * - of every class the files define while they load, the entry file's too
- *   ([`classesDefinedOnLoad`]): a `static {}` block with a statement that has an effect,
- *   and (with `compiled`) a static field translated code does not read whose initializer
- *   has an effect. Node runs both when the class is defined.
+ *   ([`classesDefinedOnLoad`]): a `static {}` block with an effect, (with `compiled`) a
+ *   static field translated code does not read whose initializer has an effect, and its
+ *   decorators, `extends` expression and computed names with an effect; and the members of
+ *   an `enum` with an effect. Node runs all of these when the class or enum is defined;
+ * - a top-level `using` declaration (Node disposes of its value when the file has loaded).
+ *
+ * "An effect" is DEFAULT-DENY ([`LoadTime`]): such code passes only when every node of it
+ * is in an explicit pure grammar, with callees and decorators resolved by their symbols. A
+ * package's call is left alone (a Known difference: one nothing reads changes nothing that
+ * is visible, in the packages measured).
  *
  * A statement or declaration that holds a diagnostic already (dotenv's NU0006, a
  * package's NU0010) is not reported again.
@@ -4893,7 +4900,9 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
   const visitStatements = (statements) => {
     for (const statement of statements) {
       if (ts.isVariableStatement(statement)) {
-        if (!isAmbient(statement)) statement.declarationList.declarations.forEach(unreadVariable);
+        // `using`: Node calls the value's `[Symbol.dispose]()` when the file has loaded.
+        if (isUsing(statement.declarationList)) report(statement, statement, `the \`using\` declaration of \`${firstLineOf(statement.declarationList.declarations[0]?.name ?? statement)}\` ${MODULE_CODE_TAIL_USING}`);
+        else if (!isAmbient(statement)) statement.declarationList.declarations.forEach(unreadVariable);
         continue;
       }
       if (ts.isModuleDeclaration(statement)) {
@@ -4939,7 +4948,7 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
     const owner = cls.name?.text ?? ((ts.isVariableDeclaration(cls.parent) || ts.isPropertyDeclaration(cls.parent) || ts.isPropertyAssignment(cls.parent)) && ts.isIdentifier(cls.parent.name) ? cls.parent.name.text : isDefault ? 'default' : '(anonymous class)');
     for (const member of cls.members) {
       if (ts.isClassStaticBlockDeclaration(member)) {
-        if (member.body.statements.some(hasStatementEffect)) report(member, member, `the static block of \`${owner}\` is not supported yet: ${STATIC_BLOCK_TAIL}`);
+        if (staticBlockEffect(checker, program, member)) report(member, member, `the static block of \`${owner}\` is not supported yet: ${STATIC_BLOCK_TAIL}`);
         continue;
       }
       if (!compiled || !ts.isPropertyDeclaration(member) || !isStaticMember(member) || !member.initializer || scopeIds.has(member)) continue;
@@ -4971,13 +4980,11 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
         const effect = decoratorEffect(checker, program, decorator);
         if (!effect || (effect.fn && holds(effect.fn))) continue;
         const text = ts.isCallExpression(unwrap(decorator.expression)) ? `@${firstLineOf(unwrap(decorator.expression).expression)}()` : `@${firstLineOf(decorator.expression)}`;
-        report(decorator, decorator, `\`${text}\` is not supported yet: Node calls this decorator when \`${owner}\` is defined, which ${effect.what}, ${DECORATOR_TAIL}`);
+        if (effect.app) report(decorator, decorator, `\`${text}\` is not supported yet: Node calls this decorator when \`${owner}\` is defined, which ${effect.what}, ${DECORATOR_TAIL}`);
+        else report(decorator, decorator, `\`${text}\` is not supported yet: Node computes and applies this decorator of a package when \`${owner}\` is defined, which ${effect.what}, ${PACKAGE_DECORATOR_TAIL}`);
       }
     }
   };
-  // Whether a statement of a static block has an effect.
-  const hasStatementEffect = (statement) =>
-    ts.isVariableStatement(statement) ? statement.declarationList.declarations.some((d) => d.initializer && moduleEffect(checker, program, d.initializer)) : moduleStatementKind(statement) !== null;
   for (const file of filesNodeLoads(project)) {
     if (/\.json$/i.test(file.fileName)) continue;
     if (file !== project.entryFile) visitStatements(file.statements);
@@ -5066,7 +5073,7 @@ function moduleStatementKind(statement) {
       return `the call \`${firstLineOf(callee)}()\``;
     }
     if (ts.isAwaitExpression(expression)) return `the \`await\` of \`${firstLineOf(expression.expression)}\``;
-    if (ts.isBinaryExpression(expression) && ASSIGNMENT.has(expression.operatorToken.kind)) return `the assignment to \`${firstLineOf(expression.left)}\``;
+    if (ts.isBinaryExpression(expression) && isAssignmentOperator(expression.operatorToken.kind)) return `the assignment to \`${firstLineOf(expression.left)}\``;
     if ((ts.isPrefixUnaryExpression(expression) || ts.isPostfixUnaryExpression(expression)) && UPDATE.has(expression.operator)) return `the update of \`${firstLineOf(expression.operand)}\``;
     if (ts.isDeleteExpression(expression)) return `the \`delete\` of \`${firstLineOf(expression.expression)}\``;
     if (ts.isNewExpression(expression)) return `\`new ${firstLineOf(expression.expression)}()\``;
@@ -5091,238 +5098,1015 @@ function moduleStatementKind(statement) {
 /** `process` methods that only read the process's state. */
 const PROCESS_READS = new Set(['cwd', 'uptime', 'hrtime', 'memoryUsage', 'cpuUsage', 'resourceUsage', 'getuid', 'geteuid', 'getgid', 'getegid', 'getgroups', 'availableMemory', 'constrainedMemory']);
 
+/** How deep load-time code follows the application's functions (deeper: the call is an effect). */
+const FOLLOW_DEPTH = 4;
+
+/** Array methods whose callback gets an element as its first parameter (`reduce`: second). */
+const ELEMENT_PARAMETER = new Map([
+  ...['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'some'].map((name) => [`Array.prototype.${name}`, [0]]),
+  ['Array.prototype.reduce', [1]],
+  ['Array.prototype.reduceRight', [1]],
+  ['Array.prototype.sort', [0, 1]],
+  ['Array.prototype.toSorted', [0, 1]],
+]);
+
+/** The `what` of code the pure grammar does not hold ([`LoadTime`]). */
+const UNKNOWN = (text) => `evaluates \`${text}\` (the binary cannot tell that this has no effect)`;
+const UNKNOWN_CALL = (text) => `calls \`${text}()\` (the binary cannot tell that this has no effect)`;
+
+/** Array methods that do not change the array (nor call anything but the callbacks they get). */
+const READ_METHODS = new Set(['at', 'concat', 'entries', 'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flat', 'flatMap', 'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'slice', 'some', 'toReversed', 'toSorted', 'toSpliced', 'values', 'with']);
+
+/** Whether `node` is assigned, updated or deleted where it is (a destructuring assignment's target too). */
+function isWritten(node) {
+  let target = node;
+  for (;;) {
+    while (target.parent && (ts.isParenthesizedExpression(target.parent) || ts.isNonNullExpression(target.parent))) target = target.parent;
+    const parent = target.parent;
+    if (!parent) return false;
+    if (ts.isBinaryExpression(parent) && isAssignmentOperator(parent.operatorToken.kind)) return parent.left === target;
+    if (ts.isDeleteExpression(parent) || ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) && (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken))) return true;
+    if ((ts.isForOfStatement(parent) || ts.isForInStatement(parent)) && parent.initializer === target) return true;
+    // Up through a pattern that may be a destructuring assignment's left side.
+    if (ts.isArrayLiteralExpression(parent) || ts.isObjectLiteralExpression(parent) || ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent) || (ts.isPropertyAssignment(parent) && parent.initializer === target) || ts.isShorthandPropertyAssignment(parent)) {
+      target = parent;
+      continue;
+    }
+    return false;
+  }
+}
+
+/** Whether `declaration` is declared inside a function (or a `static {}` block), not at a module's top level. */
+function isInFunction(declaration) {
+  return Boolean(ts.findAncestor(declaration.parent, (n) => ts.isFunctionLike(n) || ts.isClassStaticBlockDeclaration(n)));
+}
+
+/** A package's module specifier (`lodash`, `@nestjs/common`), not a relative or absolute path. */
+function isBareSpecifier(specifier) {
+  return !/^[./]/.test(specifier) && !/^[a-z]:[\\/]/i.test(specifier);
+}
+
+/** [`classesDefinedOnLoad`] of each file, by file. */
+const definedOnLoadCache = new WeakMap();
+
+/** Whether `kind` is an assignment operator (`=`, `+=`, `*=`, `|=`, `||=`, `??=`, ...). */
+function isAssignmentOperator(kind) {
+  return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
+}
+
+const LOGICAL_ASSIGNMENT = new Set([ts.SyntaxKind.BarBarEqualsToken, ts.SyntaxKind.AmpersandAmpersandEqualsToken, ts.SyntaxKind.QuestionQuestionEqualsToken]);
+
+/** Whether a variable statement declares with `using` or `await using`. */
+function isUsing(declarationList) {
+  const flags = declarationList.flags & ts.NodeFlags.BlockScoped;
+  return flags === ts.NodeFlags.Using || flags === ts.NodeFlags.AwaitUsing;
+}
+
 /**
- * The first effect of computing `expression` when its file loads, without entering the
- * functions it only makes (arrows, function expressions, the methods, getters and setters
- * of object literals: their bodies run when called) nor the classes it defines
- * ([`classesDefinedOnLoad`] visits what runs of those): `{ at, what }` (`what` completes
- * "which ..."), or null. Effects: a call of a function, method or class of the
- * application (a tagged template's tag too), `console.*`, a call on Nest's `Logger`,
- * `process.*` (but its reads), a function called where it is written, a built-in that is
- * not pure at load time (builtins.mjs `isLoadTimePure`, `LOAD_TIME_MUTATES`: `list.push()`,
- * `Object.assign(defaults, ..)`), an assignment, `++`/`--` or `delete`. The functions a
- * pure built-in calls before it returns (`[1, 2].map((n) => ..)`) are load-time code;
- * there an assignment to their own variables, or to the properties of a value they just
- * made, is not an effect. With `entered`, `expression` is the body of those functions
- * (a decorator's, [`decoratorEffect`]); with `follow(fn)`, a call of the application's
- * function has the effect `follow` finds in it ([`calledFunction`], [`followingCalls`])
- * instead of being one.
+ * Code Node runs while a file loads or a class is defined and the binary does not run (an
+ * unread module-level value or static field, a `static {}` block, a decorator, an
+ * `extends` expression, a computed name, an enum member): DEFAULT-DENY. It has no effect
+ * only when every node of it is in this pure grammar; anything else is an effect (`{ at,
+ * what }`, `what` completing "which ..."), named when there is a specific reason and
+ * otherwise "evaluates `x` (the binary cannot tell that this has no effect)":
+ *
+ * - literals, templates of pure parts, reads of bindings and properties (a getter is a
+ *   Known difference), object and array literals of pure parts (spreading runs an
+ *   iterator: a Known difference), `typeof`, `void`, unary, binary (not assignment) and
+ *   conditional operators of pure operands (implicit conversions: a Known difference);
+ * - functions and classes that are only defined (their bodies run when called; what runs
+ *   of a class when it is defined is checked where the class is, [`classesDefinedOnLoad`],
+ *   or here for a class that followed code defines);
+ * - a call or `new` whose callee, resolved by its symbol through aliases, destructuring,
+ *   object literals, element access, conditionals and the arguments a followed function
+ *   was given, is a built-in pure at load time (builtins.mjs `isLoadTimePure`; one that
+ *   changes its receiver or argument only on a value the computation just made; the
+ *   functions it calls with the computation's callbacks are load-time code), a package's
+ *   function (a Known difference: a package's code is not followed), or, with `follow`,
+ *   a function or class of the application whose code is pure by this grammar (to a depth
+ *   of [`FOLLOW_DEPTH`]); without `follow` (module-level values and static fields: the
+ *   binary computes only those that translated code reads) every such call is an effect;
+ * - in followed code: the statements that only run such expressions (declarations,
+ *   `if`, loops, `switch`, `try`, `return`, blocks), an assignment to the function's own
+ *   variables or to a value it just made (`this` in a constructor it follows).
+ *
+ * Effects: every assignment operator, `++`/`--` and `delete` of anything else, `await`,
+ * `yield`, `using`, `throw`, `import()`, `console.*`, Nest's `Logger`, `process.*` but its
+ * reads, a call of a value the binary cannot resolve, and every other form. Decorators
+ * ([`LoadTime.decorator`]) are applied: the value a decorator expression gives is called,
+ * through `applyDecorators()` too.
  */
-function moduleEffect(checker, program, expression, { entered: start = [], follow = null } = {}) {
-  let found = null;
-  const fromApp = (declaration) => declaration && !isFromPackage(declaration) && !declaration.getSourceFile().isDeclarationFile && !isAmbient(declaration);
-  // Functions a pure built-in calls now (their parameters and variables are theirs).
-  const entered = [...start];
-  const declarationOf = (node) => {
-    const symbol = ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : null;
+class LoadTime {
+  constructor(checker, program, { follow = false } = {}) {
+    this.checker = checker;
+    this.program = program;
+    this.follow = follow;
+    // Entered functions: { fn, bindings: Map<parameter, { nodes, rest, each }>, thisFresh }.
+    this.frames = [];
+    this.followed = new Map();
+    this.depth = 0;
+  }
+
+  /** Whether `declaration` is the application's code (not a package's, a `.d.ts` or `declare`). */
+  fromApp(declaration) {
+    return Boolean(declaration) && !isFromPackage(declaration) && !declaration.getSourceFile().isDeclarationFile && !isAmbient(declaration);
+  }
+
+  /**
+   * Whether `declaration` is a package's: in `node_modules` or a `.d.ts` (a workspace
+   * library's build), but not the language's or Node's (`@types/node`).
+   */
+  fromPackage(declaration) {
+    return Boolean(declaration) && (isFromPackage(declaration) || declaration.getSourceFile().isDeclarationFile) && !isBuiltinDeclaration(this.program, declaration);
+  }
+
+  /**
+   * Whether `identifier` names a package's value: declared by a package, imported from a
+   * package TypeScript has no types for (`import { x } from 'untyped'`), or a `const` holding
+   * `require('package')`.
+   */
+  isPackageValue(identifier) {
+    if (!identifier || !ts.isIdentifier(identifier)) return false;
+    if (this.fromPackage(this.declarationOf(identifier))) return true;
+    const local = this.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+    const imported = local && ts.findAncestor(local, (n) => ts.isImportDeclaration(n) || ts.isImportEqualsDeclaration(n) || ts.isSourceFile(n));
+    const specifier = imported && ts.isImportDeclaration(imported) ? imported.moduleSpecifier : imported && ts.isImportEqualsDeclaration(imported) && ts.isExternalModuleReference(imported.moduleReference) ? imported.moduleReference.expression : null;
+    if (specifier && ts.isStringLiteralLike(specifier) && !this.declarationOf(identifier)) return isBareSpecifier(specifier.text);
+    const declaration = this.declarationOf(identifier);
+    if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && declaration.parent.flags & ts.NodeFlags.Const && this.fromApp(declaration)) {
+      const value = unwrap(declaration.initializer);
+      return this.isRequire(value) && isBareSpecifier(value.arguments[0].text);
+    }
+    return false;
+  }
+
+  /** `require('x')` of CommonJS's global `require`, with a string literal. */
+  isRequire(node) {
+    if (!ts.isCallExpression(node) || node.arguments.length !== 1 || !ts.isStringLiteralLike(node.arguments[0])) return false;
+    const callee = unwrap(node.expression);
+    return ts.isIdentifier(callee) && callee.text === 'require' && this.isGlobal(callee, 'require');
+  }
+
+  /** The declaration an identifier refers to, through imports and re-exports. */
+  declarationOf(identifier) {
+    const parent = identifier.parent;
+    let symbol = parent && ts.isShorthandPropertyAssignment(parent) && parent.name === identifier ? this.checker.getShorthandAssignmentValueSymbol(parent) : this.checker.getSymbolAtLocation(identifier);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
     return symbol?.valueDeclaration ?? symbol?.declarations?.[0] ?? null;
-  };
-  const isLocal = (declaration) => Boolean(declaration) && entered.some((fn) => declaration.getSourceFile() === fn.getSourceFile() && declaration.pos >= fn.pos && declaration.end <= fn.end);
-  // Whether `node` is a value the computation just made (so changing it changes nothing else).
-  const fresh = (node) => {
+  }
+
+  /** Whether `declaration` belongs to a function this code entered (its variables and parameters). */
+  isLocal(declaration) {
+    return Boolean(declaration) && this.frames.some(({ fn }) => declaration.getSourceFile() === fn.getSourceFile() && declaration.pos >= fn.pos && declaration.end <= fn.end);
+  }
+
+  /** What a parameter of an entered function was given, or null. */
+  bound(parameter) {
+    for (let i = this.frames.length - 1; i >= 0; i--) {
+      const found = this.frames[i].bindings?.get(parameter);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  /** Whether `this` is an object the computation just made (a constructor it follows). */
+  thisIsFresh() {
+    for (let i = this.frames.length - 1; i >= 0; i--) {
+      if (!ts.isArrowFunction(this.frames[i].fn)) return Boolean(this.frames[i].thisFresh);
+    }
+    return false;
+  }
+
+  /** Whether `node` is a value the computation just made (so changing it changes nothing else). */
+  fresh(node, depth = 0) {
     node = unwrap(node);
-    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateExpression(node) || ts.isStringLiteralLike(node)) return true;
-    if (ts.isNewExpression(node)) return Boolean(loadTimeBuiltin(checker, program, node) && isLoadTimePure(loadTimeBuiltin(checker, program, node).id));
+    if (depth > 8) return false;
+    // An object literal with a setter or a prototype runs code when a property is assigned.
+    if (ts.isObjectLiteralExpression(node)) return !node.properties.some((p) => ts.isSetAccessorDeclaration(p) || (p.name && !ts.isComputedPropertyName(p.name) && p.name.text === '__proto__'));
+    if (ts.isArrayLiteralExpression(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateExpression(node) || ts.isStringLiteralLike(node)) return true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return this.thisIsFresh();
+    if (ts.isNewExpression(node)) {
+      const builtin = loadTimeBuiltin(this.checker, this.program, node);
+      return Boolean(builtin && isLoadTimePure(builtin.id));
+    }
     if (ts.isCallExpression(node)) {
-      const builtin = loadTimeBuiltin(checker, program, node);
+      const builtin = loadTimeBuiltin(this.checker, this.program, node);
       if (!builtin) return false;
-      if (LOAD_TIME_MUTATES.get(builtin.id) === 'argument') return node.arguments.length > 0 && fresh(node.arguments[0]);
+      if (LOAD_TIME_MUTATES.get(builtin.id) === 'argument') return node.arguments.length > 0 && this.fresh(node.arguments[0], depth + 1);
       return LOAD_TIME_FRESH.has(builtin.id);
     }
     if (ts.isIdentifier(node)) {
-      const declaration = declarationOf(node);
-      if (!isLocal(declaration)) return false;
-      if (ts.isVariableDeclaration(declaration)) return Boolean(declaration.initializer) && ts.isVariableDeclarationList(declaration.parent) && fresh(declaration.initializer);
-      // The accumulator of `reduce((acc, x) => .., {})`.
-      if (ts.isParameter(declaration) && declaration.parent.parameters[0] === declaration) {
-        const call = callOfArgument(declaration.parent);
-        const builtin = call && loadTimeBuiltin(checker, program, call);
-        return Boolean(builtin && /^Array\.prototype\.reduce(Right)?$/.test(builtin.id) && call.arguments.length > 1 && fresh(call.arguments[1]));
+      const declaration = this.declarationOf(node);
+      if (!this.isLocal(declaration)) return false;
+      if (ts.isVariableDeclaration(declaration)) return Boolean(declaration.initializer) && ts.isIdentifier(declaration.name) && this.fresh(declaration.initializer, depth + 1);
+      if (ts.isParameter(declaration)) {
+        const bound = this.bound(declaration);
+        if (bound?.fresh) return true;
+        return Boolean(bound && !bound.rest && !bound.each && bound.nodes.length === 1 && this.fresh(bound.nodes[0], depth + 1));
       }
     }
     return false;
-  };
-  // Whether changing `target` (`x`, `x.y`, `x[0]`) stays inside a function a built-in calls now.
-  const stays = (target) => {
+  }
+
+  /** Whether changing `target` (`x`, `x.y`, `x[0]`, a destructuring pattern) changes only what the computation owns. */
+  stays(target) {
     target = unwrap(target);
-    if (ts.isIdentifier(target)) return isLocal(declarationOf(target));
+    if (ts.isIdentifier(target)) return this.isLocal(this.declarationOf(target));
+    if (ts.isArrayLiteralExpression(target)) return target.elements.every((e) => ts.isOmittedExpression(e) || this.stays(ts.isSpreadElement(e) ? e.expression : e));
+    if (ts.isObjectLiteralExpression(target)) {
+      return target.properties.every((p) =>
+        ts.isShorthandPropertyAssignment(p) ? this.stays(p.name) : ts.isPropertyAssignment(p) ? this.stays(p.initializer) : ts.isSpreadAssignment(p) ? this.stays(p.expression) : false,
+      );
+    }
+    if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) return this.stays(target.left);
     let base = target;
     while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base)) base = unwrap(base.expression);
-    return base !== target && ts.isIdentifier(base) && fresh(base);
-  };
-  const visit = (node) => {
-    if (found || ts.isClassLike(node)) return;
-    if (ts.isFunctionLike(node) && !((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isCalledInPlace(node))) {
-      // Only made: its body runs when it is called, its computed name (`[key()]() {}`) now.
-      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
-      return;
-    }
-    if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
-      const callee = unwrap(ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
-      const called = follow && ts.isCallExpression(node) ? calledFunction(checker, callee) : null;
-      if (called) {
-        const inner = called.fn && follow(called.fn, callee, called.results);
-        if (inner) {
-          found = { at: node, what: inner.what };
-          return;
-        }
-        ts.forEachChild(node, visit);
-        return;
-      }
-      const what = calleeEffect(checker, program, node, callee, fromApp, fresh);
-      if (what) {
-        found = { at: node, what };
-        return;
-      }
-      const builtin = ts.isCallExpression(node) ? loadTimeBuiltin(checker, program, node) : null;
-      if (builtin && LOAD_TIME_CALLS.has(builtin.id)) {
-        for (const argument of node.arguments) {
-          const fn = unwrap(argument);
-          if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
-            entered.push(fn);
-            ts.forEachChild(fn, visit);
-            entered.pop();
-          } else if (ts.isIdentifier(fn) || ts.isPropertyAccessExpression(fn)) {
-            const declaration = resolveSymbol(checker, fn)?.declarations?.[0];
-            if (fromApp(declaration) && (ts.isFunctionLike(declaration) || (ts.isVariableDeclaration(declaration) && declaration.initializer && ts.isFunctionLike(unwrap(declaration.initializer))))) {
-              found = { at: argument, what: `calls \`${firstLineOf(fn)}()\` of the application (through \`${firstLineOf(callee)}()\`)` };
-            }
-          }
-          if (found) return;
-        }
-      }
-    }
-    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind) && !stays(node.left)) {
-      found = { at: node, what: `assigns \`${firstLineOf(node.left)}\`` };
-      return;
-    }
-    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && UPDATE.has(node.operator) && !stays(node.operand)) {
-      found = { at: node, what: `updates \`${firstLineOf(node.operand)}\`` };
-      return;
-    }
-    if (ts.isDeleteExpression(node) && !stays(node.expression)) {
-      found = { at: node, what: `deletes \`${firstLineOf(node.expression)}\`` };
-      return;
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(expression);
-  return found;
-}
-
-/** The call whose argument `fn` is (`list.reduce(fn, ..)`), or null. */
-function callOfArgument(fn) {
-  let node = fn;
-  while (node.parent && ts.isParenthesizedExpression(node.parent)) node = node.parent;
-  return node.parent && ts.isCallExpression(node.parent) && node.parent.arguments.includes(node) ? node.parent : null;
-}
-
-/**
- * The function of the application `callee` calls, with a body: a function declaration, a
- * method, or the arrow or function expression a variable holds; null otherwise.
- */
-function appFunctionOf(checker, callee) {
-  if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return null;
-  const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
-  if (!declaration || isFromPackage(declaration) || declaration.getSourceFile().isDeclarationFile || isAmbient(declaration)) return null;
-  if ((ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) && declaration.body) return declaration;
-  const value = ts.isVariableDeclaration(declaration) && declaration.initializer ? unwrap(declaration.initializer) : null;
-  return value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) ? value : null;
-}
-
-/**
- * What a call of `callee` in followed code ([`followingCalls`]) runs of the application:
- * `{ fn, results: 0 }` for the application's function `fn`, `{ fn, results: 1 }` for the
- * function such a function returns (`make()(target)`, `const d = make(); d(target)`),
- * `{ fn: null }` for the function a package's call returned (`Transform(fn)(target, key)`:
- * the package's code), null for anything else.
- */
-function calledFunction(checker, callee) {
-  const fn = appFunctionOf(checker, callee);
-  if (fn) return { fn, results: 0 };
-  let made = ts.isCallExpression(callee) ? callee : null;
-  if (!made && ts.isIdentifier(callee)) {
-    const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
-    const value = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer ? unwrap(declaration.initializer) : null;
-    if (value && ts.isCallExpression(value) && declaration.parent.flags & ts.NodeFlags.Const) made = value;
+    return base !== target && (ts.isIdentifier(base) || base.kind === ts.SyntaxKind.ThisKeyword) && this.fresh(base);
   }
-  if (!made) return null;
-  const maker = unwrap(made.expression);
-  const factory = appFunctionOf(checker, maker);
-  if (factory) return { fn: factory, results: 1 };
-  const declaration = ts.isIdentifier(maker) || ts.isPropertyAccessExpression(maker) ? resolveSymbol(checker, maker)?.declarations?.[0] : null;
-  return declaration && isFromPackage(declaration) ? { fn: null } : null;
-}
 
-/**
- * A `follow` for [`moduleEffect`] that looks into the application's functions a
- * computation calls (to a depth of 4, then the call itself counts) instead of counting
- * every such call: what runs when a class or `enum` is defined. `follow(fn, name, results)`
- * is the first effect of calling `fn` now and, `results` (0 or 1) times, the function it
- * returns (`return (target) => { .. }`, an arrow's body, a local function, another
- * factory's result).
- */
-function followingCalls(checker, program) {
-  const seen = [new Set(), new Set()];
-  const callEffect = (fn, results, depth, name) => {
-    if (seen[results].has(fn)) return null;
-    if (depth > 4) return { what: `calls \`${firstLineOf(name)}()\` of the application` };
-    seen[results].add(fn);
-    const effect = moduleEffect(checker, program, fn.body, { entered: [fn], follow: (inner, innerName, innerResults) => callEffect(inner, innerResults, depth + 1, innerName) });
-    if (effect || results === 0) return effect;
-    const returned = [];
-    if (!ts.isBlock(fn.body)) returned.push(unwrap(fn.body));
-    else {
-      const visit = (node) => {
-        if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
-        if (ts.isReturnStatement(node) && node.expression) returned.push(unwrap(node.expression));
-        ts.forEachChild(node, visit);
-      };
-      fn.body.statements.forEach(visit);
+  /** The classes [`classesDefinedOnLoad`] finds in `file` (checked where they are). */
+  definedOnLoad(cls) {
+    const file = cls.getSourceFile();
+    if (!definedOnLoadCache.has(file)) definedOnLoadCache.set(file, new Set(classesDefinedOnLoad(file)));
+    return definedOnLoadCache.get(file).has(cls);
+  }
+
+  /** The first effect of evaluating `expression`, or null. */
+  expr(expression) {
+    const node = unwrap(expression);
+    switch (node.kind) {
+      case ts.SyntaxKind.NumericLiteral:
+      case ts.SyntaxKind.BigIntLiteral:
+      case ts.SyntaxKind.StringLiteral:
+      case ts.SyntaxKind.NoSubstitutionTemplateLiteral:
+      case ts.SyntaxKind.RegularExpressionLiteral:
+      case ts.SyntaxKind.TrueKeyword:
+      case ts.SyntaxKind.FalseKeyword:
+      case ts.SyntaxKind.NullKeyword:
+      case ts.SyntaxKind.ThisKeyword:
+      case ts.SyntaxKind.SuperKeyword:
+      case ts.SyntaxKind.Identifier:
+      case ts.SyntaxKind.PrivateIdentifier:
+      case ts.SyntaxKind.OmittedExpression:
+      case ts.SyntaxKind.MetaProperty:
+        return null;
+      default:
+        break;
     }
-    for (const value of returned) {
-      const called = ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? { fn: value, results: 0 } : ts.isIdentifier(value) ? (appFunctionOf(checker, value) ? { fn: appFunctionOf(checker, value), results: 0 } : null) : ts.isCallExpression(value) ? calledFunction(checker, unwrap(value.expression)) : null;
-      // `return make()`: what `make()` returns is the returned function.
-      const next = called?.fn && (ts.isCallExpression(value) ? { fn: called.fn, results: called.results + 1 } : called);
-      const effect = next && next.results <= 1 && callEffect(next.fn, next.results, depth + 1, ts.isCallExpression(value) ? unwrap(value.expression) : name);
+    if (ts.isTemplateExpression(node)) return this.first(node.templateSpans.map((span) => span.expression));
+    if (ts.isPropertyAccessExpression(node)) return this.expr(node.expression);
+    if (ts.isElementAccessExpression(node)) return this.expr(node.expression) || this.expr(node.argumentExpression);
+    if (ts.isExpressionWithTypeArguments(node)) return this.expr(node.expression);
+    if (ts.isObjectLiteralExpression(node)) {
+      for (const property of node.properties) {
+        const effect =
+          (property.name && ts.isComputedPropertyName(property.name) ? this.expr(property.name.expression) : null) ||
+          (ts.isPropertyAssignment(property) ? this.expr(property.initializer) : ts.isSpreadAssignment(property) ? this.expr(property.expression) : null);
+        if (effect) return effect;
+      }
+      return null;
+    }
+    if (ts.isArrayLiteralExpression(node)) return this.first(node.elements);
+    if (ts.isSpreadElement(node)) return this.expr(node.expression);
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) return null;
+    if (ts.isClassExpression(node)) return this.definedOnLoad(node) ? null : this.classDefinition(node);
+    if (ts.isTypeOfExpression(node) || ts.isVoidExpression(node)) return this.expr(node.expression);
+    if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
+      if ((node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && !this.stays(node.operand)) return { at: node, what: `updates \`${firstLineOf(node.operand)}\`` };
+      return this.expr(node.operand);
+    }
+    if (ts.isDeleteExpression(node)) {
+      if (!this.stays(node.expression)) return { at: node, what: `deletes \`${firstLineOf(node.expression)}\`` };
+      return this.expr(node.expression);
+    }
+    if (ts.isAwaitExpression(node)) return { at: node, what: `waits for \`${firstLineOf(node.expression)}\` (\`await\`)` };
+    if (ts.isYieldExpression(node)) return { at: node, what: `yields (\`${firstLineOf(node)}\`)` };
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind;
+      if (isAssignmentOperator(operator)) {
+        if (!this.stays(node.left)) {
+          const left = firstLineOf(node.left);
+          return { at: node, what: LOGICAL_ASSIGNMENT.has(operator) ? `can assign \`${left}\` (\`${ts.tokenToString(operator)}\`)` : `assigns \`${left}\`` };
+        }
+        return this.pattern(node.left) || this.expr(node.right);
+      }
+      return this.expr(node.left) || this.expr(node.right);
+    }
+    if (ts.isConditionalExpression(node)) return this.expr(node.condition) || this.expr(node.whenTrue) || this.expr(node.whenFalse);
+    if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) return this.call(node);
+    return { at: node, what: UNKNOWN(firstLineOf(node)) };
+  }
+
+  /** The first effect of `nodes`, in order. */
+  first(nodes) {
+    for (const node of nodes) {
+      const effect = this.expr(node);
       if (effect) return effect;
     }
     return null;
+  }
+
+  /** What an assignment's pattern evaluates besides its targets (element keys, defaults). */
+  pattern(target) {
+    target = unwrap(target);
+    if (ts.isElementAccessExpression(target)) return this.expr(target.expression) || this.expr(target.argumentExpression);
+    if (ts.isPropertyAccessExpression(target)) return this.expr(target.expression);
+    if (ts.isArrayLiteralExpression(target)) {
+      for (const element of target.elements) {
+        const effect = ts.isOmittedExpression(element) ? null : this.pattern(ts.isSpreadElement(element) ? element.expression : element);
+        if (effect) return effect;
+      }
+      return null;
+    }
+    if (ts.isObjectLiteralExpression(target)) {
+      for (const property of target.properties) {
+        const effect =
+          (property.name && ts.isComputedPropertyName(property.name) ? this.expr(property.name.expression) : null) ||
+          (ts.isPropertyAssignment(property) ? this.pattern(property.initializer) : ts.isShorthandPropertyAssignment(property) && property.objectAssignmentInitializer ? this.expr(property.objectAssignmentInitializer) : ts.isSpreadAssignment(property) ? this.pattern(property.expression) : null);
+        if (effect) return effect;
+      }
+      return null;
+    }
+    if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) return this.pattern(target.left) || this.expr(target.right);
+    return null;
+  }
+
+  /** The first effect of a call, `new` or tagged template. */
+  call(node) {
+    const tagged = ts.isTaggedTemplateExpression(node);
+    if (!tagged && node.expression.kind === ts.SyntaxKind.ImportKeyword) return { at: node, what: 'calls `import()` (it loads a module and runs its code)' };
+    const callee = unwrap(tagged ? node.tag : node.expression);
+    const args = tagged ? (ts.isTemplateExpression(node.template) ? node.template.templateSpans.map((span) => span.expression) : []) : [...(node.arguments ?? [])];
+    const isNew = ts.isNewExpression(node);
+    if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) {
+      if (!this.follow) return { at: node, what: 'calls a function where it is written' };
+      const inner = this.first(args) || this.callFunction(callee, 0, args, 'the function written here');
+      return inner && { at: inner.at && !inner.followed ? inner.at : node, what: inner.what };
+    }
+    if (isNew && callee.kind === ts.SyntaxKind.ThisKeyword) return { at: node, what: 'creates `this` (an instance of the class)' };
+    if (!isNew && callee.kind === ts.SyntaxKind.SuperKeyword) {
+      const effect = this.first(args) || this.superCall(args);
+      return effect && { at: effect.followed ? node : effect.at ?? node, what: effect.what };
+    }
+    // What the callee itself computes (`a.b` of `a.b()`, `make()` of `make()()`).
+    const own = this.expr(callee);
+    if (own) return own;
+    const written = firstLineOf(callee);
+    const how = isNew ? 'new' : tagged ? 'tag' : 'call';
+    for (const item of this.values(callee)) {
+      const effect = this.invoke(item, 0, args, node, written, how);
+      if (effect) return { at: effect.followed || !effect.at ? node : effect.at, what: effect.what };
+    }
+    return this.first(args);
+  }
+
+  /**
+   * What `expression` evaluates to, followed through `const`s, destructuring, the
+   * properties of object literals, conditionals and the arguments a followed function was
+   * given: `{ node, declaration, text, receiver }` items (`node` an expression or a
+   * function or class declaration; `receiver` the object of a method).
+   */
+  values(expression, depth = 0) {
+    const node = unwrap(expression);
+    const text = firstLineOf(node);
+    if (depth > 12) return [{ node, text }];
+    if (ts.isConditionalExpression(node)) return [...this.values(node.whenTrue, depth + 1), ...this.values(node.whenFalse, depth + 1)];
+    if (ts.isBinaryExpression(node)) {
+      const operator = node.operatorToken.kind;
+      if (operator === ts.SyntaxKind.CommaToken) return this.values(node.right, depth + 1);
+      if ([ts.SyntaxKind.BarBarToken, ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.QuestionQuestionToken].includes(operator)) return [...this.values(node.left, depth + 1), ...this.values(node.right, depth + 1)];
+    }
+    if (ts.isIdentifier(node)) {
+      const declaration = this.declarationOf(node);
+      if (declaration && ts.isParameter(declaration)) {
+        const bound = this.bound(declaration);
+        if (bound && !bound.rest) return bound.nodes.flatMap((n) => this.values(n, depth + 1));
+        return [{ node, declaration, text }];
+      }
+      if (declaration && ts.isVariableDeclaration(declaration) && this.fromApp(declaration) && ts.isIdentifier(declaration.name) && declaration.initializer && declaration.parent.flags & ts.NodeFlags.Const) {
+        // A function's own object or array literal may have changed since (a module-level
+        // one changes at load time only by code that is refused itself).
+        const literal = unwrap(declaration.initializer);
+        const changed = (ts.isObjectLiteralExpression(literal) || ts.isArrayLiteralExpression(literal)) && isInFunction(declaration) && (({ pushed, other }) => other || pushed.length > 0)(this.changesOf(declaration));
+        if (!changed) return this.values(declaration.initializer, depth + 1);
+      }
+      if (declaration && ts.isBindingElement(declaration) && this.fromApp(declaration)) {
+        const members = this.bindingValues(declaration, depth + 1);
+        if (members) return members;
+      }
+      if (declaration && (ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration) || ts.isMethodDeclaration(declaration))) return [{ node: declaration, declaration, text }];
+      return [{ node, declaration, text }];
+    }
+    const key = ts.isPropertyAccessExpression(node) ? node.name.text : ts.isElementAccessExpression(node) && (ts.isStringLiteralLike(node.argumentExpression) || ts.isNumericLiteral(node.argumentExpression)) ? node.argumentExpression.text : null;
+    if (key !== null) {
+      const objects = this.values(node.expression, depth + 1);
+      if (objects.every((o) => o.node && (ts.isObjectLiteralExpression(o.node) || ts.isArrayLiteralExpression(o.node)))) {
+        const members = objects.map((o) => this.memberValues(o.node, key, depth + 1));
+        if (members.every(Boolean)) return members.flat();
+      }
+      const name = ts.isPropertyAccessExpression(node) ? node.name : node.argumentExpression;
+      let symbol = this.checker.getSymbolAtLocation(name);
+      if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+      const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0] ?? null;
+      // A class's method (an object literal's members are known only through the literal above).
+      if (declaration && this.fromApp(declaration)) {
+        if ((ts.isMethodDeclaration(declaration) && ts.isClassLike(declaration.parent)) || ts.isFunctionDeclaration(declaration)) return [{ node: declaration, declaration, text, receiver: node.expression }];
+        if (ts.isPropertyDeclaration(declaration) && declaration.initializer && isStaticMember(declaration) && ts.isFunctionLike(unwrap(declaration.initializer))) return [{ node: unwrap(declaration.initializer), declaration, text, receiver: node.expression }];
+      }
+      return [{ node, declaration, text, receiver: node.expression }];
+    }
+    return [{ node, text }];
+  }
+
+  /** The values of property `key` of an object or array literal, or null when it has no such member that is known. */
+  memberValues(literal, key, depth) {
+    if (ts.isArrayLiteralExpression(literal)) {
+      const index = Number(key);
+      if (!Number.isInteger(index) || literal.elements.slice(0, index + 1).some(ts.isSpreadElement)) return null;
+      const element = literal.elements[index];
+      return element && !ts.isOmittedExpression(element) ? this.values(element, depth) : null;
+    }
+    let found = null;
+    for (const property of literal.properties) {
+      if (ts.isSpreadAssignment(property)) {
+        found = null;
+        continue;
+      }
+      const name = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name) || ts.isNumericLiteral(property.name)) ? property.name.text : null;
+      if (name !== key) continue;
+      if (ts.isPropertyAssignment(property)) found = () => this.values(property.initializer, depth);
+      else if (ts.isShorthandPropertyAssignment(property)) found = () => this.values(property.name, depth);
+      else if (ts.isMethodDeclaration(property)) found = () => [{ node: property, declaration: property, text: key }];
+      else found = null;
+    }
+    return found ? found() : null;
+  }
+
+  /** What a binding of `const { a, b: { c } } = value` holds, or null when unknown. */
+  bindingValues(element, depth) {
+    const pattern = element.parent;
+    if (!ts.isObjectBindingPattern(pattern) || element.dotDotDotToken) return null;
+    const keyNode = element.propertyName ?? element.name;
+    const key = ts.isIdentifier(keyNode) || ts.isStringLiteralLike(keyNode) || ts.isNumericLiteral(keyNode) ? keyNode.text : null;
+    if (key === null) return null;
+    let objects;
+    const holder = pattern.parent;
+    if (ts.isVariableDeclaration(holder) && holder.initializer && holder.parent.flags & ts.NodeFlags.Const) objects = this.values(holder.initializer, depth);
+    else if (ts.isBindingElement(holder)) objects = this.bindingValues(holder, depth);
+    else return null;
+    if (!objects) return null;
+    const text = firstLineOf(element.name);
+    return objects.flatMap((object) => {
+      if (object.node && (ts.isObjectLiteralExpression(object.node) || ts.isArrayLiteralExpression(object.node))) return this.memberValues(object.node, key, depth) ?? [{ node: element.name, declaration: element, text }];
+      // A member of another value (`const { assign } = Object`): its declaration by type.
+      const type = object.node ? this.checker.getTypeAtLocation(object.node) : null;
+      const property = type ? this.checker.getPropertyOfType(type, key) : null;
+      const declaration = property?.valueDeclaration ?? property?.declarations?.[0] ?? null;
+      if (declaration && this.fromApp(declaration) && (ts.isMethodDeclaration(declaration) || (ts.isPropertyDeclaration(declaration) && isStaticMember(declaration) && declaration.initializer && ts.isFunctionLike(unwrap(declaration.initializer))))) {
+        return [{ node: ts.isMethodDeclaration(declaration) ? declaration : unwrap(declaration.initializer), declaration, text: `${object.text}.${key}`, receiver: object.node }];
+      }
+      return [{ node: null, declaration, text: `${object.text}.${key}`, receiver: object.node, root: object }];
+    });
+  }
+
+  /** The identifier a value item's property chain starts at (`console` of `console.log`), or null. */
+  rootOf(item) {
+    if (item.root) return this.rootOf(item.root);
+    let base = item.node;
+    if (!base) return null;
+    while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base) || ts.isCallExpression(base)) base = unwrap(base.expression);
+    return ts.isIdentifier(base) ? base : null;
+  }
+
+  /** Whether `identifier` is the global `name` (`console`, `process`), not a binding of the application. */
+  isGlobal(identifier, name) {
+    return Boolean(identifier) && identifier.text === name && (resolveSymbol(this.checker, identifier)?.declarations ?? []).every((d) => d.getSourceFile().isDeclarationFile);
+  }
+
+  /**
+   * The first effect of calling the value `item` (one of [`values`]) and then, `results`
+   * times, what that call returns (a decorator factory's decorator): `{ at, what,
+   * followed }` or null. `args` are the first call's arguments, `call` its node when it is
+   * a call of the source, `written` the callee as written, `how` `call`, `new` or `tag`.
+   */
+  invoke(item, results, args, call, written, how = 'call') {
+    const node = item.node;
+    const created = how === 'new';
+    const ofApp = how === 'tag' ? ' of the application (the tag of a template)' : ' of the application';
+    // A function or class of the application.
+    if (node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && this.fromApp(node)) {
+      if (!node.body) return { what: `calls \`${written}()\`${ofApp}` };
+      if (!this.follow) return { what: created ? `creates \`${written}\`${ofApp}` : `calls \`${written}()\`${ofApp}` };
+      return this.callFunction(node, results, args, written);
+    }
+    if (node && ts.isClassLike(node) && this.fromApp(node)) {
+      if (!created) return { what: UNKNOWN_CALL(written) };
+      if (!this.follow) return { what: `creates \`${written}\` of the application` };
+      return this.construct(node, args, written) || (results > 0 ? { what: UNKNOWN_CALL(written) } : null);
+    }
+    // The value a call returned (`make()(target)`, `const d = make(); d()`).
+    if (node && ts.isCallExpression(node) && node !== call) return this.invokeMade(node, results + 1, written);
+    const root = this.rootOf(item);
+    const signature = call && results === 0 ? this.checker.getResolvedSignature(call)?.getDeclaration() : null;
+    if (this.isGlobal(root, 'console')) return { what: `calls \`${item.text}()\`` };
+    if (this.isGlobal(root, 'process') && !(signature && this.program.isSourceFileDefaultLibrary(signature.getSourceFile()))) {
+      let first = item.node;
+      while (first && ts.isPropertyAccessExpression(unwrap(first.expression))) first = unwrap(first.expression);
+      if (first && ts.isPropertyAccessExpression(first) && PROCESS_READS.has(first.name.text) && results === 0) return null;
+      return { what: `calls \`${item.text}()\`` };
+    }
+    if (item.receiver && !created) {
+      const receiver = unwrap(item.receiver);
+      const type = this.checker.getTypeAtLocation(receiver);
+      const loggerType = type && type.getSymbol()?.name === 'Logger' && (type.getSymbol()?.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/common/'));
+      if (isNestLogger(this.checker, receiver) || loggerType) return { what: `calls \`${item.text}()\` of Nest's \`Logger\`` };
+    }
+    // A function the code was given that nothing above resolved.
+    if (item.declaration && ts.isParameter(item.declaration)) {
+      const type = this.checker.getTypeAtLocation(item.declaration.name);
+      const typeDeclarations = [type?.aliasSymbol, type?.getSymbol()].flatMap((s) => s?.declarations ?? []);
+      if (results === 0 && typeDeclarations.length > 0 && typeDeclarations.some((d) => this.fromPackage(d))) return null;
+      return { what: UNKNOWN_CALL(written) };
+    }
+    // `require('x')`: a package's code (a Known difference) or a JSON file; else it runs a file.
+    if (node && ts.isIdentifier(node) && node.text === 'require' && call && !created && this.isGlobal(node, 'require')) {
+      const specifier = args[0] && ts.isStringLiteralLike(args[0]) ? args[0].text : null;
+      if (specifier && (/\.json$/i.test(specifier) || isBareSpecifier(specifier))) return null;
+      return { what: 'calls `require()` (it loads a module and runs its code)' };
+    }
+    // A built-in of JavaScript or Node.
+    const builtin = signature && results === 0 ? loadTimeBuiltin(this.checker, this.program, call) : null;
+    const byValue = !builtin && results === 0 && item.declaration && isBuiltinDeclaration(this.program, item.declaration) ? loadTimeBuiltinOf(this.program, item.declaration) : null;
+    if (builtin || byValue) return this.builtin((builtin ?? byValue).id, item, args, call, created);
+    // A package's function, class or the value of one (a Known difference: not followed).
+    if (this.fromPackage(item.declaration) || (signature && this.fromPackage(signature) && !(item.declaration && this.fromApp(item.declaration))) || this.isPackageValue(root)) {
+      return null;
+    }
+    if (item.declaration && this.fromApp(item.declaration)) return { what: created ? `creates \`${written}\` of the application` : `calls \`${written}()\`${ofApp}` };
+    return { what: created ? `creates \`${written}\` (the binary cannot tell that this has no effect)` : UNKNOWN_CALL(written) };
+  }
+
+  /** The first effect of calling, `results` times over, what the call `made` returned. */
+  invokeMade(made, results, written) {
+    const maker = unwrap(made.expression);
+    if (results > 6) return { what: UNKNOWN_CALL(written) };
+    if (ts.isArrowFunction(maker) || ts.isFunctionExpression(maker)) return this.follow ? this.callFunction(maker, results, [...made.arguments], written) : { what: `calls \`${written}()\` of the application` };
+    for (const item of this.values(maker)) {
+      const node = item.node;
+      if (node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && this.fromApp(node)) {
+        if (!node.body || !this.follow) return { what: `calls \`${written}()\` of the application` };
+        const effect = this.callFunction(node, results, [...made.arguments], written);
+        if (effect) return effect;
+        continue;
+      }
+      if (node && ts.isCallExpression(node)) {
+        const effect = this.invokeMade(node, results + 1, written);
+        if (effect) return effect;
+        continue;
+      }
+      const declaration = item.declaration;
+      const signature = this.checker.getResolvedSignature(made)?.getDeclaration();
+      const root = this.rootOf(item) ?? (ts.isIdentifier(maker) ? maker : null);
+      const ofPackage = this.fromPackage(declaration) || (signature && this.fromPackage(signature)) || this.isPackageValue(root) || (this.isRequire(made) && isBareSpecifier(made.arguments[0].text));
+      if (!ofPackage) return { what: UNKNOWN_CALL(written) };
+      // `applyDecorators(a, b)` returns a decorator that applies `a` and `b`.
+      if (this.follow && results === 1 && packageExport(this.checker, maker, ['@nestjs/common'])?.name === 'applyDecorators') {
+        for (const argument of made.arguments) {
+          // `applyDecorators(...(cond ? [A()] : []), B())`: the decorators of a spread array.
+          const applied = ts.isSpreadElement(argument) ? this.elementsOf(argument.expression) : [argument];
+          if (!applied) return { what: UNKNOWN(firstLineOf(argument)) };
+          for (const decorator of applied) {
+            const effect = this.apply(decorator, 0);
+            if (effect) return effect;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** The first effect of calling the value of `expression` (and `results` times what that returns). */
+  apply(expression, results) {
+    const written = firstLineOf(unwrap(expression));
+    for (const item of this.values(expression)) {
+      const effect = this.invoke(item, results, [], null, written);
+      if (effect) return effect;
+    }
+    return null;
+  }
+
+  /** The first effect of a built-in called with `args` (`call`: the call of the source, if any). */
+  builtin(id, item, args, call, created) {
+    const mutates = LOAD_TIME_MUTATES.get(id);
+    const changed = mutates === 'receiver' ? (item.receiver ?? null) : mutates === 'argument' ? (args[0] ?? null) : undefined;
+    if (!(changed === undefined ? isLoadTimePure(id) : changed !== null && this.fresh(changed))) return { what: created ? `creates \`${item.text}\`` : `calls \`${item.text}()\`` };
+    if (!LOAD_TIME_CALLS.has(id) || !call) return null;
+    // The functions it calls before it returns are load-time code.
+    const elements = ELEMENT_PARAMETER.has(id) && item.receiver ? this.elementsOf(item.receiver) : id === 'Array.from' && args[0] ? this.elementsOf(args[0]) : null;
+    for (const argument of args) {
+      const fn = unwrap(argument);
+      if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
+        const bindings = new Map();
+        for (const index of ELEMENT_PARAMETER.get(id) ?? (id === 'Array.from' ? [0] : [])) {
+          const parameter = fn.parameters[index];
+          if (parameter && !parameter.dotDotDotToken) bindings.set(parameter, elements ? { nodes: elements, each: true } : { nodes: [], each: true, unknown: true });
+        }
+        // The accumulator of `reduce((acc, x) => .., {})`.
+        if (/^Array\.prototype\.reduce(Right)?$/.test(id) && fn.parameters[0] && args.length > 1 && this.fresh(args[1])) bindings.set(fn.parameters[0], { nodes: [], fresh: true });
+        for (const [parameter, binding] of bindings) if (binding.unknown) bindings.delete(parameter);
+        const effect = this.enter(fn, bindings);
+        if (effect) return effect;
+        continue;
+      }
+      if (ts.isSpreadElement(argument)) continue;
+      const type = this.checker.getTypeAtLocation(argument);
+      if (!type || type.getCallSignatures().length === 0) continue;
+      // A function passed by its name: called now, with the elements.
+      const through = ` (through \`${firstLineOf(unwrap(call.expression))}()\`)`;
+      for (const value of this.values(argument)) {
+        const effect = this.invoke(value, 0, [], null, firstLineOf(fn));
+        if (effect) return { at: argument, what: effect.followed ? effect.what : `${effect.what}${through}` };
+      }
+    }
+    return null;
+  }
+
+  /**
+   * The elements of an array a computation iterates, or null when they are not known: an
+   * array literal (written here, or a `const`'s that the function declaring it changes only
+   * with `push()`/`unshift()`, whose arguments are elements too), a rest parameter's
+   * arguments, what a function of the application returns, either side of a conditional.
+   */
+  elementsOf(expression, depth = 0) {
+    const node = unwrap(expression);
+    if (depth > 8) return null;
+    if (ts.isArrayLiteralExpression(node)) {
+      const elements = [];
+      for (const element of node.elements) {
+        if (ts.isOmittedExpression(element)) continue;
+        if (ts.isSpreadElement(element)) {
+          const inner = this.elementsOf(element.expression, depth + 1);
+          if (!inner) return null;
+          elements.push(...inner);
+        } else elements.push(element);
+      }
+      return elements;
+    }
+    if (ts.isConditionalExpression(node)) {
+      const [a, b] = [this.elementsOf(node.whenTrue, depth + 1), this.elementsOf(node.whenFalse, depth + 1)];
+      return a && b ? [...a, ...b] : null;
+    }
+    if (ts.isIdentifier(node)) {
+      const declaration = this.declarationOf(node);
+      if (declaration && ts.isParameter(declaration)) return this.bound(declaration)?.rest ? this.bound(declaration).nodes : null;
+      if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name) || !declaration.initializer || !(declaration.parent.flags & ts.NodeFlags.Const) || !this.fromApp(declaration)) return null;
+      const elements = this.elementsOf(declaration.initializer, depth + 1);
+      if (!elements || !isInFunction(declaration)) return elements;
+      const changes = this.changesOf(declaration);
+      return changes.other ? null : [...elements, ...changes.pushed];
+    }
+    if (ts.isCallExpression(node)) {
+      const fns = this.values(node.expression);
+      if (fns.length !== 1 || !fns[0].node || !(ts.isFunctionDeclaration(fns[0].node) || ts.isArrowFunction(fns[0].node) || ts.isFunctionExpression(fns[0].node)) || !this.fromApp(fns[0].node) || !fns[0].node.body) return null;
+      const elements = [];
+      for (const returned of returnedValues(fns[0].node)) {
+        const inner = this.elementsOf(returned, depth + 1);
+        if (!inner) return null;
+        elements.push(...inner);
+      }
+      return elements;
+    }
+    return null;
+  }
+
+  /**
+   * How the code of the function declaring the `const` changes the literal it holds:
+   * `{ pushed, other }` (`pushed`: what `push()`/`unshift()` add; `other`: any other use
+   * that may change it or hand it on: a member assignment, another method, an argument).
+   */
+  changesOf(declaration) {
+    const symbol = this.checker.getSymbolAtLocation(declaration.name);
+    let scope = declaration.parent;
+    while (scope && !ts.isFunctionLike(scope) && !ts.isSourceFile(scope) && !ts.isClassStaticBlockDeclaration(scope)) scope = scope.parent;
+    const pushed = [];
+    let other = false;
+    const visit = (node) => {
+      if (other) return;
+      if (ts.isIdentifier(node) && node !== declaration.name && this.checker.getSymbolAtLocation(node) === symbol) {
+        let use = node;
+        while (use.parent && (ts.isParenthesizedExpression(use.parent) || ts.isAsExpression(use.parent) || ts.isNonNullExpression(use.parent) || ts.isSatisfiesExpression(use.parent))) use = use.parent;
+        const parent = use.parent;
+        if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === use) {
+          const name = ts.isPropertyAccessExpression(parent) ? parent.name.text : null;
+          const outer = parent.parent;
+          if (ts.isCallExpression(outer) && outer.expression === parent) {
+            if ((name === 'push' || name === 'unshift') && !outer.arguments.some(ts.isSpreadElement)) pushed.push(...outer.arguments);
+            else if (!name || !READ_METHODS.has(name)) other = true;
+          } else if (isWritten(parent)) other = true;
+        } else if (!(ts.isSpreadElement(parent) || ts.isSpreadAssignment(parent) || ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === use) || ts.isTemplateSpan(parent) || (ts.isForOfStatement(parent) && parent.expression === use))) {
+          other = true;
+        }
+        return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    if (scope) visit(scope);
+    return { pushed, other };
+  }
+
+  /** The first effect of a callback a built-in calls now (its own variables are its own). */
+  enter(fn, bindings) {
+    this.frames.push({ fn, bindings });
+    try {
+      return this.parameters(fn) || (ts.isBlock(fn.body) ? this.statements(fn.body.statements) : this.expr(fn.body));
+    } finally {
+      this.frames.pop();
+    }
+  }
+
+  /** What `args` give the parameters of `fn`. */
+  bind(fn, args) {
+    const bindings = new Map();
+    for (const [index, parameter] of fn.parameters.entries()) {
+      if (args.slice(0, index + 1).some(ts.isSpreadElement)) break;
+      if (parameter.dotDotDotToken) {
+        if (!args.slice(index).some(ts.isSpreadElement)) bindings.set(parameter, { nodes: args.slice(index), rest: true });
+        break;
+      }
+      if (index < args.length) bindings.set(parameter, { nodes: [args[index]] });
+    }
+    return bindings;
+  }
+
+  /**
+   * The first effect of calling the application's function `fn` with `args` and then,
+   * `results` times, what it returns: `{ what, followed: true }` or null.
+   */
+  callFunction(fn, results, args, written) {
+    const key = `${results}:${args.map((a) => `${a.getSourceFile().fileName}:${a.pos}`).join(',')}`;
+    const seen = this.followed.get(fn) ?? new Set();
+    if (seen.has(key)) return null;
+    if (this.depth >= FOLLOW_DEPTH) return { what: `calls \`${written}()\` of the application`, followed: true };
+    seen.add(key);
+    this.followed.set(fn, seen);
+    this.depth++;
+    this.frames.push({ fn, bindings: this.bind(fn, args) });
+    try {
+      let effect = this.parameters(fn) || (ts.isBlock(fn.body) ? this.statements(fn.body.statements) : this.expr(fn.body));
+      if (!effect && results > 0) {
+        for (const returned of returnedValues(fn)) {
+          effect = this.apply(returned, results - 1);
+          if (effect) break;
+        }
+      }
+      return effect && { what: effect.what, followed: true };
+    } finally {
+      this.frames.pop();
+      this.depth--;
+    }
+  }
+
+  /** The first effect of `new cls(args)` (instance fields, constructor, base classes), followed. */
+  construct(cls, args, written) {
+    const key = `new:${args.map((a) => `${a.getSourceFile().fileName}:${a.pos}`).join(',')}`;
+    const seen = this.followed.get(cls) ?? new Set();
+    if (seen.has(key)) return null;
+    if (this.depth >= FOLLOW_DEPTH) return { what: `creates \`${written}\` of the application`, followed: true };
+    seen.add(key);
+    this.followed.set(cls, seen);
+    this.depth++;
+    const constructor = cls.members.find((m) => ts.isConstructorDeclaration(m) && m.body);
+    this.frames.push({ fn: constructor ?? cls, bindings: constructor ? this.bind(constructor, args) : new Map(), thisFresh: true, cls, args });
+    try {
+      let effect = null;
+      if (!constructor) effect = this.superCall(args);
+      for (const member of cls.members) {
+        if (effect) break;
+        if (ts.isPropertyDeclaration(member) && !isStaticMember(member) && member.initializer) effect = this.expr(member.initializer);
+      }
+      if (!effect && constructor) effect = this.parameters(constructor) || this.statements(constructor.body.statements);
+      return effect && { what: effect.what, followed: true };
+    } finally {
+      this.frames.pop();
+      this.depth--;
+    }
+  }
+
+  /** The first effect of `super(args)` in a constructor this code follows: the base class's. */
+  superCall(args) {
+    let frame = null;
+    for (let i = this.frames.length - 1; i >= 0 && !frame; i--) if (this.frames[i].cls) frame = this.frames[i];
+    const base = frame?.cls.heritageClauses?.find((c) => c.token === ts.SyntaxKind.ExtendsKeyword)?.types[0]?.expression;
+    if (!base) return null;
+    for (const item of this.values(base)) {
+      if (item.node && ts.isClassLike(item.node) && this.fromApp(item.node)) {
+        const effect = this.construct(item.node, args, firstLineOf(base));
+        if (effect) return effect;
+        continue;
+      }
+      // A built-in base (`extends Map`) constructs like `new Map()`; a package's is a Known difference.
+      const declaration = item.declaration ?? (item.node && ts.isClassLike(item.node) ? item.node : null);
+      if (isBuiltinDeclaration(this.program, declaration)) {
+        const name = declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
+        if (!name || !isLoadTimePure(`new ${name}`)) return { what: `creates \`${firstLineOf(base)}\` (the base class)` };
+        continue;
+      }
+      if (!this.fromPackage(declaration) && !this.isPackageValue(this.rootOf(item))) return { what: UNKNOWN_CALL(`super`) };
+    }
+    return null;
+  }
+
+  /** The first effect of a function's parameter defaults. */
+  parameters(fn) {
+    for (const parameter of fn.parameters ?? []) {
+      const effect = (parameter.initializer ? this.expr(parameter.initializer) : null) || this.bindingDefaults(parameter.name);
+      if (effect) return effect;
+    }
+    return null;
+  }
+
+  /** The first effect of a binding pattern's defaults and computed keys. */
+  bindingDefaults(name) {
+    if (ts.isIdentifier(name)) return null;
+    for (const element of name.elements) {
+      if (ts.isOmittedExpression(element)) continue;
+      const effect =
+        (element.propertyName && ts.isComputedPropertyName(element.propertyName) ? this.expr(element.propertyName.expression) : null) ||
+        (element.initializer ? this.expr(element.initializer) : null) ||
+        this.bindingDefaults(element.name);
+      if (effect) return effect;
+    }
+    return null;
+  }
+
+  /** The first effect of running `statements` (of a function this code entered or a `static {}` block). */
+  statements(statements) {
+    for (const statement of statements) {
+      const effect = this.statement(statement);
+      if (effect) return effect;
+    }
+    return null;
+  }
+
+  /** The first effect of one statement. */
+  statement(node) {
+    if (ts.isVariableStatement(node)) {
+      if (isAmbient(node)) return null;
+      return this.declarations(node.declarationList);
+    }
+    if (ts.isExpressionStatement(node)) return this.expr(node.expression);
+    if (ts.isReturnStatement(node)) return node.expression ? this.expr(node.expression) : null;
+    if (ts.isIfStatement(node)) return this.expr(node.expression) || this.statement(node.thenStatement) || (node.elseStatement ? this.statement(node.elseStatement) : null);
+    if (ts.isBlock(node)) return this.statements(node.statements);
+    if (ts.isForStatement(node)) {
+      const init = node.initializer ? (ts.isVariableDeclarationList(node.initializer) ? this.declarations(node.initializer) : this.expr(node.initializer)) : null;
+      return init || (node.condition ? this.expr(node.condition) : null) || (node.incrementor ? this.expr(node.incrementor) : null) || this.statement(node.statement);
+    }
+    if (ts.isForOfStatement(node) || ts.isForInStatement(node)) {
+      if (ts.isForOfStatement(node) && node.awaitModifier) return { at: node, what: 'waits in a `for await...of` loop' };
+      const init = ts.isVariableDeclarationList(node.initializer) ? this.declarations(node.initializer, false) : !this.stays(node.initializer) ? { at: node.initializer, what: `assigns \`${firstLineOf(node.initializer)}\`` } : null;
+      return init || this.expr(node.expression) || this.statement(node.statement);
+    }
+    if (ts.isWhileStatement(node) || ts.isDoStatement(node)) return this.expr(node.expression) || this.statement(node.statement);
+    if (ts.isSwitchStatement(node)) {
+      const head = this.expr(node.expression);
+      if (head) return head;
+      for (const clause of node.caseBlock.clauses) {
+        const effect = (ts.isCaseClause(clause) ? this.expr(clause.expression) : null) || this.statements(clause.statements);
+        if (effect) return effect;
+      }
+      return null;
+    }
+    if (ts.isTryStatement(node)) return this.statement(node.tryBlock) || (node.catchClause ? (node.catchClause.variableDeclaration ? this.bindingDefaults(node.catchClause.variableDeclaration.name) : null) || this.statement(node.catchClause.block) : null) || (node.finallyBlock ? this.statement(node.finallyBlock) : null);
+    if (ts.isLabeledStatement(node)) return this.statement(node.statement);
+    if (ts.isBreakStatement(node) || ts.isContinueStatement(node) || ts.isEmptyStatement(node) || ts.isDebuggerStatement(node)) return null;
+    if (ts.isFunctionDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || isAmbient(node)) return null;
+    if (ts.isClassDeclaration(node)) return this.definedOnLoad(node) ? null : this.classDefinition(node);
+    if (ts.isEnumDeclaration(node)) return this.first(node.members.filter((m) => m.initializer).map((m) => m.initializer));
+    // A throw stops the file's load in Node (a Known difference: the binary starts).
+    if (ts.isThrowStatement(node)) return node.expression ? this.expr(node.expression) : null;
+    return { at: node, what: UNKNOWN(firstLineOf(node)) };
+  }
+
+  /** The first effect of a variable declaration list (`using`: Node disposes of the value when the block ends). */
+  declarations(list, initialized = true) {
+    if (isUsing(list)) {
+      const declaration = list.declarations[0];
+      return { at: declaration ?? list, what: `declares \`${declaration ? firstLineOf(declaration.name) : ''}\` with \`using\`, whose \`[Symbol.dispose]()\` Node calls when the block ends` };
+    }
+    for (const declaration of list.declarations) {
+      const effect = this.bindingDefaults(declaration.name) || (initialized && declaration.initializer ? this.expr(declaration.initializer) : null);
+      if (effect) return effect;
+    }
+    return null;
+  }
+
+  /** The first effect of defining `cls` (a class code this follows defines): its decorators, `extends`, computed names, static fields and blocks. */
+  classDefinition(cls) {
+    for (const clause of cls.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+      const effect = this.first(clause.types.map((t) => t.expression));
+      if (effect) return effect;
+    }
+    for (const node of [cls, ...cls.members, ...cls.members.flatMap((member) => (ts.isFunctionLike(member) ? [...member.parameters] : []))]) {
+      for (const decorator of ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []) {
+        const effect = this.decorator(decorator);
+        if (effect) return { at: decorator, what: effect.what };
+      }
+    }
+    for (const member of cls.members) {
+      const effect =
+        (member.name && ts.isComputedPropertyName(member.name) ? this.expr(member.name.expression) : null) ||
+        (ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer ? this.expr(member.initializer) : null) ||
+        (ts.isClassStaticBlockDeclaration(member) ? this.block(member) : null);
+      if (effect) return effect;
+    }
+    return null;
+  }
+
+  /** The first effect of a `static {}` block. */
+  block(member) {
+    this.frames.push({ fn: member, bindings: new Map() });
+    try {
+      return this.statements(member.body.statements);
+    } finally {
+      this.frames.pop();
+    }
+  }
+
+  /**
+   * The first effect of applying `decorator` when its class is defined: Node evaluates
+   * its expression (a factory's call, its arguments) and calls the value it gives.
+   */
+  decorator(decorator) {
+    const expression = unwrap(decorator.expression);
+    const effect = this.expr(expression) || this.apply(expression, 0);
+    return effect && { at: effect.at ?? decorator, what: effect.what };
+  }
+
+  /** The application's function a decorator expression calls, if any (for its message). */
+  appDecorator(expression) {
+    expression = unwrap(expression);
+    const callee = unwrap(ts.isCallExpression(expression) ? expression.expression : expression);
+    for (const item of this.values(callee)) {
+      let node = item.node;
+      while (node && ts.isCallExpression(node)) node = this.values(node.expression)[0]?.node ?? null;
+      if (node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && this.fromApp(node)) return node;
+      if (item.declaration && this.fromApp(item.declaration) && !ts.isParameter(item.declaration)) return item.declaration;
+    }
+    return null;
+  }
+}
+
+/** The values `fn` returns (an arrow's body; `return x` outside the functions it makes). */
+function returnedValues(fn) {
+  if (!ts.isBlock(fn.body)) return [fn.body];
+  const returned = [];
+  const visit = (node) => {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isReturnStatement(node) && node.expression) returned.push(node.expression);
+    ts.forEachChild(node, visit);
   };
-  return (fn, name, results) => callEffect(fn, results, 1, name);
+  fn.body.statements.forEach(visit);
+  return returned;
+}
+
+/**
+ * The first effect of computing a module-level value or a static field's initializer
+ * when its file loads ([`LoadTime`] without following: a call of the application's code
+ * is an effect, since the binary computes only the values translated code reads), or null.
+ */
+function moduleEffect(checker, program, expression) {
+  return new LoadTime(checker, program).expr(expression);
 }
 
 /**
  * The first effect of computing `expression` while a class or `enum` is defined (an
- * `extends` expression, a computed name, a member's initializer, a decorator's argument):
- * [`moduleEffect`], looking into the application's functions it calls.
+ * `extends` expression, a computed name, an enum member): [`LoadTime`], following the
+ * application's functions it calls.
  */
 function definitionEffect(checker, program, expression) {
-  return moduleEffect(checker, program, expression, { follow: followingCalls(checker, program) });
+  return new LoadTime(checker, program, { follow: true }).expr(expression);
+}
+
+/** The first effect of a `static {}` block's statements, or null. */
+function staticBlockEffect(checker, program, member) {
+  return new LoadTime(checker, program).block(member);
 }
 
 /**
- * The first effect of applying `decorator` when its class is defined, beyond what the
- * binary reads of it: `{ what, fn }` (`fn`: the application's decorator function), or
- * null. Node evaluates its arguments, calls the application's decorator function (or
- * factory, and then the function the factory returns) and the application's functions
- * those call ([`followingCalls`]). A decorator of a package (Nest's, `SetMetadata()`,
- * class-validator's) has no effect here, like a package's call, and neither does the
- * application's decorator that only applies or returns one.
+ * The first effect of applying `decorator` when its class is defined (its expression,
+ * arguments included, and the function it gives, followed through the application's
+ * code and `applyDecorators()`): `{ what, fn }` (`fn`: the application's decorator
+ * function, null for a package's decorator), or null. A package's decorator function is a
+ * Known difference like a package's call.
  */
 function decoratorEffect(checker, program, decorator) {
-  const expression = unwrap(decorator.expression);
-  const call = ts.isCallExpression(expression) ? expression : null;
-  const callee = unwrap(call ? call.expression : expression);
-  // A decorator of a package: what the binary reads of it, arguments included, is translated.
-  const fn = appFunctionOf(checker, callee);
-  if (!fn) return null;
-  for (const argument of call?.arguments ?? []) {
-    const effect = definitionEffect(checker, program, argument);
-    if (effect) return { what: effect.what, fn: null };
-  }
-  const effect = followingCalls(checker, program)(fn, callee, call ? 1 : 0);
-  return effect && { what: effect.what, fn: ts.isVariableDeclaration(fn.parent) ? fn.parent : fn };
+  const loadTime = new LoadTime(checker, program, { follow: true });
+  const effect = loadTime.decorator(decorator);
+  if (!effect) return null;
+  const fn = loadTime.appDecorator(decorator.expression);
+  return { what: effect.what, fn: fn && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn, app: Boolean(fn) };
 }
 
 /**
@@ -5375,56 +6159,6 @@ function isCalledInPlace(fn) {
   let node = fn;
   while (node.parent && (ts.isParenthesizedExpression(node.parent) || ts.isAsExpression(node.parent) || ts.isNonNullExpression(node.parent))) node = node.parent;
   return ts.isCallExpression(node.parent) && node.parent.expression === node;
-}
-
-/**
- * What a call, `new` or tagged template with an effect does ([`moduleEffect`]), or null.
- * `fresh(node)`: whether a value is one the computation just made.
- */
-function calleeEffect(checker, program, call, callee, fromApp, fresh) {
-  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return 'calls a function where it is written';
-  // `new this()` in a static field's initializer: the class being defined.
-  if (ts.isNewExpression(call) && callee.kind === ts.SyntaxKind.ThisKeyword) return 'creates `this` (an instance of the class)';
-  // `console.log()`, `process.exit()`, `Logger.log()`: the base of the callee.
-  let base = callee;
-  while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base)) base = unwrap(base.expression);
-  const global = (name) => ts.isIdentifier(base) && base.text === name && (resolveSymbol(checker, base)?.declarations ?? []).every((d) => d.getSourceFile().isDeclarationFile);
-  if (ts.isPropertyAccessExpression(callee) && global('console')) return `calls \`${firstLineOf(callee)}()\``;
-  if (ts.isPropertyAccessExpression(callee) && global('process')) {
-    let first = callee;
-    while (ts.isPropertyAccessExpression(unwrap(first.expression))) first = unwrap(first.expression);
-    if (!PROCESS_READS.has(first.name.text)) return `calls \`${firstLineOf(callee)}()\``;
-    return null;
-  }
-  if (ts.isCallExpression(call) && ts.isPropertyAccessExpression(callee)) {
-    const receiver = unwrap(callee.expression);
-    const type = checker.getTypeAtLocation(receiver);
-    const loggerType = type && (type.getSymbol()?.name === 'Logger') && (type.getSymbol()?.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/common/'));
-    if (isNestLogger(checker, receiver) || loggerType) return `calls \`${firstLineOf(callee)}()\` of Nest's \`Logger\``;
-  }
-  const symbol = ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) ? resolveSymbol(checker, callee) : null;
-  const declaration = symbol?.declarations?.[0];
-  if (fromApp(declaration)) {
-    // A function the code was given (a callback's parameter): of a type a package or the lib
-    // declares (`PropertyDecorator`), it is that package's code, like a package's call.
-    if (ts.isParameter(declaration) || ts.isBindingElement(declaration)) {
-      const signature = checker.getResolvedSignature(call)?.getDeclaration();
-      if (signature && signature.getSourceFile().isDeclarationFile) return null;
-      return ts.isNewExpression(call) ? `creates \`${firstLineOf(callee)}\`` : `calls \`${firstLineOf(callee)}()\``;
-    }
-    if (ts.isNewExpression(call) && (ts.isClassLike(declaration) || ts.isVariableDeclaration(declaration))) return `creates \`${firstLineOf(callee)}\` of the application`;
-    if (ts.isCallExpression(call)) return `calls \`${firstLineOf(callee)}()\` of the application`;
-    if (ts.isTaggedTemplateExpression(call)) return `calls \`${firstLineOf(callee)}()\` of the application (the tag of a template)`;
-  }
-  // A built-in of JavaScript or Node: an effect unless it is pure at load time.
-  const builtin = loadTimeBuiltin(checker, program, call);
-  if (builtin) {
-    const mutates = LOAD_TIME_MUTATES.get(builtin.id);
-    const changed = mutates === 'receiver' ? (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee) ? callee.expression : null) : mutates === 'argument' ? (call.arguments?.[0] ?? null) : undefined;
-    if (changed === undefined ? isLoadTimePure(builtin.id) : changed !== null && fresh(changed)) return null;
-    return ts.isNewExpression(call) ? `creates \`${firstLineOf(callee)}\`` : `calls \`${firstLineOf(callee)}()\``;
-  }
-  return null;
 }
 
 /**

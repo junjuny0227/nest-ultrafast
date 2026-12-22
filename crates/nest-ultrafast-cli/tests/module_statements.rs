@@ -1168,3 +1168,348 @@ fn decorators_extends_and_computed_names_with_effects_are_refused() {
         ],
     );
 }
+
+/// An NU0004 for the package decorator `text` (`@X()`) of `class` whose arguments or
+/// application `what`.
+fn package_decorator<'a>(
+    text: &str,
+    class: &str,
+    what: &str,
+    at: &'a str,
+) -> (&'static str, String, &'a str) {
+    (
+        "NU0004",
+        format!(
+            "`{text}` is not supported yet: Node computes and applies this decorator of a package when `{class}` is defined, which {what}, and the binary does not run that code then: of a package's decorators it computes only the arguments it translates, when the application starts"
+        ),
+        at,
+    )
+}
+
+/// The `src/shared.ts` of the default-deny tests: an object the route returns.
+const SHARED: &str = "export const shared: { a: number; z?: number; label?: string } = { a: 1 };\n";
+
+#[test]
+fn every_assignment_operator_is_an_effect() {
+    // Compound and logical assignments (`*=`, `||=`, `??=`, `|=`, `**=`, `>>>=`) change
+    // what they assign like `=`, in unread values, callbacks, statements, enum members,
+    // static fields and decorators; `||=`/`??=` only when the value is falsy or nullish.
+    let side = lines(&[
+        "import { shared } from './shared';",
+        "export const x = 1;",
+        "const v = (shared.a *= 2);",
+        "const w = (shared.z ||= 7);",
+        "const u = (shared.label ??= 'x');",
+        "const e = (process.env.MODE ??= 'patched');",
+        "const b = (shared.a |= 4);",
+        "const r = [1].forEach(() => { shared.a *= 2; });",
+        "shared.a *= 2;",
+        "export enum Flags { A = (shared.a |= 1) }",
+        "export class S { static x = (shared.a *= 2); }",
+        "const n = (shared.a **= 2);",
+        "const s = (shared.a >>>= 1);",
+    ]);
+    let stats = lines(&[
+        "export const stats: { n: number; label?: string } = { n: 1 };",
+        "export function Twice(): ClassDecorator { return () => { stats.n *= 2; }; }",
+        "export function Label(name: string): ClassDecorator { return () => { stats.label ??= name; }; }",
+    ]);
+    let handlers = lines(&[
+        "import { Twice, Label } from './stats';",
+        "@Twice()",
+        "export class A {}",
+        "@Label('x')",
+        "export class B {}",
+    ]);
+    let app = module(
+        &[
+            "import { shared } from './shared';",
+            "import './side';",
+            "import './handlers';",
+            "import { stats } from './stats';",
+        ],
+        "{ shared, stats }",
+    );
+    refused(
+        "module-statements-compound",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/shared.ts", SHARED),
+            ("src/side.ts", &side),
+            ("src/stats.ts", &stats),
+            ("src/handlers.ts", &handlers),
+        ],
+        &[
+            unread("v", "assigns `shared.a`", "src/side.ts:3:12"),
+            unread("w", "can assign `shared.z` (`||=`)", "src/side.ts:4:12"),
+            unread("u", "can assign `shared.label` (`??=`)", "src/side.ts:5:12"),
+            unread(
+                "e",
+                "can assign `process.env.MODE` (`??=`)",
+                "src/side.ts:6:12",
+            ),
+            unread("b", "assigns `shared.a`", "src/side.ts:7:12"),
+            unread("r", "assigns `shared.a`", "src/side.ts:8:31"),
+            statement("the assignment to `shared.a`", "src/side.ts:9:1"),
+            (
+                "NU0004",
+                "`Flags.A` is not supported yet: Node computes this enum member when its file loads, which assigns `shared.a`, and the binary computes only the members of an enum that are constants".to_owned(),
+                "src/side.ts:10:26",
+            ),
+            unread_static("S.x", "assigns `shared.a`", "src/side.ts:11:30"),
+            unread("n", "assigns `shared.a`", "src/side.ts:12:12"),
+            unread("s", "assigns `shared.a`", "src/side.ts:13:12"),
+            decorator("@Twice()", "A", "assigns `stats.n`", "src/handlers.ts:2:1"),
+            decorator(
+                "@Label()",
+                "B",
+                "can assign `stats.label` (`??=`)",
+                "src/handlers.ts:4:1",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn callees_resolve_through_aliases_destructuring_and_callbacks() {
+    // A callee is what its symbol holds: a destructured built-in (`const { assign } =
+    // Object`), an alias of `console.log`, an element of the array a callback iterates, a
+    // comma expression; each is named as what it calls.
+    let side = lines(&[
+        "import { shared } from './shared';",
+        "export const x = 1;",
+        "const { assign, freeze } = Object;",
+        "const { log } = console;",
+        "export const s = assign(shared, { a: 3 });",
+        "const f = freeze(shared);",
+        "const r = log('x');",
+        "const each = [console.log].forEach((fn) => fn('x'));",
+        "const env = assign(process.env, { MODE: 'patched' });",
+        "const alias = console.log;",
+        "const viaAlias = alias('y');",
+        "const comma = (0, Object.assign)(shared, { a: 4 });",
+        "const viaElement = [1].map((n) => [console.log][0](n));",
+        "const fns = [() => console.log('a')];",
+        "const called = fns.forEach((fn) => fn());",
+        "declare const untyped: any;",
+        "const viaAny = untyped.run();",
+    ]);
+    let app = module(
+        &["import { shared } from './shared';", "import './side';"],
+        "shared",
+    );
+    refused(
+        "module-statements-callees",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/shared.ts", SHARED),
+            ("src/side.ts", &side),
+        ],
+        &[
+            unread("s", "calls `Object.assign()`", "src/side.ts:5:18"),
+            unread("f", "calls `Object.freeze()`", "src/side.ts:6:11"),
+            unread("r", "calls `console.log()`", "src/side.ts:7:11"),
+            unread("each", "calls `console.log()`", "src/side.ts:8:44"),
+            unread("env", "calls `Object.assign()`", "src/side.ts:9:13"),
+            unread("viaAlias", "calls `console.log()`", "src/side.ts:11:18"),
+            unread("comma", "calls `Object.assign()`", "src/side.ts:12:15"),
+            unread("viaElement", "calls `console.log()`", "src/side.ts:13:35"),
+            unread(
+                "called",
+                "calls `fn()` of the application",
+                "src/side.ts:15:36",
+            ),
+            unread(
+                "viaAny",
+                "calls `untyped.run()` (the binary cannot tell that this has no effect)",
+                "src/side.ts:17:16",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn application_decorators_resolve_through_aliases_and_apply_decorators() {
+    // The application's decorator reached through a `const`, an object literal's property,
+    // destructuring or a conditional is followed like the function itself, and so are the
+    // decorators `applyDecorators()` applies (by call or by reference, also used directly).
+    let registry = lines(&[
+        "import { applyDecorators, SetMetadata } from '@nestjs/common';",
+        "export const registry: string[] = [];",
+        "export function Handler(n: string): ClassDecorator { return () => { registry.push(n); }; }",
+        "export function Mark(): ClassDecorator { process.env.MODE = 'decorated'; return () => undefined; }",
+        "export const decorators = { handler: Handler };",
+        "export const Combo = (n: string) => applyDecorators(Handler(n), SetMetadata('k', n));",
+        "export const Register: ClassDecorator = (t) => { registry.push(t.name); };",
+        "export const ByRef = () => applyDecorators(Register, SetMetadata('r', 1));",
+        "export const Quiet = (n: string) => applyDecorators(SetMetadata('q', n));",
+        "export function Pushed(): ClassDecorator { const fns: Function[] = []; fns.push(() => console.log('x')); return () => fns.forEach((f) => f()); }",
+        "export function Changed(): ClassDecorator { const o = { f: () => undefined as unknown }; o.f = () => console.log('z'); return () => { o.f(); }; }",
+        "export function Setter(): ClassDecorator { return () => { const o = { set x(v: number) { console.log(v); } }; o.x = 1; }; }",
+    ]);
+    let handlers = lines(&[
+        "import { applyDecorators } from '@nestjs/common';",
+        "import { ByRef, Changed, Combo, decorators, Handler, Mark, Pushed, Quiet, Setter } from './registry';",
+        "const H = Handler;",
+        "const { handler: H2 } = decorators;",
+        "const cond = Math.random() > 2;",
+        "const H3 = cond ? Handler : Handler;",
+        "const M = Mark;",
+        "@H('a')",
+        "export class A {}",
+        "@decorators.handler('b')",
+        "export class B {}",
+        "@H2('c')",
+        "export class C2 {}",
+        "@H3('d')",
+        "export class D {}",
+        "@M()",
+        "export class E {}",
+        "@Combo('f')",
+        "export class F {}",
+        "@ByRef()",
+        "export class G {}",
+        "@applyDecorators(Handler('h'))",
+        "export class H4 {}",
+        "@Quiet('q')",
+        "export class Q {}",
+        "@Pushed()",
+        "export class P {}",
+        "@Changed()",
+        "export class Ch {}",
+        "@Setter()",
+        "export class S {}",
+    ]);
+    let app = module(
+        &[
+            "import './handlers';",
+            "import { registry } from './registry';",
+        ],
+        "{ n: registry.length }",
+    );
+    let what = "calls `registry.push()`";
+    refused(
+        "module-statements-decorator-aliases",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/registry.ts", &registry),
+            ("src/handlers.ts", &handlers),
+        ],
+        &[
+            decorator("@H()", "A", what, "src/handlers.ts:8:1"),
+            decorator("@decorators.handler()", "B", what, "src/handlers.ts:10:1"),
+            decorator("@H2()", "C2", what, "src/handlers.ts:12:1"),
+            decorator("@H3()", "D", what, "src/handlers.ts:14:1"),
+            decorator(
+                "@M()",
+                "E",
+                "assigns `process.env.MODE`",
+                "src/handlers.ts:16:1",
+            ),
+            decorator("@Combo()", "F", what, "src/handlers.ts:18:1"),
+            decorator("@ByRef()", "G", what, "src/handlers.ts:20:1"),
+            package_decorator("@applyDecorators()", "H4", what, "src/handlers.ts:22:1"),
+            decorator(
+                "@Pushed()",
+                "P",
+                "calls `console.log()`",
+                "src/handlers.ts:26:1",
+            ),
+            decorator(
+                "@Changed()",
+                "Ch",
+                "calls `o.f()` of the application",
+                "src/handlers.ts:28:1",
+            ),
+            decorator("@Setter()", "S", "assigns `o.x`", "src/handlers.ts:30:1"),
+        ],
+    );
+}
+
+#[test]
+fn top_level_using_is_refused() {
+    // Node calls the value's `[Symbol.dispose]()` when the file has loaded.
+    let res = lines(&[
+        "export const x = 1;",
+        "using res = { [Symbol.dispose]() { console.log('disposed'); } };",
+    ]);
+    let app = module(&["import { x } from './res';"], "{ x }");
+    refused(
+        "module-statements-using",
+        &[("src/app.module.ts", &app), ("src/res.ts", &res)],
+        &[(
+            "NU0004",
+            "the `using` declaration of `res` at the top level of a file is not supported yet: Node calls its value's `[Symbol.dispose]()` when the file has loaded, and the binary does not run the module-level statements of files other than the entry file yet".to_owned(),
+            "src/res.ts:2:1",
+        )],
+    );
+}
+
+#[test]
+fn forms_of_the_pure_grammar_check() {
+    // Load-time code made only of the pure grammar: literals, templates, reads, operators,
+    // literals of pure parts, functions and classes only defined, destructured pure
+    // built-ins, callbacks that change only their own values, followed functions of the
+    // application without effects (an enum member, a computed name, a mixin, a decorator
+    // that mutates an object it was given fresh), decorators through aliases that only
+    // return package decorators, a package decorator given an instance of the
+    // application's class whose construction has no effect, a decorator applying the
+    // package decorators an array it built holds, and one that throws only on a bad
+    // argument (a `throw` stops the load in Node: a Known difference).
+    let values = lines(&[
+        "import { join } from 'node:path';",
+        "export const list = [1, 2, 3];",
+        "export const helpers = { n: 1, hello() { console.log('hi'); } };",
+        "const { keys, entries } = Object;",
+        "const k = keys({ a: 1 });",
+        "const e = entries({ a: 1 }).map(([a, b]) => `${a}${b}`);",
+        "const p = join('a', 'b');",
+        "const t = typeof list === 'object' ? -list.length : ~1;",
+        "const big = 2 ** 10 + (1 << 3) + (list.length > 1 ? 1 : 0);",
+        "const spread = [...[1, 2], ...list];",
+        "const o = { ...{ a: 1 }, b: list[0], [`k${1}`]: 2 };",
+        "const cls = class { m() { return 1; } };",
+        "const local = list.map((x) => { let y = x; y *= 2; y ||= 3; const box: { v?: number } = {}; box.v ??= y; return box; });",
+        "const trimmed = (process.env.HOME ?? '').trim();",
+        "const filtered = ['a', ''].filter(Boolean).map(String);",
+    ]);
+    let defs = lines(&[
+        "import { applyDecorators, Injectable, SetMetadata, UseGuards, CanActivate } from '@nestjs/common';",
+        "export function pure(n: number): number { const a = [n]; a.push(1); return a.length; }",
+        "export const Tag = (name: string) => SetMetadata('tag', name);",
+        "export const Both = (name: string) => applyDecorators(Tag(name), SetMetadata('both', true));",
+        "const T = Tag;",
+        "export const decos = { tag: Tag };",
+        "export function mixin<B extends new (...a: any[]) => object>(Base: B) { return class extends Base { static readonly kind = 'm'; }; }",
+        "class Base0 {}",
+        "export class Mixed extends mixin(Base0) {}",
+        "export enum E { A = 1 << 2, B = 'x'.length, C = pure(2) }",
+        "export function Mut(o: { x?: number }) { o.x = 1; return SetMetadata('o', o); }",
+        "export class Guard implements CanActivate { private readonly x = 1; constructor(private readonly name = 'g') {} canActivate() { return true; } }",
+        "@T('a')",
+        "@Both('b')",
+        "@decos.tag('c')",
+        "@Mut({})",
+        "@UseGuards(new Guard())",
+        "@Injectable()",
+        "export class Svc {}",
+        "export class Keys { [`k${pure(1)}`]() { return 1; } }",
+        "function rules() { const list: ClassDecorator[] = []; list.push(SetMetadata('r', 1)); return list; }",
+        "export function Ruled(n: number): ClassDecorator { if (n < 0) throw new Error('negative'); return (t) => { rules().forEach((rule) => rule(t)); }; }",
+        "@Ruled(1)",
+        "export class Rules {}",
+    ]);
+    let app = module(
+        &["import { list } from './values';", "import './defs';"],
+        "{ list }",
+    );
+    let (ok, stderr) = check_files(
+        "module-statements-pure-grammar",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/values.ts", &values),
+            ("src/defs.ts", &defs),
+        ],
+    );
+    assert!(ok, "{stderr}");
+}

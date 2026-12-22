@@ -509,8 +509,22 @@ export function builtinOf(checker, program, node, receiverIsAny) {
  * null when the callee is not declared by lib.*.d.ts or @types/node.
  */
 export function loadTimeBuiltin(checker, program, node) {
-  const declaration = checker.getResolvedSignature(node)?.getDeclaration();
+  return loadTimeBuiltinOf(program, checker.getResolvedSignature(node)?.getDeclaration());
+}
+
+/** Whether `declaration` is the language's (lib.*.d.ts) or Node's (`@types/node`). */
+export function isBuiltinDeclaration(program, declaration) {
+  return Boolean(declaration) && (isDefaultLibrary(program, declaration) || isNodeTypes(declaration));
+}
+
+/**
+ * [`loadTimeBuiltin`] of the declaration of a function (a signature, or the `declare var`
+ * of a constructor such as `Boolean`, passed as a value): `{ id }`, or null.
+ */
+export function loadTimeBuiltinOf(program, declaration) {
   if (!declaration || !(isDefaultLibrary(program, declaration) || isNodeTypes(declaration))) return null;
+  // `declare var Boolean: BooleanConstructor`: the constructor itself (`list.filter(Boolean)`).
+  if (ts.isVariableDeclaration(declaration) && ts.isIdentifier(declaration.name)) return { id: declaration.name.text };
   const found = idOf(program, declaration);
   if (found) return { id: found.id };
   // A call through a function type of the lib (`PropertyDecorator`, a callback's type) calls
@@ -563,6 +577,8 @@ export const LOAD_TIME_PURE = new Set([
   // Node: paths, URLs of files, formatting, buffers, hashes, the machine.
   ...['basename', 'dirname', 'extname', 'format', 'isAbsolute', 'join', 'matchesGlob', 'normalize', 'parse', 'relative', 'resolve', 'toNamespacedPath'].map((name) => `path.${name}`),
   'url.fileURLToPath', 'url.pathToFileURL', 'url.format', 'util.format', 'util.inspect', 'util.promisify', 'util.isDeepStrictEqual',
+  // Reads of files (a missing one throws: a Known difference like every `throw` at load time).
+  ...['existsSync', 'readFileSync', 'statSync', 'lstatSync', 'readdirSync', 'realpathSync', 'accessSync'].map((name) => `fs.${name}`),
   ...['from', 'alloc', 'allocUnsafe', 'byteLength', 'compare', 'concat', 'isBuffer', 'isEncoding'].map((name) => `Buffer.${name}`),
   ...['toString', 'toJSON', 'equals', 'subarray', 'slice', 'includes', 'indexOf'].map((name) => `Buffer.prototype.${name}`),
   'crypto.createHash', 'crypto.createHmac', 'crypto.randomUUID', 'crypto.randomBytes', 'crypto.randomInt', 'crypto.timingSafeEqual',
