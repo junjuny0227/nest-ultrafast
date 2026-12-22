@@ -901,7 +901,13 @@ Located `NU0004`s, with the exact text:
   nest-ultrafast does not reproduce ``; `` `JSON.stringify()` of a `Timeout` is not supported:
   Node throws its circular-structure `TypeError`, whose text is not reproduced ``; `` printing
   a `Timeout` is not supported: its `util.inspect` form (Node's internal fields) is not
-  reproduced ``. What the types do not show answers 500 and a log line at run time;
+  reproduced ``; the same for a value that holds one a level down, a property of its type or
+  an element of its array or tuple type (`` `JSON.stringify()` of a value that holds a
+  `Timeout` (its property `t`) is not supported: ... ``, `` printing a value that holds a
+  `Timeout` (an element) is not supported: ... ``, at the property or element where it is
+  written), and a route handler that returns one (`` returning a `Timeout` from a route
+  handler (Nest sends it with `JSON.stringify()`) is not supported: ... ``). What the types
+  do not show (a value typed `any`, or deeper down) answers 500 and a log line at run time;
 - `` `setImmediate()` is not supported yet `` (also `clearImmediate()` and `queueMicrotask()`).
 
 An error that escapes a timer callback ends the process with status 1 as in Node: a
@@ -2307,13 +2313,23 @@ the argument or call, with the exact text:
   `toString()`/`toJSON()` of a time is not ported), `` `cronTime` of `CronJob` (cron) is not
   supported yet `` and `` `validateCronExpression()` of `CronTime` (cron) is not supported yet ``;
 - luxon's own functions (`DateTime.now()`, `DateTime.fromISO()`, `fromJSDate()`, ...):
-  `` `fromJSDate()` of `DateTime` (luxon) is not supported yet ``.
+  `` `fromJSDate()` of `DateTime` (luxon) is not supported yet ``;
+- printing a `DateTime` with `console.*`, also a level down (a property of the value's type,
+  an element of its array or tuple type): `` printing a luxon `DateTime` is not supported:
+  luxon's `util.inspect` form of it (`DateTime { ts: ..., zone: ..., locale: en-US }`) names
+  the default locale of the host (from `LANG` and `LC_ALL`), which nest-ultrafast does not
+  reproduce: print `toISO()` instead `` (`` printing a value that holds a luxon `DateTime`
+  (its property `at`) is not supported: ... ``), and with Nest's `Logger` (`` printing a luxon
+  `DateTime` with Nest's logger is not supported: `ConsoleLogger` prints it with
+  `util.inspect`, and luxon's ... ``). Its ISO text is reproduced: `toISO()`, a template,
+  `String(dt)`, `JSON.stringify()` and what a route returns.
 
 What only the running process shows answers as cron does: its errors (`You can't specify both
 timeZone and utcOffset`, `Invalid timezone.`, `ERROR: You specified an invalid date.`, the
 eight-year text with `DateTime.local().toISO()`) are thrown with cron's text; a zone ICU knows
 and the bundled database lacks is refused there (`Thrown::unsupported`: a 500 and a log line
-in a request); printing a `DateTime` (`util.inspect`) is refused. `SchedulerRegistry.addCronJob()`,
+in a request); printing a `DateTime` the types do not show (a value typed `any`, or deeper
+than a level) is refused there. `SchedulerRegistry.addCronJob()`,
 `addInterval()` and `addTimeout()` take the run-time objects (the `Timeout` of
 `setInterval()`/`setTimeout()` itself, so `getInterval()` returns the same object), and a
 second entry under one name throws Nest's `Cron Job with the given name (a) already exists.
@@ -3412,9 +3428,12 @@ the source code does not show it:
   time and `TimeoutNegativeWarning`/`TimeoutNaNWarning` once per process (the first warning
   adds Node's `--trace-warnings` hint); Node 22 prints only the overflow warning. Node writes
   them on the next tick, the binary when the timer is made: the order changes only when other
-  stderr output comes in between. A timer counts from the moment it is made, where Node
-  starts from the event loop's cached time of the current callback: timing only, the order of
-  timers made in one callback is the same.
+  stderr output comes in between. Timers start at the time they are made in whole
+  milliseconds and wait their delay truncated to whole milliseconds, in a first-in first-out
+  list per delay, as Node's `insert()` and `listOnTimeout` keep them (`1.9` waits 1 ms behind
+  the 1 ms timers made before it; an interval goes back to the end of its list after its
+  callback). The binary's millisecond clock is its own: only timers made within a millisecond
+  of a tick of either clock can fire in another order, as between two runs of Node.
 
 - **An environment value cron rejects when Nest mounts a job** (M17b). For an `@Cron()`
   expression or `timeZone` read from `process.env` ([above](#cron-luxon-and-jobs-made-at-run-time-m17b)),

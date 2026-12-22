@@ -125,7 +125,7 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `throttler-guard`(`ThrottlerGuard`를 상속해 메서드를 재정의하는 클래스, `super.` 호출, 동시 요청 케이스) | M17, 0.12.0 | 16/16 |
 | `schedule`(시간대와 오프셋을 쓰는 timeout, interval, cron 작업, 작업이 한 일, `SchedulerRegistry`와 그 오류) | M17, 0.12.0 | 17/17 |
 | `params-uuid`(`version: 7`과 `'all'`의 `ParseUUIDPipe`. 하한에서 컴파일되도록 `params-custom`에서 옮김) | M18, 0.13.0 | 9/9 |
-| `timers`(클로저를 쓰는 `setTimeout()`/`setInterval()`: 지연 시간 변환과 순서, 상수, 루프 상수, 필드, async 콜백, 중첩 타이머, 스스로 clear하는 interval, `ref`/`unref`/`hasRef`, `refresh()`) | M17b, `main` | 9/9 |
+| `timers`(클로저를 쓰는 `setTimeout()`/`setInterval()`: 지연 시간 변환과 순서, 밀리초 단위로 자르는 소수 지연 시간, interval의 tick에서 만든 타이머, 상수, 루프 상수, 필드, async 콜백, 중첩 타이머, 스스로 clear하는 interval, `ref`/`unref`/`hasRef`, `refresh()`) | M17b, `main` | 11/11 |
 | `schedule-dynamic`(`new CronJob()`/`CronJob.from()`으로 실행 중에 만드는 작업, `addCronJob()`/`addInterval()`/`addTimeout()`, 중복 이름, `setTime()`, `nextDate()`와 `DateTime`, 틱을 멈추는 삭제. 환경 변수에서 읽는 `@Cron()` 인자, await하지 않는 `stop()`/`fireOnTick()`) | M17b, `main` | 18/18 |
 | `schedule-cron-442`(`@nestjs/schedule` 없이 자기 cron 4.4.2: 4.4.2가 답하는 DST 시각, `start()`/`stop()`을 쓰는 `CronJob.from()`) | M17b, `main` | 3/3 |
 | **합계** | | **4877/4877** |

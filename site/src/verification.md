@@ -125,7 +125,7 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
 | `throttler-guard` (classes that extend `ThrottlerGuard` and override its methods, `super.` calls, a concurrent case) | M17, 0.12.0 | 16/16 |
 | `schedule` (timeouts, intervals and cron jobs in zones and offsets, what they did, `SchedulerRegistry` and its errors) | M17, 0.12.0 | 17/17 |
 | `params-uuid` (`ParseUUIDPipe` with `version: 7` and `'all'`, moved from `params-custom` so that it compiles at the floor) | M18, 0.13.0 | 9/9 |
-| `timers` (`setTimeout()`/`setInterval()` with closures: coercion and order, consts, loop constants, fields, async callbacks, nested timers, self-clearing intervals, `ref`/`unref`/`hasRef`, `refresh()`) | M17b, `main` | 9/9 |
+| `timers` (`setTimeout()`/`setInterval()` with closures: coercion and order, fractional delays in whole milliseconds, a timer made in an interval's tick, consts, loop constants, fields, async callbacks, nested timers, self-clearing intervals, `ref`/`unref`/`hasRef`, `refresh()`) | M17b, `main` | 11/11 |
 | `schedule-dynamic` (jobs made at run time with `new CronJob()`/`CronJob.from()`, `addCronJob()`/`addInterval()`/`addTimeout()`, duplicate names, `setTime()`, `nextDate()` and `DateTime`s, deletes that freeze ticks; `@Cron()` arguments from the environment, unawaited `stop()`/`fireOnTick()`) | M17b, `main` | 18/18 |
 | `schedule-cron-442` (its own cron 4.4.2 without `@nestjs/schedule`: DST instants as 4.4.2 answers them, `CronJob.from()` with `start()`/`stop()`) | M17b, `main` | 3/3 |
 | **total** | | **4877/4877** |

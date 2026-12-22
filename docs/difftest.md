@@ -956,10 +956,14 @@ its own `package.json`), also under Node.js 22.24.0 in both modes:
 
 The M17b apps (on `main`), also under Node.js 22.24.0 in both modes:
 
-- `difftest/apps/timers` (M17b, no `package.json` of its own): **9/9 matched**. Node's
+- `difftest/apps/timers` (M17b, no `package.json` of its own): **11/11 matched**. Node's
   timer globals with callbacks: `order` (delays coerced as Node 26 does, `0`, negative,
   `NaN`, none, above 2³¹−1, a string, then expiry and creation order, equal deadlines across
-  `setTimeout` and `setInterval`), `closures` (constants, `for...of` constants, a `forEach`
+  `setTimeout` and `setInterval`), `fractions` (`10.9`, `'10.5'` and `20.999` wait
+  their whole milliseconds and fire in creation order with `10` and `20`, also after
+  `refresh()` and for the promise of a delay), `made-in-a-tick` (a timer an
+  interval's callback makes 3 ms into its first tick fires before the second tick, as Node's
+  list per delay keeps it), `closures` (constants, `for...of` constants, a `forEach`
   parameter and a route's `@Query`, a field `this.counter += 10`, a shared object mutated
   after the timer is made, an `async` callback, a timer made in a timer, a callback parameter
   that is `undefined`), `interval` (one that clears itself on its third tick through a field,
@@ -1011,9 +1015,13 @@ the async promise not watched, `schedule.mjs`'s timer scenarios 0/4; with the st
 bootstrap's re-check removed, a probe exited 0 where Node exits 1; with cron's release
 switches ignored, `schedule-cron-442` failed `/cron/times`; with a deleted interval not
 cleared, `schedule-dynamic` failed `/jobs/delete`; with `||` keeping an empty variable,
-17/18; with cron's `[Cron] error` text changed, its `schedule.mjs` scenario 1/2. The refused
-forms are asserted with their messages and locations in `tests/timers.rs` (7, two of them
-with `@types/node` 26's declarations) and `tests/schedule.rs` (9 since M17b).
+17/18; with cron's `[Cron] error` text changed, its `schedule.mjs` scenario 1/2; with a timer's
+wait not truncated, `timers` failed `/timers/fractions` (10/11), and with every timer
+competing instead of the first of each delay's list, `/timers/made-in-a-tick` (10/11). The
+refused forms are asserted with their messages and locations in `tests/timers.rs` (8, two of
+them with `@types/node` 26's declarations) and `tests/schedule.rs` (10 since M17b); without the
+one-level walk of a value's type, the nested `Timeout` and `DateTime` refusals failed there,
+and without luxon's `DateTime` recognised, the direct one.
 All were reverted.
 
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:

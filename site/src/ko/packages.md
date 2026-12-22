@@ -362,7 +362,7 @@ const next = job.nextDate();
 - `sendAt()`, `getNextDateFrom(date, timeZone)`, `getTimeout()`을 갖는 `new CronTime(source, timeZone, utcOffset)`과 cron의 오류(`You can't specify both timeZone and utcOffset`, `Invalid timezone.`, `ERROR: You specified an invalid date.`, 8년 메시지);
 - cron이 돌려주는 luxon `DateTime`과 `toISO()`, `toJSDate()`, `toMillis()`, `valueOf()`, `toJSON()`, `toString()`, 템플릿과 JSON에서는 ISO 텍스트. luxon 자체는 애플리케이션 패키지가 아닙니다. `DateTime.now()`, `DateTime.fromISO()`와 luxon의 다른 메서드는 [`NU0010`](./diagnostics#nu0010)으로 거부합니다.
 
-**아직 아님:** `onTick`인 명령(cron이 실행함), 시간인 `Date`나 `DateTime`(한 번만 실행되는 작업), 애플리케이션 데이터를 거쳐 넘기는 함수 값, `CronTime.validateCronExpression()`, 작업의 `cronTime`, 문자열로 쓴 `CronJob`이나 `CronTime`, `DateTime` 출력. `difftest/apps/schedule-dynamic`(케이스 18개, cron 4.4.0)과 `schedule-cron-442`(케이스 3개, `@nestjs/schedule` 없이 자기 `cron` 4.4.2: 시드니와 뉴욕의 DST 시각, `start()`/`stop()`을 쓰는 `CronJob.from()`)가 두 모드에서, Node.js 22.24.0에서도 일치하고, `crates/nest-ultrafast-runtime/tests/cron.rs`가 Node에서 포팅을 cron 4.4.0, 4.4.1, 4.4.2와 비교합니다.
+**아직 아님:** `onTick`인 명령(cron이 실행함), 시간인 `Date`나 `DateTime`(한 번만 실행되는 작업), 애플리케이션 데이터를 거쳐 넘기는 함수 값, `CronTime.validateCronExpression()`, 작업의 `cronTime`, 문자열로 쓴 `CronJob`이나 `CronTime`, `DateTime` 출력(luxon의 `util.inspect` 형식은 호스트의 로캘을 담습니다. 객체나 배열 안에 든 것도 타입이 보여 주는 곳에서 위치를 알려 줍니다). `difftest/apps/schedule-dynamic`(케이스 18개, cron 4.4.0)과 `schedule-cron-442`(케이스 3개, `@nestjs/schedule` 없이 자기 `cron` 4.4.2: 시드니와 뉴욕의 DST 시각, `start()`/`stop()`을 쓰는 `CronJob.from()`)가 두 모드에서, Node.js 22.24.0에서도 일치하고, `crates/nest-ultrafast-runtime/tests/cron.rs`가 Node에서 포팅을 cron 4.4.0, 4.4.1, 4.4.2와 비교합니다.
 
 ## @nestjs/throttler {#nestjs-throttler}
 

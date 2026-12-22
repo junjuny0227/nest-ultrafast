@@ -985,12 +985,17 @@ lowering, the VM and native codegen already had `Op::Function` and `Op::Builtin`
 The runtime's `Timeout` (`js/timers.rs`) keeps Node 26's state and changes it at the same
 steps as `lib/timers.js`: `_onTimeout`, `_idleTimeout` (-1 once unenrolled), `_repeat`,
 `[kRefed]` and `_destroyed`, unenrolled by a clear, re-inserted by `refresh()`
-(`insertGuarded`), fired by `listOnTimeout` (an interval re-armed `repeat` after the list's
-`now`; a fired timeout destroyed but keeping its callback, so `refresh()` runs it again;
+(`insertGuarded`), fired by `listOnTimeout` (an interval re-armed `repeat` after the loop's
+clock read before its callback, at the end of its delay's list; a fired timeout destroyed but
+keeping its callback, so `refresh()` runs it again;
 cleared inside its callback, dropped). `hasRef()` stays what `ref()`/`unref()` last set, also
 after a clear or a fire (probed on Node 22.24.0 and 26.15.0). Keep-alive counts a queued
 `Timeout` only while it is ref'd. The delay is coerced as Node 26's `Timeout` constructor
-does, with its three warnings.
+does, with its three warnings, and the timer waits it truncated to whole milliseconds, as
+`insert()` does (`MathTrunc(msecs)`; the `delay` form and package timers too). A timer starts
+at the loop's clock in whole milliseconds (`getLibuvNow()`, `loop_now`), and each delay keeps
+a first-in first-out list whose first timer fires before the rest (`next`), so a timer an
+interval's callback makes fires before the interval's next tick, as in Node.
 
 A throw from a timer callback is an uncaught exception (decision D3 of M17b: refusing a
 callback that can throw is undecidable). A synchronous one is printed at once and ends the
