@@ -22,7 +22,7 @@ import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 31;
+export const IR_VERSION = 32;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });

@@ -38,6 +38,10 @@ use crate::{
 /// Listens and serves until the process is stopped (`Ok(None)`), or, when the code after
 /// `app.listen()` failed, `Ok(Some(status))`: the status the process ends with.
 pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Option<u8>> {
+    // A timer callback's uncaught exception ended the process while it started.
+    if let Some(status) = crate::boot::exiting() {
+        return Ok(Some(status));
+    }
     crate::io::runtime().block_on(async move {
         let listener = bind(port, host.as_deref()).await?;
         eprintln!("nest-ultrafast: listening on port {port}");
@@ -86,13 +90,12 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
             app.shutdown,
         )
         .await
-        .map(|()| None)
     })
 }
 
 /// The server a bootstrap run as application code started (`app.listen()`), until the
 /// process ends.
-static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<()>>>> =
+static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<Option<u8>>>>> =
     std::sync::Mutex::new(None);
 
 /// `server.listen(port, host)` from `app.listen()` in bootstrap code: binds, then serves
@@ -116,7 +119,8 @@ pub(crate) fn start(app: App, port: u16, host: Option<String>) -> io::Result<Str
 }
 
 /// Serves what [`start`] started until the process is stopped; `None` when nothing
-/// listens.
+/// listens. A process that ended on its own ([`crate::boot::ended`]) has its status in
+/// [`crate::boot::exiting`].
 pub(crate) fn served() -> Option<io::Result<()>> {
     let task = SERVED
         .lock()
@@ -125,17 +129,22 @@ pub(crate) fn served() -> Option<io::Result<()>> {
     Some(
         crate::io::runtime()
             .block_on(task)
-            .unwrap_or_else(|error| Err(io::Error::other(error))),
+            .unwrap_or_else(|error| Err(io::Error::other(error)))
+            .map(|_| ()),
     )
 }
 
 type Routes = (Vec<Route>, Vec<Box<dyn Layer>>, NotFound, Vec<Stage>);
 
+/// Serves until a shutdown signal (`Ok(None)`, after the shutdown hooks; the signal is
+/// raised again) or until the process ends on its own: `Ok(Some(status))` at once, as
+/// Node exits on an uncaught exception without closing anything
+/// ([`crate::boot::ended`]).
 async fn accept_loop(
     routes: Arc<Routes>,
     listener: TcpListener,
     shutdown: Option<Shutdown>,
-) -> io::Result<()> {
+) -> io::Result<Option<u8>> {
     let mut signals = match &shutdown {
         Some(shutdown) => Some(signal::listen(&shutdown.signals)?),
         None => None,
@@ -179,6 +188,7 @@ async fn accept_loop(
                 });
             }
             name = next_signal(&mut signals) => break name,
+            status = crate::boot::ended() => return Ok(Some(status)),
             Some(_) = connections.join_next(), if !connections.is_empty() => {}
         }
     };

@@ -42,6 +42,11 @@ pub enum NodeObject {
     /// around and hands back to the package, which knows what `state` is (Prisma's
     /// interactive transaction client `tx`). Reading any of its properties is refused.
     Opaque(Opaque),
+    /// A `Timeout` of `setTimeout()`/`setInterval()` ([`super::timers`]): its methods
+    /// `hasRef`, `ref`, `unref`, `refresh`, `close`. Its many own properties
+    /// (`_idleTimeout`, `_onTimeout`, ...), its primitive (an async id), JSON (a circular
+    /// structure) and `util.inspect` form are not reproduced: refused.
+    Timeout(Arc<super::timers::Timeout>),
 }
 
 /// The state of a [`NodeObject::Opaque`] and what the object is, for messages.
@@ -337,7 +342,7 @@ fn received(value: &Value) -> String {
 }
 
 /// `ERR_INVALID_ARG_TYPE`: a `TypeError` with Node's wording, not marked exact.
-fn invalid_arg_type(name: &str, expected: &str, value: &Value) -> Thrown {
+pub(crate) fn invalid_arg_type(name: &str, expected: &str, value: &Value) -> Thrown {
     Thrown::error(format!(
         "TypeError [ERR_INVALID_ARG_TYPE]: The {name} must be {expected}. {}",
         received(value)
@@ -414,11 +419,22 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
     let Value::Object(object) = this else {
         unreachable!("called with a Node built-in object");
     };
+    let timeout = match object.borrow().node() {
+        Some(NodeObject::Timeout(timeout)) => Some(Arc::clone(timeout)),
+        _ => None,
+    };
+    if let Some(timeout) = timeout {
+        return match super::timers::method(name, &timeout, this) {
+            Some(outcome) => outcome,
+            None => Err(Thrown::unsupported(format!("`{name}()` of a `Timeout`"))),
+        };
+    }
     let kind = match object.borrow().node() {
         Some(NodeObject::Buffer(bytes)) => Kind::Buffer(bytes.clone()),
         Some(NodeObject::Hash(_)) => Kind::Hash,
         Some(NodeObject::Url(_)) => Kind::Url,
         Some(NodeObject::Params(_)) => Kind::Params,
+        Some(NodeObject::Timeout(_)) => unreachable!("handled above"),
         Some(
             NodeObject::Decimal(_)
             | NodeObject::Uint8Array(_)
@@ -470,6 +486,7 @@ fn what(object: &Object) -> &'static str {
         Some(NodeObject::Uint8Array(_)) => "`Uint8Array`",
         Some(NodeObject::Sql(_)) => "Prisma `Sql`",
         Some(NodeObject::Opaque(opaque)) => opaque.what,
+        Some(NodeObject::Timeout(_)) => "`Timeout`",
         None => "value",
     }
 }
@@ -702,7 +719,8 @@ pub fn property(object: &Object, key: &JsString) -> Option<Result<Value, Thrown>
         NodeObject::Hash(_)
         | NodeObject::Decimal(_)
         | NodeObject::Uint8Array(_)
-        | NodeObject::Opaque(_) => {
+        | NodeObject::Opaque(_)
+        | NodeObject::Timeout(_) => {
             return Some(Err(Thrown::unsupported(format!(
                 "reading `{name}` of a {}",
                 what(object)
@@ -750,6 +768,9 @@ pub fn to_string(object: &Object) -> Option<JsString> {
         NodeObject::Params(state) => JsString::from(state.serialize().as_str()),
         NodeObject::Decimal(text) => JsString::from(text.as_str()),
         NodeObject::Sql(_) | NodeObject::Opaque(_) => JsString::from("[object Object]"),
+        // Its primitive (`[Symbol.toPrimitive]`, the async id): refused by `ToString`
+        // before it gets here.
+        NodeObject::Timeout(_) => return None,
         // `%TypedArray%.prototype.toString` is `join()`.
         NodeObject::Uint8Array(bytes) => JsString::from(
             bytes
@@ -768,7 +789,7 @@ pub fn to_string(object: &Object) -> Option<JsString> {
 pub fn to_json(object: &Object) -> Option<Result<Value, Thrown>> {
     Some(match object.node()? {
         NodeObject::Buffer(bytes) => Ok(buffer_json(bytes)),
-        NodeObject::Hash(_) | NodeObject::Opaque(_) => {
+        NodeObject::Hash(_) | NodeObject::Opaque(_) | NodeObject::Timeout(_) => {
             Err(Thrown::unsupported(format!("a {} in JSON", what(object))))
         }
         NodeObject::Url(state) => Ok(Value::str(&state.href())),

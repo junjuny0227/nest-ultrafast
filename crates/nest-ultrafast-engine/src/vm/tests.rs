@@ -790,6 +790,11 @@ fn builtin_lists_agree() {
                 Some("URLSearchParams") => {
                     js::builtins::call("new URLSearchParams", None, &[], "x", &[]).unwrap()
                 }
+                Some("Timeout") => {
+                    let noop = js::function::Function::new(|_| Ok(Value::Undefined));
+                    let args = [Value::function(noop), Value::Number(60_000.0)];
+                    js::builtins::call("setTimeout", None, &args, "x", &[]).unwrap()
+                }
                 _ => Value::str("a"),
             });
         let result = js::builtins::call(id, this.as_ref(), &[], "x.f", &[]);

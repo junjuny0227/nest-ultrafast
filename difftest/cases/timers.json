@@ -1,0 +1,47 @@
+[
+  {
+    "name": "expiry order, creation order for equal deadlines, delays set to 1",
+    "method": "GET",
+    "path": "/timers/order"
+  },
+  {
+    "name": "closures: consts, loop consts, callback params, fields, shared objects, async, nested",
+    "method": "GET",
+    "path": "/timers/closures?tag=q"
+  },
+  {
+    "name": "an interval clearing itself on its third tick; one cleared from outside",
+    "method": "GET",
+    "path": "/timers/interval"
+  },
+  {
+    "name": "clearTimeout/clearInterval of either kind, undefined, close()",
+    "method": "GET",
+    "path": "/timers/clear"
+  },
+  {
+    "name": "hasRef through unref, ref, clearTimeout; the unref'd startup interval",
+    "method": "GET",
+    "path": "/timers/refs"
+  },
+  {
+    "name": "refresh: a pending timer restarts, a fired one runs again, a cleared one stays",
+    "method": "GET",
+    "path": "/timers/refresh"
+  },
+  {
+    "name": "a timer made by one request ...",
+    "method": "GET",
+    "path": "/timers/later/start"
+  },
+  {
+    "name": "... has fired when a later request reads it",
+    "method": "GET",
+    "path": "/timers/later/read"
+  },
+  {
+    "name": "the unref'd interval of onModuleInit ticks",
+    "method": "GET",
+    "path": "/timers/boot"
+  }
+]

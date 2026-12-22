@@ -237,7 +237,23 @@ export const SUPPORTED = new Set([
   'URLSearchParams.prototype.toString',
   'Promise.allSettled',
   'Promise.race',
+  'setTimeout',
+  'setInterval',
+  'clearTimeout',
+  'clearInterval',
+  'Timeout.prototype.close',
+  'Timeout.prototype.hasRef',
+  'Timeout.prototype.ref',
+  'Timeout.prototype.refresh',
+  'Timeout.prototype.unref',
 ]);
+
+/**
+ * Node's timer globals that take a callback (M17b): the callback is a function value the
+ * runtime's timer thread runs later (handler.mjs `timerCall`); `clearTimeout`,
+ * `clearInterval` and the `Timeout` methods above are ordinary built-ins.
+ */
+export const TIMERS = new Set(['setTimeout', 'setInterval']);
 
 /** Interfaces of lib.*.d.ts that describe one object, not a prototype. */
 const OBJECTS = new Set(['Math', 'JSON', 'Reflect', 'Atomics', 'Console']);
@@ -325,12 +341,13 @@ const RECEIVER_OBJECTS = new Map([
   ['Map', ['Map', 'ReadonlyMap']],
   ['Set', ['Set', 'ReadonlySet']],
   ['Iterator', ['MapIterator', 'SetIterator']],
+  ['Timeout', ['Timeout', 'Timer']],
 ]);
 /**
  * Owners whose methods a receiver typed `any` does not resolve to: their names (`get`,
  * `set`, `has`, `next`) are common on other objects, so such a call stays a diagnostic.
  */
-const TYPED_ONLY = new Set(['Map', 'Set', 'Iterator', 'Buffer', 'Hash', 'Hmac', 'URL', 'URLSearchParams']);
+const TYPED_ONLY = new Set(['Map', 'Set', 'Iterator', 'Buffer', 'Hash', 'Hmac', 'URL', 'URLSearchParams', 'Timeout']);
 
 /** The lib types `for...of`, spreads, array patterns and `Array.from` iterate here besides arrays and strings. */
 const ITERABLE_OBJECTS = new Set(['Map', 'ReadonlyMap', 'Set', 'ReadonlySet', 'MapIterator', 'SetIterator']);
@@ -372,6 +389,15 @@ function isNodeTypes(declaration) {
 const NODE_MODULES = new Set(['crypto']);
 
 /**
+ * Whether `declaration` is a global function of @types/node's `timers` module
+ * (`setTimeout`, `clearInterval`, `setImmediate`, ...: `declare module "timers" { global {
+ * function setTimeout(...) } }`), which the global name calls.
+ */
+function isTimersGlobal(declaration, moduleName) {
+  return moduleName === 'timers' && ts.isModuleBlock(declaration.parent) && ts.isModuleDeclaration(declaration.parent.parent) && declaration.parent.parent.name.text === 'global';
+}
+
+/**
  * The id of a built-in of Node that `declaration` (in @types/node) declares: a function of
  * a module (`crypto.createHash`), a member of a class (`new URL`, `URL.canParse`,
  * `Hash.prototype.digest`), of `PlatformPath` (`path.join`), of `NodeJS.Process`
@@ -387,6 +413,7 @@ function nodeIdOf(declaration) {
     }
   }
   const name = declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
+  if (ts.isFunctionDeclaration(declaration) && name && isTimersGlobal(declaration, moduleName)) return { id: name, method: false };
   if (ts.isFunctionDeclaration(declaration)) return name && NODE_MODULES.has(moduleName) ? { id: `${moduleName}.${name}`, method: false } : null;
   const owner = declaration.parent;
   if (owner && ts.isClassDeclaration(owner) && owner.name) {
@@ -404,6 +431,8 @@ function nodeIdOf(declaration) {
     if (iface === 'Process') return { id: `process.${name}`, method: false };
     if (iface === 'BufferConstructor') return { id: `Buffer.${name}`, method: false };
     if (iface === 'Buffer') return { id: `Buffer.prototype.${name}`, method: true, owner: 'Buffer' };
+    // `NodeJS.Timeout` (and the deprecated `NodeJS.Timer` it extends).
+    if (iface === 'Timeout' || iface === 'Timer') return { id: `Timeout.prototype.${name}`, method: true, owner: 'Timeout' };
   }
   return null;
 }

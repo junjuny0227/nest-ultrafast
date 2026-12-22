@@ -381,6 +381,7 @@ impl Object {
                             | super::node::NodeObject::Uint8Array(_)
                             | super::node::NodeObject::Sql(_)
                             | super::node::NodeObject::Opaque(_)
+                            | super::node::NodeObject::Timeout(_)
                     )
             )
         )
@@ -628,6 +629,12 @@ impl Value {
             }
             Value::Object(object) => {
                 let object = object.borrow();
+                if let Some(super::node::NodeObject::Timeout(_)) = object.node() {
+                    // `Timeout.prototype[Symbol.toPrimitive]`: Node's async id.
+                    return Err(TypeError::refusal(&crate::exception::Thrown::unsupported(
+                        "a `Timeout` converted to a number or a string (Node gives its async id, which nest-ultrafast does not reproduce)".to_owned(),
+                    )));
+                }
                 if let Some(text) = super::node::to_string(&object) {
                     return Ok(text);
                 }

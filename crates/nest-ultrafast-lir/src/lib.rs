@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 26;
+pub const LIR_VERSION: u32 = 27;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -1984,6 +1984,15 @@ pub const BUILTINS: &[&str] = &[
     "URLSearchParams.prototype.toString",
     "Promise.allSettled",
     "Promise.race",
+    "setTimeout",
+    "setInterval",
+    "clearTimeout",
+    "clearInterval",
+    "Timeout.prototype.close",
+    "Timeout.prototype.hasRef",
+    "Timeout.prototype.ref",
+    "Timeout.prototype.refresh",
+    "Timeout.prototype.unref",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

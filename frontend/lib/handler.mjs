@@ -40,7 +40,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED } from './builtins.mjs';
+import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageOfMetadataKey, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -1764,7 +1764,7 @@ class Compiler {
       return {
         kind: 'template',
         quasis: [this.cooked(node.head), ...node.templateSpans.map((span) => this.cooked(span.literal))],
-        values: node.templateSpans.map((span) => this.caughtString(span.expression) ?? this.expression(span.expression)),
+        values: node.templateSpans.map((span) => this.caughtString(span.expression) ?? this.expression(this.notTimeout(span.expression))),
       };
     }
     if (ts.isBinaryExpression(node)) {
@@ -1780,6 +1780,10 @@ class Compiler {
         throw new Unsupported(node.operatorToken, `the \`${node.operatorToken.getText()}\` operator is not supported yet`, SUBSET_HELP);
       }
       const [kind, op] = operator;
+      if (kind === 'binary' && op !== '===' && op !== '!==') {
+        this.notTimeout(node.left);
+        this.notTimeout(node.right);
+      }
       return { kind, op, left: this.expression(node.left), right: this.expression(node.right) };
     }
     if (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) {
@@ -1789,7 +1793,7 @@ class Compiler {
       }
       const op = ts.isPrefixUnaryExpression(node) ? UNARY.get(node.operator) : null;
       if (!op) throw new Unsupported(node, `the \`${ts.tokenToString(node.operator)}\` operator is not supported yet`, SUBSET_HELP);
-      return { kind: 'unary', op, operand: op === '!' ? this.test(node.operand) : this.expression(node.operand) };
+      return { kind: 'unary', op, operand: op === '!' ? this.test(node.operand) : this.expression(this.notTimeout(node.operand)) };
     }
     if (ts.isConditionalExpression(node)) {
       return {
@@ -1896,7 +1900,32 @@ class Compiler {
     if (constant) return this.expression(constant);
     const owner = this.libraryOf(symbol?.declarations?.[0]);
     if (owner) throw new Unsupported(node, `\`${node.text}\` is a value of ${owner}: reading it is not supported`, SUBSET_HELP, Code.PACKAGE);
+    const unready = this.capturedTooEarly(node, symbol);
+    if (unready) throw new Unsupported(node, unready, SUBSET_HELP);
     throw new Unsupported(node, `\`${node.text}\` is not a parameter or a local of this method`, SUBSET_HELP);
+  }
+
+  /**
+   * Why a function made here cannot read local `node` (no local yet): its declaration
+   * has not run when the function is made, because the function is part of the value
+   * that declaration computes (`const t = setTimeout(() => clearTimeout(t), 10)`) or the
+   * declaration comes later. A function stored for later copies what it reads when it is
+   * made, where V8 reads the variable when the function runs. Null otherwise.
+   */
+  capturedTooEarly(node, symbol) {
+    if (this.captures.length === 0) return null;
+    const declaration = symbol?.declarations?.find((d) => ts.isVariableDeclaration(d) || ts.isBindingElement(d));
+    if (!declaration || declaration.getSourceFile() !== node.getSourceFile()) return null;
+    const statement = ts.findAncestor(declaration, (n) => ts.isVariableStatement(n) || ts.isForStatement(n) || ts.isForOfStatement(n) || ts.isForInStatement(n));
+    if (!statement || ts.isSourceFile(statement.parent)) return null;
+    const store = '; store it where the function reads it when it runs, such as a field (`this.timer = setTimeout(...)`)';
+    if (node.pos >= declaration.pos && node.end <= declaration.end) {
+      return `\`${node.text}\` is read by a function made while its own declaration is computed: the function copies the variables it reads when it is made, and \`${node.text}\` has no value yet then (V8 reads it when the function runs)${store}`;
+    }
+    if (node.pos < declaration.pos) {
+      return `\`${node.text}\` is declared after the function that reads it is made: the function copies the variables it reads when it is made, and \`${node.text}\` has no value yet then (V8 reads it when the function runs)${store}`;
+    }
+    return null;
   }
 
   /**
@@ -2705,6 +2734,9 @@ class Compiler {
         // (refused at run time where its text is not reproduced).
         const args = node.arguments.map((arg) => {
           const caught = this.caughtBinding(arg);
+          if (!caught && this.isTimeout(arg)) {
+            throw new Unsupported(arg, `printing a \`Timeout\` is not supported: its \`util.inspect\` form (Node's internal fields) is not reproduced`, SUBSET_HELP);
+          }
           return caught ? { kind: 'local', name: caught.name } : this.expression(arg);
         });
         return { kind: 'call', callee: `console.${name}`, args };
@@ -2762,6 +2794,10 @@ class Compiler {
       this.isGlobal(resolveSymbol(this.checker, callee.expression))
     ) {
       name = 'JSON.stringify';
+    }
+    if (name && node.arguments[0] && this.isTimeout(node.arguments[0])) {
+      if (name !== 'JSON.stringify') this.notTimeout(node.arguments[0]);
+      throw new Unsupported(node.arguments[0], '`JSON.stringify()` of a `Timeout` is not supported: Node throws its circular-structure `TypeError`, whose text is not reproduced', SUBSET_HELP);
     }
     if (!name) {
       // A method of an object a registered package hands out (typeorm's query builders).
@@ -2849,6 +2885,10 @@ class Compiler {
     if (extra && node.arguments.length > extra[0]) throw new Unsupported(node.arguments[extra[0]], extra[1], SUBSET_HELP);
     const iterated = ['new Map', 'new Set', 'Array.from', 'Object.fromEntries'].includes(found.id) ? node.arguments?.[0] : undefined;
     if (iterated) this.checkIteratedArgument(iterated);
+    if (TIMERS.has(found.id)) return this.timerCall(node, found.id, callee);
+    if (found.id === 'JSON.stringify' && node.arguments[0] && this.isTimeout(node.arguments[0])) {
+      throw new Unsupported(node.arguments[0], '`JSON.stringify()` of a `Timeout` is not supported: Node throws its circular-structure `TypeError`, whose text is not reproduced', SUBSET_HELP);
+    }
     const call = { kind: 'builtin', id: found.id, args: [], callee: callee.getText(), prototypes: [] };
     if (found.method) {
       call.this = this.expression(callee.expression);
@@ -3331,6 +3371,47 @@ class Compiler {
    * `(item, index, array) => expression` or `=> { statements }`. The callback of
    * `Promise.all(array.map(...))` may return a promise.
    */
+  /**
+   * `setTimeout(() => ..., delay)` / `setInterval(...)` of Node: IR `builtin` whose first
+   * argument is the callback as a function value (`functionValue`: the runtime's timer
+   * thread calls it later, on a copy of the variables it reads, taken when it is made),
+   * the second the delay (Node's coercion and warnings at run time, `js/timers.rs`).
+   * Refused: a callback that is no arrow function written here (a string, a method or a
+   * local function by name), and arguments after the delay (passed on to the callback).
+   */
+  timerCall(node, id, callee) {
+    const [callback, delay, ...extra] = node.arguments;
+    if (extra.length > 0) {
+      throw new Unsupported(extra[0], `arguments of \`${id}()\` after the delay (passed on to the callback) are not supported yet: read those values in the arrow function instead`, SUBSET_HELP);
+    }
+    if (!callback) throw new Unsupported(node, `\`${id}()\` needs a callback`, SUBSET_HELP);
+    if (this.checker.getTypeAtLocation(callback).flags & ts.TypeFlags.StringLike) {
+      throw new Unsupported(callback, `a string as the callback of \`${id}()\` is not supported: Node refuses it with \`ERR_INVALID_ARG_TYPE\``, SUBSET_HELP);
+    }
+    const args = [this.functionValue(callback, { maxParams: 1, what: `the callback of \`${id}()\`` })];
+    if (delay) args.push(this.expression(delay));
+    return { kind: 'builtin', id, args, callee: callee.getText(), prototypes: [] };
+  }
+
+  /** Whether `node`'s value is typed as Node's `Timeout` (`NodeJS.Timeout`, `NodeJS.Timer`). */
+  isTimeout(node) {
+    const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    const parts = type.isUnion() ? type.types : [type];
+    return parts.some(
+      (part) =>
+        ['Timeout', 'Timer'].includes(part.symbol?.getName()) &&
+        part.symbol.declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@types/node/')),
+    );
+  }
+
+  /** `node`, refused where it is a `Timeout` read as a number or a string (`+t`, `${t}`). */
+  notTimeout(node) {
+    if (this.isTimeout(node)) {
+      throw new Unsupported(node, 'a `Timeout` used as a number or a string is not supported: Node gives its async id (`[Symbol.toPrimitive]`), which nest-ultrafast does not reproduce', SUBSET_HELP);
+    }
+    return node;
+  }
+
   /**
    * An arrow function a package's runtime support calls later, `async` or not
    * (`$transaction(async (tx) => { ... })`): IR `function`. The runtime runs it on a copy

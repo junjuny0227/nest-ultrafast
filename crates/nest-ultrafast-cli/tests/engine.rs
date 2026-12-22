@@ -50,8 +50,8 @@ fn emit_prints_the_lowered_program() {
         Some(&PathBuf::from("/no/engine/needed/to/emit")),
     );
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":31"), "{stdout}");
-    assert!(stdout.contains("\"lirVersion\": 26"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":32"), "{stdout}");
+    assert!(stdout.contains("\"lirVersion\": 27"), "{stdout}");
     assert!(
         stdout.contains("\"name\": \"AppController.getHello\""),
         "{stdout}"
@@ -65,7 +65,7 @@ fn emit_prints_the_lowered_program() {
         None,
     );
     assert!(success, "{stderr}");
-    assert!(stdout.contains("\"irVersion\":31"), "{stdout}");
+    assert!(stdout.contains("\"irVersion\":32"), "{stdout}");
     assert!(stdout.contains("fn get_hello("), "{stdout}");
     assert!(!stdout.contains("\"lirVersion\""), "{stdout}");
 }

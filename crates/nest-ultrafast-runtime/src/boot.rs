@@ -189,13 +189,36 @@ pub fn abort_on_error(abort: bool) {
 
 /// The status the process ends with, once something ended it ([`exit`]).
 static EXIT: OnceLock<u8> = OnceLock::new();
+/// Tells [`ended`] the status once [`exit`] recorded it.
+static ENDED: OnceLock<tokio::sync::watch::Sender<Option<u8>>> = OnceLock::new();
+
+fn ended_sender() -> &'static tokio::sync::watch::Sender<Option<u8>> {
+    ENDED.get_or_init(|| tokio::sync::watch::channel(None).0)
+}
 
 /// `process.exit(status)` while application code runs: from here on no more of it runs
 /// ([`exiting`]), and the returned [`Thrown::Exit`] goes up to the binary's entry point,
-/// past every `catch` and `finally`, which exits with `status` ([`finish`]).
+/// past every `catch` and `finally`, which exits with `status` ([`finish`]). Code that
+/// runs on its own (a timer callback that threw, [`crate::js::timers`]) ends a serving
+/// process through [`ended`].
 pub fn exit(status: u8) -> Thrown {
     let status = *EXIT.get_or_init(|| status);
+    ended_sender().send_replace(Some(status));
     Thrown::Exit(status)
+}
+
+/// Resolves with the status once [`exit`] said the process ends: the server stops
+/// serving then ([`crate::server`]).
+pub async fn ended() -> u8 {
+    let mut receiver = ended_sender().subscribe();
+    loop {
+        if let Some(status) = *receiver.borrow_and_update() {
+            return status;
+        }
+        if receiver.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 /// The status of the process's end, once [`exit`] said it ends: the microtask queue and
@@ -790,6 +813,10 @@ pub fn listen(
         Some(Value::Undefined) | None => None,
         Some(value) => Host::value(value).resolve(),
     };
+    // A timer callback's uncaught exception ended the process while it started.
+    if let Some(status) = exiting() {
+        return Err(Thrown::Exit(status));
+    }
     app = match signals {
         Some(signals) => app.enable_shutdown_hooks(container, &signals),
         None => {
@@ -868,7 +895,12 @@ pub fn finish(outcome: Result<Value, Thrown>) -> ExitCode {
     if let Err(thrown) = outcome {
         return ExitCode::from(failed(&format!("bootstrap() threw {}", thrown.report())));
     }
-    match crate::server::served() {
+    let served = crate::server::served();
+    // A timer callback's uncaught exception ended it.
+    if let Some(status) = exiting() {
+        return ExitCode::from(status);
+    }
+    match served {
         None | Some(Ok(())) => ExitCode::SUCCESS,
         Some(Err(error)) => {
             eprintln!("nest-ultrafast: {error}");

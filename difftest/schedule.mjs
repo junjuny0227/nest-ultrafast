@@ -27,6 +27,13 @@
 // `ERROR [Scheduler]` record where the binary wrote its own line saying the error's text
 // is not reproduced (a TypeError V8 raises).
 //
+// A scenario with `ends` lets both processes end on their own (an uncaught exception in a
+// timer callback, M17b) and compares how each ended. Node writes the source line and a
+// caret above such an error, V8's stack frames below it and `Node.js v<version>` last:
+// those lines are left out of Node's stderr (docs/diagnostics.md#known-differences), a
+// ` {` at the end of the last frame staying on the error's line. The pid in Node's
+// process warnings (`(node:<pid>) TimeoutOverflowWarning: ...`) is masked on both sides.
+//
 //   node difftest/schedule.mjs                        # every scenario (engine mode)
 //   node difftest/schedule.mjs sample-27-scheduling   # the scenarios of one app
 //   node difftest/schedule.mjs --native               # the apps built with `build --native`
@@ -78,6 +85,38 @@ export const SCENARIOS = [
     cronMarks: [0, 600],
     expect: 6,
   },
+  {
+    name: 'a timer callback throws an Error: Node prints it and exits 1 at once (no other timer runs)',
+    app: 'timers',
+    env: { TIMERS_CRASH: 'sync' },
+    seconds: 2,
+    ends: true,
+    expect: 3,
+  },
+  {
+    name: 'an async timer callback rejects after an await: exit 1 once its microtasks ran',
+    app: 'timers',
+    env: { TIMERS_CRASH: 'async' },
+    seconds: 2,
+    ends: true,
+    expect: 4,
+  },
+  {
+    name: 'an interval callback throws an HttpException: its properties are printed, exit 1',
+    app: 'timers',
+    env: { TIMERS_CRASH: 'http' },
+    seconds: 2,
+    ends: true,
+    expect: 8,
+  },
+  {
+    name: "a delay above 2^31 - 1: Node's TimeoutOverflowWarning, then a throw ends the process",
+    app: 'timers',
+    env: { TIMERS_CRASH: 'overflow' },
+    seconds: 2,
+    ends: true,
+    expect: 6,
+  },
 ];
 
 const LEVELS = 'VERBOSE|DEBUG|LOG|WARN|ERROR|FATAL';
@@ -88,6 +127,40 @@ const STACK_FRAMES = /(?:\n {4}at [^\n]*)+/g;
 const MISSED = /^\[Cron\] Missed execution deadline /;
 const NOT_REPRODUCED_LINE = /^nest-ultrafast: the @(Cron|Interval|Timeout) job `[^`]*` threw an error whose text nest-ultrafast does not reproduce/;
 const NOT_REPRODUCED = 'ERROR [Scheduler] <text not reproduced>';
+const FATAL_SOURCE = /^(?:\/.*|node:internal\/.*):\d+$/;
+const CARET = /^ *\^+$/;
+const FRAME = /^ {4}at /;
+const NODE_VERSION = /^Node\.js v\d+\.\d+\.\d+$/;
+
+/**
+ * Node's stderr without what a binary has no counterpart of when an uncaught exception
+ * ends the process: the source line and caret above the error (with the blank lines
+ * around them), V8's stack frames (a ` {` ending the last one goes to the line before)
+ * and the `Node.js v<version>` line (with the blank line before it).
+ */
+function withoutFatalSource(stderr) {
+  const lines = stderr.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (FATAL_SOURCE.test(line) && CARET.test(lines[i + 2] ?? '')) {
+      if (out.at(-1) === '') out.pop();
+      i += 2;
+      if (lines[i + 1] === '') i += 1;
+      continue;
+    }
+    if (FRAME.test(line)) {
+      if (line.endsWith(' {') && out.length > 0) out[out.length - 1] += ' {';
+      continue;
+    }
+    if (NODE_VERSION.test(line)) {
+      if (out.at(-1) === '') out.pop();
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
 
 function freePorts(n) {
   return new Promise((resolve, reject) => {
@@ -170,13 +243,14 @@ function windowEnd(scenario, sides, from) {
 }
 
 /** The output split into records, each `{ channel, context, text }` (see the top). */
-function records(out, binary, counts) {
+function records(out, binary, counts, ends) {
   const list = [];
+  const stderr = (ends && !binary ? withoutFatalSource(out.stderr) : out.stderr).replace(/^\(node:\d+\) /gm, '(node:<pid>) ');
   const push = (channel, level, rest) => {
     const context = /^\[([^\]]*)\] /.exec(rest)?.[1] ?? '';
     list.push({ channel, context, skip: NEST_CONTEXTS.includes(context), lines: [`${level} ${rest}`] });
   };
-  for (const [stream, text] of [['stdout', out.stdout], ['stderr', out.stderr]]) {
+  for (const [stream, text] of [['stdout', out.stdout], ['stderr', stderr]]) {
     for (const raw of text.split('\n').slice(0, -1)) {
       if (MISSED.test(raw)) {
         counts.missed += 1;
@@ -247,6 +321,9 @@ async function scenarioOnce(scenario, binary) {
       for (const side of sides) side.child.kill(scenario.signal);
       const timeout = sleep(8000).then(() => null);
       exits = await Promise.all(sides.map((side) => Promise.race([side.ended, timeout])));
+    } else if (scenario.ends) {
+      const timeout = sleep(scenario.seconds * 1000 + 8000).then(() => null);
+      exits = await Promise.all(sides.map((side) => Promise.race([side.ended, timeout])));
     } else {
       await until(windowEnd(scenario, sides, begin + scenario.seconds * 1000));
     }
@@ -255,8 +332,8 @@ async function scenarioOnce(scenario, binary) {
     await Promise.all(sides.map((side) => side.ended));
   }
   const counts = { missed: 0, masked: 0 };
-  const theirs = groups(records(nest.out, false, counts), scenario.byContext);
-  const mine = groups(records(ours.out, true, counts), scenario.byContext);
+  const theirs = groups(records(nest.out, false, counts, scenario.ends), scenario.byContext);
+  const mine = groups(records(ours.out, true, counts, scenario.ends), scenario.byContext);
   // Where the binary wrote that it does not reproduce an error's text, Node's record at
   // the same place is compared without its text.
   for (const [key, lines] of mine) {

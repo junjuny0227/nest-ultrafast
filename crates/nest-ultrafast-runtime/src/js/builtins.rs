@@ -230,6 +230,15 @@ pub const IDS: &[&str] = &[
     "URLSearchParams.prototype.toString",
     "Promise.allSettled",
     "Promise.race",
+    "setTimeout",
+    "setInterval",
+    "clearTimeout",
+    "clearInterval",
+    "Timeout.prototype.close",
+    "Timeout.prototype.hasRef",
+    "Timeout.prototype.ref",
+    "Timeout.prototype.refresh",
+    "Timeout.prototype.unref",
 ];
 
 /// Calls built-in `id` with `this` (a prototype method's receiver) and `args`. `callee`
@@ -601,6 +610,9 @@ fn function(id: &str, args: &[Value]) -> Result<Value, Thrown> {
             .ok_or_else(uri_error),
         "Promise.allSettled" => Ok(super::promise::promise_all_settled(&arg(args, 0))),
         "Promise.race" => Ok(super::promise::promise_race(&arg(args, 0))),
+        "setTimeout" => super::timers::set(args, false),
+        "setInterval" => super::timers::set(args, true),
+        "clearTimeout" | "clearInterval" => super::timers::clear(&arg(args, 0)),
         _ => super::node::function(id, args)
             .unwrap_or_else(|| Err(Thrown::unsupported(format!("the built-in `{id}`")))),
     }

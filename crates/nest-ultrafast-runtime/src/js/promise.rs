@@ -56,8 +56,20 @@ fn enqueue(job: Job) {
     lock(&MICROTASKS).push_back(job);
 }
 
+/// Rejections nothing can handle any more (the promise an `async` timer callback of the
+/// application returned, [`super::timers`]), in the order they happened.
+static UNHANDLED: Mutex<VecDeque<Thrown>> = Mutex::new(VecDeque::new());
+
+/// `promise` was rejected with `thrown`, and no code can see it: once the microtask queue
+/// is empty, it is an uncaught exception (Node's `processPromiseRejections`, which
+/// `processTicksAndRejections` runs after the queue).
+pub fn unhandled(thrown: Thrown) {
+    lock(&UNHANDLED).push_back(thrown);
+}
+
 /// Runs queued jobs, and the jobs they queue, until the queue is empty: what Node does
-/// after the JavaScript of one event-loop callback returns. None once the process ends
+/// after the JavaScript of one event-loop callback returns; then reports the rejections
+/// nothing handled ([`unhandled`]). None once the process ends
 /// ([`crate::boot::exiting`]): Node runs no JavaScript after `process.exit()`.
 pub fn run_microtasks() {
     loop {
@@ -67,7 +79,13 @@ pub fn run_microtasks() {
         let job = lock(&MICROTASKS).pop_front();
         match job {
             Some(job) => job(),
-            None => return,
+            None => {
+                let rejected = lock(&UNHANDLED).pop_front();
+                match rejected {
+                    Some(thrown) => super::timers::uncaught(thrown, true),
+                    None => return,
+                }
+            }
         }
     }
 }
