@@ -4869,6 +4869,10 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
     if (holds(node)) return;
     bag.at(at, Code.HANDLER_BODY, message, { help });
   };
+  // With diagnostics already, code that reads a value may be what was refused: a value
+  // the application's code names is reported once that code compiles.
+  const incomplete = bag.hasErrors();
+  const unread = [];
   const unreadVariable = (declaration) => {
     if (!compiled || !declaration.initializer || scopeIds.has(declaration)) return;
     const awaited = awaitIn(declaration.initializer);
@@ -4876,7 +4880,7 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
     const effect = moduleEffect(checker, program, declaration.initializer);
     if (!effect) return;
     const name = ts.isIdentifier(declaration.name) ? `\`${declaration.name.text}\`` : `\`${firstLineOf(declaration.name)}\``;
-    report(declaration, effect.at, `${name} is not supported yet: Node computes it when its file loads, which ${effect.what}, and the binary computes only the module-level values that translated code reads, which ${name} is not`);
+    unread.push([declaration, () => report(declaration, effect.at, `${name} is not supported yet: Node computes it when its file loads, which ${effect.what}, and the binary computes only the module-level values that translated code reads, which ${name} is not`)]);
   };
   const visitStatements = (statements) => {
     for (const statement of statements) {
@@ -4904,6 +4908,37 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
     if (file === project.entryFile || /\.json$/i.test(file.fileName)) continue;
     visitStatements(file.statements);
   }
+  const named = incomplete && unread.length > 0 ? namedElsewhere(project, unread.map(([declaration]) => declaration)) : new Set();
+  for (const [declaration, refuse] of unread) if (!named.has(declaration)) refuse();
+}
+
+/**
+ * Which of the module-level `declarations` the code of the files Node loads names
+ * outside their own declaration (imports and exports of the name aside).
+ */
+function namedElsewhere(project, declarations) {
+  const { checker } = project;
+  const wanted = new Set(declarations);
+  const names = new Set();
+  const collect = (name) => (ts.isIdentifier(name) ? names.add(name.text) : name.elements?.forEach((e) => !ts.isOmittedExpression(e) && collect(e.name)));
+  declarations.forEach((d) => collect(d.name));
+  const named = new Set();
+  for (const file of filesNodeLoads(project)) {
+    const visit = (node) => {
+      if (ts.isIdentifier(node) && names.has(node.text)) {
+        const parent = node.parent;
+        if (ts.isImportSpecifier(parent) || ts.isExportSpecifier(parent) || ts.isImportClause(parent) || ts.isNamespaceImport(parent)) return;
+        const symbol = ts.isShorthandPropertyAssignment(parent) && parent.name === node ? checker.getShorthandAssignmentValueSymbol(parent) : checker.getSymbolAtLocation(node);
+        let declaration = (symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol)?.declarations?.[0];
+        while (declaration && ts.isBindingElement(declaration)) declaration = ts.findAncestor(declaration, ts.isVariableDeclaration);
+        if (declaration && wanted.has(declaration) && !(declaration.getSourceFile() === file && node.pos >= declaration.pos && node.end <= declaration.end)) named.add(declaration);
+        return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
+  return named;
 }
 
 /**

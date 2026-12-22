@@ -72,12 +72,5 @@ fn swagger_arguments_accept_what_node_only_reads_and_locate_the_rest() {
             "{file} in:\n{stderr}"
         );
     }
-    // `dynamicBase()` runs when the file loads, and nothing translated reads `DYNAMIC`.
-    assert!(
-        stderr.contains(
-            "error[NU0004]: `DYNAMIC` is not supported yet: Node computes it when its file loads, which calls `dynamicBase()` of the application, and the binary computes only the module-level values that translated code reads, which `DYNAMIC` is not\n  --> src/rejected.dto.ts:14:22\n"
-        ),
-        "{stderr}"
-    );
-    assert!(stderr.contains("(11 errors)"), "{stderr}");
+    assert!(stderr.contains("(10 errors)"), "{stderr}");
 }

@@ -257,6 +257,40 @@ fn unread_values_with_effects_are_refused() {
 }
 
 #[test]
+fn values_that_refused_code_names_wait_for_that_code() {
+    // With a diagnostic already (`**`), `named` may be read by the code that was refused:
+    // it is reported once that code compiles; `lone` is named nowhere and is reported.
+    let values = lines(&[
+        "export const list = [1, 2];",
+        "export function make() {",
+        "  return 1;",
+        "}",
+        "export const named = make();",
+        "const lone = make();",
+    ]);
+    let app = module(
+        &["import { list, named } from './values';"],
+        "{ list, power: named ** 2 }",
+    );
+    refused(
+        "module-statements-named",
+        &[("src/app.module.ts", &app), ("src/values.ts", &values)],
+        &[
+            (
+                "NU0004",
+                "the `**` operator is not supported yet".to_owned(),
+                "src/app.module.ts:8:33",
+            ),
+            unread(
+                "lone",
+                "calls `make()` of the application",
+                "src/values.ts:6:14",
+            ),
+        ],
+    );
+}
+
+#[test]
 fn await_in_module_level_values_is_refused() {
     // An ES module: `ready` is read by the route (before, lowering failed on it without a
     // location), `unread` and `wrapped` are not, and the last one is a statement.
