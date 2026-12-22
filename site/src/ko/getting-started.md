@@ -136,7 +136,7 @@ $ ./target/debug/nest-ultrafast check --json --app difftest/apps/bootstrap
 
 **그대로인 것.** 소스 파일, `package.json`, `tsconfig`. 포트는 같은 표현식에서 옵니다(`app.listen(3000)`, `process.env.PORT ?? 3000`, 또는 0.3.0부터 `app.get(ConfigService).get('PORT')`). `@nestjs/config`를 쓰면 바이너리는 시작할 때 작업 디렉터리에서 같은 `.env` 파일을 읽습니다. 응답에는 Express가 보내는 헤더(`X-Powered-By: Express`, 약한 `ETag`, `304`)가 붙고, 오류는 Nest의 JSON 본문입니다.
 
-**바뀌는 것.** 결과물은 `dist/main.js` 대신 `dist/app`이고, 실행하는 데 Node.js도 `node_modules`도 필요 없습니다. 지원하는 부분 집합 밖의 코드는 실행 중의 뜻밖의 일이 아니라 빌드 오류입니다. Nest의 시작 로그는 재현하지 않습니다(대신 바이너리가 stderr에 `nest-ultrafast: listening on port N`을 씁니다). 지원하는 기능이 쓰는 Nest 로거 줄, 예컨대 예외의 오류와 `@nestjs/observe`의 알림, 그리고 0.3.0부터 앱 자체의 `Logger` 줄(M10부터는 프로바이더의 줄도)은 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 나갑니다. 앱의 `console.*` 출력은 Node에서처럼 재현합니다.
+**바뀌는 것.** 결과물은 `dist/main.js` 대신 `dist/app`이고, 실행하는 데 Node.js도 `node_modules`도 필요 없습니다. 지원하는 부분 집합 밖의 코드는 실행 중의 뜻밖의 일이 아니라 빌드 오류입니다. Nest의 시작 로그는 재현하지 않습니다(대신 바이너리가 stderr에 `nest-ultrafast: listening on port N`을 쓰며, Node가 아무것도 쓰지 않는 `logger: false`에서도 씁니다). 지원하는 기능이 쓰는 Nest 로거 줄, 예컨대 예외의 오류와 `@nestjs/observe`의 알림, 그리고 0.3.0부터 앱 자체의 `Logger` 줄(M10부터는 프로바이더의 줄도)은 `nest-ultrafast: LEVEL [Context] message` 형태로 stderr에 나갑니다. 앱의 `console.*` 출력은 Node에서처럼 재현합니다.
 
 **빌드가 실패할 때.** 각 진단은 구문과 그 위치를 알려 줍니다. [진단 코드 레퍼런스](./diagnostics)는 코드마다 대신 지원하는 것을 적어 둡니다. 번역돼야 한다고 생각하는 것이 있으면 진단과 최소한의 앱을 담아 [이슈](https://github.com/junjuny0227/nest-ultrafast/issues)를 열어 주세요.
 

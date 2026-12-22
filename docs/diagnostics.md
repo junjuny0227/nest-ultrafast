@@ -446,8 +446,10 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   uses `@nestjs/config` (whether the env files are loaded by then depends on the files'
   load order), and, on `main` (to be released in 0.15.0), the top-level code of the other
   files that the binary would not run: a statement, an unread value whose computation has an
-  effect, `await` in a module-level initializer, and a static field initializer or `static { }`
-  block with an effect that translated code does not read, of any class, the entry file's too
+  effect, `await` in a module-level initializer, a static field initializer or `static { }`
+  block with an effect that translated code does not read, of any class, the entry file's too,
+  and the application's decorators, `extends` expressions, computed member names and `enum`
+  members whose evaluation has an effect
   ([below](#top-level-code-of-files-other-than-the-entry-file)). The same check covers what runs where a class is defined: the values of
   `@SetMetadata()` and metadata decorators, a module's `useValue` and a dynamic module's
   arguments may read module-level `const`s, but not one declared below the class (Node
@@ -959,9 +961,13 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
 - a module-level `const`, `let` or `var` that translated code does not read, whose
   initializer has an effect: it calls a function, method or class of the application, a
   `console` method, a method of Nest's `Logger`, a `process` method other than those that only
-  read (`cwd()`, `uptime()`, `hrtime()`, `memoryUsage()`, ...), or a function where it is
-  written, or it assigns, updates or deletes something (the initializer itself and the
-  bodies of functions called where they are written; not the functions it only makes):
+  read (`cwd()`, `uptime()`, `hrtime()`, `memoryUsage()`, ...), a function where it is
+  written, the application's function as the tag of a template (`` tag`x` ``) or a built-in
+  that is not pure at load time (next item), or it assigns, updates or deletes something
+  (the initializer itself, the bodies of functions called where they are written and of the
+  callbacks a pure built-in calls; not the functions it only makes: arrows, function
+  expressions and the methods, getters and setters of an object literal run when they are
+  called, so `export const helpers = { hello() { console.log('hello') } }` passes):
   `` `made` is not supported yet: Node computes it when its file loads, which calls `make()` of
   the application, and the binary computes only the module-level values that translated code
   reads, which `made` is not ``. In an application with other diagnostics, a value that its
@@ -972,14 +978,48 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   it is written is not supported yet: ... ``), so `export default registerAs(...)` of
   `@nestjs/config` stays supported, and so do CommonJS's exports in a `.js`/`.cjs` file
   (`module.exports = { parse }`, `exports.x = value`);
+- a call of a built-in of JavaScript or Node in such a value counts as an effect unless it
+  changes nothing outside the value it returns. `builtins.mjs` lists those (`LOAD_TIME_PURE`,
+  `isLoadTimePure()`): conversions and checks (`String()`, `Number()`, `Symbol()`,
+  `parseInt()`, `Array.isArray()`), the methods of strings and numbers, `Math.*`,
+  `JSON.parse()`/`stringify()`, `Object.keys()`/`values()`/`entries()`/`fromEntries()`/`create()`,
+  the array methods that read or make a new array (`map()`, `filter()`, `slice()`,
+  `concat()`, `includes()`, `join()`, `reduce()`, `forEach()`), the reads of `Map` and `Set`,
+  `new Map()`/`Set()`/`Date()`/`RegExp()`/`URL()`/`Error()`, `path.join()`/`dirname()`/`resolve()`,
+  `url.fileURLToPath()`, `util.format()`/`promisify()`, `Buffer.from()`, `crypto.createHash()`/
+  `randomUUID()` and the `os` reads. The ones that change their receiver or first argument
+  (`LOAD_TIME_MUTATES`: `push()`, `sort()`, `splice()`, `map.set()`, `set.add()`,
+  `Object.assign()`, `Object.freeze()`, `Object.defineProperty()`) count only when that value
+  is not one the same computation just made (`Object.assign({}, defaults, ..)`,
+  `[3, 1, 2].sort()`, `Object.keys(x).sort()`, `new Map().set(..)`, a `reduce()` into `{}`).
+  Every other built-in counts: `list.push(4)`, `Object.assign(defaults, ..)`,
+  `Object.assign(process.env, ..)`, `Reflect.set()`, `registry.set()`, `promise.then()`,
+  `fs.writeFileSync()`, `setTimeout()`, `require()`: `` `n` is not supported yet: Node computes
+  it when its file loads, which calls `list.push()`, and the binary computes only the
+  module-level values that translated code reads, which `n` is not ``. The callbacks a pure
+  built-in calls before it returns (`map()`, `forEach()`, `reduce()`, `sort()`,
+  `JSON.parse()`'s reviver, `replace()`'s function) are load-time code; there, assigning the
+  callback's own variables or a value it just made is not an effect, and passing the
+  application's function by name is one (`` calls `double()` of the application (through
+  `list.map()`) ``). A call through a function type of the lib (a `PropertyDecorator` a
+  package returned) is a package's call. Before `193ec39` every built-in was left alone like
+  a package's call, and the verification of the 0.15.0 candidate (`15e1b75`) saw
+  `list.push(4)`, `Object.assign(defaults, { retries: 3 })`, `Object.assign(process.env, ..)`,
+  `Object.defineProperty()`, `Reflect.set()`, `Map#set()` and `forEach()`/`then()` with logging
+  callbacks run in Node and not in the binary, `check` passing; a tagged template of the
+  application's function was not read as its call; and `15e1b75` refused an object literal's
+  logging method (`` `helpers` ... which calls `console.log()` ``, which Node does not call
+  there), where `88d94fb` passed;
 - `await` in the initializer of a module-level value (top-level `await` of an ES module),
   read or not: `` `await` in the initializer of a module-level value is not supported yet: Node
   waits for it while the file loads (top-level `await` of an ES module), and the binary computes
   module-level values without waiting ``. A value a route read ended `check` before with the
   lowering's unlocated `` `await` outside an async function `` (exit 2);
 - the static field initializers and `static { }` blocks of every class a file Node loads
-  defines, the entry file included (class declarations, and class expressions of the
-  top-level code outside functions): Node runs them when the class is defined. A `static { }`
+  defines, the entry file included (class declarations, class expressions of the top-level
+  code outside functions, and, since `193ec39`, class expressions inside the parts of a class
+  that run when it is defined, such as `static Inner = class { static { ... } }` or a class
+  made in a `static { }` block): Node runs them when the class is defined. A `static { }`
   block with a statement that has an effect by the rules above: `` the static block of
   `Plain` is not supported yet: Node runs it when the class is defined, and the binary does
   not run static blocks yet ``; and a static field that translated code does not read whose
@@ -998,7 +1038,38 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   created with `new`, a DTO, plain classes, a class expression and the entry file's class)
   printed 15 lines at startup under Node 26.15.0 and Nest 12.6.3 and one in the binary (engine
   mode; the static field the route reads), with equal responses; with only the forms that
-  pass, Node's and the binary's output are the same in both modes.
+  pass, Node's and the binary's output are the same in both modes;
+- since `193ec39`, the rest of what runs when a class or an `enum` is defined, of the same
+  classes: the application's decorators of a class, its members and their parameters, an
+  `extends` expression, a computed member name, and the members of a (non-`const`) `enum` of a
+  file other than the entry file. Here the application's functions are followed rather than
+  counted: Node calls an application's decorator with its class (a factory first, then the
+  decorator it returns), and its code, the arguments, the `extends` expression, the name or
+  the member's initializer, and the application's functions they call (to a depth of four)
+  have an effect by the rules above or not. With one: `` `@Handler()` is not supported yet:
+  Node calls this decorator when `OnCreated` is defined, which calls `registry.push()`, and
+  the binary does not run the code of the application's decorators: it reads the metadata of
+  Nest's decorators and of those made with `SetMetadata()`, `applyDecorators()`,
+  `createParamDecorator()` or `Reflector.createDecorator()` `` (also `` assigns
+  `process.env.MODE` ``, `` assigns `descriptor.value` `` of a decorator that wraps a method,
+  `` calls `console.log()` ``), `` the `extends` clause of `Ext` is not supported yet: Node
+  computes it when the class is defined, which calls `console.log()`, and the binary does not
+  run it ``, `` the computed name `[key()]` of `Keys` is not supported yet: ... `` and
+  `` `E.A` is not supported yet: Node computes this enum member when its file loads, which
+  calls `console.log()`, and the binary computes only the members of an enum that are
+  constants `` (one translated code reads is refused where it is read, as before). Decorators
+  of packages (Nest's, class-validator's, TypeORM's, Swagger's), whose arguments are what the
+  binary translates, pass, and so do the application's decorators that only return or apply
+  them (`(...roles) => SetMetadata('roles', roles)`, `applyDecorators(...)`,
+  `Transform(fn)(target, key)`, `createParamDecorator(fn)()`), a factory changing a value it
+  made, a package base (`extends PassportStrategy(Strategy)`) and a base or argument made by
+  functions without an effect. A decorator already refused where it is used or declared
+  (NU0001, NU0003) is reported once. Before, every one of these passed `check` and the binary
+  left it out: the verification of the 0.15.0 candidate (`15e1b75`) measured a registry class
+  decorator giving `{"handlers":1}` in Node and `{"handlers":0}` in both modes, a decorator
+  writing `process.env.MODE` giving `"decorated"` against `null`, and the lines of method and
+  property decorators, `extends f()`, `[key()]` and `enum E { A = n() }` lost; the gap was
+  older than 0.15.0's changes (the same at `88d94fb`).
 
 The files are those `checkEnvFileLoads` reads: the ones the entry file's imports reach (the
 load order of `loadorder.mjs`) and the ones a package loads (TypeORM's `migrations` glob),
@@ -1008,22 +1079,27 @@ goat-it-api), and a side-effect import of a file without imports or exports (`im
 './side'` of a script) is followed. A statement or value that holds a diagnostic already
 (dotenv's NU0006, a package's NU0010 at the top level of a file) is not reported again. Left
 alone: an unread value computed by a package's call (`const parsed = parse(text)`, `const
-observable = of(1)`, `new Logger('X')`): refusing every call-initialized module-level value
-would hit thousands of pure sites (the scope probe counted up to 4,032 in the corpus apps and
-samples, an upper bound), and those the probe read compute a value and change nothing; the
-case that differs is a [known difference](#known-differences).
+observable = of(1)`, `new Logger('X')`), the application's callbacks such a call may run
+included: refusing every call-initialized module-level value would hit thousands of pure
+sites (the scope probe counted up to 4,032 in the corpus apps and samples, an upper bound),
+and those the probe read compute a value and change nothing; the case that differs is a
+[known difference](#known-differences), with the other forms this rule does not see.
 
 Why a refusal and not running them: running exactly what Node runs means slotting each
 file's top-level code into the module scope's order (the values read today are computed in
 that order already), through the IR, LIR, the VM and the native backend, about two to three
 days of work, and a package's call inside that code is still a package's code. That is a later
-milestone; until then nothing at the top level of another file is silently skipped. None of
+milestone; until then the code another file runs when it loads is refused, but for the
+[known differences](#known-differences) this rule does not see (a package's call or `new` in
+a value nothing reads, and the application's code that the language calls implicitly). None of
 the 39 nestjs/nest samples has such code (12 still pass `check`), and none of the difftest
-apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`, and the static
-initializers and blocks (`cd47d1d`) one more, a static block in uhq-panel-os; the frontend's
-output for the samples and the difftest apps did not change with either
+apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`, the static
+initializers and blocks (`cd47d1d`) one more, a static block in uhq-panel-os, and the
+built-ins, decorators and class definitions (`193ec39`) 104 more in 3 apps (81 of kan's method-wrapping `@McpResponse()`, 22 of scrape-dojo's registry `@Action()`, and a siftgate value whose `map()` calls the application's function); the frontend's output for
+the samples and the difftest apps did not change with any of them
 ([corpus/real/README.md](../corpus/real/README.md#results)). Tests: `crates/nest-ultrafast-cli/tests/module_statements.rs`. From that test's apps
-(at `22a6fca` and, for the last two, `cd47d1d`; help lines left out):
+(at `22a6fca`, `cd47d1d` for the static field and block, `193ec39` for the last five; help
+lines left out):
 
 ```
 error[NU0004]: the `throw` statement at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
@@ -1038,6 +1114,16 @@ error[NU0004]: `Plain.noted` is not supported yet: Node computes this static fie
   --> src/statics.ts:11:18
 error[NU0004]: the static block of `Plain` is not supported yet: Node runs it when the class is defined, and the binary does not run static blocks yet
   --> src/statics.ts:18:3
+error[NU0004]: `n` is not supported yet: Node computes it when its file loads, which calls `list.push()`, and the binary computes only the module-level values that translated code reads, which `n` is not
+  --> src/values.ts:6:11
+error[NU0004]: `tagged` is not supported yet: Node computes it when its file loads, which calls `tag()` of the application (the tag of a template), and the binary computes only the module-level values that translated code reads, which `tagged` is not
+  --> src/tagged.ts:6:16
+error[NU0004]: `@Handler()` is not supported yet: Node calls this decorator when `OnCreated` is defined, which calls `registry.push()`, and the binary does not run the code of the application's decorators: it reads the metadata of Nest's decorators and of those made with `SetMetadata()`, `applyDecorators()`, `createParamDecorator()` or `Reflector.createDecorator()`
+  --> src/decorators.ts:43:1
+error[NU0004]: the `extends` clause of `Ext` is not supported yet: Node computes it when the class is defined, which calls `console.log()`, and the binary does not run it
+  --> src/decorators.ts:54:26
+error[NU0004]: `E.A` is not supported yet: Node computes this enum member when its file loads, which calls `console.log()`, and the binary computes only the members of an enum that are constants
+  --> src/decorators.ts:61:7
 ```
 
 Also fixed with it: a shorthand property of a module-level `const` (`return { list }`) reads
@@ -2502,11 +2588,17 @@ Ignored.` (a 500 with the `ExceptionsHandler` line, as in Nest).
 **Decorator arguments from the environment** (M17b): `@Cron()`'s expression and `timeZone`
 may be `process.env.NAME ?? 'text'` or `process.env.NAME || 'text'` (also
 `process.env['NAME']`), in place or through module-level `const`s, read when the job is
-mounted. Exact because application code cannot assign `process.env` (translated code refuses
-it, and on `main`, to be released in 0.15.0, so does the top level of every other file:
+mounted. Exact because the application's own code cannot assign `process.env` without a
+diagnostic (translated code refuses it, and on `main`, to be released in 0.15.0, so does the
+code every other file runs when it loads: top-level statements, unread values such as
+`Object.assign(process.env, ..)`, static initializers and blocks, the application's
+decorators, `extends` expressions, computed names and `enum` members,
 [above](#top-level-code-of-files-other-than-the-entry-file); before that a top-level
-`process.env.X = ...` outside the entry file was silently not run) and the binary's view of
-it changes only when `@nestjs/config` loads its files, before any application code. Refused
+`process.env.X = ...` outside the entry file, and until `193ec39` such an unread value or
+decorator, was silently not run) and the binary's view of it changes only when
+`@nestjs/config` loads its files, before any application code. What can still write it
+unseen is a package's code: a package's call at load time in a value nothing reads (a
+[known difference](#known-differences)). Refused
 (NU0010, located): next to `@nestjs/config` (`` the expression of `@Cron()` reads
 `process.env.NU_EXPR` where the class is defined: whether @nestjs/config has loaded the env
 files by then depends on the order Node loads the files in, which is not reproduced yet; read
@@ -3246,12 +3338,22 @@ the source code does not show it:
   before anything else, and runs the entry file's top level as code. On `main`, to be
   released in 0.15.0, the rest of another file's top-level code is refused (NU0004:
   [statements, unread values with an effect, `await`, static initializers and blocks with an
+  effect, and, since `193ec39`, built-ins that change a value they did not make, the
+  application's decorators, `extends` expressions, computed names and `enum` members with an
   effect](#top-level-code-of-files-other-than-the-entry-file));
   before, it was not run and not refused. What is still not run and not refused: an unread
   module-level value or static field computed by a package's call or `new` and nothing else
   that counts as an effect (`const x = dayjs.extend(utc)`, `static schema =
   SchemaFactory.createForClass(Cat)`), whose effect on the package, if it has one, is then
-  missing. Measured at `cd47d1d` with a scratch scan in the frontend (the 21 corpus apps that
+  missing, also through the application's callbacks such a call runs; the application's code
+  that JavaScript calls without a call in the source, when a value nothing reads runs it (a
+  getter read, `toString()`/`valueOf()` through an operator or a template, `toJSON()` through
+  `JSON.stringify()`, an iterator through a spread or `Array.from()`); a pure built-in that
+  calls a function it was given as a value other than an arrow, a function expression or the
+  application's function by name; and the decorators and statics of a class that a function
+  defines when code that runs at load time calls it (a decorator, an `extends` expression, a
+  computed name, a callback of a built-in). Measured at `cd47d1d`, when a built-in still
+  counted as a package's call, with a scratch scan in the frontend (the 21 corpus apps that
   reach their modules, twenty aside, whose frontend runs out of memory under the scan, the 77
   difftest apps and the 36 samples with a `tsconfig.json`): 715 such values from 118 callees,
   mostly builders and constructors (`z.object()` 198, `new Set()` 109, `Symbol()` 99,
@@ -3347,7 +3449,8 @@ the source code does not show it:
   now ends as Nest's ExceptionsZone does (`difftest/apps/zone-*`).
 - **What a failed start writes besides the application's lines** (since 0.3.0). The binary
   writes its own lines on stderr: `nest-ultrafast: listening on port <n>` when it listens,
-  and a line saying why a start failed (`nest-ultrafast: Address already in use (os error
+  also with `NestFactory.create(AppModule, { logger: false })`, where Node writes nothing at
+  all, and a line saying why a start failed (`nest-ultrafast: Address already in use (os error
   48)`). Node writes nothing of its own when a `.catch()`
   handler handles the rejection, and without a handler it prints the error with its
   stack. The `.catch()` handler's `console` and `Logger` lines are the same in both:

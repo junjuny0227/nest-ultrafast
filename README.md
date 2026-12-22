@@ -240,7 +240,9 @@ outside `ConfigModule.forRoot()` added 12 located refusals in 7 apps (11,233, wi
 that no longer install out), and at `22a6fca` refusing the top-level code of files other than
 the entry file, which the binary silently skipped, added 88 in 14 apps (11,339, with 18 that a
 fixed misreport uncovered), and at `cd47d1d` refusing the static initializers and `static { }`
-blocks it did not run added 1 (11,340). Packages dominate: a median
+blocks it did not run added 1 (11,340), and at `193ec39` refusing built-in calls that change a
+value they did not make and the application's decorators and class definitions with an effect
+added 104 in 3 apps (11,444). Packages dominate: a median
 of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
 `@nestjs/terminus` in 10). Release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
@@ -336,7 +338,7 @@ database apps also on every statement and the tables afterwards), **93/93** star
 scenarios, **16/16** wiring errors, **3/3** shutdown signals, **6/6** Observe log checks,
 **11/11** application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
 `--native`, at `20e0c32` (M17b; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
-**546** tests (at `20e0c32`). CI runs all of it on every push, plus an npm install without Rust (Linux,
+**568** tests (at `193ec39`). CI runs all of it on every push, plus an npm install without Rust (Linux,
 macOS), the Docker example, a fresh `nest new` app daily, and a daily drift workflow with
 its `floor` job (since M18 Nest core 12.0.1, which runs 12.0.0's JavaScript, common 12.0.0,
 express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
@@ -365,8 +367,9 @@ a later M17c. Next is the engine-js go/no-go spike; then M17c and the samples `1
 `28-sse` are candidates. On `main`, to be released in 0.15.0: dotenv and its relatives
 outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
 found, and so is the top-level code of files other than the entry file that the binary does not
-run (`NU0004`: statements, unread values with an effect, top-level `await`); running it in
-Node's order is a later milestone. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
+run (`NU0004`: statements, unread values with an effect, top-level `await`, static
+initializers and blocks, the application's decorators and class definitions with an effect);
+running it in Node's order is a later milestone. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation
 
