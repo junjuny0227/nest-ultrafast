@@ -437,6 +437,52 @@ fn diagnostics_of_other_checks_are_not_repeated() {
 }
 
 #[test]
+fn commonjs_exports_of_a_js_file_are_read_like_export_default() {
+    // `module.exports = { ... }` exports (nothing to run); a value computed by the
+    // application's code is refused, and so is an assignment to another object.
+    let tsconfig = TSCONFIG.replace(
+        "\"strict\": true",
+        "\"strict\": true,\n    \"allowJs\": true",
+    );
+    let app = module(
+        &[
+            "import csv from './csv.cjs';",
+            "void csv;",
+            "const list = [1];",
+        ],
+        "{ list }",
+    );
+    refused(
+        "module-statements-commonjs",
+        &[
+            ("tsconfig.json", &tsconfig),
+            ("src/app.module.ts", &app),
+            (
+                "src/csv.cjs",
+                &lines(&[
+                    "function parse() {",
+                    "  return 1;",
+                    "}",
+                    "module.exports = { parse, COLUMNS: ['a'] };",
+                    "module.exports.extra = parse();",
+                    "exports.more = 2;",
+                    "const holder = { exports: {} };",
+                    "holder.exports = 3;",
+                ]),
+            ),
+        ],
+        &[
+            (
+                "NU0004",
+                "`module.exports.extra` of a value whose computation calls `parse()` of the application is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet".to_owned(),
+                "src/csv.cjs:5:24",
+            ),
+            statement("the assignment to `holder.exports`", "src/csv.cjs:8:1"),
+        ],
+    );
+}
+
+#[test]
 fn files_of_a_preserve_project_are_in_the_load_order() {
     // `module: preserve` keeps the `import`s (an ES module): the files the entry file's
     // imports reach are checked, also a script (`import './script'`, no exports).

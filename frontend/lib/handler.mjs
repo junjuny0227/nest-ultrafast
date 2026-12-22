@@ -4900,6 +4900,15 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
         else if (effect) report(statement, effect.at, `\`${statement.isExportEquals ? 'export =' : 'export default'}\` of a value whose computation ${effect.what} is not supported yet: ${MODULE_CODE_TAIL}`);
         continue;
       }
+      // CommonJS's export (`module.exports = { a, b }` in a `.cjs` file): like `export =`.
+      const exported = commonJsExport(checker, statement);
+      if (exported) {
+        const awaited = awaitIn(exported.value);
+        const effect = !awaited && moduleEffect(checker, program, exported.value);
+        if (awaited) report(statement, awaited, MODULE_AWAIT);
+        else if (effect) report(statement, effect.at, `\`${exported.target}\` of a value whose computation ${effect.what} is not supported yet: ${MODULE_CODE_TAIL}`);
+        continue;
+      }
       const kind = moduleStatementKind(statement);
       if (kind) report(statement, statement, `${kind} at the top level of a file is not supported yet: ${MODULE_CODE_TAIL}`);
     }
@@ -4939,6 +4948,25 @@ function namedElsewhere(project, declarations) {
     visit(file);
   }
   return named;
+}
+
+/**
+ * `module.exports = value`, `module.exports.x = value` or `exports.x = value` of CommonJS's
+ * ambient `module` and `exports`: `{ target, value }`, else null.
+ */
+function commonJsExport(checker, statement) {
+  if (!ts.isExpressionStatement(statement)) return null;
+  const expression = unwrap(statement.expression);
+  if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return null;
+  // In a `.js` file TypeScript binds these names to the file's own CommonJS symbols.
+  const declares = (d) => ts.isVariableDeclaration(d) || ts.isParameter(d) || ts.isFunctionDeclaration(d) || ts.isClassDeclaration(d) || ts.isBindingElement(d) || ts.isImportClause(d) || ts.isImportSpecifier(d) || ts.isNamespaceImport(d) || ts.isImportEqualsDeclaration(d);
+  const ambient = (node, name) => ts.isIdentifier(node) && node.text === name && !(resolveSymbol(checker, node)?.declarations ?? []).some((d) => declares(d) && !isAmbient(d));
+  const left = unwrap(expression.left);
+  if (!ts.isPropertyAccessExpression(left)) return null;
+  const base = unwrap(left.expression);
+  const moduleExports = (node) => ts.isPropertyAccessExpression(node) && node.name.text === 'exports' && ambient(unwrap(node.expression), 'module');
+  if (moduleExports(left) || moduleExports(base) || ambient(base, 'exports')) return { target: firstLineOf(left), value: expression.right };
+  return null;
 }
 
 /**
