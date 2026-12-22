@@ -159,6 +159,15 @@ error[NU0004]: `work` is async: its promise must be awaited or returned here
 
 Property names that a JavaScript prototype provides (`toString`, `constructor`, `map`, `then`, ...; `length` is allowed) are rejected, because the runtime models own properties only.
 
+**Top-level code of files other than the entry file** (on `main`, to be released in 0.15.0). Node runs every top-level statement of every file it loads; the binary runs the entry file's top level as code and, of the other files, only the module-level values translated code reads. The rest was silently not run before; now it is an `NU0004` at the statement or the call: every top-level statement other than declarations, imports, exports, types and expressions without an effect (`console.log()`, `process.env.X = ...`, a call of the application's function, `Logger.log()`, an IIFE, `if`/`for`/`try`, a mutation such as `Object.assign()` or `list.push()`, a package's call such as `dayjs.extend()`, a top-level `await`, a `throw`); an unread `const`, `let` or `var` whose computation calls the application's code, `console`, Nest's `Logger` or `process` (other than reads such as `cwd()`), calls a function where it is written, or assigns (an `export default` value and CommonJS's `module.exports = ...` the same way, so `export default registerAs(...)` still works); and `await` in a module-level value, which before ended `check` with an unlocated lowering error. A statement already refused by another check (dotenv's `NU0006`, a package's `NU0010`) is reported once, and in an application with other diagnostics an unread value that its code names waits until that code compiles (the code that reads it may be what was refused). Running those statements exactly, in Node's order, is a later milestone. From the test `module_statements.rs`, at `22a6fca`:
+
+```txt
+error[NU0004]: the assignment to `process.env.MODE` at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
+  --> src/startup.ts:7:1
+error[NU0004]: `counter` is not supported yet: Node computes it when its file loads, which creates `Counter` of the application, and the binary computes only the module-level values that translated code reads, which `counter` is not
+  --> src/values.ts:10:17
+```
+
 ## NU0005: unsupported module metadata or provider {#nu0005}
 
 Modules are `@Module()` classes with `imports`, `providers`, `controllers` and `exports`; providers are `@Injectable()` classes, `APP_*` enhancers or custom providers; imports are modules or dynamic modules of the application (see [Modules](./overview/modules)).

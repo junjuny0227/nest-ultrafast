@@ -237,7 +237,9 @@ currencyinfo at its lockfile's body-parser 2.3.0); M17b, measured at `ffb3f35`, 
 11,237: all 98 timer-global sites of 11 apps cleared or refused precisely, often uncovering a
 promise left unawaited behind them (M17c's candidate); on `main`, at `cd85c83`, refusing dotenv
 outside `ConfigModule.forRoot()` added 12 located refusals in 7 apps (11,233, with the two apps
-that no longer install out). Packages dominate: a median
+that no longer install out), and at `22a6fca` refusing the top-level code of files other than
+the entry file, which the binary silently skipped, added 88 in 14 apps (11,339, with 18 that a
+fixed misreport uncovered). Packages dominate: a median
 of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
 `@nestjs/terminus` in 10). Release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
@@ -361,7 +363,9 @@ the timer globals, which share one mechanism, and left fire-and-forget promises 
 a later M17c. Next is the engine-js go/no-go spike; then M17c and the samples `18-context` and
 `28-sse` are candidates. On `main`, to be released in 0.15.0: dotenv and its relatives
 outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
-found. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
+found, and so is the top-level code of files other than the entry file that the binary does not
+run (`NU0004`: statements, unread values with an effect, top-level `await`); running it in
+Node's order is a later milestone. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation
 

@@ -97,7 +97,9 @@ Each layer owns one kind of knowledge. When a behavior is wrong, there is one pl
   Node loads them, and marks a reference to a class whose file is still loading as
   `undefined` (CommonJS) or as a `ReferenceError` (an ES module, or a class declared
   further down the same file). That is how circular imports break Nest apps, and it is
-  what Nest's errors for them report.
+  what Nest's errors for them report. `module: preserve` counts as ES modules (it keeps the
+  `import`s as written; read as CommonJS, the load order held only the entry file), and an
+  import of a file without imports or exports (a script) is followed by resolving its name.
 - Reads each method body into IR statements and expressions (`frontend/lib/handler.mjs`).
   This is a faithful transcription of a JavaScript subset (`const`/`let`, `if`/`else`,
   `return`, `throw new <HttpException>`, literals, templates, property reads and
@@ -1065,10 +1067,28 @@ source position), so identity and mutation across requests hold. Literals are in
 instead. Top-level functions are functions without `this` (`Op::CallFunction`). The same
 load order decides what a decorator argument, a module's `useValue` or a scope value may
 read: a binding declared later in its file, or one in a file that is still loading (a
-circular import), is a diagnostic, also through a function it calls. Rejected: running
-every top-level statement (that would need the whole module's code, packages included, and
-an unread statement with a side effect is listed as a
-[known difference](diagnostics.md#known-differences) instead).
+circular import), is a diagnostic, also through a function it calls.
+
+The rest of a file's top-level code (other than the entry file's, which runs as code) is
+not run, so it is refused, located (`checkModuleStatements`, on `main`, to be released in
+0.15.0): every statement other than declarations, imports and exports, and expressions
+without an effect; an unread `const`/`let`/`var` whose initializer has an effect (a call of
+the application's code, `console`, Nest's `Logger`, `process`, an IIFE, an assignment); and
+`await` in a module-level initializer
+([diagnostics.md](diagnostics.md#top-level-code-of-files-other-than-the-entry-file)). "Not
+read" is known only once every method compiled: while other diagnostics exist, an unread
+value that the application's code names is held back (the method reading it may be the
+refused one) rather than reported with a claim that may be false. Calls of
+packages in unread values are left alone: they are thousands of pure sites, and the few with
+an effect on the package stay a [known difference](diagnostics.md#known-differences).
+Deferred, not rejected: running every top-level statement exactly, which means slotting each
+file's top-level code into the scope's order (the order exists already: the load order plus
+source position) and carrying it through IR, LIR, the VM and the native backend, about two
+to three days; a package call inside that code would still be package code. Until that
+milestone the refusal keeps the rule that nothing is silently different. Rejected: keeping
+these statements a known difference (as M10 did): users cannot see it, and a
+top-level `process.env.X = ...` in another file quietly broke the argument below that application code
+cannot write `process.env`.
 
 ### Classes and inheritance
 
@@ -1930,7 +1950,9 @@ visible diagnostics, and the owner chose it together with Node's timer globals (
   cron rejects fails the start as in Node). Package runtime code cannot reach
   `Program.scope` (the engine's VM and the native `static SCOPE` are not visible from
   `packages/*`), so the build passes a description of the read, not a scope slot. Exact only
-  because application code cannot assign `process.env`; next to `@nestjs/config`, whose files
+  because application code cannot assign `process.env` (translated code refuses it, and on
+  `main`, to be released in 0.15.0, so does the top level of every other file, which was not
+  run before); next to `@nestjs/config`, whose files
   load partway through Node's file loading, the forms are refused.
 
 Rejected:

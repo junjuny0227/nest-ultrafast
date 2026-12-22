@@ -444,7 +444,10 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   (later in its file, or in a file that is still loading: a circular import), also
   through a function it calls, and one that reads `process.env` in an application that
   uses `@nestjs/config` (whether the env files are loaded by then depends on the files'
-  load order). The same check covers what runs where a class is defined: the values of
+  load order), and, on `main` (to be released in 0.15.0), the top-level code of the other
+  files that the binary would not run: a statement, an unread value whose computation has an
+  effect, `await` in a module-level initializer
+  ([below](#top-level-code-of-files-other-than-the-entry-file)). The same check covers what runs where a class is defined: the values of
   `@SetMetadata()` and metadata decorators, a module's `useValue` and a dynamic module's
   arguments may read module-level `const`s, but not one declared below the class (Node
   throws a `ReferenceError` there) or one of a file still loading (`undefined`);
@@ -927,6 +930,90 @@ error[NU0004]: `t` is read by a function made while its own declaration is compu
 `void p` and a promise left alone stay refused with the messages above
 (`this expression is not supported yet`, `this promise must be awaited or returned here`):
 fire-and-forget promises need Node's unhandled-rejection crash, a candidate for M17c.
+
+### Top-level code of files other than the entry file
+
+On `main`, to be released in 0.15.0. Node runs every top-level statement of every file it
+loads, when the file loads. The binary runs the entry file's top level as code (the
+bootstrap's rules, [NU0006](#nu0006-unsupported-bootstrap)) and, of the other files, only the
+module-level values that translated code reads ([the module scope](#nu0004-unsupported-method-body),
+in Node's order). Before, everything else in those files was neither run nor refused, a
+silent difference: a `console.log()`, a `process.env.X = ...`, a call of the application's
+function, a `Logger` line, an IIFE, `if`/`for`/`try` blocks, a mutation of a module-level
+value (`Object.assign()`, `push()`, `box.n = 5`), a package's call (`dayjs.extend()`,
+`registerEnumType()`, `inspect.defaultOptions.depth = 0`), a top-level `await`, and a `throw`
+while the file loads (Node exits with status 1, the binary served). Now they are NU0004, at the
+statement or the call (`handler.mjs` `checkModuleStatements`, after the code is compiled):
+
+- every top-level statement of a file Node loads other than the entry file, except imports
+  and exports of bindings, types, interfaces and `declare`, function, class and `enum`
+  declarations, variable statements, namespaces holding only those, and expressions without
+  an effect (`'use strict'`, `x`, `void x`): `` the call `console.log()` at the top level of a
+  file is not supported yet: Node runs it when its file loads, and the binary does not run the
+  module-level statements of files other than the entry file yet ``, also `` the assignment to
+  `process.env.MODE` ``, `` the update of `box.n` ``, `` the call of a function where it is
+  written (`(() => ...)()`) ``, `` the `await` of `Promise.resolve(3)` ``, `` the `if`
+  statement ``, `` the `for...of` loop ``, `` the `try` statement ``, `` the `throw`
+  statement ``, `` the block `` and so on;
+- a module-level `const`, `let` or `var` that translated code does not read, whose
+  initializer has an effect: it calls a function, method or class of the application, a
+  `console` method, a method of Nest's `Logger`, a `process` method other than those that only
+  read (`cwd()`, `uptime()`, `hrtime()`, `memoryUsage()`, ...), or a function where it is
+  written, or it assigns, updates or deletes something (the initializer itself and the
+  bodies of functions called where they are written; not the functions it only makes):
+  `` `made` is not supported yet: Node computes it when its file loads, which calls `make()` of
+  the application, and the binary computes only the module-level values that translated code
+  reads, which `made` is not ``. In an application with other diagnostics, a value that its
+  code names outside its declaration is held back: the code that reads it may be what was
+  refused, and it is reported once that code compiles (an application without other
+  diagnostics, the only kind that builds, gets every one). `export default <expression>`
+  gets the same rule (`` `export default` of a value whose computation calls a function where
+  it is written is not supported yet: ... ``), so `export default registerAs(...)` of
+  `@nestjs/config` stays supported, and so do CommonJS's exports in a `.js`/`.cjs` file
+  (`module.exports = { parse }`, `exports.x = value`);
+- `await` in the initializer of a module-level value (top-level `await` of an ES module),
+  read or not: `` `await` in the initializer of a module-level value is not supported yet: Node
+  waits for it while the file loads (top-level `await` of an ES module), and the binary computes
+  module-level values without waiting ``. A value a route read ended `check` before with the
+  lowering's unlocated `` `await` outside an async function `` (exit 2).
+
+The files are those `checkEnvFileLoads` reads: the ones the entry file's imports reach (the
+load order of `loadorder.mjs`) and the ones a package loads (TypeORM's `migrations` glob),
+JSON left out. Two holes of that load order closed with it: `module: preserve` emits ES
+modules (it was read as CommonJS, so the load order held only the entry file: kan and
+goat-it-api), and a side-effect import of a file without imports or exports (`import
+'./side'` of a script) is followed. A statement or value that holds a diagnostic already
+(dotenv's NU0006, a package's NU0010 at the top level of a file) is not reported again. Left
+alone: an unread value computed by a package's call (`const parsed = parse(text)`, `const
+observable = of(1)`, `new Logger('X')`): refusing every call-initialized module-level value
+would hit thousands of pure sites (the scope probe counted up to 4,032 in the corpus apps and
+samples, an upper bound), and those the probe read compute a value and change nothing; the
+case that differs is a [known difference](#known-differences).
+
+Why a refusal and not running them: running exactly what Node runs means slotting each
+file's top-level code into the module scope's order (the values read today are computed in
+that order already), through the IR, LIR, the VM and the native backend, about two to three
+days of work, and a package's call inside that code is still a package's code. That is a later
+milestone; until then nothing at the top level of another file is silently skipped. None of
+the 39 nestjs/nest samples has such code (12 still pass `check`), and none of the difftest
+apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`
+([corpus/real/README.md](../corpus/real/README.md#results)). Tests: `crates/nest-ultrafast-cli/tests/module_statements.rs`. From that test's apps
+(at `22a6fca`, help lines left out):
+
+```
+error[NU0004]: the `throw` statement at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
+  --> src/fail.ts:1:1
+error[NU0004]: the assignment to `process.env.MODE` at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
+  --> src/startup.ts:7:1
+error[NU0004]: `counter` is not supported yet: Node computes it when its file loads, which creates `Counter` of the application, and the binary computes only the module-level values that translated code reads, which `counter` is not
+  --> src/values.ts:10:17
+error[NU0004]: `await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting
+  --> src/values.ts:2:22
+```
+
+Also fixed with it: a shorthand property of a module-level `const` (`return { list }`) reads
+the variable; it was refused as `` `list` is not a parameter or a local of this method ``
+while `{ list: list }` worked.
 
 ## NU0005: unsupported module metadata or provider
 
@@ -2386,7 +2473,10 @@ Ignored.` (a 500 with the `ExceptionsHandler` line, as in Nest).
 **Decorator arguments from the environment** (M17b): `@Cron()`'s expression and `timeZone`
 may be `process.env.NAME ?? 'text'` or `process.env.NAME || 'text'` (also
 `process.env['NAME']`), in place or through module-level `const`s, read when the job is
-mounted. Exact because application code cannot assign `process.env` and the binary's view of
+mounted. Exact because application code cannot assign `process.env` (translated code refuses
+it, and on `main`, to be released in 0.15.0, so does the top level of every other file:
+[above](#top-level-code-of-files-other-than-the-entry-file); before that a top-level
+`process.env.X = ...` outside the entry file was silently not run) and the binary's view of
 it changes only when `@nestjs/config` loads its files, before any application code. Refused
 (NU0010, located): next to `@nestjs/config` (`` the expression of `@Cron()` reads
 `process.env.NU_EXPR` where the class is defined: whether @nestjs/config has loaded the env
@@ -3124,11 +3214,16 @@ the source code does not show it:
 - **Module-level code runs only where translated code needs it (M10).** Node runs every
   top-level statement of every file it loads; nest-ultrafast evaluates the module-level
   values that translated code reads (`const`s, `enum`s, static fields), in Node's order,
-  before anything else, and nothing else of the module scope. A top-level statement or
-  an unread `const` with a side effect (a `console.log`, a mutation of another value) is
-  not reproduced. A module-level value whose evaluation throws stops the start with
-  `nest-ultrafast: module-level code threw <error>` and status 1, where Node prints the
-  error's stack and exits with status 1.
+  before anything else, and runs the entry file's top level as code. On `main`, to be
+  released in 0.15.0, the rest of another file's top-level code is refused (NU0004:
+  [statements, unread values with an effect, `await`](#top-level-code-of-files-other-than-the-entry-file));
+  before, it was not run and not refused. What is still not run and not refused: an unread
+  module-level value computed by a package's call or `new` (`const x = dayjs.extend(utc)`,
+  `const r = handlebars.registerHelper(...)`), whose effect on the package is then missing,
+  and the static field initializers and `static { }` blocks of a class nothing translated
+  reads (they run when the class is defined). A module-level value whose evaluation throws
+  stops the start with `nest-ultrafast: module-level code threw <error>` and status 1, where
+  Node prints the error's stack and exits with status 1.
 - **Nested dynamic modules.** A dynamic module's own `imports` are added to Nest's
   container concurrently (`Promise.allSettled`); nest-ultrafast adds them level by level,
   which is the same order for the shapes tested (one level). Arguments of a dynamic
