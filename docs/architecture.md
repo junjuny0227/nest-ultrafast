@@ -1073,8 +1073,11 @@ The rest of a file's top-level code (other than the entry file's, which runs as 
 not run, so it is refused, located (`checkModuleStatements`, on `main`, to be released in
 0.15.0): every statement other than declarations, imports and exports, and expressions
 without an effect; an unread `const`/`let`/`var` whose initializer has an effect (a call of
-the application's code, `console`, Nest's `Logger`, `process`, an IIFE, an assignment); and
-`await` in a module-level initializer
+the application's code, `console`, Nest's `Logger`, `process`, an IIFE, an assignment);
+`await` in a module-level initializer; and, of every class a loaded file defines (the entry
+file's too, since Node runs these when the class is defined), a `static { }` block with an
+effect and an unread static field whose initializer has one (a static field translated code
+reads is a scope value like a `const`)
 ([diagnostics.md](diagnostics.md#top-level-code-of-files-other-than-the-entry-file)). "Not
 read" is known only once every method compiled: while other diagnostics exist, an unread
 value that the application's code names is held back (the method reading it may be the

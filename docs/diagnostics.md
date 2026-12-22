@@ -446,7 +446,8 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   uses `@nestjs/config` (whether the env files are loaded by then depends on the files'
   load order), and, on `main` (to be released in 0.15.0), the top-level code of the other
   files that the binary would not run: a statement, an unread value whose computation has an
-  effect, `await` in a module-level initializer
+  effect, `await` in a module-level initializer, and a static field initializer or `static { }`
+  block with an effect that translated code does not read, of any class, the entry file's too
   ([below](#top-level-code-of-files-other-than-the-entry-file)). The same check covers what runs where a class is defined: the values of
   `@SetMetadata()` and metadata decorators, a module's `useValue` and a dynamic module's
   arguments may read module-level `const`s, but not one declared below the class (Node
@@ -975,7 +976,29 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   read or not: `` `await` in the initializer of a module-level value is not supported yet: Node
   waits for it while the file loads (top-level `await` of an ES module), and the binary computes
   module-level values without waiting ``. A value a route read ended `check` before with the
-  lowering's unlocated `` `await` outside an async function `` (exit 2).
+  lowering's unlocated `` `await` outside an async function `` (exit 2);
+- the static field initializers and `static { }` blocks of every class a file Node loads
+  defines, the entry file included (class declarations, and class expressions of the
+  top-level code outside functions): Node runs them when the class is defined. A `static { }`
+  block with a statement that has an effect by the rules above: `` the static block of
+  `Plain` is not supported yet: Node runs it when the class is defined, and the binary does
+  not run static blocks yet ``; and a static field that translated code does not read whose
+  initializer has an effect by the unread-value rule (`new this()` counts as creating a class
+  of the application): `` `Plain.noted` is not supported yet: Node computes this static field
+  when the class is defined, which calls `note()` of the application, and the binary computes
+  only the static fields that translated code reads, which `Plain.noted` is not ``, held back
+  in the same way while other diagnostics exist. A static field translated code reads is
+  computed like a module-level value, in Node's order; pure ones (`static readonly X = 'x'`,
+  `static Y = [1, 2]`, `Reflector.createDecorator()`, `new Logger('X')`), arrow functions and
+  blocks without an effect pass. The static blocks of providers, controllers and classes
+  created with `new` keep their NU0007 and are reported once. Before, every one of these passed
+  `check` and the binary left it out: a probe app (statics with `console.log()`, a
+  `process.env` write, an application function, `Logger.log()`, `new Box()` of a class with a
+  logging constructor, an IIFE, `static { }` blocks, on a provider, a controller, a class
+  created with `new`, a DTO, plain classes, a class expression and the entry file's class)
+  printed 15 lines at startup under Node 26.15.0 and Nest 12.6.3 and one in the binary (engine
+  mode; the static field the route reads), with equal responses; with only the forms that
+  pass, Node's and the binary's output are the same in both modes.
 
 The files are those `checkEnvFileLoads` reads: the ones the entry file's imports reach (the
 load order of `loadorder.mjs`) and the ones a package loads (TypeORM's `migrations` glob),
@@ -996,9 +1019,11 @@ that order already), through the IR, LIR, the VM and the native backend, about t
 days of work, and a package's call inside that code is still a package's code. That is a later
 milestone; until then nothing at the top level of another file is silently skipped. None of
 the 39 nestjs/nest samples has such code (12 still pass `check`), and none of the difftest
-apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`
+apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`, and the static
+initializers and blocks (`cd47d1d`) one more, a static block in uhq-panel-os; the frontend's
+output for the samples and the difftest apps did not change with either
 ([corpus/real/README.md](../corpus/real/README.md#results)). Tests: `crates/nest-ultrafast-cli/tests/module_statements.rs`. From that test's apps
-(at `22a6fca`, help lines left out):
+(at `22a6fca` and, for the last two, `cd47d1d`; help lines left out):
 
 ```
 error[NU0004]: the `throw` statement at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
@@ -1009,6 +1034,10 @@ error[NU0004]: `counter` is not supported yet: Node computes it when its file lo
   --> src/values.ts:10:17
 error[NU0004]: `await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting
   --> src/values.ts:2:22
+error[NU0004]: `Plain.noted` is not supported yet: Node computes this static field when the class is defined, which calls `note()` of the application, and the binary computes only the static fields that translated code reads, which `Plain.noted` is not
+  --> src/statics.ts:11:18
+error[NU0004]: the static block of `Plain` is not supported yet: Node runs it when the class is defined, and the binary does not run static blocks yet
+  --> src/statics.ts:18:3
 ```
 
 Also fixed with it: a shorthand property of a module-level `const` (`return { list }`) reads
@@ -3216,12 +3245,23 @@ the source code does not show it:
   values that translated code reads (`const`s, `enum`s, static fields), in Node's order,
   before anything else, and runs the entry file's top level as code. On `main`, to be
   released in 0.15.0, the rest of another file's top-level code is refused (NU0004:
-  [statements, unread values with an effect, `await`](#top-level-code-of-files-other-than-the-entry-file));
+  [statements, unread values with an effect, `await`, static initializers and blocks with an
+  effect](#top-level-code-of-files-other-than-the-entry-file));
   before, it was not run and not refused. What is still not run and not refused: an unread
-  module-level value computed by a package's call or `new` (`const x = dayjs.extend(utc)`,
-  `const r = handlebars.registerHelper(...)`), whose effect on the package is then missing,
-  and the static field initializers and `static { }` blocks of a class nothing translated
-  reads (they run when the class is defined). A module-level value whose evaluation throws
+  module-level value or static field computed by a package's call or `new` and nothing else
+  that counts as an effect (`const x = dayjs.extend(utc)`, `static schema =
+  SchemaFactory.createForClass(Cat)`), whose effect on the package, if it has one, is then
+  missing. Measured at `cd47d1d` with a scratch scan in the frontend (the 21 corpus apps that
+  reach their modules, twenty aside, whose frontend runs out of memory under the scan, the 77
+  difftest apps and the 36 samples with a `tsconfig.json`): 715 such values from 118 callees,
+  mostly builders and constructors (`z.object()` 198, `new Set()` 109, `Symbol()` 99,
+  `createParamDecorator()` 34, `registerAs()` 8, `new Logger()` 7); none returns `void`, and the
+  calls that register something with a package (`dayjs.extend()`, `registerHelper()`) occur
+  only as statements, which are refused. Refusing every such value would refuse samples that
+  pass today (`Reflector.createDecorator()` of 01-cats-app and 34-hmr-esm, `dirname()` of
+  24-serve-static) and 9 difftest apps, and running them exactly is running the package's
+  code. The static field initializers and `static { }` blocks with an effect of the
+  application's own are refused since `cd47d1d`. A module-level value whose evaluation throws
   stops the start with `nest-ultrafast: module-level code threw <error>` and status 1, where
   Node prints the error's stack and exits with status 1.
 - **Nested dynamic modules.** A dynamic module's own `imports` are added to Nest's

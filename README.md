@@ -239,7 +239,8 @@ promise left unawaited behind them (M17c's candidate); on `main`, at `cd85c83`, 
 outside `ConfigModule.forRoot()` added 12 located refusals in 7 apps (11,233, with the two apps
 that no longer install out), and at `22a6fca` refusing the top-level code of files other than
 the entry file, which the binary silently skipped, added 88 in 14 apps (11,339, with 18 that a
-fixed misreport uncovered). Packages dominate: a median
+fixed misreport uncovered), and at `cd47d1d` refusing the static initializers and `static { }`
+blocks it did not run added 1 (11,340). Packages dominate: a median
 of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
 `@nestjs/terminus` in 10). Release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
