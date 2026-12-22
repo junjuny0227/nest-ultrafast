@@ -709,7 +709,25 @@ fn datetimes_print_as_luxon_does() {
 #[test]
 fn default_zone_is_icu_s() {
     let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
-    let names: Vec<&str> = jiff_tzdb::available().collect();
+    // With TZ set to a name the host's zoneinfo lacks, V8 computes local times (the
+    // 8-year error's `current Date`) in UTC while ICU still names the zone; the binary
+    // reads its bundled database. Ubuntu 24.04 ships the `backward` links (CET, ROK,
+    // W-SU, ...) in `tzdata-legacy`, which CI's runner does not install: on Linux only the
+    // names whose /usr/share/zoneinfo file exists are compared
+    // (docs/diagnostics.md#known-differences).
+    let (names, skipped): (Vec<&str>, Vec<&str>) = jiff_tzdb::available().partition(|name| {
+        !cfg!(target_os = "linux")
+            || std::path::Path::new("/usr/share/zoneinfo")
+                .join(name)
+                .is_file()
+    });
+    if !skipped.is_empty() {
+        eprintln!(
+            "skipped {} zones the host's zoneinfo lacks: {}",
+            skipped.len(),
+            skipped.join(" ")
+        );
+    }
     let now = 1_766_362_201_098.0;
     let input = json!({ "names": names, "now": now });
     let Some(answer) = oracle(&["intl"], &input, "UTC") else {
@@ -736,7 +754,8 @@ fn default_zone_is_icu_s() {
     }
     env::set("TZ", "UTC");
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
-    assert_eq!(refused, ["Factory"]);
+    let factory: Vec<&str> = names.iter().copied().filter(|n| *n == "Factory").collect();
+    assert_eq!(refused, factory);
     eprintln!("{} process zones (Node {})", names.len(), answer["node"]);
 }
 
