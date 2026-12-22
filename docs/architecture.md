@@ -1072,43 +1072,67 @@ circular import), is a diagnostic, also through a function it calls.
 The rest of a file's top-level code (other than the entry file's, which runs as code) is
 not run, so it is refused, located (`checkModuleStatements`, on `main`, to be released in
 0.15.0): every statement other than declarations, imports and exports, and expressions
-without an effect; an unread `const`/`let`/`var` whose initializer has an effect (a call of
-the application's code, `console`, Nest's `Logger`, `process`, an IIFE, an assignment);
-`await` in a module-level initializer; and, of every class a loaded file defines (the entry
-file's too, since Node runs these when the class is defined, and class expressions inside a
-class's static parts), a `static { }` block with an effect, an unread static field whose
+without an effect (a top-level `using` too: Node disposes of its value when the file has
+loaded); an unread `const`/`let`/`var` whose initializer has an effect; `await` in a
+module-level initializer; and, of every class a loaded file defines (the entry file's too,
+since Node runs these when the class is defined, and class expressions inside a class's
+static parts), a `static { }` block with an effect, an unread static field whose
 initializer has one (a static field translated code reads is a scope value like a `const`),
-and the application's decorators, `extends` expressions, computed member names and `enum`
-members whose evaluation has one
+and the decorators, `extends` expressions, computed member names and `enum` members whose
+evaluation has one
 ([diagnostics.md](diagnostics.md#top-level-code-of-files-other-than-the-entry-file)). "Not
 read" is known only once every method compiled: while other diagnostics exist, an unread
 value that the application's code names is held back (the method reading it may be the
-refused one) rather than reported with a claim that may be false. Calls of
-packages in unread values are left alone: they are thousands of pure sites, and the few with
-an effect on the package stay a [known difference](diagnostics.md#known-differences).
-Built-ins are not packages here: a call of one is an effect unless `builtins.mjs` lists it as
-changing nothing outside the value it returns (`LOAD_TIME_PURE`; the mutating ones,
-`LOAD_TIME_MUTATES`, only on a value the computation just made). The list is an allow-list on
-purpose: an unknown built-in (`Object.assign(defaults, ..)`, `Reflect.set()`,
-`promise.then()`) is refused rather than assumed pure, which is how the first version let
-`list.push(4)` and `Object.assign(process.env, ..)` through silently. Where a class or `enum`
-is defined (decorators, `extends`, computed names, members), the application's functions are
-followed into (to a depth of four) instead of counted as effects: a decorator is an
-application function by definition, and counting each call would refuse every
-`(...roles) => SetMetadata('roles', roles)` helper; the unread-value rule keeps counting
-them, its documented and measured rule. Rejected: following calls there too, which would make
-an unread `const made = make()` pass or fail with `make`'s body, far from the line reported.
-Deferred, not rejected: running every top-level statement exactly, which means slotting each
-file's top-level code into the scope's order (the order exists already: the load order plus
-source position) and carrying it through IR, LIR, the VM and the native backend, about two
-to three days; a package call inside that code would still be package code. Until that
-milestone the refusal keeps the code that runs at load time from being silently different,
-but for the [known differences](diagnostics.md#known-differences) it does not see (a
-package's call or `new` in an unread value, and the application's code that the language
-calls implicitly: getters, conversions, iterators). Rejected: keeping
-these statements a known difference (as M10 did): users cannot see it, and a
-top-level `process.env.X = ...` in another file quietly broke the argument below that application code
-cannot write `process.env`.
+refused one) rather than reported with a claim that may be false.
+
+**"Has an effect" is default-deny** (since `31fb6a2`, `LoadTime` in `handler.mjs`). Such code
+passes only when every node of it is in an explicit pure grammar: literals, templates, reads
+of bindings and properties, operators other than assignment, object and array literals of
+pure parts, functions and classes that are only defined, and calls and `new`s whose callee,
+resolved through the TypeScript checker's symbols (imports and re-exports, `const` aliases,
+destructuring, object literals, element access, conditionals, the arguments a followed
+function was given, the elements of the array a callback iterates), is a built-in
+`builtins.mjs` lists as pure at load time (`LOAD_TIME_PURE`; the mutating ones,
+`LOAD_TIME_MUTATES`, only on a value the computation just made), a package's function, or,
+where a class or `enum` is defined, a function or class of the application whose own code is
+pure by the same grammar (followed to a depth of four, its parameters bound to the
+arguments; a constructor with `this` as a value it just made). Decorators are applied: the
+value a decorator expression gives is called, through `applyDecorators()` too, and a
+package's decorator has its arguments checked. Anything else is an effect, named when there
+is a reason (`` assigns `shared.a` ``, `` calls `console.log()` ``) and otherwise
+`` evaluates `x` (the binary cannot tell that this has no effect) ``. Why: the first two
+versions were deny-lists of effect shapes (three assignment operators, callees recognised by
+their syntax, decorators by the declaration their name resolves to), and both verifications
+of the 0.15.0 candidate walked new shapes through them: `*=`, `||=` and `??=`, a destructured
+`Object.assign`, a callback parameter holding `console.log`, a decorator reached through a
+`const` alias, an object's property or `applyDecorators()`. A deny-list fails open on every
+form nobody listed; an allow-list fails closed, so an unlisted form becomes a refusal with a
+true message, visible and cheap to widen with a probe, instead of a silent difference. The
+cost was measured before committing it: the frontend's output for the 77 difftest app
+directories and the 39 samples stayed byte-identical, and the real-app corpus got 34 more refusals in 3 apps (11,444 → 11,478), each a true effect of a decorator or a
+package decorator's argument.
+Two choices keep common code passing, both [known differences](diagnostics.md#known-differences):
+a `throw` is pure (Node then fails the file's load and exits, the binary starts; refusing it
+refused 339 sites of five corpus apps in a trial run, 330 of them argument checks such as
+`if (!roles.length) throw new Error(..)` in the decorators of bookorbit and multiwa), and a package's code is not followed (a package's call, `new` and
+decorator, a workspace library's `.d.ts` build, a function typed by a package: thousands of
+pure sites, and following them means running the package). Where a class or `enum` is
+defined, the application's functions are followed into instead of counted as effects: a
+decorator is an application function by definition, and counting each call would refuse
+every `(...roles) => SetMetadata('roles', roles)` helper; the unread-value rule keeps
+counting them, its documented and measured rule. Rejected: following calls there too, which
+would make an unread `const made = make()` pass or fail with `make`'s body, far from the line
+reported. Deferred, not rejected: running every top-level statement exactly, which means
+slotting each file's top-level code into the scope's order (the order exists already: the
+load order plus source position) and carrying it through IR, LIR, the VM and the native
+backend, about two to three days; a package call inside that code would still be package
+code. Until that milestone the refusal keeps the code that runs at load time from being
+silently different, but for the [known differences](diagnostics.md#known-differences) it does
+not see (a package's code, and the application's code that the language calls implicitly:
+getters and setters, conversions, iterators, thenables). Rejected: keeping these statements a
+known difference (as M10 did): users cannot see it, and a top-level `process.env.X = ...` in
+another file quietly broke the argument below that application code cannot write
+`process.env`.
 
 ### Classes and inheritance
 
@@ -1973,8 +1997,10 @@ visible diagnostics, and the owner chose it together with Node's timer globals (
   because the application's own code cannot assign `process.env` without a diagnostic
   (translated code refuses it, and on `main`, to be released in 0.15.0, so does the code
   every other file runs when it loads, decorators and unread built-in calls such as
-  `Object.assign(process.env, ..)` included, which were not run before); a package's call in
-  an unread value stays a [known difference](diagnostics.md#known-differences). Next to
+  `Object.assign(process.env, ..)` included, which were not run before; since `31fb6a2` by
+  default-deny, so `??=`, a destructured `assign` and an aliased decorator are refused too);
+  a package's code at load time and the application's code that JavaScript calls implicitly
+  there (a setter, a conversion) stay [known differences](diagnostics.md#known-differences). Next to
   `@nestjs/config`, whose files load partway through Node's file loading, the forms are
   refused.
 

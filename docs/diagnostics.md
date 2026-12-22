@@ -957,13 +957,20 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   `process.env.MODE` ``, `` the update of `box.n` ``, `` the call of a function where it is
   written (`(() => ...)()`) ``, `` the `await` of `Promise.resolve(3)` ``, `` the `if`
   statement ``, `` the `for...of` loop ``, `` the `try` statement ``, `` the `throw`
-  statement ``, `` the block `` and so on;
+  statement ``, `` the block `` and so on (since `31fb6a2` `` the assignment to `shared.a` `` for
+  every assignment operator, `*=` and `??=` too, and `` the `using` declaration of `res` at the
+  top level of a file is not supported yet: Node calls its value's `[Symbol.dispose]()` when the
+  file has loaded, and the binary does not run the module-level statements of files other than
+  the entry file yet ``);
 - a module-level `const`, `let` or `var` that translated code does not read, whose
-  initializer has an effect: it calls a function, method or class of the application, a
-  `console` method, a method of Nest's `Logger`, a `process` method other than those that only
-  read (`cwd()`, `uptime()`, `hrtime()`, `memoryUsage()`, ...), a function where it is
-  written, the application's function as the tag of a template (`` tag`x` ``) or a built-in
-  that is not pure at load time (next item), or it assigns, updates or deletes something
+  initializer has an effect (since `31fb6a2`: anything outside the pure grammar of the
+  [default-deny item](#default-deny) below; the common reasons): it calls a function, method or
+  class of the application, a `console` method, a method of Nest's `Logger`, a `process` method
+  other than those that only read (`cwd()`, `uptime()`, `hrtime()`, `memoryUsage()`, ...), a
+  function where it is written, the application's function as the tag of a template
+  (`` tag`x` ``) or a built-in that is not pure at load time (next item), or it assigns (with
+  any assignment operator: `*=`, `|=`, `**=`, and `` can assign `shared.z` (`||=`) `` for the
+  logical ones), updates or deletes something
   (the initializer itself, the bodies of functions called where they are written and of the
   callbacks a pure built-in calls; not the functions it only makes: arrows, function
   expressions and the methods, getters and setters of an object literal run when they are
@@ -1001,8 +1008,13 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   `JSON.parse()`'s reviver, `replace()`'s function) are load-time code; there, assigning the
   callback's own variables or a value it just made is not an effect, and passing the
   application's function by name is one (`` calls `double()` of the application (through
-  `list.map()`) ``). A call through a function type of the lib (a `PropertyDecorator` a
-  package returned) is a package's call. Before `193ec39` every built-in was left alone like
+  `list.map()`) ``), as is passing `console.log` or `set.add` (`` calls `console.log()` ``).
+  Since `31fb6a2` a callback's parameter is what it is given where that is known (the elements
+  of the array literal it iterates, also one its function builds with `push()`, and the
+  arguments of a followed function): `[console.log].forEach((f) => f('x'))` calls
+  `console.log()`; one that is not known counts (`` calls `validator()` (the binary cannot tell
+  that this has no effect) ``) unless a package declares its type (`CustomDecorator`): a
+  package's code. Before `193ec39` every built-in was left alone like
   a package's call, and the verification of the 0.15.0 candidate (`15e1b75`) saw
   `list.push(4)`, `Object.assign(defaults, { retries: 3 })`, `Object.assign(process.env, ..)`,
   `Object.defineProperty()`, `Reflect.set()`, `Map#set()` and `forEach()`/`then()` with logging
@@ -1058,18 +1070,54 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   `` `E.A` is not supported yet: Node computes this enum member when its file loads, which
   calls `console.log()`, and the binary computes only the members of an enum that are
   constants `` (one translated code reads is refused where it is read, as before). Decorators
-  of packages (Nest's, class-validator's, TypeORM's, Swagger's), whose arguments are what the
-  binary translates, pass, and so do the application's decorators that only return or apply
-  them (`(...roles) => SetMetadata('roles', roles)`, `applyDecorators(...)`,
-  `Transform(fn)(target, key)`, `createParamDecorator(fn)()`), a factory changing a value it
-  made, a package base (`extends PassportStrategy(Strategy)`) and a base or argument made by
-  functions without an effect. A decorator already refused where it is used or declared
+  of packages (Nest's, class-validator's, TypeORM's, Swagger's) pass, and so do the
+  application's decorators that only return or apply them (`(...roles) => SetMetadata('roles',
+  roles)`, `applyDecorators(...)`, `Transform(fn)(target, key)`, `createParamDecorator(fn)()`),
+  a factory changing a value it made, a package base (`extends PassportStrategy(Strategy)`) and
+  a base or argument made by functions without an effect. Since `31fb6a2` a package
+  decorator's arguments are checked by the same rule (Node computes them when the class is
+  defined, the binary only those it translates, when the application starts): `` `@Module()` is
+  not supported yet: Node computes and applies this decorator of a package when
+  `SecurityModule` is defined, which calls `mkdirSync()`, and the binary does not run that code
+  then: of a package's decorators it computes only the arguments it translates, when the
+  application starts ``; and the decorators `applyDecorators()` applies are followed, by call,
+  by reference or spread (`applyDecorators(Handler(n), SetMetadata('k', n))`). A decorator already refused where it is used or declared
   (NU0001, NU0003) is reported once. Before, every one of these passed `check` and the binary
   left it out: the verification of the 0.15.0 candidate (`15e1b75`) measured a registry class
   decorator giving `{"handlers":1}` in Node and `{"handlers":0}` in both modes, a decorator
   writing `process.env.MODE` giving `"decorated"` against `null`, and the lines of method and
   property decorators, `extends f()`, `[key()]` and `enum E { A = n() }` lost; the gap was
-  older than 0.15.0's changes (the same at `88d94fb`).
+  older than 0.15.0's changes (the same at `88d94fb`);
+- <a id="default-deny"></a>since `31fb6a2`, "has an effect" in every item above is
+  default-deny (`LoadTime` in `handler.mjs`; why: [architecture.md](architecture.md#module-scope)):
+  the code passes only when every node of it is in an explicit pure grammar, and anything else
+  is an effect, named when there is a reason and otherwise `` evaluates `x` (the binary cannot
+  tell that this has no effect) `` (`` calls `x()` (...) `` for a call). The grammar: literals,
+  templates of pure parts, reads of bindings and properties, operators other than assignment
+  (`typeof`, `void`, unary, binary, conditional), object and array literals of pure parts,
+  functions and classes that are only defined, a `throw` (a known difference: Node fails the
+  load), and calls and `new`s whose callee is a pure built-in (the item above), a package's
+  function or class, or, where a class or `enum` is defined, a function or class of the
+  application whose code is pure by the same grammar (followed to a depth of four, its
+  parameters bound to the arguments, a constructor's `this` a value it made). Callees and
+  decorators resolve through the TypeScript checker's symbols, through imports and
+  re-exports, `const` aliases, destructuring, object literals, element access, conditionals and
+  comma expressions, and the message names what is called: `const log = console.log; log('x')`
+  `` calls `console.log()` ``, `(0, Object.assign)(shared, ..)` and `const { assign } = Object;
+  assign(shared, ..)` `` call `Object.assign()` ``, and `const H = Handler; @H('a')` is
+  `Handler`'s decorator. Counted besides: `await`, `yield`, `using`, `import()`, `require()` of
+  a file of the application (a package's or a JSON file is left alone), a call the binary
+  cannot resolve (an `any` value, a `let` holding a function). A package is `node_modules`
+  (not `@types/node`), a `.d.ts` outside it (a workspace library's build) and an import of a
+  package without types. Before, the
+  verification of the candidate at `0edc5d7` measured each of these passing `check` and
+  differing in both modes: `const v = (shared.a *= 2)` (Node `{"a":2}`, the binary `{"a":1}`),
+  `||=`, `??=` (`(process.env.MODE ??= 'patched')`: `"patched"` against `null`), `|=` in an
+  `enum` member, `*=` in a static field, a callback and a decorator; `const { assign } =
+  Object; assign(shared, ..)`, a destructured `freeze` and `log`, `[console.log].forEach((f) =>
+  f('x'))`; a registry decorator reached through `const H = Handler`, an object's property,
+  destructuring or a conditional (`1` against `0`); an effectful decorator inside
+  `applyDecorators()`; and a top-level `using` whose `[Symbol.dispose]()` logs.
 
 The files are those `checkEnvFileLoads` reads: the ones the entry file's imports reach (the
 load order of `loadorder.mjs`) and the ones a package loads (TypeORM's `migrations` glob),
@@ -1090,16 +1138,16 @@ file's top-level code into the module scope's order (the values read today are c
 that order already), through the IR, LIR, the VM and the native backend, about two to three
 days of work, and a package's call inside that code is still a package's code. That is a later
 milestone; until then the code another file runs when it loads is refused, but for the
-[known differences](#known-differences) this rule does not see (a package's call or `new` in
-a value nothing reads, and the application's code that the language calls implicitly). None of
+[known differences](#known-differences) this rule does not see (a package's code, and the
+application's code that the language calls implicitly). None of
 the 39 nestjs/nest samples has such code (12 still pass `check`), and none of the difftest
 apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`, the static
 initializers and blocks (`cd47d1d`) one more, a static block in uhq-panel-os, and the
-built-ins, decorators and class definitions (`193ec39`) 104 more in 3 apps (81 of kan's method-wrapping `@McpResponse()`, 22 of scrape-dojo's registry `@Action()`, and a siftgate value whose `map()` calls the application's function); the frontend's output for
+built-ins, decorators and class definitions (`193ec39`) 104 more in 3 apps (81 of kan's method-wrapping `@McpResponse()`, 22 of scrape-dojo's registry `@Action()`, and a siftgate value whose `map()` calls the application's function), and the default-deny rule (`31fb6a2`) 34 more in 3 apps (31 of nest-admin's `@ApiResult()`, whose last decorator queues Swagger metadata from a microtask, 2 invoicerr `@Processor()` arguments that record a bad environment value, and a uhq-panel-os `@Module()` argument that writes a file); the frontend's output for
 the samples and the difftest apps did not change with any of them
 ([corpus/real/README.md](../corpus/real/README.md#results)). Tests: `crates/nest-ultrafast-cli/tests/module_statements.rs`. From that test's apps
-(at `22a6fca`, `cd47d1d` for the static field and block, `193ec39` for the last five; help
-lines left out):
+(at `22a6fca`, `cd47d1d` for the static field and block, `193ec39` for the next five,
+`31fb6a2` for the last four; help lines left out):
 
 ```
 error[NU0004]: the `throw` statement at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
@@ -1124,6 +1172,14 @@ error[NU0004]: the `extends` clause of `Ext` is not supported yet: Node computes
   --> src/decorators.ts:54:26
 error[NU0004]: `E.A` is not supported yet: Node computes this enum member when its file loads, which calls `console.log()`, and the binary computes only the members of an enum that are constants
   --> src/decorators.ts:61:7
+error[NU0004]: `e` is not supported yet: Node computes it when its file loads, which can assign `process.env.MODE` (`??=`), and the binary computes only the module-level values that translated code reads, which `e` is not
+  --> src/side.ts:6:12
+error[NU0004]: `viaAlias` is not supported yet: Node computes it when its file loads, which calls `console.log()`, and the binary computes only the module-level values that translated code reads, which `viaAlias` is not
+  --> src/side.ts:11:18
+error[NU0004]: `@Combo()` is not supported yet: Node calls this decorator when `F` is defined, which calls `registry.push()`, and the binary does not run the code of the application's decorators: it reads the metadata of Nest's decorators and of those made with `SetMetadata()`, `applyDecorators()`, `createParamDecorator()` or `Reflector.createDecorator()`
+  --> src/handlers.ts:18:1
+error[NU0004]: the `using` declaration of `res` at the top level of a file is not supported yet: Node calls its value's `[Symbol.dispose]()` when the file has loaded, and the binary does not run the module-level statements of files other than the entry file yet
+  --> src/res.ts:2:1
 ```
 
 Also fixed with it: a shorthand property of a module-level `const` (`return { list }`) reads
@@ -2597,8 +2653,11 @@ decorators, `extends` expressions, computed names and `enum` members,
 `process.env.X = ...` outside the entry file, and until `193ec39` such an unread value or
 decorator, was silently not run) and the binary's view of it changes only when
 `@nestjs/config` loads its files, before any application code. What can still write it
-unseen is a package's code: a package's call at load time in a value nothing reads (a
-[known difference](#known-differences)). Refused
+unseen is a package's code (a package's call at load time in a value nothing reads, a
+package's decorator) and the application's code that JavaScript calls implicitly at load time
+(a setter, `toString()`, an iterator): [known differences](#known-differences); since
+`31fb6a2` the check is default-deny, so `process.env.MODE ??= ..`, a destructured
+`Object.assign(process.env, ..)` and an aliased decorator writing it are refused too. Refused
 (NU0010, located): next to `@nestjs/config` (`` the expression of `@Cron()` reads
 `process.env.NU_EXPR` where the class is defined: whether @nestjs/config has loaded the env
 files by then depends on the order Node loads the files in, which is not reproduced yet; read
@@ -3341,18 +3400,27 @@ the source code does not show it:
   effect, and, since `193ec39`, built-ins that change a value they did not make, the
   application's decorators, `extends` expressions, computed names and `enum` members with an
   effect](#top-level-code-of-files-other-than-the-entry-file));
-  before, it was not run and not refused. What is still not run and not refused: an unread
-  module-level value or static field computed by a package's call or `new` and nothing else
-  that counts as an effect (`const x = dayjs.extend(utc)`, `static schema =
-  SchemaFactory.createForClass(Cat)`), whose effect on the package, if it has one, is then
-  missing, also through the application's callbacks such a call runs; the application's code
-  that JavaScript calls without a call in the source, when a value nothing reads runs it (a
-  getter read, `toString()`/`valueOf()` through an operator or a template, `toJSON()` through
-  `JSON.stringify()`, an iterator through a spread or `Array.from()`); a pure built-in that
-  calls a function it was given as a value other than an arrow, a function expression or the
-  application's function by name; and the decorators and statics of a class that a function
-  defines when code that runs at load time calls it (a decorator, an `extends` expression, a
-  computed name, a callback of a built-in). Measured at `cd47d1d`, when a built-in still
+  before, it was not run and not refused. Since `31fb6a2` "an effect" is default-deny
+  ([above](#default-deny)), so what is still not run and not refused is what that grammar
+  takes as pure on purpose: a package's code, that is an unread module-level value or static
+  field computed by a package's call or `new` and nothing else that counts as an effect
+  (`const x = dayjs.extend(utc)`, `static schema = SchemaFactory.createForClass(Cat)`), a
+  package's decorator applied when a class is defined, a function whose type a package declares
+  and a workspace library's `.d.ts` build, whose effect on the package, if it has one, is then
+  missing, also through the application's callbacks such code runs; the application's code that
+  JavaScript calls without a call in the source, when load-time code runs it (a getter or a
+  setter, of a class or of an object literal, `toString()`/`valueOf()`/
+  `Symbol.toPrimitive` through an operator, a template or a built-in's conversion, `toJSON()`
+  through `JSON.stringify()`, `Symbol.hasInstance` through `instanceof`, an iterator through a
+  spread, `for...of`, an array pattern, `Array.from()` or `new Map(iterable)`, a thenable's
+  `then()` through `Promise.resolve()`); and a `throw` that load-time code reaches and does not
+  catch (Node fails
+  the file's load and exits with status 1 before the application starts, the binary starts: an
+  application Node cannot start is not one nest-ultrafast reproduces). Closed by the
+  default-deny rule, both listed here before: a pure built-in calling a function it was given
+  as a value (`list.forEach(console.log)`, `forEach(set.add, set)`), and the decorators and
+  statics of a class that a function defines when load-time code calls it. Measured at
+  `cd47d1d`, when a built-in still
   counted as a package's call, with a scratch scan in the frontend (the 21 corpus apps that
   reach their modules, twenty aside, whose frontend runs out of memory under the scan, the 77
   difftest apps and the 36 samples with a `tsconfig.json`): 715 such values from 118 callees,
