@@ -42,7 +42,7 @@ import ts from 'typescript';
 
 import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
-import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
+import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { loadedPackageDir } from './versions.mjs';
 
@@ -271,6 +271,17 @@ const NEST_METADATA_KEYS = new Set([
 
 const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'error', 'warn']);
 const LOG_LEVELS = ['log', 'error', 'warn', 'debug', 'verbose', 'fatal'];
+/** Why printing a luxon `DateTime` is refused (`util.inspect` calls luxon's custom inspect). */
+const DATETIME_INSPECT =
+  "luxon's `util.inspect` form of it (`DateTime { ts: ..., zone: ..., locale: en-US }`) names the default locale of the host (from `LANG` and `LC_ALL`), which nest-ultrafast does not reproduce: print `toISO()` instead";
+
+/** Whether `type` is Node's `Timeout` (`NodeJS.Timeout`, `NodeJS.Timer` of @types/node). */
+function isTimeoutType(type) {
+  return (
+    ['Timeout', 'Timer'].includes(type.symbol?.getName()) &&
+    Boolean(type.symbol.declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@types/node/')))
+  );
+}
 
 export class Unsupported extends Error {
   constructor(node, message, help, code = Code.HANDLER_BODY) {
@@ -962,6 +973,8 @@ class Compiler {
       if (((this.fn.response === 'owned' && this.depth === 0) || this.fn.middleware) && ts.isCallExpression(call) && this.responseRoot(call)) {
         this.responseStatements.add(call);
       }
+      // Nest sends what a route handler returns as JSON.
+      if (this.fn.route && this.depth === 0 && this.fn.response !== 'owned') this.serializable(node.expression, 'returning', ' from a route handler (Nest sends it with `JSON.stringify()`)');
       return [{ kind: 'return', value: this.expression(node.expression) }];
     }
     if (ts.isIfStatement(node)) {
@@ -2757,9 +2770,7 @@ class Compiler {
         // (refused at run time where its text is not reproduced).
         const args = node.arguments.map((arg) => {
           const caught = this.caughtBinding(arg);
-          if (!caught && this.isTimeout(arg)) {
-            throw new Unsupported(arg, `printing a \`Timeout\` is not supported: its \`util.inspect\` form (Node's internal fields) is not reproduced`, SUBSET_HELP);
-          }
+          if (!caught) this.printable(arg);
           return caught ? { kind: 'local', name: caught.name } : this.expression(arg);
         });
         return { kind: 'call', callee: `console.${name}`, args };
@@ -2818,10 +2829,8 @@ class Compiler {
     ) {
       name = 'JSON.stringify';
     }
-    if (name && node.arguments[0] && this.isTimeout(node.arguments[0])) {
-      if (name !== 'JSON.stringify') this.notTimeout(node.arguments[0]);
-      throw new Unsupported(node.arguments[0], '`JSON.stringify()` of a `Timeout` is not supported: Node throws its circular-structure `TypeError`, whose text is not reproduced', SUBSET_HELP);
-    }
+    if (name && name !== 'JSON.stringify' && node.arguments[0] && this.isTimeout(node.arguments[0])) this.notTimeout(node.arguments[0]);
+    if (name === 'JSON.stringify' && node.arguments[0]) this.serializable(node.arguments[0], '`JSON.stringify()` of');
     if (!name) {
       // A method of an object a registered package hands out (typeorm's query builders).
       const method = ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.name) ? packageMethodOf(this.checker, callee) : undefined;
@@ -2912,9 +2921,7 @@ class Compiler {
     const iterated = ['new Map', 'new Set', 'Array.from', 'Object.fromEntries'].includes(found.id) ? node.arguments?.[0] : undefined;
     if (iterated) this.checkIteratedArgument(iterated);
     if (TIMERS.has(found.id)) return this.timerCall(node, found.id, callee);
-    if (found.id === 'JSON.stringify' && node.arguments[0] && this.isTimeout(node.arguments[0])) {
-      throw new Unsupported(node.arguments[0], '`JSON.stringify()` of a `Timeout` is not supported: Node throws its circular-structure `TypeError`, whose text is not reproduced', SUBSET_HELP);
-    }
+    if (found.id === 'JSON.stringify' && node.arguments[0]) this.serializable(node.arguments[0], '`JSON.stringify()` of');
     const call = { kind: 'builtin', id: found.id, args: [], callee: callee.getText(), prototypes: [] };
     if (found.method) {
       call.this = this.expression(callee.expression);
@@ -3187,6 +3194,10 @@ class Compiler {
         );
       }
       const primitive = (t) => (t.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.Undefined | ts.TypeFlags.Null | ts.TypeFlags.Void)) !== 0;
+      const held = this.heldValue(arg);
+      if (held?.what === 'DateTime') {
+        throw new Unsupported(held.at, `printing ${held.of} with Nest's logger is not supported: \`ConsoleLogger\` prints it with \`util.inspect\`, and ${DATETIME_INSPECT}`, held.help, Code.PACKAGE);
+      }
       if (!parts.every(primitive)) {
         throw new Unsupported(
           arg,
@@ -3427,11 +3438,7 @@ class Compiler {
   isTimeout(node) {
     const type = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
     const parts = type.isUnion() ? type.types : [type];
-    return parts.some(
-      (part) =>
-        ['Timeout', 'Timer'].includes(part.symbol?.getName()) &&
-        part.symbol.declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@types/node/')),
-    );
+    return parts.some(isTimeoutType);
   }
 
   /**
@@ -3448,6 +3455,70 @@ class Compiler {
       throw new Unsupported(node, `a \`${object.name}\` of cron used as a number or a string is not supported: its \`toString()\` is not reproduced`, SUBSET_HELP, Code.PACKAGE);
     }
     return node;
+  }
+
+  /**
+   * A `Timeout` or a luxon `DateTime` that `node`'s value is, or holds one level down (a
+   * property of its type, an element of its array or tuple type): `{ what, of, at, help }`
+   * (`of`: "a `Timeout`", "a value that holds a `Timeout` (its property `t`)"; `at`: the
+   * property or element written in place, else `node`), or null. A shallow walk of the
+   * type: a value deeper down, or typed `any`, is refused at run time.
+   */
+  heldValue(node) {
+    const kindOf = (type) => {
+      const parts = (t) => (t.isUnion() ? t.types : [t]);
+      for (const part of parts(this.checker.getNonNullableType(type))) {
+        if (isTimeoutType(part)) return { what: 'Timeout', name: 'a `Timeout`' };
+        const object = packageObjectOfType(part);
+        if (object?.specifier === 'luxon' && object.name === 'DateTime') return { what: 'DateTime', name: 'a luxon `DateTime`', help: object.help };
+      }
+      return null;
+    };
+    const value = unwrap(node);
+    const type = this.checker.getTypeAtLocation(value);
+    const direct = kindOf(type);
+    if (direct) return { what: direct.what, of: direct.name, at: node, help: direct.help ?? SUBSET_HELP };
+    const nonNull = this.checker.getNonNullableType(type);
+    for (const part of nonNull.isUnion() ? nonNull.types : [nonNull]) {
+      if (!(part.flags & ts.TypeFlags.Object)) continue;
+      if (this.checker.isArrayType(part) || this.checker.isTupleType(part)) {
+        for (const element of this.checker.getTypeArguments(part)) {
+          const held = kindOf(element);
+          if (!held) continue;
+          const at = ts.isArrayLiteralExpression(value) ? value.elements.find((e) => kindOf(this.checker.getTypeAtLocation(e))) : undefined;
+          return { what: held.what, of: `a value that holds ${held.name} (an element)`, at: at ?? node, help: held.help ?? SUBSET_HELP };
+        }
+        continue;
+      }
+      for (const property of this.checker.getPropertiesOfType(part)) {
+        const held = kindOf(this.checker.getTypeOfSymbolAtLocation(property, value));
+        if (!held) continue;
+        const name = property.getName();
+        const at = ts.isObjectLiteralExpression(value) ? value.properties.find((p) => p.name && ts.isIdentifier(p.name) && p.name.text === name) : undefined;
+        return { what: held.what, of: `a value that holds ${held.name} (its property \`${name}\`)`, at: at ?? node, help: held.help ?? SUBSET_HELP };
+      }
+    }
+    return null;
+  }
+
+  /** Refuses printing (`console.*`) `node` where it is or holds a `Timeout` or a luxon `DateTime` ([`heldValue`]). */
+  printable(node) {
+    const held = this.heldValue(node);
+    if (held?.what === 'Timeout') {
+      throw new Unsupported(held.at, `printing ${held.of} is not supported: its \`util.inspect\` form (Node's internal fields) is not reproduced`, SUBSET_HELP);
+    }
+    if (held?.what === 'DateTime') throw new Unsupported(held.at, `printing ${held.of} is not supported: ${DATETIME_INSPECT}`, held.help, Code.PACKAGE);
+  }
+
+  /**
+   * Refuses `JSON.stringify()` of `node` (`what` names the use, `where` follows the value)
+   * where it is or holds a `Timeout` ([`heldValue`]); a luxon `DateTime` is its ISO text there.
+   */
+  serializable(node, what, where = '') {
+    const held = this.heldValue(node);
+    if (held?.what === 'Timeout') {
+      throw new Unsupported(held.at, `${what} ${held.of}${where} is not supported: Node throws its circular-structure \`TypeError\`, whose text is not reproduced`, SUBSET_HELP);
+    }
   }
 
   /** What a registered package's reader of `new X(...)` or `X.method(...)` gets. */

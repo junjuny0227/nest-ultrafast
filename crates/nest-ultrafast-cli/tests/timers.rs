@@ -106,8 +106,9 @@ fn refused_with(
 }
 
 /// Routes with the timer forms nest-ultrafast reproduces.
-const SUPPORTED: [&str; 3] = [
+const SUPPORTED: [&str; 4] = [
     "const t = setTimeout(() => {}, 10); t.unref(); t.ref(); t.refresh(); clearTimeout(t); return t.hasRef();",
+    "const t = setTimeout(() => {}, 1.5); const flags = { ref: t.hasRef() }; console.log(flags, [flags]); return JSON.stringify({ flags });",
     "const i = setInterval(async () => { await Promise.resolve(1); }, 10); i.close(); clearInterval(i); return 1;",
     "for (const n of [1, 2]) { setTimeout((x) => { console.log(n, typeof x); }); } return setTimeout(() => {}).unref().hasRef();",
 ];
@@ -215,6 +216,55 @@ fn a_timeout_read_as_a_number_a_string_json_or_printed_is_refused() {
                 4,
                 "a `Timeout` used as a number or a string is not supported",
                 55,
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_value_that_holds_a_timeout_printed_or_sent_as_json_is_refused() {
+    // One level down: a property of the value's type, an element of its array type.
+    refused(
+        "timers-held",
+        &[
+            "const t = setTimeout(() => {}, 10); return JSON.stringify({ n: 1, t });",
+            "const t = setTimeout(() => {}, 10); const box = { t }; return JSON.stringify(box, null, 2);",
+            "const t = setTimeout(() => {}, 10); console.log('timers', [t]); return 1;",
+            "const t = setTimeout(() => {}, 10); console.warn({ t }); return 1;",
+            "const t = setTimeout(() => {}, 10); return t;",
+            "const t = setTimeout(() => {}, 10); return { id: 1, timer: t };",
+        ],
+        None,
+        &[
+            (
+                0,
+                "`JSON.stringify()` of a value that holds a `Timeout` (its property `t`) is not supported: Node throws its circular-structure `TypeError`",
+                71,
+            ),
+            (
+                1,
+                "`JSON.stringify()` of a value that holds a `Timeout` (its property `t`) is not supported",
+                82,
+            ),
+            (
+                2,
+                "printing a value that holds a `Timeout` (an element) is not supported: its `util.inspect` form (Node's internal fields) is not reproduced",
+                64,
+            ),
+            (
+                3,
+                "printing a value that holds a `Timeout` (its property `t`) is not supported",
+                56,
+            ),
+            (
+                4,
+                "returning a `Timeout` from a route handler (Nest sends it with `JSON.stringify()`) is not supported: Node throws its circular-structure `TypeError`",
+                48,
+            ),
+            (
+                5,
+                "returning a value that holds a `Timeout` (its property `timer`) from a route handler (Nest sends it with `JSON.stringify()`) is not supported",
+                57,
             ),
         ],
     );

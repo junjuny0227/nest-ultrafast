@@ -3,9 +3,11 @@
 // `toMillis()`, `valueOf()`, `toJSON()` and `toString()` (no arguments): the package call
 // `luxon.dateTime(dt, method)` (crates/nest-ultrafast-runtime/src/packages/schedule/
 // datetime.rs). A `DateTime` in a template literal or `JSON.stringify()` is its ISO text,
-// and its `valueOf()` its time value, as in luxon; printing one (`util.inspect`) is
-// refused. luxon's own functions (`DateTime.now()`, `DateTime.fromISO()`) and every other
-// method stay refused: only cron's `DateTime`s are reproduced.
+// and its `valueOf()` its time value, as in luxon; printing one (`util.inspect`, which names
+// the host's locale) is refused at build where the types show it (handler.mjs `printable`,
+// one level down too), at run time otherwise. luxon's own functions (`DateTime.now()`,
+// `DateTime.fromISO()`) and every other method stay refused: only cron's `DateTime`s are
+// reproduced.
 //
 // Its declarations are `@types/luxon`'s, the package cron depends on for them.
 

@@ -72,6 +72,89 @@ export class TimersController implements OnModuleInit {
     return order;
   }
 
+  /**
+   * Fractional delays: Node waits the whole milliseconds (`insert()` truncates the delay
+   * after coercing it), so a timer of `10.9` fires in creation order with those of `10`,
+   * also after `refresh()` and for the promise of a delay.
+   */
+  @Get('fractions')
+  async fractions() {
+    const order: string[] = [];
+    setTimeout(() => {
+      order.push('ten 10.9');
+    }, 10.9);
+    setTimeout(() => {
+      order.push('one 1.9');
+    }, 1.9);
+    setTimeout(() => {
+      order.push('ten 10');
+    }, 10);
+    setTimeout(() => {
+      order.push('half 0.5');
+    }, 0.5);
+    setTimeout(() => {
+      order.push('one 1');
+    }, 1);
+    setTimeout(() => {
+      order.push("string '10.5'");
+    }, '10.5' as unknown as number);
+    setTimeout(() => {
+      order.push('twenty 20.999');
+    }, 20.999);
+    setTimeout(() => {
+      order.push('twenty 20');
+    }, 20);
+    const refreshed = setTimeout(() => {
+      order.push('refreshed 30.9');
+    }, 30.9);
+    setTimeout(() => {
+      order.push('thirty 30');
+    }, 30);
+    refreshed.refresh();
+    setTimeout(() => {
+      order.push('thirty 30 after the refresh');
+    }, 30);
+    setTimeout(async () => {
+      await this.sleep(40.5);
+      order.push('delay 40.5');
+    }, 5);
+    setTimeout(() => {
+      setTimeout(() => {
+        order.push('forty 40');
+      }, 40);
+    }, 5);
+    await this.sleep(120);
+    return order;
+  }
+
+  /**
+   * A timer made in an interval's callback is queued before the interval is re-armed
+   * (Node re-arms it after the callback returns, at the end of the list of its delay), so
+   * with the same delay it fires first, even when it was made 3 ms into the callback and
+   * the interval's own deadline comes earlier.
+   */
+  @Get('made-in-a-tick')
+  async madeInATick() {
+    const order: string[] = [];
+    this.ticks = 0;
+    this.handle = setInterval(() => {
+      this.ticks += 1;
+      order.push(`tick ${this.ticks}`);
+      if (this.ticks === 1) {
+        const started = Date.now();
+        while (Date.now() - started < 3) {
+          // busy
+        }
+        setTimeout(() => {
+          order.push('made in tick 1');
+        }, 10);
+      }
+      if (this.ticks === 2) clearInterval(this.handle);
+    }, 10);
+    await this.sleep(80);
+    return order;
+  }
+
   /** What callbacks read: consts, loop consts, callback parameters, fields and shared objects. */
   @Get('closures')
   async closures(@Query('tag') tag: string) {

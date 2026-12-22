@@ -17,15 +17,21 @@
 //! Node's rules, from `lib/internal/timers.js`:
 //!
 //! - the delay is `after * 1`; anything that is not between 1 and 2^31 - 1 (`NaN`,
-//!   `0`, negative, too large) becomes 1 ms (Node prints a warning on stderr for some
-//!   of them, which is not reproduced);
-//! - a timer fires once at least its delay has passed; timers that are due fire in
-//!   the order they expire, and timers with the same expiry in the order they were
+//!   `0`, negative, too large) becomes 1, with Node 26's warnings ([`timeout_after`]);
+//! - the timer waits that delay truncated to whole milliseconds (`insert()`:
+//!   `MathTrunc(msecs)`, also when `refresh()` or an interval re-arms it), so `1.9` and
+//!   `'1.5'` are 1 ms timers that fire in creation order with the other 1 ms timers;
+//! - a timer starts at the loop's clock in whole milliseconds (`getLibuvNow()`, libuv's
+//!   `uv_now` after `uv_update_time`: [`loop_now`]) and fires once its delay has passed
+//!   since; Node keeps one list per delay, in the order timers were added to it, and a
+//!   list's first timer fires before the others of the list ([`next`]); due timers fire
+//!   in the order they expire, and timers with the same expiry in the order they were
 //!   created;
 //! - each callback is followed by the microtask queue (`processTicksAndRejections`);
-//! - an interval is due again `repeat` after the moment its list was processed (libuv's
-//!   `now` before the callback runs), and its id stays the same, so clearing it in its
-//!   own callback stops it;
+//! - an interval is due again `repeat` after the loop's clock read before its callback
+//!   ran, and is added to its list after the callback returned (behind a timer of the
+//!   same delay the callback made); its id stays the same, so clearing it in its own
+//!   callback stops it;
 //! - an `unref()`ed timer does not keep anything waiting ([`pending`]).
 //!
 //! A callback timer runs under no request: its callback belongs to none
@@ -116,6 +122,8 @@ impl Timeout {
 
 struct Timer {
     due: Instant,
+    /// The delay in whole milliseconds: the list Node keeps the timer in.
+    wait: Duration,
     /// Creation order, for timers that expire at the same time (an interval gets a new
     /// one each time it is re-armed, as Node appends it to its list again).
     seq: u64,
@@ -203,6 +211,15 @@ pub fn timeout_after(after: &Value) -> Result<f64, TypeError> {
     Ok(1.0)
 }
 
+/// How long a timer of delay `ms` waits: Node's `insert()` truncates the delay
+/// (`MathTrunc(msecs)`, "so that accuracy of sub-millisecond timers is not assumed") after
+/// the `Timeout` constructor coerced it, and keeps the timer in the list of that whole
+/// number of milliseconds.
+fn after_ms(ms: f64) -> Duration {
+    // A delay is at least 1 once coerced; `as` saturates whatever else comes in.
+    Duration::from_millis(ms.trunc() as u64)
+}
+
 static WARNED: AtomicBool = AtomicBool::new(false);
 static WARNED_NEGATIVE: AtomicBool = AtomicBool::new(false);
 static WARNED_NAN: AtomicBool = AtomicBool::new(false);
@@ -226,7 +243,7 @@ fn warn(name: &str, message: &str) {
 pub fn delay(after: &Value) -> Result<Value, TypeError> {
     let ms = timeout_after(after)?;
     let promise = Promise::pending();
-    schedule(Duration::from_secs_f64(ms / 1000.0), Arc::clone(&promise));
+    schedule(after_ms(ms), Arc::clone(&promise));
     Ok(Value::Promise(promise))
 }
 
@@ -235,7 +252,7 @@ pub fn delay(after: &Value) -> Result<Value, TypeError> {
 /// [`cancel`] took it back first (`clearTimeout`). Returns the promise and the timer's id.
 pub fn timer(ms: f64) -> (Arc<Promise>, u64) {
     let promise = Promise::pending();
-    let seq = schedule(Duration::from_secs_f64(ms / 1000.0), Arc::clone(&promise));
+    let seq = schedule(after_ms(ms), Arc::clone(&promise));
     (promise, seq)
 }
 
@@ -255,7 +272,7 @@ pub fn cancel(id: u64) {
 /// [`cancel`]. The callback runs on the timer thread with the realm held, under no
 /// request, followed by the microtask queue.
 pub fn callback(ms: f64, repeat: bool, unref: bool, callback: Callback) -> u64 {
-    let delay = Duration::from_secs_f64(ms / 1000.0);
+    let delay = after_ms(ms);
     push(
         delay,
         Fire::Callback(callback),
@@ -305,8 +322,10 @@ fn enqueue(queue: &mut Queue, timeout: &Arc<Timeout>, ms: f64) {
     queue.timers.retain(|timer| timer.id != timeout.id);
     queue.seq += 1;
     let seq = queue.seq;
+    let wait = after_ms(ms);
     queue.timers.push(Timer {
-        due: Instant::now() + Duration::from_secs_f64(ms / 1000.0),
+        due: loop_now() + wait,
+        wait,
         seq,
         id: timeout.id,
         fire: Fire::Timeout(Arc::clone(timeout)),
@@ -451,7 +470,8 @@ fn push(
     queue.seq += 1;
     let seq = queue.seq;
     queue.timers.push(Timer {
-        due: Instant::now() + delay,
+        due: loop_now() + delay,
+        wait: delay,
         seq,
         id: seq,
         fire,
@@ -492,14 +512,31 @@ pub fn pending() -> bool {
         })
 }
 
-/// The index of the timer that fires next.
+/// The index of the timer that fires next: of the first timer of each delay's list (the
+/// one added to it first), the one that expires first.
 fn next(queue: &Queue) -> Option<usize> {
-    queue
-        .timers
-        .iter()
-        .enumerate()
-        .min_by_key(|(_, timer)| (timer.due, timer.seq))
-        .map(|(index, _)| index)
+    let mut heads: Vec<usize> = Vec::new();
+    for (index, timer) in queue.timers.iter().enumerate() {
+        match heads
+            .iter_mut()
+            .find(|head| queue.timers[**head].wait == timer.wait)
+        {
+            Some(head) if timer.seq < queue.timers[*head].seq => *head = index,
+            Some(_) => {}
+            None => heads.push(index),
+        }
+    }
+    heads
+        .into_iter()
+        .min_by_key(|index| (queue.timers[*index].due, queue.timers[*index].seq))
+}
+
+/// Node's `getLibuvNow()`: libuv's clock, brought up to date, in whole milliseconds. A
+/// timer starts at it, and an interval is re-armed from it as read before its callback.
+fn loop_now() -> Instant {
+    static ORIGIN: OnceLock<Instant> = OnceLock::new();
+    let origin = *ORIGIN.get_or_init(Instant::now);
+    origin + Duration::from_millis(origin.elapsed().as_millis() as u64)
 }
 
 /// The driver thread: waits for the next timer, then runs its callback (the promise's
@@ -532,7 +569,8 @@ fn drive() {
                             Fire::Timeout(timeout) => queue.current = Some(Arc::clone(timeout)),
                             _ => queue.firing.push((timer.id, !timer.unref)),
                         }
-                        break (timer, now);
+                        // `start = getLibuvNow()` before the callback.
+                        break (timer, loop_now());
                     }
                     Some(index) => Some(queue.timers[index].due),
                 }
@@ -549,7 +587,7 @@ fn drive() {
                 }
             });
         };
-        let (timer, now) = timer;
+        let (timer, start) = timer;
         {
             let _realm = crate::realm::enter();
             let _scope = log::scope(timer.log.clone());
@@ -561,7 +599,7 @@ fn drive() {
             run_microtasks();
         }
         if let Fire::Timeout(timeout) = &timer.fire {
-            fired(timeout, now);
+            fired(timeout, start);
             continue;
         }
         let mut queue = lock();
@@ -575,7 +613,7 @@ fn drive() {
             queue.seq += 1;
             let seq = queue.seq;
             queue.timers.push(Timer {
-                due: now + repeat,
+                due: start + repeat,
                 seq,
                 ..timer
             });
@@ -604,9 +642,10 @@ fn fire(timeout: &Timeout) {
 }
 
 /// The `finally` of `listOnTimeout` after `timeout`'s callback: an interval that was not
-/// cleared is due again `repeat` after `now` (when its list was processed); a timeout
-/// that its callback did not make active again (`refresh()`) is done.
-fn fired(timeout: &Arc<Timeout>, now: Instant) {
+/// cleared is due again `repeat` after `start` (the loop's clock before its callback),
+/// at the end of its list; a timeout that its callback did not make active again
+/// (`refresh()`) is done.
+fn fired(timeout: &Arc<Timeout>, start: Instant) {
     let mut queue = lock();
     queue.current = None;
     let mut state = timeout.state();
@@ -618,8 +657,10 @@ fn fired(timeout: &Arc<Timeout>, now: Instant) {
             queue.timers.retain(|timer| timer.id != timeout.id);
             queue.seq += 1;
             let seq = queue.seq;
+            let wait = after_ms(repeat);
             queue.timers.push(Timer {
-                due: now + Duration::from_secs_f64(repeat / 1000.0),
+                due: start + wait,
+                wait,
                 seq,
                 id: timeout.id,
                 fire: Fire::Timeout(Arc::clone(timeout)),
@@ -802,6 +843,16 @@ mod tests {
         }
         // Negative and NaN delays are warned about once per process.
         assert!(WARNED_NEGATIVE.load(Ordering::Relaxed) && WARNED_NAN.load(Ordering::Relaxed));
+        // The coerced delay keeps its fraction; the timer waits its whole milliseconds.
+        for (delay, waits) in [
+            (1.0, 1),
+            (1.9, 1),
+            (2.999, 2),
+            (2_147_483_647.0, 2_147_483_647),
+        ] {
+            assert_eq!(after_ms(delay), Duration::from_millis(waits));
+        }
+        assert_eq!(after_ms(ms(Value::str("1.5"))), Duration::from_millis(1));
     }
 
     #[test]

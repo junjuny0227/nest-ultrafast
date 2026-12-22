@@ -297,6 +297,49 @@ fn the_forms_of_run_time_jobs_cron_does_not_reproduce_are_refused() {
 }
 
 #[test]
+fn printing_a_luxon_date_time_is_refused_where_its_type_shows_it() {
+    // luxon's `util.inspect` form names the host's locale; its ISO text (`toISO()`, a
+    // template, `String()`, JSON) is reproduced.
+    let body = app(
+        "import { Logger } from '@nestjs/common';\nimport { CronTime } from 'cron';\n@Injectable()\nexport class Dates {\n  private readonly logger = new Logger('Dates');\n\n  private next() {\n    return new CronTime('0 0 9 1 1 *', 'UTC').sendAt();\n  }\n\n  a() {\n    console.log(this.next());\n  }\n\n  b() {\n    const dt = this.next();\n    console.error({ at: dt });\n  }\n\n  c() {\n    console.info('dates', [this.next()]);\n  }\n\n  d() {\n    this.logger.log(this.next());\n  }\n\n  e() {\n    this.logger.warn({ dt: this.next() });\n  }\n\n  f() {\n    const dt = this.next();\n    console.log(dt.toISO(), `${dt}`, String(dt), JSON.stringify({ dt, list: [dt] }));\n    this.logger.log(`next ${dt}`);\n    return { dt };\n  }\n}\n",
+        "Dates",
+        ROOT,
+    );
+    refused(
+        "schedule-print-dates",
+        &body,
+        None,
+        &[
+            (
+                "printing a luxon `DateTime` is not supported: luxon's `util.inspect` form of it (`DateTime { ts: ..., zone: ..., locale: en-US }`) names the default locale of the host (from `LANG` and `LC_ALL`), which nest-ultrafast does not reproduce: print `toISO()` instead",
+                "14:17",
+            ),
+            (
+                "printing a value that holds a luxon `DateTime` (its property `at`) is not supported",
+                "19:21",
+            ),
+            (
+                "printing a value that holds a luxon `DateTime` (an element) is not supported",
+                "23:28",
+            ),
+            (
+                "printing a luxon `DateTime` with Nest's logger is not supported: `ConsoleLogger` prints it with `util.inspect`, and luxon's",
+                "27:21",
+            ),
+            (
+                "printing a value that holds a luxon `DateTime` (its property `dt`) with Nest's logger is not supported",
+                "31:24",
+            ),
+        ],
+    );
+    let (_, stderr) = check("schedule-print-dates", &body, None);
+    for line in 34..=40 {
+        let at = format!("src/app.module.ts:{line}:");
+        assert!(!stderr.contains(&at), "a diagnostic at {at}:\n{stderr}");
+    }
+}
+
+#[test]
 fn forms_that_answer_differently_before_a_fix_are_refused_naming_both_versions() {
     let body = app(
         "@Injectable()\nexport class Jobs {\n  @Cron('* * * * *', { name: 'a', waitForCompletion: true })\n  a() {}\n\n  @Cron('* * * * *', { name: 'b', initialDelay: 1000 })\n  b() {}\n}\n",

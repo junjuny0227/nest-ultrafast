@@ -514,9 +514,16 @@ export function packagePropertyOf(checker, member) {
  * the package lists `properties` for it (cron's and luxon's objects), or null.
  */
 export function packageObjectName(checker, node) {
-  const type = checker.getNonNullableType(checker.getTypeAtLocation(unwrap(node)));
+  return packageObjectOfType(checker.getNonNullableType(checker.getTypeAtLocation(unwrap(node))));
+}
+
+/**
+ * The object of a registered package a type is (luxon's `DateTime`): `{ name, specifier,
+ * help }`, else null.
+ */
+export function packageObjectOfType(type) {
   const found = packageOfSymbol(type.getSymbol() ?? type.aliasSymbol);
-  return found && found.pkg.objects?.[found.name]?.properties ? { name: found.name, specifier: found.pkg.specifier } : null;
+  return found && found.pkg.objects?.[found.name]?.properties ? { name: found.name, specifier: found.pkg.specifier, help: found.pkg.help } : null;
 }
 
 /**

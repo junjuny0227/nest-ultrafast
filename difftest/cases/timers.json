@@ -5,6 +5,16 @@
     "path": "/timers/order"
   },
   {
+    "name": "fractional delays wait their whole milliseconds: creation order among equal ones, refresh, delay",
+    "method": "GET",
+    "path": "/timers/fractions"
+  },
+  {
+    "name": "a timer made in an interval's tick, with the same delay, fires before the interval's next tick",
+    "method": "GET",
+    "path": "/timers/made-in-a-tick"
+  },
+  {
     "name": "closures: consts, loop consts, callback params, fields, shared objects, async, nested",
     "method": "GET",
     "path": "/timers/closures?tag=q"
