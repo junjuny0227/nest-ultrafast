@@ -1,7 +1,9 @@
 // The Node oracle of tests/cron.rs: cron 4.4's CronTime (and the luxon it loads) run on
 // generated inputs. `node oracle.mjs <mode> [copy] [kinds]`, JSON in on stdin (where the
-// mode takes any), JSON out on stdout. `copy` names the cron copy: `cron` (4.4.0, the
-// default), `cron-4.4.1` or `cron-4.4.2` (npm aliases of those releases). Modes:
+// mode takes any), JSON out on stdout. `copy` names the cron copy: `cron` (the default:
+// 4.4.0, the release @nestjs/schedule pins, or 4.4.1 or 4.4.2 where a floor drift run pins
+// one there), `cron-4.4.1` or `cron-4.4.2` (npm aliases of those releases). Modes:
+//   release { cron: <version> } of the copy
 //   cases   generated (expression, zone, start) cases: the parse result or error, the next
 //           fire instants chained from the start (sendAt, then getNextDateFrom; an error's
 //           message in place of an instant) with luxon's clock (Settings.now) at the
@@ -23,8 +25,8 @@
 //   system  { exprs, starts }: next fire instants with no zone (the process zone, TZ)
 // A copy is looked up in the repository's node_modules, then in the node_modules directory
 // NEST_ULTRAFAST_CRON_COPIES names (to test copies the repository does not install), and
-// `cron` also in the cached sample 27-scheduling. Without the copy (exactly its release,
-// with luxon 3.7.x) the output is { "skip": <why> }.
+// `cron` also in the cached sample 27-scheduling. Without the copy (exactly its release, one
+// of the three for `cron`, with luxon 3.7.x) the output is { "skip": <why> }.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -35,7 +37,7 @@ import { Worker, isMainThread, parentPort, workerData } from 'node:worker_thread
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const mode = isMainThread ? process.argv[2] : 'slice';
 const copy = isMainThread ? (process.argv[3] ?? 'cron') : workerData.copy;
-const RELEASES = { cron: '4.4.0', 'cron-4.4.1': '4.4.1', 'cron-4.4.2': '4.4.2' };
+const RELEASES = { cron: ['4.4.0', '4.4.1', '4.4.2'], 'cron-4.4.1': ['4.4.1'], 'cron-4.4.2': ['4.4.2'] };
 const out = (value) => process.stdout.write(JSON.stringify(value));
 if (!(copy in RELEASES)) throw new Error(`unknown cron copy ${copy}`);
 const candidates = [
@@ -51,8 +53,12 @@ if (!found) {
 const cronPkg = JSON.parse(fs.readFileSync(found, 'utf8'));
 const req = createRequire(found);
 const luxonPkg = JSON.parse(fs.readFileSync(req.resolve('luxon/package.json'), 'utf8'));
-if (cronPkg.version !== RELEASES[copy] || !luxonPkg.version.startsWith('3.7.')) {
-  out({ skip: `cron ${cronPkg.version} with luxon ${luxonPkg.version} at ${found}, not cron ${RELEASES[copy]} with luxon 3.7.x` });
+if (!RELEASES[copy].includes(cronPkg.version) || !luxonPkg.version.startsWith('3.7.')) {
+  out({ skip: `cron ${cronPkg.version} with luxon ${luxonPkg.version} at ${found}, not cron ${RELEASES[copy].join(', ')} with luxon 3.7.x` });
+  process.exit(0);
+}
+if (mode === 'release') {
+  out({ cron: cronPkg.version });
   process.exit(0);
 }
 const { CronTime } = req('./dist/time.js');

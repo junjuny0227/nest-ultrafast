@@ -7,7 +7,7 @@
 //!   aliases, presets, odd whitespace and case mappings; starts around every DST change of
 //!   2015-2036 in zones with 30-minute, 45-minute, two-hour, negative and midnight changes;
 //!   case variants of names, fixed `UTC±h:mm` names, `utcOffset`s, invalid zones;
-//!   expressions that never fire): cron 4.4.0's error message or parsed fields, three next
+//!   expressions that never fire): the root copy's error message or parsed fields, three next
 //!   fire instants chained from the start (or the error's message), the first one's
 //!   `toISO()`, and (for an eighth of the DST, random and fuzzed cases, all others)
 //!   `getNextDateFrom(new Date(start))` without and with the zone's name;
@@ -28,7 +28,9 @@
 //!
 //! Needs `node` on PATH (run it under Node 26.15.0 and 22.24.0) and the cron copies with
 //! luxon 3.7.x: cron 4.4.0 as `cron` in the repository's `node_modules` (else the cached
-//! sample 27-scheduling), 4.4.1 and 4.4.2 as the npm aliases `cron-4.4.1` and
+//! sample 27-scheduling; a floor drift run may pin 4.4.1 or 4.4.2 there, and the root copy is
+//! then compared with that release's switches: [`root_release`]), 4.4.1 and 4.4.2 as the npm
+//! aliases `cron-4.4.1` and
 //! `cron-4.4.2` there or in the `node_modules` directory `NEST_ULTRAFAST_CRON_COPIES`
 //! names. A missing copy fails its tests when the repository's `package.json` depends on
 //! it (all three today), else they print why and pass; the tzdata test passes without
@@ -38,7 +40,7 @@
 use std::{
     io::{ErrorKind, Write},
     process::{Command, Stdio},
-    sync::{Mutex, PoisonError},
+    sync::{Mutex, OnceLock, PoisonError},
 };
 
 use nest_ultrafast_runtime::{
@@ -54,12 +56,32 @@ use serde_json::{Value as Json, json};
 /// Tests that read or set `TZ` (the process zone) run one at a time.
 static TZ: Mutex<()> = Mutex::new(());
 
-/// The cron copies of the oracle and the releases they are.
-const COPIES: [(&str, CronRelease); 3] = [
-    ("cron", CronRelease::V4_4_0),
-    ("cron-4.4.1", CronRelease::V4_4_1),
-    ("cron-4.4.2", CronRelease::V4_4_2),
-];
+/// The cron copies of the oracle and the releases they are: the root copy is
+/// [`root_release`], `None` when it is not installed and not required.
+fn copies() -> [(&'static str, Option<CronRelease>); 3] {
+    [
+        ("cron", root_release()),
+        ("cron-4.4.1", Some(CronRelease::V4_4_1)),
+        ("cron-4.4.2", Some(CronRelease::V4_4_2)),
+    ]
+}
+
+/// The release of the root `cron` copy, as the oracle finds it: 4.4.0, the one
+/// @nestjs/schedule pins, or 4.4.1 or 4.4.2 where a floor drift run pins one there (the
+/// aliases still give the other two). Any other version fails (or skips when the copy is
+/// not required) in [`oracle`]; `None` when it skips.
+fn root_release() -> Option<CronRelease> {
+    static RELEASE: OnceLock<Option<CronRelease>> = OnceLock::new();
+    *RELEASE.get_or_init(|| {
+        let answer = oracle(&["release"], &Json::Null, "UTC")?;
+        Some(match answer["cron"].as_str() {
+            Some("4.4.0") => CronRelease::V4_4_0,
+            Some("4.4.1") => CronRelease::V4_4_1,
+            Some("4.4.2") => CronRelease::V4_4_2,
+            other => panic!("the oracle's root cron is {other:?}"),
+        })
+    })
+}
 
 /// Whether a missing cron copy fails the tests: each one the root `package.json` depends
 /// on (cron 4.4.0, the release @nestjs/schedule pins, and the aliases), installed by
@@ -357,7 +379,10 @@ fn check_cases(
 #[test]
 fn cron_matches_node() {
     let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(refused) = check_cases("cron", CronRelease::V4_4_0, None) else {
+    let Some(release) = root_release() else {
+        return;
+    };
+    let Some(refused) = check_cases("cron", release, None) else {
         return;
     };
     // Only names Node accepts but this runtime does not reproduce are refused.
@@ -370,8 +395,8 @@ fn cron_matches_node() {
 #[test]
 fn releases_match_node() {
     let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
-    for (copy, release) in &COPIES[1..] {
-        check_cases(copy, *release, Some("dst/3,bound,never"));
+    for (copy, release) in &copies()[1..] {
+        check_cases(copy, release.unwrap(), Some("dst/3,bound,never"));
     }
 }
 
@@ -423,7 +448,15 @@ fn releases_match_node_on_a_grid() {
         })
     };
     let mut ports: Vec<Option<Vec<Vec<Json>>>> = vec![None, None, None];
-    for (copy, release) in COPIES {
+    let releases = [
+        CronRelease::V4_4_0,
+        CronRelease::V4_4_1,
+        CronRelease::V4_4_2,
+    ];
+    for (copy, release) in copies() {
+        let Some(release) = release else {
+            continue;
+        };
         let Some(answer) = oracle(&["grid", copy], &Json::Null, "UTC") else {
             continue;
         };
@@ -435,7 +468,7 @@ fn releases_match_node_on_a_grid() {
             .collect();
         let cases: usize = node.iter().map(|r| r.len()).sum();
         let mut differences = Vec::new();
-        for (i, (_, other)) in COPIES.iter().enumerate() {
+        for (i, other) in releases.iter().enumerate() {
             let ours = ports[i].get_or_insert_with(|| port_grid(&answer, *other));
             let mut differ = 0;
             let mut shown = Vec::new();
@@ -520,6 +553,7 @@ fn constructor_errors_match_node() {
         let Some(answer) = oracle(&["ctor"], &input, tz) else {
             return;
         };
+        let release = root_release().unwrap();
         let mut mismatches = Vec::new();
         for ((case, node), valid) in cases
             .as_array()
@@ -529,12 +563,7 @@ fn constructor_errors_match_node() {
             .zip(answer["valid"].as_array().unwrap())
         {
             let source = case[0].as_str().unwrap();
-            let ours = match CronTime::new(
-                source,
-                case[1].as_str(),
-                case[2].as_f64(),
-                CronRelease::V4_4_0,
-            ) {
+            let ours = match CronTime::new(source, case[1].as_str(), case[2].as_f64(), release) {
                 Err(CronProblem::Exclusive) => {
                     json!([format!(
                         "ExclusiveParametersError Error: {}",
@@ -730,6 +759,7 @@ fn default_zone_is_icu_s() {
     let Some(answer) = oracle(&["intl"], &input, "UTC") else {
         return;
     };
+    let release = root_release().unwrap();
     let mut mismatches = Vec::new();
     let mut refused = Vec::new();
     for (name, node) in names.iter().zip(answer["results"].as_array().unwrap()) {
@@ -738,8 +768,8 @@ fn default_zone_is_icu_s() {
             refused.push(*name);
             continue;
         }
-        let ct = CronTime::new("0 0 9 * * *", None, None, CronRelease::V4_4_0).unwrap();
-        let never = CronTime::new("0 0 0 30 2 *", None, None, CronRelease::V4_4_0).unwrap();
+        let ct = CronTime::new("0 0 9 * * *", None, None, release).unwrap();
+        let never = CronTime::new("0 0 0 30 2 *", None, None, release).unwrap();
         let ours = json!([
             node[0],
             ct.send_at(now).unwrap().to_iso(),
@@ -961,11 +991,14 @@ fn system_zone_matches_node() {
         let Some(answer) = oracle(&["system"], &input, tz) else {
             return;
         };
+        let release = root_release().unwrap();
         let mut results = answer["results"].as_array().unwrap().iter();
         let mut compared = 0;
         for expr in exprs {
             // cron's zone for no zone: the process zone by ICU's name for it.
-            let ct = CronTime::parse(expr, Zone::cron_default().unwrap()).unwrap();
+            let ct = CronTime::parse(expr, Zone::cron_default().unwrap())
+                .unwrap()
+                .with_release(release);
             for &now in &starts {
                 let node = results.next().unwrap();
                 let ours = ct.next_after(now);
