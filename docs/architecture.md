@@ -3152,7 +3152,7 @@ package on each side, and the core never names one:
 ### What the engine runs today
 
 Everything the native backend runs: in difftest, all 73 apps match real Nest in engine
-mode (4877/4877 cases at `d20265c`, the database apps with their statement logs and table
+mode (4879/4879 cases at `20e0c32`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93

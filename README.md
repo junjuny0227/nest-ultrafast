@@ -325,12 +325,12 @@ Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ul
 ### Differential test
 
 **73** apps written for it (the default `nest new` app and three official samples among
-them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4877/4877** cases (the
+them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4879/4879** cases (the
 database apps also on every statement and the tables afterwards), **93/93** startup
 scenarios, **16/16** wiring errors, **3/3** shutdown signals, **6/6** Observe log checks,
 **11/11** application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
-`--native`, at `d20265c` (M17b; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
-**544** tests (at `5216f6b`). CI runs all of it on every push, plus an npm install without Rust (Linux,
+`--native`, at `20e0c32` (M17b; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
+**546** tests (at `20e0c32`). CI runs all of it on every push, plus an npm install without Rust (Linux,
 macOS), the Docker example, a fresh `nest new` app daily, and a daily drift workflow with
 its `floor` job (since M18 Nest core 12.0.1, which runs 12.0.0's JavaScript, common 12.0.0,
 express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
