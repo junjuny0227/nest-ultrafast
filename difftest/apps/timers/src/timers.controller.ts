@@ -107,10 +107,10 @@ export class TimersController implements OnModuleInit {
         out.push(`nested:${label}`);
       }, 30);
       out.push('outer');
-    }, 15);
+    }, 40);
     setTimeout((nothing) => {
       out.push(`parameter:${typeof nothing}`);
-    }, 20);
+    }, 60);
     this.counter = 2;
     await this.sleep(150);
     return { out, counter: this.counter };
