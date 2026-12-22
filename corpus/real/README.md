@@ -219,16 +219,17 @@ package that nest-ultrafast does not reproduce as a blocker of that app.
 
 ## Results
 
-**No real app builds yet: 0 of 42.** The latest measurement is at nest-ultrafast `cd47d1d`
-(static field initializers and `static { }` blocks the binary does not run refused, on
-`main`, to be released in 0.15.0), on 2026-12-23 KST (`results.json` records the UTC date,
-2026-12-22) with Node.js v26.13.0 (`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5,
-32 GB), a full run of 7 minutes on a clean tree with the installs of the previous run (every
-app's `versions` the same): 11,340 diagnostics in the 39 apps that installed, 21 apps reach
-their modules, and none gets past the frontend; its tables are generated below. M17
-(`8edcd0e`), M18 (`3f9733b`), M17b (`ffb3f35`: 11,237 diagnostics in 41 apps), the dotenv
-refusal (`cd85c83`: 11,233 in 39) and the top-level code refusal (`22a6fca`: 11,339 in 39)
-were measured the same way; their numbers are on the site's
+**No real app builds yet: 0 of 42.** The latest measurement is at nest-ultrafast `193ec39`
+(built-in calls, tagged templates, the application's decorators and class definitions the
+binary does not run refused, on `main`, to be released in 0.15.0), on 2026-12-23 KST
+(`results.json` records the UTC date, 2026-12-22) with Node.js v26.13.0
+(`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5, 32 GB), a full run of 8 minutes on a
+clean tree with the installs of the previous run (every app's `versions` the same): 11,444
+diagnostics in the 39 apps that installed, 21 apps reach their modules, and none gets past
+the frontend; its tables are generated below. M17 (`8edcd0e`), M18 (`3f9733b`), M17b
+(`ffb3f35`: 11,237 diagnostics in 41 apps), the dotenv refusal (`cd85c83`: 11,233 in 39), the
+top-level code refusal (`22a6fca`: 11,339 in 39) and the static initializers (`cd47d1d`: 11,340
+in 39) were measured the same way; their numbers are on the site's
 verification page. The prose that follows describes the M16
 measurement, whose structure still holds. That measurement is at nest-ultrafast `a68bfa5` (M16's
 last build commit: e-invoice-eu's Nest layer, i.e. the 12.5.0 floors, Swagger setup at build
@@ -244,6 +245,41 @@ from the frontend itself: `app.get(X)` in `main.ts` of a provider Nest would not
 (bloom-backend, uhq-panel-os). So none was built in
 engine or native mode, and none was compared with real Nest (the three apps that start
 without services, e-invoice-eu, lemuria and wikidocs, do not pass the check either).
+
+### Built-in calls, decorators and class definitions: before → after
+
+Before: `results.json` at `b615ed5` (measured at `cd47d1d`). After: one full run at `193ec39`
+on a clean tree with Node.js v26.13.0, 8 minutes (beside a gate run); every app's `versions`
+and install status are the same as before, and HEAD's frontend before the change (`15e1b75`)
+run on the same installs gives the committed `results.json` diagnostic for diagnostic, so the
+change is the frontend's alone. `analyze.mjs`'s `BASELINE` stays `40bf871`; `SUPPORTED` is
+unchanged.
+
+**Diagnostics: 11,340 → 11,444; 0 of 42 build; 21 → 21 reach their modules; 39 apps
+measured.** All +104 are new refusals, none went away, in 3 apps:
+
+- kan (208 → 289): 81 `` `@McpResponse()` is not supported yet: Node calls this decorator
+  when `AttachmentTools` is defined, which assigns `descriptor.value` ... `` (and the other tool
+  classes), at every tool method of its MCP layer: the decorator replaces the method with one that parses its result with a zod schema,
+  which the binary would have left out (the tool would return the unparsed result);
+- scrape-dojo (225 → 247): 22 `` `@Action()` ... which calls `registeredActions.push()` ``, a
+  registry decorator on each action class (the binary's registry would have stayed empty);
+- siftgate (2,126 → 2,127): `` `PRICING_INDEX_PLANS` ... which calls `pricingIndexPlan()` of
+  the application (through `(step.indexes ?? []).map()`) ``, an unread value whose `map()`
+  calls the application's function.
+
+A first run of the change (before the decorators' functions were followed and a package's
+decorator called through a parameter or a package call's result counted as the package's
+code) refused 65 more: 32 `Transform(..)(target, key)` in bookorbit's decorators, 19
+bloom-backend `@SecureInput()`s, which apply class-transformer's and class-validator's
+decorators, 5 goat-it-api `@Localization()`s calling a `createParamDecorator()` result, 6
+`extends createPaginationDto()`-like bases (drive-server-wip, idenplane) and 3 decorator
+arguments (bookorbit), all made by functions without an effect: true claims, but refusals
+that were not needed.
+The built-in rule adds no refusal in the corpus, and no sample or difftest app has any of
+these forms: the frontend's output for the 39 samples and
+the 77 difftest apps is byte for byte what it was at `15e1b75`, so still 12 of 39 samples pass
+`check`.
 
 ### Static fields and `static { }` blocks: before → after
 
@@ -1921,7 +1957,7 @@ where the check stopped at NU0000). "nest build" is the builder in the app's
 blockers per group.
 
 <!-- analysis:start (generated by node corpus/real/analyze.mjs --write) -->
-Measured 2026-12-22 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `cd47d1d04a94`; Nest 12 bump target `12.6.3`.
+Measured 2026-12-22 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ultrafast `193ec39c6189`; Nest 12 bump target `12.6.3`.
 
 #### Status
 
@@ -1933,7 +1969,7 @@ Measured 2026-12-22 on darwin arm64, Apple M5, 32 GB, Node.js v26.13.0, nest-ult
 
 #### Before → after
 
-Before: `results.json` at 40bf871 (measured 2026-12-21 at nest-ultrafast `3f9733b`). After: this measurement (`cd47d1d`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
+Before: `results.json` at 40bf871 (measured 2026-12-21 at nest-ultrafast `3f9733b`). After: this measurement (`193ec39`). Both the drop-in check. Apps counted; NU0006 diagnostics counted.
 
 | | before | after |
 | --- | --- | --- |
@@ -1950,7 +1986,7 @@ Before: `results.json` at 40bf871 (measured 2026-12-21 at nest-ultrafast `3f9733
 | apps past the frontend (wiring, lowering, check passes) | 0 | 0 |
 | builds | 0 | 0 |
 
-#### Blockers diagnosed now that the drop-in check did not report before: 16
+#### Blockers diagnosed now that the drop-in check did not report before: 19
 
 What the fixes uncovered (behind diagnostics that hid the rest of a method, route or file), and new or more precise messages for the same code.
 
@@ -1966,6 +2002,9 @@ What the fixes uncovered (behind diagnostics that hid the rest of a method, rout
 | dayjs | 1 | swetrix |
 | morgan | 1 | ever-traduora |
 | NU0004 `…` comes from a destructuring module-level declaration, which is not supported yet | 1 | bloom-backend |
+| NU0004 `…` is not supported yet: Node calls this decorator when `…` is defined, which assigns `…`, and the binary does not run the code of the application'…'s decorators and of those made with `…`, `…`, `…` or `…` | 1 | kan |
+| NU0004 `…` is not supported yet: Node calls this decorator when `…` is defined, which calls `…`, and the binary does not run the code of the application'…'s decorators and of those made with `…`, `…`, `…` or `…` | 1 | scrape-dojo |
+| NU0004 `…` is not supported yet: Node computes it when its file loads, which calls `…` of the application (through `…`), and the binary computes only the module-level values that translated code reads, which `…` is not | 1 | siftgate |
 | NU0004 `…` is not supported yet: Node computes it when its file loads, which calls `…` of the application, and the binary computes only the module-level values that translated code reads, which `…` is not | 1 | bloom-backend |
 | NU0004 regular expression literals are not supported: nest-ultrafast has no engine with the semantics of V8's `…` yet | 1 | mdm-api |
 | NU0004 the static block of `…` is not supported yet: Node runs it when the class is defined, and the binary does not run static blocks yet | 1 | uhq-panel-os |
@@ -2011,7 +2050,7 @@ The check stops at NU0000 on 11 apps (2 Nest 12, 9 upgraded). The app's own Type
 | [goat-it-api](https://github.com/antoinezanardi/goat-it-api/tree/c25ee7badf3a00540a8fd1e5192e10d246b833fc) | 12 |  | fastify | M | 6.0.3 | - | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 9 / 7 / 0 |
 | [mdm-api](https://github.com/UK-Export-Finance/mdm-api/tree/86def9e139b5c0913e5748c170efcc2c1d866d86) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 10 / 25 / 2 |
 | [bloom-backend](https://github.com/chaynHQ/bloom-backend/tree/5fd1bbe4a159313b976f67a4c4fc23b1c86479f1) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 19 / 60 / 0 |
-| [kan](https://github.com/kanbn/kan/tree/17b6689245d74b7e7b483f98f91b7e55fd7b41c4) | 12 |  | express | M | 5.9.2 | swc | unsupported | module diagnostics | module diagnostics | 10 / 29 / 0 |
+| [kan](https://github.com/kanbn/kan/tree/17b6689245d74b7e7b483f98f91b7e55fd7b41c4) | 12 |  | express | M | 5.9.2 | swc | unsupported | module diagnostics | module diagnostics | 10 / 30 / 0 |
 | [nest-admin](https://github.com/buqiyuan/nest-admin/tree/40be7066d14141783a952c9b24693bb428fee15f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 20 / 7 / 1 |
 | [report-daily](https://github.com/daetojecactus/report-daily/tree/0f9ba7ce7b64b11ab98d958042432bacd658cd8d) | 12 |  | fastify | M | 6.0.3 | swc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 17 / 4 / 1 |
 | [canvhq](https://github.com/qaribhaider/canvhq/tree/1003f17224a27a65bb997b39353468a60d1f989f) | 12 |  | express | M | 6.0.3 | tsc | unsupported | module diagnostics | module diagnostics | 7 / 36 / 0 |
@@ -2026,7 +2065,7 @@ The check stops at NU0000 on 11 apps (2 Nest 12, 9 upgraded). The app's own Type
 | [abc-user-feedback](https://github.com/line/abc-user-feedback/tree/25abd1c02b4afabe894e3e66fb0fa68fb7c28697) | 11 | yes | fastify | L | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 25 / 0 / 1 |
 | [ever-traduora](https://github.com/ever-co/ever-traduora/tree/70e86b5a3b28365c56109336ab19a4b557b3ded6) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 28 / 64 / 0 |
 | [dyrectorio](https://github.com/dyrector-io/dyrectorio/tree/8e801e937088e75329575e0abdd97054fe1b697c) | 11 | yes | express | L | 5.9.3 ok | tsc | unsupported | NU0000, the app's own tsc passes | NU0000, the app's own tsc passes | 20 / 0 / 1 |
-| [siftgate](https://github.com/seanbabalala/SiftGate/tree/aa0b312432bcf9e731b6c955adec906c17421037) | 11 | yes | express | XL | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 5 / 81 / 2 |
+| [siftgate](https://github.com/seanbabalala/SiftGate/tree/aa0b312432bcf9e731b6c955adec906c17421037) | 11 | yes | express | XL | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 5 / 82 / 2 |
 | [corvo-nfse](https://github.com/corvo-technology/corvo-nfse/tree/f2b8b1be0e40e8abc38315cb24cc2876eb734df0) | 11 | yes | express | XL | 5.9.3 fails | tsc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 42 / 0 / 1 |
 | [wikidocs](https://github.com/Zavy86/WikiDocs/tree/0f3f8b14328c613d1b7ac2e6bc9c745660019a3f) | 11 | yes | express | S | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 4 / 26 / 0 |
 | [libre-closet](https://github.com/Lazztech/Libre-Closet/tree/08f66dd9fe071e3b62e529d0ca4050169d31532d) | 11 | yes | fastify | M | 5.9.3 fails | swc | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 23 / 0 / 1 |
@@ -2039,11 +2078,11 @@ The check stops at NU0000 on 11 apps (2 Nest 12, 9 upgraded). The app's own Type
 | [ratingo](https://github.com/eurusik/ratingo/tree/12ad46a39a2a1a9dde99b470d097cb35255e0c70) | 11 | yes | fastify | L | 5.9.3 fails | - | unsupported | NU0000, the app's own tsc fails too | NU0000, the app's own tsc fails too | 27 / 0 / 1 |
 | [multiwa](https://github.com/ribato22/MultiWA/tree/06fa9146c08c81eb7ea6264b7c732abbd78b7d63) | 11 | yes | fastify | M | 5.9.3 | tsc | unsupported | bootstrap diagnostics only (main.ts and the functions it calls) | bootstrap diagnostics only (main.ts and the functions it calls) | 12 / 9 / 1 |
 | [openclockwork](https://github.com/patrickschiller/openclockwork/tree/61d929564c143125fe143ad9cda76826177de097) | 11 | yes | express | M | 5.9.3 | - | unsupported | module diagnostics | module diagnostics | 4 / 27 / 2 |
-| [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 13 / 55 / 1 |
+| [scrape-dojo](https://github.com/Disane87/scrape-dojo/tree/cfd5e2054fc22b92ac69577669dc410233c8086c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 13 / 56 / 1 |
 | [nestjs-boilerplate](https://github.com/brocoders/nestjs-boilerplate/tree/9620f159eefe38f47747d02ab162852367c5472c) | 11 | yes | express | M | 5.9.3 | tsc | unsupported | module diagnostics | module diagnostics | 16 / 20 / 0 |
 | [dx-desk](https://github.com/TLU-OpenCoreSQN/dx-desk/tree/7c2c259dcbb1859dfc530a1ad9a7f199ee0b6246) | 11 | yes | express | M | 5.9.2 | - | unsupported | module diagnostics | module diagnostics | 3 / 14 / 1 |
 
-Attribution: 11016 diagnostics other than NU0000; 2059 name a package (1827 by the import of the symbol at the location, 232 by the message, 0 by the file), 6015 point at the application's own code and 2942 at nothing resolvable.
+Attribution: 11120 diagnostics other than NU0000; 2059 name a package (1827 by the import of the symbol at the location, 232 by the message, 0 by the file), 6119 point at the application's own code and 2942 at nothing resolvable.
 
 Unsupported packages each measured app imports at run time: median 17, min 3, max 130; of them `@nestjs/*`: median 2; other npm packages (not Nest integrations): median 13.
 
@@ -2141,7 +2180,7 @@ Unsupported packages each measured app imports at run time: median 17, min 3, ma
 
 39 of 39 measured apps import at least one such npm package at run time; 389 different ones in total.
 
-#### (b) Core features: 318 blockers
+#### (b) Core features: 321 blockers
 
 | Blocker | apps blocked | of them upgraded | diagnostics | apps |
 | --- | --- | --- | --- | --- |
@@ -2299,10 +2338,12 @@ Unsupported packages each measured app imports at run time: median 17, min 3, ma
 | NU0010 `…`: `…` is not a literal | 2 | 2 | 2 | uhq-panel-os, drive-server-wip |
 | NU0010 `…` is code of the package sequelize: calling it is not supported | 1 | 1 | 327 | drive-server-wip |
 | NU0010 the generated Prisma client is from Prisma 5.22.0 (engine 605197351a3c8bdd595af2d2a9bc3025bca48ea2); nest-ultrafast supports exactly Prisma 7.10.1 (engine d1b3f37): generate it with `…` 7.10.1 | 1 | 1 | 187 | uhq-panel-os |
+| NU0004 `…` is not supported yet: Node calls this decorator when `…` is defined, which assigns `…`, and the binary does not run the code of the application'…'s decorators and of those made with `…`, `…`, `…` or `…` | 1 | 0 | 81 | kan |
 | NU0010 `…` is code of the package @shipkeep/domain: calling it is not supported | 1 | 0 | 78 | shipkeep |
 | NU0010 the options of `…` must be an object literal here (entity `…`) | 1 | 1 | 52 | ever-traduora |
 | NU0004 tagged templates are not supported yet | 1 | 0 | 28 | shipkeep |
 | NU0003 constructor arguments of a pipe are not supported yet | 1 | 1 | 27 | orderrestro |
+| NU0004 `…` is not supported yet: Node calls this decorator when `…` is defined, which calls `…`, and the binary does not run the code of the application'…'s decorators and of those made with `…`, `…`, `…` or `…` | 1 | 1 | 22 | scrape-dojo |
 | NU0010 entity classes that extend another class are not supported yet (entity `…`) | 1 | 0 | 21 | bloom-backend |
 | NU0010 `…` is code of the package @nodedr-restaurant/types: calling it is not supported | 1 | 1 | 18 | orderrestro |
 | typeorm: `…` is not supported yet on a class created with `…` | 1 | 1 | 17 | ever-traduora |
@@ -2405,6 +2446,7 @@ Unsupported packages each measured app imports at run time: median 17, min 3, ma
 | NU0004 `…` can only be used for nothing yet: a constructor parameter that holds a value can be read as a parameter property (`…`, then `…`) here | 1 | 1 | 1 | siftgate |
 | NU0004 `…` comes from a destructuring module-level declaration, which is not supported yet | 1 | 0 | 1 | bloom-backend |
 | NU0004 `…` is not a function nest-ultrafast reads as middleware here: Express middleware of the application is supported as a function written in `…` (`…`) or declared at the top level of a file (`…`, `…`); `…`, `…` and the body parsers of express are supported too | 1 | 0 | 1 | canvhq |
+| NU0004 `…` is not supported yet: Node computes it when its file loads, which calls `…` of the application (through `…`), and the binary computes only the module-level values that translated code reads, which `…` is not | 1 | 1 | 1 | siftgate |
 | NU0004 `…` is not supported yet: Node computes it when its file loads, which calls `…` of the application, and the binary computes only the module-level values that translated code reads, which `…` is not | 1 | 0 | 1 | bloom-backend |
 | NU0004 `…` is supported on arrays only here; this receiver may be another value | 1 | 0 | 1 | idenplane |
 | NU0004 `…` is supported only against `…` or `…` (`…`) yet: other operands convert with JavaScript's abstract equality; write `…` | 1 | 1 | 1 | drive-server-wip |
@@ -2513,9 +2555,9 @@ Before any fix: 0 apps at 0 known blockers, 0 at most 1, 0 at most 3 (of 39 meas
 | 100 | archiver | 0 | 0 | 2 |
 | 150 | NU0010 `…`: `…` runs code when the class is defined: nest-ultrafast accepts literals, object and array literals, classes, enums, module-level `…`s and functions (which it does not call) here | 0 | 0 | 4 |
 | 200 | NU0010 `…` is code of the package handlebars: calling it is not supported | 0 | 2 | 5 |
-| 300 | NU0010 `…` is code of the package @nodedr-restaurant/types: calling it is not supported | 1 | 4 | 7 |
-| 400 | `NestFactory` (@nestjs/core): this call is not supported yet | 2 | 7 | 12 |
-| 760 | yup | 39 | 39 | 39 |
+| 300 | NU0004 `…` is not supported yet: Node calls this decorator when `…` is defined, which calls `…`, and the binary does not run the code of the application'…'s decorators and of those made with `…`, `…`, `…` or `…` | 1 | 4 | 7 |
+| 400 | `mergeMap` (rxjs): only the RxJS operators `…` and `…` are supported yet | 2 | 7 | 12 |
+| 763 | yup | 39 | 39 | 39 |
 
 #### The same, if application code could call any npm package (the (a3) packages gone)
 
@@ -2544,9 +2586,9 @@ Before any fix: 0 apps at 0 known blockers, 1 at most 1, 2 at most 3 (of 39 meas
 | 75 | @nestjs/config: `…` of @nestjs/config at the top level of a file is not supported yet | 3 | 4 | 15 |
 | 100 | NU0005 `…` entries must be classes declared in this application | 3 | 6 | 15 |
 | 150 | NU0004 `…` is assigned in this method: a function stored for later may only use variables that are never reassigned | 5 | 10 | 20 |
-| 200 | `SerializeOptions` (@nestjs/common): `…` is not supported yet | 9 | 12 | 26 |
-| 300 | NU0004 `…` takes a string literal here | 12 | 19 | 33 |
-| 371 | nestjs-typeorm-paginate | 39 | 39 | 39 |
+| 200 | NU0010 `…` is code of the package ioredis: calling it is not supported | 9 | 12 | 26 |
+| 300 | NU0004 `…` is supported only against `…` or `…` (`…`) yet: other operands convert with JavaScript's abstract equality; write `…` | 12 | 19 | 33 |
+| 374 | nestjs-typeorm-paginate | 39 | 39 | 39 |
 
 #### The closest apps
 
