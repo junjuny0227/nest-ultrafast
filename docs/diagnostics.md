@@ -1245,7 +1245,8 @@ error: could not translate /path/to/app (7 errors)
 
 Other refusals of bootstrap code, each with its reason: Sentry and OpenTelemetry setup
 calls (`@sentry/*`, `@opentelemetry/*`), undici's `setGlobalDispatcher()`, worker threads
-and cluster, `dotenv.config()` (env files load through `ConfigModule.forRoot()`), a second
+and cluster, dotenv's loaders (env files load through `ConfigModule.forRoot()`; on `main`,
+to be released in 0.15.0, in every file: [below](#env-files-outside-configmoduleforroot)), a second
 `NestFactory.create()`, an adapter other than `new ExpressAdapter()`, what `app.listen()`
 resolves to (the HTTP server), a module-level `const` of the entry file computed after
 other top-level code, a statement after the call of the bootstrap function, and the
@@ -1428,6 +1429,53 @@ scratch app with `@nestjs/core` 12.5.0 installed; 12.6.0 alike, 12.6.1 accepts i
 error[NU0006]: the excluded path "health/" ends with `/`: @nestjs/core 12.5.0, before 12.6.1, matches it as written, "/health/", and so excludes other routes from the prefix than 12.6.1 and later, which match "/health" and which nest-ultrafast reproduces: exclude "/health", or update @nestjs/core to 12.6.1 or later
   --> src/main.ts:7:42
    = help: `app.setGlobalPrefix()` takes a string and optionally `{ exclude: [...] }` with paths (strings) or `{ path, method: RequestMethod.X }` objects
+```
+
+### Env files outside `ConfigModule.forRoot()`
+
+On `main`, to be released in 0.15.0. The binary's `process.env` takes env files only from
+`ConfigModule.forRoot()` of `@nestjs/config`, which loads them before any code of the
+application. Any other load in a file Node runs is NU0006 at the import or the call
+(`handler.mjs` `checkEnvFileLoads`, after the code is compiled), wherever it sits: at the
+top level of any file, in the bootstrap, a constructor, a field initializer, a method, or a
+function nothing calls. Before, only `dotenv.config()` in the bootstrap was refused and the
+rest was neither refused nor run, a silent difference: Node then sees the files' variables
+in `process.env` and the binary does not (dotenv 17 and 18 also print an `injected env`
+line unless `quiet`). Refused:
+
+- the `config` entry loaded for its effect: `import 'dotenv/config'` (and
+  `'dotenv/config.js'`), `require()`, `import()` and `import x = require()` of it, and the
+  same entry of dotenv-expand, dotenv-flow and @dotenvx/dotenvx;
+- a call of, or a reference to, a loader: dotenv's `config()`, `configDotenv()`,
+  `populate()` (and `_configVault()` of dotenv 16 and 17), dotenv-expand's `expand()`,
+  dotenv-flow's `config()`, `load()` and `unload()`, @dotenvx/dotenvx's `config()` and
+  `set()`, through a namespace, default or named import, an alias, `import x = require()`
+  or a re-export from another file of the application;
+- `require('dotenv')` (and of the relatives): its value is untyped (`any`), so what is
+  done with it cannot be followed; and the module object (`import * as dotenv`) used other
+  than as `dotenv.member`.
+
+A file Node runs is one the entry file's imports reach (the load order of
+`loadorder.mjs`) or one TypeORM loads through a `migrations` glob. Not refused, because
+Node's `process.env` does not change there: `import 'dotenv'` and type imports (no loader
+runs), `parse()` of a string (a call translated code reaches is NU0010 as the package's
+code; one nothing reads changes nothing), and files `node dist/main.js` never loads (a
+TypeORM CLI data source, `prisma.config.ts`, seeds, tests). Probed in Node 26.15.0 with
+dotenv 16.6.1, 17.4.2 and 18.0.10, dotenv-expand 13.0.0, dotenv-flow 4.1.0 and
+@dotenvx/dotenvx 2.38.2: every loader above sets `process.env`, a bare import leaves it
+alone. The compiler's own refusal of bootstrap code shares the message (it read
+``` `dotenv.config()` in the bootstrap is not supported yet: ... ``` before), and a load it
+reported is reported once. Tests: `crates/nest-ultrafast-cli/tests/env_files.rs`. A probe app
+(`main.ts` with `import 'dotenv/config'`, a config file calling `dotenv.config()` at its
+top level, a provider's constructor calling `config` imported as `loadEnv`; at `cd85c83`):
+
+```
+error[NU0006]: `loadEnv()` (`config()` of dotenv) is not supported yet: it loads env files into `process.env`, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
+  --> src/app.module.ts:8:5
+error[NU0006]: `dotenv.config()` is not supported yet: it loads env files into `process.env`, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
+  --> src/database.config.ts:3:1
+error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files into `process.env` when its file loads, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
+  --> src/main.ts:1:1
 ```
 
 ### Swagger setup
@@ -2354,13 +2402,10 @@ and `@Timeout()` stay constants only. `job.stop()` and `job.fireOnTick()` of cro
 may stand alone as statements (their promises never reject); every other promise left alone
 stays refused (fire-and-forget promises are a candidate for M17c).
 
-A known gap, not refused yet (found in M17b, older than it): `import 'dotenv/config'` or a
-top-level `dotenv.config()` in a file other than the bootstrap is neither refused nor run
-(`handler.mjs` refuses `dotenv.config()` in the bootstrap only), so what dotenv would load is
-missing from the binary's `process.env` unless `@nestjs/config` loads the same file; module-level
-reads, these decorator arguments among them, can then differ from Node
-([known differences](#known-differences)). The fix is a check that treats dotenv as
-`@nestjs/config` is treated here and in `checkLoadOrder`.
+The gap this left (found in M17b, older than it), dotenv loaded outside the bootstrap and
+neither refused nor run, is closed on `main`, to be released in 0.15.0: every such load is
+NU0006 ([env files outside `ConfigModule.forRoot()`](#env-files-outside-configmoduleforroot)),
+so the binary's `process.env` takes env files only from `@nestjs/config`.
 
 For a copy of `difftest/apps/schedule-dynamic` with a probe controller added (at `5216f6b`,
 help lines left out):
@@ -3453,12 +3498,3 @@ the source code does not show it:
   always uses its bundled database, as Node does on a host that has the file.
   `tests/cron.rs` (`default_zone_is_icu_s`) compares only the names the host has a file for
   and prints how many it skipped (none on macOS).
-
-- **A known gap: dotenv outside the bootstrap is neither refused nor run** (pre-existing,
-  found in M17b). `import 'dotenv/config'` or a top-level `dotenv.config()` in a file other
-  than the bootstrap is not refused, and the binary does not run it; what dotenv would put
-  into `process.env` is then missing there unless `@nestjs/config` loads the same file. Reads
-  of those variables can differ from Node: module-level values, and since M17b `@Cron()`
-  arguments read from the environment. Unlike every entry above this is a silent difference,
-  against the standing rule; the fix (refuse such reads as next to `@nestjs/config`, or run
-  dotenv's load at the right moment) is on the roadmap.

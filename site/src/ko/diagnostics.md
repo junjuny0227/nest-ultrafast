@@ -230,7 +230,18 @@ error[NU0006]: `process.argv` is not supported: the binary is started with its o
 ```
 
 
-`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, 다른 HTTP 어댑터(`new FastifyAdapter()`), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `dotenv.config()`, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), 그리고 M16부터는 빌드가 계산할 수 없는 Swagger 설정 형태(시작할 때 계산한 인자, 읽거나 바꾸는 문서, 함수 옵션. [Swagger 설정](./packages#swagger-setup) 자체는 M16부터 지원하며, 0.10.0으로 배포).
+`rawBody: true`는 M15부터 받아들입니다. 그 밖에도 이유와 함께 진단하는 것: `process.exit()`로 끝나지 않는 `.catch()` 핸들러, 다른 HTTP 어댑터(`new FastifyAdapter()`), 두 번째 `NestFactory.create()`, Sentry와 OpenTelemetry 설정, undici의 `setGlobalDispatcher()`, worker thread와 cluster, `app.get(Logger)`(실제 Nest도 거기서 throw), 다른 패키지의 로거(`useLogger(app.get(PinoLogger))`), `logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거(Nest의 `InstanceLoader` 순서), `ConsoleLogger` 하위 클래스, `useGlobalFilters()`, 다른 Express 설정, 다른 패키지의 미들웨어(compression, express-rate-limit, morgan, pino), 미들웨어가 마지막에 하지 않는 `next()`, 호출이 돌려주는 미들웨어, `httpsOptions`(바이너리는 HTTP만 제공), 그리고 M16부터는 빌드가 계산할 수 없는 Swagger 설정 형태(시작할 때 계산한 인자, 읽거나 바꾸는 문서, 함수 옵션. [Swagger 설정](./packages#swagger-setup) 자체는 M16부터 지원하며, 0.10.0으로 배포).
+
+**`ConfigModule.forRoot()` 밖의 env 파일**(`main`에 있음, 0.15.0으로 배포 예정). 바이너리의 `process.env`는 env 파일을 [`@nestjs/config`](./packages#nestjs-config)의 `ConfigModule.forRoot()`에서만 받으며, 이것은 애플리케이션의 어떤 코드보다 먼저 파일을 읽습니다. Node가 실행하는 파일에서 그 밖의 방법으로 읽는 것은 어느 파일이든, 어디에 있든(최상위, 부트스트랩, 생성자, 필드 초기화, 메서드) import나 호출 위치의 `NU0006`입니다: `import 'dotenv/config'`와 그 `require()`나 `import()`, 어떤 import 형태나 별칭, 다시 내보내기로든 부르는 dotenv의 `config()`, `configDotenv()`, `populate()`, `require('dotenv')`(타입이 없어 그 값으로 무엇을 하는지 따라갈 수 없음), 그리고 dotenv-expand, dotenv-flow, @dotenvx/dotenvx의 같은 읽기. 전에는 부트스트랩 안의 `dotenv.config()`만 거부했고, 나머지는 알리지 않고 실행하지 않았습니다. Node의 `process.env`가 바뀌지 않으므로 그대로 두는 것: `import 'dotenv'`, 타입 import, 문자열의 `parse()`, 그리고 `node dist/main.js`가 로드하지 않는 파일(TypeORM CLI 데이터 소스, 시드, 테스트). 프로브 앱(`import 'dotenv/config'`가 있는 `main.ts`, `dotenv.config()`를 부르는 설정 파일, `loadEnv`로 import한 `config`를 생성자에서 부르는 프로바이더. `cd85c83`에서):
+
+```txt
+error[NU0006]: `loadEnv()` (`config()` of dotenv) is not supported yet: it loads env files into `process.env`, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
+  --> src/app.module.ts:8:5
+error[NU0006]: `dotenv.config()` is not supported yet: it loads env files into `process.env`, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
+  --> src/database.config.ts:3:1
+error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files into `process.env` when its file loads, and the binary does not run dotenv; env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application
+  --> src/main.ts:1:1
+```
 
 `NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, M15부터 어느 값이든 받는 `bodyParser`와 `rawBody`, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다(`4582fe2` 기준).
 

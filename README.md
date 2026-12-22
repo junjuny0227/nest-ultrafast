@@ -226,17 +226,20 @@ Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/n
 
 ### Real applications
 
-**0 of 42 build.** The real-app corpus pins 42 NestJS applications from GitHub by commit; 41
-were measured, all stop at `check` with located diagnostics, and 21 reach their modules. M17,
+**0 of 42 build.** The real-app corpus pins 42 NestJS applications from GitHub by commit; 39
+were measured at the latest run (ghostfolio and hoppscotch no longer install since `@nestjs/*`
+12.7.x), all stop at `check` with located diagnostics, and 21 reach their modules. M17,
 re-measured at `8edcd0e`, took the 42 apps from 11,405 to 11,285 diagnostics (138 of 155
 schedule and throttler sites cleared, the rest precise refusals); M18, measured at `3f9733b`,
 took them to 11,282: the four `@nestjs/core` version refusals of apps on Nest 12.0 to 12.4 are
 gone, and those apps stop for other reasons (report-daily at its Fastify adapter,
 currencyinfo at its lockfile's body-parser 2.3.0); M17b, measured at `ffb3f35`, took them to
 11,237: all 98 timer-global sites of 11 apps cleared or refused precisely, often uncovering a
-promise left unawaited behind them (M17c's candidate). Packages dominate: a median
+promise left unawaited behind them (M17c's candidate); on `main`, at `cd85c83`, refusing dotenv
+outside `ConfigModule.forRoot()` added 12 located refusals in 7 apps (11,233, with the two apps
+that no longer install out). Packages dominate: a median
 of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
-`@nestjs/terminus` in 11). Release by
+`@nestjs/terminus` in 10). Release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
 [corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md).
 
@@ -313,8 +316,6 @@ versions ([every release before a fix](https://github.com/junjuny0227/nest-ultra
   frames; an `@Cron()` value from the environment that cron rejects exits 1 with the binary's
   own line; with `TZ` set to a legacy name (`CET`, `ROK`, ...) on a host without its zoneinfo
   file, Node falls back to UTC and the binary does not.
-- A known gap, not refused yet: `import 'dotenv/config'` or `dotenv.config()` outside the
-  bootstrap is not run, so `process.env` read at module level can differ from Node.
 - Request-target bytes Node accepts and hyper refuses (a raw `<`, `>`, a backtick in the
   path, a `"` in the query) get an empty `400` instead of being routed.
 - `//` inside a controller or route path is collapsed, which Nest keeps, at every release.
@@ -358,7 +359,9 @@ Next, in the owner's order: real applications that build unchanged (0 of 42 so f
 official samples (12 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
 the timer globals, which share one mechanism, and left fire-and-forget promises (`void p`) to
 a later M17c. Next is the engine-js go/no-go spike; then M17c and the samples `18-context` and
-`28-sse` are candidates, with dotenv outside the bootstrap (a known gap) to close. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
+`28-sse` are candidates. On `main`, to be released in 0.15.0: dotenv and its relatives
+outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
+found. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation
 
