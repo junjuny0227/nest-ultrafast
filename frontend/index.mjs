@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { appGetProviders, checkAppLogger, readBootstrap } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
-import { compileEntities, moduleScope } from './lib/handler.mjs';
+import { checkEnvFileLoads, compileEntities, moduleScope } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
@@ -38,6 +38,8 @@ function main() {
       const entities = compileEntities(project, bag);
       const appGets = appGetProviders(bootstrap, providers, controllers, bag);
       checkAppLogger(bootstrap, modules, bag);
+      // After the code is compiled: a load the compiler refused is reported once.
+      checkEnvFileLoads(project, bag);
       // `SwaggerModule.setup()`: the application runs in Node at build time, so only once
       // everything else is supported.
       const swagger = !bag.hasErrors() && entities && bootstrap.swagger ? swaggerIr(project, bootstrap, bag) : null;
@@ -85,6 +87,8 @@ function main() {
         });
         return;
       }
+    } else {
+      checkEnvFileLoads(project, bag);
     }
   }
   reply(1, { ok: false, diagnostics: bag.items });

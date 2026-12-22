@@ -4637,9 +4637,11 @@ function firstLineOf(node) {
 /**
  * A call of startup code the binary refuses for a known reason (M15): `process.on()`,
  * Sentry and OpenTelemetry setup, undici's `setGlobalDispatcher()`, worker threads and
- * cluster, `dotenv.config()`. `{ at, message }`, or null.
+ * cluster, dotenv and its relatives ([`envFileLoad`]). `{ at, message }`, or null.
  */
 function startupRefusal(checker, program, node) {
+  const env = envFileLoad(checker, node);
+  if (env) return env;
   const callee = unwrap(node.expression);
   const target = ts.isPropertyAccessExpression(callee) ? unwrap(callee.expression) : callee;
   const name = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : null;
@@ -4671,10 +4673,128 @@ function startupRefusal(checker, program, node) {
   if (pkg === '@types/node' && /\/(worker_threads|cluster)\.d\.ts$/.test(file)) {
     return { at: node, message: 'worker threads and cluster are not supported: the binary is one process with its own threads' };
   }
-  if (pkg === 'dotenv' && name === 'config') {
-    return { at: node, message: '`dotenv.config()` in the bootstrap is not supported yet: env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application' };
+  return null;
+}
+
+/**
+ * The packages that load env files into `process.env` (or write it), with the exports
+ * that do. Their other exports (dotenv's `parse()`) only compute a value: reached by
+ * translated code they are a package's code (NU0010), unreached they change nothing.
+ */
+const ENV_FILE_LOADERS = new Map([
+  ['dotenv', new Set(['config', 'configDotenv', 'populate', '_configVault'])],
+  ['dotenv-expand', new Set(['expand'])],
+  ['dotenv-flow', new Set(['config', 'load', 'unload'])],
+  ['@dotenvx/dotenvx', new Set(['config', 'set'])],
+]);
+
+/** The entry points whose loading loads the env files: `dotenv/config` and the like. */
+const ENV_FILE_ENTRY = /^(dotenv|dotenv-expand|dotenv-flow|@dotenvx\/dotenvx)\/config(\.js)?$/;
+
+const ENV_FILES_SUPPORTED = 'env files are loaded by `ConfigModule.forRoot()` of @nestjs/config, before any code of the application';
+
+/** The package a declaration is in (`@types/x__y` read as `@x/y`), or null. */
+function packageOfDeclaration(declaration) {
+  const file = declaration?.getSourceFile().fileName.split('\\').join('/') ?? '';
+  const pkg = /.*\/node_modules\/((?:@[^/]+\/)?[^/]+)\//.exec(file)?.[1] ?? null;
+  if (!pkg?.startsWith('@types/')) return pkg;
+  const name = pkg.slice('@types/'.length);
+  return name.includes('__') ? `@${name.replace('__', '/')}` : name;
+}
+
+/**
+ * Code that loads env files into `process.env` the way the binary does not (dotenv
+ * and its relatives, outside `ConfigModule.forRoot()`): `{ at, message }`, or null.
+ * `node` is an import, a call, or a reference to a loader or to such a package's module
+ * object.
+ */
+function envFileLoad(checker, node) {
+  const refuse = (at, shown, pkg, what = 'it loads env files into `process.env`') => ({ at, message: `${shown} is not supported yet: ${what}, and the binary does not run ${pkg}; ${ENV_FILES_SUPPORTED}` });
+  // `import 'dotenv/config'`, `export * from 'dotenv/config'`, `import x = require('dotenv/config')`.
+  const specifier = ts.isImportDeclaration(node) || ts.isExportDeclaration(node)
+    ? node.moduleSpecifier
+    : ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)
+      ? node.moduleReference.expression
+      : null;
+  if (specifier && ts.isStringLiteral(specifier) && ENV_FILE_ENTRY.test(specifier.text) && !node.isTypeOnly && !node.importClause?.isTypeOnly) {
+    return refuse(node, `\`import '${specifier.text}'\``, specifier.text.split('/config')[0], 'it loads env files into `process.env` when its file loads');
+  }
+  if (ts.isCallExpression(node)) {
+    const callee = unwrap(node.expression);
+    const argument = stringLiteral(node.arguments[0]);
+    const required = callee.kind === ts.SyntaxKind.ImportKeyword ? 'import' : ts.isIdentifier(callee) && callee.text === 'require' ? 'require' : null;
+    if (required && argument !== null) {
+      if (ENV_FILE_ENTRY.test(argument)) return refuse(node, `\`${required}('${argument}')\``, argument.split('/config')[0]);
+      // `require('dotenv')` is untyped (`any`): what is done with it cannot be followed.
+      const pkg = [...ENV_FILE_LOADERS.keys()].find((name) => argument === name || argument.startsWith(`${name}/`));
+      if (pkg && required === 'require') return refuse(node, `\`require('${argument}')\``, pkg, 'what it returns is untyped, so nest-ultrafast cannot tell whether it loads env files into `process.env`');
+    }
+    const loader = envFileLoader(checker, callee);
+    if (loader) return refuse(node, loader.shown(`${firstLineOf(callee)}()`, '()'), loader.pkg, loader.what);
+    return null;
+  }
+  if (ts.isPropertyAccessExpression(node) || ts.isIdentifier(node)) {
+    const loader = envFileLoader(checker, node);
+    if (loader) return refuse(node, loader.shown(firstLineOf(node), ''), loader.pkg, loader.what);
+    // `dotenv` itself (a namespace or default import) other than as `dotenv.member`.
+    if (ts.isIdentifier(node) && !(ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node)) {
+      const symbol = resolveSymbol(checker, node);
+      const declaration = symbol?.declarations?.[0];
+      const pkg = declaration && ts.isSourceFile(declaration) ? packageOfDeclaration(declaration) : null;
+      if (pkg && ENV_FILE_LOADERS.has(pkg)) return refuse(node, `\`${node.text}\` (the module ${pkg}) as a value`, pkg, 'nest-ultrafast cannot tell whether it loads env files into `process.env` through it');
+    }
   }
   return null;
+}
+
+/** A reference (`dotenv.config`, `config`, `loadEnv`) to a loader of [`ENV_FILE_LOADERS`], or null. */
+function envFileLoader(checker, node) {
+  if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node)) return null;
+  const symbol = resolveSymbol(checker, node);
+  const pkg = packageOfDeclaration(symbol?.declarations?.[0]);
+  const name = symbol?.name;
+  if (!pkg || !ENV_FILE_LOADERS.get(pkg)?.has(name)) return null;
+  const local = ts.isIdentifier(node) ? node.text : node.name.text;
+  const what = name === 'populate' || name === 'expand' || name === 'set' ? 'it writes values into `process.env`' : name === 'unload' ? 'it deletes values from `process.env`' : 'it loads env files into `process.env`';
+  return { pkg, what, shown: (text, call) => (local === name ? `\`${text}\`` : `\`${text}\` (\`${name}${call}\` of ${pkg})`) };
+}
+
+/**
+ * Every load of env files in the application's code that Node runs (the files it loads
+ * through the entry file's imports), with dotenv or its relatives, at the top level of a
+ * file or inside functions and classes: NU0006, located (the binary does not run them,
+ * so `process.env` would differ). Runs after the code is compiled: a call the compiler
+ * refused already ([`startupRefusal`]) is reported once.
+ */
+export function checkEnvFileLoads(project, bag) {
+  const { program, checker } = project;
+  const loads = project.loads ?? null;
+  const key = (code, file, line, column, message) => `${code} ${file}:${line}:${column} ${message}`;
+  const reported = new Set(bag.items.map((d) => key(d.code, d.file, d.line, d.column, d.message)));
+  for (const file of program.getSourceFiles()) {
+    if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file) || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
+    if (loads && !loads.bodyStart.has(file)) continue;
+    const visit = (node) => {
+      // Types, and the names an import or export binds (their uses are what run).
+      if (ts.isTypeNode(node) || ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isNamespaceImport(node)) return;
+      if (ts.isImportEqualsDeclaration(node) && !ts.isExternalModuleReference(node.moduleReference)) return;
+      const refused = envFileLoad(checker, node);
+      if (refused) {
+        const { file: at, line, column } = bag.source(refused.at);
+        const id = key(Code.BOOTSTRAP, at, line, column, refused.message);
+        if (!reported.has(id)) {
+          reported.add(id);
+          bag.at(refused.at, Code.BOOTSTRAP, refused.message);
+        }
+        // A call's callee and an import's specifier are part of what was reported.
+        if (ts.isCallExpression(node)) node.arguments.forEach(visit);
+        return;
+      }
+      if (ts.isImportEqualsDeclaration(node)) return;
+      ts.forEachChild(node, visit);
+    };
+    visit(file);
+  }
 }
 
 /**
