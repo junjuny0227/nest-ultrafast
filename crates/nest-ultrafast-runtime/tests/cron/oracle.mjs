@@ -1,14 +1,30 @@
-// The Node oracle of tests/cron.rs: cron 4.4.0's CronTime (and the luxon it loads) run on
-// generated inputs. `node oracle.mjs <mode>`, JSON in on stdin (where the mode takes any),
-// JSON out on stdout. Modes:
-//   cases   generated (expression, zone, start) cases: the parse result or error, and the
-//           next fire instants chained from the start (sendAt, then getNextDateFrom) with
-//           luxon's clock (Settings.now) at the start; run in worker threads
+// The Node oracle of tests/cron.rs: cron 4.4's CronTime (and the luxon it loads) run on
+// generated inputs. `node oracle.mjs <mode> [copy] [kinds]`, JSON in on stdin (where the
+// mode takes any), JSON out on stdout. `copy` names the cron copy: `cron` (4.4.0, the
+// default), `cron-4.4.1` or `cron-4.4.2` (npm aliases of those releases). Modes:
+//   cases   generated (expression, zone, start) cases: the parse result or error, the next
+//           fire instants chained from the start (sendAt, then getNextDateFrom; an error's
+//           message in place of an instant) with luxon's clock (Settings.now) at the
+//           start, the first one's toISO(), and getNextDateFrom(new Date(start)) without
+//           and with the zone's name; `kinds` (comma-separated `kind` or `kind/n`, every
+//           n-th case of it) keeps only those cases (the same cases either way); run in
+//           worker threads
+//   grid    every 6 hours of 2026 in 12 zones with DST x 10 expressions: sendAt()
+//           with the clock there (the release differences live around DST changes)
+//   ctor    [[source, timeZone, utcOffset]]: the constructor's error (class and message)
+//           or sendAt()'s, with the clock at `now`; and validateCronExpression
+//   iso     { items: [[ms, zone]] } with zone { name } | { system: true }: luxon
+//           DateTime.fromMillis(ms, { zone }) (null: NaN) toISO/toString/toJSON/toMillis/
+//           valueOf/toJSDate/offset
+//   intl    { names, now }: for TZ set to each name in this process, ICU's name of the
+//           process zone, the toISO of a zoneless CronTime's sendAt() and its 8-year error
 //   zones   { names, instants }: cron's verdict on each `timeZone` name, and luxon's
 //           IANAZone offsets of names at the given instants
 //   system  { exprs, starts }: next fire instants with no zone (the process zone, TZ)
-// cron is looked up in the repository's node_modules, else in the cached sample
-// 27-scheduling; without cron 4.4.0 + luxon 3.7.x the output is { "skip": <why> }.
+// A copy is looked up in the repository's node_modules, then in the node_modules directory
+// NEST_ULTRAFAST_CRON_COPIES names (to test copies the repository does not install), and
+// `cron` also in the cached sample 27-scheduling. Without the copy (exactly its release,
+// with luxon 3.7.x) the output is { "skip": <why> }.
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -17,29 +33,38 @@ import os from 'node:os';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+const mode = isMainThread ? process.argv[2] : 'slice';
+const copy = isMainThread ? (process.argv[3] ?? 'cron') : workerData.copy;
+const RELEASES = { cron: '4.4.0', 'cron-4.4.1': '4.4.1', 'cron-4.4.2': '4.4.2' };
+const out = (value) => process.stdout.write(JSON.stringify(value));
+if (!(copy in RELEASES)) throw new Error(`unknown cron copy ${copy}`);
 const candidates = [
-  path.join(repo, 'node_modules/cron/package.json'),
-  path.join(repo, 'corpus/.cache/nest/sample/27-scheduling/node_modules/cron/package.json'),
+  path.join(repo, 'node_modules', copy, 'package.json'),
+  ...(process.env.NEST_ULTRAFAST_CRON_COPIES ? [path.join(process.env.NEST_ULTRAFAST_CRON_COPIES, copy, 'package.json')] : []),
+  ...(copy === 'cron' ? [path.join(repo, 'corpus/.cache/nest/sample/27-scheduling/node_modules/cron/package.json')] : []),
 ];
 const found = candidates.find((p) => fs.existsSync(p));
-const out = (value) => process.stdout.write(JSON.stringify(value));
 if (!found) {
-  out({ skip: `cron is not installed (looked in ${candidates.join(', ')})` });
+  out({ skip: `${copy} is not installed (looked in ${candidates.join(', ')})` });
   process.exit(0);
 }
 const cronPkg = JSON.parse(fs.readFileSync(found, 'utf8'));
 const req = createRequire(found);
 const luxonPkg = JSON.parse(fs.readFileSync(req.resolve('luxon/package.json'), 'utf8'));
-if (cronPkg.version !== '4.4.0' || !luxonPkg.version.startsWith('3.7.')) {
-  out({ skip: `cron ${cronPkg.version} with luxon ${luxonPkg.version} at ${found}, not cron 4.4.0 with luxon 3.7.x` });
+if (cronPkg.version !== RELEASES[copy] || !luxonPkg.version.startsWith('3.7.')) {
+  out({ skip: `cron ${cronPkg.version} with luxon ${luxonPkg.version} at ${found}, not cron ${RELEASES[copy]} with luxon 3.7.x` });
   process.exit(0);
 }
 const { CronTime } = req('./dist/time.js');
-const { Settings, IANAZone } = req('luxon');
+const { Settings, IANAZone, DateTime } = req('luxon');
 const realNow = Settings.now;
 
-const mode = isMainThread ? process.argv[2] : 'slice';
-const input = mode === 'cases' || mode === 'slice' ? null : JSON.parse(fs.readFileSync(0, 'utf8'));
+const input = mode === 'cases' || mode === 'slice' || mode === 'grid' ? null : JSON.parse(fs.readFileSync(0, 'utf8'));
+// `kind` or `kind/n` (every n-th case of the kind) -> n.
+const kinds =
+  isMainThread && mode === 'cases' && process.argv[4]
+    ? new Map(process.argv[4].split(',').map((k) => [k.split('/')[0], Number(k.split('/')[1] ?? 1)]))
+    : null;
 
 // mulberry32: the same cases on every run.
 let seed = 0x5eed2026;
@@ -60,11 +85,22 @@ const sets = (ct) =>
   );
 
 const CHAIN = 3;
+/** A DateTime as [ms, toISO()], or the message of what was thrown making it. */
+const dated = (f) => {
+  try {
+    const d = f();
+    return [d.toMillis(), d.toISO()];
+  } catch (e) {
+    return e.message;
+  }
+};
 /**
- * One case: [constructor error] | [null, sets, dates] | [null, sets, sendAt error]; a date
- * is null where cron throws (no date in 8 years, an invalid date).
+ * One case: [constructor error] | [null, sets, dates, first ISO, from a Date, from a Date
+ * in the zone's name] | [null, sets, sendAt error]; a date is the message of cron's error
+ * where it throws (no date in 8 years, an invalid date); the last two are null where the
+ * case leaves them out (`extras`).
  */
-function run(expr, zone, now) {
+function run(expr, zone, now, extras) {
   Settings.now = () => now;
   try {
     let ct;
@@ -79,19 +115,23 @@ function run(expr, zone, now) {
       d = ct.sendAt();
     } catch (e) {
       if (e.message === 'ERROR: You specified an invalid UTC offset.') return [null, sets(ct), e.message];
-      return [null, sets(ct), [null]];
+      return [null, sets(ct), [e.message], null, null, null];
     }
     dates.push(d.toMillis());
+    const iso = d.toISO();
     for (let i = 1; i < CHAIN; i++) {
       try {
         d = ct.getNextDateFrom(d);
         dates.push(d.toMillis());
-      } catch {
-        dates.push(null);
+      } catch (e) {
+        dates.push(e.message);
         break;
       }
     }
-    return [null, sets(ct), dates];
+    if (!extras) return [null, sets(ct), dates, iso, null, null];
+    const fromDate = dated(() => ct.getNextDateFrom(new Date(now)));
+    const inZone = zone.name !== undefined ? dated(() => ct.getNextDateFrom(new Date(now), zone.name)) : null;
+    return [null, sets(ct), dates, iso, fromDate, inZone];
   } finally {
     Settings.now = realNow;
   }
@@ -195,6 +235,45 @@ const VARIANTS = ['europe/london', 'AMERICA/NEW_YORK', 'US/Eastern', 'Asia/Calcu
 const INVALID = ['Mars/Olympus', 'Factory', '', 'Asia/Seoul ', 'Etc/Unknown', 'PST', '+09:00', 'utc+100', 'UTC+5:3'];
 const OFFSETS = ['0', '-0', '30', '-30', '330', '-210', '345', '840', '-720', '1440', '5999', '-5999', '90.5', '6000', '-6000', 'NaN', 'Infinity', '0.5'];
 
+/** Runs `items` in worker threads (each loads its own cron and luxon), in order. */
+async function inWorkers(items, data) {
+  const workers = Math.max(1, Math.min(8, os.availableParallelism() - 1));
+  const size = Math.ceil(items.length / workers);
+  return Promise.all(
+    Array.from({ length: workers }, (_, i) =>
+      new Promise((resolve, reject) => {
+        const worker = new Worker(new URL(import.meta.url), { workerData: { copy, ...data(items.slice(i * size, (i + 1) * size)) } });
+        worker.once('message', resolve);
+        worker.once('error', reject);
+      }),
+    ),
+  );
+}
+
+// The release grid: zones with DST on both hemispheres and odd changes, expressions at
+// the wall-clock times DST changes skip or repeat, a start every 6 hours of 2026-2027.
+const GRID_ZONES = ['America/New_York', 'Europe/London', 'Europe/Paris', 'Australia/Sydney', 'Australia/Lord_Howe', 'Australia/Adelaide', 'Pacific/Auckland', 'Pacific/Chatham', 'America/Santiago', 'America/St_Johns', 'Africa/Casablanca', 'America/Havana'];
+const GRID_EXPRS = ['0 0 2 * * *', '0 30 2 * * *', '0 0 1 * * *', '0 30 1 * * *', '0 0 3 * * *', '0 0 0 * * *', '0 */30 * * * *', '0 15 2 * * *', '0 45 1 * * *', '0 0 * * * *'];
+const GRID_STARTS = [Date.UTC(2026, 0, 1), 6 * 3600e3, Date.UTC(2027, 0, 1)];
+/** sendAt() at each grid start: the instant, or null where cron throws. */
+function runGrid(tasks) {
+  const [from, step, to] = GRID_STARTS;
+  return tasks.map(([zi, ei]) => {
+    const ct = new CronTime(GRID_EXPRS[ei], GRID_ZONES[zi]);
+    const instants = [];
+    for (let now = from; now < to; now += step) {
+      Settings.now = () => now;
+      try {
+        instants.push(ct.sendAt().toMillis());
+      } catch {
+        instants.push(null);
+      }
+    }
+    Settings.now = realNow;
+    return instants;
+  });
+}
+
 if (mode === 'cases') {
   const exprs = [];
   const exprIndex = new Map();
@@ -209,10 +288,15 @@ if (mode === 'cases') {
   const pool = [...CRON_EXPRESSION, ...CORPUS, ...DST];
   for (let i = 0; i < 300; i++) pool.push(randomValid());
   const inputs = [];
-  const kinds = {};
+  const inputKinds = [];
+  const counts = {};
+  // The getNextDateFrom(new Date(start)) extras: for every case of the small kinds, every
+  // eighth of the big ones.
   const add = (kind, expr, zi, now) => {
-    kinds[kind] = (kinds[kind] ?? 0) + 1;
-    inputs.push([ix(expr), zi, now]);
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    const extras = !['dst', 'random', 'fuzz'].includes(kind) || counts[kind] % 8 === 0;
+    inputs.push([ix(expr), zi, now, extras]);
+    inputKinds.push([kind, counts[kind]]);
   };
   // DST windows, 2015-2036, of every named zone with transitions.
   NAMED.forEach((name, zi) => {
@@ -246,23 +330,79 @@ if (mode === 'cases') {
   for (let k = 0; k < 40000; k++) {
     add('fuzz', randomFuzz(), int(NAMED.length + VARIANTS.length), Date.UTC(2020, 0, 1) + int(15 * 365 * 86400e3));
   }
+  // Expressions that never fire (cron's 8-year error) in every zone, name and offset.
+  for (const e of ['0 0 0 30 2 *', '0 0 31 4 *', '0 0 0 31 6,9,11 *', '0 0 30 FEB *']) {
+    zones.forEach((_, zi) => add('never', e, zi, Date.UTC(2010, 0, 1) + int(80 * 365 * 86400e3)));
+  }
+  const keeps = ([kind, n]) => !kinds || (kinds.has(kind) && n % kinds.get(kind) === 0);
+  const kept = inputs.filter((_, i) => keeps(inputKinds[i]));
   // Run them in worker threads (each loads its own cron and luxon), in order.
-  const workers = Math.max(1, Math.min(8, os.availableParallelism() - 1));
-  const size = Math.ceil(inputs.length / workers);
-  const slices = await Promise.all(
-    Array.from({ length: workers }, (_, i) =>
-      new Promise((resolve, reject) => {
-        const worker = new Worker(new URL(import.meta.url), { workerData: { exprs, zones, inputs: inputs.slice(i * size, (i + 1) * size) } });
-        worker.once('message', resolve);
-        worker.once('error', reject);
-      }),
-    ),
-  );
+  const slices = await inWorkers(kept, (part) => ({ exprs, zones, inputs: part }));
   const cases = slices.flat();
-  out({ node: process.version, tz: process.versions.tz, cron: cronPkg.version, luxon: luxonPkg.version, chain: CHAIN, kinds, exprs, zones, cases });
+  const counted = {};
+  for (const k of inputKinds) if (keeps(k)) counted[k[0]] = (counted[k[0]] ?? 0) + 1;
+  out({ node: process.version, tz: process.versions.tz, cron: cronPkg.version, luxon: luxonPkg.version, chain: CHAIN, kinds: counted, exprs, zones, cases });
 } else if (mode === 'slice') {
-  const { exprs, zones, inputs } = workerData;
-  parentPort.postMessage(inputs.map(([e, zi, now]) => [e, zi, now, ...run(exprs[e], zones[zi], now)]));
+  if (workerData.grid) {
+    parentPort.postMessage(runGrid(workerData.grid));
+  } else {
+    const { exprs, zones, inputs } = workerData;
+    parentPort.postMessage(inputs.map(([e, zi, now, extras]) => [e, zi, now, ...run(exprs[e], zones[zi], now, extras)]));
+  }
+} else if (mode === 'grid') {
+  const tasks = [];
+  GRID_ZONES.forEach((_, zi) => GRID_EXPRS.forEach((_, ei) => tasks.push([zi, ei])));
+  const slices = await inWorkers(tasks, (part) => ({ grid: part }));
+  out({ node: process.version, cron: cronPkg.version, zones: GRID_ZONES, exprs: GRID_EXPRS, starts: GRID_STARTS, results: slices.flat() });
+} else if (mode === 'ctor') {
+  const now = input.now;
+  Settings.now = () => now;
+  const results = input.cases.map(([source, timeZone, utcOffset]) => {
+    try {
+      const ct = new CronTime(source, timeZone, utcOffset);
+      try {
+        return [null, ct.sendAt().toISO()];
+      } catch (e) {
+        return [null, `${e.constructor.name}: ${e.message}`];
+      }
+    } catch (e) {
+      return [`${e.constructor.name} ${e.name}: ${e.message}`];
+    }
+  });
+  const valid = input.cases.map(([source]) => {
+    const v = CronTime.validateCronExpression(source);
+    return v.valid ? null : v.error.message;
+  });
+  Settings.now = realNow;
+  out({ node: process.version, results, valid });
+} else if (mode === 'iso') {
+  const results = input.items.map(([ms, zone]) => {
+    const d = DateTime.fromMillis(ms ?? NaN, { zone: zone.system ? 'system' : zone.name });
+    return [d.toISO(), d.toString(), d.toJSON(), d.toMillis(), d.valueOf(), d.toJSDate().getTime(), d.offset];
+  });
+  out({ node: process.version, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, results });
+} else if (mode === 'intl') {
+  const now = input.now;
+  Settings.now = () => now;
+  const results = input.names.map((name) => {
+    process.env.TZ = name;
+    const intl = Intl.DateTimeFormat().resolvedOptions().timeZone ?? null;
+    let never;
+    try {
+      new CronTime('0 0 0 30 2 *').sendAt();
+    } catch (e) {
+      never = e.message;
+    }
+    let iso;
+    try {
+      iso = new CronTime('0 0 9 * * *').sendAt().toISO();
+    } catch (e) {
+      iso = e.message;
+    }
+    return [intl, iso, never];
+  });
+  Settings.now = realNow;
+  out({ node: process.version, results });
 } else if (mode === 'zones') {
   const verdicts = input.names.map((name) => {
     try {

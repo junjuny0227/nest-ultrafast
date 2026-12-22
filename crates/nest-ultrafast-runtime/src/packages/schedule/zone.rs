@@ -16,10 +16,20 @@
 //! - a `utcOffset` option in minutes: the zone `UTC±hh:mm` cron spells from it;
 //! - neither: the process zone (`Intl.DateTimeFormat().resolvedOptions().timeZone`).
 //!
+//! A [`Zone`] also keeps what luxon keeps of it beyond its offsets, since a `DateTime`
+//! shows it: whether it is a fixed offset (`toISO()` ends with `Z` only for a fixed zero
+//! offset: `UTC`, not `Etc/UTC`), and the name an IANA zone was given (`zoneName`, as
+//! written) or the minutes of a fixed one (`fixed`), which cron's 8-year error quotes.
+//!
 //! Errors are strings. [`INVALID_TIMEZONE`] and [`INVALID_UTC_OFFSET`] are cron's own
 //! messages (exactly); any other text is a refusal: a zone Node would accept but whose
 //! offsets this runtime does not reproduce (ICU's legacy ids such as `PST`, offset ids such
 //! as `+09:00`, a process zone it cannot name).
+
+use std::{
+    collections::BTreeMap,
+    sync::{Mutex, PoisonError},
+};
 
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -82,6 +92,162 @@ const ICU_ONLY: &[&str] = &[
 /// Bundled zones ICU rejects (lower-case): cron says [`INVALID_TIMEZONE`] for them.
 const ICU_REJECTS: &[&str] = &["factory"];
 
+/// The names Node's ICU gives the process zone (`Intl.DateTimeFormat().resolvedOptions()
+/// .timeZone`) when `TZ` is a bundled name it spells differently (ICU's canonical ids:
+/// `Asia/Kolkata` -> `Asia/Calcutta`, the UTC aliases -> `UTC`, `GMT` -> `+00:00`), sorted.
+/// Every other bundled name is reported as written. Found by setting `TZ` to every bundled
+/// name in Node 22.24.0 and 26.15.0 (ICU 78.3, the same answers); `tests/cron.rs` checks it.
+const INTL_NAMES: &[(&str, &str)] = &[
+    ("Africa/Asmara", "Africa/Asmera"),
+    ("Africa/Timbuktu", "Africa/Bamako"),
+    ("America/Argentina/Buenos_Aires", "America/Buenos_Aires"),
+    ("America/Argentina/Catamarca", "America/Catamarca"),
+    ("America/Argentina/ComodRivadavia", "America/Catamarca"),
+    ("America/Argentina/Cordoba", "America/Cordoba"),
+    ("America/Argentina/Jujuy", "America/Jujuy"),
+    ("America/Argentina/Mendoza", "America/Mendoza"),
+    ("America/Atikokan", "America/Coral_Harbour"),
+    ("America/Atka", "America/Adak"),
+    ("America/Ensenada", "America/Tijuana"),
+    ("America/Fort_Wayne", "America/Indianapolis"),
+    ("America/Indiana/Indianapolis", "America/Indianapolis"),
+    ("America/Kentucky/Louisville", "America/Louisville"),
+    ("America/Knox_IN", "America/Indiana/Knox"),
+    ("America/Montreal", "America/Toronto"),
+    ("America/Nipigon", "America/Toronto"),
+    ("America/Nuuk", "America/Godthab"),
+    ("America/Pangnirtung", "America/Iqaluit"),
+    ("America/Porto_Acre", "America/Rio_Branco"),
+    ("America/Rainy_River", "America/Winnipeg"),
+    ("America/Rosario", "America/Cordoba"),
+    ("America/Santa_Isabel", "America/Tijuana"),
+    ("America/Shiprock", "America/Denver"),
+    ("America/Thunder_Bay", "America/Toronto"),
+    ("America/Virgin", "America/St_Thomas"),
+    ("America/Yellowknife", "America/Edmonton"),
+    ("Antarctica/South_Pole", "Antarctica/McMurdo"),
+    ("Asia/Ashkhabad", "Asia/Ashgabat"),
+    ("Asia/Choibalsan", "Asia/Ulaanbaatar"),
+    ("Asia/Chongqing", "Asia/Shanghai"),
+    ("Asia/Chungking", "Asia/Shanghai"),
+    ("Asia/Dacca", "Asia/Dhaka"),
+    ("Asia/Harbin", "Asia/Shanghai"),
+    ("Asia/Ho_Chi_Minh", "Asia/Saigon"),
+    ("Asia/Istanbul", "Europe/Istanbul"),
+    ("Asia/Kashgar", "Asia/Urumqi"),
+    ("Asia/Kathmandu", "Asia/Katmandu"),
+    ("Asia/Kolkata", "Asia/Calcutta"),
+    ("Asia/Macao", "Asia/Macau"),
+    ("Asia/Tel_Aviv", "Asia/Jerusalem"),
+    ("Asia/Thimbu", "Asia/Thimphu"),
+    ("Asia/Ujung_Pandang", "Asia/Makassar"),
+    ("Asia/Ulan_Bator", "Asia/Ulaanbaatar"),
+    ("Asia/Yangon", "Asia/Rangoon"),
+    ("Atlantic/Faroe", "Atlantic/Faeroe"),
+    ("Atlantic/Jan_Mayen", "Arctic/Longyearbyen"),
+    ("Australia/ACT", "Australia/Sydney"),
+    ("Australia/Canberra", "Australia/Sydney"),
+    ("Australia/Currie", "Australia/Hobart"),
+    ("Australia/LHI", "Australia/Lord_Howe"),
+    ("Australia/NSW", "Australia/Sydney"),
+    ("Australia/North", "Australia/Darwin"),
+    ("Australia/Queensland", "Australia/Brisbane"),
+    ("Australia/South", "Australia/Adelaide"),
+    ("Australia/Tasmania", "Australia/Hobart"),
+    ("Australia/Victoria", "Australia/Melbourne"),
+    ("Australia/West", "Australia/Perth"),
+    ("Australia/Yancowinna", "Australia/Broken_Hill"),
+    ("Brazil/Acre", "America/Rio_Branco"),
+    ("Brazil/DeNoronha", "America/Noronha"),
+    ("Brazil/East", "America/Sao_Paulo"),
+    ("Brazil/West", "America/Manaus"),
+    ("CET", "Europe/Brussels"),
+    ("Canada/Atlantic", "America/Halifax"),
+    ("Canada/Central", "America/Winnipeg"),
+    ("Canada/Eastern", "America/Toronto"),
+    ("Canada/Mountain", "America/Edmonton"),
+    ("Canada/Newfoundland", "America/St_Johns"),
+    ("Canada/Pacific", "America/Vancouver"),
+    ("Canada/Saskatchewan", "America/Regina"),
+    ("Canada/Yukon", "America/Whitehorse"),
+    ("Chile/Continental", "America/Santiago"),
+    ("Chile/EasterIsland", "Pacific/Easter"),
+    ("Cuba", "America/Havana"),
+    ("EET", "Europe/Athens"),
+    ("EST", "America/Panama"),
+    ("Egypt", "Africa/Cairo"),
+    ("Eire", "Europe/Dublin"),
+    ("Etc/GMT", "UTC"),
+    ("Etc/GMT+0", "UTC"),
+    ("Etc/GMT-0", "UTC"),
+    ("Etc/GMT0", "UTC"),
+    ("Etc/Greenwich", "UTC"),
+    ("Etc/UCT", "UTC"),
+    ("Etc/UTC", "UTC"),
+    ("Etc/Universal", "UTC"),
+    ("Etc/Zulu", "UTC"),
+    ("Europe/Belfast", "Europe/London"),
+    ("Europe/Kyiv", "Europe/Kiev"),
+    ("Europe/Nicosia", "Asia/Nicosia"),
+    ("Europe/Tiraspol", "Europe/Chisinau"),
+    ("Europe/Uzhgorod", "Europe/Kiev"),
+    ("Europe/Zaporozhye", "Europe/Kiev"),
+    ("GB", "Europe/London"),
+    ("GB-Eire", "Europe/London"),
+    ("GMT", "+00:00"),
+    ("GMT+0", "UTC"),
+    ("GMT-0", "UTC"),
+    ("GMT0", "UTC"),
+    ("Greenwich", "UTC"),
+    ("HST", "Pacific/Honolulu"),
+    ("Hongkong", "Asia/Hong_Kong"),
+    ("Iceland", "Atlantic/Reykjavik"),
+    ("Iran", "Asia/Tehran"),
+    ("Israel", "Asia/Jerusalem"),
+    ("Jamaica", "America/Jamaica"),
+    ("Japan", "Asia/Tokyo"),
+    ("Kwajalein", "Pacific/Kwajalein"),
+    ("Libya", "Africa/Tripoli"),
+    ("MET", "Europe/Brussels"),
+    ("MST", "America/Phoenix"),
+    ("Mexico/BajaNorte", "America/Tijuana"),
+    ("Mexico/BajaSur", "America/Mazatlan"),
+    ("Mexico/General", "America/Mexico_City"),
+    ("NZ", "Pacific/Auckland"),
+    ("NZ-CHAT", "Pacific/Chatham"),
+    ("Navajo", "America/Denver"),
+    ("PRC", "Asia/Shanghai"),
+    ("Pacific/Chuuk", "Pacific/Truk"),
+    ("Pacific/Johnston", "Pacific/Honolulu"),
+    ("Pacific/Kanton", "Pacific/Enderbury"),
+    ("Pacific/Pohnpei", "Pacific/Ponape"),
+    ("Pacific/Samoa", "Pacific/Pago_Pago"),
+    ("Pacific/Yap", "Pacific/Truk"),
+    ("Poland", "Europe/Warsaw"),
+    ("Portugal", "Europe/Lisbon"),
+    ("ROC", "Asia/Taipei"),
+    ("ROK", "Asia/Seoul"),
+    ("Singapore", "Asia/Singapore"),
+    ("Turkey", "Europe/Istanbul"),
+    ("UCT", "UTC"),
+    ("US/Alaska", "America/Anchorage"),
+    ("US/Aleutian", "America/Adak"),
+    ("US/Arizona", "America/Phoenix"),
+    ("US/Central", "America/Chicago"),
+    ("US/East-Indiana", "America/Indianapolis"),
+    ("US/Eastern", "America/New_York"),
+    ("US/Hawaii", "Pacific/Honolulu"),
+    ("US/Indiana-Starke", "America/Indiana/Knox"),
+    ("US/Michigan", "America/Detroit"),
+    ("US/Mountain", "America/Denver"),
+    ("US/Pacific", "America/Los_Angeles"),
+    ("US/Samoa", "Pacific/Pago_Pago"),
+    ("Universal", "UTC"),
+    ("W-SU", "Europe/Moscow"),
+    ("WET", "Europe/Lisbon"),
+    ("Zulu", "UTC"),
+];
+
 /// The zone a cron job's wall clock is in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Zone {
@@ -92,8 +258,11 @@ pub struct Zone {
 enum Kind {
     /// luxon's `FixedOffsetZone`: minutes east of UTC.
     Fixed(f64),
-    /// luxon's `IANAZone` (and `SystemZone`): offsets from the bundled tz data.
-    Iana(TimeZone),
+    /// luxon's `IANAZone` with the name it was made from (as written): offsets from the
+    /// bundled tz data.
+    Iana(TimeZone, String),
+    /// luxon's `SystemZone` (the process zone): offsets from the bundled tz data.
+    System(TimeZone),
 }
 
 /// The version of the bundled IANA time zone database (`2026e`), which must equal the
@@ -119,18 +288,25 @@ fn js_lower(s: &str) -> String {
     }
 }
 
-/// The bundled zone named exactly `name` (ASCII case-insensitively, as ICU compares).
+/// The bundled zone named exactly `name` (ASCII case-insensitively, as ICU compares),
+/// parsed once per process.
 fn bundled(name: &str) -> Option<(&'static str, TimeZone)> {
+    static PARSED: Mutex<BTreeMap<&'static str, TimeZone>> = Mutex::new(BTreeMap::new());
     let (canonical, data) = jiff_tzdb::get(name)?;
-    TimeZone::tzif(canonical, data)
-        .ok()
-        .map(|tz| (canonical, tz))
+    let mut parsed = PARSED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(tz) = parsed.get(canonical) {
+        return Some((canonical, tz.clone()));
+    }
+    let tz = TimeZone::tzif(canonical, data).ok()?;
+    parsed.insert(canonical, tz.clone());
+    Some((canonical, tz))
 }
 
 impl Zone {
+    /// `FixedOffsetZone.instance(minutes)` (`-0` is the zero offset).
     fn fixed(minutes: f64) -> Zone {
         Zone {
-            kind: Kind::Fixed(minutes),
+            kind: Kind::Fixed(minutes + 0.0),
         }
     }
 
@@ -145,6 +321,35 @@ impl Zone {
     /// of it varies (Node 26 runs `TZ=asia/seoul` at +09:00 while `Intl` names no zone,
     /// which makes cron run its jobs in UTC; an unknown name runs at +00:00).
     pub fn system() -> Result<Zone, String> {
+        Zone::process().map(|(tz, _)| Zone {
+            kind: Kind::System(tz),
+        })
+    }
+
+    /// The zone cron gives a `CronTime` made with neither `timeZone` nor `utcOffset`: the
+    /// process zone by the name ICU gives it (`Intl.DateTimeFormat().resolvedOptions()
+    /// .timeZone`, `time.js:27-30`), which luxon turns into a zone of its own: `UTC` is
+    /// the fixed zero offset, any other name an IANA zone of that name. Refused as
+    /// [`Zone::system`] refuses.
+    pub fn cron_default() -> Result<Zone, String> {
+        let (tz, name) = Zone::process()?;
+        let intl = INTL_NAMES
+            .binary_search_by_key(&name.as_str(), |(name, _)| name)
+            .map_or(name.as_str(), |i| INTL_NAMES[i].1);
+        Ok(match intl {
+            "UTC" => Zone::fixed(0.0),
+            // An offset id: an IANA zone for luxon, whose offset is always zero.
+            "+00:00" => Zone {
+                kind: Kind::Iana(TimeZone::UTC, intl.to_owned()),
+            },
+            _ => Zone {
+                kind: Kind::Iana(bundled(intl).map_or(tz, |(_, tz)| tz), intl.to_owned()),
+            },
+        })
+    }
+
+    /// The process zone's data and its name as `TZ` or `/etc/localtime` gives it.
+    fn process() -> Result<(TimeZone, String), String> {
         let (name, source) = match crate::env::var("TZ") {
             Some(tz) => (tz.strip_prefix(':').unwrap_or(&tz).to_owned(), "TZ"),
             None => (
@@ -164,9 +369,7 @@ impl Zone {
             Some((canonical, tz))
                 if canonical == name && !ICU_REJECTS.contains(&name.to_lowercase().as_str()) =>
             {
-                Ok(Zone {
-                    kind: Kind::Iana(tz),
-                })
+                Ok((tz, name))
             }
             _ => Err(refused(&if name.is_empty() {
                 format!("of this machine ({source})")
@@ -206,7 +409,7 @@ impl Zone {
         }
         if let Some((_, tz)) = bundled(name) {
             return Ok(Zone {
-                kind: Kind::Iana(tz),
+                kind: Kind::Iana(tz, name.to_owned()),
             });
         }
         if ICU_ONLY.contains(&ascii.as_str()) {
@@ -229,20 +432,42 @@ impl Zone {
 
     /// luxon's `zone.offset(ts)`: the offset in minutes east of UTC at the instant `ts`
     /// (epoch milliseconds). An IANA zone's offset is that of the instant's second, as
-    /// luxon reads it back from `Intl` (`(asUTC - asTS) / 60000`, NaN out of range).
+    /// luxon reads it back from `Intl` (`(asUTC - asTS) / 60000`, NaN out of range); the
+    /// process zone's is `-new Date(ts).getTimezoneOffset()`, whole minutes (V8 truncates
+    /// an offset of local mean time such as +08:27:52 to +08:27).
     pub fn offset_at(&self, ts: f64) -> f64 {
+        let exact = |tz: &TimeZone| {
+            if !ts.is_finite() {
+                return f64::NAN;
+            }
+            let second = (ts / 1000.0).floor() * 1000.0;
+            match Timestamp::from_millisecond(second as i64) {
+                Ok(at) => f64::from(tz.to_offset(at).seconds()) / 60.0,
+                Err(_) => f64::NAN,
+            }
+        };
         match &self.kind {
             Kind::Fixed(minutes) => *minutes,
-            Kind::Iana(tz) => {
-                if !ts.is_finite() {
-                    return f64::NAN;
-                }
-                let second = (ts / 1000.0).floor() * 1000.0;
-                match Timestamp::from_millisecond(second as i64) {
-                    Ok(at) => f64::from(tz.to_offset(at).seconds()) / 60.0,
-                    Err(_) => f64::NAN,
-                }
-            }
+            Kind::Iana(tz, _) => exact(tz),
+            Kind::System(tz) => exact(tz).trunc() + 0.0,
+        }
+    }
+
+    /// luxon's `zone.isUniversal`: a fixed offset, which `toISO()` writes as `Z` when it
+    /// is zero.
+    pub fn is_universal(&self) -> bool {
+        matches!(self.kind, Kind::Fixed(_))
+    }
+
+    /// What cron's 8-year error quotes as the `Time Zone` of a start in this zone
+    /// (`start.zone.zoneName ?? start.zone.fixed`): an IANA zone's name as written, a
+    /// fixed offset's minutes (`String(n)`); `None` for the process zone, which has
+    /// neither (cron then writes `""`).
+    pub fn label(&self) -> Option<String> {
+        match &self.kind {
+            Kind::Fixed(minutes) => Some(format!("{minutes}")),
+            Kind::Iana(_, name) => Some(name.clone()),
+            Kind::System(_) => None,
         }
     }
 

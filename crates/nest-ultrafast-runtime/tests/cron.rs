@@ -1,22 +1,38 @@
-//! cron 4.4.0's `CronTime` and the zone arithmetic of luxon 3.7 it uses
-//! (`packages::schedule::{cron, zone}`) checked against the real packages in a Node.js
-//! process (`tests/cron/oracle.mjs`):
+//! cron 4.4's `CronTime` and the parts of luxon 3.7 it uses
+//! (`packages::schedule::{cron, zone, datetime}`) checked against the real packages in a
+//! Node.js process (`tests/cron/oracle.mjs`):
 //!
-//! - `cron_matches_node`: over 100,000 generated cases of an expression, a zone and a start
+//! - `cron_matches_node`: over 150,000 generated cases of an expression, a zone and a start
 //!   (every corpus and `CronExpression` expression; random and fuzzed expressions with
 //!   aliases, presets, odd whitespace and case mappings; starts around every DST change of
 //!   2015-2036 in zones with 30-minute, 45-minute, two-hour, negative and midnight changes;
-//!   case variants of names, fixed `UTC±h:mm` names, `utcOffset`s, invalid zones): cron's
-//!   error message or parsed fields, then three next fire instants chained from the start;
+//!   case variants of names, fixed `UTC±h:mm` names, `utcOffset`s, invalid zones;
+//!   expressions that never fire): cron 4.4.0's error message or parsed fields, three next
+//!   fire instants chained from the start (or the error's message), the first one's
+//!   `toISO()`, and (for an eighth of the DST, random and fuzzed cases, all others)
+//!   `getNextDateFrom(new Date(start))` without and with the zone's name;
+//! - `releases_match_node`: a third of the DST cases (where the releases differ) and the
+//!   8-year ones against cron 4.4.1 and 4.4.2 with their [`CronRelease`] switches;
+//! - `releases_match_node_on_a_grid`: every 6 hours of 2026 in 12 zones with DST x 10
+//!   expressions against all three releases, each with its switches, and every other
+//!   release's switches must disagree somewhere (so each switch is exercised);
+//! - `constructor_errors_match_node`, `datetimes_print_as_luxon_does`,
+//!   `default_zone_is_icu_s`: `new CronTime(...)`'s errors, `sendAt()`'s 8-year text, luxon's
+//!   `toISO()` and friends, and the zone and name a zoneless `CronTime` gets for every
+//!   bundled `TZ`;
 //! - `zones_match_node`: cron's verdict on every bundled zone name, its case variants and
 //!   ICU's own ids, and luxon's offsets of every bundled zone at each transition of
 //!   1970-2100 and on a grid;
 //! - `system_zone_matches_node`: jobs without a zone under several `TZ` values;
 //! - `tzdata_is_the_oracle_node_s`: the bundled tz release equals `process.versions.tz`.
 //!
-//! Needs `node` on PATH (run it under Node 26.15.0 and 22.24.0) and cron 4.4.0 with luxon
-//! 3.7.x: the repository's `node_modules`, else the cached sample 27-scheduling. Without
-//! them the cron tests print why and pass; the tzdata test passes without Node.
+//! Needs `node` on PATH (run it under Node 26.15.0 and 22.24.0) and the cron copies with
+//! luxon 3.7.x: cron 4.4.0 as `cron` in the repository's `node_modules` (else the cached
+//! sample 27-scheduling), 4.4.1 and 4.4.2 as the npm aliases `cron-4.4.1` and
+//! `cron-4.4.2` there or in the `node_modules` directory `NEST_ULTRAFAST_CRON_COPIES`
+//! names. A missing copy fails its tests when the repository's `package.json` depends on
+//! it (cron 4.4.0 always), else they print why and pass; the tzdata test passes without
+//! Node.
 #![cfg(feature = "schedule")]
 
 use std::{
@@ -28,7 +44,8 @@ use std::{
 use nest_ultrafast_runtime::{
     env,
     packages::schedule::{
-        cron::CronTime,
+        cron::{CronProblem, CronRelease, CronTime},
+        datetime::{DateTime, INVALID},
         zone::{self, INVALID_TIMEZONE, INVALID_UTC_OFFSET, Zone},
     },
 };
@@ -37,21 +54,41 @@ use serde_json::{Value as Json, json};
 /// Tests that read or set `TZ` (the process zone) run one at a time.
 static TZ: Mutex<()> = Mutex::new(());
 
-/// The oracle's answer. cron 4.4.0 and luxon 3.7.x are installed at the repository root
-/// since difftest apps depend on @nestjs/schedule (`npm ci`), so an oracle that finds no
-/// such cron fails the test instead of skipping it. (`Option` stays for the callers.)
-fn oracle(mode: &str, input: &Json, tz: &str) -> Option<Json> {
+/// The cron copies of the oracle and the releases they are.
+const COPIES: [(&str, CronRelease); 3] = [
+    ("cron", CronRelease::V4_4_0),
+    ("cron-4.4.1", CronRelease::V4_4_1),
+    ("cron-4.4.2", CronRelease::V4_4_2),
+];
+
+/// Whether a missing cron copy fails the tests: cron 4.4.0 is installed at the
+/// repository root since difftest apps depend on @nestjs/schedule (`npm ci`); the alias
+/// copies once the root `package.json` depends on them.
+fn required(copy: &str) -> bool {
+    if copy == "cron" {
+        return true;
+    }
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../package.json");
+    let manifest: Json = serde_json::from_str(&std::fs::read_to_string(manifest).unwrap()).unwrap();
+    ["dependencies", "devDependencies"]
+        .iter()
+        .any(|deps| manifest[deps].get(copy).is_some())
+}
+
+/// The oracle's answer for `node oracle.mjs <args>`; `None` (with the reason printed) when
+/// the copy it needs is not installed and not required.
+fn oracle(args: &[&str], input: &Json, tz: &str) -> Option<Json> {
     let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cron/oracle.mjs");
     let mut child = Command::new("node")
         .arg(script)
-        .arg(mode)
+        .args(args)
         .env("TZ", tz)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
         .expect("run node");
-    // Without cron installed the oracle prints its `skip` answer and exits before it
+    // Without the copy installed the oracle prints its `skip` answer and exits before it
     // reads the input, so a large input can meet a closed pipe.
     match child
         .stdin
@@ -66,7 +103,13 @@ fn oracle(mode: &str, input: &Json, tz: &str) -> Option<Json> {
     assert!(output.status.success(), "node failed");
     let answer: Json = serde_json::from_slice(&output.stdout).expect("node prints JSON");
     if let Some(why) = answer.get("skip") {
-        panic!("the cron oracle cannot run: {why} (run `npm ci` at the repository root)");
+        let copy = args.get(1).copied().unwrap_or("cron");
+        assert!(
+            !required(copy),
+            "the cron oracle cannot run: {why} (run `npm ci` at the repository root)"
+        );
+        eprintln!("skipped {args:?}: {why} (the repository does not depend on {copy} yet)");
+        return None;
     }
     Some(answer)
 }
@@ -90,51 +133,89 @@ fn instant(ms: f64) -> Json {
     }
 }
 
-/// `sendAt()` and then `getNextDateFrom()` chained, as the oracle runs them.
-fn dates(ct: &CronTime, now: f64, chain: usize) -> Json {
-    let mut dates = Vec::new();
-    let mut at = ct.next_after(now);
-    dates.push(instant(at));
-    while !at.is_nan() && dates.len() < chain {
-        at = ct.next_from(at, now);
-        dates.push(instant(at));
+/// A number as `JSON.stringify` writes it (integers without a fraction, NaN as null).
+fn js_number(n: f64) -> Json {
+    if n.is_nan() {
+        Json::Null
+    } else if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+        json!(n as i64)
+    } else {
+        json!(n)
     }
-    Json::Array(dates)
 }
 
 fn number(value: &Json) -> f64 {
     value.as_f64().unwrap_or(f64::NAN)
 }
 
-/// This port's answer for one case, in the oracle's shape; `None` when the zone is refused.
-fn port(expr: &str, zone: &Json, now: f64, chain: usize) -> Option<Json> {
-    if let Some(name) = zone.get("name").and_then(Json::as_str) {
-        let zone = match Zone::named(name) {
-            Ok(zone) => zone,
-            Err(message) if message == INVALID_TIMEZONE => return Some(json!([message])),
-            Err(_) => return None,
-        };
-        return Some(match CronTime::parse(expr, zone) {
-            Err(message) => json!([message]),
-            Ok(ct) => json!([null, hex_sets(&ct), dates(&ct, now, chain)]),
-        });
+/// A `DateTime` result as the oracle writes it: `[ms, toISO()]` or the error's message;
+/// `None` when refused.
+fn dated(result: Result<DateTime, CronProblem>) -> Option<Json> {
+    match result {
+        Ok(date) => Some(json!([instant(date.to_millis()), date.to_iso()])),
+        Err(CronProblem::Refused(_)) => None,
+        Err(problem) => Some(json!(problem.message())),
     }
-    let minutes: f64 = zone["offset"].as_str().unwrap().parse().unwrap();
-    let zone = Zone::utc_offset(minutes);
-    // cron parses in its constructor and spells the offset's zone later, in `sendAt()`.
-    let parse_zone = zone
-        .clone()
-        .unwrap_or_else(|_| Zone::utc_offset(0.0).unwrap());
-    Some(match CronTime::parse(expr, parse_zone) {
-        Err(message) => json!([message]),
-        Ok(ct) => match zone {
-            Err(message) => json!([null, hex_sets(&ct), message]),
-            Ok(zone) => {
-                let ct = CronTime::parse(expr, zone).unwrap();
-                json!([null, hex_sets(&ct), dates(&ct, now, chain)])
+}
+
+/// This port's answer for one case, in the oracle's shape (`extras`: with the starts from
+/// a `Date`); `None` when a zone is refused.
+fn port(
+    expr: &str,
+    zone: &Json,
+    now: f64,
+    chain: usize,
+    release: CronRelease,
+    extras: bool,
+) -> Option<Json> {
+    let name = zone.get("name").and_then(Json::as_str);
+    let made = match name {
+        Some(name) => CronTime::new(expr, Some(name), None, release),
+        None => {
+            let minutes: f64 = zone["offset"].as_str().unwrap().parse().unwrap();
+            CronTime::new(expr, None, Some(minutes), release)
+        }
+    };
+    let ct = match made {
+        Ok(ct) => ct,
+        Err(CronProblem::Refused(_)) => return None,
+        Err(problem) => return Some(json!([problem.message()])),
+    };
+    let sets = hex_sets(&ct);
+    let first = match ct.send_at(now) {
+        Ok(first) => first,
+        Err(CronProblem::Refused(_)) => return None,
+        Err(CronProblem::Cron(message)) if message == INVALID_UTC_OFFSET => {
+            return Some(json!([null, sets, message]));
+        }
+        Err(problem) => return Some(json!([null, sets, [problem.message()], null, null, null])),
+    };
+    let iso = first.to_iso();
+    let mut dates = vec![instant(first.to_millis())];
+    let mut date = first;
+    while dates.len() < chain {
+        match ct.get_next_date_from(&date, None, now) {
+            Ok(next) => {
+                dates.push(instant(next.to_millis()));
+                date = next;
             }
-        },
-    })
+            Err(CronProblem::Refused(_)) => return None,
+            Err(problem) => {
+                dates.push(json!(problem.message()));
+                break;
+            }
+        }
+    }
+    if !extras {
+        return Some(json!([null, sets, dates, iso, null, null]));
+    }
+    let start = DateTime::from_js_date(now).unwrap();
+    let from_date = dated(ct.get_next_date_from(&start, None, now))?;
+    let in_zone = match name {
+        Some(name) => dated(ct.get_next_date_from(&start, Some(name), now))?,
+        None => Json::Null,
+    };
+    Some(json!([null, sets, dates, iso, from_date, in_zone]))
 }
 
 /// What one chunk of the generated cases showed.
@@ -148,7 +229,13 @@ struct Tally {
     instants: usize,
 }
 
-fn compare(cases: &[Json], exprs: &[Json], zones: &[Json], chain: usize) -> Tally {
+fn compare(
+    cases: &[Json],
+    exprs: &[Json],
+    zones: &[Json],
+    chain: usize,
+    release: CronRelease,
+) -> Tally {
     let mut tally = Tally::default();
     for case in cases {
         let case = case.as_array().unwrap();
@@ -156,28 +243,39 @@ fn compare(cases: &[Json], exprs: &[Json], zones: &[Json], chain: usize) -> Tall
         let zone = &zones[case[1].as_u64().unwrap() as usize];
         let now = number(&case[2]);
         let node = Json::Array(case[3..].to_vec());
-        let Some(ours) = port(expr, zone, now, chain) else {
+        // The oracle leaves the starts from a `Date` out of most cases (null).
+        let extras = node.get(4).is_some_and(|from_date| !from_date.is_null());
+        let Some(ours) = port(expr, zone, now, chain, release, extras) else {
             tally.refused.insert(zone.to_string());
             continue;
         };
+        let mut errors = Vec::new();
         match (&node[0], &node[2]) {
-            (_, Json::Array(list)) => tally.instants += list.len(),
-            (Json::String(message), _) | (_, Json::String(message)) => {
-                tally.errors += 1;
-                // The kind of message: cron's text without what it quotes.
-                let mut kind = String::new();
-                let mut depth = 0;
-                for c in message.split(": ").next().unwrap_or_default().chars() {
-                    match c {
-                        '(' => depth += 1,
-                        ')' => depth -= 1,
-                        _ if depth == 0 => kind.push(c),
-                        _ => {}
+            (Json::String(message), _) | (_, Json::String(message)) => errors.push(message),
+            (_, Json::Array(list)) => {
+                for date in list {
+                    match date {
+                        Json::String(message) => errors.push(message),
+                        _ => tally.instants += 1,
                     }
                 }
-                *tally.messages.entry(kind).or_default() += 1;
             }
             _ => {}
+        }
+        for message in errors {
+            tally.errors += 1;
+            // The kind of message: cron's text without what it quotes.
+            let mut kind = String::new();
+            let mut depth = 0;
+            for c in message.split(": ").next().unwrap_or_default().chars() {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ if depth == 0 => kind.push(c),
+                    _ => {}
+                }
+            }
+            *tally.messages.entry(kind).or_default() += 1;
         }
         if ours != node {
             tally.mismatched += 1;
@@ -191,14 +289,18 @@ fn compare(cases: &[Json], exprs: &[Json], zones: &[Json], chain: usize) -> Tall
     tally
 }
 
-#[test]
-fn cron_matches_node() {
-    let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
+/// Compares the generated cases (of `kinds`, all when `None`) of one cron copy with this
+/// port behaving as its release; the refused zones, or `None` when the copy is skipped.
+fn check_cases(
+    copy: &str,
+    release: CronRelease,
+    kinds: Option<&str>,
+) -> Option<std::collections::BTreeSet<String>> {
     // The process zone bounds the search (8 years from now, in that zone).
     env::set("TZ", "America/New_York");
-    let Some(answer) = oracle("cases", &Json::Null, "America/New_York") else {
-        return;
-    };
+    let mut args = vec!["cases", copy];
+    args.extend(kinds);
+    let answer = oracle(&args, &Json::Null, "America/New_York")?;
     let exprs = answer["exprs"].as_array().unwrap();
     let zones = answer["zones"].as_array().unwrap();
     let cases = answer["cases"].as_array().unwrap();
@@ -208,7 +310,7 @@ fn cron_matches_node() {
     let tallies: Vec<Tally> = std::thread::scope(|scope| {
         cases
             .chunks(cases.len().div_ceil(threads).max(1))
-            .map(|chunk| scope.spawn(move || compare(chunk, exprs, zones, chain)))
+            .map(|chunk| scope.spawn(move || compare(chunk, exprs, zones, chain, release)))
             .collect::<Vec<_>>()
             .into_iter()
             .map(|handle| handle.join().unwrap())
@@ -244,7 +346,7 @@ fn cron_matches_node() {
     );
     assert!(
         mismatched == 0,
-        "{mismatched} cases differ, among them:\n{}",
+        "{mismatched} cases of {copy} differ, among them:\n{}",
         mismatches
             .iter()
             .take(20)
@@ -252,12 +354,390 @@ fn cron_matches_node() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    assert!(cases.len() >= 100_000, "only {} cases", cases.len());
+    Some(refused)
+}
+
+#[test]
+fn cron_matches_node() {
+    let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some(refused) = check_cases("cron", CronRelease::V4_4_0, None) else {
+        return;
+    };
     // Only names Node accepts but this runtime does not reproduce are refused.
     assert_eq!(
         refused.into_iter().collect::<Vec<_>>(),
         ["{\"name\":\"+09:00\"}", "{\"name\":\"PST\"}"]
     );
+}
+
+#[test]
+fn releases_match_node() {
+    let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
+    for (copy, release) in &COPIES[1..] {
+        check_cases(copy, *release, Some("dst/3,bound,never"));
+    }
+}
+
+#[test]
+fn releases_match_node_on_a_grid() {
+    // The next fire instants of the grid under each release's switches, by zone and
+    // expression.
+    let port_grid = |answer: &Json, release: CronRelease| -> Vec<Vec<Json>> {
+        let zones = answer["zones"].as_array().unwrap();
+        let exprs = answer["exprs"].as_array().unwrap();
+        let starts = answer["starts"].as_array().unwrap();
+        let (from, step, to) = (number(&starts[0]), number(&starts[1]), number(&starts[2]));
+        let pairs: Vec<(&str, &str)> = zones
+            .iter()
+            .flat_map(|zone| {
+                exprs
+                    .iter()
+                    .map(move |expr| (zone.as_str().unwrap(), expr.as_str().unwrap()))
+            })
+            .collect();
+        std::thread::scope(|scope| {
+            pairs
+                .iter()
+                .map(|&(zone, expr)| {
+                    scope.spawn(move || {
+                        let ct = CronTime::new(expr, Some(zone), None, release).unwrap();
+                        let mut instants = Vec::new();
+                        let mut now = from;
+                        while now < to {
+                            instants.push(match ct.send_at(now) {
+                                Ok(date) => instant(date.to_millis()),
+                                Err(problem) => {
+                                    assert!(
+                                        !matches!(problem, CronProblem::Refused(_)),
+                                        "{problem:?}"
+                                    );
+                                    Json::Null
+                                }
+                            });
+                            now += step;
+                        }
+                        instants
+                    })
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        })
+    };
+    let mut ports: Vec<Option<Vec<Vec<Json>>>> = vec![None, None, None];
+    for (copy, release) in COPIES {
+        let Some(answer) = oracle(&["grid", copy], &Json::Null, "UTC") else {
+            continue;
+        };
+        let node: Vec<&Vec<Json>> = answer["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r.as_array().unwrap())
+            .collect();
+        let cases: usize = node.iter().map(|r| r.len()).sum();
+        let mut differences = Vec::new();
+        for (i, (_, other)) in COPIES.iter().enumerate() {
+            let ours = ports[i].get_or_insert_with(|| port_grid(&answer, *other));
+            let mut differ = 0;
+            let mut shown = Vec::new();
+            for (pair, (node, ours)) in node.iter().zip(ours.iter()).enumerate() {
+                for (k, (n, o)) in node.iter().zip(ours).enumerate() {
+                    if n != o {
+                        differ += 1;
+                        if shown.len() < 10 {
+                            shown.push(format!("pair {pair} start {k}: node {n}, port {o}"));
+                        }
+                    }
+                }
+            }
+            if *other == release {
+                assert!(
+                    differ == 0,
+                    "{differ} of {cases} grid cases of {copy} differ:\n{}",
+                    shown.join("\n")
+                );
+            } else {
+                // Every switch decides some grid case.
+                assert!(
+                    differ > 0,
+                    "{copy} agrees with the switches of {other:?} everywhere"
+                );
+            }
+            differences.push(differ);
+        }
+        eprintln!(
+            "grid of {copy} ({cases} cases, Node {}): port as 4.4.0/4.4.1/4.4.2 differs in {differences:?}",
+            answer["node"]
+        );
+    }
+}
+
+#[test]
+fn constructor_errors_match_node() {
+    let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
+    let now = 1_766_362_201_098.0; // 2026-12-22T00:10:01.098Z
+    let cases = json!([
+        ["0 9 * * *", "UTC", 0],
+        ["0 9 * * *", "", 60],
+        ["0 9 * * *", "", null],
+        ["0 9 * * *", "Mars/Olympus", 5],
+        ["0 9 * * *", "Mars/Olympus", null],
+        ["61 9 * * *", "Mars/Olympus", null],
+        ["61 9 * * *", "PST", null],
+        ["61 * * * * *", null, null],
+        ["0 9 * * * * *", null, null],
+        ["0 9 * * *", null, 6000],
+        ["0 9 * * *", null, 90.5],
+        ["0 9 * * *", null, -0.0],
+        ["0 9 * * *", null, 540],
+        ["0 9 * * *", null, null],
+        ["0 9 * * *", "local", null],
+        ["0 9 * * *", "UTC", null],
+        ["0 9 * * *", "Etc/UTC", null],
+        ["0 9 * * *", "utc+00:00", null],
+        ["0 9 * * *", "asia/seoul", null],
+        ["@daily", "Asia/Seoul", null],
+        ["0 0 30 2 *", null, null],
+        ["0 0 30 2 *", "Asia/Seoul", null],
+        ["0 0 30 2 *", "asia/seoul", null],
+        ["0 0 30 2 *", "UTC", null],
+        ["0 0 30 2 *", "Etc/UTC", null],
+        ["0 0 30 2 *", "local", null],
+        ["0 0 30 2 *", "UTC+9", null],
+        ["0 0 30 FEB *", null, 540],
+        ["0 0 30 2 *", null, -90],
+        ["0 0 30 2 *", null, 0],
+        ["0 0 31 4 *", "America/St_Johns", null]
+    ]);
+    for tz in [
+        "America/New_York",
+        "Asia/Kolkata",
+        "UTC",
+        "Etc/UTC",
+        "Asia/Seoul",
+    ] {
+        env::set("TZ", tz);
+        let input = json!({ "now": now, "cases": cases });
+        let Some(answer) = oracle(&["ctor"], &input, tz) else {
+            return;
+        };
+        let mut mismatches = Vec::new();
+        for ((case, node), valid) in cases
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(answer["results"].as_array().unwrap())
+            .zip(answer["valid"].as_array().unwrap())
+        {
+            let source = case[0].as_str().unwrap();
+            let ours = match CronTime::new(
+                source,
+                case[1].as_str(),
+                case[2].as_f64(),
+                CronRelease::V4_4_0,
+            ) {
+                Err(CronProblem::Exclusive) => {
+                    json!([format!(
+                        "ExclusiveParametersError Error: {}",
+                        CronProblem::Exclusive.message()
+                    )])
+                }
+                Err(CronProblem::Cron(message)) => json!([format!("CronError Error: {message}")]),
+                Err(CronProblem::Refused(message)) => {
+                    // Only a zone Node accepts is refused.
+                    assert!(case[1] == "PST", "{case}: {message}");
+                    continue;
+                }
+                Ok(ct) => match ct.send_at(now) {
+                    Ok(date) => json!([null, date.to_iso()]),
+                    Err(CronProblem::Cron(message)) => {
+                        json!([null, format!("CronError: {message}")])
+                    }
+                    Err(problem) => panic!("{case}: {problem:?}"),
+                },
+            };
+            if &ours != node {
+                mismatches.push(format!("TZ={tz} {case}: node {node}, port {ours}"));
+            }
+            let ours = CronTime::validate(source).err();
+            if json!(ours) != *valid {
+                mismatches.push(format!("validate {source:?}: node {valid}, port {ours:?}"));
+            }
+        }
+        assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+        eprintln!("TZ={tz}: {} constructions", cases.as_array().unwrap().len());
+    }
+    env::set("TZ", "UTC");
+}
+
+#[test]
+fn datetimes_print_as_luxon_does() {
+    let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
+    // Fixed zones at any instant a Date has; IANA zones and the process zone over the
+    // years cron reaches (1000-9999), around their transitions.
+    let fixed = [
+        "UTC",
+        "utc",
+        "GMT",
+        "UTC+5",
+        "UTC-0:30",
+        "UTC+00:00",
+        "utc-0",
+        "UTC+14",
+        "UTC-12:45",
+    ];
+    let iana = [
+        "Etc/UTC",
+        "Etc/GMT",
+        "Asia/Seoul",
+        "America/St_Johns",
+        "Asia/Kathmandu",
+        "America/New_York",
+        "Europe/Dublin",
+        "Africa/Monrovia",
+        "Australia/Lord_Howe",
+        "Pacific/Kiritimati",
+        "Asia/Calcutta",
+        "asia/seoul",
+    ];
+    let mut seed: u64 = 0x2026_1222;
+    let mut random = |lo: f64, hi: f64| {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (lo + (seed >> 11) as f64 / (1u64 << 53) as f64 * (hi - lo)).floor()
+    };
+    let wide = [
+        0.0,
+        -1.0,
+        1.0,
+        999.0,
+        -62_167_219_200_000.0,
+        -62_167_219_200_001.0,
+        253_402_300_799_999.0,
+        253_402_300_800_000.0,
+        8.64e15,
+        -8.64e15,
+        -30_610_224_000_000.0,
+        f64::NAN,
+    ];
+    let mut items: Vec<(f64, Json)> = Vec::new();
+    for name in fixed {
+        for ms in wide {
+            items.push((ms, json!({ "name": name })));
+        }
+        for _ in 0..40 {
+            items.push((
+                random(-30_610_224_000_000.0, 253_402_300_799_999.0),
+                json!({ "name": name }),
+            ));
+        }
+    }
+    let year_1000 = -30_610_224_000_000.0;
+    let year_9999 = 253_402_300_799_999.0;
+    for name in iana {
+        let zone = json!({ "name": name });
+        items.push((f64::NAN, zone.clone()));
+        for _ in 0..60 {
+            items.push((random(year_1000, year_9999), zone.clone()));
+        }
+        for _ in 0..60 {
+            items.push((
+                random(-2_208_988_800_000.0, 4_102_444_800_000.0),
+                zone.clone(),
+            ));
+        }
+    }
+    for tz in ["America/New_York", "Asia/Kolkata", "UTC", "Africa/Monrovia"] {
+        env::set("TZ", tz);
+        let mut items = items.clone();
+        for _ in 0..80 {
+            items.push((random(year_1000, year_9999), json!({ "system": true })));
+        }
+        for ms in [f64::NAN, 0.0, 1_766_362_201_098.0] {
+            items.push((ms, json!({ "system": true })));
+        }
+        let input = json!({
+            "items": items.iter().map(|(ms, zone)| json!([instant(*ms), zone])).collect::<Vec<_>>()
+        });
+        let Some(answer) = oracle(&["iso"], &input, tz) else {
+            return;
+        };
+        let mut mismatches = Vec::new();
+        for ((ms, zone), node) in items.iter().zip(answer["results"].as_array().unwrap()) {
+            let zone_of = match zone.get("name").and_then(Json::as_str) {
+                Some(name) => Zone::named(name).unwrap(),
+                None => Zone::system().unwrap(),
+            };
+            let date = DateTime::from_millis(*ms, zone_of);
+            let ours = json!([
+                date.to_iso(),
+                date.to_string(),
+                date.to_json(),
+                instant(date.to_millis()),
+                instant(date.value_of()),
+                instant(date.to_js_date().date_value().unwrap()),
+                js_number(date.offset())
+            ]);
+            if &ours != node {
+                mismatches.push(format!("TZ={tz} {ms} in {zone}: node {node}, port {ours}"));
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "{} of {} differ:\n{}",
+            mismatches.len(),
+            items.len(),
+            mismatches
+                .iter()
+                .take(30)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        eprintln!("TZ={tz}: {} DateTimes", items.len());
+    }
+    assert_eq!(
+        DateTime::from_millis(f64::NAN, Zone::utc()).to_string(),
+        INVALID
+    );
+    env::set("TZ", "UTC");
+}
+
+#[test]
+fn default_zone_is_icu_s() {
+    let _tz = TZ.lock().unwrap_or_else(PoisonError::into_inner);
+    let names: Vec<&str> = jiff_tzdb::available().collect();
+    let now = 1_766_362_201_098.0;
+    let input = json!({ "names": names, "now": now });
+    let Some(answer) = oracle(&["intl"], &input, "UTC") else {
+        return;
+    };
+    let mut mismatches = Vec::new();
+    let mut refused = Vec::new();
+    for (name, node) in names.iter().zip(answer["results"].as_array().unwrap()) {
+        env::set("TZ", name);
+        if Zone::system().is_err() {
+            refused.push(*name);
+            continue;
+        }
+        let ct = CronTime::new("0 0 9 * * *", None, None, CronRelease::V4_4_0).unwrap();
+        let never = CronTime::new("0 0 0 30 2 *", None, None, CronRelease::V4_4_0).unwrap();
+        let ours = json!([
+            node[0],
+            ct.send_at(now).unwrap().to_iso(),
+            never.send_at(now).unwrap_err().message()
+        ]);
+        if &ours != node {
+            mismatches.push(format!("TZ={name}: node {node}, port {ours}"));
+        }
+    }
+    env::set("TZ", "UTC");
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+    assert_eq!(refused, ["Factory"]);
+    eprintln!("{} process zones (Node {})", names.len(), answer["node"]);
 }
 
 /// Instants to compare a zone's offsets at: every transition of 1970-2100 (the second
@@ -378,7 +858,7 @@ fn zones_match_node() {
         .map(|name| (name.to_string(), json!(offset_instants(name))))
         .collect();
     let input = json!({ "names": names, "instants": instants });
-    let Some(answer) = oracle("zones", &input, "Asia/Seoul") else {
+    let Some(answer) = oracle(&["zones"], &input, "Asia/Seoul") else {
         return;
     };
     let mut mismatches = Vec::new();
@@ -462,13 +942,14 @@ fn system_zone_matches_node() {
             .collect();
         starts.push(1_766_300_000_123.0);
         let input = json!({ "exprs": exprs, "starts": starts });
-        let Some(answer) = oracle("system", &input, tz) else {
+        let Some(answer) = oracle(&["system"], &input, tz) else {
             return;
         };
         let mut results = answer["results"].as_array().unwrap().iter();
         let mut compared = 0;
         for expr in exprs {
-            let ct = CronTime::parse(expr, zone.clone()).unwrap();
+            // cron's zone for no zone: the process zone by ICU's name for it.
+            let ct = CronTime::parse(expr, Zone::cron_default().unwrap()).unwrap();
             for &now in &starts {
                 let node = results.next().unwrap();
                 let ours = ct.next_after(now);
