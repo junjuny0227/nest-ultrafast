@@ -12,7 +12,7 @@ the site's [roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html) 
 
 The IR is the versioned JSON document between the frontend and the translator
 ([architecture.md, Why an IR boundary](../architecture.md#why-an-ir-boundary)); `irVersion`
-is 31. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
+is 32. What each version added: version 4 added `async` on methods and routes, `await` and the `Promise.*` and
 `console.*` calls; version 5 added guards, interceptors, pipes and metadata on
 controllers and routes, `APP_*` enhancers on modules, `bootstrap.globals` and
 `afterListen`, DTOs with their validation rules, parameter metatypes, and the
@@ -38,11 +38,14 @@ bootstrap as code; M16's 25 `abortOnError: false`, 26 the Swagger setup record a
 installed `@nestjs/platform-express` wraps static files in `serveFiles()`; M16b's 30 a
 `FileTypeValidator`'s `regexp`, `skipMagicNumbersValidation`, `fallbackToMimetype` and
 `overrideMimeType`; M18's 31 `bootstrap.releases`, the record of switches that say which
-fixes the installed Nest core has.
+fixes the installed Nest core has; M17b's 32 the timer globals as `builtin` calls whose
+callback is a `function` argument, `Timeout` receivers, and `package` calls of `new`
+and of statics (`cron.job`, `cron.from`, `cron.time`) carrying function values and cron's
+release switches.
 
 ## LIR versions
 
-`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 26. What each version
+`LIR_VERSION` ([architecture.md, LIR](../architecture.md#lir)) is 27. What each version
 added: LIR 1 had no enhancers, entities or packages,
 LIR 2 no `process.env` global, LIR 3 no listen host, CORS or `.catch()` exit status,
 LIR 4 no `Logger`, `app.get()` providers or port and host computed at startup, LIR 5 no
@@ -61,7 +64,49 @@ the data of `@nestjs/schedule` (the scheduled methods and `forRoot()`'s options)
 `@nestjs/throttler` (its storage). M17 changed no IR format: the decorators and the guard
 are existing IR nodes (package decorators, package bases, `Expr::Package`), so `irVersion`
 stays 30. M18 LIR 26 `Bootstrap.releases` (left out of the JSON when every switch is on)
-and `GlobalPrefix.written`, the global prefix as the application wrote it.
+and `GlobalPrefix.written`, the global prefix as the application wrote it. M17b LIR 27 the
+timer ids in `lir::BUILTINS` and the `Timeout` receiver, and `schedule::Kind::Cron.release`
+(cron's two switches for decorator jobs); its `schedule::Text` for environment reads is an
+untagged enum, so constants serialize as before and needed no new version.
+
+## M17b: jobs made at run time and Node's timers
+
+M17 had left `@nestjs/schedule`'s run-time API to M17b. Its scope report (2026-12-22 at
+`3429cbb`, read-only) found that the named API alone would clear about 4 visible diagnostics
+and no sample, since most of its 50 static sites sit behind apps' own TypeScript errors or the
+Fastify adapter, while the machinery it needs (functions that outlive their call, timers that
+run them) would also reach Node's timer globals (98 visible sites) and fire-and-forget
+promises (218). Put to the owner the same day, he chose A+T: run-time jobs and the timer
+globals, fire-and-forget promises later as M17c, cron 4.4.0 to 4.4.2 exactly, exit 1 when a
+timer callback's error escapes, and the engine-js spike after M17b. It ran as a dag from
+0.13.0 (`3429cbb`): a baseline, two build nodes at the same time on disjoint files (b1 cron's
+releases, the `CronTime` value and luxon's `DateTime` in the runtime; b2 the timer globals,
+IR 32 / LIR 27), b3 the dynamic jobs through all five layers, b4 M17's leftovers, a re-measure
+of the real-app corpus, these docs and a read-only verification.
+
+What came up on the way:
+
+- `npm install` without the lockfile hoisted the difftest app's own cron 4.4.2 to the root
+  and nested @nestjs/schedule's 4.4.0, so two `CronJob` types met in two apps and the cron
+  oracle read the wrong copy; the root now depends on cron 4.4.0 itself, and `drift.mjs`
+  pairs that dependency with the release the newest in-range @nestjs/schedule pins instead of
+  overriding a list of exact releases (`paired()`), with luxon read through cron
+  (`LOADED_BY`).
+- CI's Ubuntu runner lacks the zoneinfo files of legacy link names (`CET`, `ROK`, ...), where
+  Node computes local time in UTC; the oracle test of the default zone now compares only the
+  names the host has a file for, and the difference is a known one.
+- The re-measure found 18 timer sites still generic in the four corpus apps on `@types/node`
+  26, which declares the timers in `web-globals/timers.d.ts`; `ffb3f35` resolves that layout
+  too, with a regression test over 26.6.12's declaration files.
+- The engine grew by 117,824 B, above the scope's estimate of under 100 KB, without a new crate
+  or a change of the Rust version.
+- A pre-existing gap surfaced with the environment forms of `@Cron()`: dotenv loaded outside the
+  bootstrap is neither refused nor run, so module-level `process.env` reads can differ from
+  Node; it is documented as a known gap and on the roadmap.
+
+The result, the numbers and what stays refused are on the site's
+[roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17b) and in
+[diagnostics.md](../diagnostics.md#cron-luxon-and-jobs-made-at-run-time-m17b).
 
 ## M18: Nest core from 12.0.0
 

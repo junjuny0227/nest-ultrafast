@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 70 apps match in both modes (4847/4847 each, at
-`5a21bc4`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 73 apps match in both modes (4877/4877 each, at
+`d20265c`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -191,7 +191,8 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `einvoice-nest` (28/28) and `sample-19-auth-jwt` (24/24), and the four of M17,
 `throttler` (46/46), `throttler-named` (19/19), `throttler-guard` (16/16) and `schedule`
 (17/17), and M18's `params-uuid` (9/9; M18 also added cases to `params`, `exceptions`,
-`pipeline` and `providers`, and moved four from `params-custom`).
+`pipeline` and `providers`, and moved four from `params-custom`), and the three of M17b,
+`timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs. M6 kept the list of engine-mode apps in
@@ -199,8 +200,8 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
-(below) take the same flags and match 16/16, 3/3, 6/6, 93/93, 11/11 and 3/3 in both modes
-(at `5a21bc4`). The wiring is checked before anything is lowered,
+(below) take the same flags and match 16/16, 3/3, 6/6, 93/93, 11/11 and 9/9 in both modes
+(at `d20265c`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -953,6 +954,38 @@ its own `package.json`), also under Node.js 22.24.0 in both modes:
   routes or no cases; compared by `difftest/schedule.mjs`
   ([below](#scheduled-jobs-difftestschedulemjs)).
 
+The M17b apps (on `main`), also under Node.js 22.24.0 in both modes:
+
+- `difftest/apps/timers` (M17b, no `package.json` of its own): **9/9 matched**. Node's
+  timer globals with callbacks: `order` (delays coerced as Node 26 does, `0`, negative,
+  `NaN`, none, above 2³¹−1, a string, then expiry and creation order, equal deadlines across
+  `setTimeout` and `setInterval`), `closures` (constants, `for...of` constants, a `forEach`
+  parameter and a route's `@Query`, a field `this.counter += 10`, a shared object mutated
+  after the timer is made, an `async` callback, a timer made in a timer, a callback parameter
+  that is `undefined`), `interval` (one that clears itself on its third tick through a field,
+  one cleared from outside), `clear` (either kind, `undefined`, the same `Timeout`), `refs`
+  (ten `hasRef()` flags through `ref`/`unref`/clear/fire, and an unref'd interval of
+  `onModuleInit`), `refresh` (a pending timer restarted, a fired one run again, a cleared one
+  staying cleared), a timer made by one request and read by the next, a startup interval.
+  Its crash paths are `schedule.mjs` scenarios (below).
+- `difftest/apps/schedule-dynamic` (M17b): **18/18 matched**. Jobs made at run time with
+  the root's cron 4.4.0: `new CronJob(...)` started, added with `addCronJob()` (`isActive`,
+  `isCallbackRunning`, `nextDate()` within a second, `lastDate()`, the registry's names), a
+  second one under the same name (Nest's 500), `nextDate()` in zones and UTC offsets with
+  the `DateTime` conversions (`UTC` writes `Z`, `Etc/UTC` `+00:00`), `nextDates(n)`,
+  `CronTime`'s `getNextDateFrom()` around DST changes, `sendAt()` and `getTimeout()`, cron's
+  error messages (and one escaping a route: 500), `setTime()` on a running and a stopped job,
+  `runOnInit` and `fireOnTick()`, a `waitForCompletion` job skipping a tick, `addInterval()`/`addTimeout()` with `setInterval()`/
+  `setTimeout()` and `getInterval()`/`getTimeout()` returning the same object, deletes that
+  freeze the ticks, and since b4 three cases with `difftest/cases/schedule-dynamic.env.json`:
+  `@Cron()` expressions and zones read from the environment (`??` keeps an empty zone, `||`
+  falls back), `fireOnTick()` and an unawaited `stop()`.
+- `difftest/apps/schedule-cron-442` (M17b, its own `package.json` with `cron` 4.4.2 and no
+  `@nestjs/schedule`, so npm nests that copy under the app): **3/3 matched**.
+  `getNextDateFrom()` around DST changes as 4.4.2 answers (New York and Sydney, both
+  directions, a half hour, daily jobs in four southern and northern zones) and a
+  `CronJob.from()` job started, ticking and frozen by `stop()`.
+
 **Negative controls (M16).** With the zone's `exit(1)` replaced by a rethrow, `zone-abort`
 gave 3/7 startup scenarios (the handler ran, status 3); without the flush, `zone-abort` and
 `zone-rethrow` 5/13 (buffered lines missing); with the Express instance's `set()` zoned,
@@ -972,6 +1005,15 @@ UUIDs, 12/17; `schedule.mjs` failed `schedule-jobs` with a `waitForCompletion` t
 skipped and with the logger context `Schedule`, and `schedule-shutdown` with the shutdown
 not waiting for the running job. The refused forms are asserted with their messages and
 locations in `crates/nest-ultrafast-cli/tests/throttler.rs` (6) and `tests/schedule.rs` (5).
+M17b: with an interval not re-armed, clears and `refresh()` doing nothing, `ref`/`unref`
+forced to true and no delay coercion, `timers` gave 3/9; with no exit on a timer's throw and
+the async promise not watched, `schedule.mjs`'s timer scenarios 0/4; with the statement-form
+bootstrap's re-check removed, a probe exited 0 where Node exits 1; with cron's release
+switches ignored, `schedule-cron-442` failed `/cron/times`; with a deleted interval not
+cleared, `schedule-dynamic` failed `/jobs/delete`; with `||` keeping an empty variable,
+17/18; with cron's `[Cron] error` text changed, its `schedule.mjs` scenario 1/2. The refused
+forms are asserted with their messages and locations in `tests/timers.rs` (7, two of them
+with `@types/node` 26's declarations) and `tests/schedule.rs` (9 since M17b).
 All were reverted.
 
 `node difftest/shutdown.mjs` checks `app.enableShutdownHooks()` on the bootstrap app:
@@ -1273,8 +1315,11 @@ the machine's load, not behaviour: [known differences](diagnostics.md#known-diff
 and the text of an `ERROR [Scheduler]` record where the binary says that the error's text is
 not reproduced (a `TypeError` V8 raises). Each scenario has a least number of compared
 records, so an empty comparison cannot pass; a scenario with a signal also compares how
-each process ended. **3/3 matched** in both modes (at `8edcd0e`, Node.js 26.15.0; in M17 b3 also three runs
-of each, 9/9 per mode, and under Node.js 22.24.0):
+each process ended. A scenario in `ends` mode (M17b) waits for both processes to exit and
+compares their status and signal and their stderr, Node's `<file>:<line>`, source line,
+caret, frame lines and `Node.js v<version>` line left out and `(node:<pid>)` masked.
+**9/9 matched** in both modes (at `d20265c`, Node.js 26.15.0; the M17 three in M17 b3 also
+three runs of each and under Node.js 22.24.0, the four timer ones under 22.24.0 in engine mode):
 
 - `sample-27-scheduling`: nestjs/nest's `27-scheduling`, unchanged except
   `listen(process.env.PORT ?? 3000)` and `node` in the tsconfig's `types`, started at
@@ -1284,7 +1329,17 @@ of each, 9/9 per mode, and under Node.js 22.24.0):
   interval's tick, a V8 `TypeError` whose text is not reproduced), overlapping and skipped
   `waitForCompletion` cron ticks, a disabled job;
 - `schedule-shutdown`: `SIGTERM` in the middle of a `waitForCompletion` tick (the job ends
-  before `onApplicationShutdown`), and `intervals: false`, which mounts no interval.
+  before `onApplicationShutdown`), and `intervals: false`, which mounts no interval;
+- `schedule-dynamic` (M17b, `DYNAMIC_MODE=errors`): jobs made at run time whose `onTick`
+  throws (synchronously, an `HttpException` after an `await`, after a `waitForCompletion`
+  wait): cron's own `[Cron] error in callback` records, frames masked, never Nest's logger;
+- `schedule-dynamic` (M17b, `DYNAMIC_MODE=shutdown`): `SIGTERM`, where the registry's
+  run-time jobs, intervals and timeouts stop before `onApplicationShutdown` and a job never
+  added keeps running;
+- `timers` (M17b, `TIMERS_CRASH`, `ends` mode): a timer callback that throws an `Error`
+  (exit 1 at once, no later timer runs), an `async` one that rejects after an `await` (exit 1
+  once its microtasks ran), an interval that throws an `HttpException` (its properties
+  printed), and a `TimeoutOverflowWarning` followed by a throw.
 
 ## Shared code and the corpus
 
@@ -1307,7 +1362,7 @@ repository's `node_modules` changed other apps' TypeScript results), are install
 checked with `nest-ultrafast check --json` (Nest 12 apps as they are, Nest 11 apps with only their `@nestjs/*` versions
 bumped to Nest 12, marked `upgraded`), and built where the check passes. It has no cases:
 only 3 of the 42 start without a database or Redis, and none of the 42 builds yet (0 of
-42, measured again at `3f9733b` after M18; 41 stop with located diagnostics, 21 of them in
+42, measured again at `ffb3f35` in M17b; 41 stop with located diagnostics, 21 of them in
 their modules, and one cannot be installed). An app
 whose real Nest dies without its database cannot match, so a real app would get cases
 only once it builds and starts without external services.
@@ -1455,12 +1510,20 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
    `VALIDATION_PIPE`, `CLASS_SERIALIZER` and, since M16b, `FILE_TYPE_VALIDATOR` of
    `frontend/lib/versions.mjs`, and each
    entry of `PACKAGES` with its `runtime`), so a new package or range is covered without
-   touching the script. Each range becomes a root npm `override` (and the same spec on
+   touching the script. Each single range becomes a root npm `override` (and the same spec on
    the difftest apps' direct dependencies, as npm requires); the overrides also win over
    exact pins inside packages (`@nestjs/config` pins dotenv and es-toolkit,
    `@nestjs/platform-express` pins express). The exact pins (`mime-types`, `mime-db`,
    `file-type`) get no override, so a new `mime-db`, or a `@nestjs/common` that brings
-   another file-type, reaches the install and fails the check. Then `npm
+   another file-type, reaches the install and fails the check. Nor does a list of exact
+   releases (since M17b, cron's 4.4.0, 4.4.1 and 4.4.2): the root's own dependency on a
+   package a checked package pins to one release of such a list is set to the release the
+   newest in-range pinning package depends on (`paired()`: `npm view
+   @nestjs/schedule@<range> version`, then its `dependencies.cron`, 4.4.0 today), which is
+   what npm pairs for an application, and a `--pin` of that package rewrites the root's
+   dependency too; the aliases `cron-4.4.1` and `cron-4.4.2` keep their versions. luxon's row
+   reads the copy cron loads (`LOADED_BY`), and a list's row reads `tested` when the installed
+   release is one of its floors. Then `npm
    install --no-package-lock`.
 2. It prints a table, also in the job summary: per range the tested floor, the
    lockfile's version, the version installed where Node loads it, and `tested`, `newer
@@ -1481,7 +1544,7 @@ one. After `npm ci` (only so the script can import the frontend's registries), i
 ranges accept, in both modes: since M18 `--pin @nestjs/core@12.0.1 --pin
 @nestjs/common@12.0.0 --pin @nestjs/platform-express@12.0.1 --pin express@5.2.1` (core and
 the adapter at 12.0.0 need `--legacy-peer-deps`; 12.0.1 runs the same JavaScript; express
-is pinned because each range becomes an override, which would otherwise put 5.3.0 under the
+is pinned because each single range becomes an override, which would otherwise put 5.3.0 under the
 adapter 12.0.1), `--pin @nestjs/swagger@12.1.2`, and since M17 `--pin
 @nestjs/schedule@12.0.0 --pin @nestjs/throttler@6.6.0`. Under a release before a fix
 (`FIXED_IN` of `frontend/lib/versions.mjs`) the check refuses the forms that would answer

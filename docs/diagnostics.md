@@ -542,8 +542,10 @@ error[NU0004]: the `**` operator is not supported yet
    = help: nest-ultrafast translates `const`/`let` (with destructuring), `if`/`else`, `for`/`for...of`/`while`/`do...while` loops, `switch`, `try`/`catch`/`finally`, `return`, `throw new <HttpException>()`, `throw new Error()`, literals, templates, property reads (also `?.`) and assignments, arithmetic and comparisons, `typeof`, `instanceof`, `== null`, array spreads, `this.field`, `this.method()`, `this.provider.method()`, `await`, and calls of JavaScript's standard library: string, number and `Math` functions, `Date`, `Map`/`Set` and their iteration, array methods with arrow callbacks (`map`, `filter`, `reduce`, `sort`, ...), `Object.keys`/`values`/`entries`/`fromEntries`, `JSON.parse`/`stringify`, `Promise.all`/`allSettled`/`race`/`resolve`, `console.log()`, and Node's `Buffer`, `node:path`, `process.cwd()`, `URL`/`URLSearchParams` and `createHash`/`createHmac`/`randomBytes`/`randomUUID` of `node:crypto`; regular expressions and locale-dependent (`Intl`, `toLocale*`) methods are not translated yet
 error[NU0004]: `work` is async: its promise must be awaited or returned here
   --> src/jobs.service.ts:13:5
-   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce
+   = help: a promise can be awaited, returned (from an async method, a method typed to return a promise, or a route handler), or passed to `Promise.all([...])`/`Promise.resolve()`; a promise left alone may reject unhandled, which crashes Node and which nest-ultrafast does not reproduce (cron's `job.stop()` and `job.fireOnTick()`, whose promises never reject, may stand alone as a statement)
 ```
+
+(The help line as the frontend of `5216f6b` writes it; M17b added the parenthesis.)
 
 Property names that a JavaScript prototype provides (`toString`, `constructor`,
 `toUpperCase`, `map`, `then`, ...; `length` is allowed) are rejected, because the runtime
@@ -862,6 +864,63 @@ Node's uncaught exception does, whatever a `.catch()` handler of `bootstrap()` w
 (`if (c) bootstrap(); else bootstrap().catch(h)`) are refused: ``calls of the bootstrap
 function with different `.catch()` handlers (or one without) are not supported yet:
 nest-ultrafast runs one handler for a failed start, whichever call failed``.
+
+### Timer globals and functions that run later (M17b)
+
+On `main`, to be released in 0.14.0. `setTimeout()`, `setInterval()`, `clearTimeout()` and
+`clearInterval()` of Node are built-ins found by their declaration (`builtins.mjs`
+`isTimersGlobal`: `@types/node`'s `declare module "timers" { global { ... } }` up to 24.x,
+the top-level `declare global` of `web-globals/timers.d.ts` from 25.x, and lib.dom's), and
+the methods of the `Timeout` they return (`ref`, `unref`, `hasRef`, `refresh`, `close`) by
+`interface NodeJS.Timeout`. The callback of `setTimeout()`/`setInterval()` and the `onTick`
+of cron's jobs are function values the runtime calls later: an arrow function written there
+runs on a copy of the variables it reads, taken when it is made (M14's rule for
+`$transaction`, [architecture.md](architecture.md#functions-that-outlive-their-call-m17b)).
+Located `NU0004`s, with the exact text:
+
+- `` arguments of `setTimeout()` after the delay (passed on to the callback) are not
+  supported yet: read those values in the arrow function instead `` (at the third argument);
+- `` the callback of `setInterval()` must be an arrow function written here (`async (x) => {
+  ... }`) `` (a method reference, a local function `const`, a parameter);
+- `` a string as the callback of `setTimeout()` is not supported: Node refuses it with
+  `ERR_INVALID_ARG_TYPE` `` (lib.dom's declaration);
+- a variable read while its own declaration is computed: `` `t` is read by a function made
+  while its own declaration is computed: the function copies the variables it reads when it
+  is made, and `t` has no value yet then (V8 reads it when the function runs); store it where
+  the function reads it when it runs, such as a field (`this.timer = setTimeout(...)`) ``,
+  and the same for a variable declared after the function (`` `later` is declared after the
+  function that reads it is made: ... ``);
+- a reassigned local or a `for (let i ...; i++)` loop variable: `` `n` is assigned in this
+  method: a function stored for later may only use variables that are never reassigned ``;
+  assigning an outer local inside: `` `n` is a variable of the enclosing function: the
+  callback of `setTimeout()` cannot assign it yet (the value it returns can carry it out) ``
+  (`for (const x of xs)` is accepted: each iteration has its own binding in V8 too);
+- a `Timeout` as a number or a string (unary `+`/`-`, binary operators other than `===` and
+  `!==`, template spans, `String(t)`, `Number(t)`): `` a `Timeout` used as a number or a
+  string is not supported: Node gives its async id (`[Symbol.toPrimitive]`), which
+  nest-ultrafast does not reproduce ``; `` `JSON.stringify()` of a `Timeout` is not supported:
+  Node throws its circular-structure `TypeError`, whose text is not reproduced ``; `` printing
+  a `Timeout` is not supported: its `util.inspect` form (Node's internal fields) is not
+  reproduced ``. What the types do not show answers 500 and a log line at run time;
+- `` `setImmediate()` is not supported yet `` (also `clearImmediate()` and `queueMicrotask()`).
+
+An error that escapes a timer callback ends the process with status 1 as in Node: a
+synchronous throw at once, a rejected promise of an `async` callback once the microtask
+queue is empty ([known differences](#known-differences) has what is printed). A refusal at
+run time inside a callback (`nest-ultrafast: a timer callback stopped: ...`) does not end the
+process, as for M17's jobs. With a copy of `difftest/apps/schedule-dynamic` and a probe
+controller (at `5216f6b`, help lines left out):
+
+```
+error[NU0004]: arguments of `setTimeout()` after the delay (passed on to the callback) are not supported yet: read those values in the arrow function instead
+  --> src/probe.controller.ts:22:31
+error[NU0004]: `t` is read by a function made while its own declaration is computed: the function copies the variables it reads when it is made, and `t` has no value yet then (V8 reads it when the function runs); store it where the function reads it when it runs, such as a field (`this.timer = setTimeout(...)`)
+  --> src/probe.controller.ts:28:47
+```
+
+`void p` and a promise left alone stay refused with the messages above
+(`this expression is not supported yet`, `this promise must be awaited or returned here`):
+fire-and-forget promises need Node's unhandled-rejection crash, a candidate for M17c.
 
 ## NU0005: unsupported module metadata or provider
 
@@ -1628,7 +1687,8 @@ checks two things where the package is used:
 | `@nestjs/typeorm` (M13) | `>=12.0.3 <13.0.0` | `typeorm` `>=0.3.31 <0.4.0` or `>=1.1.3 <2.0.0` (loaded by the package; its `DataSource` is checked where it is used; the two majors send the same statements for these forms, compared at M13 T1, T2 and T3, except that 1.x throws a `TypeORMError` for an `undefined` or `null` where value that 0.3.x leaves out, that `whereInIds()` of one id (the row `save()` loads and updates, `update(id)`, `delete(id)`) is `= $n` in 1.x and `IN ($n)` in 0.3.x, and that 0.3.x writes the names into the statement of `hasTable()` (migrations), and, in query builders (M13 T4), that 0.3.x lists the columns `select()` names in the entity's column order (1.x in the order they were named) and writes an `ORDER BY` of a selection's alias without quotes (1.x quotes it): the binary does what the installed major does), `pg` `>=8.21.0 <9.0.0` (loaded by typeorm; 8.21.0 difftested at M13 T2): the binary talks to Postgres itself, as node-pg does | `TypeOrmModule.forRoot(options)` (with `@nestjs/config`, no `process.env` read in the options: they run where the module is defined) and `TypeOrmModule.forRootAsync({ imports, inject, useFactory })`, once per application, with `type: 'postgres'`, `url` (`postgres://user:password@host:port/database`, no query parameters) or `host`, `port`, `username`, `password`, `database` (node-pg's defaults and `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE` fill what is missing), `synchronize`, `logging` and `autoLoadEntities` `false`, `entities: [User, ...]` (entity classes), `migrationsRun` (M13 T3) with `migrations: [Migration1700000000000, join(__dirname, '../migrations/*.js')]` (migration classes, or `join()` of node:path with `__dirname` and a glob of `*`, `**` and `?` resolved at build time against the compiled paths of the program's files, which must export migration classes only; a migration class has `up(queryRunner)` made of `await queryRunner.query('<SQL>')` statements and at most a literal `name` field; TypeORM's `migrations` table, the pending migrations by name in timestamp order and their records run in one transaction at startup), `retryAttempts` and `retryDelay`; `DataSource` injected by type or with `@InjectDataSource()`, and its `query(sql, parameters?)` (rows through pg-types' default parsers, `[rows, rowCount]` for `UPDATE`/`DELETE`, `QueryFailedError` with the server's message). Entity classes (M13 T2): `@Entity()`/`@Entity(name)`/`@Entity({ name })` (table names by `DefaultNamingStrategy`), `@Column`, `@PrimaryColumn`, `@PrimaryGeneratedColumn()`/`('increment')`/`('uuid')`, `@CreateDateColumn`, `@UpdateDateColumn` with the options `type`, `name`, `nullable`, `default`, `unique`, `length`, `precision`, `scale`, `comment`, `charset`, `collation` and constraint names, of the types `int`, `int2`, `int4`, `int8`, `integer`, `smallint`, `bigint`, `numeric`, `decimal`, `real`, `float4`, `float8`, `double precision`, `varchar`, `character varying`, `char`, `character`, `text`, `uuid`, `boolean`, `bool`, `timestamp`, `timestamptz`, `timestamp with/without time zone`, `date`, `json`, `jsonb` (or the type `string`/`number`/`boolean`/`Date` gives), `@ManyToOne`/`@OneToMany`/`@OneToOne(() => Entity, inverse?, options?)` with `nullable`, `onDelete`, `onUpdate`, `cascade`, `orphanedRowAction`, `deferrable`, `createForeignKeyConstraints`, `@JoinColumn({ name })`, and `@Index`/`@Unique`/`@Check` with literal arguments; `TypeOrmModule.forFeature([User, ...])` and `@InjectRepository(User)`; the repository's `find`, `findBy`, `findOne`, `findOneBy`, `findOneOrFail`, `findOneByOrFail`, `count`, `countBy`, `exists`, `existsBy` with `select` (an object), `where` (an object or an array of them; on a relation, a find operator compares its join column), `order` (`'ASC'`/`'DESC'`/`1`/`-1` or `{ direction, nulls }`), `skip`, `take`, and the operators `In`, `Not`, `IsNull`, `LessThan`, `LessThanOrEqual`, `MoreThan`, `MoreThanOrEqual`, `Like`, `ILike`, `Between`, `Equal`, `And`, `Or` (the SQL is TypeORM's, without joins; rows become instances of the entity class as TypeORM hydrates them; `EntityNotFoundError`, `EntityPropertyNotFoundError` and `TypeORMError` texts are exact). Writes (M13 T3): `create()` and `create(plain)` (an instance of the entity class as `new` makes it, with the fields `useDefineForClassFields` defines, then the plain object's columns), `merge(entity, ...plains)`, `save(entity)` of one entity or plain object (the row loaded by its primary key, the changed columns compared as TypeORM compares them, then `INSERT ... RETURNING` of generated, default and date columns or `UPDATE` of the changed columns with `CURRENT_TIMESTAMP` for the update date column, between `START TRANSACTION` and `COMMIT`, `ROLLBACK` on failure; nullable columns left `undefined` become `null` and the returned values are merged into the same object), `insert(values)` (`InsertResult`), `update(criteria, values)` (`UpdateResult`, `undefined` values left out) and `delete(criteria)` (`DeleteResult`) with an id, an array of ids or an object of columns (values or find operators) as criteria; values written as TypeORM's `preparePersistentValue()` makes them (`design:type` Boolean columns as `1`/`0`, json as `JSON.stringify()`, a `Date` of a `date` column as its local date). Query builders (M13 T4): `repository.createQueryBuilder(alias?)` (the alias defaults to the class name) and on it `select()`/`addSelect()` (strings and arrays of strings, with an alias), `where()`/`andWhere()`/`orWhere()` with condition strings and their parameters, `setParameter()`/`setParameters()`, `innerJoin()`/`leftJoin('alias.relation', 'joined', condition?, parameters?)` of the main alias's many-to-one, one-to-many and one-to-one relations, `orderBy()`/`addOrderBy()` (with `NULLS FIRST`/`LAST`, or an object), `skip()`/`take()` (with joins TypeORM's two queries: the page's distinct primary keys over the query as a subquery, then the rows of those entities), `limit()`/`offset()`, `getMany()`, `getOne()`, `getCount()`, `getManyAndCount()` (the count skipped when the page tells the total, as `lazyCount()` does), `getRawMany()`, `getRawOne()`; `insert().values(object or array).orIgnore().execute()` (`InsertResult`, generated values merged into the value objects by row, `ON CONFLICT DO NOTHING`), `update(Entity?, values?).set(values).where(...).execute()` (`UpdateResult`) and `delete().where(...).execute()` (`DeleteResult`). The SQL is TypeORM's: property names become `"alias"."column"` as its `replacePropertyNamesForTheWholeQuery()` regular expression finds them, `:name` becomes `$n` in the order of appearance (a name used again gets its number again) and `:...list` one parameter per element; `TypeORMError` texts (parameter keys, order directions, numeric inputs, unknown aliases and relations, empty write criteria) and `EntityPropertyNotFoundError`/`UpdateValuesMissingError` are exact. Written in the call: another `type`, `synchronize`/`logging`/`autoLoadEntities` other than `false`, `entities` entries that are no entity classes (glob paths, schemas), `ssl`, `extra`, `name`, any other option, `useClass`/`useExisting`, `dataSourceFactory`, `extraProviders`, `forFeature()`/`@InjectRepository()` of anything but an entity class (custom repositories) or with a data source name, `@InjectDataSource(name)`, a second `forRoot[Async]()`, the other exports of typeorm (`EntityManager`, `Raw`, `Any`, ...), the other methods of the query builders (`leftJoinAndSelect`, `innerJoinAndSelect`, `groupBy`, `having`, `setLock`, `from`, `into`, `orUpdate`, `returning`, `getQuery`, `stream`, ...) and functions (subqueries, `Brackets` factories) or spreads as their arguments and the other repository methods (`upsert`, `softDelete`, `restore`, `remove`, `increment`, `preload`, ...) are NU0010, as are `migrationsRun` other than a boolean, `migrations` entries that are paths (TypeORM reads them relative to the working directory), `join(__dirname, ...)` in an ECMAScript module (no `__dirname`) or with a glob using braces or brackets, migration files that export anything else, and migration classes whose `up()` does anything else (parameters, other calls, conditions) or that have other fields with values, a constructor, static members or a base class, and so is, on an entity class, anything else: methods, accessors, a constructor, static members, a base class, other decorators (class-transformer's, class-validator's) and options (`eager`, `lazy`, `select`, `array`, `enum`, `transformer`, `referencedColumnName`, ...), other column types, `@DeleteDateColumn`, `@VersionColumn`, `@ManyToMany`, `@RelationId`, a column whose type TypeORM cannot guess, an entity without a primary column, relations to an entity with a composite primary key; what a factory returns is checked when the data source is created ([Known differences](#known-differences)) |
 | `@nestjs/observe` | `>=0.3.30 <0.4.0` | nothing it sends: it is reproduced unconnected | `export const { ObserveModule, ObserveInstrument } = createObserveModule();` without options, once, at the top level of a file; `ObserveModule.forRoot(options)` once, with `appKey` and `appSecret` the placeholders `'YOUR_APP_KEY'` and `'YOUR_APP_SECRET'` (literal, or the fallback of `process.env.NAME ?? ...` or `\|\|`), a string `serviceId` and a boolean `enabled`; `instrument: ObserveInstrument` in `NestFactory.create()` |
 | `@prisma/client` (M14) | `7.10.1` exactly (`prisma` and the generated client too: its `clientVersion` 7.10.1 and engine hash `d1b3f37`) | `@prisma/adapter-pg` 7.10.1 exactly, `pg` `>=8.21.0 <9.0.0` (loaded by the adapter): the binary compiles each query with Prisma's own query compiler (the `query-compiler` crate of prisma-engines at `d1b3f37`, the engine the generated client ships as WASM) and runs the plan on its own Postgres client as adapter-pg does | The prisma-client-js generator's client (`node_modules/.prisma/client`, read from its `config`: schema, runtime data model and parameterization schema), datasource `postgresql`, no preview features. A class of the application that extends `PrismaClient` with `super({ adapter: new PrismaPg(options) })` (options: a connection string, or `connectionString`, `host`, `port`, `user`, `password`, `database` and `max`; node-pg's defaults and `PG*` variables fill what is missing), one instance of it; `$connect()` and `$disconnect()` on it (no statement: Prisma 7 connects lazily; the pool is created by the first query and ended by `$disconnect()`); and `await <client>.<model>.<action>(args)` on an instance of that class (an injected dependency or `this`) for `findUnique`, `findUniqueOrThrow`, `findFirst`, `findFirstOrThrow`, `findMany`, `count` (with or without `select`), `aggregate` (`_count`, `_avg`, `_sum`, `_min`, `_max`) and `groupBy` (`by`, the aggregates, `where`, `orderBy`), with `where` (scalar filters: `equals`, `in`, `notIn`, `not`, `lt`, `lte`, `gt`, `gte`, `contains`, `startsWith`, `endsWith`, `mode: 'insensitive'`, `AND`, `OR`, `NOT`; relation filters: `some`, `none`, `every`, `is`, `isNot`, a to-one relation's own filter and `null`), `select`, `include` and `omit` (relations to-one and to-many at any depth, each with its own `where`, `orderBy`, `take`, `skip`, `cursor`, `distinct`, `select`/`include`; `_count` with `select` of relations, a relation's `where`, or `true`), `orderBy` (a relation's field too), `cursor`, `distinct`, `take` (negative too) and `skip`; String, Int, Float, Boolean, DateTime (a `Date`), Json, enums, nulls, Decimal (Prisma's decimal.js `Decimal`: `JSON.stringify` and string conversion) and Bytes (a `Uint8Array`: `JSON.stringify`, `length`, indices). Writes: `create`, `createMany` (`skipDuplicates`), `createManyAndReturn`, `update`, `updateMany`, `updateManyAndReturn`, `upsert`, `delete` and `deleteMany`, with nested writes (`create`, `createMany`, `connect`, `connectOrCreate`, `disconnect`, `set`, `upsert`, `update`, `delete` of relations) and `increment`/`decrement`/`multiply`/`divide`/`set`, the client's internal transaction around them and its value generators (`now()`, `@updatedAt`, `uuid()`, `cuid()`). Errors: `e instanceof Prisma.PrismaClientKnownRequestError` with `e.code`, `e.meta`, `e.clientVersion` and `e.name`. Raw SQL: `$queryRaw`/`$executeRaw` as a tag or of a `Prisma.sql` value, `$queryRawUnsafe`/`$executeRawUnsafe`, `Prisma.sql`, `Prisma.join`, `Prisma.raw`. Interactive transactions: `$transaction(callback, options)` awaited or returned where it is called, the callback an arrow function written there (`async` or not, at most one parameter) that the binary calls with the transaction's client `tx` as Prisma does: `BEGIN` (and `SET TRANSACTION ISOLATION LEVEL ...` for `isolationLevel`) on one pooled connection, the callback's queries, raw SQL and nested writes on `tx` there (also in methods of the application it is passed to, parameters typed `Prisma.TransactionClient`), `COMMIT` and the callback's result, or `ROLLBACK` and its error (an `HttpException` thrown inside answers its status); `maxWait` (2 s) and `timeout` (5 s) as Prisma's timers, P2028 when they pass ([Known differences](#known-differences)). Relations run as Prisma's plans do: one statement per level, the children of a level at once (`Promise.all`), so with a pool of several connections the statements land on the connections in Node's order. The arguments are serialized and parameterized as the client does (`serializeJsonQuery`, `parameterizeQuery`), so the SQL and its parameters are Prisma's. Written in the code: other `PrismaClient` options (`log`, `errorFormat`, `omit`, `transactionOptions`, ...), another adapter, a second argument of `new PrismaPg()`, a `PrismaClient` used directly (not through a class that extends it), the other `$` methods (`$extends`, `$on`, ...), `$transaction([...])` (the array form), `$transaction()` on `tx` (a nested transaction), a `$transaction()` callback that is no arrow function written there, that assigns a variable of the enclosing function or reads one the method assigns again (the callback runs on a copy of them), a `$transaction()` neither awaited nor returned, the other actions, a query that is neither awaited where it is called nor returned by an async function (Prisma runs a query only when its promise is awaited), spread or more arguments, other generated client versions, the `prisma-client` (TypeScript) generator, and Prisma 6 and older; what the arguments hold is checked when the query runs ([Known differences](#known-differences)) |
-| `@nestjs/schedule` (M17) | `>=12.0.0 <13.0.0` | `cron` 4.4.0 exactly (every 12.x release pins it), `luxon` `>=3.7.0 <4.0.0` (loaded by cron, which takes `~3.7.0`); the zones come from the IANA database jiff-tzdb bundles, the release of the oracle Node's ICU (2026e) ([why](architecture.md#nestjsschedule-m17)) | `ScheduleModule.forRoot(options?)` in a module's `imports`, with the literal options `cronJobs`, `intervals` and `timeouts`; on methods of providers and controllers, `@Cron(expression, options?)` with a constant expression (a string, `CronExpression.X`, a `const`, folded templates and arithmetic) and the constant options `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay` and `unrefTimeout`, `@Interval([name,] ms)` and `@Timeout([name,] ms)` with constants; `doesExist`, `getCronJob` (and the job's `start`, `stop`, `lastDate`, `fireOnTick`), `getCronJobs`, `deleteCronJob`, `getIntervals`, `getTimeouts`, `deleteInterval` and `deleteTimeout` of an injected `SchedulerRegistry`, on the jobs the decorators declare ([below](#nestjsschedule-and-nestjsthrottler-m17)) |
+| `@nestjs/schedule` (M17) | `>=12.0.0 <13.0.0` | `cron` 4.4.0 exactly (every 12.x release pins it; since M17b 4.4.1 and 4.4.2 too, which an override can put under it), `luxon` `>=3.7.0 <4.0.0` (loaded by cron, which takes `~3.7.0`); the zones come from the IANA database jiff-tzdb bundles, the release of the oracle Node's ICU (2026e) ([why](architecture.md#nestjsschedule-m17)) | `ScheduleModule.forRoot(options?)` in a module's `imports`, with the literal options `cronJobs`, `intervals` and `timeouts`; on methods of providers and controllers, `@Cron(expression, options?)` with a constant expression (a string, `CronExpression.X`, a `const`, folded templates and arithmetic) and the constant options `name`, `timeZone`, `utcOffset`, `waitForCompletion`, `disabled`, `threshold`, `initialDelay` and `unrefTimeout`, `@Interval([name,] ms)` and `@Timeout([name,] ms)` with constants; `doesExist`, `getCronJob` (and the job's `start`, `stop`, `lastDate`, `fireOnTick`), `getCronJobs`, `deleteCronJob`, `getIntervals`, `getTimeouts`, `deleteInterval` and `deleteTimeout` of an injected `SchedulerRegistry`, on the jobs the decorators declare ([below](#nestjsschedule-and-nestjsthrottler-m17)); since M17b `addCronJob`, `addInterval`, `addTimeout`, `getInterval`, `getTimeout` on run-time entries and `@Cron()`'s expression and `timeZone` from `process.env` |
+| `cron` (M17b) | `4.4.0`, `4.4.1`, `4.4.2` exactly | `luxon` `>=3.7.0 <4.0.0` (the copy cron loads; only its `DateTime`s) | `new CronJob(...)`, `CronJob.from({ ... })`, `new CronTime(...)`, a job's and a time's methods, the six `DateTime` methods ([below](#cron-luxon-and-jobs-made-at-run-time-m17b)) |
 | `@nestjs/throttler` (M17) | `>=6.6.0 <7.0.0` (6.6.0 is the first release that accepts Nest 12) | nothing else: its guard, the in-memory `ThrottlerStorageService` and `normalizeIp` are reproduced for the installed release | `ThrottlerModule.forRoot(options)` (a list of throttlers, or `{ throttlers, setHeaders, errorMessage, ipv6SubnetPrefix }` with a string `errorMessage`) and `ThrottlerModule.forRootAsync({ imports, inject, useFactory })`, each throttler's `name`, `ttl`, `limit`, `blockDuration` and `setHeaders`, the in-memory storage; `ThrottlerGuard` as `APP_GUARD` (`useClass`), in `@UseGuards()`, and as the base of an application class that overrides `canActivate` (`super.canActivate(context)`), `getTracker` (`super.getTracker(req)`), `generateKey`, `shouldSkip`, `throwThrottlingException` (`super.` too) or `getErrorMessage`; `@Throttle({ name: { limit, ttl, blockDuration } })` and `@SkipThrottle(obj?)` on controllers and handlers with constant values (`seconds()` to `weeks()` too); `ThrottlerException` thrown, caught and tested with `instanceof` ([below](#nestjsschedule-and-nestjsthrottler-m17)) |
 
 An option value is a literal (string, number, boolean, `null`, `undefined`), an array or
@@ -1846,6 +1906,8 @@ the probes and the `floor` job install instead:
 | `@nestjs/schedule` 12.0.2 (M17) | a cron job's `initialDelay` timer starts the job even when another job has replaced it under its name since | yes | NU0010 at `initialDelay` (`FIXED_IN.scheduleInitialDelay`) |
 | `@nestjs/schedule` 12.0.3 (M17) | `beforeApplicationShutdown` does not wait for a running `waitForCompletion` tick (the process exits without it); a job named `__proto__` | yes (`difftest/apps/schedule-shutdown`) | NU0010 at the option and the name (`FIXED_IN.scheduleWaitForCompletion`); `schedule-jobs` and `schedule-shutdown` are refused at 12.0.0 |
 | `@nestjs/schedule` 12.0.4 (M17) | a class that is also provided through `useExisting` registers its jobs twice (an unnamed job runs twice, a named one fails the start with "already exists") | yes | NU0010 at the alias (`FIXED_IN.scheduleAliasedJobs`) |
+| `cron` 4.4.1 (M17b) | a job scheduled after a repeated (fall-back) hour also runs in it: New York `0 0 2 * * *` from 2026-10-31T06:00Z is `01:00-05:00` before, `02:00-05:00` from 4.4.1 (128 of 350,400 generated cases differ from 4.4.0) | yes (an application's own cron, or an override under `@nestjs/schedule`) | reproduced per job (`MODELLED_IN.cronRepeatedHour`, the runtime's `CronRelease.repeated_hour_fix`) |
+| `cron` 4.4.2 (M17b) | daily jobs fire twice at a southern spring-forward jump: Sydney `0 30 2 * * *` from 2026-10-02T18:00Z is `03:30+11:00` before, `03:00+11:00` in 4.4.2 (32 of the cases differ from 4.4.1) | yes (bookorbit overrides `@nestjs/schedule`'s cron to 4.4.2) | reproduced per job (`MODELLED_IN.cronSouthernJump`, `CronRelease.southern_jump_fix`); `difftest/apps/schedule-cron-442` |
 | `@nestjs/throttler` 6.7.0 (M17) | the default tracker is `req.ip` as it is; from 6.7.0 `normalizeIp()` (IPv4-mapped IPv6 as IPv4, other IPv6 masked to `ipv6SubnetPrefix`, /64 by default), and from 6.8.0 NAT64 `64:ff9b::/96` as IPv4 | yes | modelled: the installed release decides (`MODELLED_IN.throttlerTracker`; `throttler` has IPv6, mapped, NAT64 and zone cases) |
 | `@nestjs/throttler` 6.7.1 (M17) | `limit`, `ttl` and `blockDuration` are used as they are, with `\|\|` fallbacks (a `0` falls back to the module's value); from 6.7.1 `toNumber()` and `??`. Also: an empty throttler list logs a warning | yes | NU0010 for a value that is not a positive number (`FIXED_IN.throttlerNumbers`); an empty list is refused at every release |
 | `@nestjs/throttler` 6.8.0 (M17) | an expired block is lifted after the hit is recorded (before it from 6.8.0: differs for `limit: 0` only); `skipIf` is not awaited; an `ignoreUserAgents` expression's `lastIndex` is not reset | `limit: 0` only from 6.7.1 on | modelled (`MODELLED_IN.throttlerBlockOrder`); `skipIf` and `ignoreUserAgents` are refused at every release |
@@ -2165,24 +2227,21 @@ message: an invalid expression, zone or UTC offset, both `timeZone` and `utcOffs
 date that never comes. Located NU0010s besides those: two jobs of one kind under one name
 (Nest's `... with the given name (x) already exists`), two schedule decorators on one
 method, an option that is not a constant or not one of cron's, `ScheduleModule.forRoot()`
-at the top level of a file or with options that are not literals, `forRootAsync()`, and
-the forms that come with M17b: importing `cron` (`new CronJob()`, `CronJob.from()`,
-`CronTime`), `addCronJob()`, `addInterval()` and `addTimeout()` of `SchedulerRegistry`,
-`getInterval()`/`getTimeout()` (Node's `Timeout` objects) and a job's `nextDate()`/
-`nextDates()` (luxon `DateTime`s). With `difftest/apps/schedule` changed for the purpose
-(at `8edcd0e`):
+at the top level of a file or with options that are not literals, and `forRootAsync()`.
+Until M17b, importing `cron`, `addCronJob()`, `addInterval()`, `addTimeout()`,
+`getInterval()`/`getTimeout()` and a job's `nextDate()`/`nextDates()` were refused too;
+what M17b accepts and still refuses is [below](#cron-luxon-and-jobs-made-at-run-time-m17b).
+With `difftest/apps/schedule` changed for the purpose (at `8edcd0e`):
 
 ```
-error[NU0010]: `addTimeout()` of `SchedulerRegistry` (@nestjs/schedule) is not supported yet
-  --> src/jobs.controller.ts:31:19
-   = help: nest-ultrafast supports `doesExist()`, `getCronJob()`, `getCronJobs()`, `deleteCronJob()`, `getIntervals()`, `getTimeouts()`, `deleteInterval()`, `deleteTimeout()` of `SchedulerRegistry`
 error[NU0010]: `@Cron("0 0 30 2 *")` fails when Nest mounts the job, which ends its start: CronError: Something went wrong. No execution date was found in the next 8 years. ...
   --> src/jobs.service.ts:28:9
 error[NU0010]: `@Cron("* * * * *")` fails when Nest mounts the job, which ends its start: CronError: Invalid timezone.
   --> src/jobs.service.ts:31:9
 ```
 
-(the `help` of the two `@Cron()` lines, the package's, left out). A zone ICU knows but
+(the `help` of the two `@Cron()` lines, the package's, left out; the `addTimeout()` line this
+run also printed is gone since M17b). A zone ICU knows but
 the bundled IANA database lacks (`PST`, `SystemV/*`, `+09:00`), or a process zone (`TZ`,
 `/etc/localtime`) that is not exactly a bundled name, cannot be checked at build for a job
 without `timeZone`: the binary refuses it when it mounts the job, and the start fails
@@ -2213,6 +2272,88 @@ error[NU0010]: `storage` replaces ThrottlerModule's in-memory `ThrottlerStorageS
   --> src/app.module.ts:13:61
 error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls with the `ExecutionContext`; override `shouldSkip()` in a class that extends `ThrottlerGuard`
   --> src/app.module.ts:13:81
+```
+
+### cron, luxon and jobs made at run time (M17b)
+
+On `main`, to be released in 0.14.0. An application's own `import { CronJob, CronTime }
+from 'cron'` is the package `cron` (`frontend/lib/packages/cron.mjs`), accepted at exactly
+4.4.0, 4.4.1 and 4.4.2 (decision D2 of M17b: the three patch releases that differ only around
+DST changes, reproduced by two switches; [architecture.md](architecture.md#cron-releases-and-jobs-made-at-run-time-m17b)).
+`@nestjs/schedule`'s own cron is checked against the same three. The luxon `DateTime`s cron
+returns are the package `luxon` (`luxon.mjs`), read through `@types/luxon`'s declarations, but
+luxon is not an application package: its functions are refused. Located refusals, each at
+the argument or call, with the exact text:
+
+- another cron release: `` cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2 ``
+  (at the import's first use);
+- `` `onComplete` of `new CronJob()` is not supported yet: write `null` or `undefined` there,
+  or leave it out `` (also `context` and `errorHandler`, also of `CronJob.from()`: cron would
+  call them, and `errorHandler` would replace cron's own error line);
+- `` a command as `onTick` of `new CronJob()` (cron spawns it as a child process) is not
+  supported ``;
+- `` the time of `new CronJob()` must be a cron expression (a string) here: a `Date` or luxon
+  `DateTime` (a job that runs once) is not supported yet ``;
+- an `onTick` that is not an arrow function written there:
+  `` `onTick` of `new CronJob()` must be an arrow function written here ... ``, and the rules
+  of functions that run later ([NU0004](#timer-globals-and-functions-that-run-later-m17b));
+- `CronJob.from()` with anything but an object literal of `key: value` properties, an
+  option cron does not read (`` `x` is not an option of `CronJob.from()` (it reads ...) ``),
+  one given twice, or without `cronTime` or `onTick`;
+- `` `toFormat()` of `DateTime` (luxon) is not supported yet `` (any method but `toISO()`,
+  `toJSDate()`, `toMillis()`, `valueOf()`, `toJSON()` and `toString()`), and `` arguments of
+  `toISO()` of `DateTime` (luxon) are not supported yet ``;
+- `` a `CronTime` of cron used as a number or a string is not supported `` (cron's
+  `toString()`/`toJSON()` of a time is not ported), `` `cronTime` of `CronJob` (cron) is not
+  supported yet `` and `` `validateCronExpression()` of `CronTime` (cron) is not supported yet ``;
+- luxon's own functions (`DateTime.now()`, `DateTime.fromISO()`, `fromJSDate()`, ...):
+  `` `fromJSDate()` of `DateTime` (luxon) is not supported yet ``.
+
+What only the running process shows answers as cron does: its errors (`You can't specify both
+timeZone and utcOffset`, `Invalid timezone.`, `ERROR: You specified an invalid date.`, the
+eight-year text with `DateTime.local().toISO()`) are thrown with cron's text; a zone ICU knows
+and the bundled database lacks is refused there (`Thrown::unsupported`: a 500 and a log line
+in a request); printing a `DateTime` (`util.inspect`) is refused. `SchedulerRegistry.addCronJob()`,
+`addInterval()` and `addTimeout()` take the run-time objects (the `Timeout` of
+`setInterval()`/`setTimeout()` itself, so `getInterval()` returns the same object), and a
+second entry under one name throws Nest's `Cron Job with the given name (a) already exists.
+Ignored.` (a 500 with the `ExceptionsHandler` line, as in Nest).
+
+**Decorator arguments from the environment** (M17b): `@Cron()`'s expression and `timeZone`
+may be `process.env.NAME ?? 'text'` or `process.env.NAME || 'text'` (also
+`process.env['NAME']`), in place or through module-level `const`s, read when the job is
+mounted. Exact because application code cannot assign `process.env` and the binary's view of
+it changes only when `@nestjs/config` loads its files, before any application code. Refused
+(NU0010, located): next to `@nestjs/config` (`` the expression of `@Cron()` reads
+`process.env.NU_EXPR` where the class is defined: whether @nestjs/config has loaded the env
+files by then depends on the order Node loads the files in, which is not reproduced yet; read
+the variable in a job made at run time ... ``); a binding not initialized when the decorator
+runs (`` `X` is not initialized yet when this decorator runs ...: Node throws a
+`ReferenceError` there ``, or `` `X` is `undefined` when this decorator runs: its file is still
+loading (a circular import) ``); a fallback that is not a constant string (`` the value of
+`process.env.NU_Y ?? ...` without the variable must be a constant string here ``); and any
+other computed argument, `process.env.X!` included (it may be `undefined`), with the
+`is not a literal` message, which now lists the two forms. `name`, `utcOffset`, `@Interval()`
+and `@Timeout()` stay constants only. `job.stop()` and `job.fireOnTick()` of cron's `CronJob`
+may stand alone as statements (their promises never reject); every other promise left alone
+stays refused (fire-and-forget promises are a candidate for M17c).
+
+A known gap, not refused yet (found in M17b, older than it): `import 'dotenv/config'` or a
+top-level `dotenv.config()` in a file other than the bootstrap is neither refused nor run
+(`handler.mjs` refuses `dotenv.config()` in the bootstrap only), so what dotenv would load is
+missing from the binary's `process.env` unless `@nestjs/config` loads the same file; module-level
+reads, these decorator arguments among them, can then differ from Node
+([known differences](#known-differences)). The fix is a check that treats dotenv as
+`@nestjs/config` is treated here and in `checkLoadOrder`.
+
+For a copy of `difftest/apps/schedule-dynamic` with a probe controller added (at `5216f6b`,
+help lines left out):
+
+```
+error[NU0010]: `onComplete` of `new CronJob()` is not supported yet: write `null` or `undefined` there, or leave it out
+  --> src/probe.controller.ts:11:54
+error[NU0010]: `toFormat()` of `DateTime` (luxon) is not supported yet
+  --> src/probe.controller.ts:17:53
 ```
 
 ## NU0011: no lowering yet
@@ -3238,3 +3379,67 @@ the source code does not show it:
   changed in `@nestjs/core` 12.1.0 (an invalid provider) and 12.3.0 (an undefined module
   entry) are reported in the newest wording at every release: the application fails to
   start under each, and only the message differs.
+
+- **cron's `[Cron] error in callback` lines have no V8 frames** (M17b). What the `onTick` of a
+  job made at run time throws, or the promise of an `async` one rejects with, cron 4.4 catches
+  and prints itself, `console.error('[Cron] error in callback', error)`: the error as
+  `util.inspect` prints it, V8's frames included, never through Nest's logger (@nestjs/schedule
+  wraps only the decorator jobs; the registry's `fireOnTick` wrapper never fires, since cron's
+  promise never rejects). The binary writes the same lines without the frames, for the
+  application's errors, `HttpException`s and the errors of ported packages, and the job goes on
+  in both. `difftest/schedule.mjs` masks only the frames (the `schedule-dynamic` errors
+  scenario). cron's missed-deadline warnings depend on the load for these jobs too (above).
+
+- **An error that escapes a timer callback: the same exit, a shorter report** (M17b,
+  decision D3). A synchronous throw from a `setTimeout()`/`setInterval()` callback, or a
+  rejection of an `async` one, is an uncaught exception: both processes end with status 1,
+  the synchronous one at once (no microtask and no later timer runs), the async one once the
+  microtask queue is empty (Node's `processPromiseRejections`). Node prints
+  `<file>:<line>`, the source line and a caret above the error, V8's frames below it and
+  `Node.js v<version>` last; the binary prints the error as `util.inspect` shows it
+  (`Error: boom`, an `HttpException` with its property block) and nothing around it. An
+  error whose text nest-ultrafast does not reproduce (a V8 `TypeError`) gets the binary's own
+  line instead: `nest-ultrafast: a timer callback threw <report>: an uncaught exception, which
+  ends the process with status 1`. `difftest/schedule.mjs`'s `ends` scenarios compare the exit
+  and the rest of stderr with Node's source block, frame lines and `Node.js` line left out.
+  Not probed: such an exception while the bootstrap still runs (a timer of an awaited
+  `onModuleInit` delay) records the exit and stops the microtasks, but DI code already on the
+  main thread is not unwound.
+
+- **Timer warnings follow Node 26 and are written when the timer is made** (M17b). A delay
+  outside 1 to 2³¹−1 or `NaN` becomes 1 as in Node, with Node 26's
+  `(node:<pid>) TimeoutOverflowWarning: <n> does not fit into a 32-bit signed integer.` every
+  time and `TimeoutNegativeWarning`/`TimeoutNaNWarning` once per process (the first warning
+  adds Node's `--trace-warnings` hint); Node 22 prints only the overflow warning. Node writes
+  them on the next tick, the binary when the timer is made: the order changes only when other
+  stderr output comes in between. A timer counts from the moment it is made, where Node
+  starts from the event loop's cached time of the current callback: timing only, the order of
+  timers made in one callback is the same.
+
+- **An environment value cron rejects when Nest mounts a job** (M17b). For an `@Cron()`
+  expression or `timeZone` read from `process.env` ([above](#cron-luxon-and-jobs-made-at-run-time-m17b)),
+  a value cron rejects (`61 * * * * *`, `Mars/Olympus`, `''`, `0 0 0 30 2 *`, probed by hand)
+  ends the start with status 1 on both sides; Node prints the uncaught `CronError` with its
+  source line, caret and frames, the binary `nest-ultrafast:
+  SchedulerOrchestrator.onApplicationBootstrap() threw Error: <cron's message>` (in an
+  `initialDelay` timer, the timer crash above). A zone only ICU knows (`PST`) read so is
+  refused when the job is mounted (status 1, the M17 message) where Node runs the job. No
+  `startup.mjs` scenario covers this yet.
+
+- **A legacy time zone name the machine's zoneinfo lacks** (found on CI in M17b, run
+  50960792275). With `TZ` set to a legacy link name (`CET`, `EST`, `ROK`, `PRC`, `W-SU`, ...)
+  on a host whose zoneinfo has no file for it (Ubuntu 24.04 without `tzdata-legacy`), Node
+  computes local time in UTC while ICU still canonicalizes the name, so a job without
+  `timeZone` fires at other instants and cron's eight-year error carries a UTC date; the binary
+  always uses its bundled database, as Node does on a host that has the file.
+  `tests/cron.rs` (`default_zone_is_icu_s`) compares only the names the host has a file for
+  and prints how many it skipped (none on macOS).
+
+- **A known gap: dotenv outside the bootstrap is neither refused nor run** (pre-existing,
+  found in M17b). `import 'dotenv/config'` or a top-level `dotenv.config()` in a file other
+  than the bootstrap is not refused, and the binary does not run it; what dotenv would put
+  into `process.env` is then missing there unless `@nestjs/config` loads the same file. Reads
+  of those variables can differ from Node: module-level values, and since M17b `@Cron()`
+  arguments read from the environment. Unlike every entry above this is a silent difference,
+  against the standing rule; the fix (refuse such reads as next to `@nestjs/config`, or run
+  dotenv's load at the right moment) is on the roadmap.

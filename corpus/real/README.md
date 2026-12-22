@@ -219,7 +219,14 @@ package that nest-ultrafast does not reproduce as a blocker of that app.
 
 ## Results
 
-**No real app builds yet: 0 of 42.** This measurement is at nest-ultrafast `a68bfa5` (M16's
+**No real app builds yet: 0 of 42.** The latest measurement is at nest-ultrafast `ffb3f35`
+(M17b, on `main`, to be released in 0.14.0), on 2026-12-22 with Node.js v26.13.0
+(`/opt/homebrew/bin/node`) on darwin arm64 (Apple M5, 32 GB), a full cached run of 4.7 minutes
+on a clean tree: 11,237 diagnostics in the 42 apps, 21 apps reach their modules, and none gets
+past the frontend; its tables are generated below and what changed is in "M17b" below. M17
+(`8edcd0e`) and M18 (`3f9733b`) were measured the same way; their numbers are on the site's
+verification page. The prose that follows describes the M16
+measurement, whose structure still holds. That measurement is at nest-ultrafast `a68bfa5` (M16's
 last build commit: e-invoice-eu's Nest layer, i.e. the 12.5.0 floors, Swagger setup at build
 time, ExceptionsZone, multer and its config and logger forms; see "M16" below), on 2026-12-17
 at 15:39 KST (`results.json` records the UTC date, 2026-12-17) with Node.js v26.13.0
@@ -233,6 +240,43 @@ from the frontend itself: `app.get(X)` in `main.ts` of a provider Nest would not
 (bloom-backend, uhq-panel-os). So none was built in
 engine or native mode, and none was compared with real Nest (the three apps that start
 without services, e-invoice-eu, lemuria and wikidocs, do not pass the check either).
+
+### M17b (jobs made at run time, Node's timer globals): before → after
+
+Before: `results.json` at `40bf871` (measured at `3f9733b`, M18). After: two full cached runs on
+clean trees with Node.js v26.13.0, the cache unchanged against `40bf871`'s file for all 42 apps
+(versions, commit, own TypeScript, `install.cached`): `d20265c` (M17b's last build commit,
+4.5 minutes, committed at `a20c5d3`) and `ffb3f35` (4.7 minutes, committed at `5216f6b`), which
+also finds the timer globals where `@types/node` 25 and 26 declare them. `analyze.mjs`'s
+`BASELINE` is `40bf871`; `cron` joined `SUPPORTED`, luxon did not: all five apps that import
+luxon (immich, abc-user-feedback, corvo-nfse, bloom-backend, orderrestro) call luxon's own
+functions, which stay refused, and listing it would drop those blockers from the tables.
+
+**Diagnostics: 11,282 → 11,243 → 11,237; 0 of 42 build; 21 → 21 reach their modules.** At
+`d20265c`, paired by file and line: 91 sites went (81 cleared, 10 re-reported on the same line)
+and 42 surfaced. The timer-global sites the scope report counted with the same classifier (98,
+11 apps, siftgate 44) are all cleared or refused precisely after `ffb3f35`; four apps on
+`@types/node` 26.6 had kept 18 of them generic at `d20265c` (idenplane 10, ever-traduora 4,
+mdm-api 3, bloom-backend 1), and `ffb3f35` cleared 16 and re-reported 2 as the `void` behind
+them (with idenplane's two `setImmediate()` calls re-worded): 11,243 → 11,237. Per app:
+
+| App | before → after | what changed |
+| --- | ---: | --- |
+| siftgate | 2,135 → 2,122 | 43 timer sites cleared, 1 re-reported as its `void`; 30 surfaced behind them (17 other calls, 9 `void p`, 4 promises left alone) |
+| uhq-panel-os | 545 → 534 | 13 timer sites, the `cron` import, `existingJob.stop()` and `@Cron(REFRESH_CRON)` cleared; 3 re-reported (`process.exit()`, a `void`), 5 surfaced (fire-and-forget promises, the installed Prisma 5.22.0's version refusal) |
+| scrape-dojo | 217 → 209 | 8 timer sites cleared |
+| shipkeep | 999 → 997 | 4 timer sites cleared, 2 surfaced |
+| bookorbit | 19 → 17 | its 2 `cron` imports (4.4.2) cleared, as the scope estimated |
+| idenplane | 1,863 → 1,860 | timer sites cleared at `ffb3f35`; 4 unawaited promises and 3 `void` surfaced |
+| ever-traduora | 609 → 607 | 4 timer sites at `ffb3f35`, 2 of them re-reported as their `void` |
+| mdm-api | 183 → 182 | 3 timer sites in `main.ts` at `ffb3f35`; `Logger.flush()`/`attachBuffer()` surfaced |
+| drive-server-wip, orderrestro, dx-desk | 1,222 → 1,221, 1,701 → 1,700, 128 → 127 | 3, 2 and 2 timer sites cleared; 2, 1 and 1 other refusals surfaced |
+| pwa-rss-reader | 14 → 14 | `addInterval()` cleared; its `() => void this.refresh()` is refused instead |
+| bloom-backend | 348 → 348 | 1 timer site cleared and an unawaited promise surfaced; its 5 `@Cron(..., { timeZone: reportingTimezone })` now refused with the `@nestjs/config` load-order message, a `luxon` `fromJSDate()` re-worded |
+
+What surfaced most is the promise left alone (`void p`, a promise not awaited): fire-and-forget
+promises, which the owner left to M17c. The 39 nestjs/nest samples: 12 pass `check` at
+`d20265c`, the same 12 as in 0.13.0 (none makes jobs at run time or calls the timer globals).
 
 ### M16 (e-invoice-eu's Nest layer): before → after
 

@@ -937,8 +937,9 @@ Two consequences are recorded, not hidden:
 ### Timers
 
 Since IR v9 the core translates `new Promise((resolve) => setTimeout(resolve, ms))` (the
-20-cache sample's delay) and nothing else of `setTimeout` or `new Promise`
-(`crates/nest-ultrafast-runtime/src/js/timers.rs`). The delay follows Node's rules
+20-cache sample's delay) and, until M17b, nothing else of `setTimeout` or `new Promise`
+(`crates/nest-ultrafast-runtime/src/js/timers.rs`; the timer globals with callbacks since
+M17b, [below](#nodes-timer-globals-m17b)). The delay follows Node's rules
 (`after * 1`; anything outside 1 to 2^31 - 1 is 1 ms), due timers fire in expiry order
 and then creation order, and each fired timer is one event-loop callback: a driver
 thread takes the realm lock, resolves the promise and drains the microtask queue. A
@@ -951,7 +952,7 @@ ran.
 Since M17 the same module has **callback timers** for package support:
 `setTimeout(callback, ms)`, `setInterval(callback, ms)`, `clearTimeout()`/`clearInterval()`
 and `unref()`, which @nestjs/schedule's jobs run on ([below](#nestjsschedule-m17)).
-Application code still cannot call them (only the promise form above). They follow
+Until M17b application code could not call them (only the promise form above). They follow
 `lib/internal/timers.js` too: an interval is due again `repeat` after the moment its list
 was processed, its id stays the same (so clearing it inside its own callback stops it),
 an `unref()`ed timer keeps nothing waiting, and a callback runs under no request (its
@@ -962,9 +963,70 @@ the wrong times next to Node.
 
 A promise is never left unobserved: the frontend only lets promises be awaited,
 returned or combined, so a rejection always has a handler, as in the Node app (which
-would otherwise crash). A handler promise that is still pending after the queue ran dry
+would otherwise crash). Two exceptions since M17b keep that true: cron's `job.stop()` and
+`job.fireOnTick()` may stand alone because their promises never reject, and the promise an
+`async` timer callback returns is watched by the runtime, which ends the process as Node
+does when it rejects (below). A handler promise that is still pending after the queue ran dry
 cannot be built from the supported subset; the dispatcher would answer it with a logged
 500.
+
+### Node's timer globals (M17b)
+
+`setTimeout(callback, ms)`, `setInterval(callback, ms)`, `clearTimeout()`, `clearInterval()`
+and the `Timeout` they return are built-ins of the core (IR 32 / LIR 27, no new op). The
+frontend resolves the globals by their declaration, not their name (`builtins.mjs`
+`isTimersGlobal`: `@types/node` up to 24.x declares them in `declare module "timers" {
+global { ... } }`, 25.x and 26.x in the top-level `declare global` of
+`web-globals/timers.d.ts`; an application's own `function setTimeout` stays application
+code), and `handler.mjs` `timerCall` compiles the callback with the existing
+`functionValue` (next section) into an IR `builtin` call whose argument is a `function`:
+lowering, the VM and native codegen already had `Op::Function` and `Op::Builtin`.
+
+The runtime's `Timeout` (`js/timers.rs`) keeps Node 26's state and changes it at the same
+steps as `lib/timers.js`: `_onTimeout`, `_idleTimeout` (-1 once unenrolled), `_repeat`,
+`[kRefed]` and `_destroyed`, unenrolled by a clear, re-inserted by `refresh()`
+(`insertGuarded`), fired by `listOnTimeout` (an interval re-armed `repeat` after the list's
+`now`; a fired timeout destroyed but keeping its callback, so `refresh()` runs it again;
+cleared inside its callback, dropped). `hasRef()` stays what `ref()`/`unref()` last set, also
+after a clear or a fire (probed on Node 22.24.0 and 26.15.0). Keep-alive counts a queued
+`Timeout` only while it is ref'd. The delay is coerced as Node 26's `Timeout` constructor
+does, with its three warnings.
+
+A throw from a timer callback is an uncaught exception (decision D3 of M17b: refusing a
+callback that can throw is undecidable). A synchronous one is printed at once and ends the
+process (`boot::exit(1)`; no microtask and no later timer runs); the promise of an `async`
+callback is watched (`promise::unhandled`) and reported once the microtask queue is empty,
+Node's `processPromiseRejections`. `boot::exit` also signals a `watch` channel: the server's
+accept loop returns the status at once (no hooks, no close, as Node exits on the spot), and a
+statement-form bootstrap re-checks `exiting()` after the server stopped. What is printed is
+Node's report without its source block and frames ([diagnostics.md](diagnostics.md#known-differences)).
+
+### Functions that outlive their call (M17b)
+
+M14 made an arrow function a value for Prisma's `$transaction` (below, *Function values
+passed to package code*); M17b gives the same values to the timers and to cron's jobs, which
+call them long after the function that made them returned. A function value runs on a copy
+of the variables it reads, taken when it is made: the VM runs each call on a copy of the
+slots, native code a `move` closure over copies. That is exactly what JavaScript shows when
+the copied variables never change after the function is made, so the frontend allows a
+function value to read only variables its enclosing function never assigns again
+(constants, parameters, `for...of` constants, whose binding is per iteration in V8 too) and
+to assign none of them; `this` and its fields are shared, as in V8 (`this.count += 1` in a
+callback is seen by the next request). M17b adds one rule the snapshot needs: a variable the
+function reads before its own declaration has a value (`const t = setInterval(() =>
+clearInterval(t), 100)`, daily-hot-api's `task.job === job`), or one declared after the
+function is made, is refused (`handler.mjs` `capturedTooEarly`), since the copy
+would hold nothing where V8 reads the variable when the function runs; the message says to
+keep the value in a field instead.
+
+Rejected: **boxed shared slots** for captured variables, exact JavaScript sharing, but a
+change of the VM's and the native code's frame model across every closure kind, for one
+corpus site (daily-hot-api) that a field already expresses; **a new op** for stored
+callbacks, when `Op::Function` already carried a closure in both backends; **refusing every
+callback that touches a local**, which would have refused most of the 98 corpus timer sites
+(they read `this`, parameters and loop constants). Still refused: a function value passed
+through the application's data or called as a property (`task.run()`), callbacks given as a
+name or a local function `const`, and `setTimeout` arguments after the delay.
 
 ## The language subset (M10)
 
@@ -1818,8 +1880,81 @@ Rejected:
 - **Running cron's JavaScript** in an embedded engine (the `engine-js` spike comes after
   M17): the long-term goal is everything in Rust, and the port is about 1,800 lines (`cron.rs`, `zone.rs`, `job.rs`, `mod.rs`).
 - **Jobs made at run time** (`new CronJob()`, `addCronJob()`, `addInterval()`,
-  `addTimeout()`, `nextDate()`'s luxon `DateTime`) in this milestone: they need cron's and
-  luxon's objects as application values; M17b (owner decision), refused meanwhile.
+  `addTimeout()`, `nextDate()`'s luxon `DateTime`) in M17: they needed cron's and luxon's
+  objects as application values; they came with M17b (owner decision, next section).
+
+### cron releases and jobs made at run time (M17b)
+
+M17b's scope report found the dynamic API in 8 real apps (50 static sites) but only 4
+visible diagnostics, and the owner chose it together with Node's timer globals (decision D1,
+2026-12-22), which share its machinery. The layers:
+
+- **Frontend.** The package registry gained `newables` (`new X(...)`), `statics`
+  (`X.from(...)`) and getter `properties` on `objects`. `packages/cron.mjs` (specifier `cron`)
+  reads `new CronJob(...)` positionally and `CronJob.from({ ... })` by name, compiles `onTick`
+  as a function value (above, *Functions that outlive their call*) and refuses `onComplete`,
+  `context` and `errorHandler` other than `null`/`undefined`, a command as `onTick` and a
+  `Date`/`DateTime` time; each object is the package call `cron.job`, `cron.from` or
+  `cron.time` whose first two arguments are the installed release's switches.
+  `packages/luxon.mjs` describes the `DateTime` object (six methods) through `@types/luxon`'s
+  declarations; luxon itself is not an application package. `schedule.mjs` lifts the refusal of
+  `import ... from 'cron'` and accepts `addCronJob`/`addInterval`/`addTimeout` and
+  `getInterval`/`getTimeout`.
+- **Release switches.** cron 4.4.0, 4.4.1 and 4.4.2 differ only in `time.js`'s DST fix-ups
+  (4.4.1: a job after a repeated hour no longer also runs in it; 4.4.2: no double daily run at
+  a southern spring-forward jump; 128 and 32 of 350,400 generated cases). `versions.mjs` lists
+  them as `MODELLED_IN.cronRepeatedHour` and `cronSouthernJump`, and `cronReleaseOf(dir)`
+  computes them from the cron copy each job's code loads; the runtime's `CronRelease {
+  repeated_hour_fix, southern_jump_fix }` travels with each `CronTime`, never in the
+  process-wide `releases` record, because one application can load two copies (bookorbit's
+  override puts 4.4.2 under `@nestjs/schedule`, and an application's own cron can differ from
+  schedule's). Decorator jobs carry it in LIR `schedule::Kind::Cron.release`.
+- **Runtime.** `job.rs` constructs `CronJob`/`CronTime` as cron does (its constructor order of
+  errors; an `onTick` throw printed by cron's own `console.error('[Cron] error in callback',
+  e)`), `datetime.rs` is the luxon subset (`toISO` writes `Z` only for a fixed zero offset; a
+  zoneless `CronTime` uses ICU's name of `TZ`, which renames 148 bundled ids), and
+  `js/node.rs` holds a `DateTime` as an immutable value with its ISO text and time value
+  computed when it is made (`toJSON`, templates and `+` read them). The registry stores the
+  `Timeout` object itself (so `getInterval()` returns it) and cancels it through
+  `timers::clear`; run-time entries stop at shutdown in Nest's order. The engine maps the
+  LIR release into `.with_release(...)`; `--native` turns the `schedule` feature on for an app
+  whose only schedule use is `cron.*`.
+- **Decorator arguments from the environment.** LIR `schedule::Text` is `Constant(String)` or
+  `Env(EnvText)`, untagged so constants serialize as before; the runtime reads the variable
+  when the orchestrator mounts the job and builds the time with `CronTime::new` (so a value
+  cron rejects fails the start as in Node). Package runtime code cannot reach
+  `Program.scope` (the engine's VM and the native `static SCOPE` are not visible from
+  `packages/*`), so the build passes a description of the read, not a scope slot. Exact only
+  because application code cannot assign `process.env`; next to `@nestjs/config`, whose files
+  load partway through Node's file loading, the forms are refused.
+
+Rejected:
+
+- **The whole cron 4.x major** (16 releases): 4.2.0 rewrote `time.js` (225 changed lines) and
+  luxon floats `~3.5` to `~3.7` across them; the owner chose the exact list (decision D2),
+  older releases refused with the version message.
+- **A version number the runtime compares**, or the switches in the process-wide `releases`
+  record: the first repeats M18's rejected design, the second cannot describe two cron copies
+  in one application.
+- **All of luxon, or luxon as an application package.** cron's results need six methods; the
+  five corpus apps that import luxon call its own parsers and formatters (`DateTime.fromISO`,
+  `fromJSDate`, `fromFormat`, `now`), a second library port with locale formatting. Listing
+  luxon as supported would also hide those apps' blockers in the corpus tables.
+- **A plain `Date` instead of a `DateTime`**: it has no `toISO()`, and its ISO text is always
+  UTC where luxon writes the job's offset.
+- **cron's and luxon's JavaScript in an embedded engine**: the engine-js spike comes after
+  M17b, and the goal stays everything in Rust.
+
+The proof: `tests/cron.rs` runs the port against the three cron copies in Node (the root's
+cron 4.4.0 and the npm aliases `cron-4.4.1` and `cron-4.4.2` in the root `package.json`, a
+missing copy failing the test): the M17 cases against 4.4.0, the DST cases and a grid of 12
+zones, 10 expressions and every 6 hours of 2026 (175,200 cases) against each copy with its own
+switches and with the others' (which must differ), 31 constructions under five `TZ`s, about
+2,000 `DateTime`s in four process zones and every bundled zone's ICU name; with the switches
+broken, 1,208 and 244 cases of 4.4.1 and 4.4.2 differ. `difftest/apps/schedule-dynamic` (18
+cases) and `schedule-cron-442` (3, its own cron 4.4.2) compare the HTTP answers, and two
+`difftest/schedule.mjs` scenarios the `[Cron] error in callback` lines and the registry at
+`SIGTERM`.
 
 ### @nestjs/throttler (M17)
 
@@ -2384,7 +2519,10 @@ What makes a range safe rather than hopeful is the daily drift workflow
 ([`.github/workflows/drift.yml`](../.github/workflows/drift.yml), which runs
 [`scripts/ci/drift.mjs`](../scripts/ci/drift.mjs); [difftest.md](difftest.md#ci)): it
 reads the ranges from the registries below, installs the newest in-range version of
-everything with no lockfile, and runs `nest-ultrafast check` on every difftest app and
+everything with no lockfile (each single range becomes an npm override; a list of exact
+releases does not: since M17b the root's own `cron` follows the release the newest in-range
+`@nestjs/schedule` pins, `paired()`, as npm pairs them for an application, and luxon's row
+is read from the copy cron loads, `LOADED_BY`), and runs `nest-ultrafast check` on every difftest app and
 the difftest in both modes, plus `cargo test -p nest-ultrafast-runtime --test
 serve_static --test config --test jwt --test file_type --test file_type_inflate --test
 cron`, the tests that compare the runtime's ports of npm code (send's helpers, mime-types'
@@ -2517,7 +2655,7 @@ prefix as written (`'api'` against `'/api'`), which the lowering normalizes, so 
 `@nestjs/platform-express` 12.0.1: core and the adapter at 12.0.0 declare `@nestjs/*` ^11
 peers and install only with `--legacy-peer-deps`, which would change how npm resolves every
 other peer in the job (decision D2), and 12.0.1's JavaScript is 12.0.0's. It pins
-`express` 5.2.1 too, since `drift.mjs` turns each range into an npm override and would
+`express` 5.2.1 too, since `drift.mjs` turns each single range into an npm override and would
 otherwise put express 5.3.0 under the adapter 12.0.1. Two applications are left out by
 name below a release (`LEFT_OUT`): `params-uuid`, whose `ParseUUIDPipe` options the older
 types lack, and `caught-errors`, one of whose requests is refused at run time
@@ -2570,9 +2708,10 @@ loads it itself, not through dotenv). Per dependency, the choice and why:
 | `@prisma/client` `7.10.1` exact (M14) | `prisma`, the generated client, `@prisma/adapter-pg` | `7.10.1` exact (client: `clientVersion` 7.10.1, `engineVersion` `d1b3f37`) | exact: the binary links the query compiler of one engine hash and ports the TypeScript of one client release (serialization, parameterization, interpreter, adapter, data mapper), and each Prisma release ships its own engine hash, whose plans may differ ([above](#prisma-7-m14)) |
 | | `pg` (loaded by the adapter) | `>=8.21.0 <9.0.0` | as for TypeORM: the same node-pg client |
 | `@nestjs/observe` `>=0.3.30 <0.4.0` | nothing it sends | | reproduced unconnected; `difftest/observe.mjs` compares the notice texts and trace-id rules, and `nest-new.yml` scaffolds with the newest `@nestjs/cli` 12.x daily |
-| `@nestjs/schedule` `>=12.0.0 <13.0.0` (M17) | `cron` | `4.4.0`, exact | every 12.x release declares `"cron": "4.4.0"` exactly, so the pin costs nothing; the runtime ports cron's parser, its error texts and its next-instant search, which a cron release may change for inputs no difftest has. A later @nestjs/schedule that moves it fails the build at `ScheduleModule.forRoot()` and the drift workflow that day |
+| `@nestjs/schedule` `>=12.0.0 <13.0.0` (M17) | `cron` | `4.4.0`, exact; since M17b `4.4.0`, `4.4.1` or `4.4.2` | every 12.x release declares `"cron": "4.4.0"` exactly; the runtime ports cron's parser, its error texts and its next-instant search, which a cron release may change for inputs no difftest has. M17b accepts the two later patch releases, which differ only in DST fix-ups, as two switches per job (an override can put them under @nestjs/schedule). A later @nestjs/schedule that moves its pin outside the three fails the build at `ScheduleModule.forRoot()` and the drift workflow that day |
 | | `luxon` (loaded by cron) | `>=3.7.0 <4.0.0` | range: cron 4.4.0 takes `~3.7.0`, and 3.7.0 to 3.7.2 differ only in luxon's `VERSION` string; `tests/cron.rs` compares the port with the installed luxon (the drift workflow runs it against the newest) |
 | | the tz database (not npm) | jiff-tzdb `=0.1.9` (2026e) | the release of the oracle Node's ICU (`process.versions.tz`, asserted by `tests/cron.rs`): a newer one changes offsets Node does not have yet. A Node release with new tz data means moving the pin |
+| `cron` `4.4.0`, `4.4.1` or `4.4.2`, exact (M17b; the application's own import) | `luxon` (loaded by cron) | `>=3.7.0 <4.0.0` | the same three releases and switches as under @nestjs/schedule; another 4.x is refused with the version message naming them (decision D2). Only cron's `DateTime`s are reproduced; luxon's own functions are refused |
 | `@nestjs/throttler` `>=6.6.0 <7.0.0` (M17) | nothing | | 6.6.0 is the first release whose peers accept Nest 12; the guard, the storage and `normalizeIp` are reproduced per installed release (`FIXED_IN`, `MODELLED_IN`) |
 
 The translator checks a package module call's `package.version` from the IR against the
@@ -3007,23 +3146,23 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 70 apps match real Nest in engine
-mode (4847/4847 cases at `5a21bc4`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 73 apps match real Nest in engine
+mode (4877/4877 cases at `d20265c`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
 the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
-startup scenarios, the 11 runs of the application's `Logger` lines and the 3 scheduler
+startup scenarios, the 11 runs of the application's `Logger` lines and the 9 scheduler
 scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, `difftest/schedule.mjs`,
 engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
 same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-`check` passes for 12 at `3f9733b` (M18): those 8, `11-swagger` and `19-auth-jwt`
+`check` passes for 12 at `d20265c` (M17b, as at `3f9733b`): those 8, `11-swagger` and `19-auth-jwt`
 (since M16), whose copies match in the difftest, `29-file-upload` (since M16b,
 unchanged), and `27-scheduling` (since M17), whose copy matches in `difftest/schedule.mjs`;
 the sample corpus was not run again.
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
-in the frontend, 21 of them in their modules, measured at `3f9733b` (after M18)
+in the frontend, 21 of them in their modules, measured at `ffb3f35` (M17b)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
 `NU0011` remains for what LIR cannot express, in both modes: an arrow function used as
 a value, a callback that is not an arrow function, a call of a method that takes an
@@ -3035,11 +3174,17 @@ layers, tested on hand-written IR.
 
 ### Numbers
 
-The engine binary is 13,626,096 B at `40bf871` (M18), against 13,558,496 B at `b5f812d`
-(0.12.0), so +67,600 B (0.5%) for Nest core from 12.0.0 (the `releases` switches, the
-older releases' Logger, 404 and exception paths, and content-type 1.0.5's port); each a
-clean `cargo build --release --locked -p nest-ultrafast-engine` into an empty target
-directory, Apple M5, rustc 1.98.1, 2026-12-22. Prisma's query compiler, the file-type
+The engine binary is 13,743,920 B at `5216f6b` (M17b, on `main`), against 13,626,096 B at
+`40bf871` (M18, 0.13.0's code), so +117,824 B (0.86%) for jobs made at run time and Node's
+timer globals (33,584 B of it for the timers' `Timeout` state and crash path, measured at
+`1fc0517`; the rest for cron's constructor, release switches, the luxon `DateTime` subset and
+the registry's run-time entries; more than the scope report's estimate of under 100 KB, with
+no new crate and the Rust version still 1.89); each a clean
+`cargo build --release --locked -p nest-ultrafast-engine` into an empty target directory,
+Apple M5, rustc 1.98.1, 2026-12-22 (the M17b build took 67 s). M18 had added 67,600 B
+(0.5%) to 13,558,496 B at `b5f812d` (0.12.0) for Nest core from 12.0.0 (the `releases`
+switches, the older releases' Logger, 404 and exception paths, and content-type 1.0.5's
+port). Prisma's query compiler, the file-type
 detector and cron's zone data are included ([file-type](#file-type-m16b)); M17 measured
 13,558,512 B at `8edcd0e` (before the version bump), up 569,072 B from 12,989,440 B at
 `fa56d18` (0.11.1's code) for @nestjs/schedule and @nestjs/throttler, and M16b
@@ -3290,7 +3435,7 @@ http://127.0.0.1:4875/`.
 ## Why an IR boundary
 
 The frontend and the translator meet at a versioned JSON document (`irVersion`, currently
-30; what each version added:
+32; what each version added:
 [history/milestones.md](history/milestones.md#ir-versions)). On the Rust side it is
 defined in `crates/nest-ultrafast-translate/src/ir.rs` with
 `deny_unknown_fields`.
