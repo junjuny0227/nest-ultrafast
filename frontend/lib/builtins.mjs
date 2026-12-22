@@ -389,12 +389,17 @@ function isNodeTypes(declaration) {
 const NODE_MODULES = new Set(['crypto']);
 
 /**
- * Whether `declaration` is a global function of @types/node's `timers` module
- * (`setTimeout`, `clearInterval`, `setImmediate`, ...: `declare module "timers" { global {
- * function setTimeout(...) } }`), which the global name calls.
+ * Whether `declaration` is one of Node's timer globals (`setTimeout`, `clearInterval`,
+ * `setImmediate`, ...), which the global name calls. @types/node declares them in a
+ * `global` block of the `timers` module up to 24.x (`declare module "timers" { global {
+ * function setTimeout(...) } }`), and since 25.x in the top-level `declare global { ... }`
+ * of `web-globals/timers.d.ts` (a module file, so not inside any `declare module`).
  */
 function isTimersGlobal(declaration, moduleName) {
-  return moduleName === 'timers' && ts.isModuleBlock(declaration.parent) && ts.isModuleDeclaration(declaration.parent.parent) && declaration.parent.parent.name.text === 'global';
+  const block = declaration.parent;
+  if (!ts.isModuleBlock(block) || !ts.isModuleDeclaration(block.parent) || block.parent.name.text !== 'global') return false;
+  if (moduleName === 'timers') return true;
+  return moduleName === null && ts.isSourceFile(block.parent.parent) && block.parent.parent.fileName.split('\\').join('/').endsWith('/node_modules/@types/node/web-globals/timers.d.ts');
 }
 
 /**

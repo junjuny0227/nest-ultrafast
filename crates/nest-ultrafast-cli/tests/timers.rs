@@ -5,7 +5,10 @@
 //! These need Node.js and `npm install` at the repository root (for TypeScript and the
 //! `@nestjs/*` and `@types/node` declarations).
 
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const TSCONFIG: &str = include_str!("fixtures/unsupported-create-options/tsconfig.json");
 const MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nvoid bootstrap();\n";
@@ -13,6 +16,16 @@ const MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport { AppMod
 /// `nest-ultrafast check` of an app whose `app.module.ts` is `module` (with `lib` in the
 /// tsconfig's `compilerOptions` when given): success and stderr.
 fn check(name: &str, module: &str, lib: Option<&str>) -> (bool, String) {
+    check_with(name, module, lib, |_| {})
+}
+
+/// [`check`], with `prepare` run on the app's directory before the check.
+fn check_with(
+    name: &str,
+    module: &str,
+    lib: Option<&str>,
+    prepare: impl Fn(&Path),
+) -> (bool, String) {
     let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&app);
     let tsconfig = match lib {
@@ -32,6 +45,7 @@ fn check(name: &str, module: &str, lib: Option<&str>) -> (bool, String) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    prepare(&app);
     let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
         .args(["check", "--app", app.to_str().unwrap()])
         .output()
@@ -65,7 +79,18 @@ fn line_of(index: usize) -> usize {
 /// Each `(route, message, column)`: a diagnostic containing `message` at route `route`'s
 /// body line, column `column`.
 fn refused(name: &str, routes: &[&str], lib: Option<&str>, expected: &[(usize, &str, usize)]) {
-    let (ok, stderr) = check(name, &module(routes), lib);
+    refused_with(name, routes, lib, |_| {}, expected);
+}
+
+/// [`refused`], with `prepare` run on the app's directory before the check.
+fn refused_with(
+    name: &str,
+    routes: &[&str],
+    lib: Option<&str>,
+    prepare: impl Fn(&Path),
+    expected: &[(usize, &str, usize)],
+) {
+    let (ok, stderr) = check_with(name, &module(routes), lib, prepare);
     assert!(!ok, "{name} was accepted:\n{stderr}");
     for (route, message, column) in expected {
         let at = format!("src/app.module.ts:{}:{column}", line_of(*route));
@@ -80,14 +105,16 @@ fn refused(name: &str, routes: &[&str], lib: Option<&str>, expected: &[(usize, &
     }
 }
 
+/// Routes with the timer forms nest-ultrafast reproduces.
+const SUPPORTED: [&str; 3] = [
+    "const t = setTimeout(() => {}, 10); t.unref(); t.ref(); t.refresh(); clearTimeout(t); return t.hasRef();",
+    "const i = setInterval(async () => { await Promise.resolve(1); }, 10); i.close(); clearInterval(i); return 1;",
+    "for (const n of [1, 2]) { setTimeout((x) => { console.log(n, typeof x); }); } return setTimeout(() => {}).unref().hasRef();",
+];
+
 #[test]
 fn the_supported_forms_check() {
-    let routes = [
-        "const t = setTimeout(() => {}, 10); t.unref(); t.ref(); t.refresh(); clearTimeout(t); return t.hasRef();",
-        "const i = setInterval(async () => { await Promise.resolve(1); }, 10); i.close(); clearInterval(i); return 1;",
-        "for (const n of [1, 2]) { setTimeout((x) => { console.log(n, typeof x); }); } return setTimeout(() => {}).unref().hasRef();",
-    ];
-    let (ok, stderr) = check("timers-supported", &module(&routes), None);
+    let (ok, stderr) = check("timers-supported", &module(&SUPPORTED), None);
     assert!(ok, "{stderr}");
 }
 
@@ -204,5 +231,106 @@ fn a_string_callback_of_the_dom_s_set_timeout_is_refused() {
             "a string as the callback of `setTimeout()` is not supported: Node refuses it with `ERR_INVALID_ARG_TYPE`",
             16,
         )],
+    );
+}
+
+/// A copy of directory `from` at `to`.
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// Lays @types/node 26's timer declarations over a copy of the repository's own
+/// @types/node in `app`'s `node_modules` (which `"types": ["node"]` resolves first).
+/// Since 25.x the timer globals are declared in the top-level `declare global { ... }` of
+/// `web-globals/timers.d.ts`, no longer in `declare module "timers" { global { ... } }`.
+/// The three files in `fixtures/types-node-26` are 26.6.12's as published (MIT, its
+/// LICENSE beside them).
+fn types_node_26(app: &Path) {
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let types = app.join("node_modules/@types/node");
+    copy_dir(&manifest.join("../../node_modules/@types/node"), &types);
+    for file in [
+        "timers.d.ts",
+        "timers/promises.d.ts",
+        "web-globals/timers.d.ts",
+    ] {
+        std::fs::create_dir_all(types.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(
+            manifest.join("tests/fixtures/types-node-26").join(file),
+            types.join(file),
+        )
+        .unwrap();
+    }
+    let index = types.join("index.d.ts");
+    let text = std::fs::read_to_string(&index).unwrap();
+    let reference = "/// <reference path=\"web-globals/timers.d.ts\" />\n";
+    if !text.contains(reference) {
+        std::fs::write(&index, format!("{reference}{text}")).unwrap();
+    }
+    let timers = std::fs::read_to_string(types.join("timers.d.ts")).unwrap();
+    assert!(
+        !timers.contains("function setTimeout"),
+        "timers.d.ts still declares the globals"
+    );
+}
+
+#[test]
+fn the_supported_forms_check_where_types_node_26_declares_the_timers() {
+    let (ok, stderr) = check_with(
+        "timers-types26-supported",
+        &module(&SUPPORTED),
+        None,
+        types_node_26,
+    );
+    assert!(ok, "{stderr}");
+}
+
+#[test]
+fn the_refusals_stay_where_types_node_26_declares_the_timers() {
+    refused_with(
+        "timers-types26-refused",
+        &[
+            "setTimeout(() => {}, 10, 'x'); return 1;",
+            "setInterval(this.tick, 10); return 1;",
+            "setImmediate(() => {}); return 1;",
+            "const t = setTimeout(() => {}, 10); return +t;",
+            "const t = setTimeout(() => {}, 10); console.log(t); return 1;",
+            "const t = setTimeout(() => { clearTimeout(t); }, 10); return 1;",
+        ],
+        None,
+        types_node_26,
+        &[
+            (
+                0,
+                "arguments of `setTimeout()` after the delay (passed on to the callback) are not supported yet",
+                30,
+            ),
+            (
+                1,
+                "the callback of `setInterval()` must be an arrow function written here",
+                17,
+            ),
+            (2, "`setImmediate()` is not supported yet", 5),
+            (
+                3,
+                "a `Timeout` used as a number or a string is not supported",
+                49,
+            ),
+            (4, "printing a `Timeout` is not supported", 53),
+            (
+                5,
+                "`t` is read by a function made while its own declaration is computed",
+                47,
+            ),
+        ],
     );
 }
