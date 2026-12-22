@@ -5,7 +5,10 @@
 //! These need Node.js and `npm install` at the repository root (for TypeScript, the
 //! `@nestjs/*` type declarations, @nestjs/config, dotenv and dotenv-expand).
 
-use std::{path::PathBuf, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const TSCONFIG: &str = include_str!("fixtures/unsupported-create-options/tsconfig.json");
 const MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nvoid bootstrap();\n";
@@ -37,6 +40,11 @@ fn check_files(name: &str, files: &[(&str, &str)]) -> (bool, String) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
+    check_dir(&app)
+}
+
+/// `nest-ultrafast check` of the app in `app`: success and stderr.
+fn check_dir(app: &Path) -> (bool, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
         .args(["check", "--app", app.to_str().unwrap()])
         .output()
@@ -51,6 +59,11 @@ fn check_files(name: &str, files: &[(&str, &str)]) -> (bool, String) {
 /// ends with [`TAIL`], and is at the second (`src/<file>:line:column`).
 fn refused(name: &str, files: &[(&str, &str)], expected: &[(&str, &str)]) {
     let (ok, stderr) = check_files(name, files);
+    assert_refused(name, ok, &stderr, expected);
+}
+
+/// [`refused`] of a check's result.
+fn assert_refused(name: &str, ok: bool, stderr: &str, expected: &[(&str, &str)]) {
     assert!(!ok, "{name} was accepted:\n{stderr}");
     for (message, at) in expected {
         let found = stderr.lines().enumerate().any(|(i, line)| {
@@ -370,15 +383,21 @@ fn the_relatives_of_dotenv_are_refused() {
         ],
         &[
             (
-                &format!("`import 'dotenv-expand/config'` is not supported yet: {LOADS_WHEN} dotenv-expand; "),
+                &format!(
+                    "`import 'dotenv-expand/config'` is not supported yet: {LOADS_WHEN} dotenv-expand; "
+                ),
                 "src/app.module.ts:1:1",
             ),
             (
-                &format!("`import 'dotenv-flow/config'` is not supported yet: {LOADS_WHEN} dotenv-flow; "),
+                &format!(
+                    "`import 'dotenv-flow/config'` is not supported yet: {LOADS_WHEN} dotenv-flow; "
+                ),
                 "src/app.module.ts:2:1",
             ),
             (
-                &format!("`import '@dotenvx/dotenvx/config'` is not supported yet: {LOADS_WHEN} @dotenvx/dotenvx; "),
+                &format!(
+                    "`import '@dotenvx/dotenvx/config'` is not supported yet: {LOADS_WHEN} @dotenvx/dotenvx; "
+                ),
                 "src/app.module.ts:3:1",
             ),
             (
@@ -394,7 +413,9 @@ fn the_relatives_of_dotenv_are_refused() {
                 "src/app.module.ts:10:1",
             ),
             (
-                &format!("`dotenvx()` (`config()` of @dotenvx/dotenvx) is not supported yet: {relative} @dotenvx/dotenvx; "),
+                &format!(
+                    "`dotenvx()` (`config()` of @dotenvx/dotenvx) is not supported yet: {relative} @dotenvx/dotenvx; "
+                ),
                 "src/app.module.ts:11:1",
             ),
             (
@@ -402,5 +423,51 @@ fn the_relatives_of_dotenv_are_refused() {
                 "src/app.module.ts:12:1",
             ),
         ],
+    );
+}
+
+#[test]
+fn loads_in_a_file_typeorm_loads_through_the_migrations_glob_are_refused() {
+    // difftest/apps/orm-typeorm-migrate, whose `migrations` glob matches a file no import
+    // reaches: TypeORM loads it in Node when the data source initializes.
+    let from =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../difftest/apps/orm-typeorm-migrate");
+    let app = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("env-files-migrations");
+    let _ = std::fs::remove_dir_all(&app);
+    for file in [
+        "nest-cli.json",
+        "package.json",
+        "tsconfig.json",
+        "tsconfig.build.json",
+        "src/app.module.ts",
+        "src/config/database.ts",
+        "src/init.migration.ts",
+        "src/item.entity.ts",
+        "src/items.controller.ts",
+        "src/main.ts",
+        "src/migrations/1700000000001-AddPrice.ts",
+        "src/migrations/1700000000002-ItemIndex.ts",
+    ] {
+        std::fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
+        std::fs::copy(from.join(file), app.join(file)).unwrap();
+    }
+    let (ok, stderr) = check_dir(&app);
+    assert!(ok, "{stderr}");
+    let migration = app.join("src/migrations/1700000000002-ItemIndex.ts");
+    let text = std::fs::read_to_string(&migration).unwrap();
+    std::fs::write(
+        &migration,
+        format!("import {{ config }} from 'dotenv';\n\nconfig({{ quiet: true }});\n{text}"),
+    )
+    .unwrap();
+    let (ok, stderr) = check_dir(&app);
+    assert_refused(
+        "env-files-migrations",
+        ok,
+        &stderr,
+        &[(
+            &format!("`config()` is not supported yet: {LOADS}"),
+            "src/migrations/1700000000002-ItemIndex.ts:3:1",
+        )],
     );
 }

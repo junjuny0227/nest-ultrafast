@@ -4759,12 +4759,22 @@ function envFileLoader(checker, node) {
   return { pkg, what, shown: (text, call) => (local === name ? `\`${text}\`` : `\`${text}\` (\`${name}${call}\` of ${pkg})`) };
 }
 
+/** The files a package loads in Node at run time (TypeORM's migrations glob), per program. */
+const packageLoads = new WeakMap();
+
+/** Records that a package loads `file` when the application runs in Node ([`checkEnvFileLoads`]). */
+export function loadedByPackage(program, file) {
+  if (!packageLoads.has(program)) packageLoads.set(program, new Set());
+  packageLoads.get(program).add(file);
+}
+
 /**
  * Every load of env files in the application's code that Node runs (the files it loads
- * through the entry file's imports), with dotenv or its relatives, at the top level of a
- * file or inside functions and classes: NU0006, located (the binary does not run them,
- * so `process.env` would differ). Runs after the code is compiled: a call the compiler
- * refused already ([`startupRefusal`]) is reported once.
+ * through the entry file's imports, and those a package loads, TypeORM's migrations
+ * glob), with dotenv or its relatives, at the top level of a file or inside functions
+ * and classes: NU0006, located (the binary does not run them, so `process.env` would
+ * differ). Runs after the code is compiled: a call the compiler refused already
+ * ([`startupRefusal`]) is reported once.
  */
 export function checkEnvFileLoads(project, bag) {
   const { program, checker } = project;
@@ -4773,7 +4783,7 @@ export function checkEnvFileLoads(project, bag) {
   const reported = new Set(bag.items.map((d) => key(d.code, d.file, d.line, d.column, d.message)));
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile || program.isSourceFileFromExternalLibrary(file) || file.fileName.split(path.sep).join('/').includes('/node_modules/')) continue;
-    if (loads && !loads.bodyStart.has(file)) continue;
+    if (loads && !loads.bodyStart.has(file) && !packageLoads.get(program)?.has(file)) continue;
     const visit = (node) => {
       // Types, and the names an import or export binds (their uses are what run).
       if (ts.isTypeNode(node) || ts.isImportClause(node) || ts.isImportSpecifier(node) || ts.isExportSpecifier(node) || ts.isNamespaceImport(node)) return;

@@ -29,7 +29,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { compileExpression } from '../handler.mjs';
+import { compileExpression, loadedByPackage } from '../handler.mjs';
 import { resolveSymbol } from '../symbols.mjs';
 import { packageDirOf, readVersion } from '../versions.mjs';
 import { Problem, literal, objectEntries, unwrap } from './values.mjs';
@@ -820,6 +820,8 @@ function globMigrations(project, call) {
   const migrations = [];
   for (const file of program.getSourceFiles()) {
     if (file.isDeclarationFile || file.fileName.includes('/node_modules/') || !pattern.test(outputOf(program, file))) continue;
+    // TypeORM loads the file in Node (handler.mjs `checkEnvFileLoads` reads its imports).
+    loadedByPackage(program, file);
     for (const statement of file.statements) {
       const exported = (ts.getModifiers(statement) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
       if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || (ts.isImportDeclaration(statement)) || (ts.isExportDeclaration(statement) && statement.isTypeOnly)) continue;
