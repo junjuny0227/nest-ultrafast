@@ -867,7 +867,7 @@ nest-ultrafast runs one handler for a failed start, whichever call failed``.
 
 ### Timer globals and functions that run later (M17b)
 
-On `main`, to be released in 0.14.0. `setTimeout()`, `setInterval()`, `clearTimeout()` and
+Since 0.14.0. `setTimeout()`, `setInterval()`, `clearTimeout()` and
 `clearInterval()` of Node are built-ins found by their declaration (`builtins.mjs`
 `isTimersGlobal`: `@types/node`'s `declare module "timers" { global { ... } }` up to 24.x,
 the top-level `declare global` of `web-globals/timers.d.ts` from 25.x, and lib.dom's), and
@@ -2282,7 +2282,7 @@ error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls w
 
 ### cron, luxon and jobs made at run time (M17b)
 
-On `main`, to be released in 0.14.0. An application's own `import { CronJob, CronTime }
+Since 0.14.0. An application's own `import { CronJob, CronTime }
 from 'cron'` is the package `cron` (`frontend/lib/packages/cron.mjs`), accepted at exactly
 4.4.0, 4.4.1 and 4.4.2 (decision D2 of M17b: the three patch releases that differ only around
 DST changes, reproduced by two switches; [architecture.md](architecture.md#cron-releases-and-jobs-made-at-run-time-m17b)).

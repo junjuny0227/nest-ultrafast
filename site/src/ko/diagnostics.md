@@ -384,7 +384,7 @@ error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls w
   --> src/app.module.ts:13:81
 ```
 
-실행 중에 만드는 작업과 Node의 타이머(M17b, `main`)의 경우: 컨트롤러 하나를 더한 차등 테스트 앱 `schedule-dynamic`의 사본(`onComplete`인 함수, luxon의 `toFormat()`, 타이머 지연 시간 뒤의 인자, 대입되는 중인 변수를 거쳐 스스로를 clear하는 interval)을 `5216f6b`에서 실행한 것이며, help 줄은 뺐습니다. 다른 cron 릴리스는 `cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`로 거부합니다.
+실행 중에 만드는 작업과 Node의 타이머(M17b, 0.14.0부터)의 경우: 컨트롤러 하나를 더한 차등 테스트 앱 `schedule-dynamic`의 사본(`onComplete`인 함수, luxon의 `toFormat()`, 타이머 지연 시간 뒤의 인자, 대입되는 중인 변수를 거쳐 스스로를 clear하는 interval)을 `5216f6b`에서 실행한 것이며, help 줄은 뺐습니다. 다른 cron 릴리스는 `cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`로 거부합니다.
 
 ```txt
 error[NU0010]: `onComplete` of `new CronJob()` is not supported yet: write `null` or `undefined` there, or leave it out
@@ -456,7 +456,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.13.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.14.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | 필드 | 채우는 곳 |

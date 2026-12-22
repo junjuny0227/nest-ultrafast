@@ -34,7 +34,7 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.13.0** is on npm
+`--native` compiles the app with cargo instead, from a checkout. Version **0.14.0** is on npm
 (0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
 0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
 upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
@@ -42,9 +42,11 @@ adds a prefilled issue link to each unsupported diagnostic ([reporting](https://
 adds M17, `@nestjs/schedule` and `@nestjs/throttler` ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17)).
 0.13.0 adds M18: Nest core accepted from 12.0.0, each release's differences reproduced like
 the installed release or refused naming both releases, file uploads below 12.5.0 refused
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m18)). On `main`, to be
-released in 0.14.0, M17b adds `@nestjs/schedule`'s jobs made at run time with the app's own
-`cron` 4.4.0, 4.4.1 or 4.4.2, and Node's `setTimeout()`/`setInterval()` with closures
+([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m18)). 0.14.0 adds
+M17b: `@nestjs/schedule`'s jobs made at run time (`new CronJob()`, `CronJob.from()`,
+`SchedulerRegistry`'s adds, gets and deletes, `nextDate()`) with the app's own `cron` 4.4.0,
+4.4.1 or 4.4.2, and Node's timer globals (`setTimeout()`/`setInterval()` and their `clear`
+functions), exactly like Nest on Node or refused
 ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17b)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
@@ -245,7 +247,7 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [Application shape](https://junjuny0227.github.io/nest-ultrafast/features.html#application-shape) | `@Module`, controllers and routes, DI with custom providers and dynamic modules, lifecycle hooks, constructor bodies, getters, statics and inheritance |
 | [Request input](https://junjuny0227.github.io/nest-ultrafast/features.html#request-input) | `@Param`, `@Query`, `@Body`, `@Headers`, parse pipes, custom parameter decorators, `@Req()`/`@Res()`, `@Ip()` |
 | [Handler code](https://junjuny0227.github.io/nest-ultrafast/features.html#handler-code) | a JavaScript subset with JavaScript's semantics: `?.`, destructuring, loops, `switch`, `try`/`catch`, `HttpException`s, caught errors |
-| [Async code](https://junjuny0227.github.io/nest-ultrafast/features.html#async-code) | `async`/`await`, `Promise.all()`/`allSettled()`/`race()`, V8's microtask order; since M17b (on `main`) [`setTimeout()`/`setInterval()`](https://junjuny0227.github.io/nest-ultrafast/features.html#timers) with closures and `Timeout` values, exit 1 when a callback's error escapes |
+| [Async code](https://junjuny0227.github.io/nest-ultrafast/features.html#async-code) | `async`/`await`, `Promise.all()`/`allSettled()`/`race()`, V8's microtask order; since 0.14.0 (M17b) [`setTimeout()`/`setInterval()`](https://junjuny0227.github.io/nest-ultrafast/features.html#timers) with closures and `Timeout` values, exit 1 when a callback's error escapes |
 | [Pipes, guards, interceptors](https://junjuny0227.github.io/nest-ultrafast/features.html#pipes-guards-interceptors) | `ValidationPipe` with class-validator DTOs, guards with `Reflector`, RxJS `map`/`tap`, `ClassSerializerInterceptor` |
 | [The bootstrap](https://junjuny0227.github.io/nest-ultrafast/features.html#bootstrap) | `main.ts` as application code: create options, CORS, global prefix, Express settings, body parsers, static files, `app.use()`, ExceptionsZone |
 | [Logging](https://junjuny0227.github.io/nest-ultrafast/features.html#logging) | `console.*`, Nest's `Logger` and the application's own LoggerService |
@@ -255,7 +257,7 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [Authentication](https://junjuny0227.github.io/nest-ultrafast/features.html#authentication) | `@nestjs/jwt` with HMAC secrets, `@nestjs/passport` with passport-jwt and passport-local |
 | [File uploads](https://junjuny0227.github.io/nest-ultrafast/features.html#file-uploads) | multer's interceptors and memory storage, `ParseFilePipe`; since 0.11.0, `FileTypeValidator` from the file's bytes |
 | [OpenAPI](https://junjuny0227.github.io/nest-ultrafast/features.html#swagger) | `@nestjs/swagger` decorators, `SwaggerModule.setup()` computed at build |
-| [Scheduled jobs and rate limiting](https://junjuny0227.github.io/nest-ultrafast/features.html#scheduling-and-rate-limiting) | since 0.12.0 (M17): `@Cron()` with time zones and DST, `@Interval()`, `@Timeout()`, `SchedulerRegistry`; since M17b (on `main`) jobs made at run time (`new CronJob()`, `CronJob.from()`, `CronTime`, `addCronJob()`/`addInterval()`/`addTimeout()`, `nextDate()`'s `DateTime`) and `@Cron()` arguments from `process.env`; `ThrottlerGuard`, named throttlers, `@Throttle()`, the 429 with its headers |
+| [Scheduled jobs and rate limiting](https://junjuny0227.github.io/nest-ultrafast/features.html#scheduling-and-rate-limiting) | since 0.12.0 (M17): `@Cron()` with time zones and DST, `@Interval()`, `@Timeout()`, `SchedulerRegistry`; since 0.14.0 (M17b) jobs made at run time (`new CronJob()`, `CronJob.from()`, `CronTime`, `addCronJob()`/`addInterval()`/`addTimeout()`, `nextDate()`'s `DateTime`) and `@Cron()` arguments from `process.env`; `ThrottlerGuard`, named throttlers, `@Throttle()`, the 429 with its headers |
 | [Packages and versions](https://junjuny0227.github.io/nest-ultrafast/features.html#packages-and-versions) | one module per package, `nest new`'s `@nestjs/observe`, the version floors; since 0.13.0 (M18), Nest core from 12.0.0, each release's differences reproduced or refused |
 
 Every feature with its limits: [Supported features](https://junjuny0227.github.io/nest-ultrafast/features.html), also
@@ -279,7 +281,7 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 | [`helmet`](https://junjuny0227.github.io/nest-ultrafast/packages.html#helmet) | `>=8.0.0 <9.0.0` |
 | [`cookie-parser`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cookie-parser) | `>=1.4.7 <2.0.0` |
 | [`@nestjs/schedule`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-schedule) | `>=12.0.0 <13.0.0` (cron 4.4.0 exactly; M17, since 0.12.0; since M17b also 4.4.1 or 4.4.2) |
-| [`cron`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cron), imported by the app | `4.4.0`, `4.4.1` or `4.4.2` exactly (the `DateTime`s it returns, not luxon itself; M17b, on `main`) |
+| [`cron`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cron), imported by the app | `4.4.0`, `4.4.1` or `4.4.2` exactly (the `DateTime`s it returns, not luxon itself; since 0.14.0, M17b) |
 | [`@nestjs/throttler`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-throttler) | `>=6.6.0 <7.0.0` (in-memory storage; M17, since 0.12.0) |
 
 Each package, each package it runs and Nest core accept the version they were difftested
@@ -305,7 +307,7 @@ versions ([every release before a fix](https://github.com/junjuny0227/nest-ultra
 - `Date` local time is reproduced only when the zone Node would use is UTC.
 - A database that cannot be reached at startup ends the start at once, without retries.
 - Scheduled jobs: a job's error whose text V8 writes is logged with the binary's own line,
-  and cron's missed-deadline warnings depend on each machine's load. Since M17b (on `main`):
+  and cron's missed-deadline warnings depend on each machine's load. Since 0.14.0 (M17b):
   cron's `[Cron] error in callback` lines of a job made at run time have no V8 frames; an
   error escaping a timer callback exits 1 as in Node, without Node's source line, caret and
   frames; an `@Cron()` value from the environment that cron rejects exits 1 with the binary's
@@ -350,7 +352,7 @@ express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/thr
 | M16b | 0.11.0 | file-type 22.3.0 ported, so `FileTypeValidator` reads the file's bytes |
 | M17 | 0.12.0 | `@nestjs/schedule` (cron and its time zones ported) and `@nestjs/throttler`, floors 12.0.0 and 6.6.0, sample `27-scheduling` |
 | M18 | 0.13.0 | Nest core from 12.0.0: each release's differences (R1 to R13) reproduced like the installed release, file uploads below 12.5.0 and two other forms refused, the drift `floor` job at 12.0.1 |
-| M17b | on `main`, to be released in 0.14.0 | jobs made at run time (the app's own `cron` 4.4.0, 4.4.1 or 4.4.2, `addCronJob()`, luxon `DateTime` values), `@Cron()` arguments from `process.env`, Node's timer globals with closures and `Timeout` values |
+| M17b | 0.14.0 | jobs made at run time (the app's own `cron` 4.4.0, 4.4.1 or 4.4.2, `addCronJob()`, luxon `DateTime` values), `@Cron()` arguments from `process.env`, Node's timer globals with closures and `Timeout` values |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
 official samples (12 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and

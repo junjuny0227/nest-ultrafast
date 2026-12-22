@@ -5,7 +5,7 @@ description: nest-ultrafast가 지원하는 공식 NestJS 패키지, 테스트�
 
 # 패키지
 
-M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열다섯 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. M17b는 `main`에 열여섯 번째를 더합니다(0.14.0으로 배포 예정): 애플리케이션이 직접 가져오는 [`cron`](#cron)과 그것이 돌려주는 luxon `DateTime`. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
+M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현재 열여섯 개를 지원합니다. 그중 두 개는 M9에서(0.2.0부터), `@nestjs/swagger`의 데코레이터는 M10에서(0.4.0부터), `@nestjs/jwt`와 `@nestjs/passport`는 M11에서(0.5.0부터), Postgres를 쓰는 `@nestjs/typeorm`은 M13에서(0.7.0부터), Prisma 7의 `@prisma/client`는 M14에서(0.8.0부터), 부트스트랩이 `app.use()`로 붙이는 Express 미들웨어 패키지 helmet과 cookie-parser는 M15에서(0.9.0부터), `@nestjs/swagger`의 `SwaggerModule.setup()`과 `@nestjs/platform-express`를 통한 multer 파일 업로드는 M16에서(0.10.0부터), `@nestjs/schedule`과 `@nestjs/throttler`는 M17에서(0.12.0부터) 추가했습니다. 열여섯 번째는 M17b에서(0.14.0부터) 더한, 애플리케이션이 직접 가져오는 [`cron`](#cron)과 그것이 돌려주는 luxon `DateTime`입니다. Node의 내장 모듈은 npm 패키지가 아닙니다. M12가 재현하는 `node:crypto`, `Buffer`, `node:path`, `URL`은 [JavaScript 표준 라이브러리](./compatibility#standard-library)와 함께 정리해 두었습니다.
 
 | 패키지 | 버전 | 함께 실행되는 것(확인함) |
 | --- | --- | --- |
@@ -22,8 +22,8 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `helmet` | `>=8.0.0 <9.0.0` | 실행 시에는 없음: 빌드가 설치된 helmet을 애플리케이션의 옵션으로 실행하고, 바이너리는 그것이 설정하는 헤더를 재생합니다(M15, 0.9.0부터) |
 | `cookie-parser` | `>=1.4.7 <2.0.0` | `cookie` `>=0.7.2 <0.8.0`, `cookie-signature` `>=1.0.6 <1.1.0`(포팅, M15, 0.9.0부터) |
 | `@nestjs/platform-express`를 통한 multer | `>=12.5.0 <13.0.0`(M18부터 Nest 코어는 12.0.0부터지만, 그 아래에서는 거부) | `multer` `>=2.5.0 <3.0.0`, `busboy` `>=1.6.0 <2.0.0`, `streamsearch` `>=1.1.0 <2.0.0`, `append-field` `>=1.0.0 <2.0.0`, `type-is` `>=1.6.18 <2.0.0`, `media-typer` `>=0.3.0 <0.4.0`(포팅, M16, 0.10.0부터). `FileTypeValidator`가 파일의 바이트를 읽을 때(M16b)는 `file-type` 정확히 22.3.0과 `strtok3` `>=10.8.0 <11.0.0`, `token-types` `>=6.2.0 <7.0.0`, `@borewit/text-codec` `>=0.2.3 <0.3.0`, `@tokenizer/inflate` `>=0.6.1 <0.7.0`, `uint8array-extras` `>=1.6.0 <2.0.0`(포팅) |
-| `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 정확히 4.4.0(모든 12.x 릴리스가 고정. M17b, `main`에서는 애플리케이션이 override로 강제할 수 있는 4.4.1과 4.4.2도), `luxon` `>=3.7.0 <4.0.0`(포팅), 그리고 바이너리에 넣은 오라클 Node의 ICU와 같은 IANA 시간대 데이터베이스 2026e(M17, 0.12.0부터) |
-| [`cron`](#cron), 애플리케이션이 가져오는 것 | 정확히 `4.4.0`, `4.4.1`, `4.4.2` | `luxon` `>=3.7.0 <4.0.0`, cron이 불러오는 복사본. cron이 돌려주는 `DateTime`만(M17b, `main`에 있음, 0.14.0으로 배포 예정) |
+| `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 정확히 4.4.0(모든 12.x 릴리스가 고정. 0.14.0(M17b)부터는 애플리케이션이 override로 강제할 수 있는 4.4.1과 4.4.2도), `luxon` `>=3.7.0 <4.0.0`(포팅), 그리고 바이너리에 넣은 오라클 Node의 ICU와 같은 IANA 시간대 데이터베이스 2026e(M17, 0.12.0부터) |
+| [`cron`](#cron), 애플리케이션이 가져오는 것 | 정확히 `4.4.0`, `4.4.1`, `4.4.2` | `luxon` `>=3.7.0 <4.0.0`, cron이 불러오는 복사본. cron이 돌려주는 `DateTime`만(M17b, 0.14.0부터) |
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | 그 밖에는 없음: 가드, 메모리 저장소, IP 정규화를 설치된 릴리스대로 재현(M17, 0.12.0부터) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
@@ -56,7 +56,7 @@ error[NU0010]: @nestjs/serve-static 12.0.0 is installed; nest-ultrafast supports
 
 **M17의 하한: `@nestjs/schedule` 12.0.0과 `@nestjs/throttler` 6.6.0**(소유자 결정: schedule은 12.x의 모든 릴리스, throttler는 피어가 Nest 12를 받아들이는 첫 릴리스 6.6.0부터). Nest의 하한과 같은 규칙입니다. 범위 안에서 바뀐 것 중 정확한 스위치 하나로 되는 것은 설치된 릴리스대로 재현합니다. throttler의 기본 tracker(6.7.0부터 IPv6 정규화, 6.8.0부터 NAT64)와 만료된 차단을 푸는 순서(6.8.0)입니다. 더 오래된 릴리스에서 다르게 응답하는 형태는 두 버전을 지목하며 거부합니다. schedule 12.0.2 전의 `initialDelay`, 12.0.3 전의 `waitForCompletion`과 `__proto__`라는 이름의 작업, 12.0.4 전에 `useExisting`으로도 제공되는 작업 클래스, 6.7.1 전에 양수가 아닌 throttler의 `limit`, `ttl`, `blockDuration`입니다([표](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). `floor` 작업이 둘 다 고정하며, schedule 앱 네 개와 throttler 앱 세 개를 각 릴리스(schedule 12.0.0, throttler 6.6.0, 6.7.0, 6.7.1)로 바꿔 넣고도 실행해 두 모드에서 일치했습니다. 12.0.0에서 `waitForCompletion` 때문에 거부되는 schedule 앱 두 개는 제외입니다.
 
-**cron의 정확한 릴리스: 4.4.0, 4.4.1, 4.4.2**(4.4.0은 0.12.0, M17부터. 나머지 둘은 M17b, `main`에 있음, 0.14.0으로 배포 예정). `@nestjs/schedule` 12.x는 모두 `cron` 4.4.0을 정확히 선언하고, 런타임은 cron의 파서와 메시지, 다음 실행 시각 탐색을 포팅했으며, 다른 릴리스는 테스트에 없는 표현식에서 이를 바꿀 수 있습니다. 세 패치 릴리스는 DST 변경 앞뒤에서만 다릅니다. 생성한 케이스 350,400개(시간대 12개, 표현식 10개, 2026~2027년의 6시간마다)에서 4.4.0과 4.4.1은 128개, 4.4.1과 4.4.2는 32개가 다릅니다. 포팅에는 수정마다 스위치가 하나씩 있고(4.4.1: 반복되는 시간 뒤로 예약한 작업이 그 시간에도 실행되지 않음, 4.4.2: 남반구의 서머타임 시작 점프에서 매일 작업이 두 번 실행되지 않음), 빌드는 각 작업의 코드가 불러오는 cron 복사본에서 이를 읽습니다. 그래서 override로 `@nestjs/schedule` 아래에 4.4.2를 넣은 애플리케이션(실제 앱 bookorbit처럼)은 4.4.2의 답을 받습니다. 그 밖의 릴리스는 더 오래된 4.x도 세 릴리스를 지목하는 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시키고(`cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`), 고정을 이 셋 밖으로 옮기는 나중의 `@nestjs/schedule`은 `ScheduleModule.forRoot()`에서 빌드를 실패시키며, 그날 drift 워크플로도 실패합니다. 테스트는 포팅을 Node에서 세 복사본 각각과 비교합니다. 시간대 데이터도 npm 밖에서 같은 방식으로 고정합니다. 바이너리는 오라클 Node의 ICU와 같은 릴리스의 IANA 데이터베이스(2026e. 테스트가 `process.versions.tz`와 비교)를 넣어 쓰고, 다른 릴리스일 수 있는 머신의 zoneinfo는 쓰지 않습니다.
+**cron의 정확한 릴리스: 4.4.0, 4.4.1, 4.4.2**(4.4.0은 0.12.0, M17부터. 나머지 둘은 0.14.0, M17b부터). `@nestjs/schedule` 12.x는 모두 `cron` 4.4.0을 정확히 선언하고, 런타임은 cron의 파서와 메시지, 다음 실행 시각 탐색을 포팅했으며, 다른 릴리스는 테스트에 없는 표현식에서 이를 바꿀 수 있습니다. 세 패치 릴리스는 DST 변경 앞뒤에서만 다릅니다. 생성한 케이스 350,400개(시간대 12개, 표현식 10개, 2026~2027년의 6시간마다)에서 4.4.0과 4.4.1은 128개, 4.4.1과 4.4.2는 32개가 다릅니다. 포팅에는 수정마다 스위치가 하나씩 있고(4.4.1: 반복되는 시간 뒤로 예약한 작업이 그 시간에도 실행되지 않음, 4.4.2: 남반구의 서머타임 시작 점프에서 매일 작업이 두 번 실행되지 않음), 빌드는 각 작업의 코드가 불러오는 cron 복사본에서 이를 읽습니다. 그래서 override로 `@nestjs/schedule` 아래에 4.4.2를 넣은 애플리케이션(실제 앱 bookorbit처럼)은 4.4.2의 답을 받습니다. 그 밖의 릴리스는 더 오래된 4.x도 세 릴리스를 지목하는 [`NU0010`](./diagnostics#nu0010)으로 빌드를 실패시키고(`cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`), 고정을 이 셋 밖으로 옮기는 나중의 `@nestjs/schedule`은 `ScheduleModule.forRoot()`에서 빌드를 실패시키며, 그날 drift 워크플로도 실패합니다. 테스트는 포팅을 Node에서 세 복사본 각각과 비교합니다. 시간대 데이터도 npm 밖에서 같은 방식으로 고정합니다. 바이너리는 오라클 Node의 ICU와 같은 릴리스의 IANA 데이터베이스(2026e. 테스트가 `process.versions.tz`와 비교)를 넣어 쓰고, 다른 릴리스일 수 있는 머신의 zoneinfo는 쓰지 않습니다.
 
 ::: warning 0.2.0에서 바뀐 점
 0.2.0에서는 `@nestjs/observe`를 뺀 모든 패키지가 정확한 버전 하나에 고정되어 있었고, Nest 자체는 확인하지 않았습니다. 범위로 바뀌면서, 지원하는 패키지나 그 패키지가 실행하는 패키지의 새 패치·마이너 버전(예: lockfile 없이 설치하면 잡힐 `cache-manager`의 `^5.6.0` 아래 `keyv` 5.6.1)은 더 이상 빌드를 실패시키지 않습니다. 반대로 0.2.0이 빌드하던 NestJS 12.0~12.6.1 앱은 이제 `NestFactory.create()`에서 `NU0010`으로 실패합니다. 그 버전들은 테스트한 적이 없기 때문입니다. `@nestjs/*`를 12.x 안에서 12.6.2 이상으로 올리면 됩니다(M16부터는 12.5.0 이상, M18부터는 12.0.0부터의 모든 12.x를 받아들임).
@@ -337,7 +337,7 @@ export class TasksService {
 - Nest의 순서대로 등록(컨트롤러, 그다음 프로바이더, 각 메서드는 선언 순서. 이름 없는 작업은 무작위 UUID), `onApplicationBootstrap`에서 마운트(timeout, interval, cron 작업 순), `beforeApplicationShutdown`에서 정지하며 실행 중인 `waitForCompletion` 작업을 기다림;
 - Nest처럼 로그로 남기는 작업 오류(`ERROR [Scheduler]`, V8 프레임 없이 `util.inspect`처럼 출력). 그 작업도 다른 작업도 멈추지 않습니다. cron의 기한 초과 경고와 `threshold`;
 - 주입받은 `SchedulerRegistry`: 데코레이터가 선언한 작업에 대한 `doesExist()`, 작업의 `start()`, `stop()`, `lastDate()`, `fireOnTick()`을 포함한 `getCronJob()`, `getCronJobs()`(그 `Map`), `deleteCronJob()`, `getIntervals()`, `getTimeouts()`, `deleteInterval()`, `deleteTimeout()`. 없는 이름에는 Nest의 오류;
-- M17b, `main`에 있음(0.14.0으로 배포 예정): `process.env.NAME ?? 'text'`나 `process.env.NAME || 'text'`로 쓴(그 자리에서나 모듈 수준 `const`를 거쳐) `@Cron()`의 표현식과 `timeZone`은 작업을 마운트할 때 읽습니다(`@nestjs/config`와 함께 쓰면 거부). 애플리케이션이 실행 중에 만들어 `addCronJob()`, `addInterval()`, `addTimeout()`으로 넣는 작업, interval, timeout([아래](#cron))과 그에 대한 `getInterval()`/`getTimeout()`과 삭제, Nest의 500으로 답하는 중복 이름, 그리고 종료할 때 이 항목들의 정지.
+- 0.14.0(M17b)부터: `process.env.NAME ?? 'text'`나 `process.env.NAME || 'text'`로 쓴(그 자리에서나 모듈 수준 `const`를 거쳐) `@Cron()`의 표현식과 `timeZone`은 작업을 마운트할 때 읽습니다(`@nestjs/config`와 함께 쓰면 거부). 애플리케이션이 실행 중에 만들어 `addCronJob()`, `addInterval()`, `addTimeout()`으로 넣는 작업, interval, timeout([아래](#cron))과 그에 대한 `getInterval()`/`getTimeout()`과 삭제, Nest의 500으로 답하는 중복 이름, 그리고 종료할 때 이 항목들의 정지.
 
 Nest가 작업을 마운트할 때 cron이 거부할 것(잘못된 표현식, 시간대, 오프셋, `utcOffset`과 함께 쓴 `timeZone`, 오지 않는 날짜)은 cron의 메시지를 인용하는 위치가 표시된 [`NU0010`](./diagnostics#nu0010)이며, 한 종류의 작업 두 개가 같은 이름을 쓰는 것도 그렇습니다.
 
@@ -347,7 +347,7 @@ Nest가 작업을 마운트할 때 cron이 거부할 것(잘못된 표현식, �
 
 ### 애플리케이션의 cron과 luxon {#cron}
 
-M17b, `main`에 있음, 0.14.0으로 배포 예정. `cron`을 직접 가져오는(`import { CronJob, CronTime } from 'cron'`) 애플리케이션은 실행 중에 작업을 만들고, 흔히 `SchedulerRegistry`에 넣습니다:
+0.14.0(M17b)부터. `cron`을 직접 가져오는(`import { CronJob, CronTime } from 'cron'`) 애플리케이션은 실행 중에 작업을 만들고, 흔히 `SchedulerRegistry`에 넣습니다:
 
 ```ts [difftest/apps/schedule-dynamic/src/jobs.controller.ts]
 const job = new CronJob('* * * * * *', () => {

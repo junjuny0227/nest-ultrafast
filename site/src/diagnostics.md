@@ -383,7 +383,7 @@ error[NU0010]: `skipIf` is not supported yet: it is a function the guard calls w
   --> src/app.module.ts:13:81
 ```
 
-For jobs made at run time and Node's timers (M17b, on `main`): a copy of the difftest app `schedule-dynamic` with a controller added (a function as `onComplete`, luxon's `toFormat()`, an argument after a timer's delay, an interval that clears itself through the variable it is being assigned to), at `5216f6b`, help lines left out; another cron release is refused as `cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`:
+For jobs made at run time and Node's timers (M17b, since 0.14.0): a copy of the difftest app `schedule-dynamic` with a controller added (a function as `onComplete`, luxon's `toFormat()`, an argument after a timer's delay, an interval that clears itself through the variable it is being assigned to), at `5216f6b`, help lines left out; another cron release is refused as `cron 4.3.5 is installed; nest-ultrafast supports 4.4.0, 4.4.1, 4.4.2`:
 
 ```txt
 error[NU0010]: `onComplete` of `new CronJob()` is not supported yet: write `null` or `undefined` there, or leave it out
@@ -455,7 +455,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.13.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.14.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | Field | Filled in from |

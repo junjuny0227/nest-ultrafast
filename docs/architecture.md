@@ -3179,14 +3179,14 @@ layers, tested on hand-written IR.
 
 ### Numbers
 
-The engine binary is 13,743,920 B at `5216f6b` (M17b, on `main`), against 13,626,096 B at
-`40bf871` (M18, 0.13.0's code), so +117,824 B (0.86%) for jobs made at run time and Node's
+The engine binary is 13,710,736 B at `8d365b7` (M17b, released in 0.14.0), against 13,626,096 B at
+`40bf871` (M18, 0.13.0's code), so +84,640 B (0.62%) for jobs made at run time and Node's
 timer globals (33,584 B of it for the timers' `Timeout` state and crash path, measured at
 `1fc0517`; the rest for cron's constructor, release switches, the luxon `DateTime` subset and
-the registry's run-time entries; more than the scope report's estimate of under 100 KB, with
+the registry's run-time entries; within the scope report's estimate of under 100 KB, with
 no new crate and the Rust version still 1.89); each a clean
 `cargo build --release --locked -p nest-ultrafast-engine` into an empty target directory,
-Apple M5, rustc 1.98.1, 2026-12-22 (the M17b build took 67 s). M18 had added 67,600 B
+Apple M5, rustc 1.98.1, 2026-12-22 (the M17b build took 61 s). M18 had added 67,600 B
 (0.5%) to 13,558,496 B at `b5f812d` (0.12.0) for Nest core from 12.0.0 (the `releases`
 switches, the older releases' Logger, 404 and exception paths, and content-type 1.0.5's
 port). Prisma's query compiler, the file-type

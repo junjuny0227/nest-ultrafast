@@ -954,7 +954,7 @@ its own `package.json`), also under Node.js 22.24.0 in both modes:
   routes or no cases; compared by `difftest/schedule.mjs`
   ([below](#scheduled-jobs-difftestschedulemjs)).
 
-The M17b apps (on `main`), also under Node.js 22.24.0 in both modes:
+The M17b apps (since 0.14.0), also under Node.js 22.24.0 in both modes:
 
 - `difftest/apps/timers` (M17b, no `package.json` of its own): **11/11 matched**. Node's
   timer globals with callbacks: `order` (delays coerced as Node 26 does, `0`, negative,

@@ -125,12 +125,12 @@ NestJS 12.6.3 / Express 5.3.0 위의 `@nestjs/platform-express` / Node 26 기준
 | `throttler-guard`(`ThrottlerGuard`를 상속해 메서드를 재정의하는 클래스, `super.` 호출, 동시 요청 케이스) | M17, 0.12.0 | 16/16 |
 | `schedule`(시간대와 오프셋을 쓰는 timeout, interval, cron 작업, 작업이 한 일, `SchedulerRegistry`와 그 오류) | M17, 0.12.0 | 17/17 |
 | `params-uuid`(`version: 7`과 `'all'`의 `ParseUUIDPipe`. 하한에서 컴파일되도록 `params-custom`에서 옮김) | M18, 0.13.0 | 9/9 |
-| `timers`(클로저를 쓰는 `setTimeout()`/`setInterval()`: 지연 시간 변환과 순서, 밀리초 단위로 자르는 소수 지연 시간, interval의 tick에서 만든 타이머, 상수, 루프 상수, 필드, async 콜백, 중첩 타이머, 스스로 clear하는 interval, `ref`/`unref`/`hasRef`, `refresh()`) | M17b, `main` | 11/11 |
-| `schedule-dynamic`(`new CronJob()`/`CronJob.from()`으로 실행 중에 만드는 작업, `addCronJob()`/`addInterval()`/`addTimeout()`, 중복 이름, `setTime()`, `nextDate()`와 `DateTime`, 틱을 멈추는 삭제. 환경 변수에서 읽는 `@Cron()` 인자, await하지 않는 `stop()`/`fireOnTick()`) | M17b, `main` | 18/18 |
-| `schedule-cron-442`(`@nestjs/schedule` 없이 자기 cron 4.4.2: 4.4.2가 답하는 DST 시각, `start()`/`stop()`을 쓰는 `CronJob.from()`) | M17b, `main` | 3/3 |
+| `timers`(클로저를 쓰는 `setTimeout()`/`setInterval()`: 지연 시간 변환과 순서, 밀리초 단위로 자르는 소수 지연 시간, interval의 tick에서 만든 타이머, 상수, 루프 상수, 필드, async 콜백, 중첩 타이머, 스스로 clear하는 interval, `ref`/`unref`/`hasRef`, `refresh()`) | M17b, 0.14.0 | 11/11 |
+| `schedule-dynamic`(`new CronJob()`/`CronJob.from()`으로 실행 중에 만드는 작업, `addCronJob()`/`addInterval()`/`addTimeout()`, 중복 이름, `setTime()`, `nextDate()`와 `DateTime`, 틱을 멈추는 삭제. 환경 변수에서 읽는 `@Cron()` 인자, await하지 않는 `stop()`/`fireOnTick()`) | M17b, 0.14.0 | 18/18 |
+| `schedule-cron-442`(`@nestjs/schedule` 없이 자기 cron 4.4.2: 4.4.2가 답하는 DST 시각, `start()`/`stop()`을 쓰는 `CronJob.from()`) | M17b, 0.14.0 | 3/3 |
 | **합계** | | **4879/4879** |
 
-0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. M16b의 변경은 0.11.0으로 배포했고, 0.12.0 표시가 있는 앱은 M17의 앱으로 0.12.0으로 배포했습니다. M18의 앱과 케이스는 0.13.0으로 배포했습니다. `main` 표시가 있는 앱은 M17b의 앱으로 0.14.0으로 배포할 예정입니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M17b의 마지막 빌드 커밋인 `20e0c32`에서 두 모드로 잰 것입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개, M16b의 `sample-29-file-upload`, `multer` 케이스, M17의 앱 네 개, M18이 바꾼 앱 여섯 개, M17b의 앱 세 개는 CI의 Node인 Node.js 22.24.0으로도). `@types/node` 25와 26에서 프론트엔드가 타이머 전역을 찾는 방식만 바꾼 `ffb3f35`도 엔진 모드에서 다시 4879/4879 일치했습니다. `cargo test --workspace`는 `ffb3f35`에서 테스트 544개를 실행합니다(`20e0c32`에서 542개 통과, `ffb3f35`가 두 개 추가. macOS arm64, Node.js 26.15.0). 실제 Nest와 비교하는 검사가 여섯 가지 더 있습니다.
+0.3.0 표시가 있는 앱은 0.3.0에서, 0.4.0 표시가 있는 앱은 0.4.0에서, 0.5.0 표시가 있는 앱은 0.5.0에서, 0.6.0 표시가 있는 앱은 0.6.0에서, 0.7.0 표시가 있는 앱은 0.7.0에서, 0.8.0 표시가 있는 앱은 0.8.0에서, 0.9.0 표시가 있는 앱은 0.9.0에서, 0.10.0 표시가 있는 앱은 0.10.0에서 추가됐습니다. M16b의 변경은 0.11.0으로 배포했고, 0.12.0 표시가 있는 앱은 M17의 앱으로 0.12.0으로 배포했습니다. M18의 앱과 케이스는 0.13.0으로 배포했습니다. 0.14.0 표시가 있는 앱은 M17b의 앱으로 0.14.0으로 배포했습니다. `orm-typeorm-*`와 `orm-prisma-*`의 수에는 [문장 로그와 테이블 덤프](#a-database)가 들어 있습니다. 수치는 M17b의 마지막 빌드 커밋인 `20e0c32`에서 두 모드로 잰 것입니다(macOS arm64, Apple M5, Node.js 26.15.0. M16의 앱 열한 개 중 열 개, M16b의 `sample-29-file-upload`, `multer` 케이스, M17의 앱 네 개, M18이 바꾼 앱 여섯 개, M17b의 앱 세 개는 CI의 Node인 Node.js 22.24.0으로도). `@types/node` 25와 26에서 프론트엔드가 타이머 전역을 찾는 방식만 바꾼 `ffb3f35`도 엔진 모드에서 다시 4879/4879 일치했습니다. `cargo test --workspace`는 `ffb3f35`에서 테스트 544개를 실행합니다(`20e0c32`에서 542개 통과, `ffb3f35`가 두 개 추가. macOS arm64, Node.js 26.15.0). 실제 Nest와 비교하는 검사가 여섯 가지 더 있습니다.
 
 - `node difftest/wiring.mjs`: 연결 픽스처마다 실제 Nest는 시작을 거부하고 `nest-ultrafast build`는 빌드를 거부하는데, **메시지가 같아야 합니다**. 16/16 일치.
 - `node difftest/shutdown.mjs`: `SIGTERM`, `SIGINT`, `SIGHUP`에 대한 `app.enableShutdownHooks()`. 각 프로세스가 출력하는 훅 줄과 종료 방식을 비교합니다. 3/3 일치.
@@ -200,7 +200,7 @@ node --test corpus/real/test.mjs      # the harness's own tests, no network (als
 
 ### M17b: 실행 중에 만드는 작업과 Node의 타이머 {#m17b-run-time-jobs-and-timers}
 
-M17b(`main`에 있음, 0.14.0으로 배포 예정)는 `@nestjs/schedule`의 실행 중에 만드는 작업과 Node의 타이머 전역을 지원합니다. `3f9733b`에서 측정한 `results.json`(`40bf871`에 커밋)에서 `ffb3f35`까지, 설치된 버전이 같은 깨끗한 트리에서, Node.js 26.13.0, 캐시 상태로 4.7분([corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md#results)): 앱 42개의 진단이 **11,282**개에서 **11,237**개가 됐고, 모듈까지 가는 앱은 여전히 21개, 빌드되는 앱은 여전히 42개 중 0개입니다. 바뀐 앱은 열한 개이고, 나머지 31개는 앱마다 같습니다.
+M17b(0.14.0으로 배포)는 `@nestjs/schedule`의 실행 중에 만드는 작업과 Node의 타이머 전역을 지원합니다. `3f9733b`에서 측정한 `results.json`(`40bf871`에 커밋)에서 `ffb3f35`까지, 설치된 버전이 같은 깨끗한 트리에서, Node.js 26.13.0, 캐시 상태로 4.7분([corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md#results)): 앱 42개의 진단이 **11,282**개에서 **11,237**개가 됐고, 모듈까지 가는 앱은 여전히 21개, 빌드되는 앱은 여전히 42개 중 0개입니다. 바뀐 앱은 열한 개이고, 나머지 31개는 앱마다 같습니다.
 
 | 앱 | 전 | 후 | 바뀐 것 |
 | --- | ---: | ---: | --- |
