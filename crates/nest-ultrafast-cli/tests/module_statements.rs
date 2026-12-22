@@ -3,8 +3,10 @@
 //! nothing translated reads whose computation has an effect or waits, are located NU0004s,
 //! since Node runs them when the file loads and the binary computes only the module-level
 //! values that translated code reads. The same holds for the static field initializers and
-//! `static {}` blocks of the classes those files (the entry file too) define: Node runs them
-//! when the class is defined.
+//! `static {}` blocks of the classes those files (the entry file too) define, class
+//! expressions inside them included, and for the application's decorators, `extends`
+//! expressions, computed member names and enum members: Node runs them when the class or
+//! enum is defined. A built-in call is an effect unless it is pure at load time.
 //!
 //! These need Node.js and `npm install` at the repository root (for TypeScript, the
 //! `@nestjs/*` type declarations, @nestjs/config, @nestjs/throttler, rxjs and dotenv).
@@ -786,4 +788,383 @@ fn statics_without_effects_and_read_statics_check() {
         ],
     );
     assert!(ok, "{stderr}");
+}
+
+/// An NU0004 for the decorator `text` (`@X()`) of `class` whose code `what`.
+fn decorator<'a>(
+    text: &str,
+    class: &str,
+    what: &str,
+    at: &'a str,
+) -> (&'static str, String, &'a str) {
+    (
+        "NU0004",
+        format!(
+            "`{text}` is not supported yet: Node calls this decorator when `{class}` is defined, which {what}, and the binary does not run the code of the application's decorators: it reads the metadata of Nest's decorators and of those made with `SetMetadata()`, `applyDecorators()`, `createParamDecorator()` or `Reflector.createDecorator()`"
+        ),
+        at,
+    )
+}
+
+/// An NU0004 for a part (`part`: the `extends` clause, a computed name) of a class
+/// definition whose computation `what`.
+fn class_part<'a>(part: &str, what: &str, at: &'a str) -> (&'static str, String, &'a str) {
+    (
+        "NU0004",
+        format!(
+            "{part} is not supported yet: Node computes it when the class is defined, which {what}, and the binary does not run it"
+        ),
+        at,
+    )
+}
+
+#[test]
+fn built_in_calls_with_effects_in_unread_values_are_refused() {
+    // A built-in of JavaScript or Node is an effect unless it changes nothing outside the
+    // value it returns (builtins.mjs `isLoadTimePure`): a mutation of a value the same
+    // computation made (`Object.assign({}, ..)`, `[3, 1, 2].sort()`, a `reduce` into `{}`,
+    // a callback's own variables) is not one, and the functions `map()`/`forEach()` call
+    // are load-time code. The values after `pushed` check.
+    let values = lines(&[
+        "import { join } from 'node:path';",
+        "",
+        "export const list = [1, 2, 3];",
+        "const defaults = { retries: 1 };",
+        "const settings = Object.assign(defaults, { retries: 3 });",
+        "const n = list.push(4);",
+        "const patched = Object.assign(process.env, { MODE: 'patched' });",
+        "const defined = Object.defineProperty(defaults, 'x', { value: 1 });",
+        "const set = Reflect.set(defaults, 'y', 2);",
+        "const registry = new Map<string, number>();",
+        "const added = registry.set('a', 1);",
+        "const each = [1, 2].forEach((x) => console.log(x));",
+        "const later = Promise.resolve().then(() => 1);",
+        "export function double(x: number) {",
+        "  return x * 2;",
+        "}",
+        "const doubled = list.map(double);",
+        "const pushed = list.map((x) => list.push(x));",
+        "const keys = Object.keys({ a: 1 }).map((k) => k.toUpperCase()).sort();",
+        "const merged = Object.assign({}, defaults, { z: 1 });",
+        "const sorted = [3, 1, 2].sort((a, b) => a - b);",
+        "const byKey = list.reduce((acc: Record<string, number>, x) => {",
+        "  acc[String(x)] = x;",
+        "  return acc;",
+        "}, {});",
+        "const map = new Map([['a', 1]]).set('b', 2);",
+        "const copy = JSON.parse(JSON.stringify({ a: 1 }));",
+        "const parts = 'a,b'.split(',').filter(Boolean);",
+        "const unique = new Set(list);",
+        "const top = Math.max(...list) + parseInt('3', 10);",
+        "const raw = String.raw`x${1}`;",
+        "const local = list.map((x) => {",
+        "  let y = x;",
+        "  y += 1;",
+        "  const box: { v?: number } = {};",
+        "  box.v = y;",
+        "  return box;",
+        "});",
+        "const joined = join('a', 'b');",
+        "const frozen = Object.freeze({ a: 1 });",
+    ]);
+    let app = module(&["import { list } from './values';"], "{ list }");
+    refused(
+        "module-statements-builtins",
+        &[("src/app.module.ts", &app), ("src/values.ts", &values)],
+        &[
+            unread("settings", "calls `Object.assign()`", "src/values.ts:5:18"),
+            unread("n", "calls `list.push()`", "src/values.ts:6:11"),
+            unread("patched", "calls `Object.assign()`", "src/values.ts:7:17"),
+            unread(
+                "defined",
+                "calls `Object.defineProperty()`",
+                "src/values.ts:8:17",
+            ),
+            unread("set", "calls `Reflect.set()`", "src/values.ts:9:13"),
+            unread("added", "calls `registry.set()`", "src/values.ts:11:15"),
+            unread("each", "calls `console.log()`", "src/values.ts:12:36"),
+            unread(
+                "later",
+                "calls `Promise.resolve().then()`",
+                "src/values.ts:13:15",
+            ),
+            unread(
+                "doubled",
+                "calls `double()` of the application (through `list.map()`)",
+                "src/values.ts:17:26",
+            ),
+            unread("pushed", "calls `list.push()`", "src/values.ts:18:32"),
+        ],
+    );
+}
+
+#[test]
+fn tagged_templates_of_application_functions_are_refused() {
+    // `tag`x`` calls `tag()`; `String.raw` is a pure built-in.
+    let tagged = lines(&[
+        "export const list = [1];",
+        "export function tag(strings: TemplateStringsArray, ...values: unknown[]) {",
+        "  console.log('tag', strings[0], values.length);",
+        "  return strings.join('');",
+        "}",
+        "const tagged = tag`x${1}`;",
+        "const raw = String.raw`y${2}`;",
+    ]);
+    let app = module(&["import { list } from './tagged';"], "{ list }");
+    refused(
+        "module-statements-tagged",
+        &[("src/app.module.ts", &app), ("src/tagged.ts", &tagged)],
+        &[unread(
+            "tagged",
+            "calls `tag()` of the application (the tag of a template)",
+            "src/tagged.ts:6:16",
+        )],
+    );
+}
+
+#[test]
+fn functions_that_values_only_define_check() {
+    // The methods, getters, setters, arrows and function expressions of an object literal
+    // run when they are called, not when the file loads (an unread value and an
+    // `export default`).
+    let helpers = lines(&[
+        "export const list = [1];",
+        "export const helpers = {",
+        "  hello() {",
+        "    console.log('hello');",
+        "  },",
+        "  get value() {",
+        "    console.log('get');",
+        "    return 1;",
+        "  },",
+        "  set value(v: number) {",
+        "    console.log('set', v);",
+        "  },",
+        "  arrow: () => console.log('arrow'),",
+        "  fn: function () {",
+        "    process.env.X = '1';",
+        "  },",
+        "};",
+    ]);
+    let app = module(
+        &["import './defaults';", "import { list } from './helpers';"],
+        "{ list }",
+    );
+    let (ok, stderr) = check_files(
+        "module-statements-defined-functions",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/helpers.ts", &helpers),
+            (
+                "src/defaults.ts",
+                "export default {\n  greet() {\n    console.log('hi');\n  },\n};\n",
+            ),
+        ],
+    );
+    assert!(ok, "{stderr}");
+}
+
+#[test]
+fn classes_defined_inside_class_definitions_are_checked() {
+    // A class expression in a static initializer or a `static {}` block is defined with
+    // its class; one a function returns is defined when the function is called.
+    let nested = lines(&[
+        "export function note(text: string): string {",
+        "  console.log(text);",
+        "  return text;",
+        "}",
+        "export const list = [1];",
+        "export class Outer {",
+        "  static Inner = class {",
+        "    static {",
+        "      note('inner block');",
+        "    }",
+        "    static field = note('inner field');",
+        "  };",
+        "  static {",
+        "    const Local = class {",
+        "      static hit = note('in block');",
+        "    };",
+        "    void Local;",
+        "  }",
+        "  static Pure = class {",
+        "    static {}",
+        "    static readonly x = 1;",
+        "  };",
+        "}",
+        "export function make() {",
+        "  return class {",
+        "    static later = note('later');",
+        "  };",
+        "}",
+    ]);
+    let app = module(&["import { list } from './nested';"], "{ list }");
+    refused(
+        "module-statements-nested-classes",
+        &[("src/app.module.ts", &app), ("src/nested.ts", &nested)],
+        &[
+            static_block("Inner", "src/nested.ts:8:5"),
+            unread_static(
+                "Inner.field",
+                "calls `note()` of the application",
+                "src/nested.ts:11:20",
+            ),
+            unread_static(
+                "Local.hit",
+                "calls `note()` of the application",
+                "src/nested.ts:15:20",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn decorators_extends_and_computed_names_with_effects_are_refused() {
+    // Node runs the application's decorators (factory, returned decorator, the functions
+    // they call), `extends` expressions, computed member names and enum members when the
+    // class or enum is defined. Decorators that only return or apply package decorators
+    // (`Tag`, `Both`, `Marked` changing a value it made, `Applied`, `Listed`), an argument and a base
+    // computed by functions without effects (`Quiet`) and a class a function defines check.
+    let decorators = lines(&[
+        "import { applyDecorators, SetMetadata } from '@nestjs/common';",
+        "",
+        "export const registry: Function[] = [];",
+        "export function Handler(name: string) {",
+        "  return (target: Function) => {",
+        "    registry.push(target);",
+        "  };",
+        "}",
+        "export function Env(): ClassDecorator {",
+        "  process.env.MODE = 'decorated';",
+        "  return () => undefined;",
+        "}",
+        "export function Logged(target: object, key: string) {",
+        "  console.log('decorating', key);",
+        "}",
+        "export function Track(): ParameterDecorator {",
+        "  return () => {",
+        "    registry.push(Track);",
+        "  };",
+        "}",
+        "export function mixin() {",
+        "  console.log('mixin');",
+        "  return class {};",
+        "}",
+        "export function key(): string {",
+        "  console.log('key');",
+        "  return 'k';",
+        "}",
+        "export function n(): number {",
+        "  console.log('n');",
+        "  return 1;",
+        "}",
+        "export const Tag = (name: string) => SetMetadata('tag', name);",
+        "export const Both = (name: string) => applyDecorators(Tag(name), SetMetadata('both', true));",
+        "export function Marked(): ClassDecorator {",
+        "  const value = { at: 1 };",
+        "  value.at = 2;",
+        "  return SetMetadata('marked', value);",
+        "}",
+        "export function Wrapped() {",
+        "  return Handler('wrapped');",
+        "}",
+        "@Handler('created')",
+        "export class OnCreated {}",
+        "@Env()",
+        "export class Configured {}",
+        "export class Members {",
+        "  @Logged",
+        "  field = 1;",
+        "  method(@Track() value: number) {",
+        "    return value;",
+        "  }",
+        "}",
+        "export class Ext extends mixin() {}",
+        "export class Keys {",
+        "  [key()]() {",
+        "    return 1;",
+        "  }",
+        "}",
+        "export enum E {",
+        "  A = n(),",
+        "  B = 2,",
+        "}",
+        "@Tag('a')",
+        "@Both('b')",
+        "@Marked()",
+        "export class Pure {}",
+        "@Wrapped()",
+        "export class Indirect {}",
+        "export function make() {",
+        "  @Handler('later')",
+        "  class Later {}",
+        "  return Later;",
+        "}",
+        "export function Applied(): ClassDecorator {",
+        "  return (target) => {",
+        "    SetMetadata('applied', true)(target);",
+        "    const mark = SetMetadata('local', true);",
+        "    mark(target);",
+        "  };",
+        "}",
+        "export function describe(prefix: string) {",
+        "  return (value: string) => `${prefix}: ${value}`;",
+        "}",
+        "export function Described(text: (value: string) => string): ClassDecorator {",
+        "  return SetMetadata('described', text);",
+        "}",
+        "export function plain() {",
+        "  return class {};",
+        "}",
+        "export function Listed(): ClassDecorator {",
+        "  return (target) => {",
+        "    [SetMetadata('a', 1), SetMetadata('b', 2)].forEach((apply) => apply(target));",
+        "  };",
+        "}",
+        "@Applied()",
+        "@Described(describe('x'))",
+        "@Listed()",
+        "export class Quiet extends plain() {}",
+    ]);
+    let app = module(
+        &["import { registry } from './decorators';"],
+        "{ handlers: registry.length }",
+    );
+    let what = "calls `registry.push()`";
+    refused(
+        "module-statements-decorators",
+        &[("src/app.module.ts", &app), ("src/decorators.ts", &decorators)],
+        &[
+            (
+                "NU0004",
+                "`E.A` is not supported yet: Node computes this enum member when its file loads, which calls `console.log()`, and the binary computes only the members of an enum that are constants".to_owned(),
+                "src/decorators.ts:61:7",
+            ),
+            decorator("@Handler()", "OnCreated", what, "src/decorators.ts:43:1"),
+            decorator(
+                "@Env()",
+                "Configured",
+                "assigns `process.env.MODE`",
+                "src/decorators.ts:45:1",
+            ),
+            decorator(
+                "@Logged",
+                "Members",
+                "calls `console.log()`",
+                "src/decorators.ts:48:3",
+            ),
+            decorator("@Track()", "Members", what, "src/decorators.ts:50:10"),
+            class_part(
+                "the `extends` clause of `Ext`",
+                "calls `console.log()`",
+                "src/decorators.ts:54:26",
+            ),
+            class_part(
+                "the computed name `[key()]` of `Keys`",
+                "calls `console.log()`",
+                "src/decorators.ts:56:4",
+            ),
+            decorator("@Wrapped()", "Indirect", what, "src/decorators.ts:68:1"),
+        ],
+    );
 }

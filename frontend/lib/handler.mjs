@@ -40,7 +40,7 @@ import path from 'node:path';
 
 import ts from 'typescript';
 
-import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isWin32Path, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
+import { builtinOf, CALLBACKS, constantOf, hasIterator, isCollectionType, isLoadTimePure, isWin32Path, LOAD_TIME_CALLS, LOAD_TIME_FRESH, LOAD_TIME_MUTATES, loadTimeBuiltin, prototypesWith, receiverProblem, REFUSED, SUPPORTED, TIMERS } from './builtins.mjs';
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
@@ -4829,6 +4829,9 @@ const MODULE_CODE_HELP =
   'the binary runs the entry file\'s top-level code, and of the other files only the module-level values that translated code reads (`const`s, `enum`s, static fields, in Node\'s order); move code that must run at startup into the entry file, a provider\'s constructor or `onModuleInit()`';
 const STATIC_BLOCK_TAIL = 'Node runs it when the class is defined, and the binary does not run static blocks yet';
 const MODULE_AWAIT = '`await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting';
+const CLASS_PART_TAIL = (what) => `Node computes it when the class is defined, which ${what}, and the binary does not run it`;
+const DECORATOR_TAIL =
+  'and the binary does not run the code of the application\'s decorators: it reads the metadata of Nest\'s decorators and of those made with `SetMetadata()`, `applyDecorators()`, `createParamDecorator()` or `Reflector.createDecorator()`';
 
 /**
  * The top-level code of the files Node runs other than the entry file (whose top level
@@ -4898,6 +4901,15 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
         if (!isAmbient(statement) && statement.body && ts.isModuleBlock(statement.body)) visitStatements(statement.body.statements);
         continue;
       }
+      if (ts.isEnumDeclaration(statement)) {
+        // Node computes every member when the enum is defined; the binary only constant ones.
+        if (isAmbient(statement) || statement.modifiers?.some((m) => m.kind === ts.SyntaxKind.ConstKeyword)) continue;
+        for (const member of statement.members) {
+          const effect = member.initializer && definitionEffect(checker, program, member.initializer);
+          if (effect) report(member, effect.at, `\`${statement.name.text}.${firstLineOf(member.name)}\` is not supported yet: Node computes this enum member when its file loads, which ${effect.what}, and the binary computes only the members of an enum that are constants`);
+        }
+        continue;
+      }
       if (ts.isExportAssignment(statement)) {
         const awaited = awaitIn(statement.expression);
         const effect = !awaited && moduleEffect(checker, program, statement.expression);
@@ -4924,7 +4936,7 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
   const visitStatics = (cls) => {
     // Node's name of the class: `export default class {}` is `default`.
     const isDefault = (ts.canHaveModifiers(cls) ? ts.getModifiers(cls) ?? [] : []).some((m) => m.kind === ts.SyntaxKind.DefaultKeyword);
-    const owner = cls.name?.text ?? (ts.isVariableDeclaration(cls.parent) && ts.isIdentifier(cls.parent.name) ? cls.parent.name.text : isDefault ? 'default' : '(anonymous class)');
+    const owner = cls.name?.text ?? ((ts.isVariableDeclaration(cls.parent) || ts.isPropertyDeclaration(cls.parent) || ts.isPropertyAssignment(cls.parent)) && ts.isIdentifier(cls.parent.name) ? cls.parent.name.text : isDefault ? 'default' : '(anonymous class)');
     for (const member of cls.members) {
       if (ts.isClassStaticBlockDeclaration(member)) {
         if (member.body.statements.some(hasStatementEffect)) report(member, member, `the static block of \`${owner}\` is not supported yet: ${STATIC_BLOCK_TAIL}`);
@@ -4935,6 +4947,32 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
       if (!effect) continue;
       const name = `\`${owner}.${firstLineOf(member.name)}\``;
       unread.push([member, () => report(member, effect.at, `${name} is not supported yet: Node computes this static field when the class is defined, which ${effect.what}, and the binary computes only the static fields that translated code reads, which ${name} is not`)]);
+    }
+    visitDefinition(cls, owner);
+  };
+  // What else runs when a class is defined: its `extends` expression, computed member
+  // names and decorators (of the class, its members and their parameters).
+  const visitDefinition = (cls, owner) => {
+    for (const clause of cls.heritageClauses ?? []) {
+      if (clause.token !== ts.SyntaxKind.ExtendsKeyword) continue;
+      for (const type of clause.types) {
+        const effect = definitionEffect(checker, program, type.expression);
+        if (effect) report(type, effect.at, `the \`extends\` clause of \`${owner}\` is not supported yet: ${CLASS_PART_TAIL(effect.what)}`);
+      }
+    }
+    for (const member of cls.members) {
+      if (!member.name || !ts.isComputedPropertyName(member.name)) continue;
+      const effect = definitionEffect(checker, program, member.name.expression);
+      if (effect) report(member.name, effect.at, `the computed name \`${firstLineOf(member.name)}\` of \`${owner}\` is not supported yet: ${CLASS_PART_TAIL(effect.what)}`);
+    }
+    const decorated = [cls, ...cls.members, ...cls.members.flatMap((member) => (ts.isFunctionLike(member) ? [...member.parameters] : []))];
+    for (const node of decorated) {
+      for (const decorator of ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []) {
+        const effect = decoratorEffect(checker, program, decorator);
+        if (!effect || (effect.fn && holds(effect.fn))) continue;
+        const text = ts.isCallExpression(unwrap(decorator.expression)) ? `@${firstLineOf(unwrap(decorator.expression).expression)}()` : `@${firstLineOf(decorator.expression)}`;
+        report(decorator, decorator, `\`${text}\` is not supported yet: Node calls this decorator when \`${owner}\` is defined, which ${effect.what}, ${DECORATOR_TAIL}`);
+      }
     }
   };
   // Whether a statement of a static block has an effect.
@@ -5055,35 +5093,114 @@ const PROCESS_READS = new Set(['cwd', 'uptime', 'hrtime', 'memoryUsage', 'cpuUsa
 
 /**
  * The first effect of computing `expression` when its file loads, without entering the
- * functions it makes (except one called where it is written): `{ at, what }` (`what`
- * completes "which ..."), or null. Effects: a call
- * of a function, method or class of the application, `console.*`, a call on Nest's
- * `Logger`, `process.*` (but its reads), a function called where it is written, an
- * assignment, `++`/`--` or `delete`.
+ * functions it only makes (arrows, function expressions, the methods, getters and setters
+ * of object literals: their bodies run when called) nor the classes it defines
+ * ([`classesDefinedOnLoad`] visits what runs of those): `{ at, what }` (`what` completes
+ * "which ..."), or null. Effects: a call of a function, method or class of the
+ * application (a tagged template's tag too), `console.*`, a call on Nest's `Logger`,
+ * `process.*` (but its reads), a function called where it is written, a built-in that is
+ * not pure at load time (builtins.mjs `isLoadTimePure`, `LOAD_TIME_MUTATES`: `list.push()`,
+ * `Object.assign(defaults, ..)`), an assignment, `++`/`--` or `delete`. The functions a
+ * pure built-in calls before it returns (`[1, 2].map((n) => ..)`) are load-time code;
+ * there an assignment to their own variables, or to the properties of a value they just
+ * made, is not an effect. With `entered`, `expression` is the body of those functions
+ * (a decorator's, [`decoratorEffect`]); with `follow(fn)`, a call of the application's
+ * function has the effect `follow` finds in it ([`calledFunction`], [`followingCalls`])
+ * instead of being one.
  */
-function moduleEffect(checker, program, expression) {
+function moduleEffect(checker, program, expression, { entered: start = [], follow = null } = {}) {
   let found = null;
   const fromApp = (declaration) => declaration && !isFromPackage(declaration) && !declaration.getSourceFile().isDeclarationFile && !isAmbient(declaration);
+  // Functions a pure built-in calls now (their parameters and variables are theirs).
+  const entered = [...start];
+  const declarationOf = (node) => {
+    const symbol = ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : null;
+    return symbol?.valueDeclaration ?? symbol?.declarations?.[0] ?? null;
+  };
+  const isLocal = (declaration) => Boolean(declaration) && entered.some((fn) => declaration.getSourceFile() === fn.getSourceFile() && declaration.pos >= fn.pos && declaration.end <= fn.end);
+  // Whether `node` is a value the computation just made (so changing it changes nothing else).
+  const fresh = (node) => {
+    node = unwrap(node);
+    if (ts.isArrayLiteralExpression(node) || ts.isObjectLiteralExpression(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateExpression(node) || ts.isStringLiteralLike(node)) return true;
+    if (ts.isNewExpression(node)) return Boolean(loadTimeBuiltin(checker, program, node) && isLoadTimePure(loadTimeBuiltin(checker, program, node).id));
+    if (ts.isCallExpression(node)) {
+      const builtin = loadTimeBuiltin(checker, program, node);
+      if (!builtin) return false;
+      if (LOAD_TIME_MUTATES.get(builtin.id) === 'argument') return node.arguments.length > 0 && fresh(node.arguments[0]);
+      return LOAD_TIME_FRESH.has(builtin.id);
+    }
+    if (ts.isIdentifier(node)) {
+      const declaration = declarationOf(node);
+      if (!isLocal(declaration)) return false;
+      if (ts.isVariableDeclaration(declaration)) return Boolean(declaration.initializer) && ts.isVariableDeclarationList(declaration.parent) && fresh(declaration.initializer);
+      // The accumulator of `reduce((acc, x) => .., {})`.
+      if (ts.isParameter(declaration) && declaration.parent.parameters[0] === declaration) {
+        const call = callOfArgument(declaration.parent);
+        const builtin = call && loadTimeBuiltin(checker, program, call);
+        return Boolean(builtin && /^Array\.prototype\.reduce(Right)?$/.test(builtin.id) && call.arguments.length > 1 && fresh(call.arguments[1]));
+      }
+    }
+    return false;
+  };
+  // Whether changing `target` (`x`, `x.y`, `x[0]`) stays inside a function a built-in calls now.
+  const stays = (target) => {
+    target = unwrap(target);
+    if (ts.isIdentifier(target)) return isLocal(declarationOf(target));
+    let base = target;
+    while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base)) base = unwrap(base.expression);
+    return base !== target && ts.isIdentifier(base) && fresh(base);
+  };
   const visit = (node) => {
-    if (found) return;
-    if (ts.isClassLike(node) || ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && !isCalledInPlace(node))) return;
-    if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
-      const callee = unwrap(node.expression);
-      const what = calleeEffect(checker, program, node, callee, fromApp);
+    if (found || ts.isClassLike(node)) return;
+    if (ts.isFunctionLike(node) && !((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isCalledInPlace(node))) {
+      // Only made: its body runs when it is called, its computed name (`[key()]() {}`) now.
+      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      return;
+    }
+    if (ts.isCallExpression(node) || ts.isNewExpression(node) || ts.isTaggedTemplateExpression(node)) {
+      const callee = unwrap(ts.isTaggedTemplateExpression(node) ? node.tag : node.expression);
+      const called = follow && ts.isCallExpression(node) ? calledFunction(checker, callee) : null;
+      if (called) {
+        const inner = called.fn && follow(called.fn, callee, called.results);
+        if (inner) {
+          found = { at: node, what: inner.what };
+          return;
+        }
+        ts.forEachChild(node, visit);
+        return;
+      }
+      const what = calleeEffect(checker, program, node, callee, fromApp, fresh);
       if (what) {
         found = { at: node, what };
         return;
       }
+      const builtin = ts.isCallExpression(node) ? loadTimeBuiltin(checker, program, node) : null;
+      if (builtin && LOAD_TIME_CALLS.has(builtin.id)) {
+        for (const argument of node.arguments) {
+          const fn = unwrap(argument);
+          if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
+            entered.push(fn);
+            ts.forEachChild(fn, visit);
+            entered.pop();
+          } else if (ts.isIdentifier(fn) || ts.isPropertyAccessExpression(fn)) {
+            const declaration = resolveSymbol(checker, fn)?.declarations?.[0];
+            if (fromApp(declaration) && (ts.isFunctionLike(declaration) || (ts.isVariableDeclaration(declaration) && declaration.initializer && ts.isFunctionLike(unwrap(declaration.initializer))))) {
+              found = { at: argument, what: `calls \`${firstLineOf(fn)}()\` of the application (through \`${firstLineOf(callee)}()\`)` };
+            }
+          }
+          if (found) return;
+        }
+      }
     }
-    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind)) {
+    if (ts.isBinaryExpression(node) && ASSIGNMENT.has(node.operatorToken.kind) && !stays(node.left)) {
       found = { at: node, what: `assigns \`${firstLineOf(node.left)}\`` };
       return;
     }
-    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && UPDATE.has(node.operator)) {
+    if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && UPDATE.has(node.operator) && !stays(node.operand)) {
       found = { at: node, what: `updates \`${firstLineOf(node.operand)}\`` };
       return;
     }
-    if (ts.isDeleteExpression(node)) {
+    if (ts.isDeleteExpression(node) && !stays(node.expression)) {
       found = { at: node, what: `deletes \`${firstLineOf(node.expression)}\`` };
       return;
     }
@@ -5093,10 +5210,127 @@ function moduleEffect(checker, program, expression) {
   return found;
 }
 
+/** The call whose argument `fn` is (`list.reduce(fn, ..)`), or null. */
+function callOfArgument(fn) {
+  let node = fn;
+  while (node.parent && ts.isParenthesizedExpression(node.parent)) node = node.parent;
+  return node.parent && ts.isCallExpression(node.parent) && node.parent.arguments.includes(node) ? node.parent : null;
+}
+
+/**
+ * The function of the application `callee` calls, with a body: a function declaration, a
+ * method, or the arrow or function expression a variable holds; null otherwise.
+ */
+function appFunctionOf(checker, callee) {
+  if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return null;
+  const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
+  if (!declaration || isFromPackage(declaration) || declaration.getSourceFile().isDeclarationFile || isAmbient(declaration)) return null;
+  if ((ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) && declaration.body) return declaration;
+  const value = ts.isVariableDeclaration(declaration) && declaration.initializer ? unwrap(declaration.initializer) : null;
+  return value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) ? value : null;
+}
+
+/**
+ * What a call of `callee` in followed code ([`followingCalls`]) runs of the application:
+ * `{ fn, results: 0 }` for the application's function `fn`, `{ fn, results: 1 }` for the
+ * function such a function returns (`make()(target)`, `const d = make(); d(target)`),
+ * `{ fn: null }` for the function a package's call returned (`Transform(fn)(target, key)`:
+ * the package's code), null for anything else.
+ */
+function calledFunction(checker, callee) {
+  const fn = appFunctionOf(checker, callee);
+  if (fn) return { fn, results: 0 };
+  let made = ts.isCallExpression(callee) ? callee : null;
+  if (!made && ts.isIdentifier(callee)) {
+    const declaration = resolveSymbol(checker, callee)?.declarations?.[0];
+    const value = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer ? unwrap(declaration.initializer) : null;
+    if (value && ts.isCallExpression(value) && declaration.parent.flags & ts.NodeFlags.Const) made = value;
+  }
+  if (!made) return null;
+  const maker = unwrap(made.expression);
+  const factory = appFunctionOf(checker, maker);
+  if (factory) return { fn: factory, results: 1 };
+  const declaration = ts.isIdentifier(maker) || ts.isPropertyAccessExpression(maker) ? resolveSymbol(checker, maker)?.declarations?.[0] : null;
+  return declaration && isFromPackage(declaration) ? { fn: null } : null;
+}
+
+/**
+ * A `follow` for [`moduleEffect`] that looks into the application's functions a
+ * computation calls (to a depth of 4, then the call itself counts) instead of counting
+ * every such call: what runs when a class or `enum` is defined. `follow(fn, name, results)`
+ * is the first effect of calling `fn` now and, `results` (0 or 1) times, the function it
+ * returns (`return (target) => { .. }`, an arrow's body, a local function, another
+ * factory's result).
+ */
+function followingCalls(checker, program) {
+  const seen = [new Set(), new Set()];
+  const callEffect = (fn, results, depth, name) => {
+    if (seen[results].has(fn)) return null;
+    if (depth > 4) return { what: `calls \`${firstLineOf(name)}()\` of the application` };
+    seen[results].add(fn);
+    const effect = moduleEffect(checker, program, fn.body, { entered: [fn], follow: (inner, innerName, innerResults) => callEffect(inner, innerResults, depth + 1, innerName) });
+    if (effect || results === 0) return effect;
+    const returned = [];
+    if (!ts.isBlock(fn.body)) returned.push(unwrap(fn.body));
+    else {
+      const visit = (node) => {
+        if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+        if (ts.isReturnStatement(node) && node.expression) returned.push(unwrap(node.expression));
+        ts.forEachChild(node, visit);
+      };
+      fn.body.statements.forEach(visit);
+    }
+    for (const value of returned) {
+      const called = ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? { fn: value, results: 0 } : ts.isIdentifier(value) ? (appFunctionOf(checker, value) ? { fn: appFunctionOf(checker, value), results: 0 } : null) : ts.isCallExpression(value) ? calledFunction(checker, unwrap(value.expression)) : null;
+      // `return make()`: what `make()` returns is the returned function.
+      const next = called?.fn && (ts.isCallExpression(value) ? { fn: called.fn, results: called.results + 1 } : called);
+      const effect = next && next.results <= 1 && callEffect(next.fn, next.results, depth + 1, ts.isCallExpression(value) ? unwrap(value.expression) : name);
+      if (effect) return effect;
+    }
+    return null;
+  };
+  return (fn, name, results) => callEffect(fn, results, 1, name);
+}
+
+/**
+ * The first effect of computing `expression` while a class or `enum` is defined (an
+ * `extends` expression, a computed name, a member's initializer, a decorator's argument):
+ * [`moduleEffect`], looking into the application's functions it calls.
+ */
+function definitionEffect(checker, program, expression) {
+  return moduleEffect(checker, program, expression, { follow: followingCalls(checker, program) });
+}
+
+/**
+ * The first effect of applying `decorator` when its class is defined, beyond what the
+ * binary reads of it: `{ what, fn }` (`fn`: the application's decorator function), or
+ * null. Node evaluates its arguments, calls the application's decorator function (or
+ * factory, and then the function the factory returns) and the application's functions
+ * those call ([`followingCalls`]). A decorator of a package (Nest's, `SetMetadata()`,
+ * class-validator's) has no effect here, like a package's call, and neither does the
+ * application's decorator that only applies or returns one.
+ */
+function decoratorEffect(checker, program, decorator) {
+  const expression = unwrap(decorator.expression);
+  const call = ts.isCallExpression(expression) ? expression : null;
+  const callee = unwrap(call ? call.expression : expression);
+  // A decorator of a package: what the binary reads of it, arguments included, is translated.
+  const fn = appFunctionOf(checker, callee);
+  if (!fn) return null;
+  for (const argument of call?.arguments ?? []) {
+    const effect = definitionEffect(checker, program, argument);
+    if (effect) return { what: effect.what, fn: null };
+  }
+  const effect = followingCalls(checker, program)(fn, callee, call ? 1 : 0);
+  return effect && { what: effect.what, fn: ts.isVariableDeclaration(fn.parent) ? fn.parent : fn };
+}
+
 /**
  * The classes Node defines while `file` loads: its class declarations and the class
  * expressions of its top-level code, outside functions (but one called where it is
- * written) and outside other classes.
+ * written), and those of the parts of a class that run when it is defined (its
+ * decorators, `extends`, computed member names, static field initializers and `static {}`
+ * blocks; not its methods, constructor or instance fields).
  */
 function classesDefinedOnLoad(file) {
   const found = [];
@@ -5104,9 +5338,20 @@ function classesDefinedOnLoad(file) {
     if (ts.isTypeNode(node) || (ts.isStatement(node) && isAmbient(node))) return;
     if (ts.isClassLike(node)) {
       found.push(node);
+      (ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []).forEach(visit);
+      node.heritageClauses?.forEach(visit);
+      for (const member of node.members) {
+        (ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : []).forEach(visit);
+        if (member.name && ts.isComputedPropertyName(member.name)) visit(member.name);
+        if (ts.isPropertyDeclaration(member) && isStaticMember(member) && member.initializer) visit(member.initializer);
+        if (ts.isClassStaticBlockDeclaration(member)) member.body.statements.forEach(visit);
+      }
       return;
     }
-    if (ts.isFunctionLike(node) && !((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isCalledInPlace(node))) return;
+    if (ts.isFunctionLike(node) && !((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && isCalledInPlace(node))) {
+      if (node.name && ts.isComputedPropertyName(node.name)) visit(node.name);
+      return;
+    }
     ts.forEachChild(node, visit);
   };
   file.statements.forEach(visit);
@@ -5132,8 +5377,11 @@ function isCalledInPlace(fn) {
   return ts.isCallExpression(node.parent) && node.parent.expression === node;
 }
 
-/** What a call or `new` with an effect does ([`moduleEffect`]), or null. */
-function calleeEffect(checker, program, call, callee, fromApp) {
+/**
+ * What a call, `new` or tagged template with an effect does ([`moduleEffect`]), or null.
+ * `fresh(node)`: whether a value is one the computation just made.
+ */
+function calleeEffect(checker, program, call, callee, fromApp, fresh) {
   if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return 'calls a function where it is written';
   // `new this()` in a static field's initializer: the class being defined.
   if (ts.isNewExpression(call) && callee.kind === ts.SyntaxKind.ThisKeyword) return 'creates `this` (an instance of the class)';
@@ -5157,8 +5405,24 @@ function calleeEffect(checker, program, call, callee, fromApp) {
   const symbol = ts.isIdentifier(callee) || ts.isPropertyAccessExpression(callee) ? resolveSymbol(checker, callee) : null;
   const declaration = symbol?.declarations?.[0];
   if (fromApp(declaration)) {
+    // A function the code was given (a callback's parameter): of a type a package or the lib
+    // declares (`PropertyDecorator`), it is that package's code, like a package's call.
+    if (ts.isParameter(declaration) || ts.isBindingElement(declaration)) {
+      const signature = checker.getResolvedSignature(call)?.getDeclaration();
+      if (signature && signature.getSourceFile().isDeclarationFile) return null;
+      return ts.isNewExpression(call) ? `creates \`${firstLineOf(callee)}\`` : `calls \`${firstLineOf(callee)}()\``;
+    }
     if (ts.isNewExpression(call) && (ts.isClassLike(declaration) || ts.isVariableDeclaration(declaration))) return `creates \`${firstLineOf(callee)}\` of the application`;
     if (ts.isCallExpression(call)) return `calls \`${firstLineOf(callee)}()\` of the application`;
+    if (ts.isTaggedTemplateExpression(call)) return `calls \`${firstLineOf(callee)}()\` of the application (the tag of a template)`;
+  }
+  // A built-in of JavaScript or Node: an effect unless it is pure at load time.
+  const builtin = loadTimeBuiltin(checker, program, call);
+  if (builtin) {
+    const mutates = LOAD_TIME_MUTATES.get(builtin.id);
+    const changed = mutates === 'receiver' ? (ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee) ? callee.expression : null) : mutates === 'argument' ? (call.arguments?.[0] ?? null) : undefined;
+    if (changed === undefined ? isLoadTimePure(builtin.id) : changed !== null && fresh(changed)) return null;
+    return ts.isNewExpression(call) ? `creates \`${firstLineOf(callee)}\`` : `calls \`${firstLineOf(callee)}()\``;
   }
   return null;
 }

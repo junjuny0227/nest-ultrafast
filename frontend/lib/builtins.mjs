@@ -502,6 +502,116 @@ export function builtinOf(checker, program, node, receiverIsAny) {
 }
 
 /**
+ * The built-in a call, `new` or tagged template of module-level code calls, for the rule of
+ * what Node runs when a file loads (handler.mjs `moduleEffect`): `{ id }` with the id of
+ * [`idOf`] (`Array.prototype.push`, `Object.assign`, `path.join`), or a name of Node's types
+ * for one it has none of (`fs.writeFileSync`, `EventEmitter.prototype.setMaxListeners`);
+ * null when the callee is not declared by lib.*.d.ts or @types/node.
+ */
+export function loadTimeBuiltin(checker, program, node) {
+  const declaration = checker.getResolvedSignature(node)?.getDeclaration();
+  if (!declaration || !(isDefaultLibrary(program, declaration) || isNodeTypes(declaration))) return null;
+  const found = idOf(program, declaration);
+  if (found) return { id: found.id };
+  // A call through a function type of the lib (`PropertyDecorator`, a callback's type) calls
+  // whatever function the value is, not a built-in.
+  if (isDefaultLibrary(program, declaration)) return null;
+  if (!(ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration) || ts.isMethodSignature(declaration) || ts.isConstructorDeclaration(declaration) || ts.isConstructSignatureDeclaration(declaration))) return null;
+  // @types/node's other declarations: a function of a module, a member of a class or interface.
+  const name = declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
+  let moduleName = null;
+  for (let at = declaration.parent; at; at = at.parent) {
+    if (ts.isModuleDeclaration(at) && ts.isStringLiteral(at.name)) {
+      moduleName = at.name.text.replace(/^node:/, '');
+      break;
+    }
+  }
+  const owner = declaration.parent;
+  if ((ts.isClassDeclaration(owner) || ts.isInterfaceDeclaration(owner)) && owner.name) {
+    if (ts.isConstructorDeclaration(declaration) || ts.isConstructSignatureDeclaration(declaration)) return { id: `new ${owner.name.text}` };
+    const isStatic = declaration.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+    return { id: `${owner.name.text}${isStatic ? '' : '.prototype'}.${name}` };
+  }
+  return { id: moduleName && name ? `${moduleName}.${name}` : (name ?? '(built-in)') };
+}
+
+/**
+ * The built-ins a module-level value may call without an effect Node would show (the
+ * load-time rule of handler.mjs `moduleEffect`): each changes nothing outside the value
+ * it returns, given its receiver or first argument as [`LOAD_TIME_MUTATES`] says. Any other
+ * built-in (`Object.assign(defaults, ..)`, `list.push()`, `Reflect.set()`, `map.set()`,
+ * `promise.then()`, `fs.writeFileSync()`, `setTimeout()`) counts as an effect.
+ */
+export const LOAD_TIME_PURE = new Set([
+  // Values and conversions.
+  'String', 'Number', 'Boolean', 'Symbol', 'BigInt', 'Array', 'Object', 'Date', 'RegExp', 'Error',
+  'Symbol.for', 'Symbol.keyFor', 'String.fromCharCode', 'String.fromCodePoint', 'String.raw',
+  'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'encodeURI', 'encodeURIComponent', 'decodeURI', 'decodeURIComponent', 'escape', 'unescape', 'atob', 'btoa', 'structuredClone',
+  'JSON.parse', 'JSON.stringify', 'Date.now', 'Date.parse', 'Date.UTC', 'Promise.resolve',
+  ...['new Map', 'new Set', 'new WeakMap', 'new WeakSet', 'new WeakRef', 'new Date', 'new RegExp', 'new URL', 'new URLSearchParams', 'new TextEncoder', 'new TextDecoder', 'new ArrayBuffer', 'new Array', 'new Object'],
+  ...['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError'].map((name) => `new ${name}`),
+  ...['Int8Array', 'Uint8Array', 'Uint8ClampedArray', 'Int16Array', 'Uint16Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array', 'BigInt64Array', 'BigUint64Array'].map((name) => `new ${name}`),
+  // Reads of objects.
+  ...['keys', 'values', 'entries', 'fromEntries', 'getOwnPropertyNames', 'getOwnPropertySymbols', 'getOwnPropertyDescriptor', 'getOwnPropertyDescriptors', 'getPrototypeOf', 'is', 'hasOwn', 'isFrozen', 'isSealed', 'isExtensible', 'groupBy', 'create'].map((name) => `Object.${name}`),
+  ...['hasOwnProperty', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'toLocaleString', 'valueOf'].map((name) => `Object.prototype.${name}`),
+  'Array.from', 'Array.of', 'Array.isArray', 'Map.groupBy',
+  ...['at', 'concat', 'entries', 'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flat', 'flatMap', 'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'slice', 'some', 'toString', 'toReversed', 'toSorted', 'toSpliced', 'values', 'with'].map((name) => `Array.prototype.${name}`),
+  ...['get', 'has', 'keys', 'values', 'entries', 'forEach'].flatMap((name) => [`Map.prototype.${name}`, `Set.prototype.${name}`]),
+  'WeakMap.prototype.get', 'WeakMap.prototype.has', 'WeakSet.prototype.has', 'WeakRef.prototype.deref',
+  ...['get', 'getAll', 'has', 'toString', 'keys', 'values', 'entries', 'forEach'].map((name) => `URLSearchParams.prototype.${name}`),
+  'URL.canParse', 'URL.parse', 'URL.prototype.toString', 'URL.prototype.toJSON', 'TextEncoder.prototype.encode', 'TextDecoder.prototype.decode',
+  // Node: paths, URLs of files, formatting, buffers, hashes, the machine.
+  ...['basename', 'dirname', 'extname', 'format', 'isAbsolute', 'join', 'matchesGlob', 'normalize', 'parse', 'relative', 'resolve', 'toNamespacedPath'].map((name) => `path.${name}`),
+  'url.fileURLToPath', 'url.pathToFileURL', 'url.format', 'util.format', 'util.inspect', 'util.promisify', 'util.isDeepStrictEqual',
+  ...['from', 'alloc', 'allocUnsafe', 'byteLength', 'compare', 'concat', 'isBuffer', 'isEncoding'].map((name) => `Buffer.${name}`),
+  ...['toString', 'toJSON', 'equals', 'subarray', 'slice', 'includes', 'indexOf'].map((name) => `Buffer.prototype.${name}`),
+  'crypto.createHash', 'crypto.createHmac', 'crypto.randomUUID', 'crypto.randomBytes', 'crypto.randomInt', 'crypto.timingSafeEqual',
+  ...['arch', 'availableParallelism', 'cpus', 'endianness', 'freemem', 'homedir', 'hostname', 'loadavg', 'machine', 'networkInterfaces', 'platform', 'release', 'tmpdir', 'totalmem', 'type', 'uptime', 'userInfo', 'version'].map((name) => `os.${name}`),
+]);
+
+/**
+ * Built-ins that change their receiver (`receiver`) or first argument (`argument`): an
+ * effect only when that value is not one the same computation just made (`[3, 1].sort()`,
+ * `Object.assign({}, defaults)`, `new Map().set(..)` change nothing else).
+ */
+export const LOAD_TIME_MUTATES = new Map([
+  ...['push', 'pop', 'shift', 'unshift', 'splice', 'sort', 'reverse', 'fill', 'copyWithin'].map((name) => [`Array.prototype.${name}`, 'receiver']),
+  ...['set', 'delete', 'clear'].map((name) => [`Map.prototype.${name}`, 'receiver']),
+  ...['add', 'delete', 'clear'].map((name) => [`Set.prototype.${name}`, 'receiver']),
+  ['WeakMap.prototype.set', 'receiver'], ['WeakMap.prototype.delete', 'receiver'], ['WeakSet.prototype.add', 'receiver'], ['WeakSet.prototype.delete', 'receiver'],
+  ...['append', 'delete', 'set', 'sort'].map((name) => [`URLSearchParams.prototype.${name}`, 'receiver']),
+  // `lastIndex` of a global or sticky expression.
+  ['RegExp.prototype.exec', 'receiver'], ['RegExp.prototype.test', 'receiver'],
+  ['Hash.prototype.update', 'receiver'], ['Hash.prototype.digest', 'receiver'], ['Hmac.prototype.update', 'receiver'], ['Hmac.prototype.digest', 'receiver'],
+  ...['assign', 'freeze', 'seal', 'preventExtensions', 'defineProperty', 'defineProperties', 'setPrototypeOf'].map((name) => [`Object.${name}`, 'argument']),
+]);
+
+/** Built-ins whose result is a value they just made (a receiver [`LOAD_TIME_MUTATES`] may change). */
+export const LOAD_TIME_FRESH = new Set([
+  'Array', 'Object', 'Array.from', 'Array.of', 'JSON.parse', 'structuredClone', 'Object.entries', 'Object.keys', 'Object.values', 'Object.fromEntries', 'Object.create', 'Object.getOwnPropertyNames', 'Object.groupBy', 'Map.groupBy',
+  ...['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with'].map((name) => `Array.prototype.${name}`),
+  'String.prototype.split', 'String.prototype.match', 'RegExp.prototype.exec', 'crypto.createHash', 'crypto.createHmac', 'Buffer.from', 'Buffer.alloc', 'Buffer.concat',
+]);
+
+/**
+ * Built-ins that call the functions passed to them before they return: such a function's
+ * body is load-time code (an arrow's effects are the call's), as is a function of the
+ * application passed by name.
+ */
+export const LOAD_TIME_CALLS = new Set([
+  ...['every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flatMap', 'forEach', 'map', 'reduce', 'reduceRight', 'some', 'sort', 'toSorted'].map((name) => `Array.prototype.${name}`),
+  'Map.prototype.forEach', 'Set.prototype.forEach', 'URLSearchParams.prototype.forEach', 'Array.from', 'Object.groupBy', 'Map.groupBy', 'JSON.parse', 'JSON.stringify',
+  'String.prototype.replace', 'String.prototype.replaceAll',
+]);
+
+/** Whether `id` is pure at load time: listed, or a method of strings, numbers, booleans, `Math` or reads of dates. */
+export function isLoadTimePure(id) {
+  if (LOAD_TIME_PURE.has(id)) return true;
+  if (/^(String|Number|Boolean|BigInt|Symbol)\.prototype\./.test(id) || /^(Math|Number|BigInt)\.[A-Za-z]+$/.test(id)) return true;
+  return /^Date\.prototype\.(get|to|valueOf)/.test(id);
+}
+
+/**
  * Why `found` cannot be called on `receiverType` (the receiver's type without `null` and
  * `undefined`): null when every part of it is a kind the method's prototype takes.
  */
