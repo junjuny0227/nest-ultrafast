@@ -30,10 +30,10 @@ const apps = results.apps;
 
 /**
  * The previous measurement the comparison starts from: results.json as committed at this
- * revision (measured at nest-ultrafast 8edcd0e, M17's last build commit: @nestjs/schedule and
- * @nestjs/throttler; the file the M18 round started from).
+ * revision (measured at nest-ultrafast 3f9733b, M18's last build commit: Nest core from
+ * 12.0.0; the file the M17b round started from).
  */
-const BASELINE = '21d7d53';
+const BASELINE = '40bf871';
 /** results.json at BASELINE (read when the tables are made: CI's checkout has no history). */
 function readBaseline() {
   const shown = spawnSync('git', ['show', `${BASELINE}:corpus/real/results.json`], { cwd: realDir, encoding: 'utf8', maxBuffer: 256 * 2 ** 20 });
@@ -64,16 +64,18 @@ const CORE = new Set(['@nestjs/common', '@nestjs/core', '@nestjs/platform-expres
  * two before those modules), so listing it would drop real blockers without a trace.
  * `@nestjs/swagger` was already listed; since M16 its `SwaggerModule.setup()` runs at build
  * time (no app imports swagger-ui-dist). M17 adds `@nestjs/schedule` 12.x (its declared jobs)
- * and `@nestjs/throttler` 6.6+ (in-memory storage). `cron` stays out: the registry names it
- * only as @nestjs/schedule's own dependency (exact 4.4.0, a `runtime` check), and an app that
- * imports `cron` itself (`new CronJob`, `CronTime`) is refused until the dynamic jobs of M17b.
- * So does `luxon` (cron's dependency; no app's own luxon code is reproduced), and so do the
- * Redis throttler storages (`@nest-lab/throttler-storage-redis`), which are refused.
+ * and `@nestjs/throttler` 6.6+ (in-memory storage). M17b adds `cron` 4.4.0-4.4.2, a registry
+ * specifier now: an app's own `new CronJob(...)`, `CronJob.from({ ... })` and `new CronTime(...)`
+ * (jobs made at run time); its other exports stay refused (immich imports
+ * `validateCronExpression`, hidden behind its NU0000). `luxon` stays out although the registry
+ * lists it: only the `DateTime`s cron hands out are reproduced, and the 5 apps that import luxon
+ * call luxon's own functions (`DateTime.fromJSDate()`, `DateTime.now()`), which are refused. So
+ * do the Redis throttler storages (`@nest-lab/throttler-storage-redis`), which are refused.
  */
 const SUPPORTED = new Set([...CORE, '@nestjs/config', '@nestjs/serve-static', '@nestjs/cache-manager', '@nestjs/event-emitter',
   '@nestjs/observe', '@nestjs/swagger', '@nestjs/jwt', '@nestjs/passport', 'passport', 'passport-jwt', 'passport-local',
   'jsonwebtoken', 'class-validator', 'class-transformer', '@nestjs/typeorm', 'typeorm', '@prisma/client',
-  'helmet', 'cookie-parser', 'body-parser', '@nestjs/schedule', '@nestjs/throttler']);
+  'helmet', 'cookie-parser', 'body-parser', '@nestjs/schedule', '@nestjs/throttler', 'cron']);
 const VERSION_MESSAGE = /^(@[a-z0-9][\w.-]*\/[\w.-]+|[a-z0-9][\w.-]*) (?:\S+ is installed;|runs |needs `)/;
 /** TypeScript errors that are tsconfig problems under TypeScript 6 (options it rejects or changed). */
 const TS_CONFIG = new Set([5011, 5101, 5102, 5107, 5108, 5110, 2591, 2580, 2582, 2593, 2882]);
