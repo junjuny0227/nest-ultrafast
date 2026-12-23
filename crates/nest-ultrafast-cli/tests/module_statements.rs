@@ -6,7 +6,9 @@
 //! `static {}` blocks of the classes those files (the entry file too) define, class
 //! expressions inside them included, and for the application's decorators, `extends`
 //! expressions, computed member names and enum members: Node runs them when the class or
-//! enum is defined. A built-in call is an effect unless it is pure at load time.
+//! enum is defined. A built-in call is an effect unless it is pure at load time. So is an
+//! application decorator that can return a value Node puts in place of what it decorates,
+//! and a default of an unread value's binding pattern with an effect.
 //!
 //! These need Node.js and `npm install` at the repository root (for TypeScript, the
 //! `@nestjs/*` type declarations, @nestjs/config, @nestjs/throttler, rxjs and dotenv).
@@ -1767,6 +1769,242 @@ fn fresh_members_read_flags_and_kept_callbacks_check() {
     let (ok, stderr) = check_files(
         "module-statements-repair-3-pure",
         &[("src/app.module.ts", &app), ("src/values.ts", &values)],
+    );
+    assert!(ok, "{stderr}");
+}
+
+/// An NU0004 for the application's decorator `text` whose returned value Node puts in place
+/// of what it decorates (`target`: `the class `X`` or `the method `m` of `X``, with the
+/// result `kind` names), `value` the returned expression or what it is.
+fn decorator_result<'a>(
+    text: &str,
+    target: &str,
+    value: &str,
+    at: &'a str,
+) -> (&'static str, String, &'a str) {
+    let what = if target.starts_with("the class") {
+        format!("Node replaces {target} with the value this decorator can return ({value})")
+    } else {
+        format!(
+            "Node defines {target} with the property descriptor this decorator can return ({value})"
+        )
+    };
+    (
+        "NU0004",
+        format!(
+            "`{text}` is not supported yet: {what}, and the binary does not run the application's decorators"
+        ),
+        at,
+    )
+}
+
+#[test]
+fn decorators_whose_result_replaces_what_they_decorate_are_refused() {
+    // TypeScript's `__decorate` puts what a class decorator returns in place of the class
+    // and defines a member with the property descriptor its decorator returns; the binary
+    // does not run the application's decorators, so on a class that is neither a provider
+    // nor created with `new` such a decorator would pass and the binary answer differently.
+    // `applyDecorators()` hands such a result on (@nestjs/common 12.6.1 on, installed here).
+    let decs = lines(&[
+        "import { SetMetadata, applyDecorators } from '@nestjs/common';",
+        "export function Wrap(): MethodDecorator { return (t: any, k: any, d: any) => ({ ...d, value: () => 'wrapped' }); }",
+        "export function Swap<T extends new (...a: any[]) => any>(C: T) { return class extends C { static greet() { return 'swapped'; } }; }",
+        "export function Prop(): PropertyDecorator { return (() => ({ value: 'decorated', writable: true })) as any; }",
+        "export class Decs { static keep(t: any, k: any, d: any) { return d; } }",
+        "export function Maybe(on: boolean): MethodDecorator { return (t: any, k: any, d: any) => { if (on) return { ...d, value: () => 'maybe' }; return undefined; }; }",
+        "export function Later(): ClassDecorator { return (async () => {}) as any; }",
+        "function make() { return () => (t: any) => class extends t {}; }",
+        "export const Made: any = (t: any) => make()()(t);",
+        "export const Both = () => applyDecorators(SetMetadata('b', 1), Wrap());",
+    ]);
+    let helpers = lines(&[
+        "import { Both, Decs, Later, Made, Maybe, Prop, Swap, Wrap } from './decs';",
+        "@Swap",
+        "export class Util {",
+        "  @Wrap()",
+        "  static greet() { return 'plain'; }",
+        "  @Prop()",
+        "  static word = 'plain';",
+        "  @Decs.keep",
+        "  static keep() { return 1; }",
+        "  @Maybe(true)",
+        "  static maybe() { return 2; }",
+        "}",
+        "@Later()",
+        "export class Late {}",
+        "@Made",
+        "export class Twice {}",
+        "export class Composed {",
+        "  @Both()",
+        "  static both() { return 3; }",
+        "}",
+    ]);
+    let app = module(&["import './helpers';"], "1");
+    refused(
+        "module-statements-decorator-results",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/decs.ts", &decs),
+            ("src/helpers.ts", &helpers),
+        ],
+        &[
+            decorator_result(
+                "@Swap",
+                "the class `Util`",
+                "`class extends C { static greet() { return 'swapped'; } }`",
+                "src/helpers.ts:2:1",
+            ),
+            decorator_result(
+                "@Wrap()",
+                "the method `greet` of `Util`",
+                "`({ ...d, value: () => 'wrapped' })`",
+                "src/helpers.ts:4:3",
+            ),
+            decorator_result(
+                "@Prop()",
+                "the property `word` of `Util`",
+                "`({ value: 'decorated', writable: true })`",
+                "src/helpers.ts:6:3",
+            ),
+            decorator_result(
+                "@Decs.keep",
+                "the method `keep` of `Util`",
+                "`d`",
+                "src/helpers.ts:8:3",
+            ),
+            decorator_result(
+                "@Maybe()",
+                "the method `maybe` of `Util`",
+                "`{ ...d, value: () => 'maybe' }`",
+                "src/helpers.ts:10:3",
+            ),
+            decorator_result(
+                "@Later()",
+                "the class `Late`",
+                "a promise",
+                "src/helpers.ts:13:1",
+            ),
+            decorator_result(
+                "@Made",
+                "the class `Twice`",
+                "`make()()(t)`",
+                "src/helpers.ts:15:1",
+            ),
+            decorator_result(
+                "@Both()",
+                "the method `both` of `Composed`",
+                "`({ ...d, value: () => 'wrapped' })`, from a decorator that `applyDecorators()` applies, which returns their results from @nestjs/common 12.6.1 on",
+                "src/helpers.ts:18:3",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn destructuring_defaults_of_unread_values_are_refused() {
+    // Node runs a binding pattern's defaults (when the member is `undefined`) and computed
+    // keys while it destructures a module-level value; the binary computes only the values
+    // translated code reads.
+    let values = lines(&[
+        "import { shared } from './shared';",
+        "function make() { console.log('default made'); return 1; }",
+        "const { z = make() } = shared as any;",
+        "const { y = (process.env.MODE = 'pattern') } = {} as any;",
+        "const [first = console.log('array default')] = [] as any[];",
+        "const { n: { m = (shared.a = 9) } } = { n: {} } as any;",
+        "const { [make()]: k } = shared as any;",
+    ]);
+    let app = module(&["import './values';"], "1");
+    let default = |name: &str, value: &str, what: &str, at: &'static str| {
+        (
+            "NU0004",
+            format!(
+                "`{name}` is not supported yet: Node destructures it when its file loads, running the default `{value}` of its pattern when that member is `undefined`, which {what}, and the binary computes only the module-level values that translated code reads, which `{name}` is not"
+            ),
+            at,
+        )
+    };
+    refused(
+        "module-statements-pattern-defaults",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/shared.ts", SHARED),
+            ("src/values.ts", &values),
+        ],
+        &[
+            default("{ z = make() }", "make()", "calls `make()` of the application", "src/values.ts:3:13"),
+            default(
+                "{ y = (process.env.MODE = 'pattern') }",
+                "(process.env.MODE = 'pattern')",
+                "assigns `process.env.MODE`",
+                "src/values.ts:4:14",
+            ),
+            default(
+                "[first = console.log('array default')]",
+                "console.log('array default')",
+                "calls `console.log()`",
+                "src/values.ts:5:16",
+            ),
+            default(
+                "{ n: { m = (shared.a = 9) } }",
+                "(shared.a = 9)",
+                "assigns `shared.a`",
+                "src/values.ts:6:19",
+            ),
+            (
+                "NU0004",
+                "`{ [make()]: k }` is not supported yet: Node destructures it when its file loads, computing the key `[make()]` of its pattern, which calls `make()` of the application, and the binary computes only the module-level values that translated code reads, which `{ [make()]: k }` is not".to_string(),
+                "src/values.ts:7:10",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn decorator_results_and_pattern_defaults_that_change_nothing_pass() {
+    // The controls of the two tests above: a parameter decorator's result (TypeScript's
+    // `__param` drops it), decorators that return `undefined`, a package's `void` function's
+    // result, a property decorator `applyDecorators()` applies (it drops a property's),
+    // decorators made by a package (`SetMetadata()` through a function that hands it on,
+    // `Reflector.createDecorator()`), and pattern defaults without effects.
+    let decs = lines(&[
+        "import 'reflect-metadata';",
+        "import { SetMetadata, applyDecorators } from '@nestjs/common';",
+        "import { Reflector } from '@nestjs/core';",
+        "export function Par(): ParameterDecorator { return (() => 'x') as any; }",
+        "export function Nop(): MethodDecorator { return () => undefined; }",
+        "export function Nop2(): MethodDecorator { return (t: any) => { if (t) return; }; }",
+        "export function Nop3(): MethodDecorator { return (t: any) => void t; }",
+        "export function Mark(): ClassDecorator { return (t) => Reflect.defineMetadata('m', 1, t); }",
+        "export function Prop(): PropertyDecorator { return (() => ({ value: 'decorated' })) as any; }",
+        "export const Both = () => applyDecorators(Prop(), SetMetadata('b', 1));",
+        "function pick<T>(d: T) { return d; }",
+        "export const Tag = () => pick(SetMetadata('k', 1));",
+        "export const Roles = Reflector.createDecorator<string[]>();",
+    ]);
+    let helpers = lines(&[
+        "import { Both, Mark, Nop, Nop2, Nop3, Par, Roles, Tag } from './decs';",
+        "import { shared } from './shared';",
+        "const { q = 2, w: [e = 'x'] = [] } = shared as any;",
+        "@Mark()",
+        "@Tag()",
+        "@Roles(['a'])",
+        "export class Util {",
+        "  @Nop() @Nop2() @Nop3()",
+        "  static greet(@Par() n?: number) { return n; }",
+        "  @Both()",
+        "  static both = 1;",
+        "}",
+    ]);
+    let app = module(&["import './helpers';"], "1");
+    let (ok, stderr) = check_files(
+        "module-statements-decorator-results-pass",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/shared.ts", SHARED),
+            ("src/decs.ts", &decs),
+            ("src/helpers.ts", &helpers),
+        ],
     );
     assert!(ok, "{stderr}");
 }

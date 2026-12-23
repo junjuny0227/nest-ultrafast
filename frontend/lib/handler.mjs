@@ -44,7 +44,7 @@ import { builtinOf, CALLBACKS, constantOf, hasIterator, isBuiltinDeclaration, is
 import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
-import { loadedPackageDir } from './versions.mjs';
+import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
 
 /**
  * Property names that some value a method can hold inherits (`toString`,
@@ -4836,6 +4836,18 @@ const MODULE_AWAIT = '`await` in the initializer of a module-level value is not 
 const CLASS_PART_TAIL = (what) => `Node computes it when the class is defined, which ${what}, and the binary does not run it`;
 const DECORATOR_TAIL =
   'and the binary does not run the code of the application\'s decorators: it reads the metadata of Nest\'s decorators and of those made with `SetMetadata()`, `applyDecorators()`, `createParamDecorator()` or `Reflector.createDecorator()`';
+// decorators/core/apply-decorators.js: from this @nestjs/common release on, the decorator
+// `applyDecorators()` returns hands on what the class, method and accessor decorators it
+// applies return, as TypeScript does; before, it drops it.
+const APPLY_DECORATORS_RESULTS = '12.6.1';
+// What Node does with the value an application's decorator returns (TypeScript's `__decorate`).
+const DECORATOR_RESULT = (node, owner, { what, applied }) => {
+  const from = applied ? `${what ? ', ' : ''}from a decorator that \`applyDecorators()\` applies, which returns their results from @nestjs/common ${APPLY_DECORATORS_RESULTS} on` : '';
+  const value = what || from ? ` (${what ?? ''}${from})` : '';
+  if (ts.isClassLike(node)) return `Node replaces the class \`${owner}\` with the value this decorator can return${value}`;
+  const kind = ts.isMethodDeclaration(node) ? 'method' : ts.isAccessor(node) ? 'accessor' : 'property';
+  return `Node defines the ${kind} \`${firstLineOf(node.name)}\` of \`${owner}\` with the property descriptor this decorator can return${value}`;
+};
 
 /**
  * The top-level code of the files Node runs other than the entry file (whose top level
@@ -4848,12 +4860,15 @@ const DECORATOR_TAIL =
  *   function, class or `enum` declaration, a variable statement, an `export default` of a
  *   value without effects (and an expression statement without one: `'use strict'`, `x`);
  * - with `compiled` (after [`compileEntities`]): a module-level variable translated code
- *   does not read whose initializer has an effect ([`moduleEffect`]), or waits (`await`);
+ *   does not read whose initializer, or a default or computed key of whose binding
+ *   pattern, has an effect ([`moduleEffect`]), or waits (`await`);
  * - of every class the files define while they load, the entry file's too
  *   ([`classesDefinedOnLoad`]): a `static {}` block with an effect, (with `compiled`) a
  *   static field translated code does not read whose initializer has an effect, and its
- *   decorators, `extends` expression and computed names with an effect; and the members of
- *   an `enum` with an effect. Node runs all of these when the class or enum is defined;
+ *   decorators, `extends` expression and computed names with an effect, and the
+ *   application's class and member decorators that can return a value Node puts in place
+ *   of what they decorate ([`decoratorResult`]); and the members of an `enum` with an effect.
+ *   Node runs all of these when the class or enum is defined;
  * - a top-level `using` declaration (Node disposes of its value when the file has loaded).
  *
  * "An effect" is DEFAULT-DENY ([`LoadTime`]): such code passes only when every node of it
@@ -4891,11 +4906,19 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
   const unread = [];
   const unreadVariable = (declaration) => {
     if (!compiled || !declaration.initializer || scopeIds.has(declaration)) return;
-    const awaited = awaitIn(declaration.initializer);
+    const awaited = awaitIn(declaration.initializer) || awaitIn(declaration.name);
     if (awaited) return report(declaration, awaited, MODULE_AWAIT);
-    const effect = moduleEffect(checker, program, declaration.initializer);
-    if (!effect) return;
     const name = ts.isIdentifier(declaration.name) ? `\`${declaration.name.text}\`` : `\`${firstLineOf(declaration.name)}\``;
+    const effect = moduleEffect(checker, program, declaration.initializer);
+    // A binding pattern's defaults (and computed keys) run while the value is destructured.
+    const pattern = !effect && new LoadTime(checker, program).bindingDefaults(declaration.name);
+    if (pattern) {
+      const at = pattern.at ?? declaration;
+      const element = ts.findAncestor(at, ts.isBindingElement);
+      const part = element?.initializer && at.pos >= element.initializer.pos && at.end <= element.initializer.end ? `running the default \`${firstLineOf(element.initializer)}\` of its pattern when that member is \`undefined\`` : `computing the key \`${firstLineOf(element?.propertyName ?? declaration.name)}\` of its pattern`;
+      unread.push([declaration, () => report(declaration, at, `${name} is not supported yet: Node destructures it when its file loads, ${part}, which ${pattern.what}, and the binary computes only the module-level values that translated code reads, which ${name} is not`)]);
+    }
+    if (!effect) return;
     unread.push([declaration, () => report(declaration, effect.at, `${name} is not supported yet: Node computes it when its file loads, which ${effect.what}, and the binary computes only the module-level values that translated code reads, which ${name} is not`)]);
   };
   const visitStatements = (statements) => {
@@ -4982,8 +5005,15 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
     for (const node of decorated) {
       for (const decorator of ts.canHaveDecorators(node) ? ts.getDecorators(node) ?? [] : []) {
         const effect = decoratorEffect(checker, program, decorator);
-        if (!effect || (effect.fn && holds(effect.fn))) continue;
         const text = ts.isCallExpression(unwrap(decorator.expression)) ? `@${firstLineOf(unwrap(decorator.expression).expression)}()` : `@${firstLineOf(decorator.expression)}`;
+        if (!effect) {
+          // TypeScript's `__param` drops what a parameter decorator returns.
+          // `applyDecorators()` hands on the results of a class's and a method's or accessor's.
+          const result = !ts.isParameter(node) && decoratorResult(checker, program, decorator, { applied: !ts.isPropertyDeclaration(node) });
+          if (result && !(result.fn && holds(result.fn))) report(decorator, decorator, `\`${text}\` is not supported yet: ${DECORATOR_RESULT(node, owner, result)}, and the binary does not run the application's decorators`);
+          continue;
+        }
+        if (effect.fn && holds(effect.fn)) continue;
         if (effect.app) report(decorator, decorator, `\`${text}\` is not supported yet: Node calls this decorator when \`${owner}\` is defined, which ${effect.what}, ${DECORATOR_TAIL}`);
         else if (effect.ofPackage) report(decorator, decorator, `\`${text}\` is not supported yet: Node computes and applies this decorator of a package when \`${owner}\` is defined, which ${effect.what}, ${PACKAGE_DECORATOR_TAIL}`);
         else report(decorator, decorator, `\`@${firstLineOf(decorator.expression)}\` is not supported yet: Node computes and applies this decorator when \`${owner}\` is defined, which ${effect.what}, ${UNKNOWN_DECORATOR_TAIL}`);
@@ -6227,6 +6257,112 @@ class LoadTime {
   }
 
   /**
+   * What the application's function Node calls as `decorator` (the value its expression
+   * gives, through the application's factories) can return that is not `undefined`:
+   * TypeScript's `__decorate` puts a decorator's result in place of the class, or uses it as
+   * the member's property descriptor. `{ fn, what }` (`what`: the returned expression as
+   * written, `a promise` of an `async` function, `a generator` of a generator function, null
+   * when the factories go deeper than the binary follows; `applied`: it is a decorator that
+   * `applyDecorators()` applies), or null. A package's decorator is a package's code; the
+   * results of the decorators `applyDecorators()` applies count with `applied` (a class, a
+   * method or an accessor; it drops a property's and a parameter's).
+   */
+  decoratorResult(decorator, { applied }) {
+    for (const item of this.results(decorator.expression, 0, 0)) {
+      if (item.applied && !applied) continue;
+      if (item.deep) return { fn: null, what: null, applied: Boolean(item.applied) };
+      const fn = item.node;
+      if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.body || !this.fromApp(fn)) continue;
+      const flags = ts.getFunctionFlags(fn);
+      const through = Boolean(item.applied);
+      if (flags & ts.FunctionFlags.Async) return { fn, what: 'a promise', applied: through };
+      if (flags & ts.FunctionFlags.Generator) return { fn, what: 'a generator', applied: through };
+      const returned = returnedValues(fn).find((value) => !this.isUndefined(value));
+      if (returned) return { fn, what: `\`${firstLineOf(returned)}\``, applied: through };
+    }
+    return null;
+  }
+
+  /**
+   * The values `expression` gives once called `calls` times ([`values`] items), through the
+   * application's functions and the values they return; the result of a call of anything
+   * else (a package's or a built-in's function) is the call itself.
+   */
+  results(expression, calls, depth) {
+    if (depth > 8) return [{ deep: true }];
+    const found = [];
+    for (const item of this.values(expression)) {
+      const node = item.node;
+      if (node && ts.isCallExpression(node)) found.push(...this.callResults(node, calls, depth + 1));
+      else if (calls > 0 && node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && node.body && this.fromApp(node)) found.push(...this.returnsOf(node, new Map(), calls - 1, depth + 1));
+      else found.push(item);
+    }
+    return found;
+  }
+
+  /** The values the call `call` gives, then called `calls` more times. */
+  callResults(call, calls, depth) {
+    if (depth > 8) return [{ deep: true }];
+    const callee = unwrap(call.expression);
+    const items = ts.isArrowFunction(callee) || ts.isFunctionExpression(callee) ? [{ node: callee }] : this.values(callee);
+    const found = [];
+    // `applyDecorators(a, b)` returns what `a` and `b` return (@nestjs/common 12.6.1 on).
+    if (calls === 0 && this.appliesResults(callee)) {
+      for (const argument of call.arguments) {
+        for (const applied of ts.isSpreadElement(argument) ? (this.elementsOf(argument.expression) ?? []) : [argument]) {
+          found.push(...this.results(applied, 0, depth + 1).map((item) => ({ ...item, applied: true })));
+        }
+      }
+      return found;
+    }
+    for (const item of items) {
+      const node = item.node;
+      if (node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && node.body && this.fromApp(node)) found.push(...this.returnsOf(node, this.bind(node, [...call.arguments]), calls, depth + 1));
+      else if (node && ts.isCallExpression(node) && node !== call) found.push(...this.callResults(node, calls + 1, depth + 1));
+      else found.push({ node: call, text: firstLineOf(call) });
+    }
+    return found;
+  }
+
+  /**
+   * Whether `callee` is `applyDecorators` of an installed @nestjs/common that returns what
+   * the decorators it applies return (from `APPLY_DECORATORS_RESULTS` on; before, it drops it).
+   */
+  appliesResults(callee) {
+    if (packageExport(this.checker, callee, ['@nestjs/common'])?.name !== 'applyDecorators') return false;
+    const declaration = resolveSymbol(this.checker, callee)?.declarations?.[0];
+    const dir = declaration ? packageDirOf(declaration.getSourceFile().fileName, '@nestjs/common') : null;
+    return !installedBefore(dir, APPLY_DECORATORS_RESULTS);
+  }
+
+  /** The values the application's function `fn` returns (its parameters bound), then called `calls` times. */
+  returnsOf(fn, bindings, calls, depth) {
+    this.frames.push({ fn, bindings });
+    try {
+      return returnedValues(fn).flatMap((value) => this.results(value, calls, depth));
+    } finally {
+      this.frames.pop();
+    }
+  }
+
+  /**
+   * Whether `node` is `undefined`: the global, a `void` expression, or a call of a function a
+   * package or the platform declares (`declare function`) to return `void` or `undefined`.
+   */
+  isUndefined(node) {
+    node = unwrap(node);
+    if (ts.isVoidExpression(node) || (ts.isIdentifier(node) && this.isGlobal(node, 'undefined'))) return true;
+    if (!ts.isCallExpression(node)) return false;
+    const signature = this.checker.getResolvedSignature(node);
+    const declaration = signature?.getDeclaration();
+    // Only a function's own declaration: a call through a function TYPE (`PropertyDecorator`)
+    // or an interface's method may run the application's code.
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || !declaration.getSourceFile().isDeclarationFile || !(this.fromPackage(declaration) || isBuiltinDeclaration(this.program, declaration))) return false;
+    const type = this.checker.getReturnTypeOfSignature(signature);
+    return Boolean(type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) && !type.isUnion();
+  }
+
+  /**
    * Whether a decorator expression is a package's decorator (for its message): its callee,
    * or the value it is, resolves to a package's function or value and nothing else.
    */
@@ -6302,6 +6438,14 @@ function decoratorEffect(checker, program, decorator) {
   if (!effect) return null;
   const fn = loadTime.appDecorator(decorator.expression);
   return { what: effect.what, fn: fn && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn, app: Boolean(fn), ofPackage: !fn && loadTime.packageDecorator(decorator.expression) };
+}
+
+/**
+ * What the application's function Node calls as a class or member `decorator` can return
+ * in place of what it decorates ([`LoadTime.decoratorResult`]): `{ fn, what, applied }`, or null.
+ */
+function decoratorResult(checker, program, decorator, options) {
+  return new LoadTime(checker, program, { follow: true }).decoratorResult(decorator, options);
 }
 
 /**
