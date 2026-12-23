@@ -419,11 +419,55 @@ pub fn function(id: &str, args: &[Value]) -> Option<Result<Value, Thrown>> {
         "Buffer.byteLength" => buffer_byte_length(args),
         "Buffer.isBuffer" => Ok(Value::Bool(bytes_of(&arg(args, 0)).is_some())),
         "process.cwd" => cwd().map(|cwd| Value::str(&cwd)),
+        "fs.readFileSync" => read_file_sync(args),
+        "module.path" => module_path(args),
         "new URL" => url::construct(args),
         "URL.canParse" => url::can_parse(args),
         "new URLSearchParams" => url::construct_params(args),
         _ => path_function(id.strip_prefix("path.")?, args),
     })
+}
+
+/// `fs.readFileSync(path)` (a Buffer) and `fs.readFileSync(path, encoding)` (a string):
+/// the frontend lets only a string path and an encoding name (or `{ encoding }`) through.
+/// A relative path is read from the working directory, as Node reads it. What the file
+/// system answers instead (`ENOENT`, `EISDIR`, ...) is an error whose text, `errno`,
+/// `code` and stack Node composes: not reproduced (docs/diagnostics.md).
+fn read_file_sync(args: &[Value]) -> Result<Value, Thrown> {
+    let path = path_arg(&arg(args, 0), "path")?;
+    if path.contains('\0') {
+        return Err(Thrown::error(format!(
+            "TypeError [ERR_INVALID_ARG_VALUE]: The argument 'path' must be a string, Uint8Array, or URL without null bytes. Received {path:?}"
+        )));
+    }
+    let encoding = match arg(args, 1) {
+        Value::String(name) => Some(name),
+        Value::Object(object) => match object.borrow().get(&JsString::from("encoding")) {
+            Some(Value::String(name)) => Some(name.clone()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let bytes = std::fs::read(&path)
+        .map_err(|error| Thrown::error(format!("Error: {error} (reading {path})")))?;
+    match encoding {
+        None => Ok(buffer(bytes)),
+        Some(name) => {
+            let encoding = buffer::encoding_ops(&name).ok_or_else(|| unknown_encoding(&name))?;
+            Ok(Value::String(buffer::slice(&bytes, encoding)))
+        }
+    }
+}
+
+/// The path of a compiled module of the application (`__filename`, `__dirname`,
+/// `fileURLToPath(import.meta.url)`, `import.meta.filename`/`dirname`): Node's is where
+/// `nest build` wrote it, relative to the application's directory, which the binary
+/// finds as its own directory's parent (`dist/app`), like the paths of package options.
+fn module_path(args: &[Value]) -> Result<Value, Thrown> {
+    let relative = path_arg(&arg(args, 0), "path")?;
+    Ok(Value::str(
+        &crate::packages::FsPath::app(&relative).resolve(),
+    ))
 }
 
 /// `process.cwd()`

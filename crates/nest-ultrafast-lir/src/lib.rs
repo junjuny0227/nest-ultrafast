@@ -1994,6 +1994,8 @@ pub const BUILTINS: &[&str] = &[
     "Buffer.prototype.readInt16BE",
     "Buffer.prototype.readInt32LE",
     "Buffer.prototype.readInt32BE",
+    "fs.readFileSync",
+    "module.path",
     "path.basename",
     "path.dirname",
     "path.extname",

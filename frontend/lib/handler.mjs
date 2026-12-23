@@ -45,6 +45,8 @@ import { Code } from './diagnostics.mjs';
 import { isInertPackageDecorator, packageErrorClass, packageErrorOfType, packageFunctionOf, packageMemberCall, packageMethodOf, packageNewable, packageObjectName, packageObjectOfType, packageOfMetadataKey, packagePropertyOf, packageStaticOf, packageTaggedTemplate, packageThrowable, packageValueOf } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, nodeBuiltinExport, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { installedBefore, loadedPackageDir, packageDirOf } from './versions.mjs';
+import { compiledFile, isImportMetaUrl } from './packages/values.mjs';
+import { isEsmFile } from './loadorder.mjs';
 
 /**
  * Property names that some value a method can hold inherits (`toString`,
@@ -282,6 +284,28 @@ function isTimeoutType(type) {
     Boolean(type.symbol.declarations?.some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@types/node/')))
   );
 }
+
+/** The application's directory, which the paths of its compiled modules are relative to. */
+let appDirectory = null;
+
+export function setAppDirectory(dir) {
+  appDirectory = dir;
+}
+
+/**
+ * The path of the compiled module of `node`'s file (`__filename`), or of its directory
+ * (`__dirname`): a built-in the runtime resolves against the binary's application
+ * directory (js/node.rs `module_path`).
+ */
+function modulePath(program, node, directory) {
+  const compiled = compiledFile({ program }, node.getSourceFile());
+  const file = path.posix.relative(appDirectory.split(path.sep).join('/'), compiled) || '.';
+  const value = directory ? path.posix.dirname(file) : file;
+  return { kind: 'builtin', id: 'module.path', args: [{ kind: 'string', value }], callee: 'module.path', prototypes: [] };
+}
+
+/** The encodings `readFileSync()` may be given (lower case; Buffer's `getEncodingOps`). */
+const READ_ENCODINGS = new Set(['utf8', 'utf-8', 'latin1', 'binary', 'ascii', 'base64', 'base64url', 'hex', 'utf16le', 'utf-16le', 'ucs2', 'ucs-2']);
 
 export class Unsupported extends Error {
   constructor(node, message, help, code = Code.HANDLER_BODY) {
@@ -1779,6 +1803,10 @@ class Compiler {
         throw new Unsupported(node, this.owner ? THIS_USE : '`this` is not supported here', this.owner ? THIS_HELP : undefined);
     }
     if (ts.isIdentifier(node)) return this.identifier(node);
+    // `import.meta.filename` / `import.meta.dirname` (Node 20.11+): the compiled module's path.
+    if (ts.isPropertyAccessExpression(node) && ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword && ['filename', 'dirname'].includes(node.name.text)) {
+      return modulePath(this.program, node, node.name.text === 'dirname');
+    }
     if (ts.isPropertyAccessExpression(node)) return this.member(node);
     if (ts.isElementAccessExpression(node)) return this.element(node);
     if (ts.isTaggedTemplateExpression(node)) {
@@ -1886,6 +1914,12 @@ class Compiler {
   /** `symbol`: the variable a shorthand property (`{ list }`) reads, not the property. */
   identifier(node, symbol = resolveSymbol(this.checker, node)) {
     if (this.locals.get(symbol)?.kind === 'poisoned') throw POISONED;
+    if ((node.text === '__dirname' || node.text === '__filename') && (symbol?.declarations ?? []).length > 0 && symbol.declarations.every((d) => d.getSourceFile().isDeclarationFile)) {
+      if (isEsmFile(this.program, node.getSourceFile())) {
+        throw new Unsupported(node, `\`${node.text}\` is not defined in an ES module: Node throws a ReferenceError (\`dirname(fileURLToPath(import.meta.url))\` is the module's directory)`, SUBSET_HELP);
+      }
+      return modulePath(this.program, node, node.text === '__dirname');
+    }
     if (this.locals.has(symbol)) {
       const local = this.useLocal(node, symbol);
       // The `data` of a parameter decorator's factory: a constant for each use.
@@ -2897,6 +2931,10 @@ class Compiler {
     if (!found || (found.method && !receiver)) return null;
     if (found.id === 'Number.parseInt') return this.parseIntOrIsNaN(node, 'parseInt');
     const where = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+    if (found.id === 'url.fileURLToPath') {
+      if (node.arguments.length === 1 && isImportMetaUrl(node.arguments[0])) return modulePath(this.program, node, false);
+      throw new Unsupported(where, '`fileURLToPath()` is supported of `import.meta.url` only yet', SUBSET_HELP);
+    }
     if (REFUSED.has(found.id)) throw new Unsupported(where, `\`${found.id}()\` is not supported: ${REFUSED.get(found.id)}`, SUBSET_HELP);
     if (!SUPPORTED.has(found.id)) throw new Unsupported(where, `\`${found.id}()\` is not supported yet`, SUBSET_HELP);
     if (found.method && !found.dynamic) {
@@ -2913,6 +2951,7 @@ class Compiler {
       throw new Unsupported(node.arguments[1], 'a reviver of `JSON.parse()` is not supported yet', SUBSET_HELP);
     }
     // Node's built-ins: the forms nest-ultrafast reproduces.
+    if (found.id === 'fs.readFileSync') this.readFileSyncArguments(node);
     if (found.path && isWin32Path(this.checker, receiver)) {
       throw new Unsupported(where, `\`path.win32.${found.id.slice('path.'.length)}()\` is not supported: only the POSIX functions of \`node:path\` are`, SUBSET_HELP);
     }
@@ -2953,6 +2992,35 @@ class Compiler {
       call.callbacks = [this.arrow(fn, false, { maxParams: callback.maxParams })];
     });
     return call;
+  }
+
+  /**
+   * `fs.readFileSync(path)` and `fs.readFileSync(path, encoding | { encoding })`: a path
+   * typed `string` (a file descriptor moves its position; a Buffer or URL path is not
+   * read yet) and an encoding name written in place (js/buffer.rs `encoding_ops`).
+   */
+  readFileSyncArguments(node) {
+    const [file, options, ...rest] = node.arguments;
+    const help = 'nest-ultrafast reads `fs.readFileSync(path)` (a Buffer) and `fs.readFileSync(path, encoding)` or `fs.readFileSync(path, { encoding })` (a string) with a string path and an encoding written as a string literal (`utf8`, `utf-8`, `latin1`, `ascii`, `base64`, `base64url`, `hex`, `utf16le`, `ucs2`)';
+    if (!file || rest.length > 0 || node.arguments.some(ts.isSpreadElement)) throw new Unsupported(node, '`readFileSync()` takes a path and an encoding here', help);
+    const type = this.checker.getTypeAtLocation(file);
+    const parts = type.isUnion() ? type.types : [type];
+    if (!parts.every((part) => part.flags & ts.TypeFlags.StringLike)) {
+      throw new Unsupported(file, '`readFileSync()` of a path that is not typed `string` (a file descriptor, a Buffer or a URL) is not supported yet', help);
+    }
+    if (!options) return;
+    const encodingOf = (value) => {
+      value = unwrap(value);
+      if (!ts.isStringLiteralLike(value) || !READ_ENCODINGS.has(value.text.toLowerCase())) throw new Unsupported(value, '`readFileSync()` takes an encoding written as a string literal here', help);
+    };
+    const written = unwrap(options);
+    if (!ts.isObjectLiteralExpression(written)) return encodingOf(written);
+    for (const property of written.properties) {
+      if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) || property.name.text !== 'encoding') {
+        throw new Unsupported(property, '`readFileSync()` takes `{ encoding }` only here', help);
+      }
+      encodingOf(property.initializer);
+    }
   }
 
   /**

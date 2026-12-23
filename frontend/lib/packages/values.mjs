@@ -362,7 +362,7 @@ export function fsPath(project, value) {
 }
 
 /** Where TypeScript writes the JavaScript of a source file. */
-function compiledFile(project, sourceFile) {
+export function compiledFile(project, sourceFile) {
   const { program } = project;
   const commandLine = { options: program.getCompilerOptions(), fileNames: [...program.getRootFileNames()], errors: [] };
   const outputs = ts.getOutputFileNames(commandLine, sourceFile.fileName, !ts.sys.useCaseSensitiveFileNames);
@@ -373,7 +373,7 @@ function toPosix(file) {
   return file.split(path.sep).join('/');
 }
 
-function isImportMetaUrl(node) {
+export function isImportMetaUrl(node) {
   node = unwrap(node);
   return (
     ts.isPropertyAccessExpression(node) &&

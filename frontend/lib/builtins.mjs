@@ -30,7 +30,9 @@ import ts from 'typescript';
  * The built-ins the runtime implements, by id. Node's (M12 slice 5) are declared in
  * @types/node: functions of `node:crypto` and `node:path` by module (`crypto.createHash`,
  * `path.join`), classes by name (`Hash.prototype.update`, `new URL`), `Buffer` and
- * `process` by their global (`Buffer.from`, `process.cwd`).
+ * `process` by their global (`Buffer.from`, `process.cwd`). `module.path` is the path of
+ * a compiled module (`__dirname`, `fileURLToPath(import.meta.url)`, M20): no declaration
+ * resolves to it, handler.mjs `modulePath` writes it.
  */
 export const SUPPORTED = new Set([
   'String.prototype.at',
@@ -214,6 +216,8 @@ export const SUPPORTED = new Set([
   'Buffer.prototype.readInt16BE',
   'Buffer.prototype.readInt32LE',
   'Buffer.prototype.readInt32BE',
+  'fs.readFileSync',
+  'module.path',
   'path.basename',
   'path.dirname',
   'path.extname',
@@ -386,7 +390,12 @@ function isNodeTypes(declaration) {
 }
 
 /** The Node modules whose functions are ids of their own (`crypto.createHash`). */
-const NODE_MODULES = new Set(['crypto']);
+const NODE_MODULES = new Set(['crypto', 'fs', 'url']);
+
+/** Whether `block` is the body of @types/node's `namespace path { ... }`. */
+function isPathNamespace(block) {
+  return Boolean(block && ts.isModuleBlock(block) && ts.isModuleDeclaration(block.parent) && ts.isIdentifier(block.parent.name) && block.parent.name.text === 'path');
+}
 
 /**
  * Whether `declaration` is one of Node's timer globals (`setTimeout`, `clearInterval`,
@@ -419,6 +428,9 @@ function nodeIdOf(declaration) {
   }
   const name = declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : null;
   if (ts.isFunctionDeclaration(declaration) && name && isTimersGlobal(declaration, moduleName)) return { id: name, method: false };
+  // @types/node 25+ declares `node:path`'s functions in `namespace path` (`export = path`),
+  // where earlier releases had the `PlatformPath` interface.
+  if (ts.isFunctionDeclaration(declaration) && name && moduleName === 'path' && isPathNamespace(declaration.parent)) return { id: `path.${name}`, method: false, path: true };
   if (ts.isFunctionDeclaration(declaration)) return name && NODE_MODULES.has(moduleName) ? { id: `${moduleName}.${name}`, method: false } : null;
   const owner = declaration.parent;
   if (owner && ts.isClassDeclaration(owner) && owner.name) {
@@ -450,7 +462,12 @@ export function isWin32Path(checker, receiver) {
   if (!receiver) return false;
   if (ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'win32') return true;
   let symbol = checker.getSymbolAtLocation(receiver);
-  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
+  // @types/node 25+ exports `win32` as an alias of the POSIX namespace (`path as win32`):
+  // the name is only seen on the way through the aliases.
+  for (let depth = 0; symbol && symbol.flags & ts.SymbolFlags.Alias && depth < 16; depth++) {
+    if (symbol.getName() === 'win32' && symbol.declarations?.some((d) => isNodeTypes(d))) return true;
+    symbol = checker.getImmediateAliasedSymbol(symbol);
+  }
   return symbol?.getName() === 'win32' && isNodeTypes(symbol.declarations?.[0]);
 }
 

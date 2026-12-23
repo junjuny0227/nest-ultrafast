@@ -893,5 +893,19 @@
   {"name":"race 23","method":"POST","path":"/promises/race","headers":{"content-type":"application/json"},"body":"{\"items\":[{\"name\":\"p0\",\"ticks\":3,\"fail\":\"\"},{\"name\":\"p1\",\"ticks\":2,\"fail\":\"\"},{\"name\":\"p2\",\"ticks\":2,\"fail\":\"http\"}]}"},
   {"name":"race 24","method":"POST","path":"/promises/race","headers":{"content-type":"application/json"},"body":"{\"items\":[{\"name\":\"p0\",\"ticks\":1,\"fail\":\"\"},{\"name\":\"p1\",\"ticks\":0,\"fail\":\"\"},{\"name\":\"p2\",\"ticks\":3,\"fail\":\"http\"}]}"},
   {"name":"race timeout","method":"POST","path":"/promises/race-timeout","headers":{"content-type":"application/json"},"body":"{\"slow\":40,\"fast\":1}"},
-  {"name":"race values","method":"POST","path":"/promises/race-values","headers":{"content-type":"application/json"},"body":"{}"}
+  {"name":"race values","method":"POST","path":"/promises/race-values","headers":{"content-type":"application/json"},"body":"{}"},
+  {"name":"files 0: where","method":"GET","path":"/files/where"},
+  {"name":"files 1: buffer hello","method":"GET","path":"/files/buffer/hello.txt"},
+  {"name":"files 2: buffer utf8","method":"GET","path":"/files/buffer/utf8.txt"},
+  {"name":"files 3: buffer invalid utf-8","method":"GET","path":"/files/buffer/bytes.bin"},
+  {"name":"files 4: utf8","method":"GET","path":"/files/utf8/utf8.txt"},
+  {"name":"files 5: utf8 invalid","method":"GET","path":"/files/utf8/bytes.bin"},
+  {"name":"files 6: latin1","method":"GET","path":"/files/latin1/utf8.txt"},
+  {"name":"files 7: base64/hex","method":"GET","path":"/files/base64/bytes.bin"},
+  {"name":"files 8: json","method":"GET","path":"/files/json"},
+  {"name":"files 9: relative to cwd","method":"GET","path":"/files/relative"},
+  {"name":"files 10: missing file: 500","method":"GET","path":"/files/missing"},
+  {"name":"files 11: a directory: 500","method":"GET","path":"/files/directory"},
+  {"name":"files 12: name with ..","method":"GET","path":"/files/utf8/..%2Fsrc%2Fmain.ts"},
+  {"name":"files 13: empty name","method":"GET","path":"/files/buffer/%20"}
 ]

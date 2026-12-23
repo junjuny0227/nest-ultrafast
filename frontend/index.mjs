@@ -16,7 +16,7 @@ import { parseArgs } from 'node:util';
 
 import { appGetProviders, checkAppLogger, readBootstrap, resolveContext } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
-import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope } from './lib/handler.mjs';
+import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope, setAppDirectory } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
 import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
@@ -30,6 +30,7 @@ function main() {
   const bag = new DiagnosticBag(appDir);
 
   const project = loadProject(appDir, bag);
+  setAppDirectory(appDir);
   if (project && !bag.hasErrors()) {
     const bootstrap = readBootstrap(project, bag);
     checkTopLevelPackageCalls(project, bag);
