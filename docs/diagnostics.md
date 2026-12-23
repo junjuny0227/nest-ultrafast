@@ -1109,14 +1109,25 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   () => 'wrapped' })`), and the binary does not run the application's decorators `` (also
   `` Node replaces the class `Util` with the value this decorator can return (`class extends
   C { ... }`) ``, and `a promise` for an `async` decorator). It passes when every value it
-  returns is `undefined`: no `return` value, `return undefined`, `void x`, or a call of a
+  returns is `undefined` or `null`, which reflect-metadata's `Reflect.decorate` (Nest loads
+  it; `__decorate` hands it the decorators) ignores: no `return` value, `return undefined`,
+  `return null`, `void x`, an expression typed only `undefined` or `null`, a call of a
   function a package or the platform declares to return `void` (`(t) =>
-  Reflect.defineMetadata('k', 1, t)`); a parameter decorator's result passes, since
-  TypeScript's `__param` drops it. `applyDecorators()` hands on what the class, method and
-  accessor decorators it applies return from @nestjs/common 12.6.1 on (before, it drops it;
-  probed with 12.6.0 and 12.6.3), so those count by the installed release: `` ..., from a
-  decorator that `applyDecorators()` applies, which returns their results from
-  @nestjs/common 12.6.1 on ``. On a provider or a controller such a decorator was NU0001
+  Reflect.defineMetadata('k', 1, t)`), or, since `af8ffbf`, a call of the application's
+  function whose every `return` is one of these or that has none (`(t) => mark(t)` with
+  `function mark(t): void { ... }`, followed with its arguments bound). A value typed `void`
+  that the check does not follow is still refused (a function typed to return `void` may
+  return anything: `const swap: (C: any) => void = (C) => class extends C {}`), and so is
+  `false` (`Reflect.decorate` throws a `TypeError` on it); a parameter decorator's result
+  passes, since TypeScript's `__param` drops it. `applyDecorators()` hands on what the class,
+  method and accessor decorators it applies return from @nestjs/common 12.6.1 on (before, it
+  drops it; probed with 12.6.0 and 12.6.3), so those count by the installed release: `` ...,
+  from a decorator that `applyDecorators()` applies, which returns their results from
+  @nestjs/common 12.6.1 on ``. Since `af8ffbf` `applyDecorators` is recognised by the value
+  the callee resolves to, through the application's `const`s, destructuring, object literals
+  and conditionals (`const compose = applyDecorators`, `const { applyDecorators: ad } =
+  common`), as well as imports, re-exports and namespace members, for this rule and for the
+  effects of the decorators it applies. On a provider or a controller such a decorator was NU0001
   already; on any other class it passed `check`, and the candidate's fourth verification (at
   `d16353f`) measured `"wrapped"` and `"swapped"` in Node against `"plain"` in both modes (the
   same at `88d94fb`);
@@ -3503,10 +3514,22 @@ the source code does not show it:
   and a dotted `namespace A.B { }`. Closed since `61d7f90`, found by the fourth verification
   at `d16353f`: an application's decorator whose returned value replaces what it decorates,
   and the defaults of an unread value's binding pattern (both refused,
-  [above](#top-level-code-of-files-other-than-the-entry-file)). What the check is, then: a
+  [above](#top-level-code-of-files-other-than-the-entry-file)). Closed since `af8ffbf`, found
+  by the fifth verification at `b16db56`: `applyDecorators` held in the application's own
+  `const`, destructuring or conditional (the decorators it applies passed unchecked, for
+  their effects and their results), and a false refusal of decorators that return `null` or
+  a call of the application's function that returns nothing (`Reflect.decorate` ignores
+  `undefined` and `null`). What the check is, then: a
   best-effort default-deny over the application's own code, a reading of the source and not
   a run of it, so besides the kinds above (a package's code, the implicit calls, a `throw`)
-  any form its grammar takes as pure by mistake passes too. Four such forms are known, found
+  any form its grammar takes as pure by mistake passes too, and so does a value it cannot
+  follow: it resolves the application's values through `const`s, destructuring, object
+  literals and conditionals, not through every path a value takes at run time, so
+  `applyDecorators` reached through a function's result (`pick()(Wrap())` with `pick`
+  returning it) or a computed property name read from a variable (`common[k](Wrap())`) is
+  taken for another package call and the decorators it applies pass unchecked (probed at
+  `af8ffbf`: Node `"wrapped"` and a printed line, the engine `"plain"` and none), while one
+  reached through `Reflect.get()` or a `let` is refused. Four such forms are known, found
   by the fourth verification (each passed `check` there and differed in both modes) and
   open: a `reduce()` callback that returns another object than its accumulator (the check
   takes the accumulator for the fresh initial value at every step, so `[1, 2].reduce((acc,

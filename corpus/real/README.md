@@ -219,22 +219,22 @@ package that nest-ultrafast does not reproduce as a blocker of that app.
 
 ## Results
 
-**No real app builds yet: 0 of 42.** The latest measurement is of nest-ultrafast `61d7f90`
-(the load-time check refusing the application's decorators whose result replaces what they
-decorate and the defaults of unread values' binding patterns, on `main`, to be released in
-0.15.0; `results.json` records `b0f6919`, a docs-only commit made during the run), on
+**No real app builds yet: 0 of 42.** The latest measurement is of nest-ultrafast `af8ffbf`
+(the load-time check following `applyDecorators` held in the application's `const`s,
+destructuring and conditionals, and passing decorators that return `null` or a call of the
+application's function that returns nothing, on `main`, to be released in 0.15.0), on
 2026-12-23 KST with Node.js v26.15.0 (the oracle Node, `~/.cache/nest-ultrafast/node`) on
-darwin arm64 (Apple M5, 32 GB), a full run of 8 minutes on a clean tree with the installs of
+darwin arm64 (Apple M5, 32 GB), a full run of 4 minutes on a clean tree with the installs of
 the previous run (every app's `versions` the same): 11,478 diagnostics in the 39 apps that
 installed, 21 apps reach their modules, and none gets past the frontend; its tables are
-generated below. The same cache measured with `d16353f`'s frontend
-(`NEST_ULTRAFAST_FRONTEND`, 7 minutes just before) gave the same 11,478, and every
-diagnostic (code, file, line, column, message) is the same in the three files (the
-committed `51807df` run, `d16353f`'s and `61d7f90`'s): no corpus app has an application
-decorator that returns a value without an effect already refused, or a binding-pattern
-default with an effect. Only install and prepare error texts moved (npm log timestamps,
-hoppscotch's pnpm `minimumReleaseAge` now naming `@nestjs/schedule` 12.0.5, the first line
-rollup reports in openathlete's prepare). M17 (`8edcd0e`), M18 (`3f9733b`), M17b
+generated below. Every diagnostic (code, file, line, column, message) is the same as in the
+previous run, of `61d7f90` (`results.json` recorded `b0f6919`, a docs-only commit made
+during that run), and that run's were the same as `51807df`'s and `d16353f`'s: no corpus app
+holds `applyDecorators` in a local binding, has an application decorator that returns a
+value without an effect already refused, returns `null` from a decorator, or has a
+binding-pattern default with an effect. Only install and prepare error texts moved (npm's
+`before` timestamp, hoppscotch's pnpm output, the first line rollup reports in
+openathlete's prepare). M17 (`8edcd0e`), M18 (`3f9733b`), M17b
 (`ffb3f35`: 11,237 diagnostics in 41 apps), the dotenv refusal (`cd85c83`: 11,233 in 39), the
 top-level code refusal (`22a6fca`: 11,339 in 39), the static initializers (`cd47d1d`: 11,340
 in 39), the built-in calls and decorators (`193ec39`: 11,444 in 39), the default-deny check

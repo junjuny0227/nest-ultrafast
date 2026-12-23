@@ -1127,6 +1127,14 @@ read an unread value's initializer but not its pattern's defaults; both are refu
 `61d7f90`, and four more forms the grammar takes as pure (a `reduce()` accumulator replaced
 by the callback's result, `unshift()` on a local literal, a base constructor returning
 another object, a followed call cached by call site) are listed as known differences.
+The fifth, at `b16db56`, found `applyDecorators` recognised only by its import (a `const`,
+destructuring or conditional holding it hid the decorators it applies) and decorators
+returning `null` refused although reflect-metadata's `Reflect.decorate` ignores `null` as it
+does `undefined`. Both are fixed at `af8ffbf` with the walker's own value resolution: the
+callee is asked for the values it resolves to, as for any other call, instead of for its
+import symbol, and an application's function a decorator returns a call of is followed for
+what it returns; a value typed `void` that is not followed stays refused, since TypeScript
+lets a function typed to return `void` return anything.
 Two choices keep common code passing, both [known differences](diagnostics.md#known-differences):
 a `throw` is pure (Node then fails the file's load and exits, the binary starts; refusing it
 refused 339 sites of five corpus apps in a trial run, 330 of them argument checks such as
