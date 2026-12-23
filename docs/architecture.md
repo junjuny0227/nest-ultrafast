@@ -1120,6 +1120,13 @@ with the check's other limits). The
 cost was measured before committing it: the frontend's output for the 77 difftest app
 directories and the 39 samples stayed byte-identical, and the real-app corpus got 34 more refusals in 3 apps (11,444 → 11,478), each a true effect of a decorator or a
 package decorator's argument.
+The fourth verification, at `d16353f`, found that the check
+asked a decorator only for its effects, not for what it returns (TypeScript's `__decorate`
+puts a decorator's result in place of the class or uses it as the member's descriptor), and
+read an unread value's initializer but not its pattern's defaults; both are refused since
+`61d7f90`, and four more forms the grammar takes as pure (a `reduce()` accumulator replaced
+by the callback's result, `unshift()` on a local literal, a base constructor returning
+another object, a followed call cached by call site) are listed as known differences.
 Two choices keep common code passing, both [known differences](diagnostics.md#known-differences):
 a `throw` is pure (Node then fails the file's load and exits, the binary starts; refusing it
 refused 339 sites of five corpus apps in a trial run, 330 of them argument checks such as

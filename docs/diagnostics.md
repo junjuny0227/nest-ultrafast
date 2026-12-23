@@ -984,7 +984,17 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   gets the same rule (`` `export default` of a value whose computation calls a function where
   it is written is not supported yet: ... ``), so `export default registerAs(...)` of
   `@nestjs/config` stays supported, and so do CommonJS's exports in a `.js`/`.cjs` file
-  (`module.exports = { parse }`, `exports.x = value`);
+  (`module.exports = { parse }`, `exports.x = value`). Since `61d7f90` the defaults and
+  computed keys of such a value's binding pattern count by the same rule (Node runs a
+  default while it destructures the value, when that member is `undefined`, and a computed
+  key always): `` `{ z = make() }` is not supported yet: Node destructures it when its file
+  loads, running the default `make()` of its pattern when that member is `undefined`, which
+  calls `make()` of the application, and the binary computes only the module-level values
+  that translated code reads, which `{ z = make() }` is not `` (also `` computing the key
+  `[make()]` of its pattern ``, at any depth of the pattern); an `await` there is the `await`
+  item below. Before, only the initializer was read: the candidate's fourth verification (at
+  `d16353f`) measured `const { y = (process.env.MODE = 'pattern') } = {}` giving `"pattern"`
+  in Node and `null` in both modes, and the line of a logging default lost;
 - a call of a built-in of JavaScript or Node in such a value counts as an effect unless it
   changes nothing outside the value it returns. `builtins.mjs` lists those (`LOAD_TIME_PURE`,
   `isLoadTimePure()`): conversions and checks (`String()`, `Number()`, `Symbol()`,
@@ -1087,7 +1097,29 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   decorator giving `{"handlers":1}` in Node and `{"handlers":0}` in both modes, a decorator
   writing `process.env.MODE` giving `"decorated"` against `null`, and the lines of method and
   property decorators, `extends f()`, `[key()]` and `enum E { A = n() }` lost; the gap was
-  older than 0.15.0's changes (the same at `88d94fb`);
+  older than 0.15.0's changes (the same at `88d94fb`). Since `61d7f90` an application's
+  class or member decorator is refused too when the function Node calls as the decorator
+  (the value of `@X`, or what the factory of `@X()` returns, followed through the
+  application's functions, the values they make and the arguments they are given, by the
+  same symbols as above) can return anything but `undefined`: TypeScript's `__decorate`
+  puts a class decorator's result in place of the class, and defines a method, accessor or
+  property with the property descriptor its decorator returns, and the binary does not run
+  the application's decorators. `` `@Wrap()` is not supported yet: Node defines the method
+  `greet` of `Util` with the property descriptor this decorator can return (`({ ...d, value:
+  () => 'wrapped' })`), and the binary does not run the application's decorators `` (also
+  `` Node replaces the class `Util` with the value this decorator can return (`class extends
+  C { ... }`) ``, and `a promise` for an `async` decorator). It passes when every value it
+  returns is `undefined`: no `return` value, `return undefined`, `void x`, or a call of a
+  function a package or the platform declares to return `void` (`(t) =>
+  Reflect.defineMetadata('k', 1, t)`); a parameter decorator's result passes, since
+  TypeScript's `__param` drops it. `applyDecorators()` hands on what the class, method and
+  accessor decorators it applies return from @nestjs/common 12.6.1 on (before, it drops it;
+  probed with 12.6.0 and 12.6.3), so those count by the installed release: `` ..., from a
+  decorator that `applyDecorators()` applies, which returns their results from
+  @nestjs/common 12.6.1 on ``. On a provider or a controller such a decorator was NU0001
+  already; on any other class it passed `check`, and the candidate's fourth verification (at
+  `d16353f`) measured `"wrapped"` and `"swapped"` in Node against `"plain"` in both modes (the
+  same at `88d94fb`);
 - <a id="default-deny"></a>since `31fb6a2`, "has an effect" in every item above is a
   best-effort default-deny over the application's own code (`LoadTime` in `handler.mjs`; why:
   [architecture.md](architecture.md#module-scope)): the code is meant to pass only when every
@@ -1175,7 +1207,8 @@ built-ins, decorators and class definitions (`193ec39`) 104 more in 3 apps (81 o
 the samples and the difftest apps did not change with any of them
 ([corpus/real/README.md](../corpus/real/README.md#results)). Tests: `crates/nest-ultrafast-cli/tests/module_statements.rs`. From that test's apps
 (at `22a6fca`, `cd47d1d` for the static field and block, `193ec39` for the next five,
-`31fb6a2` for the next four, `51807df` for the last three; help lines left out):
+`31fb6a2` for the next four, `51807df` for the next three, `61d7f90` for the last two; help
+lines left out):
 
 ```
 error[NU0004]: the `throw` statement at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
@@ -1214,6 +1247,10 @@ error[NU0004]: `r9` is not supported yet: Node computes it when its file loads, 
   --> src/leaks.ts:17:27
 error[NU0004]: `@(decs.get('c')!)` is not supported yet: Node computes and applies this decorator when `K1` is defined, which calls `decs.get('c')()` (the binary cannot tell that this has no effect), and the binary cannot tell where this decorator comes from (the application or a package), so it does not run it
   --> src/decs.ts:7:1
+error[NU0004]: `@Wrap()` is not supported yet: Node defines the method `greet` of `Util` with the property descriptor this decorator can return (`({ ...d, value: () => 'wrapped' })`), and the binary does not run the application's decorators
+  --> src/helpers.ts:4:3
+error[NU0004]: `{ z = make() }` is not supported yet: Node destructures it when its file loads, running the default `make()` of its pattern when that member is `undefined`, which calls `make()` of the application, and the binary computes only the module-level values that translated code reads, which `{ z = make() }` is not
+  --> src/values.ts:3:13
 ```
 
 Also fixed with it: a shorthand property of a module-level `const` (`return { list }`) reads
@@ -3433,7 +3470,9 @@ the source code does not show it:
   [statements, unread values with an effect, `await`, static initializers and blocks with an
   effect, and, since `193ec39`, built-ins that change a value they did not make, the
   application's decorators, `extends` expressions, computed names and `enum` members with an
-  effect](#top-level-code-of-files-other-than-the-entry-file));
+  effect, and, since `61d7f90`, the application's decorators whose result replaces what they
+  decorate and the defaults of an unread value's binding
+  pattern](#top-level-code-of-files-other-than-the-entry-file));
   before, it was not run and not refused. Since `31fb6a2` "an effect" is a best-effort
   default-deny over the application's own code ([above](#default-deny)), and its known limits
   are these. Not run and not refused, because the grammar takes them as pure on purpose: a package's code, that is an unread module-level value or static
@@ -3461,10 +3500,25 @@ the source code does not show it:
   ([above](#default-deny)): `Object(x)` of an existing object taken as a new value, a write
   through a member of a local object, a reassigned `let`, a callback typed `any`, a built-in
   that calls a callback later (`randomBytes(4, cb)`), `readFileSync()` with a writing flag
-  and a dotted `namespace A.B { }`. What the check is, then: a best-effort default-deny over
-  the application's own code, a reading of the source and not a run of it, so besides the
-  kinds above (a package's code, the implicit calls, a `throw`) any form its grammar takes as
-  pure by mistake passes too: the forms found so far are closed, and the kinds listed above stay open. Measured at
+  and a dotted `namespace A.B { }`. Closed since `61d7f90`, found by the fourth verification
+  at `d16353f`: an application's decorator whose returned value replaces what it decorates,
+  and the defaults of an unread value's binding pattern (both refused,
+  [above](#top-level-code-of-files-other-than-the-entry-file)). What the check is, then: a
+  best-effort default-deny over the application's own code, a reading of the source and not
+  a run of it, so besides the kinds above (a package's code, the implicit calls, a `throw`)
+  any form its grammar takes as pure by mistake passes too. Four such forms are known, found
+  by the fourth verification (each passed `check` there and differed in both modes) and
+  open: a `reduce()` callback that returns another object than its accumulator (the check
+  takes the accumulator for the fresh initial value at every step, so `[1, 2].reduce((acc,
+  n) => { acc.a = n; return shared; }, {})` writes `shared.a` unseen), `unshift()` on a
+  local array literal (the check still reads the literal's element at an index the call
+  moved: `o.unshift(shared); o[0].a = 5`), a base class whose constructor returns another
+  object (a derived constructor's writes to `this` then reach that object, which the check
+  takes for the fresh instance), and a call the check reaches twice with other values bound
+  to its arguments (it keeps the answer of the first visit by call site: in `function
+  outer(o) { inner(o); }` called with `{}` and then with `shared` or `process.env`, the write
+  `inner()` makes to the second is not seen). The kinds
+  and forms listed here are the ones known. Measured at
   `cd47d1d`, when a built-in still
   counted as a package's call, with a scratch scan in the frontend (the 21 corpus apps that
   reach their modules, twenty aside, whose frontend runs out of memory under the scan, the 77
