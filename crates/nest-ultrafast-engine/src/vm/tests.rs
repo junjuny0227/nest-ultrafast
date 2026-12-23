@@ -77,6 +77,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
             swagger: None,
             route_lines: Vec::new(),
             releases: lir::Releases::LATEST,
+            context: false,
         },
         graph: lir::Graph {
             classes: vec![lir::ClassDef {

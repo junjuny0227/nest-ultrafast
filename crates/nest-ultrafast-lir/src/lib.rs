@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 27;
+pub const LIR_VERSION: u32 = 28;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -236,6 +236,11 @@ pub struct Bootstrap {
     /// The installed Nest's releases (M18): left out when every switch is `true`.
     #[serde(default, skip_serializing_if = "Releases::is_latest")]
     pub releases: Releases,
+    /// `NestFactory.createApplicationContext()` (M19): a standalone application context.
+    /// [`BootCall::Create`] runs `init()`'s lifecycle hooks too, nothing listens, and the
+    /// process ends once the entry's code settled and no timer or I/O is pending.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub context: bool,
 }
 
 /// The installed Nest's releases, as switches of what changed below Nest core 12.5.0
@@ -371,11 +376,27 @@ pub struct BootSite {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum BootCall {
-    /// `NestFactory.create(M, options)`; with `cors`, pops the `cors` option computed
-    /// at startup. Pushes the application.
+    /// `NestFactory.create(M, options)` (`createApplicationContext()` with
+    /// [`Bootstrap::context`]); with `cors`, pops the `cors` option computed at startup.
+    /// Pushes the application.
     Create { cors: bool },
-    /// `app.get(token)`: pops the application; pushes [`Bootstrap::providers`]`[provider]`.
+    /// `app.get(token)`: pops the application (or a context `app.select()` returned);
+    /// pushes [`Bootstrap::providers`]`[provider]`.
     Get { provider: u32 },
+    /// `app.select(module)` of a standalone application context: pops the context;
+    /// pushes the selected one, or throws Nest's `UnknownModuleException` for the class
+    /// `missing` when no module of the container is that module.
+    Select {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        missing: Option<String>,
+    },
+    /// `app.close()` of a standalone application context: pops it; runs the shutdown
+    /// hooks (`onModuleDestroy`, `beforeApplicationShutdown`, `onApplicationShutdown`,
+    /// no signal) and pushes the promise of `undefined`.
+    Close,
+    /// `app.init()` of a standalone application context, which
+    /// `createApplicationContext()` initialized: pops it and pushes a promise of it.
+    Init,
     /// `app.resolve(token)` of a provider that is no transient: as [`BootCall::Get`],
     /// through the promise Nest's async `resolve()` returns.
     Resolve { provider: u32 },
@@ -495,6 +516,9 @@ impl BootCall {
             BootCall::Create { cors } => usize::from(cors),
             BootCall::Get { .. }
             | BootCall::Resolve { .. }
+            | BootCall::Select { .. }
+            | BootCall::Close
+            | BootCall::Init
             | BootCall::Site { .. }
             | BootCall::Url
             | BootCall::Static { .. }
@@ -516,13 +540,22 @@ impl BootCall {
     }
 }
 
-/// The instance `app.get(token)` returns: the provider of class `class` (an index of
-/// the graph's classes) in module `module`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct BootstrapProvider {
-    pub module: u32,
-    pub class: u32,
+/// What `app.get(token)` returns.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BootstrapProvider {
+    /// The provider of class `class` (an index of the graph's classes) in module
+    /// `module`.
+    Class { module: u32, class: u32 },
+    /// The `useValue` provider of module `module` whose value is the graph's value
+    /// `value` (a standalone application context, M19).
+    Value { module: u32, value: u32 },
+    /// The `useFactory` provider of module `module` whose factory is `factory`: what it
+    /// made (M19).
+    Factory { module: u32, factory: u32 },
+    /// No module provides the token: `app.get()` throws Nest's `UnknownElementException`
+    /// for `name` when it runs (a standalone application context, M19).
+    Missing { name: String },
 }
 
 /// What `Logger.overrideLogger()` gets: the `logger` option of `NestFactory.create()`

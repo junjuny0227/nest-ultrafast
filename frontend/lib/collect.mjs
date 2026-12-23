@@ -120,6 +120,8 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
     controllers: [...reader.controllers.values()].filter(Boolean),
     providers: [...reader.providers.values()].filter(Boolean),
     dtos: [...reader.dtos.values()].map((dto) => dto.ir),
+    // The module IR read for a module class or a dynamic module's call (`app.select()`).
+    moduleOf: (key) => reader.modules.get(key) ?? null,
   };
 }
 
@@ -397,6 +399,9 @@ class AppReader {
         : null;
       if (!init || !ts.isCallExpression(init)) return false;
       call = init;
+      // Read here, as the module graph's: the binary computes it (handler.mjs
+      // `checkModuleStatements` leaves it alone).
+      (this.project.dynamicModuleConsts ??= new Set()).add(declaration);
     }
     if (!ts.isCallExpression(call)) return false;
     const fail = (at, message) => {

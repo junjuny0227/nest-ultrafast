@@ -134,7 +134,7 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             let providers = bootstrap
                 .providers
                 .iter()
-                .map(|p| container.provided(p.module as usize, p.class as usize))
+                .map(|p| provided(&container, p))
                 .collect();
             Ok((container, providers))
         }),
@@ -173,12 +173,32 @@ fn run_entry(program: &'static lir::Program, entry: lir::FuncId) -> ExitCode {
             bootstrap.swagger.as_ref(),
             &program.blob,
         ),
+        context: bootstrap.context,
     });
     let outcome = {
         let _realm = nest_ultrafast_runtime::realm::enter();
         boot::settle(vm.call(entry, None, Vec::new()))
     };
     boot::finish(outcome)
+}
+
+/// What `app.get()` returns for `provider`, once the container made every instance.
+fn provided(container: &Container, provider: &'static lir::BootstrapProvider) -> boot::Provided {
+    use nest_ultrafast_runtime::di::Make;
+    let made =
+        |module: u32, make: Make| boot::Provided::Instance(container.made(module as usize, &make));
+    match *provider {
+        lir::BootstrapProvider::Class { module, class } => {
+            made(module, Make::Class(class as usize))
+        }
+        lir::BootstrapProvider::Value { module, value } => {
+            made(module, Make::Value(value as usize))
+        }
+        lir::BootstrapProvider::Factory { module, factory } => {
+            made(module, Make::Factory(factory as usize))
+        }
+        lir::BootstrapProvider::Missing { ref name } => boot::Provided::Missing(name),
+    }
 }
 
 /// What runs before `bootstrap()`: the packages' start, the module-level values, the
@@ -258,14 +278,17 @@ pub fn build(program: &'static lir::Program) -> Result<App, NotStarted> {
     let bootstrap = &program.bootstrap;
     // What `app.get()` returns, then the statements before `app.listen()`, then
     // `init()`: the hooks, and the lines `bufferLogs` kept.
-    vm.init_providers(
-        bootstrap
-            .providers
-            .iter()
-            .map(|p| container.provided(p.module as usize, p.class as usize))
-            .collect(),
-    )
-    .map_err(|thrown| thrown.report())?;
+    let providers = bootstrap
+        .providers
+        .iter()
+        .map(|p| match provided(&container, p) {
+            boot::Provided::Instance(injected) => Ok(injected),
+            // The build resolves every `app.get()` of the statement form.
+            boot::Provided::Missing(name) => Err(format!("`app.get({name})` without a provider")),
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    vm.init_providers(providers)
+        .map_err(|thrown| thrown.report())?;
     let listen_args = match bootstrap.before_listen {
         Some(function) => {
             let _realm = nest_ultrafast_runtime::realm::enter();
@@ -1101,6 +1124,7 @@ mod tests {
                 swagger: None,
                 route_lines: Vec::new(),
                 releases: lir::Releases::LATEST,
+                context: false,
             },
             graph: lir::Graph {
                 classes: vec![

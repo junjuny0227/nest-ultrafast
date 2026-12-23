@@ -1228,6 +1228,11 @@ impl<'p> Printer<'p> {
                 let call = match *call {
                     lir::BootCall::Create { cors } => format!("Create {{ cors: {cors} }}"),
                     lir::BootCall::Get { provider } => format!("Get {{ provider: {provider} }}"),
+                    lir::BootCall::Select { ref missing } => {
+                        format!("Select {{ missing: {missing:?} }}")
+                    }
+                    lir::BootCall::Close => "Close".to_owned(),
+                    lir::BootCall::Init => "Init".to_owned(),
                     lir::BootCall::Resolve { provider } => {
                         format!("Resolve {{ provider: {provider} }}")
                     }
@@ -1782,6 +1787,7 @@ mod tests {
                 swagger: None,
                 route_lines: Vec::new(),
                 releases: lir::Releases::LATEST,
+                context: false,
             },
             graph: lir::Graph {
                 classes: vec![],

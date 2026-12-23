@@ -198,12 +198,12 @@ async fn accept_loop(
     // `NestApplicationContext.close(signal)`: `onModuleDestroy`, then
     // `beforeApplicationShutdown`, then `dispose()` (the HTTP server stops listening and
     // waits for its connections), then `onApplicationShutdown`.
-    container.shutdown_hooks(ShutdownPhase::Destroy, received);
-    container.shutdown_hooks(ShutdownPhase::BeforeShutdown, received);
+    container.shutdown_hooks(ShutdownPhase::Destroy, Some(received));
+    container.shutdown_hooks(ShutdownPhase::BeforeShutdown, Some(received));
     drop(listener);
     let _ = closing.send(true);
     while connections.join_next().await.is_some() {}
-    container.shutdown_hooks(ShutdownPhase::Shutdown, received);
+    container.shutdown_hooks(ShutdownPhase::Shutdown, Some(received));
     signal::reraise(received)
 }
 

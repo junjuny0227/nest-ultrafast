@@ -1337,6 +1337,28 @@ impl ShutdownPhase {
     }
 }
 
+/// A shutdown hook of `class` that threw or rejected: Nest's `Logger.error(reason,
+/// reason?.stack)` (the error as `util.inspect` prints it, then its stack, both without
+/// V8's frames). An error whose text is not reproduced, or a thrown value that is no
+/// error, gets the binary's own line instead (docs/diagnostics.md#known-differences).
+fn hook_failed(class: &str, phase: ShutdownPhase, thrown: Thrown) {
+    let thrown = Arc::new(thrown);
+    if thrown.printed().is_some() {
+        let args = vec![
+            Value::from_object(js::Object::caught(Arc::clone(&thrown))),
+            Value::from_object(js::Object::caught_stack(Arc::clone(&thrown))),
+        ];
+        if crate::log::call(crate::log::Level::Error, None, false, args).is_ok() {
+            return;
+        }
+    }
+    eprintln!(
+        "nest-ultrafast: {class}.{}() threw {}",
+        phase.hook_name(),
+        thrown.report()
+    );
+}
+
 impl Factory {
     pub fn new(
         construct: impl Fn(&[Injected]) -> Result<Instance, Thrown> + Send + Sync + 'static,
@@ -1638,6 +1660,19 @@ impl Container {
         result
     }
 
+    /// `init()` of a standalone application context (`createApplicationContext()`
+    /// calls it): `onModuleInit`, then `onApplicationBootstrap`, group by group, with
+    /// none of the HTTP application's lines around them. Only a failed `init()` flushes
+    /// the lines `bufferLogs` kept (from @nestjs/core 12.1.3; before, never): a
+    /// successful one leaves them to `app.useLogger()` or `app.flushLogs()`.
+    pub fn initialize_context(&self) -> Result<(), InitError> {
+        let result = self.call_init_hooks().map_err(InitError::Hook);
+        if result.is_err() && crate::releases::get().flush_on_init_failure {
+            crate::log::flush().map_err(InitError::Logger)?;
+        }
+        result
+    }
+
     fn call_init_hooks(&self) -> Result<(), String> {
         let mut realm = Some(realm::enter());
         let plan = &self.plan;
@@ -1683,13 +1718,17 @@ impl Container {
 
     /// What `app.get(token)` returns for the provider of `class` in `module`.
     pub fn provided(&self, module: usize, class: usize) -> Injected {
+        self.made(module, &Make::Class(class))
+    }
+
+    /// What `app.get(token)` returns for the provider of `module` that `make` makes
+    /// (a `useValue` value, a `useFactory` factory's result).
+    pub fn made(&self, module: usize, make: &Make) -> Injected {
         let index = self
             .plan
             .instances
             .iter()
-            .position(|p| {
-                p.module == module && p.make == Make::Class(class) && p.role == Role::Provider
-            })
+            .position(|p| p.module == module && p.make == *make && p.role == Role::Provider)
             .expect("the build resolves `app.get()` to a planned provider");
         self.instances[index].clone()
     }
@@ -1699,8 +1738,10 @@ impl Container {
     /// by group ([`Plan::shutdown_groups`]). Every hook of a group is called before any
     /// of them resumes after an `await`, and their results are awaited together with
     /// `Promise.allSettled`: a hook that throws or rejects is logged (Nest's
-    /// `Logger.error`) and the shutdown goes on. `signal` is the signal's name.
-    pub fn shutdown_hooks(&self, phase: ShutdownPhase, signal: &str) {
+    /// `Logger.error`) and the shutdown goes on. `signal` is the signal's name (`None`:
+    /// `app.close()`, whose hooks get `undefined`).
+    pub fn shutdown_hooks(&self, phase: ShutdownPhase, signal: Option<&str>) {
+        let signal = || signal.map_or(Value::Undefined, Value::str);
         let mut realm = Some(realm::enter());
         for group in &self.plan.shutdown_groups {
             let mut called = Vec::new();
@@ -1718,11 +1759,11 @@ impl Container {
                     ShutdownPhase::BeforeShutdown => hooks
                         .before_application_shutdown
                         .as_ref()
-                        .map(|hook| hook(instance, Value::str(signal))),
+                        .map(|hook| hook(instance, signal())),
                     ShutdownPhase::Shutdown => hooks
                         .on_application_shutdown
                         .as_ref()
-                        .map(|hook| hook(instance, Value::str(signal))),
+                        .map(|hook| hook(instance, signal())),
                 };
                 if let Some(outcome) = outcome {
                     called.push((class, outcome));
@@ -1740,12 +1781,7 @@ impl Container {
                     other => other,
                 };
                 if let Err(thrown) = settled {
-                    eprintln!(
-                        "nest-ultrafast: {}.{}() threw {}",
-                        self.shutdown[class].0,
-                        phase.hook_name(),
-                        thrown.report()
-                    );
+                    hook_failed(&self.shutdown[class].0, phase, thrown);
                 }
             }
         }
@@ -2381,7 +2417,7 @@ mod tests {
             ShutdownPhase::BeforeShutdown,
             ShutdownPhase::Shutdown,
         ] {
-            container.shutdown_hooks(phase, "SIGTERM");
+            container.shutdown_hooks(phase, Some("SIGTERM"));
         }
         let log = LOG.with(|log| log.borrow().clone());
         assert_eq!(

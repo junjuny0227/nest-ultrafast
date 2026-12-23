@@ -178,9 +178,29 @@ fn bootstrap(program: &Program) -> Result<(), String> {
         return Err("a port or host from `before_listen` without it".to_owned());
     }
     for provider in &b.providers {
-        if provider.module as usize >= program.graph.modules.len()
-            || provider.class as usize >= program.graph.classes.len()
-        {
+        let provides = |module: u32, made: &dyn Fn(&crate::Provide) -> bool| {
+            program
+                .graph
+                .modules
+                .get(module as usize)
+                .is_some_and(|m| m.providers.iter().flatten().any(|def| made(&def.provide)))
+        };
+        let exists = match *provider {
+            crate::BootstrapProvider::Class { module, class } => {
+                (module as usize) < program.graph.modules.len()
+                    && (class as usize) < program.graph.classes.len()
+            }
+            crate::BootstrapProvider::Value { module, value } => provides(
+                module,
+                &|p| matches!(p, crate::Provide::Value { value: v } if *v == value),
+            ),
+            crate::BootstrapProvider::Factory { module, factory } => provides(
+                module,
+                &|p| matches!(p, crate::Provide::Factory { factory: f, .. } if *f == factory),
+            ),
+            crate::BootstrapProvider::Missing { .. } => true,
+        };
+        if !exists {
             return Err("a provider of `app.get()` that does not exist".to_owned());
         }
     }

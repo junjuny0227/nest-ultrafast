@@ -50,7 +50,18 @@ use crate::{
 
 /// `NestFactory.create()` after the logger options: the container with every instance,
 /// and what each `app.get(token)` returns (by the index the build gave it).
-pub type Create = Box<dyn FnOnce() -> Result<(Container, Vec<Injected>), CreateError>>;
+pub type Create = Box<dyn FnOnce() -> Result<(Container, Vec<Provided>), CreateError>>;
+
+/// What one `app.get(token)` of the bootstrap's code returns ([`Plan::create`]).
+#[derive(Clone)]
+pub enum Provided {
+    /// What the container holds for the token.
+    Instance(Injected),
+    /// No module provides the token, whose name this is: `app.get()` throws Nest's
+    /// `UnknownElementException` when it runs (a standalone application context; for an
+    /// HTTP application the build refuses the call).
+    Missing(&'static str),
+}
 /// What `app.listen()` mounts once `init()` ran: the routes and the modules' layers.
 pub type Routes = Box<dyn FnOnce(&Container) -> Result<App, String>>;
 
@@ -80,6 +91,10 @@ pub struct Plan {
     pub serve_files: bool,
     /// `SwaggerModule.createDocument()` and `setup()` as the build computed them.
     pub swagger: SwaggerPlan,
+    /// `NestFactory.createApplicationContext()`: [`create`] also runs `init()`'s hooks,
+    /// and the process ends once the entry's code settled and nothing is pending
+    /// ([`finish`]).
+    pub context: bool,
 }
 
 /// The `SwaggerModule` calls of the bootstrap's code ([`Call::SwaggerDocument`],
@@ -98,7 +113,11 @@ struct State {
     shutdown_signals: Option<Vec<&'static str>>,
     start_failure: Option<u8>,
     container: Option<Container>,
-    providers: Vec<Injected>,
+    providers: Vec<Provided>,
+    /// A standalone application context ([`Plan::context`]).
+    context: bool,
+    /// `app.close()` of the context is running its hooks.
+    closing: bool,
     /// The sites that ran, in order.
     ran: Vec<u32>,
     /// What the application mounted on Express, in call order (`app.enableCors()`,
@@ -161,6 +180,8 @@ pub fn plan(plan: Plan) {
         serve_files: plan.serve_files,
         swagger: plan.swagger,
         url: None,
+        context: plan.context,
+        closing: false,
     });
 }
 
@@ -327,6 +348,12 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
         Some(_) => Some(Cors::new(Some(crate::cors::Origin::Any))),
         None => None,
     };
+    let context = with(|state| Ok(state.context))?;
+    if context {
+        // `createApplicationContext()` calls `context.flushLogsOnOverride()` (its
+        // `autoFlushLogs` is `true`): `app.useLogger()` then flushes what was buffered.
+        log::flush_logs_on_override();
+    }
     log::start(logger, buffer_logs)?;
     // The instances' constructors run translated code: the realm stays held.
     let (container, providers) = match make() {
@@ -342,6 +369,14 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
             });
         }
     };
+    // `createApplicationContext()` returns `context.init()`: the lifecycle hooks run now.
+    // `init()` is async, so a hook's throw is a rejection (no `ExceptionsZone`).
+    if context && let Err(failed) = container.initialize_context() {
+        return Err(match failed {
+            crate::di::InitError::Hook(message) => Thrown::error(message),
+            crate::di::InitError::Logger(thrown) => thrown,
+        });
+    }
     with(|state| {
         state.container = Some(container);
         state.providers = providers;
@@ -349,6 +384,76 @@ pub fn create(cors: Option<Value>) -> Result<Value, Thrown> {
         Ok(())
     })?;
     Ok(app_value())
+}
+
+/// Whether `receiver` is a context `app.select()` returned, whose methods Nest runs
+/// without its `ExceptionsZone`.
+fn selected(receiver: &Value) -> bool {
+    matches!(receiver, Value::Object(object) if object.borrow().is_selected_context())
+}
+
+/// `select(module)` of a standalone application context: the selected context, or
+/// Nest's `UnknownModuleException` for the module class `missing`.
+pub fn select(missing: Option<&str>) -> Result<Value, Thrown> {
+    match missing {
+        None => Ok(Value::from_object(Object::selected_context())),
+        Some(name) => Err(Thrown::exact_error(format!(
+            "Error: Nest could not select the given module (\"{name}\" does not exist in current context)."
+        ))),
+    }
+}
+
+/// `await app.close()` of a standalone application context: `onModuleDestroy()`,
+/// `beforeApplicationShutdown()`, then `onApplicationShutdown()`, without a signal, in
+/// Nest's order (a hook's throw is logged and the shutdown goes on), then the promise
+/// of `undefined`. The hooks run when it is called: the build lets code only await or
+/// return it, where Node's few microtask hops before the first hook are not observable
+/// (docs/diagnostics.md#known-differences).
+pub fn close() -> Result<Value, Thrown> {
+    let container = with(|state| {
+        if !state.context {
+            return Err(Thrown::unsupported(
+                "`app.close()` of Nest's HTTP application".to_owned(),
+            ));
+        }
+        if state.closing {
+            return Err(Thrown::unsupported(
+                "`app.close()` while the context is closing (Nest before 12.0.2 runs the shutdown again, later releases wait for the running one)"
+                    .to_owned(),
+            ));
+        }
+        state.closing = true;
+        state.container.take().ok_or_else(|| {
+            Thrown::unsupported(
+                "`app.close()` before `NestFactory.createApplicationContext()`".to_owned(),
+            )
+        })
+    })?;
+    // The hooks run translated code, which may call `app.get()`: the state is not held.
+    for phase in [
+        crate::di::ShutdownPhase::Destroy,
+        crate::di::ShutdownPhase::BeforeShutdown,
+        crate::di::ShutdownPhase::Shutdown,
+    ] {
+        container.shutdown_hooks(phase, None);
+    }
+    with(|state| {
+        state.container = Some(container);
+        state.closing = false;
+        Ok(())
+    })?;
+    if let Some(status) = exiting() {
+        return Err(Thrown::Exit(status));
+    }
+    Ok(Value::Promise(js::promise::Promise::settled(Ok(
+        Value::Undefined,
+    ))))
+}
+
+/// `await app.init()` of a standalone application context, which
+/// `createApplicationContext()` initialized: Nest returns the context again.
+pub fn init(receiver: Value) -> Result<Value, Thrown> {
+    Ok(Value::Promise(js::promise::Promise::settled(Ok(receiver))))
 }
 
 /// `app.get(token)`: the provider the build resolved the token to.
@@ -362,8 +467,13 @@ pub fn get(index: u32) -> Result<Value, Thrown> {
                 Thrown::unsupported("`app.get()` before `NestFactory.create()`".to_owned())
             })?;
         Ok(match provided {
-            Injected::Value(value) => value,
-            object => Value::from_object(Object::injected(object)),
+            Provided::Instance(Injected::Value(value)) => value,
+            Provided::Instance(object) => Value::from_object(Object::injected(object)),
+            Provided::Missing(name) => {
+                return Err(Thrown::exact_error(format!(
+                    "Error: Nest could not find {name} element (this provider does not exist in the current context)"
+                )));
+            }
         })
     })
 }
@@ -895,6 +1005,13 @@ pub fn finish(outcome: Result<Value, Thrown>) -> ExitCode {
     if let Err(thrown) = outcome {
         return ExitCode::from(failed(&format!("bootstrap() threw {}", thrown.report())));
     }
+    // A standalone application context listens to nothing: as Node's event loop, the
+    // process runs the timers and I/O still pending, then ends.
+    if state().as_ref().is_some_and(|state| state.context) {
+        let never = js::promise::Promise::pending();
+        crate::io::wait(&never, &mut None);
+        return ExitCode::from(exiting().unwrap_or(0));
+    }
     let served = crate::server::served();
     // A timer callback's uncaught exception ended it.
     if let Some(status) = exiting() {
@@ -937,6 +1054,14 @@ pub enum Call {
     Resolve {
         provider: u32,
     },
+    /// `app.select(module)` of a standalone application context ([`select`]).
+    Select {
+        missing: Option<&'static str>,
+    },
+    /// `app.close()` of a standalone application context ([`close`]).
+    Close,
+    /// `app.init()` of a standalone application context ([`init`]).
+    Init,
     Site {
         site: u32,
     },
@@ -1017,6 +1142,9 @@ impl Call {
             Call::Create { cors } => usize::from(cors),
             Call::Get { .. }
             | Call::Resolve { .. }
+            | Call::Select { .. }
+            | Call::Close
+            | Call::Init
             | Call::Site { .. }
             | Call::Url
             | Call::Static { .. }
@@ -1048,10 +1176,21 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
     let mut next = || args.next().unwrap_or(Value::Undefined);
     match call {
         Call::Create { cors } => create(cors.then(&mut next)),
+        // A context `app.select()` returned is no exception proxy: no zone.
         Call::Get { provider } => {
-            next();
-            zoned(get(provider))
+            let receiver = next();
+            zoned_if(!selected(&receiver), get(provider))
         }
+        Call::Select { missing } => {
+            let receiver = next();
+            zoned_if(!selected(&receiver), select(missing))
+        }
+        // Async: a throw would be a rejection, never the zone's.
+        Call::Close => {
+            next();
+            close()
+        }
+        Call::Init => init(next()),
         Call::Resolve { provider } => {
             next();
             resolve(provider)

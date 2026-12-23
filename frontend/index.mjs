@@ -14,7 +14,7 @@
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 
-import { appGetProviders, checkAppLogger, readBootstrap } from './lib/bootstrap.mjs';
+import { appGetProviders, checkAppLogger, readBootstrap, resolveContext } from './lib/bootstrap.mjs';
 import { collectApp } from './lib/collect.mjs';
 import { checkEnvFileLoads, checkModuleStatements, compileEntities, moduleScope } from './lib/handler.mjs';
 import { DiagnosticBag } from './lib/diagnostics.mjs';
@@ -22,7 +22,7 @@ import { checkTopLevelPackageCalls } from './lib/packages/index.mjs';
 import { loadProject } from './lib/project.mjs';
 import { swaggerIr } from './lib/swagger-capture.mjs';
 
-export const IR_VERSION = 32;
+export const IR_VERSION = 33;
 
 function main() {
   const { values } = parseArgs({ options: { app: { type: 'string', default: '.' } } });
@@ -34,9 +34,10 @@ function main() {
     const bootstrap = readBootstrap(project, bag);
     checkTopLevelPackageCalls(project, bag);
     if (bootstrap) {
-      const { globals, modules, controllers, providers, dtos } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
+      const { globals, modules, controllers, providers, dtos, moduleOf } = collectApp(project, bootstrap.rootModule, bag, bootstrap.globals);
       const entities = compileEntities(project, bag);
-      const appGets = appGetProviders(bootstrap, providers, controllers, bag);
+      resolveContext(bootstrap, moduleOf, bag);
+      const appGets = appGetProviders(bootstrap, providers, controllers, bag, modules);
       checkAppLogger(bootstrap, modules, bag);
       // After the code is compiled: a load the compiler refused is reported once.
       checkEnvFileLoads(project, bag);
@@ -75,6 +76,7 @@ function main() {
               ...(bootstrap.bodyParser === false ? { bodyParser: false } : {}),
               ...(bootstrap.staticAssets?.length > 0 ? { staticAssets: bootstrap.staticAssets } : {}),
               ...(bootstrap.serveFiles ? { serveFiles: true } : {}),
+              ...(bootstrap.context ? { context: true } : {}),
               // The installed Nest's releases (versions.mjs `releasesOf`).
               releases: bootstrap.releases,
               ...(swagger ? { swagger } : {}),

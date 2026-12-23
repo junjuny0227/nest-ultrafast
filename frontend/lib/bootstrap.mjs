@@ -49,6 +49,10 @@ const OTHER_OPTIONS = {
   routeConflictPolicy: "only Nest's default route conflict handling is reproduced",
   routeResolutionStrategy: "only Nest's default route resolution is reproduced",
 };
+/** Options of `NestFactory.create()`'s HTTP application that a standalone application context does not have. */
+const HTTP_OPTIONS = ['cors', 'bodyParser', 'rawBody', 'forceCloseConnections', 'return503OnClosing', 'httpsOptions', 'cookies', 'routeConflictPolicy', 'routeResolutionStrategy'];
+const CONTEXT_OPTIONS_HELP =
+  '`NestFactory.createApplicationContext(AppModule, options)` supports `abortOnError` and `bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`) and Nest\'s default values of `autoFlushLogs` (true), `preview` (false) and `snapshot` (false)';
 const OPTIONS_HELP =
   "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and `rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `forceCloseConnections` (false), `preview` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
@@ -769,12 +773,12 @@ function bodyStatementProblem(project, statement, appSymbol, context) {
  * supported package, or one of Nest's with its default value; anything else is
  * reported by name.
  */
-function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
+function readCreateOptions(project, node, bag, { dynamicCors = false, context = false } = {}) {
   // `bodyParser` and `rawBody` are read where the bootstrap runs as application code,
   // whose runtime mounts the parsers (`dynamicCors`).
   const appOptions = {};
   const fail = (at, message) => {
-    bag.at(at, Code.BOOTSTRAP, message, { help: OPTIONS_HELP });
+    bag.at(at, Code.BOOTSTRAP, context ? message.replaceAll('`NestFactory.create()`', '`NestFactory.createApplicationContext()`') : message, { help: context ? CONTEXT_OPTIONS_HELP : OPTIONS_HELP });
     return null;
   };
   if (ts.isNewExpression(unwrap(node))) {
@@ -792,6 +796,14 @@ function readCreateOptions(project, node, bag, { dynamicCors = false } = {}) {
   let corsNode = null;
   let ok = true;
   for (const { key, keyNode, node: valueNode } of entries) {
+    if (context && (HTTP_OPTIONS.includes(key) || key === 'instrument')) {
+      const message = key === 'instrument'
+        ? "the `instrument` option of `NestFactory.createApplicationContext()` is not supported yet: nest-ultrafast reproduces @nestjs/observe's instrument for an HTTP application's requests"
+        : `\`${key}\` is an option of the HTTP application \`NestFactory.create()\` makes: a standalone application context (\`NestFactory.createApplicationContext()\`) serves no requests`;
+      bag.at(keyNode, Code.BOOTSTRAP, message, { help: CONTEXT_OPTIONS_HELP });
+      ok = false;
+      continue;
+    }
     if (key === 'logger') {
       // `registerLoggerConfiguration()`: `Logger.overrideLogger(logger)` unless `true`.
       const value = unwrap(valueNode);
@@ -1772,6 +1784,8 @@ const ENTRY_HELP =
   "the entry file runs as code: declarations (functions, `const`s, classes), statements such as `dotenv`-free setup calls and `if (require.main === module) { ... }`, and one call of the bootstrap function (`bootstrap();`, `void bootstrap();`, `await bootstrap();`, `bootstrap().then(() => { ... })` or `.catch(handler)`), with nothing after it: Node runs what follows while the bootstrap waits";
 const APP_HELP =
   'the application `NestFactory.create()` returns is a value: functions may take it and return it, and its methods `useGlobalPipes/Guards/Interceptors(new X())`, `enableCors(options)` (options computed at startup too), `setGlobalPrefix(prefix)` (known when the application is built), `enableShutdownHooks(signals)`, `get(Token)`, `useLogger(...)`, `flushLogs()`, `listen(port, host, callback)` and `getUrl()` run where the code calls them';
+const CONTEXT_HELP =
+  'the standalone application context `NestFactory.createApplicationContext()` returns is a value: functions may take it and return it, and its methods `get(Token)` (a class provider, `ConfigService`, or a string token\'s `useValue`/`useFactory`; also with `{ strict: true }`), `select(Module)` (a module class, or the `const` holding a dynamic module the modules import) and `get()`/`select()` on what it returns, `await app.resolve(Token)`, `await app.init()`, `await app.close()` or `return app.close()`, `useLogger(...)` and `flushLogs()` run where the code calls them';
 const USE_HELP =
   '`app.use([path, ]middleware)` mounts one middleware here: a function of the application (`(req, res, next) => { ... }`, or one declared at the top level of a file), `helmet(options)` (options known when the application is built), `cookieParser(secret)`, or a body parser of express or body-parser (`json(options)`, `urlencoded`, `text`, `raw`); the path is a plain path or a list of them';
 /** Middleware of npm packages that stays refused, and why. */
@@ -1838,6 +1852,16 @@ function readBootstrapCode(project, bag) {
     prefixSites: [],
     // `SwaggerModule` calls (`swaggerReader`).
     swagger: { configs: [], configOf: new Map(), documents: [], documentOf: new Map(), setups: [], setupOf: new Map() },
+    // `NestFactory.createApplicationContext()` (M19): a standalone application context.
+    context: false,
+    // Its `app.select(module)` calls: `{ node, key, name, ir }`, `ir` the boot call the
+    // module graph completes (`resolveContext`).
+    selects: [],
+    selectOf: new Map(),
+    // Calls only a standalone application context has (`select`, `close`, ...), and
+    // calls it does not support (`enableShutdownHooks()`): checked once the code is read.
+    contextCalls: [],
+    httpCalls: [],
   };
   setBoot(bootRegistry(project, bag, state));
   const statements = [];
@@ -1895,6 +1919,16 @@ function readBootstrapCode(project, bag) {
   // `bootstrap()` and what it calls: their `NestFactory.create()` and `app` calls.
   compileHelpersNow(project, bag);
   checkCaughtRefusals(project, bag, state.throwing.filter((site) => !site.zoned || !state.abortOnError), compiledHelpers());
+  // Calls on a value typed `INestApplicationContext`, which only one kind of application
+  // supports, now that the code shows which one it makes.
+  if (state.rootModule) {
+    for (const { node, method } of state.context ? state.httpCalls : state.contextCalls) {
+      const message = state.context
+        ? `\`app.${method}()\` on a standalone application context is not supported yet: ${method === 'enableShutdownHooks' ? 'the binary listens for shutdown signals while an HTTP application serves' : 'nest-ultrafast reproduces it for an HTTP application'}`
+        : `\`${method}()\` on Nest's HTTP application is not supported yet: nest-ultrafast reproduces it for a standalone application context (\`NestFactory.createApplicationContext()\`)`;
+      bag.at(node, Code.BOOTSTRAP, message, { help: state.context ? CONTEXT_HELP : APP_HELP });
+    }
+  }
   // With the root module known, the modules are read even after diagnostics here, so
   // that theirs are reported too (no IR is written then).
   if (!state.rootModule) {
@@ -1925,6 +1959,7 @@ function readBootstrapCode(project, bag) {
     staticAssets: state.staticAssets,
     ...(serveFiles(state) ? { serveFiles: true } : {}),
     releases: releasesOf(state.coreDir),
+    ...(state.context ? { context: true, selects: state.selects } : {}),
     ...(state.appLogger ? { appLogger: state.appLogger } : {}),
     ...(state.swagger.setups.length > 0 || state.swagger.documents.length > 0 ? { swagger: swaggerRequest(project, bag, state) } : {}),
   };
@@ -2081,28 +2116,119 @@ function bootRegistry(project, bag, state) {
     }
     return state.siteOf.get(node);
   };
+  /** `{ strict }` of `get(token, options)`: whether it is `true`. */
+  const getOptions = (node) => {
+    const options = unwrap(node);
+    if (!ts.isObjectLiteralExpression(options)) throw refuse(node, '`app.get()`\'s options must be written here: `{ strict: true }` or `{ strict: false }`', CONTEXT_HELP);
+    let strict = false;
+    for (const property of options.properties) {
+      const key = ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) ? property.name.text : null;
+      if (key === 'each') throw refuse(property, '`{ each: true }` of `app.get()` is not supported yet: Nest then returns every instance of the token, as an array', CONTEXT_HELP);
+      if (key !== 'strict') throw refuse(property, '`app.get()` takes `{ strict: true }` or `{ strict: false }` here', CONTEXT_HELP);
+      const value = unwrap(property.initializer).kind;
+      if (value !== ts.SyntaxKind.TrueKeyword && value !== ts.SyntaxKind.FalseKeyword) throw refuse(property.initializer, '`strict` of `app.get()` must be `true` or `false` written here', CONTEXT_HELP);
+      strict = value === ts.SyntaxKind.TrueKeyword;
+    }
+    return strict;
+  };
+  /**
+   * Which context `node` is, where the code shows it: `{ root: true }` for the one
+   * `NestFactory.createApplicationContext()` returned, `{ select }` (a record of
+   * `state.selects`) for one `app.select()` returned; null otherwise.
+   */
+  const contextOf = (node, seen = new Set()) => {
+    node = unwrap(node);
+    if (ts.isAwaitExpression(node)) node = unwrap(node.expression);
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const name = node.expression.name.text;
+      const on = unwrap(node.expression.expression);
+      if (name === 'createApplicationContext' && packageExport(checker, on, ['@nestjs/core'])?.name === 'NestFactory') return { root: true };
+      if (name === 'select' && isContextType(checker, on)) return { select: selectOf(node) };
+      if (name === 'init' && isContextType(checker, on)) return contextOf(on, seen);
+      return null;
+    }
+    if (ts.isIdentifier(node)) {
+      const declaration = resolveSymbol(checker, node)?.valueDeclaration;
+      if (!declaration || seen.has(declaration) || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const) || !declaration.initializer) return null;
+      seen.add(declaration);
+      return contextOf(declaration.initializer, seen);
+    }
+    return null;
+  };
+  /** `app.select(module)`: its record in `state.selects`. */
+  const selectOf = (call) => {
+    if (state.selectOf.has(call)) return state.selectOf.get(call);
+    const [moduleNode, options, ...more] = call.arguments;
+    if (!moduleNode || more.length > 0) throw refuse(more[0] ?? call, '`app.select()` takes a module here', CONTEXT_HELP);
+    if (options) {
+      throw refuse(options, "the options of `app.select(module, options)` are not supported yet: `{ abortOnError }` there exists from @nestjs/core 12.3.0 on (before, Nest ignores it) and wraps the selected context in its own `ExceptionsZone`", CONTEXT_HELP);
+    }
+    const target = unwrap(moduleNode);
+    const declaration = classDeclarationOf(checker, target);
+    let record;
+    if (declaration?.name) {
+      // A module class: Nest finds the module only if this class itself is imported
+      // (or is the root module); a dynamic module of it has a token of its own.
+      record = { node: call, key: declaration, name: declaration.name.text, dynamic: false, ir: { kind: 'select' } };
+    } else {
+      const constant = ts.isIdentifier(target) ? resolveSymbol(checker, target)?.declarations?.[0] : null;
+      const init = constant && ts.isVariableDeclaration(constant) && constant.parent.flags & ts.NodeFlags.Const && constant.initializer ? unwrap(constant.initializer) : null;
+      if (!init || !ts.isCallExpression(init)) {
+        throw refuse(moduleNode, '`app.select()` takes a module class or the `const` holding a dynamic module the modules import (`imports: [dynamicModule]`) here: Nest finds a dynamic module by the object the `imports` hold, so one made in the call is never found', CONTEXT_HELP);
+      }
+      record = { node: call, key: init, name: target.text, dynamic: true, ir: { kind: 'select' } };
+    }
+    state.selectOf.set(call, record);
+    state.selects.push(record);
+    return record;
+  };
   const appGet = (call) => {
     if (state.getOf.has(call)) return state.getOf.get(call);
-    const [tokenNode, ...rest] = call.arguments;
+    const [tokenNode, optionsNode, ...rest] = call.arguments;
     const method = call.expression.name.text;
-    if (!tokenNode || rest.length > 0) throw refuse(rest[0] ?? call, `\`app.${method}()\` takes exactly a token here (no context id, no options such as \`{ strict: true }\`)`);
+    const receiver = unwrap(call.expression.expression);
+    // `get(token, { strict })` of a standalone application context (M19).
+    const contextGet = method === 'get' && isContextType(checker, receiver);
+    if (!tokenNode || rest.length > 0 || (optionsNode && !contextGet)) {
+      throw refuse(rest[0] ?? optionsNode ?? call, `\`app.${method}()\` takes exactly a token here (no context id, no options such as \`{ strict: true }\`)`);
+    }
+    const strict = optionsNode ? getOptions(optionsNode) : false;
     let token = unwrap(tokenNode);
     if (ts.isExpressionWithTypeArguments(token)) token = unwrap(token.expression);
     const name = firstLine(token);
     if (isNestLogger(checker, token)) {
       throw refuse(call, 'Nest could not find Logger element (this provider does not exist in the current context): `app.get(Logger)` throws in Nest unless a module provides `Logger` of @nestjs/common', LOGGER_HELP);
     }
+    // The context's module, the only one `{ strict: true }` searches.
+    let strictContext = null;
+    if (strict) {
+      strictContext = contextOf(receiver);
+      if (!strictContext) {
+        throw refuse(optionsNode, '`app.get(token, { strict: true })` is supported where the build can tell which context it is called on: the one `NestFactory.createApplicationContext()` returned, or `app.select(Module)`, directly or through a `const`', CONTEXT_HELP);
+      }
+    }
+    const source = bag.source(call);
+    // A string token (`'MyProvider'`, or a `const` of one): the code reads what it
+    // provides as a value.
+    const text = contextGet && !classDeclarationOf(checker, token) ? constantString(checker, token) : null;
+    if (text !== null) {
+      const got = { index: state.appGets.push({ ir: { token: { kind: 'string', value: text }, name, source }, declaration: null, call, methods: null, value: true, strict: strictContext }) - 1, packageType: null, value: true };
+      state.getOf.set(call, got);
+      return got;
+    }
     const packaged = readPackageToken(checker, bag, token);
     if (packaged === null) throw BOOT_REPORTED;
-    const source = bag.source(call);
     let got;
     if (packaged) {
       const packageType = packageTypeMethods(checker, token) ?? null;
-      const index = state.appGets.push({ ir: { token: packaged, name, source }, declaration: null, methods: packageType?.methods ?? [] }) - 1;
+      const index = state.appGets.push({ ir: { token: packaged, name, source }, declaration: null, methods: packageType?.methods ?? [], strict: strictContext }) - 1;
       got = { index, packageType };
     } else {
       const declaration = classDeclarationOf(checker, token);
-      if (!declaration || !declaration.name) throw refuse(tokenNode, `\`app.${method}()\` takes a class here: \`ConfigService\`, or a class provider of the application`);
+      if (!declaration || !declaration.name) throw refuse(tokenNode, contextGet ? '`app.get()` takes a class here, or a string token (a string, or a `const` of one)' : `\`app.${method}()\` takes a class here: \`ConfigService\`, or a class provider of the application`);
+      if (isModuleClass(checker, declaration)) {
+        throw refuse(tokenNode, `\`app.${method}(${name})\` of a module class is not supported: Nest returns the module's own instance, which nest-ultrafast does not make`);
+      }
       if (isFromPackage(declaration)) {
         throw refuse(tokenNode, `\`app.${method}(${name})\`: \`${name}\` is a class of a package nest-ultrafast does not support in \`app.${method}()\` (it supports \`ConfigService\` of @nestjs/config)`);
       }
@@ -2111,7 +2237,7 @@ function bootRegistry(project, bag, state) {
       if (method === 'resolve' && scopedProvider(declaration)) {
         throw refuse(tokenNode, `\`app.resolve(${name})\` of a provider with a \`scope\` (transient or request) is not supported: Nest creates a new instance for it`);
       }
-      const index = state.appGets.push({ ir: { token: { kind: 'class', id: null, name: declaration.name.text }, name, source }, declaration, call, methods: null }) - 1;
+      const index = state.appGets.push({ ir: { token: { kind: 'class', id: null, name: declaration.name.text }, name, source }, declaration, call, methods: null, strict: strictContext }) - 1;
       got = { index, packageType: null };
     }
     state.getOf.set(call, got);
@@ -2433,13 +2559,93 @@ function bootRegistry(project, bag, state) {
     }
     return compiler.expression(arg);
   };
+  /** `NestFactory.createApplicationContext(M, options)` (M19). */
+  const createContext = (compiler, node) => {
+    const [moduleArg, options, ...extra] = node.arguments;
+    if (!moduleArg || extra.length > 0) throw refuse(extra[0] ?? node, '`NestFactory.createApplicationContext()` takes the root module and, optionally, options here', CONTEXT_OPTIONS_HELP);
+    if (ts.isObjectLiteralExpression(unwrap(moduleArg))) {
+      throw refuse(moduleArg, 'module metadata as the root (`createApplicationContext({ imports: [...] })`, from @nestjs/core 12.5.1) is not supported yet: the root module must be a class of the application', CONTEXT_OPTIONS_HELP);
+    }
+    const rootModule = classDeclarationOf(checker, moduleArg);
+    if (!rootModule || isFromPackage(rootModule)) throw refuse(moduleArg, 'the root module must be a class declared in this application, known when the application is built', CONTEXT_HELP);
+    state.rootModule = rootModule;
+    state.context = true;
+    if (options) {
+      const read = readCreateOptions(project, options, bag, { context: true });
+      if (!read) throw BOOT_REPORTED;
+      state.logger = read.logger;
+      state.bufferLogs = read.bufferLogs;
+      state.abortOnError = read.abortOnError;
+    }
+    return { kind: 'boot', call: { kind: 'create', cors: false }, args: [] };
+  };
+  /**
+   * A method only a standalone application context has, or supports, on a value typed
+   * `INestApplicationContext`: checked against the application the code makes once it
+   * is read (`contextCalls`).
+   */
+  const contextCall = (node, method) => {
+    if (!state.contextCalls.some((c) => c.node === node)) state.contextCalls.push({ node, method });
+  };
+  /** A method of a context that the code shows `app.select()` returned: only `get()` and `select()`. */
+  const notSelected = (node, receiver, method) => {
+    if (contextOf(receiver)?.select) {
+      throw refuse(node, `\`${method}()\` of a context \`app.select()\` returned is not supported yet: Nest's selected context is a context of its own (its \`init()\` runs the hooks again, its \`useLogger()\` flushes nothing); call it on the context \`NestFactory.createApplicationContext()\` returned`, CONTEXT_HELP);
+    }
+  };
+  /** Methods of a standalone application context ([`CONTEXT_HELP`]); null for the others. */
+  const contextMethod = (compiler, node, receiver, method, boot) => {
+    const args = node.arguments;
+    switch (method) {
+      case 'select': {
+        const record = selectOf(node);
+        contextCall(node, method);
+        return boot(record.ir, []);
+      }
+      case 'close': {
+        if (args.length > 0) throw refuse(args[0], '`app.close(signal)` is not supported yet: the shutdown hooks get the signal (`beforeApplicationShutdown(signal)`), and only the one of a received signal is reproduced', CONTEXT_HELP);
+        notSelected(node, receiver, method);
+        let use = node;
+        while (ts.isParenthesizedExpression(use.parent)) use = use.parent;
+        let awaited = false;
+        if (ts.isAwaitExpression(use.parent)) {
+          awaited = true;
+          use = use.parent;
+          while (ts.isParenthesizedExpression(use.parent)) use = use.parent;
+        }
+        const parent = use.parent;
+        const statement = awaited && ts.isExpressionStatement(parent);
+        const returned = ts.isReturnStatement(parent) || (ts.isArrowFunction(parent) && parent.body === use);
+        if (!statement && !returned) {
+          throw refuse(node, '`app.close()` is supported as `await app.close();` or `return app.close();` here: the binary runs the shutdown hooks when it is called, Node a few microtasks later, which code running in between would see', CONTEXT_HELP);
+        }
+        contextCall(node, method);
+        return boot({ kind: 'close' }, []);
+      }
+      case 'init':
+        if (args.length > 0) throw refuse(args[0], '`app.init()` takes no arguments', CONTEXT_HELP);
+        notSelected(node, receiver, method);
+        contextCall(node, method);
+        return boot({ kind: 'init' }, []);
+      case 'useLogger':
+      case 'flushLogs':
+        notSelected(node, receiver, method);
+        return null;
+      case 'enableShutdownHooks':
+        if (!state.httpCalls.some((c) => c.node === node)) state.httpCalls.push({ node, method });
+        return null;
+      default:
+        return null;
+    }
+  };
   const swagger = swaggerReader(project, bag, state, refuse);
   return {
     entryFile: project.entryFile,
     swaggerCall: swagger.call,
     create(compiler, node) {
+      const context = node.expression.name.text === 'createApplicationContext';
       if (state.createNode && state.createNode !== node) {
-        throw refuse(node, 'a second `NestFactory.create()` is not supported: the binary runs one application, whose modules it reads from the root module when it is built');
+        throw refuse(node, `a second \`NestFactory.${context ? 'createApplicationContext' : 'create'}()\` is not supported: the binary runs one application, whose modules it reads from the root module when it is built`);
       }
       state.createNode = node;
       const receiver = unwrap(node.expression.expression);
@@ -2448,6 +2654,7 @@ function bootRegistry(project, bag, state) {
       const versionProblem = checkVersions(NEST_CORE, coreDir);
       // Reported, and the rest still read (its own diagnostics count too).
       if (versionProblem) bag.at(node, Code.PACKAGE, versionProblem, { help: NEST_HELP });
+      if (context) return createContext(compiler, node);
       let [moduleArg, second, third, ...extra] = node.arguments;
       let options = second;
       if (second && isExpressAdapter(checker, second)) {
@@ -2512,7 +2719,9 @@ function bootRegistry(project, bag, state) {
     gotProvider(compiler, initializer) {
       const call = isAppGet(initializer);
       if (!call) return null;
-      const { packageType } = appGet(call);
+      const { packageType, value } = appGet(call);
+      // A string token's provider is a value the code reads as any other.
+      if (value) return null;
       return { target: null, classId: null, packageType };
     },
     appCall(compiler, node, receiver, method) {
@@ -2520,6 +2729,10 @@ function bootRegistry(project, bag, state) {
       const args = node.arguments;
       for (const arg of args) if (ts.isSpreadElement(arg)) throw refuse(arg, 'spread arguments are not supported in a call of the application');
       const boot = (call, values) => ({ kind: 'boot', call, args: [app(), ...values] });
+      if (isContextType(checker, receiver)) {
+        const read = contextMethod(compiler, node, receiver, method, boot);
+        if (read) return read;
+      }
       if (GLOBALS[method]) {
         for (const arg of args) {
           if (!ts.isNewExpression(unwrap(arg))) throw refuse(arg, `\`app.${method}()\` takes \`new X(...)\` here: what it registers is fixed when the application is built`);
@@ -3049,6 +3262,25 @@ export function checkAppLogger(bootstrap, modules, bag) {
   });
 }
 
+/**
+ * Whether `node`'s declared type is Nest's standalone application context
+ * (`INestApplicationContext`: what `NestFactory.createApplicationContext()` and
+ * `app.select()` return), not the HTTP application.
+ */
+function isContextType(checker, node) {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
+  const symbol = type.aliasSymbol ?? type.getSymbol();
+  return symbol?.name === 'INestApplicationContext' && isNestApplication(checker, node);
+}
+
+/** Whether `declaration` is a class decorated with `@Module()` of @nestjs/common. */
+function isModuleClass(checker, declaration) {
+  return (ts.getDecorators(declaration) ?? []).some((decorator) => {
+    const call = decorator.expression;
+    return ts.isCallExpression(call) && packageExport(checker, unwrap(call.expression), ['@nestjs/common'])?.name === 'Module';
+  });
+}
+
 /** `new ExpressAdapter()` of @nestjs/platform-express without arguments: Nest's default adapter. */
 function isExpressAdapter(checker, node) {
   node = unwrap(node);
@@ -3056,26 +3288,61 @@ function isExpressAdapter(checker, node) {
 }
 
 /**
+ * The modules `app.select()` of a standalone application context selects, once the
+ * module graph is read (`moduleOf`, collect.mjs): each select's boot call gets the
+ * module class Nest's `UnknownModuleException` names when no module of the container is
+ * that module (a class imported only as a dynamic module, or not at all).
+ */
+export function resolveContext(bootstrap, moduleOf, bag) {
+  for (const record of bootstrap.selects ?? []) {
+    const module = moduleOf(record.key);
+    record.moduleId = module?.id ?? null;
+    if (module) continue;
+    if (record.dynamic) {
+      bag.at(record.node, Code.BOOTSTRAP, `\`app.select(${record.name})\` selects a dynamic module that no module of the application imports: Nest throws its \`UnknownModuleException\` there, naming the dynamic module's class, which nest-ultrafast does not work out`, { help: CONTEXT_HELP });
+      continue;
+    }
+    record.ir.missing = record.name;
+  }
+}
+
+/**
  * The ids of the classes `app.get()` reads, once the application's classes are known
  * (`providers` and `controllers` of the IR): `bootstrap.providers`, in the IR's shape.
- * A class no module provides is the error Nest throws, located.
+ * A class no module provides is the error Nest throws, located; on a standalone
+ * application context, where it throws at run time (`missing`). `modules` are the IR's
+ * modules, for `{ strict: true }` (after `resolveContext`).
  */
-export function appGetProviders(bootstrap, providers, controllers, bag) {
+export function appGetProviders(bootstrap, providers, controllers, bag, modules = []) {
   const out = [];
   for (const get of bootstrap.appGets ?? []) {
+    // `{ strict: true }`: the module of the context it is called on. The root context's
+    // is Nest's own `InternalCoreModule` (the container's first module), which provides
+    // nothing of the application: there, it throws.
+    let strict = {};
+    if (get.strict?.root) strict = { missing: true };
+    else if (get.strict?.select) {
+      const id = get.strict.select.moduleId;
+      // A select that throws: the `get()` on what it returns never runs.
+      strict = id ? { strictModule: id } : { missing: true };
+    }
     if (get.declaration) {
       const at = bag.source(get.declaration.name);
       const same = (entry) => entry.source.file === at.file && entry.source.line === at.line && entry.source.column === at.column;
       const found = providers.find(same) ?? controllers.find(same);
+      if (!found && bootstrap.context) {
+        out.push({ ...get.ir, token: { kind: 'class', id: '', name: get.ir.token.name }, missing: true });
+        continue;
+      }
       if (!found) {
         bag.at(get.call, Code.WIRING, `Nest could not find ${get.ir.token.name} element (this provider does not exist in the current context)`, {
           help: `\`app.get(${get.ir.name})\` throws in Nest: no module of the application provides \`${get.ir.token.name}\` (${bag.relative(get.declaration.getSourceFile().fileName)})`,
         });
         continue;
       }
-      out.push({ ...get.ir, token: { kind: 'class', id: found.id, name: found.name } });
+      out.push({ ...get.ir, token: { kind: 'class', id: found.id, name: found.name }, ...strict });
     } else {
-      out.push(get.ir);
+      out.push({ ...get.ir, ...strict });
     }
   }
   return out;

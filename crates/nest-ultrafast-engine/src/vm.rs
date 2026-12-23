@@ -1018,6 +1018,14 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
     match *call {
         lir::BootCall::Create { cors } => Call::Create { cors },
         lir::BootCall::Get { provider } => Call::Get { provider },
+        lir::BootCall::Select { ref missing } => Call::Select {
+            // A select of a module the container lacks throws once per run of the call.
+            missing: missing
+                .as_deref()
+                .map(|name| -> &'static str { Box::leak(name.to_owned().into_boxed_str()) }),
+        },
+        lir::BootCall::Close => Call::Close,
+        lir::BootCall::Init => Call::Init,
         lir::BootCall::Resolve { provider } => Call::Resolve { provider },
         lir::BootCall::Site { site } => Call::Site { site },
         lir::BootCall::EnableCors { options } => Call::EnableCors { options },

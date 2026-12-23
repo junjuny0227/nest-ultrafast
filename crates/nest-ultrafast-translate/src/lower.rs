@@ -483,8 +483,10 @@ impl<'a> Lowering<'a> {
                 Some(self.add(function))
             };
             // As the native backend registers them: any method or handler of the
-            // hook's name; the shutdown hooks only with `enableShutdownHooks()`.
-            let shutdown = !program.bootstrap.shutdown_hooks.is_empty();
+            // hook's name; the shutdown hooks only with `enableShutdownHooks()`, or on a
+            // standalone application context, whose `app.close()` runs them.
+            let shutdown =
+                !program.bootstrap.shutdown_hooks.is_empty() || program.bootstrap.context;
             let hooks = HOOKS
                 .iter()
                 .filter(|(_, _, needs_shutdown)| !needs_shutdown || shutdown)
@@ -1045,11 +1047,11 @@ impl<'a> Lowering<'a> {
         }
         let mut providers = Vec::new();
         for get in &b.providers {
-            match self.app_get(get, modules) {
+            match self.app_get(get, modules, b.context) {
                 Ok(provider) => providers.push(provider),
                 Err(found) => {
                     self.diagnostics.push(found);
-                    providers.push(lir::BootstrapProvider {
+                    providers.push(lir::BootstrapProvider::Class {
                         module: 0,
                         class: 0,
                     });
@@ -1181,6 +1183,7 @@ impl<'a> Lowering<'a> {
                 assets: s.assets.clone(),
                 assets_size: s.assets_size,
             }),
+            context: b.context,
             route_lines: if b.app_logger {
                 crate::nest::route_lines(self.wiring, modules, b.global_prefix.as_ref())
                     .into_iter()
@@ -1194,11 +1197,15 @@ impl<'a> Lowering<'a> {
 
     /// What `app.get(token)` returns: as Nest's `InstanceLinksHost`, the last module (in
     /// the container's order) whose providers, injectables or controllers have the
-    /// token. Only a class provider is supported: its methods are called by name.
+    /// token, or with `{ strict: true }` the context's module only. A class provider
+    /// (its methods are called by name) and, on a standalone application context
+    /// (`context`), a `useValue` or `useFactory` provider of a string token, or no
+    /// provider at all (Nest's `UnknownElementException` when the call runs).
     fn app_get(
         &self,
         get: &crate::ir::AppGet,
         modules: &[usize],
+        context: bool,
     ) -> Result<lir::BootstrapProvider, Diagnostic> {
         let wiring = self.wiring;
         let located = |code: &'static str, message: String, help: Option<&str>| Diagnostic {
@@ -1237,23 +1244,47 @@ impl<'a> Lowering<'a> {
                 None,
             )
         };
-        let token = token.ok_or_else(not_found)?;
-        // The last link of the token: `(module, provided class)`, `None` for anything
-        // but a class provider.
-        let mut last: Option<(usize, Option<usize>)> = None;
-        for &m in modules {
+        // Nest's name of the token in `UnknownElementException`: the class's name or the
+        // string.
+        let missing = || {
+            Ok(lir::BootstrapProvider::Missing {
+                name: match &get.token {
+                    crate::ir::Token::Class { name, .. }
+                    | crate::ir::Token::Package { name, .. } => name.clone(),
+                    crate::ir::Token::String { value } => value.clone(),
+                    _ => get.name.clone(),
+                },
+            })
+        };
+        if get.missing && context {
+            return missing();
+        }
+        let token = match token {
+            Some(token) => token,
+            None if context => return missing(),
+            None => return Err(not_found()),
+        };
+        let scope: Vec<usize> = match &get.strict_module {
+            None => modules.to_vec(),
+            Some(id) => {
+                let index = wiring.program.modules.iter().position(|m| &m.id == id);
+                modules
+                    .iter()
+                    .copied()
+                    .filter(|&m| Some(m) == index)
+                    .collect()
+            }
+        };
+        // The last link of the token: `(module, what it is)`, `None` for a controller or
+        // an enhancer.
+        let mut last: Option<(usize, Option<&di::Provide>)> = None;
+        for &m in &scope {
             let module = &wiring.graph.modules[m];
             for entry in &module.providers {
                 if let Entry::Defined(def) = entry
                     && def.token == token
                 {
-                    last = Some((
-                        m,
-                        match def.provide {
-                            di::Provide::Class(class) => Some(class),
-                            _ => None,
-                        },
-                    ));
+                    last = Some((m, Some(&def.provide)));
                 }
             }
             let classes = module
@@ -1269,12 +1300,37 @@ impl<'a> Lowering<'a> {
                 }
             }
         }
+        let string = matches!(get.token, crate::ir::Token::String { .. });
         match last {
+            None if context => missing(),
             None => Err(not_found()),
-            Some((module, Some(class))) => Ok(lir::BootstrapProvider {
-                module: module as u32,
-                class: class as u32,
-            }),
+            Some((module, Some(di::Provide::Class(class)))) if !string => {
+                Ok(lir::BootstrapProvider::Class {
+                    module: module as u32,
+                    class: *class as u32,
+                })
+            }
+            // A string token's value: the code reads it as any value.
+            Some((module, Some(di::Provide::Value(value)))) if string && context => {
+                Ok(lir::BootstrapProvider::Value {
+                    module: module as u32,
+                    value: *value as u32,
+                })
+            }
+            Some((module, Some(di::Provide::Factory { factory, .. }))) if string && context => {
+                Ok(lir::BootstrapProvider::Factory {
+                    module: module as u32,
+                    factory: *factory as u32,
+                })
+            }
+            Some(_) if string && context => Err(located(
+                BOOTSTRAP_CODE,
+                format!(
+                    "`app.get({})` returns an instance of a class, an alias or a controller here, which is not supported yet for a string token: the bootstrap code reads a string token's provider as a value (`useValue`, `useFactory`)",
+                    get.name
+                ),
+                Some(HELP),
+            )),
             Some(_) => Err(located(
                 BOOTSTRAP_CODE,
                 format!(

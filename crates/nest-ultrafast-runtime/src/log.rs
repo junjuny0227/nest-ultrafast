@@ -350,8 +350,18 @@ fn apply(state: &mut State, setting: Setting) {
     }
 }
 
+/// `createApplicationContext()`'s `flushLogsOnOverride()`: from now on
+/// [`override_logger`] flushes the buffer (an HTTP application's `useLogger()` does not).
+static FLUSH_ON_OVERRIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Sets [`FLUSH_ON_OVERRIDE`], when a standalone application context is created.
+pub fn flush_logs_on_override() {
+    FLUSH_ON_OVERRIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// `app.useLogger(setting)`: `Logger.overrideLogger(setting)`. Levels also go to the
-/// application's own logger, `staticInstanceRef?.setLogLevels?.(levels)`.
+/// application's own logger, `staticInstanceRef?.setLogLevels?.(levels)`. On a
+/// standalone application context, then `this.flushLogs()` ([`flush_logs_on_override`]).
 pub fn override_logger(setting: Setting) -> Result<(), Thrown> {
     let levels = match &setting {
         Setting::Levels(levels) => Some(levels.clone()),
@@ -365,6 +375,9 @@ pub fn override_logger(setting: Setting) -> Result<(), Thrown> {
     if let (Some(levels), Target::App(logger)) = (levels, target) {
         let names = levels.iter().map(|l| Value::str(l.name())).collect();
         app_method(&logger, "setLogLevels", vec![Value::array(names)], true)?;
+    }
+    if FLUSH_ON_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed) {
+        flush()?;
     }
     Ok(())
 }

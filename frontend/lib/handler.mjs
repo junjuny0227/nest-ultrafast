@@ -1098,7 +1098,7 @@ class Compiler {
     const callee = unwrap(node.expression);
     if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.name)) return null;
     const receiver = unwrap(callee.expression);
-    const create = callee.name.text === 'create' && packageExport(this.checker, receiver, ['@nestjs/core'])?.name === 'NestFactory';
+    const create = ['create', 'createApplicationContext'].includes(callee.name.text) && packageExport(this.checker, receiver, ['@nestjs/core'])?.name === 'NestFactory';
     const app = !create && isNestApplication(this.checker, receiver);
     if (!create && !app) {
       // `app.getHttpAdapter().getInstance()` and the Express instance's settings.
@@ -4601,12 +4601,14 @@ function describeStatement(node) {
 
 /**
  * Whether `node` is Nest's application (`INestApplication`, `NestExpressApplication`, the
- * value `NestFactory.create()` resolves to), by its declared type.
+ * value `NestFactory.create()` resolves to, or `INestApplicationContext`, what
+ * `NestFactory.createApplicationContext()` and `app.select()` resolve to), by its
+ * declared type.
  */
 export function isNestApplication(checker, node) {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(node));
   const symbol = type.aliasSymbol ?? type.getSymbol();
-  if (!symbol || !['INestApplication', 'NestExpressApplication', 'NestApplication'].includes(symbol.name)) return false;
+  if (!symbol || !['INestApplication', 'NestExpressApplication', 'NestApplication', 'INestApplicationContext'].includes(symbol.name)) return false;
   return (symbol.declarations ?? []).some((d) => d.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/'));
 }
 
@@ -4905,7 +4907,9 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
   const incomplete = bag.hasErrors();
   const unread = [];
   const unreadVariable = (declaration) => {
-    if (!compiled || !declaration.initializer || scopeIds.has(declaration)) return;
+    // A `const` of a dynamic module the modules import is read by the module graph
+    // (collect.mjs `dynamicModule`), which the binary computes.
+    if (!compiled || !declaration.initializer || scopeIds.has(declaration) || project.dynamicModuleConsts?.has(declaration)) return;
     const awaited = awaitIn(declaration.initializer) || awaitIn(declaration.name);
     if (awaited) return report(declaration, awaited, MODULE_AWAIT);
     const name = ts.isIdentifier(declaration.name) ? `\`${declaration.name.text}\`` : `\`${firstLineOf(declaration.name)}\``;
@@ -6555,5 +6559,5 @@ function isBootstrapCode(checker, declaration, fn) {
   let type = signature && checker.getReturnTypeOfSignature(signature);
   if (type && ['Promise', 'PromiseLike'].includes(type.getSymbol()?.name)) type = type.typeArguments?.[0] ?? (type.target ? checker.getTypeArguments(type)[0] : type);
   const symbol = type && (type.aliasSymbol ?? type.getSymbol());
-  return Boolean(symbol && ['INestApplication', 'NestExpressApplication'].includes(symbol.name));
+  return Boolean(symbol && ['INestApplication', 'NestExpressApplication', 'INestApplicationContext'].includes(symbol.name));
 }

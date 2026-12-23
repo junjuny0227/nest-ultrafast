@@ -133,7 +133,9 @@ pub enum ClassRef {
     Function(super::function::Function),
     /// The application `NestFactory.create()` returned ([`crate::boot`]): the frontend
     /// lets code only call its methods, which are operations of the runtime.
-    App,
+    /// `selected`: a standalone application context `app.select()` returned, which Nest
+    /// does not wrap in its exception proxy (no `ExceptionsZone` around its methods).
+    App { selected: bool },
 }
 
 impl Object {
@@ -198,7 +200,7 @@ impl Object {
                 | ClassRef::Iterator(_)
                 | ClassRef::Node(_)
                 | ClassRef::Function(_)
-                | ClassRef::App,
+                | ClassRef::App { .. },
             )
             | None => None,
         }
@@ -399,8 +401,22 @@ impl Object {
         Object {
             properties: Vec::new(),
             null_prototype: false,
-            class: Some(ClassRef::App),
+            class: Some(ClassRef::App { selected: false }),
         }
+    }
+
+    /// The context `app.select(module)` of a standalone application context returns.
+    pub fn selected_context() -> Self {
+        Object {
+            properties: Vec::new(),
+            null_prototype: false,
+            class: Some(ClassRef::App { selected: true }),
+        }
+    }
+
+    /// Whether this is a context `app.select()` returned ([`Object::selected_context`]).
+    pub fn is_selected_context(&self) -> bool {
+        matches!(self.class, Some(ClassRef::App { selected: true }))
     }
 
     /// The object a factory's parameter holds for a class instance it injects.

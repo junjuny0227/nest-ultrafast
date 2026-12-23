@@ -543,13 +543,9 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
     // What `app.get()` returns, then the statements before `app.listen()`, then
     // `init()`: the hooks, and the lines `bufferLogs` kept.
     for (index, provider) in bootstrap.providers.iter().enumerate() {
-        line(
-            w,
-            &format!(
-                "    let p{index} = container.provided({}, {});",
-                provider.module, provider.class
-            ),
-        );
+        let made = made_code(provider)
+            .ok_or("an `app.get()` without a provider in the statement form of the bootstrap")?;
+        line(w, &format!("    let p{index} = {made};"));
     }
     if let Some(before_listen) = bootstrap.before_listen {
         line(w, &format!("    // {}", functions.doc(before_listen)));
@@ -812,7 +808,15 @@ fn entry_main(
     let provided: Vec<String> = bootstrap
         .providers
         .iter()
-        .map(|p| format!("container.provided({}, {})", p.module, p.class))
+        .map(|p| match made_code(p) {
+            Some(made) => format!("nest_ultrafast_runtime::boot::Provided::Instance({made})"),
+            None => match p {
+                lir::BootstrapProvider::Missing { name } => {
+                    format!("nest_ultrafast_runtime::boot::Provided::Missing({name:?})")
+                }
+                _ => unreachable!("`made_code` covers every provider but a missing one"),
+            },
+        })
         .collect();
     line(
         w,
@@ -963,6 +967,7 @@ fn entry_main(
             swagger_plan_code(bootstrap.swagger.as_ref())
         ),
     );
+    line(w, &format!("        context: {},", bootstrap.context));
     line(w, "    });");
     line(w, &format!("    // {}", functions.doc(entry)));
     line(w, "    let outcome = {");
@@ -1965,6 +1970,22 @@ fn dep_code(dep: &lir::Dep) -> String {
 
 /// The runtime's `SwaggerPlan` for the `SwaggerModule` calls; the files' zstd frame is
 /// `assets.zst` beside `main.rs` (the CLI writes it).
+/// The container's instance that `app.get()` returns for `provider`, as code reading the
+/// `container`; `None` for a token no module provides.
+fn made_code(provider: &lir::BootstrapProvider) -> Option<String> {
+    let (module, make) = match *provider {
+        lir::BootstrapProvider::Class { module, class } => (module, format!("Class({class})")),
+        lir::BootstrapProvider::Value { module, value } => (module, format!("Value({value})")),
+        lir::BootstrapProvider::Factory { module, factory } => {
+            (module, format!("Factory({factory})"))
+        }
+        lir::BootstrapProvider::Missing { .. } => return None,
+    };
+    Some(format!(
+        "container.made({module}, &nest_ultrafast_runtime::di::Make::{make})"
+    ))
+}
+
 fn swagger_plan_code(swagger: Option<&lir::swagger::Swagger>) -> String {
     let Some(swagger) = swagger else {
         return "Default::default()".to_owned();

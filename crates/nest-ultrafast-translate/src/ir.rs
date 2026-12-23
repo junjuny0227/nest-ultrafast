@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 32;
+pub const IR_VERSION: u32 = 33;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -235,6 +235,9 @@ pub struct Bootstrap {
     /// `SwaggerModule.createDocument()` and `setup()`, as the build computed them.
     #[serde(default)]
     pub swagger: Option<Swagger>,
+    /// `NestFactory.createApplicationContext()` (M19): a standalone application context.
+    #[serde(default)]
+    pub context: bool,
 }
 
 /// What the frontend computed for the `SwaggerModule` calls: the LIR's
@@ -261,6 +264,14 @@ pub struct AppGet {
     /// The token's name, for messages.
     pub name: String,
     pub source: Source,
+    /// No module of the application provides this class: on a standalone application
+    /// context, `app.get()` throws Nest's `UnknownElementException` when it runs.
+    #[serde(default)]
+    pub missing: bool,
+    /// `app.get(token, { strict: true })`: the id of the context's module, the only one
+    /// whose providers count.
+    #[serde(default)]
+    pub strict_module: Option<String>,
 }
 
 /// The `instrument` option of `NestFactory.create()`: what a supported package's
