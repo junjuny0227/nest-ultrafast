@@ -30,6 +30,13 @@
 // body with the `b`-millisecond bucket (default 100) of the time it arrived, and `end`
 // for the last chunk. Chunk sizes are compared as numbers: hyper writes their hexadecimal
 // digits in upper case, Node in lower case (docs/diagnostics.md, Known differences).
+// Chunk boundaries are compared only when the oracle runs on Node.js 26 or later
+// (SSE_CHUNKS): Node 22 to 25 send each write as a chunk of its own where Node 26 sends
+// what was written before the next tick as one, and the binary frames like Node 26. Under
+// an older Node, consecutive chunks that arrived in the same bucket are joined on both
+// sides, so the body's bytes, their order and the bucket each arrived in are still
+// compared, only not where one chunk ends within a bucket (docs/diagnostics.md, Known
+// differences).
 
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -43,6 +50,12 @@ import { fileURLToPath } from 'node:url';
 const IGNORED_HEADERS = new Set(['date', 'connection', 'keep-alive']);
 const STDOUT_SETTLE_MS = 100;
 const children = new Set();
+/**
+ * Whether event-stream transcripts keep every chunk boundary: the oracle is this process's
+ * Node.js, and from major 26 on it frames an event stream as the binary does (measured:
+ * 22.24.0, 24.8.0, 24.21.0, 24.24.0 and 25.9.0 send each write alone, 26.15.0 merges).
+ */
+export const SSE_CHUNKS = Number(process.versions.node.split('.')[0]) >= 26;
 
 /** Compiles the app with its own TypeScript into `dist/` (the oracle build). */
 export function buildOracle(appDir) {
@@ -143,6 +156,11 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
     log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept, one after the other on port ${port})`);
   }
 
+  if (cases.some((testCase) => testCase.sse)) {
+    log(SSE_CHUNKS
+      ? `   event streams: chunk boundaries compared (Node.js ${process.versions.node})`
+      : `   event streams: chunk boundaries not compared under Node.js ${process.versions.node}, chunks of one time bucket joined (Node.js 26 and later frame them as the binary does)`);
+  }
   let mismatches = 0;
   cases.forEach((testCase, i) => {
     const jwt = compareJwt(testCase, mask(testCase, expected[i]), mask(testCase, actual[i]));
@@ -422,12 +440,16 @@ function transcript(arrivals, bucketMs, head) {
         if (offset < all.length) out.push(`after the end: ${JSON.stringify(all.subarray(offset).toString('latin1'))}`);
         break;
       }
-      out.push(`${bucket(dataEnd + 1)} ${JSON.stringify(all.subarray(lineEnd + 2, dataEnd).toString('utf8'))}`);
+      const chunk = { at: bucket(dataEnd + 1), data: all.subarray(lineEnd + 2, dataEnd) };
+      const last = out.at(-1);
+      if (!SSE_CHUNKS && typeof last === 'object' && last.at === chunk.at) last.data = Buffer.concat([last.data, chunk.data]);
+      else out.push(chunk);
       offset = dataEnd + 2;
     }
   }
   const status = Number(statusLine.split(' ')[1]);
-  return { status, headers: normalizeHeaders(fields.flat()), body: Buffer.from(out.join('\n')) };
+  const rendered = out.map((line) => (typeof line === 'string' ? line : `${line.at} ${JSON.stringify(line.data.toString('utf8'))}`));
+  return { status, headers: normalizeHeaders(fields.flat()), body: Buffer.from(rendered.join('\n')) };
 }
 
 function normalizeHeaders(rawHeaders) {
