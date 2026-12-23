@@ -169,7 +169,7 @@ fn scan(code: &[Op], slots: &mut BTreeSet<u32>, closures: &mut BTreeSet<u32>) {
             }
             Op::Builtin { closures: used, .. } => closures.extend(used.iter().copied()),
             Op::RxPipe { operators, .. } => {
-                closures.extend(operators.iter().map(|o| o.closure));
+                closures.extend(operators.iter().filter_map(|o| o.closure));
             }
             Op::If { then, otherwise } => {
                 scan(then, slots, closures);
@@ -1162,22 +1162,48 @@ impl<'p> Printer<'p> {
             }
             Op::Handle { param } => b.stack.push(Operand::expr(format!("s{param}.handle()"))),
             Op::RxPipe { callee, operators } => {
+                let takes = operators
+                    .iter()
+                    .filter(|o| o.kind == RxOperatorKind::Take)
+                    .count();
+                let mut counts = Self::pop_n(b, takes)?.into_iter();
                 let source = Self::pop(b)?;
                 let mut built = Vec::new();
                 for operator in operators {
                     let function = match operator.kind {
                         RxOperatorKind::Map => "map",
                         RxOperatorKind::Tap => "tap",
+                        RxOperatorKind::Filter => "filter",
+                        RxOperatorKind::Take => {
+                            let count = counts.next().ok_or("`take()` without its count")?;
+                            built.push(format!("pipeline::take({})?", count.by_ref()));
+                            continue;
+                        }
                     };
+                    let closure = operator.closure.ok_or("an RxJS operator without its callback")?;
                     built.push(format!(
                         "pipeline::{function}({})",
-                        self.moving_closure(operator.closure, 2)?
+                        self.moving_closure(closure, 2)?
                     ));
                 }
                 b.stack.push(Operand::expr(format!(
                     "pipeline::rx_pipe({}, {callee:?}, vec![{}])?",
                     source.by_ref(),
                     built.join(", ")
+                )));
+            }
+            Op::RxSource { source, argc } => {
+                let args = Self::pop_n(b, *argc as usize)?;
+                let name = match source {
+                    lir::RxSourceKind::Interval => "interval",
+                    lir::RxSourceKind::Timer => "timer",
+                    lir::RxSourceKind::Of => "of",
+                    lir::RxSourceKind::From => "from",
+                    lir::RxSourceKind::Empty => "EMPTY",
+                };
+                b.stack.push(Operand::expr(format!(
+                    "pipeline::rx_source({name:?}, vec![{}])?",
+                    Self::values(&args)
                 )));
             }
             // `p<n>` is what `app.get()` returned, a variable of `main()`.
@@ -1780,6 +1806,7 @@ mod tests {
                 entry: None,
                 sites: Vec::new(),
                 raw_body: false,
+                force_close_connections: false,
                 no_body_parser: false,
                 no_abort_on_error: false,
                 static_assets: Vec::new(),

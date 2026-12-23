@@ -1,0 +1,166 @@
+[
+  {
+    "name": "interval(150) taking 4 events: headers, the first \\n, ids, JSON data, the end",
+    "method": "GET",
+    "path": "/events/interval",
+    "sse": {
+      "ms": 900
+    }
+  },
+  {
+    "name": "every MessageEvent field: JSON and string data, comments, retry, sanitized type and id, multi-line data",
+    "method": "GET",
+    "path": "/events/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "from(array) through filter and map with their indexes",
+    "method": "GET",
+    "path": "/events/from",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "EMPTY: the headers, \\n and the end",
+    "method": "GET",
+    "path": "/events/empty",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "take(0) subscribes nothing",
+    "method": "GET",
+    "path": "/events/take0",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "timer(200): one event, then the end",
+    "method": "GET",
+    "path": "/events/timer",
+    "sse": {
+      "ms": 500
+    }
+  },
+  {
+    "name": "an HttpException after the headers: an error event with its message, then the end",
+    "method": "GET",
+    "path": "/events/error-after",
+    "sse": {
+      "ms": 700
+    }
+  },
+  {
+    "name": "a plain Error after the headers: Internal server error",
+    "method": "GET",
+    "path": "/events/error-plain",
+    "sse": {
+      "ms": 500
+    }
+  },
+  {
+    "name": "an HttpException with an object response: its message",
+    "method": "GET",
+    "path": "/events/error-object",
+    "sse": {
+      "ms": 500
+    }
+  },
+  {
+    "name": "an error before the headers are out: the exception filter's 400",
+    "method": "GET",
+    "path": "/events/error-first",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "the second value fails while the first is written",
+    "method": "GET",
+    "path": "/events/error-second",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "the handler throws: the exception filter's 404",
+    "method": "GET",
+    "path": "/events/error-before",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "@Header() and @HttpCode(): status 201, the route's headers before Nest's, Cache-Control replaced",
+    "method": "GET",
+    "path": "/events/header",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "an async handler resolving to an Observable",
+    "method": "GET",
+    "path": "/events/async",
+    "sse": {
+      "ms": 400
+    }
+  },
+  {
+    "name": "one object emitted twice gets two ids",
+    "method": "GET",
+    "path": "/events/same-object",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "tap, filter and map in order",
+    "method": "GET",
+    "path": "/events/tap",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "a client that leaves after 500 ms ...",
+    "method": "GET",
+    "path": "/events/forever",
+    "sse": {
+      "ms": 500,
+      "closeAfterMs": 500
+    }
+  },
+  {
+    "name": "... has stopped the interval: two ticks, none after the close",
+    "method": "GET",
+    "path": "/events/ticks"
+  },
+  {
+    "name": "three clients at once, each with its own ids",
+    "method": "GET",
+    "path": "/events/interval",
+    "concurrent": 3,
+    "sse": {
+      "ms": 900
+    }
+  },
+  {
+    "name": "HEAD: the head of the event stream and no body",
+    "method": "HEAD",
+    "path": "/events/interval",
+    "sse": {
+      "ms": 400
+    }
+  },
+  {
+    "name": "POST is no route of @Sse()",
+    "method": "POST",
+    "path": "/events/interval"
+  }
+]

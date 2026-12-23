@@ -445,12 +445,14 @@ impl Vm {
         frame: &Frame,
         closures: &'static [lir::Closure],
         source: &Value,
+        counts: Vec<Value>,
         callee: &str,
         operators: &'static [lir::RxOperator],
     ) -> Outcome {
         let mut built = Vec::new();
+        let mut counts = counts.into_iter();
         for operator in operators {
-            let (snapshot, closure) = (frame.clone(), operator.closure);
+            let (snapshot, closure) = (frame.clone(), operator.closure.unwrap_or_default());
             let callback = move |value: Value, index: Value| -> Outcome {
                 let mut frame = snapshot.clone();
                 self.call_closure(&mut frame, closures, closure, vec![value, index])
@@ -458,6 +460,12 @@ impl Vm {
             built.push(match operator.kind {
                 RxOperatorKind::Map => pipeline::map(callback),
                 RxOperatorKind::Tap => pipeline::tap(callback),
+                RxOperatorKind::Filter => pipeline::filter(callback),
+                RxOperatorKind::Take => pipeline::take(
+                    &counts
+                        .next()
+                        .ok_or_else(|| invalid("`take()` without its count"))?,
+                )?,
             });
         }
         pipeline::rx_pipe(source, callee, built)
@@ -965,8 +973,17 @@ impl Vm {
                     stack.push(next.handle());
                 }
                 Op::RxPipe { callee, operators } => {
+                    let takes = operators
+                        .iter()
+                        .filter(|o| o.kind == RxOperatorKind::Take)
+                        .count();
+                    let counts = pop_n(&mut stack, takes)?;
                     let source = pop(&mut stack)?;
-                    stack.push(self.rx_pipe(frame, closures, &source, callee, operators)?);
+                    stack.push(self.rx_pipe(frame, closures, &source, counts, callee, operators)?);
+                }
+                Op::RxSource { source, argc } => {
+                    let args = pop_n(&mut stack, *argc as usize)?;
+                    stack.push(pipeline::rx_source(rx_source_name(*source), args)?);
                 }
                 Op::CallProvider {
                     provider,
@@ -1262,5 +1279,16 @@ fn response_call(call: &lir::ResponseCall, res: &Value, args: &[Value]) -> Resul
             response::redirect(res, *status, text, &arg(0))
         }
         lir::ResponseCall::SendStatus { status, text } => response::send_status(res, *status, text),
+    }
+}
+
+/// The RxJS function an [`Op::RxSource`] calls.
+fn rx_source_name(source: lir::RxSourceKind) -> &'static str {
+    match source {
+        lir::RxSourceKind::Interval => "interval",
+        lir::RxSourceKind::Timer => "timer",
+        lir::RxSourceKind::Of => "of",
+        lir::RxSourceKind::From => "from",
+        lir::RxSourceKind::Empty => "EMPTY",
     }
 }

@@ -74,6 +74,7 @@ function main() {
               ...(bootstrap.appLogger ? { appLogger: true } : {}),
               ...(bootstrap.entry ? { entry: bootstrap.entry, sites: bootstrap.sites } : {}),
               ...(bootstrap.rawBody ? { rawBody: true } : {}),
+              ...(bootstrap.forceCloseConnections ? { forceCloseConnections: true } : {}),
               ...(bootstrap.bodyParser === false ? { bodyParser: false } : {}),
               ...(bootstrap.staticAssets?.length > 0 ? { staticAssets: bootstrap.staticAssets } : {}),
               ...(bootstrap.serveFiles ? { serveFiles: true } : {}),

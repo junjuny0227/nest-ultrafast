@@ -205,6 +205,10 @@ pub struct Bootstrap {
     /// `rawBody: true` of `NestFactory.create()`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub raw_body: bool,
+    /// `forceCloseConnections: true` of `NestFactory.create()` (M20): Express's adapter
+    /// destroys every open connection, busy or idle, when the application closes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub force_close_connections: bool,
     /// `bodyParser: false` of `NestFactory.create()`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_body_parser: bool,
@@ -315,6 +319,19 @@ pub struct Releases {
     /// without its own `statusCode` when the status is 400 or more.
     #[serde(default = "fixed")]
     pub object_body_warning: bool,
+    /// S1: `@nestjs/core` 12.1.3: an event stream (`@Sse()`, M20) sends `Expires: 0`
+    /// (before, `Expire: 0`), serializes `data` that is no string before writing (before,
+    /// a number or boolean stopped the stream), gives an event without `id` its id on a
+    /// copy (before, on the event itself), and commits its headers when the producer
+    /// completes without an event (before, the response ended as an empty 200).
+    #[serde(default = "fixed")]
+    pub sse_message_copy: bool,
+    /// S2: `@nestjs/core` 12.2.0: an error after an event stream's headers is written as
+    /// an `error` event with an HttpException's message or `Internal server error`, and
+    /// logged unless it is an HttpException (before, the message of any `Error`, the
+    /// value itself otherwise, and no log line).
+    #[serde(default = "fixed")]
+    pub sse_error_event: bool,
 }
 
 fn fixed() -> bool {
@@ -339,6 +356,8 @@ impl Releases {
         filter_error_code: true,
         json_content_type: true,
         object_body_warning: true,
+        sse_message_copy: true,
+        sse_error_event: true,
     };
 
     /// Whether every switch is `true` (then the LIR leaves the record out).
@@ -885,6 +904,8 @@ pub enum ResponseMode {
     Passthrough,
     /// `@Res()`: the handler sends the response; Nest ignores what it returns.
     Owned,
+    /// `@Sse()` (M20): Nest streams the events of the Observable the handler returns.
+    Sse,
 }
 
 /// A method of `@Res()`'s response object ([`Op::Response`]). Values that come from
@@ -1539,11 +1560,18 @@ pub enum Op {
     Handle {
         param: u32,
     },
-    /// `source.pipe(map(...), tap(...))`: pops the source. `callee` is the source text
-    /// of `source.pipe`, for V8's message.
+    /// `source.pipe(map(...), tap(...), filter(...), take(n))`: pops the count of each
+    /// `take` (last first), then the source. `callee` is the source text of
+    /// `source.pipe`, for V8's message.
     RxPipe {
         callee: String,
         operators: Vec<RxOperator>,
+    },
+    /// An Observable of RxJS an `@Sse()` handler returns (M20): `interval(ms)`,
+    /// `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`; pops `argc` arguments.
+    RxSource {
+        source: RxSourceKind,
+        argc: u32,
     },
     /// `provider.method(args)` on what `app.get()` returned in `bootstrap()`
     /// ([`Bootstrap::providers`]`[provider]`), by name. `callee` is the source text,
@@ -1717,13 +1745,15 @@ pub enum ReflectMethod {
     GetAllAndMerge,
 }
 
-/// `map(callback)` or `tap(callback)`: closure `closure` of the function gets the
-/// value and its index.
+/// `map(callback)`, `tap(callback)` or `filter(callback)`: closure `closure` of the
+/// function gets the value and its index; `take(count)` has none (its count is on the
+/// stack, [`Op::RxPipe`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RxOperator {
     pub kind: RxOperatorKind,
-    pub closure: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub closure: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1731,6 +1761,19 @@ pub struct RxOperator {
 pub enum RxOperatorKind {
     Map,
     Tap,
+    Filter,
+    Take,
+}
+
+/// The sources of RxJS an `@Sse()` handler may return ([`Op::RxSource`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RxSourceKind {
+    Interval,
+    Timer,
+    Of,
+    From,
+    Empty,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

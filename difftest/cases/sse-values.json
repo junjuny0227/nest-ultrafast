@@ -1,0 +1,34 @@
+[
+  {
+    "name": "numbers, strings and booleans become { data: value }; data that is no string is JSON",
+    "method": "GET",
+    "path": "/values/of",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "a plain Error once the headers are out: an error event with Internal server error",
+    "method": "GET",
+    "path": "/values/error-plain",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "a TypeError once the headers are out",
+    "method": "GET",
+    "path": "/values/error-type",
+    "sse": {
+      "ms": 300
+    }
+  },
+  {
+    "name": "an HttpException with a list of messages once the headers are out: its message",
+    "method": "GET",
+    "path": "/values/error-http",
+    "sse": {
+      "ms": 300
+    }
+  }
+]

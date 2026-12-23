@@ -4,7 +4,7 @@
 
 use crate::{
     Class, Enhancer, Export, Extract, FieldInit, Function, Host, Metatype, Op, ParamKind, Port,
-    Program, Provide, Receiver, Token,
+    Program, Provide, Receiver, RxOperatorKind, Token,
 };
 
 pub fn verify(program: &Program) -> Result<(), String> {
@@ -617,8 +617,18 @@ fn block(scope: &Scope<'_>, code: &[Op], breakables: &mut Vec<bool>) -> Result<(
             Op::Handle { param } => scope.param(*param, ParamKind::CallHandler)?,
             Op::RxPipe { operators, .. } => {
                 for operator in operators {
-                    if operator.closure as usize >= scope.function.closures.len() {
-                        return Err(format!("closure {} does not exist", operator.closure));
+                    match (operator.kind, operator.closure) {
+                        (RxOperatorKind::Take, None) => {}
+                        (RxOperatorKind::Take, Some(_)) | (_, None) => {
+                            return Err(
+                                "an RxJS operator without its callback, or `take` with one"
+                                    .to_owned(),
+                            );
+                        }
+                        (_, Some(closure)) if closure as usize >= scope.function.closures.len() => {
+                            return Err(format!("closure {closure} does not exist"));
+                        }
+                        _ => {}
                     }
                 }
             }

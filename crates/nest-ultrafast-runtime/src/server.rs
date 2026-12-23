@@ -93,6 +93,16 @@ pub(crate) fn serve(app: App, port: u16, host: Option<String>) -> io::Result<Opt
     })
 }
 
+/// `forceCloseConnections: true` of `NestFactory.create()`: ExpressAdapter's
+/// `closeOpenConnections()` destroys every open connection when the application closes,
+/// before `server.close()`, so a response still on its way (an event stream) is cut off
+/// instead of awaited.
+static FORCE_CLOSE: AtomicBool = AtomicBool::new(false);
+
+pub fn force_close_connections() {
+    FORCE_CLOSE.store(true, Ordering::Relaxed);
+}
+
 /// The server a bootstrap run as application code started (`app.listen()`), until the
 /// process ends.
 static SERVED: std::sync::Mutex<Option<tokio::task::JoinHandle<io::Result<Option<u8>>>>> =
@@ -201,7 +211,11 @@ async fn accept_loop(
     container.shutdown_hooks(ShutdownPhase::Destroy, Some(received));
     container.shutdown_hooks(ShutdownPhase::BeforeShutdown, Some(received));
     drop(listener);
-    let _ = closing.send(true);
+    if FORCE_CLOSE.load(Ordering::Relaxed) {
+        connections.abort_all();
+    } else {
+        let _ = closing.send(true);
+    }
     while connections.join_next().await.is_some() {}
     container.shutdown_hooks(ShutdownPhase::Shutdown, Some(received));
     signal::reraise(received)
@@ -244,7 +258,7 @@ async fn respond(
     request: Request<Incoming>,
     armed: &AtomicBool,
     remote: String,
-) -> Response<Full<Bytes>> {
+) -> Response<Body> {
     let (parts, incoming) = request.into_parts();
     let mut head = request_head(&parts);
     head.remote_address = Some(remote);
@@ -255,20 +269,81 @@ async fn respond(
     };
     let (dispatched, set_by_cors) =
         dispatch::start(&routes.0, &routes.1, &routes.2, &routes.3, &head, &body);
-    let mut outgoing = match dispatched {
-        Dispatched::Ready(outgoing) => outgoing,
+    let (mut outgoing, body) = match dispatched {
+        Dispatched::Ready(outgoing) => (outgoing, None),
         // The handler waits for a timer; the realm is free meanwhile.
-        Dispatched::Pending(reply) => reply
-            .await
-            .expect("the timer that settles a handler's promise sends its reply"),
+        Dispatched::Pending(reply) => (
+            reply
+                .await
+                .expect("the timer that settles a handler's promise sends its reply"),
+            None,
+        ),
+        // An event stream: its head once Nest writes it, then its chunks as they come.
+        Dispatched::Stream(reply) => {
+            let streamed = reply
+                .await
+                .expect("an event stream sends its head or an error reply");
+            let body = match (streamed.body, streamed.head) {
+                (Some(receiver), _) => Some(Body::Stream(receiver)),
+                (None, true) => Some(Body::Head),
+                (None, false) => None,
+            };
+            (streamed.outgoing, body)
+        }
     };
     if !set_by_cors.is_empty() {
         cors::merge(set_by_cors, &mut outgoing);
     }
-    response(outgoing, armed)
+    let mut response = response(outgoing, armed);
+    if let Some(body) = body {
+        *response.body_mut() = body;
+    }
+    response
 }
 
-fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<Full<Bytes>> {
+/// A response's body: all of it at once, or an event stream's chunks as they are
+/// written (each one chunk of the chunked encoding, as Node writes them); a HEAD
+/// response of an event stream has none, and no length.
+pub(crate) enum Body {
+    Full(Full<Bytes>),
+    Stream(tokio::sync::mpsc::UnboundedReceiver<Bytes>),
+    Head,
+}
+
+impl hyper::body::Body for Body {
+    type Data = Bytes;
+    type Error = Infallible;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<hyper::body::Frame<Bytes>, Infallible>>> {
+        match self.get_mut() {
+            Body::Full(full) => Pin::new(full).poll_frame(cx),
+            Body::Stream(receiver) => receiver
+                .poll_recv(cx)
+                .map(|chunk| chunk.map(|bytes| Ok(hyper::body::Frame::data(bytes)))),
+            Body::Head => Poll::Ready(None),
+        }
+    }
+
+    fn is_end_stream(&self) -> bool {
+        match self {
+            Body::Full(full) => full.is_end_stream(),
+            Body::Stream(_) => false,
+            Body::Head => true,
+        }
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        match self {
+            Body::Full(full) => full.size_hint(),
+            Body::Stream(_) | Body::Head => hyper::body::SizeHint::default(),
+        }
+    }
+}
+
+fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<Body> {
     let mut response = Response::builder().status(outgoing.status);
     // hyper never sends `Content-Length` with a 204 or a 304; Node sends the one set
     // (`Content-Length: 0` of an answered CORS preflight). A marker header of the same
@@ -284,7 +359,7 @@ fn response(outgoing: crate::express::Outgoing, armed: &AtomicBool) -> Response<
         response = response.header(name, value.as_str());
     }
     response
-        .body(Full::new(Bytes::from(outgoing.body)))
+        .body(Body::Full(Full::new(Bytes::from(outgoing.body))))
         .expect("status and headers come from the dispatcher and are valid")
 }
 

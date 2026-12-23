@@ -40,7 +40,11 @@ const ROUTE_DECORATORS = new Map([
   ['Put', 'PUT'],
   ['Patch', 'PATCH'],
   ['Delete', 'DELETE'],
+  // `@Sse()` (M20): a GET route whose Observable Nest streams as server-sent events.
+  ['Sse', 'GET'],
 ]);
+const SSE_HELP =
+  'an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`';
 
 const PARAM_DECORATORS = new Set(['Param', 'Query', 'Body', 'Headers', 'Ip', 'UploadedFile', 'UploadedFiles']);
 /** `@Req()`/`@Request()` and `@Res()`/`@Response()` of @nestjs/common. */
@@ -113,6 +117,13 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
   reader.module(rootModule, []);
   const modules = [...reader.modules.values()].filter(Boolean);
   reader.checkValidatedTypes(globals, modules);
+  // Global interceptors wrap an `@Sse()` handler too (M20, not supported yet).
+  const globalInterceptor = globals.some((g) => g.kind === 'interceptor') || modules.some((m) => m.enhancers.some((e) => e.kind === 'interceptor'));
+  if (globalInterceptor) {
+    for (const node of reader.sseRoutes) {
+      bag.at(node, Code.DECORATOR, 'an `@Sse()` route with a global interceptor is not supported yet', { help: SSE_HELP });
+    }
+  }
   checkLoggerInstances(project, bag);
   return {
     globals,
@@ -155,6 +166,8 @@ class AppReader {
     // Shared with the module scope's load-order check (handler.mjs).
     this.loads = project.loads ??= new LoadOrder(project);
     this.ids = new IdAllocator();
+    /** The `@Sse()` decorators read (M20): their routes refuse interceptors. */
+    this.sseRoutes = [];
     /** declaration -> IR (null while being read or when it failed) */
     this.modules = new Map();
     this.controllers = new Map();
@@ -768,7 +781,13 @@ class AppReader {
       }
     }
     const path = readPathArgument(controllerDecorator, bag);
+    const sseBefore = this.sseRoutes.length;
     const members = this.classMembers(declaration, { routes: true, controllerParams: path?.params ?? [], controllerPipes: enhanced.pipes });
+    if (enhanced.interceptors.length > 0) {
+      for (const node of this.sseRoutes.slice(sseBefore)) {
+        bag.at(node, Code.DECORATOR, 'an `@Sse()` route of a controller with `@UseInterceptors()` is not supported yet', { help: SSE_HELP });
+      }
+    }
     if (members) {
       const { id, name, source, deps, fields, methods, routes, constructorBody } = members;
       this.controllers.set(declaration, {
@@ -2066,6 +2085,20 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
     return null;
   }
   const decorator = routeDecorators[0];
+  const sse = decorator.nest.name === 'Sse';
+  if (sse) {
+    // `@Sse(path, { maxPendingDataLength })` (12.2.0+): the limit only acts on a client
+    // that stops reading, which is not reproduced.
+    if ((decorator.args?.length ?? 0) > 1) {
+      bag.at(decorator.args[1], Code.DECORATOR, 'the options of `@Sse()` are not supported yet', { help: SSE_HELP });
+      return null;
+    }
+    reader.sseRoutes.push(decorator.node);
+    if (enhanced.interceptors.length > 0) {
+      bag.at(decorator.node, Code.DECORATOR, 'an `@Sse()` route with `@UseInterceptors()` is not supported yet', { help: SSE_HELP });
+      return null;
+    }
+  }
   const path = readPathArgument(decorator, bag);
   const duplicate = (path?.params ?? []).find((name, i, names) => controllerParams.includes(name) || names.indexOf(name) !== i);
   if (duplicate) {
@@ -2080,7 +2113,12 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
   if (!params) return null;
   const locals = params.map((param) => [param.symbol, param.ir.name, param.kind ?? 'value', param.pattern]);
   const response = params.find((param) => param.response)?.response ?? null;
-  const body = compileFunction(project, method, locals, bag, owner, { route: true, response });
+  if (sse && response) {
+    const param = params.find((p) => p.response);
+    bag.at(param.node ?? method.name, Code.HANDLER_PARAMETERS, '`@Res()` on an `@Sse()` route is not supported yet', { help: SSE_HELP });
+    return null;
+  }
+  const body = compileFunction(project, method, locals, bag, owner, { route: true, response, sse });
   if (!body) return null;
   return {
     handler: method.name.text,
@@ -2094,6 +2132,7 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
     body,
     ...enhanced,
     ...(response ? { response } : {}),
+    ...(sse ? { sse: true } : {}),
   };
 }
 
@@ -2257,6 +2296,7 @@ function readRequestParam(reader, parameter, decorator) {
     symbol: resolveSymbol(checker, parameter.name),
     kind: kind === 'Req' ? 'request' : 'response',
     response,
+    node: decorator.node,
     ir: { name, decorator: kind, key: null, pipes: [], metatype: { kind: 'undefined' } },
   };
 }

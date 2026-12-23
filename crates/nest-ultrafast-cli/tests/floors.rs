@@ -232,6 +232,8 @@ const RELEASES: &[(&str, &str)] = &[
     ("filterErrorCode", "filter_error_code"),
     ("jsonContentType", "json_content_type"),
     ("objectBodyWarning", "object_body_warning"),
+    ("sseMessageCopy", "sse_message_copy"),
+    ("sseErrorEvent", "sse_error_event"),
 ];
 
 /// The installed releases reach the runtime as the `releases` record: computed by the
@@ -322,6 +324,8 @@ fn the_installed_releases_reach_the_runtime() {
                 "propertyHierarchy",
                 "flushOnInitFailure",
                 "listenFlush",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
         ("12.5.0", "12.5.0", "12.5.0", "5.3.0", &[]),

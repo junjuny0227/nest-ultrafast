@@ -445,7 +445,7 @@ pub fn context_of(value: &Value) -> Option<String> {
 }
 
 /// The error of a caught value or of its `e.stack`.
-fn error_of(value: &Value) -> Option<Arc<Thrown>> {
+pub(crate) fn error_of(value: &Value) -> Option<Arc<Thrown>> {
     match value {
         Value::Object(object) => {
             let object = object.borrow();
@@ -500,11 +500,10 @@ pub fn nest(level: Level, context: &str, message: &str) {
     nest_call(level, context, vec![Value::str(message)]);
 }
 
-/// `BaseExceptionFilter.logger.error(exception)` of an error that is no HttpException:
-/// `ConsoleLogger` prints its text (as [`nest`]); the application's own logger would
-/// get the error object itself, which is not reproduced: the binary says so on stderr
-/// instead of calling it (docs/diagnostics.md#known-differences).
-pub fn nest_exception(text: &str) {
+/// `logger.error(err)` of Nest's `new Logger(context)` for an error that is no
+/// HttpException (`RouterResponseController` for an event stream's error, M20): as
+/// [`nest_exception`] prints it under `context`.
+pub fn nest_error(context: &str, text: &str) {
     let app_logger = {
         let state = state();
         matches!(state.target, Target::App(_)) && state.buffer.is_none()
@@ -512,12 +511,20 @@ pub fn nest_exception(text: &str) {
     if app_logger {
         let _ = writeln!(
             std::io::stderr().lock(),
-            "nest-ultrafast: Nest's `ExceptionsHandler` entry for `{}` is not reproduced with the application's own logger, which Nest gives the error object",
+            "nest-ultrafast: Nest's `{context}` entry for `{}` is not reproduced with the application's own logger, which Nest gives the error object",
             text.lines().next().unwrap_or_default()
         );
         return;
     }
-    nest(Level::Error, "ExceptionsHandler", text);
+    nest(Level::Error, context, text);
+}
+
+/// `BaseExceptionFilter.logger.error(exception)` of an error that is no HttpException:
+/// `ConsoleLogger` prints its text (as [`nest`]); the application's own logger would
+/// get the error object itself, which is not reproduced: the binary says so on stderr
+/// instead of calling it (docs/diagnostics.md#known-differences).
+pub fn nest_exception(text: &str) {
+    nest_error("ExceptionsHandler", text);
 }
 
 /// `ExceptionHandler.logger.error(exception)` of Nest's `ExceptionsZone` (a failed

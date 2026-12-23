@@ -24,8 +24,8 @@ use crate::{
         ArrayItem, ArrayMethod, AssignOp, BinaryOp, CaughtRead, DepKind, Enhancer, EnhancerKind,
         Entity, Expr, Fallback, Global, HttpMethod, InstanceTarget, LogicalOp, MetadataEntry,
         Metatype, ParamDecorator, ParamKind, Pipe, PortExpr, Program, Property, Receiver,
-        ReflectMethod, ReflectTarget, ResponseUse, RxOperatorKind, Source, Stmt, Target, UnaryOp,
-        UpdateOp,
+        ReflectMethod, ReflectTarget, ResponseUse, RxOperatorKind, RxSourceKind, Source, Stmt,
+        Target, UnaryOp, UpdateOp,
     },
     nest::{builtin_exception, mapped_routes, meta_key, normalize_prefix, shutdown_signals},
     wiring::{Class, Diagnostic, Shape, Wiring},
@@ -1028,6 +1028,7 @@ impl<'a> Lowering<'a> {
                 params,
                 arity: r.params.len() as u32,
                 response: match r.response {
+                    None if r.sse => lir::ResponseMode::Sse,
                     None => lir::ResponseMode::Nest,
                     Some(ResponseUse::Passthrough) => lir::ResponseMode::Passthrough,
                     Some(ResponseUse::Owned) => lir::ResponseMode::Owned,
@@ -1172,6 +1173,7 @@ impl<'a> Lowering<'a> {
             },
             sites: b.sites.clone(),
             raw_body: b.raw_body,
+            force_close_connections: b.force_close_connections,
             no_body_parser: b.body_parser == Some(false),
             no_abort_on_error: b.abort_on_error == Some(false),
             static_assets: b.static_assets.clone(),
@@ -2420,23 +2422,50 @@ impl Builder<'_, '_> {
                 self.expr(source, code)?;
                 let mut lowered = Vec::new();
                 for operator in operators {
-                    let Expr::Arrow { params, body } = &operator.callback else {
+                    let kind = match operator.kind {
+                        RxOperatorKind::Map => lir::RxOperatorKind::Map,
+                        RxOperatorKind::Tap => lir::RxOperatorKind::Tap,
+                        RxOperatorKind::Filter => lir::RxOperatorKind::Filter,
+                        RxOperatorKind::Take => lir::RxOperatorKind::Take,
+                    };
+                    if kind == lir::RxOperatorKind::Take {
+                        let Some(count) = &operator.count else {
+                            return Err("`take()` without a count".to_owned());
+                        };
+                        self.expr(count, code)?;
+                        lowered.push(lir::RxOperator {
+                            kind,
+                            closure: None,
+                        });
+                        continue;
+                    }
+                    let Some(Expr::Arrow { params, body }) = &operator.callback else {
                         return Err("an RxJS operator takes an arrow function".to_owned());
                     };
                     if params.len() > 2 {
                         return Err("an operator callback takes at most two parameters".to_owned());
                     }
                     lowered.push(lir::RxOperator {
-                        kind: match operator.kind {
-                            RxOperatorKind::Map => lir::RxOperatorKind::Map,
-                            RxOperatorKind::Tap => lir::RxOperatorKind::Tap,
-                        },
-                        closure: self.closure(params, body)?,
+                        kind,
+                        closure: Some(self.closure(params, body)?),
                     });
                 }
                 code.push(Op::RxPipe {
                     callee: callee.clone(),
                     operators: lowered,
+                });
+            }
+            Expr::RxSource { source, args } => {
+                self.exprs(args, code)?;
+                code.push(Op::RxSource {
+                    source: match source {
+                        RxSourceKind::Interval => lir::RxSourceKind::Interval,
+                        RxSourceKind::Timer => lir::RxSourceKind::Timer,
+                        RxSourceKind::Of => lir::RxSourceKind::Of,
+                        RxSourceKind::From => lir::RxSourceKind::From,
+                        RxSourceKind::Empty => lir::RxSourceKind::Empty,
+                    },
+                    argc: args.len() as u32,
                 });
             }
             Expr::New { class, args } => {

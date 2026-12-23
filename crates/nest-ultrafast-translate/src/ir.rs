@@ -218,6 +218,9 @@ pub struct Bootstrap {
     /// `bodyParser` of `NestFactory.create()` (`None`: Nest's default, `true`).
     #[serde(default)]
     pub body_parser: Option<bool>,
+    /// `forceCloseConnections: true` of `NestFactory.create()` (M20).
+    #[serde(default)]
+    pub force_close_connections: bool,
     /// `abortOnError` of `NestFactory.create()` (`None`: Nest's default, `true`).
     #[serde(default)]
     pub abort_on_error: Option<bool>,
@@ -861,6 +864,9 @@ pub struct Route {
     /// Declared `async`.
     #[serde(rename = "async")]
     pub is_async: bool,
+    /// `@Sse()` (M20): Nest streams the events of the Observable it returns.
+    #[serde(default)]
+    pub sse: bool,
     /// The handler body.
     pub body: Vec<Stmt>,
     /// `@UseGuards()`, `@UseInterceptors()` and `@UsePipes()` on the handler.
@@ -1273,6 +1279,12 @@ pub enum Expr {
         callee: String,
         operators: Vec<RxOperator>,
     },
+    /// `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY` of RxJS,
+    /// returned by an `@Sse()` handler (M20).
+    RxSource {
+        source: RxSourceKind,
+        args: Vec<Expr>,
+    },
     /// `await app.getUrl()` after `app.listen()`.
     AppUrl,
     /// `new Entity(args)` of a class in [`Program::entities`].
@@ -1424,8 +1436,14 @@ pub enum ReflectMethod {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RxOperator {
     pub kind: RxOperatorKind,
-    pub callback: Expr,
+    /// The arrow function of `map`, `tap` and `filter`.
+    #[serde(default)]
+    pub callback: Option<Expr>,
+    #[serde(default)]
     pub captures: Vec<String>,
+    /// The count of `take(count)`.
+    #[serde(default)]
+    pub count: Option<Expr>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -1433,6 +1451,19 @@ pub struct RxOperator {
 pub enum RxOperatorKind {
     Map,
     Tap,
+    Filter,
+    Take,
+}
+
+/// The RxJS sources an `@Sse()` handler may return (M20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RxSourceKind {
+    Interval,
+    Timer,
+    Of,
+    From,
+    Empty,
 }
 
 /// An entry of an object literal.

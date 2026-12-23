@@ -373,6 +373,9 @@ pub fn generate(program: &lir::Program) -> Result<String, String> {
             "    nest_ultrafast_runtime::boot::abort_on_error(false);",
         );
     }
+    if program.bootstrap.force_close_connections {
+        line(w, "    nest_ultrafast_runtime::force_close_connections();");
+    }
     // A failed start: Node's status 1 for an unhandled rejection, or what the
     // `.catch()` handler of `bootstrap()` sets.
     let status = program.bootstrap.start_failure.map_or_else(
@@ -991,7 +994,7 @@ fn entry_main(
 /// The runtime's `releases::Releases` of the installed Nest ([`lir::Releases`]).
 fn releases_code(r: &lir::Releases) -> String {
     format!(
-        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, }}",
+        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, sse_message_copy: {}, sse_error_event: {}, }}",
         r.prefix_not_found,
         r.excluded_not_found,
         r.builtin_error_code,
@@ -1007,6 +1010,8 @@ fn releases_code(r: &lir::Releases) -> String {
         r.filter_error_code,
         r.json_content_type,
         r.object_body_warning,
+        r.sse_message_copy,
+        r.sse_error_event,
     )
 }
 
@@ -1761,6 +1766,9 @@ fn route_code<'a>(
         }
         lir::ResponseMode::Owned => {
             headers.push_str(".response(nest_ultrafast_runtime::response::Mode::Owned)")
+        }
+        lir::ResponseMode::Sse => {
+            headers.push_str(".response(nest_ultrafast_runtime::response::Mode::Sse)")
         }
     }
     Ok(format!(

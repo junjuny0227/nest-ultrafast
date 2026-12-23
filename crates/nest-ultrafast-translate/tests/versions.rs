@@ -202,7 +202,7 @@ fn release_switches_follow_the_installed_packages() {
         "(v) => v.RELEASES.map((name) => { const m = v.MODELLED_IN[name]; const range = (s) => s === 'express' ? v.NEST_CORE.runtime.find(([n]) => n === 'express')[1] : v.NEST_CORE.versions[0]; return [name, [m.specifier, ...(m.also ?? [])], m.version, [m.specifier, ...(m.also ?? [])].map(range)] })",
     );
     let switches = switches.as_array().unwrap();
-    assert_eq!(switches.len(), 15, "{switches:?}");
+    assert_eq!(switches.len(), 17, "{switches:?}");
     for switch in switches {
         let version = switch[2].as_str().unwrap();
         for range in switch[3].as_array().unwrap() {
@@ -263,6 +263,8 @@ fn release_switches_follow_the_installed_packages() {
                 "filterErrorCode",
                 "jsonContentType",
                 "objectBodyWarning",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
         // Each boundary: the release before it, then the fixing release.
@@ -281,6 +283,8 @@ fn release_switches_follow_the_installed_packages() {
                 "listenFlush",
                 "jsonContentType",
                 "objectBodyWarning",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
         (
@@ -295,6 +299,8 @@ fn release_switches_follow_the_installed_packages() {
                 "flushOnInitFailure",
                 "jsonContentType",
                 "objectBodyWarning",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
         // pe 12.1.2: `isJsonContentType`, not yet the object-body warning.
@@ -309,6 +315,8 @@ fn release_switches_follow_the_installed_packages() {
                 "propertyHierarchy",
                 "flushOnInitFailure",
                 "objectBodyWarning",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
         (
@@ -320,6 +328,7 @@ fn release_switches_follow_the_installed_packages() {
                 "express53",
                 "propertyHierarchy",
                 "objectBodyWarning",
+                "sseErrorEvent",
             ],
         ),
         (
@@ -344,13 +353,20 @@ fn release_switches_follow_the_installed_packages() {
                 "flushOnInitFailure",
                 "listenFlush",
                 "filterErrorCode",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
         // A mixed install: excludedNotFound needs both core and platform-express.
         (
             "mixed",
             ["12.1.3", "12.5.0", "12.1.2", "5.3.0"],
-            &["excludedNotFound", "propertyHierarchy", "objectBodyWarning"],
+            &[
+                "excludedNotFound",
+                "propertyHierarchy",
+                "objectBodyWarning",
+                "sseErrorEvent",
+            ],
         ),
         (
             "prerelease",
@@ -359,6 +375,8 @@ fn release_switches_follow_the_installed_packages() {
                 "excludedNotFound",
                 "propertyHierarchy",
                 "flushOnInitFailure",
+                "sseMessageCopy",
+                "sseErrorEvent",
             ],
         ),
     ];
@@ -376,7 +394,7 @@ fn release_switches_follow_the_installed_packages() {
     ));
     for (index, (name, _, off)) in cases.iter().enumerate() {
         let record = got[index].as_object().unwrap();
-        assert_eq!(record.len(), 15, "{name}: {record:?}");
+        assert_eq!(record.len(), 17, "{name}: {record:?}");
         for (switch, fixed) in record {
             assert_eq!(
                 fixed.as_bool().unwrap(),

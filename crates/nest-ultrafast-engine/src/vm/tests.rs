@@ -70,6 +70,7 @@ fn vm_with(functions: Vec<Function>, entities: Vec<lir::Entity>) -> &'static Vm 
             entry: None,
             sites: Vec::new(),
             raw_body: false,
+            force_close_connections: false,
             no_body_parser: false,
             no_abort_on_error: false,
             static_assets: Vec::new(),

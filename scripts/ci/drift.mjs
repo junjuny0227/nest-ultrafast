@@ -149,6 +149,11 @@ const LEFT_OUT = [
   // (500 + a nest-ultrafast line), which a build-time check cannot leave out. The app's
   // other requests are checked at the floor by hand in each milestone's verify node.
   { app: 'caught-errors', specifier: '@nestjs/common', version: '12.2.0', reason: 'GET /log/lines is refused at run time below @nestjs/common 12.2.0 (V8 stack frames printed as the context)' },
+  // Below 12.1.3, a number or boolean as an event's data throws inside Nest's SseStream
+  // and stalls the response (GET /values/of); the binary ends the stream at run time
+  // with a nest-ultrafast line instead. difftest/apps/sse, which has no such values, runs
+  // at the floor; this app's other requests are checked at the floor by hand.
+  { app: 'sse-values', specifier: '@nestjs/core', version: '12.1.3', reason: "GET /values/of is refused at run time below @nestjs/core 12.1.3 (a number or boolean as an event's data stalls Nest's stream)" },
 ];
 
 /**

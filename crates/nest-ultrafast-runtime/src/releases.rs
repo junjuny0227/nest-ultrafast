@@ -80,6 +80,17 @@ pub struct Releases {
     /// Content-Type that is not JSON) for an object body without its own `statusCode`
     /// when the status is 400 or more; before, only for a body whose `statusCode` is.
     pub object_body_warning: bool,
+    /// S1, `@nestjs/core` 12.1.3: an event stream (`@Sse()`, M20) sends `Expires: 0`
+    /// (before, `Expire: 0`), serializes `data` that is no string in Nest's `map()` (before,
+    /// in the stream, where a number or boolean stops it), gives an event without `id` its
+    /// id on a copy (before, on the event itself), and commits its headers when the
+    /// producer completes without an event (before, the response ends as an empty 200).
+    pub sse_message_copy: bool,
+    /// S2, `@nestjs/core` 12.2.0: an error after an event stream's headers becomes an
+    /// `error` event with an HttpException's message or `Internal server error`, logged by
+    /// `RouterResponseController` unless it is an HttpException; before, the message of
+    /// any `Error` (the value itself otherwise), and no log line.
+    pub sse_error_event: bool,
 }
 
 impl Releases {
@@ -100,6 +111,8 @@ impl Releases {
         filter_error_code: true,
         json_content_type: true,
         object_body_warning: true,
+        sse_message_copy: true,
+        sse_error_event: true,
     };
 }
 

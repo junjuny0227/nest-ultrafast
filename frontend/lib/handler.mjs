@@ -358,7 +358,7 @@ export function compileEntry({ program, checker }, entryFile, statements, bag, {
   return { id };
 }
 
-export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null } = {}) {
+export function compileFunction({ program, checker }, method, params, bag, owner, { route = false, response = null, sse = false } = {}) {
   if (method.asteriskToken) {
     bag.at(method, Code.HANDLER_BODY, 'generator methods are not supported');
     return null;
@@ -369,8 +369,9 @@ export function compileFunction({ program, checker }, method, params, bag, owner
   const returnType = signature && checker.getReturnTypeOfSignature(signature);
   const returnsPromise = async || route || Boolean(returnType && isPromiseType(returnType));
   // `intercept(context, next)` returns an Observable (or a promise of one).
-  const returnsObservable = params.some(([, , kind]) => kind === 'callHandler');
-  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response });
+  // An `@Sse()` handler returns the Observable Nest streams (M20).
+  const returnsObservable = sse || params.some(([, , kind]) => kind === 'callHandler');
+  const compiler = new Compiler(program, checker, owner, { async, route, returnsPromise, returnsObservable, response, sse });
   compiler.assigned = assignedSymbols(checker, method.body);
   compiler.lexicalClass = ts.isClassLike(method.parent) ? method.parent : null;
   for (const [symbol, name, kind = 'value', parameter] of params) {
@@ -991,11 +992,21 @@ class Compiler {
       // Nest awaits what a route handler returns, and so does whoever awaits an async
       // method (or calls a method typed to return a promise): they may return a promise.
       this.promiseOk = this.fn.returnsPromise;
-      this.observableOk = Boolean(this.fn.returnsObservable);
+      this.observableOk = Boolean(this.fn.returnsObservable) && !(this.fn.sse && this.depth > 0);
       // `return res.json(value)`: Nest ignores what a handler with `@Res()` returns.
       const call = unwrap(node.expression);
       if (((this.fn.response === 'owned' && this.depth === 0) || this.fn.middleware) && ts.isCallExpression(call) && this.responseRoot(call)) {
         this.responseStatements.add(call);
+      }
+      // An `@Sse()` handler returns the Observable Nest streams (M20).
+      if (this.fn.sse && this.depth === 0) {
+        const value = this.expression(node.expression);
+        let source = value;
+        while (source.kind === 'rxPipe') source = source.source;
+        if (source.kind !== 'rxSource') {
+          throw new Unsupported(node.expression, 'an `@Sse()` handler returns an Observable of `interval()`, `timer()`, `of()`, `from()` or `EMPTY` here', SSE_HELP);
+        }
+        return [{ kind: 'return', value }];
       }
       // Nest sends what a route handler returns as JSON.
       if (this.fn.route && this.depth === 0 && this.fn.response !== 'owned') this.serializable(node.expression, 'returning', ' from a route handler (Nest sends it with `JSON.stringify()`)');
@@ -1771,7 +1782,12 @@ class Compiler {
     const observableOk = this.observableOk;
     this.observableOk = false;
     if (!observableOk && this.isObservable(node)) {
+      if (this.fn.sse) throw new Unsupported(node, 'an Observable is supported here only as the value the `@Sse()` handler returns', SSE_HELP);
       throw new Unsupported(node, 'an Observable is supported only as the value `intercept()` returns: `next.handle()`, optionally with `.pipe(map(...), tap(...))`', RX_HELP);
+    }
+    if (observableOk && this.fn.sse) {
+      const source = this.rxSource(node);
+      if (source) return source;
     }
     if (this.appSymbol && ts.isAwaitExpression(node) && this.isAppGetUrl(node.expression)) return { kind: 'appUrl' };
     if (!promiseOk && !ts.isAwaitExpression(node) && isPromiseType(this.checker.getTypeAtLocation(node))) {
@@ -3133,11 +3149,53 @@ class Compiler {
     return this.localOf(switchTo.expression).name;
   }
 
-  /** `map(callback)` or `tap(callback)` of RxJS. */
+  /**
+   * `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY` of RxJS, as
+   * what an `@Sse()` handler returns (M20): its IR, or null for another expression.
+   */
+  rxSource(node) {
+    node = unwrap(node);
+    if (ts.isIdentifier(node)) {
+      const exported = packageExport(this.checker, node, ['rxjs']);
+      return exported?.name === 'EMPTY' ? { kind: 'rxSource', source: 'empty', args: [] } : null;
+    }
+    if (!ts.isCallExpression(node) || !ts.isIdentifier(node.expression)) return null;
+    const exported = packageExport(this.checker, node.expression, ['rxjs']);
+    if (!exported || !RX_SOURCES.has(exported.name)) return null;
+    const args = node.arguments;
+    const spread = args.find(ts.isSpreadElement);
+    if (spread) throw new Unsupported(spread, `a spread argument of \`${exported.name}()\` is not supported yet`, SSE_HELP);
+    if (exported.name === 'interval' || exported.name === 'timer') {
+      // A scheduler, `timer(due, period)` or a `Date` due time: not supported.
+      if (args.length > 1) throw new Unsupported(args[1], `\`${exported.name}()\` takes one number of milliseconds here`, SSE_HELP);
+      if (args[0] && !(this.checker.getTypeAtLocation(args[0]).flags & ts.TypeFlags.NumberLike)) {
+        throw new Unsupported(args[0], `\`${exported.name}()\` takes one number of milliseconds here`, SSE_HELP);
+      }
+    } else if (exported.name === 'from') {
+      const type = args[0] && this.checker.getTypeAtLocation(args[0]);
+      if (args.length !== 1 || !(this.checker.isArrayType(type) || this.checker.isTupleType(type))) {
+        throw new Unsupported(args[0] ?? node, '`from()` takes one array here', SSE_HELP);
+      }
+    }
+    return { kind: 'rxSource', source: exported.name, args: args.map((arg) => this.expression(arg)) };
+  }
+
+  /**
+   * `map(callback)` or `tap(callback)` of RxJS; for an `@Sse()` handler (M20), also
+   * `filter(callback)` and `take(count)`.
+   */
   rxOperator(arg) {
     const call = unwrap(arg);
     const exported = ts.isCallExpression(call) && ts.isIdentifier(call.expression) ? packageExport(this.checker, call.expression, ['rxjs']) : null;
-    if (!exported || !['map', 'tap'].includes(exported.name)) {
+    if (this.fn.sse) {
+      if (!exported || !['map', 'tap', 'filter', 'take'].includes(exported.name)) {
+        throw new Unsupported(arg, 'only the RxJS operators `map(callback)`, `filter(callback)`, `take(count)` and `tap(callback)` are supported in an `@Sse()` handler yet', SSE_HELP);
+      }
+      if (exported.name === 'take') {
+        if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) throw new Unsupported(call, '`take()` takes one count here', SSE_HELP);
+        return { kind: 'take', count: this.expression(call.arguments[0]) };
+      }
+    } else if (!exported || !['map', 'tap'].includes(exported.name)) {
       throw new Unsupported(arg, 'only the RxJS operators `map(callback)` and `tap(callback)` are supported yet', RX_HELP);
     }
     const [callback, ...rest] = call.arguments;
@@ -4495,6 +4553,10 @@ const ENTITY_HELP =
 const PARAM_FACTORY_HELP =
   'a parameter decorator made with `createParamDecorator((data, ctx) => ...)` may use `ctx.switchToHttp().getRequest()` (its properties), `data` (also as a key: `user[data]`) and the rest of the method subset; it runs once per request and gets no `this`';
 const RX_HELP = '`intercept()` may return `next.handle()` or `next.handle().pipe(...)` with the RxJS operators `map` and `tap`';
+const SSE_HELP =
+  'an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`';
+/** The RxJS functions an `@Sse()` handler's Observable may start from (M20). */
+const RX_SOURCES = new Set(['interval', 'timer', 'of', 'from']);
 const CLASS_HELP =
   'classes may have fields, methods, getters, a constructor body (assignments, calls on injected providers), static fields (`Cls.count`) and static methods (`Cls.create()`), and extend another class of the application';
 const MODULE_HELP =

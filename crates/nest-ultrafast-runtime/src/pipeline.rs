@@ -343,9 +343,11 @@ pub fn run(handler: &Arc<Handler>, request: &Arc<Request>) -> Outcome {
         };
         // `await this.interceptorsConsumer.intercept(...)`
         let result = js::await_value(intercept(&handler, &context, next)).await?;
-        // `transformToResult`: `lastValueFrom` of an Observable
+        // `transformToResult`: `lastValueFrom` of an Observable; an `@Sse()` handler's
+        // Observable (the only place the frontend lets a stream be returned) goes to
+        // the event stream as it is.
         match result {
-            Value::Observable(observable) => {
+            Value::Observable(observable) if observable.stream().is_none() => {
                 js::await_value(Value::Promise(observable.subscribe())).await
             }
             value => Ok(value),
@@ -572,8 +574,27 @@ pub fn date_now() -> Value {
     Value::Number(millis)
 }
 
-/// Builds `rx::map`/`rx::tap` and `pipe` for generated code.
-pub use rx::{map, tap};
+/// Builds `rx::map`/`rx::tap`/`rx::filter`/`rx::take` and `pipe` for generated code.
+pub use rx::{filter, map, take, tap};
+
+/// `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY` of RxJS
+/// (`kind` is the function's name).
+pub fn rx_source(kind: &str, args: Vec<Value>) -> Result<Value, Thrown> {
+    let number = |args: &[Value]| -> Result<f64, Thrown> {
+        Ok(args
+            .first()
+            .cloned()
+            .unwrap_or(Value::Undefined)
+            .to_number()?)
+    };
+    Ok(rx::source(match kind {
+        "interval" => rx::Source::Interval(number(&args)?),
+        "timer" => rx::Source::Timer(number(&args)?),
+        "of" => rx::Source::Of(args),
+        "from" => rx::Source::From(args.into_iter().next().unwrap_or(Value::Undefined)),
+        _ => rx::Source::Empty,
+    }))
+}
 
 /// `observable.pipe(...)`
 pub fn rx_pipe(

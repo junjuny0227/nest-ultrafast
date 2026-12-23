@@ -35,7 +35,6 @@ const GLOBALS = { useGlobalPipes: 'pipe', useGlobalGuards: 'guard', useGlobalInt
 const DEFAULT_OPTIONS = {
   autoFlushLogs: [true, 'only the automatic flush of the lines `bufferLogs` keeps (when `app.listen()` initializes the application) is reproduced'],
   bodyParser: [true, 'the JSON and urlencoded body parsers always run'],
-  forceCloseConnections: [false, 'busy connections always get to finish their response'],
   preview: [false, 'preview mode (no providers created) is not reproduced'],
   rawBody: [false, 'the raw request body (`req.rawBody`) is not kept'],
   return503OnClosing: [false, 'requests while closing are answered as usual'],
@@ -54,7 +53,7 @@ const HTTP_OPTIONS = ['cors', 'bodyParser', 'rawBody', 'forceCloseConnections', 
 const CONTEXT_OPTIONS_HELP =
   '`NestFactory.createApplicationContext(AppModule, options)` supports `abortOnError` and `bufferLogs` (`true` or `false`), `logger` (an array of log levels, `true` or `false`) and Nest\'s default values of `autoFlushLogs` (true), `preview` (false) and `snapshot` (false)';
 const OPTIONS_HELP =
-  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and `rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values of `autoFlushLogs` (true), `forceCloseConnections` (false), `preview` (false), `return503OnClosing` (false) and `snapshot` (false)";
+  "`NestFactory.create(AppModule, options)` supports `instrument: ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and `rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`), `cors` (`true`, `false` or the options of `app.enableCors()`), `forceCloseConnections` (`true` or `false`) and Nest's default values of `autoFlushLogs` (true), `preview` (false), `return503OnClosing` (false) and `snapshot` (false)";
 
 /**
  * The bootstrap: in the statement form below when it is one (the IR the existing apps
@@ -493,6 +492,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
   let logger = null;
   let bufferLogs = false;
   let abortOnError = true;
+  let forceCloseConnections = false;
   // The statements between `NestFactory.create()` and `app.listen()` that run code, and
   // the port and host computed by them.
   let code = null;
@@ -527,6 +527,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
         logger = options.logger;
         bufferLogs = options.bufferLogs;
         abortOnError = options.abortOnError;
+        forceCloseConnections = options.forceCloseConnections;
       }
       rootModule = classDeclarationOf(checker, moduleArg);
       if (!rootModule || isFromPackage(rootModule)) {
@@ -636,6 +637,7 @@ function readBootstrapBody(project, bootstrap, bag, context) {
     ...(logger ? { logger } : {}),
     ...(bufferLogs ? { bufferLogs } : {}),
     ...(abortOnError ? {} : { abortOnError }),
+    ...(forceCloseConnections ? { forceCloseConnections } : {}),
     appGets: context.appGets,
     releases: releasesOf(coreDir),
   };
@@ -793,6 +795,7 @@ function readCreateOptions(project, node, bag, { dynamicCors = false, context = 
   // Nest's `ExceptionsZone` around `create()` and the application's methods: exit with
   // status 1 (`true`, the default) or rethrow (`false`).
   let abortOnError = true;
+  let forceCloseConnections = false;
   let corsNode = null;
   let ok = true;
   for (const { key, keyNode, node: valueNode } of entries) {
@@ -820,6 +823,13 @@ function readCreateOptions(project, node, bag, { dynamicCors = false, context = 
       if (value instanceof Problem || typeof value !== 'boolean') {
         ok = fail(valueNode, '`bufferLogs` of `NestFactory.create()` must be `true` or `false` here') ?? false;
       } else bufferLogs = value;
+    } else if (key === 'forceCloseConnections') {
+      // ExpressAdapter `trackOpenConnections()`: at `close()`, every open socket is
+      // destroyed, busy or not, before `server.close()` (the same in every 12.x).
+      const value = literal(project, valueNode);
+      if (value instanceof Problem || typeof value !== 'boolean') {
+        ok = fail(valueNode, '`forceCloseConnections` of `NestFactory.create()` must be `true` or `false` here') ?? false;
+      } else forceCloseConnections = value;
     } else if (key === 'abortOnError') {
       const value = literal(project, valueNode);
       if (value instanceof Problem || typeof value !== 'boolean') {
@@ -864,7 +874,7 @@ function readCreateOptions(project, node, bag, { dynamicCors = false, context = 
       ok = fail(keyNode, `\`${key}\` is not an option of \`NestFactory.create()\` that nest-ultrafast supports`) ?? false;
     }
   }
-  return ok ? { instrument, cors, logger, bufferLogs, abortOnError, corsNode, ...appOptions } : null;
+  return ok ? { instrument, cors, logger, bufferLogs, abortOnError, forceCloseConnections, corsNode, ...appOptions } : null;
 }
 
 const CORS_HELP =
@@ -1830,6 +1840,7 @@ function readBootstrapCode(project, bag) {
     logger: null,
     bufferLogs: false,
     abortOnError: true,
+    forceCloseConnections: false,
     globals: [],
     sites: [],
     siteOf: new Map(),
@@ -1949,6 +1960,7 @@ function readBootstrapCode(project, bag) {
     ...(state.logger ? { logger: state.logger } : {}),
     ...(state.bufferLogs ? { bufferLogs: true } : {}),
     ...(state.abortOnError ? {} : { abortOnError: false }),
+    ...(state.forceCloseConnections ? { forceCloseConnections: true } : {}),
     ...(startFailure ? { startFailure: { status: startFailure.status } } : {}),
     ...(startFailure?.handler.length > 0 ? { failureHandler: startFailure.handler } : {}),
     appGets: state.appGets,
@@ -2678,6 +2690,7 @@ function bootRegistry(project, bag, state) {
         state.logger = read.logger;
         state.bufferLogs = read.bufferLogs;
         state.abortOnError = read.abortOnError;
+        state.forceCloseConnections = read.forceCloseConnections;
         state.rawBody = read.rawBody ?? false;
         state.bodyParser = read.bodyParser ?? true;
         corsNode = read.corsNode;

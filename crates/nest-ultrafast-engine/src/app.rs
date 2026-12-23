@@ -32,6 +32,9 @@ pub fn run(program: &'static lir::Program) -> ExitCode {
     if program.bootstrap.no_abort_on_error {
         boot::abort_on_error(false);
     }
+    if program.bootstrap.force_close_connections {
+        nest_ultrafast_runtime::force_close_connections();
+    }
     if let Some(entry) = program.bootstrap.entry {
         return run_entry(program, entry);
     }
@@ -76,6 +79,8 @@ pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::R
         filter_error_code: releases.filter_error_code,
         json_content_type: releases.json_content_type,
         object_body_warning: releases.object_body_warning,
+        sse_message_copy: releases.sse_message_copy,
+        sse_error_event: releases.sse_error_event,
     }
 }
 
@@ -439,6 +444,7 @@ fn routes(
             lir::ResponseMode::Nest => response::Mode::Nest,
             lir::ResponseMode::Passthrough => response::Mode::Passthrough,
             lir::ResponseMode::Owned => response::Mode::Owned,
+            lir::ResponseMode::Sse => response::Mode::Sse,
         });
         app = app.route(mapped);
     }
@@ -1046,7 +1052,7 @@ mod tests {
     fn each_release_switch_reaches_the_runtime() {
         let latest = serde_json::to_value(lir::Releases::LATEST).unwrap();
         let names: Vec<&String> = latest.as_object().unwrap().keys().collect();
-        assert_eq!(names.len(), 15, "{names:?}");
+        assert_eq!(names.len(), 17, "{names:?}");
         assert_eq!(
             releases(&lir::Releases::LATEST),
             nest_ultrafast_runtime::releases::Releases::LATEST
@@ -1070,7 +1076,7 @@ mod tests {
         }
         seen.sort();
         seen.dedup();
-        assert_eq!(seen.len(), 15);
+        assert_eq!(seen.len(), 17);
     }
 
     fn source() -> lir::Source {
@@ -1117,6 +1123,7 @@ mod tests {
                 entry: None,
                 sites: Vec::new(),
                 raw_body: false,
+                force_close_connections: false,
                 no_body_parser: false,
                 no_abort_on_error: false,
                 static_assets: Vec::new(),

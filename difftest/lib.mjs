@@ -21,6 +21,15 @@
 // equal on both sides. Then the tokens are replaced by `<jwt #n>` and the rest compared
 // byte for byte; an `etag` header is checked to be Express's weak ETag of its own body
 // and left out (it hashes the token). See `compareJwt`.
+//
+// A case with `"sse": { "ms": n, "closeAfterMs": m, "bucketMs": b }` reads an event stream
+// (M20) over a raw socket for `ms` milliseconds (closing it after `closeAfterMs`, if set,
+// as a client that goes away). Its body is compared as a transcript: the response head
+// line by line in order (names lower-cased, the value of `Date` left out, and of an
+// answer that is no event stream, `Connection` and `Keep-Alive` as above), then each chunk of the chunked
+// body with the `b`-millisecond bucket (default 100) of the time it arrived, and `end`
+// for the last chunk. Chunk sizes are compared as numbers: hyper writes their hexadecimal
+// digits in upper case, Node in lower case (docs/diagnostics.md, Known differences).
 
 import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -48,6 +57,30 @@ export function buildOracle(appDir) {
   // `--incremental false`: a stale .tsbuildinfo would otherwise make tsc skip emitting
   // when dist/ was deleted, and the oracle would fail to start.
   run(process.execPath, [tsc, '-p', 'tsconfig.build.json', '--incremental', 'false'], appDir, 'oracle build (tsc)');
+  copyAssets(appDir);
+}
+
+/**
+ * The `assets` of nest-cli.json that `nest build` copies next to the compiled code
+ * (sample 28-sse's `**\/*.html`): files under `sourceRoot` (default `src`) whose name
+ * ends with the pattern's extension, to the same place under `dist/`. Only patterns
+ * `**\/*.<ext>` are read; any other throws.
+ */
+function copyAssets(appDir) {
+  const cli = path.join(appDir, 'nest-cli.json');
+  if (!fs.existsSync(cli)) return;
+  const config = JSON.parse(fs.readFileSync(cli, 'utf8'));
+  const sourceRoot = path.join(appDir, config.sourceRoot ?? 'src');
+  for (const pattern of config.compilerOptions?.assets ?? []) {
+    const match = typeof pattern === 'string' ? /^\*\*\/\*(\.[A-Za-z0-9]+)$/.exec(pattern) : null;
+    if (!match) throw new Error(`${cli}: the asset ${JSON.stringify(pattern)} is not a \`**/*.<ext>\` pattern, which is all difftest copies`);
+    for (const file of fs.readdirSync(sourceRoot, { recursive: true })) {
+      if (!file.endsWith(match[1])) continue;
+      const target = path.join(appDir, 'dist', file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(sourceRoot, file), target);
+    }
+  }
 }
 
 /**
@@ -243,9 +276,10 @@ async function freePorts(count) {
 
 async function request(server, port, testCase) {
   const stdout = testCase.stdout ? captureStdout(server) : undefined;
+  const one = testCase.sse ? requestEvents : requestOne;
   const response = testCase.concurrent
-    ? combine(await Promise.all(Array.from({ length: testCase.concurrent }, () => requestOne(port, testCase))))
-    : await requestOne(port, testCase);
+    ? combine(await Promise.all(Array.from({ length: testCase.concurrent }, () => one(port, testCase))))
+    : await one(port, testCase);
   if (stdout) {
     server.output.last = Math.max(server.output.last, performance.now());
     response.stdout = await stdout();
@@ -319,6 +353,81 @@ function requestOne(port, testCase) {
     req.on('error', reject);
     req.end(body);
   });
+}
+
+/**
+ * An event stream's request (`testCase.sse`, see the top of this file): what arrived on
+ * a raw socket, as `{ status, headers, body }` with the transcript as the body.
+ */
+function requestEvents(port, testCase) {
+  const { ms, closeAfterMs, bucketMs = 100 } = testCase.sse;
+  const extra = Object.entries(testCase.headers ?? {}).map(([name, value]) => `${name}: ${value}\r\n`).join('');
+  return new Promise((resolve) => {
+    const started = performance.now();
+    const arrivals = [];
+    const socket = net.connect(port, '127.0.0.1', () => {
+      socket.write(`${testCase.method} ${testCase.path} HTTP/1.1\r\nHost: 127.0.0.1\r\n${extra}\r\n`);
+    });
+    socket.on('data', (data) => arrivals.push([performance.now() - started, data]));
+    socket.on('error', () => {});
+    if (closeAfterMs !== undefined) setTimeout(() => socket.destroy(), closeAfterMs);
+    setTimeout(() => {
+      socket.destroy();
+      resolve(transcript(arrivals, bucketMs, testCase.method === 'HEAD'));
+    }, ms);
+  });
+}
+
+/** The transcript of the bytes of an answer (`[ms, Buffer]` as they arrived). */
+function transcript(arrivals, bucketMs, head) {
+  const all = Buffer.concat(arrivals.map(([, data]) => data));
+  // The time the byte at `offset` arrived.
+  const timeAt = (offset) => {
+    let end = 0;
+    for (const [ms, data] of arrivals) {
+      end += data.length;
+      if (offset < end) return ms;
+    }
+    return Infinity;
+  };
+  const bucket = (offset) => `[${Math.round(timeAt(offset) / bucketMs)}]`;
+  const headEnd = all.indexOf('\r\n\r\n');
+  if (headEnd < 0) return { status: 0, headers: new Map(), body: Buffer.from(`no complete head: ${JSON.stringify(all.toString('latin1'))}`) };
+  const [statusLine, ...lines] = all.subarray(0, headEnd).toString('latin1').split('\r\n');
+  const fields = lines.map((line) => [line.slice(0, line.indexOf(':')), line.slice(line.indexOf(':') + 1).trim()]);
+  const stream = fields.some(([name, value]) => name.toLowerCase() === 'content-type' && value === 'text/event-stream');
+  const ignored = stream ? new Set(['date']) : IGNORED_HEADERS;
+  const out = [statusLine, ...fields.map(([name, value]) => `${name.toLowerCase()}: ${ignored.has(name.toLowerCase()) ? '(ignored)' : value}`).filter((line, i) => stream || !ignored.has(fields[i][0].toLowerCase()))];
+  let offset = headEnd + 4;
+  const chunked = fields.some(([name, value]) => name.toLowerCase() === 'transfer-encoding' && value === 'chunked');
+  if (!chunked || head) {
+    const length = Number(fields.find(([name]) => name.toLowerCase() === 'content-length')?.[1] ?? all.length - offset);
+    out.push(`${bucket(offset)} body ${JSON.stringify(all.subarray(offset, offset + (head ? 0 : length)).toString('latin1'))}`);
+  } else {
+    for (;;) {
+      const lineEnd = all.indexOf('\r\n', offset);
+      if (lineEnd < 0) {
+        if (offset < all.length) out.push(`${bucket(offset)} partial ${JSON.stringify(all.subarray(offset).toString('latin1'))}`);
+        break;
+      }
+      const size = parseInt(all.subarray(offset, lineEnd).toString('latin1'), 16);
+      const dataEnd = lineEnd + 2 + size;
+      if (dataEnd + 2 > all.length) {
+        out.push(`${bucket(offset)} partial ${JSON.stringify(all.subarray(offset).toString('latin1'))}`);
+        break;
+      }
+      if (size === 0) {
+        out.push(`${bucket(dataEnd + 1)} end`);
+        offset = dataEnd + 2;
+        if (offset < all.length) out.push(`after the end: ${JSON.stringify(all.subarray(offset).toString('latin1'))}`);
+        break;
+      }
+      out.push(`${bucket(dataEnd + 1)} ${JSON.stringify(all.subarray(lineEnd + 2, dataEnd).toString('utf8'))}`);
+      offset = dataEnd + 2;
+    }
+  }
+  const status = Number(statusLine.split(' ')[1]);
+  return { status, headers: normalizeHeaders(fields.flat()), body: Buffer.from(out.join('\n')) };
 }
 
 function normalizeHeaders(rawHeaders) {

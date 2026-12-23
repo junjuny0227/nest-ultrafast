@@ -41,6 +41,8 @@ pub enum Mode {
     Passthrough,
     /// `@Res()`: the handler sends the response.
     Owned,
+    /// `@Sse()`: an event stream of the Observable the handler returns ([`crate::sse`]).
+    Sse,
 }
 
 /// What a handler did to the response: the status it set (`res.status()`) and the

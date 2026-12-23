@@ -191,6 +191,19 @@ export const MODELLED_IN = {
   // or more (`new HttpException({ ... }, 404)`); before, only for a body whose
   // `statusCode` is 400 or more.
   objectBodyWarning: { specifier: '@nestjs/platform-express', version: '12.2.0' },
+  // S1 (M20) router/sse-stream.js, router-response-controller.js `sse()`: the event
+  // stream's header is `Expires: 0` (before, `Expire: 0`); `map()` serializes `data` that
+  // is no string (before, the stream did, and `.split()` of a number or boolean threw
+  // inside it, which stalls the response); `writeMessage()` puts a missing id on a copy
+  // (before, on the event itself, so one object emitted twice keeps its first id); and a
+  // producer that completes without an event still gets the headers (before, the
+  // response ended as an empty 200).
+  sseMessageCopy: { specifier: '@nestjs/core', version: '12.1.3' },
+  // S2 (M20) router-response-controller.js `catchError()`: an error after the headers is
+  // an `error` event with an HttpException's message (or `Internal server error`),
+  // logged unless it is an `IntrinsicException`; before, `err.message` of any `Error`,
+  // `err` itself otherwise, and no log line.
+  sseErrorEvent: { specifier: '@nestjs/core', version: '12.2.0' },
   // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
   // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
   // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
@@ -237,6 +250,8 @@ export const RELEASES = [
   'filterErrorCode',
   'jsonContentType',
   'objectBodyWarning',
+  'sseMessageCopy',
+  'sseErrorEvent',
 ];
 
 /**

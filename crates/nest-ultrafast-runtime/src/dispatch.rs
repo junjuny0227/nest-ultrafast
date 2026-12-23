@@ -175,6 +175,8 @@ fn mounted(mounts: &[String], path: &str) -> bool {
 pub(crate) enum Dispatched {
     Ready(Outgoing),
     Pending(oneshot::Receiver<Outgoing>),
+    /// An `@Sse()` route (M20): its head once Nest writes it, with the event stream.
+    Stream(oneshot::Receiver<crate::sse::Streamed>),
 }
 
 /// [`start`], waiting for a pending reply on this thread (outside a tokio runtime).
@@ -198,6 +200,12 @@ pub(crate) fn dispatch(
     {
         Dispatched::Ready(outgoing) => outgoing,
         Dispatched::Pending(reply) => reply.blocking_recv().expect("a pending reply is sent"),
+        Dispatched::Stream(reply) => {
+            reply
+                .blocking_recv()
+                .expect("an event stream's head is sent")
+                .outgoing
+        }
     }
 }
 
@@ -363,6 +371,30 @@ pub(crate) fn start(
         let _realm = realm::enter();
         let outcome = (route.handler)(&input);
         js::run_microtasks();
+        if route.response == response::Mode::Sse {
+            // `RouterResponseController.sse()` once the handler's promise settles.
+            let (send, receive) = oneshot::channel();
+            let (head, status, route_headers) =
+                (request.clone(), route.status, route.headers.clone());
+            let (scope, base) = (request_log.clone(), express.clone());
+            if let Some(request_log) = &request_log {
+                request_log.routed(&request.method, &route.path);
+            }
+            let begin = move |settled: Settled| {
+                let _scope = log::scope(scope);
+                let _base = crate::settings::base_scope(base);
+                crate::sse::start(head, input, status, route_headers, settled, send);
+            };
+            match outcome {
+                Ok(Value::Promise(promise)) => match promise.result() {
+                    Some(settled) => begin(settled),
+                    None => promise.then(begin),
+                },
+                other => begin(other),
+            }
+            js::run_microtasks();
+            return (Dispatched::Stream(receive), set_by_cors);
+        }
         // Nest sets the status and the `@Header()` headers after the guards and
         // before the interceptors and pipes run, so they stay on an error reply from
         // a pipe or the handler (which only changes the status), not on one from a
@@ -602,7 +634,11 @@ fn reply(
 
 /// `BaseExceptionFilter.catch(exception)`: the reply (whose warning about a
 /// `Content-Type` set before comes first), then the filter's log line.
-fn reply_thrown(request: &RequestHead, headers: &[(String, String)], thrown: &Thrown) -> Outgoing {
+pub(crate) fn reply_thrown(
+    request: &RequestHead,
+    headers: &[(String, String)],
+    thrown: &Thrown,
+) -> Outgoing {
     let (status, body) = thrown.reply();
     // A refusal answers as nest-ultrafast's own 500, whatever was set before.
     let preset = match thrown {

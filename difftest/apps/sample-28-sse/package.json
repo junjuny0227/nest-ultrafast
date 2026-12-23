@@ -1,0 +1,25 @@
+{
+  "name": "sample-28-sse-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The official nestjs/nest sample 28-sse (sample/28-sse at Nest 12.6.2: ESM, an @Sse() route returning interval(1000).pipe(map(...)), and GET / sending src/index.html read with readFileSync(join(__dirname, 'index.html')), __dirname from fileURLToPath(import.meta.url); NestFactory.create(AppModule, { forceCloseConnections: true }) with enableShutdownHooks()). src/ (without the spec file), tsconfig.build.json and nest-cli.json (assets: **/*.html) are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the harness's port and `node` in tsconfig.json's `types`. @types/node is the workspace's 24.x (the 26.x `node:path` declarations the sample installs are checked by crates/nest-ultrafast-cli/tests/node_files.rs); vitest is here because tsconfig.json names its types.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

@@ -54,6 +54,7 @@ pub mod serializer;
 mod server;
 pub mod settings;
 mod signal;
+mod sse;
 pub mod validation;
 
 pub use app::{
@@ -62,6 +63,7 @@ pub use app::{
 pub use exception::Thrown;
 pub use js::Value;
 pub use request::Request;
+pub use server::force_close_connections;
 
 /// Everything generated code needs, in one import.
 pub mod prelude {
