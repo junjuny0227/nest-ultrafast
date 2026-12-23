@@ -20,6 +20,8 @@ async function bootstrap() {
   console.log('size:', app.select(SETTINGS).get('SETTINGS_SIZE'));
   const items = app.select(ItemsModule).get(ItemsService, { strict: true });
   console.log('strict items:', items.count());
+  const resolved = await app.resolve(ItemsService);
+  console.log('resolved items:', resolved.count());
   const again = await app.init();
   const same = again.get(AppService);
   console.log('init again:', same.greet('again'));

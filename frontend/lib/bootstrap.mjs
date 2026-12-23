@@ -2225,9 +2225,10 @@ function bootRegistry(project, bag, state) {
       got = { index, packageType };
     } else {
       const declaration = classDeclarationOf(checker, token);
-      if (!declaration || !declaration.name) throw refuse(tokenNode, contextGet ? '`app.get()` takes a class here, or a string token (a string, or a `const` of one)' : `\`app.${method}()\` takes a class here: \`ConfigService\`, or a class provider of the application`);
+      const help = contextGet ? CONTEXT_HELP : APP_HELP;
+      if (!declaration || !declaration.name) throw refuse(tokenNode, contextGet ? '`app.get()` takes a class here, or a string token (a string, or a `const` of one)' : `\`app.${method}()\` takes a class here: \`ConfigService\`, or a class provider of the application`, help);
       if (isModuleClass(checker, declaration)) {
-        throw refuse(tokenNode, `\`app.${method}(${name})\` of a module class is not supported: Nest returns the module's own instance, which nest-ultrafast does not make`);
+        throw refuse(tokenNode, `\`app.${method}(${name})\` of a module class is not supported: Nest returns the module's own instance, which nest-ultrafast does not make`, help);
       }
       if (isFromPackage(declaration)) {
         throw refuse(tokenNode, `\`app.${method}(${name})\`: \`${name}\` is a class of a package nest-ultrafast does not support in \`app.${method}()\` (it supports \`ConfigService\` of @nestjs/config)`);
