@@ -34,7 +34,7 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.14.0** is on npm
+`--native` compiles the app with cargo instead, from a checkout. Version **0.15.0** is on npm
 (0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
 0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
 upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
@@ -47,7 +47,13 @@ M17b: `@nestjs/schedule`'s jobs made at run time (`new CronJob()`, `CronJob.from
 `SchedulerRegistry`'s adds, gets and deletes, `nextDate()`) with the app's own `cron` 4.4.0,
 4.4.1 or 4.4.2, and Node's timer globals (`setTimeout()`/`setInterval()` and their `clear`
 functions), exactly like Nest on Node or refused
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17b)).
+([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17b)). 0.15.0 refuses, with located diagnostics, the code
+Node runs when a file loads that the binary did not run: dotenv and its relatives outside
+`ConfigModule.forRoot()` (`NU0006`), top-level statements of files other than the entry file,
+module values and static fields and blocks computed only for their effect, and the
+application's decorators with an effect or whose result replaces the target (`NU0004`),
+checked by a default-deny rule
+([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#load-time-code)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
@@ -360,12 +366,13 @@ express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/thr
 | M17 | 0.12.0 | `@nestjs/schedule` (cron and its time zones ported) and `@nestjs/throttler`, floors 12.0.0 and 6.6.0, sample `27-scheduling` |
 | M18 | 0.13.0 | Nest core from 12.0.0: each release's differences (R1 to R13) reproduced like the installed release, file uploads below 12.5.0 and two other forms refused, the drift `floor` job at 12.0.1 |
 | M17b | 0.14.0 | jobs made at run time (the app's own `cron` 4.4.0, 4.4.1 or 4.4.2, `addCronJob()`, luxon `DateTime` values), `@Cron()` arguments from `process.env`, Node's timer globals with closures and `Timeout` values |
+| Load-time code | 0.15.0 | the code Node runs when a file loads that the binary did not run, refused with located diagnostics: dotenv and its relatives outside `ConfigModule.forRoot()` (`NU0006`), top-level statements of files other than the entry file, module values and static fields and blocks computed only for their effect, the application's decorators with an effect or whose result replaces the target (`NU0004`), by a default-deny check |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
 official samples (12 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
 the timer globals, which share one mechanism, and left fire-and-forget promises (`void p`) to
 a later M17c. Next is the engine-js go/no-go spike; then M17c and the samples `18-context` and
-`28-sse` are candidates. On `main`, to be released in 0.15.0: dotenv and its relatives
+`28-sse` are candidates. Since 0.15.0, dotenv and its relatives
 outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
 found, and so is the top-level code of files other than the entry file that the binary does not
 run (`NU0004`: statements, unread values with an effect, top-level `await`, static

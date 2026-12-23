@@ -444,7 +444,7 @@ type (`crates/nest-ultrafast-runtime/src/js`):
   (later in its file, or in a file that is still loading: a circular import), also
   through a function it calls, and one that reads `process.env` in an application that
   uses `@nestjs/config` (whether the env files are loaded by then depends on the files'
-  load order), and, on `main` (to be released in 0.15.0), the top-level code of the other
+  load order), and, since 0.15.0, the top-level code of the other
   files that the binary would not run: a statement, an unread value whose computation has an
   effect, `await` in a module-level initializer, a static field initializer or `static { }`
   block with an effect that translated code does not read, of any class, the entry file's too,
@@ -936,7 +936,7 @@ fire-and-forget promises need Node's unhandled-rejection crash, a candidate for 
 
 ### Top-level code of files other than the entry file
 
-On `main`, to be released in 0.15.0. Node runs every top-level statement of every file it
+Since 0.15.0. Node runs every top-level statement of every file it
 loads, when the file loads. The binary runs the entry file's top level as code (the
 bootstrap's rules, [NU0006](#nu0006-unsupported-bootstrap)) and, of the other files, only the
 module-level values that translated code reads ([the module scope](#nu0004-unsupported-method-body),
@@ -1585,8 +1585,8 @@ error: could not translate /path/to/app (7 errors)
 
 Other refusals of bootstrap code, each with its reason: Sentry and OpenTelemetry setup
 calls (`@sentry/*`, `@opentelemetry/*`), undici's `setGlobalDispatcher()`, worker threads
-and cluster, dotenv's loaders (env files load through `ConfigModule.forRoot()`; on `main`,
-to be released in 0.15.0, in every file: [below](#env-files-outside-configmoduleforroot)), a second
+and cluster, dotenv's loaders (env files load through `ConfigModule.forRoot()`; since
+0.15.0, in every file: [below](#env-files-outside-configmoduleforroot)), a second
 `NestFactory.create()`, an adapter other than `new ExpressAdapter()`, what `app.listen()`
 resolves to (the HTTP server), a module-level `const` of the entry file computed after
 other top-level code, a statement after the call of the bootstrap function, and the
@@ -1773,7 +1773,7 @@ error[NU0006]: the excluded path "health/" ends with `/`: @nestjs/core 12.5.0, b
 
 ### Env files outside `ConfigModule.forRoot()`
 
-On `main`, to be released in 0.15.0. The binary's `process.env` takes env files only from
+Since 0.15.0. The binary's `process.env` takes env files only from
 `ConfigModule.forRoot()` of `@nestjs/config`, which loads them before any code of the
 application. Any other load in a file Node runs is NU0006 at the import or the call
 (`handler.mjs` `checkEnvFileLoads`, after the code is compiled), wherever it sits: at the
@@ -2727,7 +2727,7 @@ Ignored.` (a 500 with the `ExceptionsHandler` line, as in Nest).
 may be `process.env.NAME ?? 'text'` or `process.env.NAME || 'text'` (also
 `process.env['NAME']`), in place or through module-level `const`s, read when the job is
 mounted. Exact as long as nothing assigns `process.env` unseen before then: translated code
-refuses such an assignment (and on `main`, to be released in 0.15.0, so does the
+refuses such an assignment (and since 0.15.0 so does the
 code every other file runs when it loads: top-level statements, unread values such as
 `Object.assign(process.env, ..)`, static initializers and blocks, the application's
 decorators, `extends` expressions, computed names and `enum` members,
@@ -2755,7 +2755,7 @@ may stand alone as statements (their promises never reject); every other promise
 stays refused (fire-and-forget promises are a candidate for M17c).
 
 The gap this left (found in M17b, older than it), dotenv loaded outside the bootstrap and
-neither refused nor run, is closed on `main`, to be released in 0.15.0: every such load is
+neither refused nor run, is closed in 0.15.0: every such load is
 NU0006 ([env files outside `ConfigModule.forRoot()`](#env-files-outside-configmoduleforroot)),
 so the binary's `process.env` takes env files only from `@nestjs/config`.
 
@@ -3476,8 +3476,8 @@ the source code does not show it:
 - **Module-level code runs only where translated code needs it (M10).** Node runs every
   top-level statement of every file it loads; nest-ultrafast evaluates the module-level
   values that translated code reads (`const`s, `enum`s, static fields), in Node's order,
-  before anything else, and runs the entry file's top level as code. On `main`, to be
-  released in 0.15.0, the rest of another file's top-level code is refused (NU0004:
+  before anything else, and runs the entry file's top level as code. Since
+  0.15.0, the rest of another file's top-level code is refused (NU0004:
   [statements, unread values with an effect, `await`, static initializers and blocks with an
   effect, and, since `193ec39`, built-ins that change a value they did not make, the
   application's decorators, `extends` expressions, computed names and `enum` members with an

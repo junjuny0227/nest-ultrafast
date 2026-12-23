@@ -1070,7 +1070,7 @@ read: a binding declared later in its file, or one in a file that is still loadi
 circular import), is a diagnostic, also through a function it calls.
 
 The rest of a file's top-level code (other than the entry file's, which runs as code) is
-not run, so it is refused, located (`checkModuleStatements`, on `main`, to be released in
+not run, so it is refused, located (`checkModuleStatements`, since
 0.15.0): every statement other than declarations, imports and exports, and expressions
 without an effect (a top-level `using` too: Node disposes of its value when the file has
 loaded); an unread `const`/`let`/`var` whose initializer has an effect; `await` in a
@@ -2019,7 +2019,7 @@ visible diagnostics, and the owner chose it together with Node's timer globals (
   `Program.scope` (the engine's VM and the native `static SCOPE` are not visible from
   `packages/*`), so the build passes a description of the read, not a scope slot. Exact only
   as long as the application's own code does not assign `process.env` unseen (translated code
-  refuses such an assignment, and on `main`, to be released in 0.15.0, so does the code
+  refuses such an assignment, and since 0.15.0 so does the code
   every other file runs when it loads, decorators and unread built-in calls such as
   `Object.assign(process.env, ..)` included, which were not run before; since `31fb6a2` by
   default-deny, so `??=`, a destructured `assign` and an aliased decorator are refused too);
