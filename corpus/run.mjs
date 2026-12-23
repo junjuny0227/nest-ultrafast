@@ -19,6 +19,9 @@
 //      `unsupported`; any other failure is `build_error` (a bug).
 //   4. If corpus/cases/<app>.json exists and the app built, the differential test of
 //      difftest/lib.mjs runs that mode's binary against real Nest: `matches` or `mismatch`.
+//      For an app that listens to nothing (`"exits": true`: a standalone application
+//      context), each case is one run with its `env`, compared as difftest/startup.mjs
+//      compares such runs (exit status, stdout, stderr, the application's logger lines).
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,6 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildOracle, runCases, stopAll, stopOnSignal } from '../difftest/lib.mjs';
+import { compareExits } from '../difftest/startup.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const corpusDir = path.join(root, 'corpus');
@@ -220,12 +224,12 @@ async function runMode(app, dir, cli, mode, casesFile, oracleBuilt) {
   // An array of cases as in difftest/cases, or `{ "port": n, "cases": [...] }` for an
   // app that listens on a fixed port.
   const file = JSON.parse(fs.readFileSync(casesFile, 'utf8'));
-  const { port, cases } = Array.isArray(file) ? { cases: file } : file;
+  const { port, cases, exits } = Array.isArray(file) ? { cases: file } : file;
   try {
     // The oracle (tsc into dist/, next to dist/app) is the same for both modes.
     if (!oracleBuilt) buildOracle(dir);
     oracleBuilt = true;
-    const mismatches = await runCases(dir, cases, { port });
+    const mismatches = exits ? await runExits(dir, cases) : await runCases(dir, cases, { port });
     result.cases = { total: cases.length, matched: cases.length - mismatches };
     result.status = mismatches === 0 ? 'matches' : 'mismatch';
   } catch (error) {
@@ -234,6 +238,18 @@ async function runMode(app, dir, cli, mode, casesFile, oracleBuilt) {
     result.error = tail(`difftest did not run to the end: ${error.message}`);
   }
   return { result, oracleBuilt };
+}
+
+/** The runs of an app that ends by itself (`"exits": true`): how many differ from Nest's. */
+async function runExits(dir, cases) {
+  let mismatches = 0;
+  for (const { name, env } of cases) {
+    const { same, nest, ours } = await compareExits(dir, env);
+    if (same) continue;
+    mismatches += 1;
+    console.log(`   FAIL ${name}\n     nest:           ${nest}\n     nest-ultrafast: ${ours}`);
+  }
+  return mismatches;
 }
 
 /** `npm ci` with a lockfile, else `npm install`; retried once with --legacy-peer-deps. */

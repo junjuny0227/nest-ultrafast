@@ -361,6 +361,22 @@ function logLines({ stdout, stderr }) {
   return found.sort((a, b) => a.stream - b.stream).map((entry) => entry.line);
 }
 
+/**
+ * One run of an app that listens to nothing and ends by itself (a scenario with
+ * `exits`), in `appDir` with its oracle (`dist/main.js`) and binary (`dist/app`) built:
+ * whether real Nest and the binary did the same, and what each did, compared as the
+ * scenarios here are. corpus/run.mjs runs the samples' `corpus/cases/<app>.json` with
+ * `"exits": true` through it.
+ */
+export async function compareExits(appDir, env = {}) {
+  stderrLevels = stderrLevelsOf(appDir);
+  const options = { watchPort: false, binary: false };
+  const nest = await observe(appDir, process.execPath, ['dist/main.js'], env, 0, options);
+  const ours = await observe(appDir, path.join(appDir, 'dist', 'app'), [], env, 0, { ...options, binary: true });
+  const shown = ({ own, ...result }) => JSON.stringify(result);
+  return { same: shown(nest) === shown(ours), nest: shown(nest), ours: shown(ours) };
+}
+
 async function main() {
   const args = process.argv.slice(2);
   const native = args.includes('--native');
@@ -410,7 +426,10 @@ async function main() {
   process.exitCode = failed > 0 ? 1 : 0;
 }
 
-main().catch((error) => {
-  console.error(error.message);
-  process.exitCode = 2;
-});
+// Run as a script, not when corpus/run.mjs imports `compareExits`.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    console.error(error.message);
+    process.exitCode = 2;
+  });
+}

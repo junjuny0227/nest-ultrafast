@@ -1,0 +1,6 @@
+{
+  "exits": true,
+  "cases": [
+    {"name": "get(AppService), select() of the dynamic module's const and get() of its string token, close(): status 0"}
+  ]
+}

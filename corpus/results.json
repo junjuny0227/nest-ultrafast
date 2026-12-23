@@ -11,18 +11,18 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 8,
-        "match": 6,
+        "build": 9,
+        "match": 7,
         "statuses": {
           "builds": 2,
-          "matches": 6,
-          "unsupported": 31
+          "matches": 7,
+          "unsupported": 30
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
-          "NU0006": 11,
           "NU0001": 10,
+          "NU0006": 10,
           "NU0007": 8,
           "NU0003": 4,
           "NU0000": 3,
@@ -35,18 +35,18 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 8,
-        "match": 6,
+        "build": 9,
+        "match": 7,
         "statuses": {
           "builds": 2,
-          "matches": 6,
-          "unsupported": 31
+          "matches": 7,
+          "unsupported": 30
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
-          "NU0006": 11,
           "NU0001": 10,
+          "NU0006": 10,
           "NU0007": 8,
           "NU0003": 4,
           "NU0000": 3,
@@ -1681,110 +1681,32 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "matches",
         "diagnostics": {
-          "count": 6,
-          "codes": [
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 6,
-              "column": 3,
-              "message": "`const app = await NestFactory.createApplicationContext(Ap...` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 8,
-              "column": 3,
-              "message": "`const appService = app.get(AppService);` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 9,
-              "column": 3,
-              "message": "`console.log('AppService#getHello:', appService.getHello());` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 12,
-              "column": 3,
-              "message": "`const myDynamicProviderValue = app` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 15,
-              "column": 3,
-              "message": "`console.log('MyDynamicProvider:', myDynamicProviderValue);` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 17,
-              "column": 3,
-              "message": "`return app.close();` is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 1,
+          "matched": 1
+        },
+        "nestUltrafast": "3ba303741d9b11aa5406d2a32cff0cd7c2b7d59e",
+        "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "matches",
         "diagnostics": {
-          "count": 6,
-          "codes": [
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 6,
-              "column": 3,
-              "message": "`const app = await NestFactory.createApplicationContext(Ap...` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 8,
-              "column": 3,
-              "message": "`const appService = app.get(AppService);` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 9,
-              "column": 3,
-              "message": "`console.log('AppService#getHello:', appService.getHello());` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 12,
-              "column": 3,
-              "message": "`const myDynamicProviderValue = app` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 15,
-              "column": 3,
-              "message": "`console.log('MyDynamicProvider:', myDynamicProviderValue);` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 17,
-              "column": 3,
-              "message": "`return app.close();` is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "cases": {
+          "total": 1,
+          "matched": 1
+        },
+        "nestUltrafast": "3ba303741d9b11aa5406d2a32cff0cd7c2b7d59e",
+        "node": "v26.15.0"
       }
     },
     {
