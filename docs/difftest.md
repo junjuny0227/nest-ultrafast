@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 73 apps match in both modes (4879/4879 each, at
-`d20265c`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 76 apps match in both modes (4924/4924 each, at
+`47e89fe`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -178,7 +178,7 @@ M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (71/71), and the five of M12 (since 0.6.0), `stdlib-strings` (252/252), `stdlib-date`
 (317/317), `stdlib-collections` (387/387), `stdlib-arrays` (670/670) and `stdlib-node`
-(895/895), and the six of M13 (since 0.7.0), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
+(909/909, 14 of them since M20), and the six of M13 (since 0.7.0), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
 (36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
@@ -192,7 +192,8 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `throttler` (46/46), `throttler-named` (19/19), `throttler-guard` (16/16) and `schedule`
 (17/17), and M18's `params-uuid` (9/9; M18 also added cases to `params`, `exceptions`,
 `pipeline` and `providers`, and moved four from `params-custom`), and the three of M17b,
-`timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3).
+`timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
+M20 (on `main`), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
@@ -714,11 +715,13 @@ it has cached.
   and indents (70) and `JSON.parse` (43). In-place sorts of 2 to 7 elements use consistent
   comparators without call logs, or `toSorted`, because Node 22 and 24 call the comparator
   there with other pairs than Node 26 ([known differences](diagnostics.md#known-differences)).
-- `difftest/apps/stdlib-node`: **895/895 matched**. `createHash`/`createHmac` with every
+- `difftest/apps/stdlib-node`: **909/909 matched**. `createHash`/`createHmac` with every
   supported algorithm and encoding, `Buffer.from`/`toString` in every encoding (malformed
   base64 and hex, lone surrogates), `Buffer` reads, JSON and printing, `node:path`, `URL`
   getters and `TypeError: Invalid URL`, `URLSearchParams` and `url.searchParams`,
-  `Promise.allSettled`/`race`, `process.cwd()`. Random output (`randomBytes`,
+  `Promise.allSettled`/`race`, `process.cwd()`, and since M20 `fs.readFileSync()` (a
+  `Buffer` and each encoding, invalid UTF-8, a path relative to the working directory, a
+  missing file and a directory as Nest's 500, a name with `..`) with `__dirname`. Random output (`randomBytes`,
   `randomUUID`) is compared by its shape with per-case masks. The cases use no URL that
   Node 22's URL parser (ada 2.9) reads differently.
 
@@ -990,6 +993,54 @@ The M17b apps (since 0.14.0), also under Node.js 22.24.0 in both modes:
   `getNextDateFrom()` around DST changes as 4.4.2 answers (New York and Sydney, both
   directions, a half hour, daily jobs in four southern and northern zones) and a
   `CronJob.from()` job started, ticking and frozen by `stop()`.
+
+The M20 apps (on `main`, to be released in 0.16.0), each case an `sse` case (see
+[Adding cases](#adding-cases)) unless it says otherwise:
+
+- `difftest/apps/sse` (no `package.json` of its own): **21/21 matched**. `@Sse()` routes:
+  `interval(150)` through `take(4)` and `map` (the head in order, the first `\n`, the ids,
+  JSON data, the end); every `MessageEvent` field (string and JSON data, `event:`, an id
+  and a type with CR or LF taken out, `retry:`, multi-line data split at `\r\n`, `\r` and
+  `\n`, comments, a comment with data, `data: null`, an empty `type`, an explicit id that
+  does not use up the counter, arrays, non-ASCII text); `from(array)` through `filter` and
+  `map` with their indexes; `EMPTY`; `take(0)`; `timer(200)`; `tap`, `filter` and `map` in
+  order; errors after the headers (an HttpException's message, a plain `Error`'s
+  `Internal server error`, an object response) and before them (the exception filter's 400
+  and 404); a second value failing while the first is written; `@Header()` and
+  `@HttpCode(201)` (the route's headers before Nest's, `Cache-Control` replaced in its
+  place); an async handler; one object emitted twice (two ids);
+  a client that leaves after 500 ms and a later case showing the interval stopped then;
+  three clients at once, each with its own ids; HEAD; POST (no route of `@Sse()`).
+- `difftest/apps/sse-values` (no `package.json` of its own): **4/4 matched**. Values
+  that are no `MessageEvent` (strings, numbers, booleans) and `data` that is no string,
+  and errors after the headers: a plain `Error`, a `TypeError`, an `HttpException` with a
+  list of messages. `difftest/logs.mjs` compares `RouterResponseController`'s `ERROR`
+  lines of the same app (a scenario of its own). Left out below `@nestjs/core` 12.1.3 by
+  the drift job (`LEFT_OUT`): there a number or boolean as data stalls Nest's stream.
+- `difftest/apps/sample-28-sse` (its own `package.json`): **6/6 matched**. nestjs/nest's
+  `28-sse` unchanged but `app.listen(process.env.PORT ?? 3000)` and `node` in
+  tsconfig.json's `types` (the workspace's @types/node 24; the sample's 26.x path
+  declarations are checked by `crates/nest-ultrafast-cli/tests/node_files.rs`): `GET /`
+  (the `index.html` that `nest-cli.json`'s assets copy to `dist/`, which the difftest
+  build copies too) and its HEAD, `/sse` for 3.4 s in 250 ms buckets (an event every
+  second), a client that leaves after 1.5 s, two clients at once, a 404.
+  `difftest/shutdown.mjs` also sends this sample `SIGTERM` while a client reads `/sse`
+  (`forceCloseConnections: true`): the process ends at once in both, the client got its
+  event and the connection closed without the chunked body's end.
+
+`sse` and `sse-values` also match at six `@nestjs/core`/`common`/`platform-express`
+releases (12.0.1 with common 12.0.0, 12.1.2, 12.1.3, 12.2.0, 12.5.0 and 12.7.6, express
+5.2.1 below 12.2.0) in both modes, `sse-values` from 12.1.3 on, through the release
+switches S1 (`sseMessageCopy`) and S2 (`sseErrorEvent`).
+
+**Negative controls (M20).** With each write sent as its own chunk (no merging of what
+Node corks until the next tick), `sse` gave 14/21 (the synchronous `of()` and `from()`
+streams, `tap`, an error after the first event, `@Header()`, the async handler and the
+object emitted twice: chunk boundaries); with the subscription kept open when the client
+leaves, 20/21 (`... has stopped the interval`: the ticks went on). Header-name case is
+not something the transcripts can catch: names are compared case-insensitively, and the
+binary's HTTP layer writes them in title case
+([Known differences](diagnostics.md#known-differences)).
 
 **Negative controls (M16).** With the zone's `exit(1)` replaced by a rethrow, `zone-abort`
 gave 3/7 startup scenarios (the handler ran, status 3); without the flush, `zone-abort` and
@@ -1641,6 +1692,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `stdout`  | no       | `true`: also compare what each server printed to stdout while the case ran ([above](#normalization)) |
 | `mask`    | no       | `{ "body": [[regex, replacement], ...], "headers": { name: [...] } }`, replaced in both responses before comparing; only for values that differ on every run ([above](#masks-for-random-values)) |
 | `jwt`     | no       | `{ "secret": "..." }`: the answer holds JSON Web Tokens signed with this secret, compared by the [JWT rule](#json-web-tokens) instead of byte for byte |
+| `sse`     | no       | `{ "ms": n, "closeAfterMs": m, "bucketMs": b }` (M20): read an event stream over a raw socket for n ms (closing it after m ms, as a client that goes away) and compare a transcript: the head line by line in order (names lower-cased, `Date`'s value left out), then each chunk of the chunked body with the b-ms bucket (default 100) of its arrival, and `end`. Chunk sizes are compared as numbers (hyper writes upper-case hexadecimal, Node lower case) |
 
 A case does not state the expected response. The oracle produces it on every run.
 

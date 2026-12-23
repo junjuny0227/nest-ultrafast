@@ -934,6 +934,54 @@ error[NU0004]: `t` is read by a function made while its own declaration is compu
 (`this expression is not supported yet`, `this promise must be awaited or returned here`):
 fire-and-forget promises need Node's unhandled-rejection crash, a candidate for M17c.
 
+### Server-sent events (M20)
+
+On `main`, to be released in 0.16.0. An `@Sse(path)` handler may return, or resolve to, an
+Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`
+or `EMPTY`, through `.pipe(...)` with `map(callback)`, `filter(callback)`, `take(count)`
+and `tap(callback)` (`handler.mjs` `rxSource`/`rxOperator`; Nest's stream:
+[architecture.md](architecture.md#server-sent-events-m20)). Each other form is a located
+diagnostic carrying the help ``an `@Sse()` handler returns an Observable of RxJS built
+from ...``: another RxJS function or operator (NU0004 at its name), a scheduler or a
+second argument of `interval()`/`timer()`, `timer()` of a `Date`, `from()` of anything but
+an array (a promise, an iterable, a string), a spread argument of `of()`, and an
+Observable kept in a variable, passed or used anywhere but as the value of the handler's
+own `return` (NU0004); the options of `@Sse()` (NU0001: `maxPendingDataLength` acts only
+on a client that stops reading, a [known difference](#known-differences)); `@Res()` on an
+`@Sse()` route (NU0003); and interceptors on one, of the method, the controller or the
+application (NU0001: Nest wraps the handler's Observable in the chain's, which the
+one-value interceptor model does not hold). An `intercept()` keeps `map` and `tap` only.
+From `crates/nest-ultrafast-cli/tests/sse.rs` (each line carries the help above):
+
+```
+error[NU0001]: the options of `@Sse()` are not supported yet
+  --> src/app.module.ts:14:13
+error[NU0004]: only the RxJS operators `map(callback)`, `filter(callback)`, `take(count)` and `tap(callback)` are supported in an `@Sse()` handler yet
+  --> src/app.module.ts:17:60
+error[NU0004]: `interval()` takes one number of milliseconds here
+  --> src/app.module.ts:19:55
+error[NU0004]: `timer()` takes one number of milliseconds here
+  --> src/app.module.ts:21:48
+error[NU0004]: `from()` takes one array here
+  --> src/app.module.ts:23:47
+error[NU0004]: a spread argument of `of()` is not supported yet
+  --> src/app.module.ts:25:75
+error[NU0004]: an Observable is supported here only as the value the `@Sse()` handler returns
+  --> src/app.module.ts:27:50
+error[NU0003]: `@Res()` on an `@Sse()` route is not supported yet
+  --> src/app.module.ts:29:5
+error[NU0001]: an `@Sse()` route with `@UseInterceptors()` is not supported yet
+  --> src/app.module.ts:30:3
+```
+
+The same test file checks that the supported forms pass, that an interceptor of the
+controller (``an `@Sse()` route of a controller with `@UseInterceptors()` is not supported
+yet``, at each `@Sse()` route) and a global one (``an `@Sse()` route with a global
+interceptor is not supported yet``) are refused, and that `take()` stays refused in an
+`intercept()`. Negative control: with `collect.mjs` and `handler.mjs` of `bbd3bc7`
+(before the `@Sse()` work) three of the four fail; the fourth guards a refusal that
+predates M20.
+
 ### Top-level code of files other than the entry file
 
 Since 0.15.0. Node runs every top-level statement of every file it
@@ -1697,7 +1745,7 @@ option by option ([architecture.md](architecture.md#options-of-nestfactorycreate
 `nest new` writes it), and Nest's options given with Nest's default value, which
 change nothing: `autoFlushLogs: true`, `bodyParser: true`, `forceCloseConnections:
 false`, `preview: false`, `rawBody: false`, `return503OnClosing: false`, `snapshot:
-false` (in 0.2.1 also `abortOnError: true`, `bufferLogs: false` and `cors: false`, which
+false` (since M20 `forceCloseConnections` takes either value; in 0.2.1 also `abortOnError: true`, `bufferLogs: false` and `cors: false`, which
 take either value since 0.3.0, as do `logger` and `cors`, above). Every other option or
 value is a diagnostic at the option. The fixture
 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` gives:
@@ -1721,8 +1769,7 @@ carries the help ``` `NestFactory.create(AppModule, options)` supports `instrume
 ObserveInstrument` (@nestjs/observe), `abortOnError`, `bodyParser`, `bufferLogs` and
 `rawBody` (`true` or `false`), `logger` (an array of log levels, `true` or `false`),
 `cors` (`true`, `false` or the options of `app.enableCors()`) and Nest's default values
-of ... ```. The other values of the defaulted options say why (`forceCloseConnections: true`:
-``busy connections always get to finish their response``; `autoFlushLogs: false`,
+of ... ```. The other values of the defaulted options say why (`autoFlushLogs: false`,
 `preview: true`, `return503OnClosing: true`, `snapshot: true` likewise), and so do
 `httpsOptions` (``the binary serves HTTP only``), `cookies`, `forceConsole`,
 `moduleIdGeneratorAlgorithm`, `routeConflictPolicy` and `routeResolutionStrategy`.
@@ -2410,6 +2457,8 @@ the probes and the `floor` job install instead:
 | `@nestjs/platform-express` 12.2.0 (M18) | that check skips an object body without a `statusCode` of its own under a status of 400 or more (`new HttpException({ ... }, 404)`) | yes | modelled (`objectBodyWarning`); 12.3.0's change of the same function (an `Error` body) is unreachable: no reply of the subset sends one |
 | `@nestjs/platform-express` 12.5.0 (F1, M18) | multer 2.2.0 to 2.4.0 (2.5.0 from 12.3.0) and Nest's wrapper of it (`multer.utils.js` and the interceptors changed at 12.0.4, 12.1.0, 12.1.1, 12.2.0, 12.3.0, 12.4.2 and 12.5.0) answer uploads with other messages and limits (`Unexpected field - bogus`; a file of exactly `fileSize` bytes is a 413) | yes (`multer`, `sample-29-file-upload`, `einvoice-nest`) | NU0010 at `FileInterceptor()`, `FilesInterceptor()`, `FileFieldsInterceptor()`, `AnyFilesInterceptor()`, `NoFilesInterceptor()`, `MulterModule.register()`/`registerAsync()` and `MulterModule` imported by itself (`FIXED_IN.multerUploads`; decision D1 of M18: no ports of older multer releases); `@UploadedFile()`/`@UploadedFiles()` alone stay accepted (Nest's code for them did not change, and only a refused interceptor fills them) |
 | `@nestjs/common` 12.5.0 (F2, M18) | `ParseFilePipe` and its validators run other code (`parse-file.pipe.js` 12.0.2 and 12.5.0, `file-type.validator.js` 12.1.3, 12.2.0 and 12.3.0), and `FileTypeValidator` detects with file-type 22.0.2 to 22.2.0 before 12.3.3 | yes | NU0010 at `ParseFilePipe`/`ParseFilePipeBuilder` (`FIXED_IN.parseFilePipe`; `fileTypeDetection`, 12.3.3, is subsumed) |
+| `@nestjs/core` 12.1.3 (S1, M20) | an event stream sends `Expire: 0` (not `Expires`), spreads the headers set before under the names as written, puts a missing id on the event object itself (one object emitted twice keeps its first id), serializes an object's `data` in the stream (a number or boolean `data` throws there and stalls the response), and ends an Observable that completes without an event as an empty response without the event-stream headers | yes (`difftest/apps/sse`, `sse-values`) | modelled (`sseMessageCopy`); the stalled response is refused at run time ([known differences](#known-differences)) |
+| `@nestjs/core` 12.2.0 (S2, M20) | the `error` event of an error after the headers carries `err.message` of any `Error` (else the value) and nothing is logged; from 12.2.0 an HttpException's message, else `Internal server error`, with `RouterResponseController`'s `ERROR` line (12.3.0 and 12.5.0 refined which errors count as HTTP errors, for shapes the subset cannot make) | yes | modelled (`sseErrorEvent`); `difftest/logs.mjs` compares the line |
 
 The rest of the 12.5.0 to 12.6.2 changes are microtask scheduling inside Nest's
 pipeline or features the subset refuses (versioning, `routeConflictPolicy`,
@@ -2429,9 +2478,9 @@ subset, or answer alike, area by area: versioning (`route-path-factory.js` 12.1.
 (`configure(consumer)` checked in four module shapes); exception filters, request scopes,
 `forwardRef`, lazy modules and dependency cycles (`injector.js` changed at nine releases)
 are refused, and static DI matched at 12.0.1 (`di`, `providers` apart from R11,
-`module-scope`, `wiring.mjs` 16/16); `@Sse`, `StreamableFile`, the other pipes, the
+`module-scope`, `wiring.mjs` 16/16); `StreamableFile`, the other pipes, the
 serializer's streaming bodies, the JSON logger options, host filtering and `RouterModule`
-(the only caller of common 12.0.2's `normalizePath`) are refused or unread; `ValidationPipe`'s
+(the only caller of common 12.0.2's `normalizePath`) are refused or unread (`@Sse`'s changes are S1 and S2 above, since M20); `ValidationPipe`'s
 other changes concern `exceptionFactory`, nested validation, binary values, sparse arrays
 or error lists over 1,000,000 characters; the body parsers' errors (12.3.0 to 12.5.0)
 answer alike (`express-settings`' 413 cases); and a second signal during shutdown (core
@@ -3655,8 +3704,10 @@ the source code does not show it:
   `Logger.error` of the error and its stack (since M19, on `main`; before, the binary's
   own line), the stack without V8's frames, and the shutdown goes on, as in Nest; an
   error whose text the binary does not reproduce keeps `nest-ultrafast:
-  X.onModuleDestroy() threw ...`. `NestFactory.create()`'s `forceCloseConnections` option
-  is not supported (NU0006), so busy connections always get to finish their response.
+  X.onModuleDestroy() threw ...`. With `NestFactory.create()`'s `forceCloseConnections:
+  true` (since M20, on `main`) every open connection is destroyed before the server
+  closes, as ExpressAdapter does; without it busy connections get to finish their
+  response, as in Node.
   `difftest/shutdown.mjs` compares the hook output and the end of the process.
 - **`app.close()` of a standalone application context runs its hooks when called** (M19,
   on `main`). Nest's `close()` awaits its own promises first, so in Node the first hook
@@ -4018,3 +4069,26 @@ the source code does not show it:
   always uses its bundled database, as Node does on a host that has the file.
   `tests/cron.rs` (`default_zone_is_icu_s`) compares only the names the host has a file for
   and prints how many it skipped (none on macOS).
+
+- **Event streams: header names, chunk sizes, a client that stops reading, pipelining,
+  HEAD before 12.2.0, data that stalls Nest** (M20, on `main`). Node writes the headers
+  set before an event stream's head under `getHeaders()`'s lower-case names
+  (`x-powered-by`), hyper every name in title case (`X-Powered-By`, the binary's
+  `title_case_headers`, as for every response); the chunked body's sizes are written in
+  upper-case hexadecimal by hyper (`1F`), lower case by Node (`1f`). Clients read both
+  alike; the difftest compares names case-insensitively and sizes as numbers. From `@nestjs/core` 12.2.0 Nest drops a
+  client whose unread events pass `maxPendingDataLength` with a `WARN` line, from 12.5.0
+  it yields every 1,024 writes and writes `: ` comments every 5 s to a socket Node has
+  paused, and from 12.7.0 a pipelined response's producer waits for its socket: the
+  binary keeps every event for a client that does not read and answers pipelined
+  requests in order. Before 12.2.0 Nest keeps a HEAD of an event stream open until the
+  Observable completes; the binary ends it once the head is out, as later releases do.
+  Before 12.1.3 a number or boolean as an event's `data` throws inside Nest's `SseStream`
+  and the response stays open, and at every release a `comment` that is no string throws
+  there: the binary ends the stream at that event with a `nest-ultrafast:` line
+  (`difftest/apps/sse-values` is left out below 12.1.3 by the drift job's floor run).
+
+- **A file `readFileSync()` cannot read** (M20, on `main`) is Nest's 500 in both; Nest's
+  `ExceptionsHandler` line shows Node's error (`ENOENT: no such file or directory, open
+  '...'` with `errno`, `code`, `syscall` and `path`), the binary's the operating system's
+  message (`Error: No such file or directory (os error 2) (reading ...)`).

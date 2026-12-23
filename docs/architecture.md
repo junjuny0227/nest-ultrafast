@@ -1035,6 +1035,72 @@ callback that touches a local**, which would have refused most of the 98 corpus 
 through the application's data or called as a property (`task.run()`), callbacks given as a
 name or a local function `const`, and `setTimeout` arguments after the delay.
 
+### Server-sent events (M20)
+
+Sample `28-sse` returns `interval(1000).pipe(map(...))` from an `@Sse()` route, and Nest
+streams what the Observable emits through `RouterResponseController.sse()` and its
+`SseStream`. RxJS is a package, so the rule was to reproduce a closed subset or refuse:
+the 17 `@Sse` sites of the real-app corpus (10 apps) use Subjects, `new Observable()` and
+`merge` that a subset would not reach, while the sample needs `interval` and `map`. The
+subset is what the sample uses plus what is cheap on the same machinery: `interval(ms)`,
+`timer(ms)`, `of(...values)`, `from(array)` and `EMPTY`, through `map`, `filter`, `take`
+and `tap`.
+
+*Build side.* `collect.mjs` reads `@Sse(path)` as a GET route marked `sse` (IR `Route.sse`,
+LIR `ResponseMode::Sse`); its handler compiles with `returnsObservable`, so the value of
+its top-level `return` may be an Observable, and `handler.mjs` `rxSource` reads the RxJS
+sources into IR `rxSource` (LIR `Op::RxSource`); `rxOperator` takes `filter` and `take`
+too where the function is an `@Sse()` handler (`Op::RxPipe` pops one count per `take`;
+an operator's closure is optional in the LIR for that). An `intercept()` keeps `map` and
+`tap` only, as its Observable emits one value. Interceptors on an `@Sse()` route are
+refused: Nest wraps the handler's Observable in the chain's, which the one-value model of
+the interceptors cannot hold.
+
+*Run side.* `js/rx.rs` gains `Stream`, a cold source with its operators, subscribed only by
+`sse.rs`: `of`/`from` emit while subscribing, `interval`/`timer` run on one M17b timer per
+subscription (`timers::callback`), `take(n)` completes after its n-th value and `take(0)`
+subscribes nothing, and closing the subscription clears the timer. `pipeline.rs` passes a
+`Stream` through where it would take `lastValueFrom` of an interceptor's Observable.
+`dispatch.rs` hands an `@Sse()` route's settled result to `sse::start`, which follows
+Nest's code path by path: subscribe, then a 0 ms timer that commits the headers; the
+headers (`writeHead` of `getHeaders()` under their lower-case names, which hyper's
+`title_case_headers` writes in title case on the wire, with Nest's six over
+them, then Node's `Date` and `Transfer-Encoding`), the first `\n`; `concatMapWrites` with
+the message on a copy; `catchError` (the exception filter's reply before the headers, an
+`error` event and `RouterResponseController`'s log line after them); completion; HEAD;
+and the client's close (a watcher on the body channel: when hyper drops the body, the
+subscription closes). The server's body type became `Body` (`server.rs`): a full body, the
+event stream's chunks as an unbounded channel, or a HEAD response's nothing.
+
+*Chunks as Node sends them.* Node corks the socket at a write and uncorks it on the next
+tick, so what Nest writes in one stretch is one chunk: the first `\n` with a synchronous
+producer's first event, an `error` event with the event before it. `sse.rs` queues the
+bytes written since the first one and sends them from a microtask queued at that first
+write, ahead of the write's own continuation, as Node's tick queue runs the uncork before
+the write callback (the transcripts in `difftest/apps/sse` agree chunk for chunk at
+12.6.3 and at six releases from 12.0.1 to 12.7.6).
+
+*Releases.* The event stream changed in `@nestjs/core` 12.0.2, 12.1.3, 12.2.0, 12.3.0,
+12.3.3, 12.4.0, 12.5.0, 12.7.0 and 12.7.4. Over HTTP/1.1 with a client that reads, two
+groups are visible and follow the installed release: S1 `sseMessageCopy` (12.1.3:
+`Expires` against `Expire`, JSON of `data` in Nest's `map()`, an id put on a copy, the
+headers of a producer that completes without an event) and S2 `sseErrorEvent` (12.2.0:
+the `error` event's data and the log line); 12.5.0's status text for an HttpException
+that wraps an `Error` is in `sse.rs` but out of reach (`new UnauthorizedException(new
+Error())` is not translated). The rest (HTTP/2, backpressure with `maxPendingDataLength`,
+the paused-socket probe, a pipelined response's producer waiting for its socket, the
+`finish` watcher) needs a client that stops reading or pipelines, and is a known
+difference ([diagnostics.md](diagnostics.md#known-differences)).
+
+Rejected: **a general RxJS port** (Subjects, `new Observable()` with teardown functions,
+higher-order operators, schedulers): what the real apps' `@Sse` sites use is that, but
+none of the ten apps reaches its `@Sse` handler today, and the sample needs none of it;
+**writing the HTTP/1.1 response by hand** for event streams so that chunk sizes come out in
+lower-case hexadecimal like Node's: hyper writes them in upper case, which every HTTP/1.1
+client reads alike, and a second HTTP writer would be a large separate piece;
+**`sse.rs` without a microtask for the uncork** (a chunk per write): the transcripts showed
+Node's merged chunks.
+
 ## The language subset (M10)
 
 M10 widened what a method body, a parameter, a class and a module may hold, from what the 7
@@ -2517,10 +2583,13 @@ dropped:
   the registry's `factories`); an instrument without `ObserveModule` imported is
   accepted, because real Nest then shows nothing either (measured);
 - an option given with Nest 12's default value changes nothing and is accepted:
-  `autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`,
-  `return503OnClosing: false` and `snapshot: false` (checked in `@nestjs/core`: e.g.
-  `autoFlushLogs ?? true`); since M15 `bodyParser` and `rawBody` take either value
-  ([Express's layer](#expresss-layer-m15));
+  `autoFlushLogs: true`, `preview: false`, `return503OnClosing: false` and
+  `snapshot: false` (checked in `@nestjs/core`: e.g. `autoFlushLogs ?? true`); since M15
+  `bodyParser` and `rawBody` take either value ([Express's layer](#expresss-layer-m15)),
+  and since M20 `forceCloseConnections`: with `true`, the server aborts every open
+  connection after the destroy and before-shutdown hooks and before it stops accepting
+  (`server.rs`), as ExpressAdapter's `closeOpenConnections()` destroys the sockets before
+  `server.close()`, the same in every 12.x release;
 - `abortOnError` as a literal `true` or `false` (since M16 b1 each with Nest's
   `ExceptionsZone`: `true` logs, flushes and exits 1 without the `.catch()` handler,
   `false` rethrows to the application; see the ExceptionsZone bullet above), `bufferLogs`
@@ -2730,7 +2799,8 @@ with what differs and how it is proven, is in
 `@nestjs/core`: each switch of `MODELLED_IN` (`prefixNotFound`, `excludedNotFound`,
 `builtinErrorCode`, `uuidV3Variant`, `uuidAll`, `consoleLogger1211`, `loggerArgs`,
 `stripFalsyConstructor`, `express53`, `propertyHierarchy`, `flushOnInitFailure`,
-`listenFlush`, `filterErrorCode`, `jsonContentType`, `objectBodyWarning`) is `true` when
+`listenFlush`, `filterErrorCode`, `jsonContentType`, `objectBodyWarning`, and M20's
+`sseMessageCopy` and `sseErrorEvent`) is `true` when
 every package it names is installed at its fixing release or later, `@nestjs/common` and
 `@nestjs/platform-express` resolved from `@nestjs/core` and express from the adapter, as
 Nest loads them. It travels as IR `program.bootstrap.releases` (IR 31) and LIR

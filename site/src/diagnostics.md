@@ -176,6 +176,27 @@ error[NU0004]: `@Combo()` is not supported yet: Node calls this decorator when `
   --> src/handlers.ts:18:1
 ```
 
+**Server-sent events** (M20, on `main`, to be released in 0.16.0). An `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, piped through `map`, `filter`, `take` and `tap` ([features](./features#sse)). Each other form is a diagnostic where it is written: another RxJS function or operator, a scheduler or a second argument of `interval()`/`timer()`, `timer()` of a `Date`, `from()` of anything but an array, a spread argument, and an Observable kept in a variable or used anywhere but as the handler's return value (NU0004); the options of `@Sse()` (`maxPendingDataLength`, which acts only on a client that stops reading) and interceptors on an `@Sse()` route, of the method, the controller or the application (NU0001); `@Res()` on one (NU0003). From `crates/nest-ultrafast-cli/tests/sse.rs`. Each carries the same help, shown here once:
+
+```txt
+error[NU0001]: the options of `@Sse()` are not supported yet
+  --> src/app.module.ts:14:13
+   = help: an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`
+error[NU0004]: only the RxJS operators `map(callback)`, `filter(callback)`, `take(count)` and `tap(callback)` are supported in an `@Sse()` handler yet
+  --> src/app.module.ts:17:60
+error[NU0004]: `interval()` takes one number of milliseconds here
+  --> src/app.module.ts:19:55
+error[NU0004]: `from()` takes one array here
+  --> src/app.module.ts:23:47
+error[NU0004]: an Observable is supported here only as the value the `@Sse()` handler returns
+  --> src/app.module.ts:27:50
+error[NU0003]: `@Res()` on an `@Sse()` route is not supported yet
+  --> src/app.module.ts:29:5
+error[NU0001]: an `@Sse()` route with `@UseInterceptors()` is not supported yet
+  --> src/app.module.ts:30:3
+```
+
+
 ## NU0005: unsupported module metadata or provider {#nu0005}
 
 Modules are `@Module()` classes with `imports`, `providers`, `controllers` and `exports`; providers are `@Injectable()` classes, `APP_*` enhancers or custom providers; imports are modules or dynamic modules of the application (see [Modules](./overview/modules)).
@@ -302,7 +323,7 @@ error[NU0006]: `app.select(LOOSE)` selects a dynamic module that no module of th
 
 Also diagnosed: the HTTP options, `instrument` and `forceConsole` of `createApplicationContext()`, a second context, module metadata or a package's module as the root, options of `get()` not written in place, `{ strict: true }` where the build cannot tell which context it runs on, `get()` of a string token whose provider is a class or an alias, `useLogger()`, `flushLogs()` and `close()` on a selected context, a `close()` whose promise is kept or read, and `init()`/`close()` through a value typed `INestApplicationContext` that is the HTTP application.
 
-`NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, since M15 `bodyParser` and `rawBody` with either value, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` (at `4582fe2`):
+`NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, since M15 `bodyParser` and `rawBody` and since M20 `forceCloseConnections` with either value, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` (at `4582fe2`):
 
 ```txt
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument

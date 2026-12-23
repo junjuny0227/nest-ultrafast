@@ -140,6 +140,11 @@ Since then, `18-context` alone was run again (`node corpus/run.mjs --app 18-cont
 `3ba3037`, Node.js 26.15.0, M19 on `main`): `matches`, 1/1, in both modes, with
 `cases/18-context.json` (`"exits": true`, the sample unchanged), so `results.json` now
 records 9/39 build, 7 match. The full corpus was not run again: it binds port 3000.
+Then `28-sse` alone (`node corpus/run.mjs --app 28-sse` at `f81c1ab`, Node.js 26.15.0, M20 on
+`main`): `builds`, 0 diagnostics, in both modes (before: `unsupported`). It has no cases
+file, since it listens on the fixed port 3000; its sources, unchanged but the port, run as
+the difftest app `sample-28-sse` (6/6 in both modes). `results.json` records 10/39 build,
+7 match.
 
 What each app's cases cover (they are the same files in both modes):
 
@@ -324,9 +329,10 @@ would have to reimplement), or are they all in the application and Nest's core?
 - **Application and Nest core only, 3 apps, not small:** `09-babel-example` is built with
   Babel and has no `tsconfig.json` (the frontend reads TypeScript projects);
   `18-context` was a standalone application context (`createApplicationContext`,
-  `app.get()`, no HTTP server; supported and matching since M19, on `main`); `28-sse` needs
-  `NestFactory.create()` options (`forceCloseConnections`), a server-sent-event stream
-  over RxJS `interval()`, `@Res()` and a `readFileSync` of its HTML page.
+  `app.get()`, no HTTP server; supported and matching since M19, on `main`); `28-sse`
+  needed `NestFactory.create()` options (`forceCloseConnections`), a server-sent-event
+  stream over RxJS `interval()`, `@Res()` and a `readFileSync` of its HTML page (it
+  builds since M20, on `main`).
 
 ## Dependency injection blockers, measured before M4
 

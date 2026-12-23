@@ -57,14 +57,18 @@ checked by a default-deny rule
 `main`, to be released in 0.16.0: M19, standalone application contexts
 (`NestFactory.createApplicationContext()` with `get()`, `select()`, `close()` and the
 lifecycle hooks), so the official sample `18-context` runs like Nest
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m19)).
+([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m19)), and M20,
+server-sent events (`@Sse()` with RxJS `interval`, `timer`, `of`, `from` and `EMPTY` through
+`map`, `filter`, `take` and `tap`, Nest's event stream byte for byte at every 12.x release), so
+the official sample `28-sse` streams like Nest
+([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m20)).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
 there is never a fallback to a partial or approximate binary. The idea comes from
 [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for Spring Boot.
 
-**Status: pre-alpha; not for production use.** 13 of the 39 nestjs/nest sample apps pass
+**Status: pre-alpha; not for production use.** 14 of the 39 nestjs/nest sample apps pass
 `check`, and 0 of 42 real applications from GitHub build yet (Compatibility, below).
 
 ## What is this?
@@ -218,11 +222,11 @@ listed fails the build with a located diagnostic.
 
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-**13 pass `check`** at `82e1cab` (M19, on `main`; 12 at `d20265c`, M17b): 8 since M5, `11-swagger` and
+**14 pass `check`** at `47e89fe` (M20, on `main`; 13 at `82e1cab`, M19; 12 at `d20265c`, M17b): 8 since M5, `11-swagger` and
 `19-auth-jwt` since M16 (0.10.0), `29-file-upload` since M16b (0.11.0), `27-scheduling`
-since M17 (0.12.0), and `18-context` since M19. The sample corpus itself (`corpus/results.json`)
-was not run again for M16 to M19 but for `18-context`, so it records 9/39 build, 7 match, in
-both modes; the other newer four run as difftest apps.
+since M17 (0.12.0), `18-context` since M19 and `28-sse` since M20. The sample corpus itself (`corpus/results.json`)
+was not run again for M16 to M20 but for `18-context` and `28-sse`, so it records 10/39 build, 7 match, in
+both modes; the other newer five run as difftest apps.
 
 | Sample | Status (engine and native) | Cases |
 | --- | --- | ---: |
@@ -232,7 +236,8 @@ both modes; the other newer four run as difftest apps.
 | `11-swagger`, `19-auth-jwt`, `29-file-upload` | match as difftest apps `sample-*` | 22/22, 24/24, 20/20 |
 | `27-scheduling` (no routes) | matches by the lines its jobs write (`difftest/schedule.mjs`) | 1/1 scenario |
 | `18-context` (no HTTP server; M19, on `main`) | matches (corpus, the whole run compared) | 1/1 run |
-| the other 26 | stop at `check` with located diagnostics, none crashes | - |
+| `28-sse` (server-sent events on port 3000; M20, on `main`) | builds (corpus); matches as difftest app `sample-28-sse` | 6/6 |
+| the other 25 | stop at `check` with located diagnostics, none crashes | - |
 
 Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-corpus).
 
@@ -345,13 +350,13 @@ Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ul
 
 ### Differential test
 
-**73** apps written for it (the default `nest new` app and three official samples among
-them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4879/4879** cases (the
+**76** apps written for it (the default `nest new` app and four official samples among
+them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4924/4924** cases (the
 database apps also on every statement and the tables afterwards), **93/93** startup
-scenarios (108/108 at `82e1cab` with M19's standalone contexts, on `main`), **16/16** wiring errors, **3/3** shutdown signals, **6/6** Observe log checks,
-**11/11** application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
-`--native`, at `20e0c32` (M17b; macOS arm64, Node.js 26.15.0); `cargo test --workspace` runs
-**582** tests (at `af8ffbf`; 595 at `82e1cab`). CI runs all of it on every push, plus an npm install without Rust (Linux,
+scenarios (108/108 at `82e1cab` with M19's standalone contexts, on `main`), **16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks,
+**12/12** application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
+`--native`, at `47e89fe` (M20, on `main`; macOS arm64, Node.js 26.15.0; 73 apps, 4879/4879 at `20e0c32`, M17b); `cargo test --workspace` runs
+**607** tests (at `47e89fe`; 582 at `af8ffbf`, 595 at `82e1cab`). CI runs all of it on every push, plus an npm install without Rust (Linux,
 macOS), the Docker example, a fresh `nest new` app daily, and a daily drift workflow with
 its `floor` job (since M18 Nest core 12.0.1, which runs 12.0.0's JavaScript, common 12.0.0,
 express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
@@ -374,14 +379,15 @@ express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/thr
 | M17b | 0.14.0 | jobs made at run time (the app's own `cron` 4.4.0, 4.4.1 or 4.4.2, `addCronJob()`, luxon `DateTime` values), `@Cron()` arguments from `process.env`, Node's timer globals with closures and `Timeout` values |
 | Load-time code | 0.15.0 | the code Node runs when a file loads that the binary did not run, refused with located diagnostics: dotenv and its relatives outside `ConfigModule.forRoot()` (`NU0006`), top-level statements of files other than the entry file, module values and static fields and blocks computed only for their effect, the application's decorators with an effect or whose result replaces the target (`NU0004`), by a default-deny check |
 | M19 | 0.16.0 (on `main`) | standalone application contexts: `NestFactory.createApplicationContext()`, `get()`, `select()`, `resolve()`, `close()`, the lifecycle hooks; sample `18-context` |
+| M20 | 0.16.0 (on `main`) | server-sent events: `@Sse()` with RxJS `interval`, `timer`, `of`, `from`, `EMPTY`, `map`, `filter`, `take`, `tap`, Nest's event stream at every 12.x release; `forceCloseConnections: true`, `fs.readFileSync()`, `__dirname` and `import.meta.url`; sample `28-sse` |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
-official samples (13 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
+official samples (14 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
 the timer globals, which share one mechanism, and left fire-and-forget promises (`void p`) to
 a later M17c. The engine-js go/no-go spike (2026-12-24) came out no-go
 ([docs/design/engine-js-spike.md](docs/design/engine-js-spike.md)); M19 (on `main`) then made
-the sample `18-context`, a standalone application context, run like Nest; M17c and the sample
-`28-sse` are the candidates next. Since 0.15.0, dotenv and its relatives
+the sample `18-context`, a standalone application context, run like Nest, and M20 (on `main`)
+the sample `28-sse`, server-sent events; M17c is the candidate next. Since 0.15.0, dotenv and its relatives
 outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
 found, and so is the top-level code of files other than the entry file that the binary does not
 run (`NU0004`: statements, unread values with an effect, top-level `await`, static

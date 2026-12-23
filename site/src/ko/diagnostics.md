@@ -176,6 +176,28 @@ error[NU0004]: `@Combo()` is not supported yet: Node calls this decorator when `
   --> src/handlers.ts:18:1
 ```
 
+**Server-sent events**(M20, `main`에 있음, 0.16.0으로 배포 예정). `@Sse()` 핸들러는 RxJS의 `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`, `EMPTY`로 만들고 `map`, `filter`, `take`, `tap`을 붙인 Observable을 반환합니다([기능](./features#sse)). 그 밖의 형태는 쓴 위치의 진단입니다. 다른 RxJS 함수나 연산자, 스케줄러나 `interval()`/`timer()`의 두 번째 인수, `Date`를 받는 `timer()`, 배열이 아닌 것의 `from()`, 펼침 인수, 변수에 담거나 핸들러의 반환값이 아닌 곳에 쓴 Observable(NU0004); `@Sse()`의 옵션(읽기를 멈춘 클라이언트에만 작동하는 `maxPendingDataLength`)과 `@Sse()` 라우트의 메서드, 컨트롤러, 애플리케이션 수준 인터셉터(NU0001); 그런 라우트의 `@Res()`(NU0003). `crates/nest-ultrafast-cli/tests/sse.rs`의 결과입니다.
+각각 같은 도움말이 붙습니다(여기서는 한 번만 보입니다).
+
+```txt
+error[NU0001]: the options of `@Sse()` are not supported yet
+  --> src/app.module.ts:14:13
+   = help: an `@Sse()` handler returns an Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)` or `EMPTY`, optionally with `.pipe(...)` and the operators `map`, `filter`, `take` and `tap`
+error[NU0004]: only the RxJS operators `map(callback)`, `filter(callback)`, `take(count)` and `tap(callback)` are supported in an `@Sse()` handler yet
+  --> src/app.module.ts:17:60
+error[NU0004]: `interval()` takes one number of milliseconds here
+  --> src/app.module.ts:19:55
+error[NU0004]: `from()` takes one array here
+  --> src/app.module.ts:23:47
+error[NU0004]: an Observable is supported here only as the value the `@Sse()` handler returns
+  --> src/app.module.ts:27:50
+error[NU0003]: `@Res()` on an `@Sse()` route is not supported yet
+  --> src/app.module.ts:29:5
+error[NU0001]: an `@Sse()` route with `@UseInterceptors()` is not supported yet
+  --> src/app.module.ts:30:3
+```
+
+
 ## NU0005: 지원하지 않는 모듈 메타데이터나 프로바이더 {#nu0005}
 
 모듈은 `imports`, `providers`, `controllers`, `exports`를 가진 `@Module()` 클래스이고, 프로바이더는 `@Injectable()` 클래스, `APP_*` enhancer, 커스텀 프로바이더이며, imports는 모듈이나 애플리케이션의 동적 모듈입니다([모듈](./overview/modules) 참고).
@@ -303,7 +325,7 @@ error[NU0006]: `app.select(LOOSE)` selects a dynamic module that no module of th
 
 그 밖에도 진단합니다: `createApplicationContext()`의 HTTP 옵션, `instrument`, `forceConsole`, 두 번째 컨텍스트, 루트로 준 모듈 메타데이터나 패키지의 모듈, 그 자리에 쓰지 않은 `get()`의 옵션, 빌드가 어느 컨텍스트에서 실행되는지 알 수 없는 `{ strict: true }`, 프로바이더가 클래스나 별칭인 문자열 토큰의 `get()`, 선택된 컨텍스트에서의 `useLogger()`, `flushLogs()`, `close()`, promise를 보관하거나 읽는 `close()`, 그리고 HTTP 애플리케이션인데 `INestApplicationContext` 타입으로 받은 값을 통한 `init()`/`close()`.
 
-`NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, M15부터 어느 값이든 받는 `bodyParser`와 `rawBody`, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다(`4582fe2` 기준).
+`NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, M15부터 어느 값이든 받는 `bodyParser`와 `rawBody`, M20부터 어느 값이든 받는 `forceCloseConnections`, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다(`4582fe2` 기준).
 
 ```txt
 error[NU0006]: `ObserveModule` of @nestjs/observe is not an instrument
