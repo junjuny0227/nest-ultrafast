@@ -1112,7 +1112,31 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   package without types. The grammar is the walker's reading of the code, not a proof: where
   it takes a form as pure that is not, the code passes and the binary leaves its effect out,
   and the forms known to do so, with the rest of what the check does not see, are listed under
-  [known differences](#known-differences). Before, the
+  [known differences](#known-differences). Since `51807df` (the candidate's third
+  verification, at `b8cee81`, measured each of these passing `check` and differing in both
+  modes) "a value the computation made", which a write or a mutating built-in may change, is
+  narrower: `Object(x)` and `new Object(x)` only of nothing, a primitive or such a value
+  (they return an object `x` itself: `Object.assign(Object(shared), ..)` `` calls
+  `Object.assign()` ``), a typed array or `Buffer.from()` not of an `ArrayBuffer` (they share
+  its memory), a `let`, `var` or parameter only if nothing assigns it again (`let o = {}; o =
+  shared; o.a = 8` `` assigns `o.a` ``), and a write through a member of a local object only
+  when that member holds such a value too (`const o = { s: shared }; o.s.a = 7` and `this.s.a
+  = 12` in a constructor `@SetMetadata('k', new Cfg())` reaches `` assign `o.s.a` ``/`this.s.a`).
+  A callback typed `any` or `unknown` given to a built-in that calls it is followed like
+  any other (`const f: any = () => console.log('x'); [1].forEach(f)` `` calls `f()` of the
+  application (through `[1].forEach()`) ``); a built-in that may call a function later is an
+  effect when given one (`` passes a function to `randomBytes()`, which Node may call ``, also
+  `randomInt()`); `readFileSync()` passes only without options, with an encoding or the flags
+  `'r'`, `'rs'`, `'sr'` (`` calls `readFileSync()` with the flag `'w+'`, which can write the
+  file ``; a file descriptor: `` ... with what may be a file descriptor, whose position it
+  moves ``); `replace()`, `replaceAll()` and `match()` given a regular expression that is not a
+  literal without `y` `` ... with a regular expression whose `lastIndex` it may move ``; and the
+  statements of `namespace A.B { }` are checked at any depth. A decorator whose origin the
+  binary cannot resolve (`@(decorators.get('c')!)`, `@(list.at(0)!)`, `@registry.Handler()`
+  of `const registry = require('./registry')`) is not called a package's any more: `` Node
+  computes and applies this decorator when `K` is defined, which ..., and the binary cannot
+  tell where this decorator comes from (the application or a package), so it does not run it
+  ``. Before, the
   verification of the candidate at `0edc5d7` measured each of these passing `check` and
   differing in both modes: `const v = (shared.a *= 2)` (Node `{"a":2}`, the binary `{"a":1}`),
   `||=`, `??=` (`(process.env.MODE ??= 'patched')`: `"patched"` against `null`), `|=` in an
@@ -1147,11 +1171,11 @@ still takes as pure). None of
 the 39 nestjs/nest samples has such code (12 still pass `check`), and none of the difftest
 apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`, the static
 initializers and blocks (`cd47d1d`) one more, a static block in uhq-panel-os, and the
-built-ins, decorators and class definitions (`193ec39`) 104 more in 3 apps (81 of kan's method-wrapping `@McpResponse()`, 22 of scrape-dojo's registry `@Action()`, and a siftgate value whose `map()` calls the application's function), and the default-deny rule (`31fb6a2`) 34 more in 3 apps (31 of nest-admin's `@ApiResult()`, whose last decorator queues Swagger metadata from a microtask, 2 invoicerr `@Processor()` arguments that record a bad environment value, and a uhq-panel-os `@Module()` argument that writes a file); the frontend's output for
+built-ins, decorators and class definitions (`193ec39`) 104 more in 3 apps (81 of kan's method-wrapping `@McpResponse()`, 22 of scrape-dojo's registry `@Action()`, and a siftgate value whose `map()` calls the application's function), and the default-deny rule (`31fb6a2`) 34 more in 3 apps (31 of nest-admin's `@ApiResult()`, whose last decorator queues Swagger metadata from a microtask, 2 invoicerr `@Processor()` arguments that record a bad environment value, and a uhq-panel-os `@Module()` argument that writes a file), and closing the leaks the third verification found (`51807df`) none, every diagnostic the same; the frontend's output for
 the samples and the difftest apps did not change with any of them
 ([corpus/real/README.md](../corpus/real/README.md#results)). Tests: `crates/nest-ultrafast-cli/tests/module_statements.rs`. From that test's apps
 (at `22a6fca`, `cd47d1d` for the static field and block, `193ec39` for the next five,
-`31fb6a2` for the last four; help lines left out):
+`31fb6a2` for the next four, `51807df` for the last three; help lines left out):
 
 ```
 error[NU0004]: the `throw` statement at the top level of a file is not supported yet: Node runs it when its file loads, and the binary does not run the module-level statements of files other than the entry file yet
@@ -1184,6 +1208,12 @@ error[NU0004]: `@Combo()` is not supported yet: Node calls this decorator when `
   --> src/handlers.ts:18:1
 error[NU0004]: the `using` declaration of `res` at the top level of a file is not supported yet: Node calls its value's `[Symbol.dispose]()` when the file has loaded, and the binary does not run the module-level statements of files other than the entry file yet
   --> src/res.ts:2:1
+error[NU0004]: `r4` is not supported yet: Node computes it when its file loads, which assigns `o.s.a`, and the binary computes only the module-level values that translated code reads, which `r4` is not
+  --> src/leaks.ts:10:53
+error[NU0004]: `r9` is not supported yet: Node computes it when its file loads, which passes a function to `randomBytes()`, which Node may call, and the binary computes only the module-level values that translated code reads, which `r9` is not
+  --> src/leaks.ts:17:27
+error[NU0004]: `@(decs.get('c')!)` is not supported yet: Node computes and applies this decorator when `K1` is defined, which calls `decs.get('c')()` (the binary cannot tell that this has no effect), and the binary cannot tell where this decorator comes from (the application or a package), so it does not run it
+  --> src/decs.ts:7:1
 ```
 
 Also fixed with it: a shorthand property of a module-level `const` (`return { list }`) reads
@@ -3427,15 +3457,14 @@ the source code does not show it:
   default-deny rule, both listed here before: a pure built-in calling a function it was given
   as a value that the binary resolves (`list.forEach(console.log)`, `forEach(set.add, set)`),
   and the decorators and statics of a class that a function defines when load-time code calls
-  it. Not closed at `b8cee81`, found by the candidate's third verification (each passes
-  `check`, differs in both modes and can write `process.env`): `Object(x)` and `new Object(x)`
-  of an existing object taken as a new value (`Object.assign(Object(shared), { a: 5 })`); a
-  write through a property of a local object (`const o = { s: shared }; o.s.a = 7`, `this.s.a`
-  in a constructor); a `let` reassigned after its initializer (`let o = {}; o = shared; o.a =
-  8`); a callback typed `any` (`const f: any = () => console.log('x'); [1].forEach(f)`); a
-  built-in that calls a callback later (`randomBytes(4, cb)`, `randomInt(10, cb)`);
-  `readFileSync(p, { flag: 'w+' })`, which truncates the file; and the statements of a dotted
-  `namespace A.B { }`. Measured at
+  it. Closed since `51807df`, found by the candidate's third verification at `b8cee81`
+  ([above](#default-deny)): `Object(x)` of an existing object taken as a new value, a write
+  through a member of a local object, a reassigned `let`, a callback typed `any`, a built-in
+  that calls a callback later (`randomBytes(4, cb)`), `readFileSync()` with a writing flag
+  and a dotted `namespace A.B { }`. What the check is, then: a best-effort default-deny over
+  the application's own code, a reading of the source and not a run of it, so besides the
+  kinds above (a package's code, the implicit calls, a `throw`) any form its grammar takes as
+  pure by mistake passes too: the forms found so far are closed, and the kinds listed above stay open. Measured at
   `cd47d1d`, when a built-in still
   counted as a package's call, with a scratch scan in the frontend (the 21 corpus apps that
   reach their modules, twenty aside, whose frontend runs out of memory under the scan, the 77

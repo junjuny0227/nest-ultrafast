@@ -1111,8 +1111,12 @@ form becomes a refusal with a true message, visible and cheap to widen with a pr
 a silent difference. It is best-effort all the same: the grammar is the walker's reading of
 the code, and a wrong entry in it (a form taken as pure that is not, a value taken as made by
 the computation that is not) lets the code pass; the candidate's third verification found seven
-such forms at `b8cee81`, listed with the check's other limits under
-[known differences](diagnostics.md#known-differences). The
+such forms at `b8cee81` (`Object(x)` as a new value, a write through a local object's member,
+a reassigned `let`, a callback typed `any`, a built-in calling back later, `readFileSync()`
+with a writing flag, a dotted `namespace`), closed at `51807df` with an audit of every entry
+of `builtins.mjs` (function parameters, options that write, arguments it changes or iterates;
+the iterating and converting ones stay [known differences](diagnostics.md#known-differences),
+with the check's other limits). The
 cost was measured before committing it: the frontend's output for the 77 difftest app
 directories and the 39 samples stayed byte-identical, and the real-app corpus got 34 more refusals in 3 apps (11,444 → 11,478), each a true effect of a decorator or a
 package decorator's argument.
