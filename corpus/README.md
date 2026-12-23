@@ -48,7 +48,12 @@ For each app, `corpus/run.mjs`:
    `node dist/main.js`. A cases file is either an array of cases as in `difftest/cases`, or
    `{ "port": 3000, "cases": [...] }` for an app that listens on a fixed port (most samples
    call `app.listen(3000)`). With a port, the oracle runs alone and answers every case,
-   then the candidate does, on that port.
+   then the candidate does, on that port. Since M19 (on `main`), `{ "exits": true,
+   "cases": [...] }` is for an app that listens to nothing and ends by itself (a
+   standalone application context): each case is one run of each side with its `env`,
+   compared by `difftest/startup.mjs`'s `compareExits()` as that check compares its
+   `exits` scenarios (exit status, stdout, stderr without V8's frames, the application's
+   logger lines; Nest's own startup lines left out). It binds no port.
 
 It then writes `corpus/results.json` and prints, per mode, the counts per status, the
 diagnostic codes by the number of apps that hit them and a line like
@@ -130,6 +135,11 @@ changed in the diagnostics is [below](#what-m9-changed):
 | `08-webpack` | `builds` | `builds` |
 | `34-hmr-esm` | `builds` | `builds` |
 | the other 31 | `unsupported` | `unsupported`, the same diagnostics |
+
+Since then, `18-context` alone was run again (`node corpus/run.mjs --app 18-context` at
+`3ba3037`, Node.js 26.15.0, M19 on `main`): `matches`, 1/1, in both modes, with
+`cases/18-context.json` (`"exits": true`, the sample unchanged), so `results.json` now
+records 9/39 build, 7 match. The full corpus was not run again: it binds port 3000.
 
 What each app's cases cover (they are the same files in both modes):
 
@@ -313,8 +323,8 @@ would have to reimplement), or are they all in the application and Nest's core?
   (`39-file-storage`; its `@nestjs/config` use translates since M9).
 - **Application and Nest core only, 3 apps, not small:** `09-babel-example` is built with
   Babel and has no `tsconfig.json` (the frontend reads TypeScript projects);
-  `18-context` is a standalone application context (`createApplicationContext`,
-  `app.get()`, no HTTP server, so nothing for the difftest to compare); `28-sse` needs
+  `18-context` was a standalone application context (`createApplicationContext`,
+  `app.get()`, no HTTP server; supported and matching since M19, on `main`); `28-sse` needs
   `NestFactory.create()` options (`forceCloseConnections`), a server-sent-event stream
   over RxJS `interval()`, `@Res()` and a `readFileSync` of its HTML page.
 

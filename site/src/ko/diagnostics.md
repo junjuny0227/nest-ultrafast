@@ -260,6 +260,49 @@ error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files
   --> src/main.ts:1:1
 ```
 
+**독립 실행형 애플리케이션 컨텍스트**(M19, `main`에 있음, 0.16.0으로 배포 예정). `NestFactory.createApplicationContext()`를 `get()`, `select()`, `resolve()`, `init()`, `close()`, `useLogger()`, `flushLogs()`와 함께 지원합니다([기능](./features#standalone-context)). 바이너리가 재현하지 않는 것은 호출이나 옵션 자리의 `NU0006`이며, 저마다 이유가 붙습니다. 어느 모듈도 제공하지 않는 토큰이나 모듈 클래스는 컨텍스트에서는 빌드 오류가 아닙니다. Nest가 호출이 실행될 때 `UnknownElementException`이나 `UnknownModuleException`을 던지듯 바이너리도 그렇게 합니다(빌드가 `get()`을 해석하는 HTTP 애플리케이션에서는, 제공되지 않는 클래스가 여전히 위치가 표시된 [`NU0009`](#nu0009)입니다). probe 앱(`ctx.module.ts`에 동적 모듈의 `const`를 가져오는 `CtxModule`, `loose.module.ts`에 아무도 가져오지 않는 동적 모듈. 테스트 `standalone_context.rs`, `82e1cab`에서. help 줄은 생략):
+
+```ts [src/main.ts]
+import { NestFactory } from '@nestjs/core';
+import { CtxModule, CtxService } from './ctx.module';
+import { LOOSE, LooseModule } from './loose.module';
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(CtxModule);
+  app.get(CtxService, { each: true });
+  app.get(CtxService, { strict: Boolean(process.env.STRICT) });
+  app.get(CtxModule);
+  app.select(CtxModule, { abortOnError: false });
+  app.select(LooseModule.register());
+  app.select(LOOSE);
+  await app.select(CtxModule).init();
+  app.enableShutdownHooks();
+  await app.close();
+}
+bootstrap();
+```
+
+```txt
+error[NU0006]: `{ each: true }` of `app.get()` is not supported yet: Nest then returns every instance of the token, as an array
+  --> src/main.ts:7:25
+error[NU0006]: `strict` of `app.get()` must be `true` or `false` written here
+  --> src/main.ts:8:33
+error[NU0006]: `app.get(CtxModule)` of a module class is not supported: Nest returns the module's own instance, which nest-ultrafast does not make
+  --> src/main.ts:9:11
+error[NU0006]: the options of `app.select(module, options)` are not supported yet: `{ abortOnError }` there exists from @nestjs/core 12.3.0 on (before, Nest ignores it) and wraps the selected context in its own `ExceptionsZone`
+  --> src/main.ts:10:25
+error[NU0006]: `app.select()` takes a module class or the `const` holding a dynamic module the modules import (`imports: [dynamicModule]`) here: Nest finds a dynamic module by the object the `imports` hold, so one made in the call is never found
+  --> src/main.ts:11:14
+error[NU0006]: `init()` of a context `app.select()` returned is not supported yet: Nest's selected context is a context of its own (its `init()` runs the hooks again, its `useLogger()` flushes nothing); call it on the context `NestFactory.createApplicationContext()` returned
+  --> src/main.ts:13:9
+error[NU0006]: `app.enableShutdownHooks()` on a standalone application context is not supported yet: the binary listens for shutdown signals while an HTTP application serves
+  --> src/main.ts:14:3
+error[NU0006]: `app.select(LOOSE)` selects a dynamic module that no module of the application imports: Nest throws its `UnknownModuleException` there, naming the dynamic module's class, which nest-ultrafast does not work out
+  --> src/main.ts:12:3
+```
+
+그 밖에도 진단합니다: `createApplicationContext()`의 HTTP 옵션, `instrument`, `forceConsole`, 두 번째 컨텍스트, 루트로 준 모듈 메타데이터나 패키지의 모듈, 그 자리에 쓰지 않은 `get()`의 옵션, 빌드가 어느 컨텍스트에서 실행되는지 알 수 없는 `{ strict: true }`, 프로바이더가 클래스나 별칭인 문자열 토큰의 `get()`, 선택된 컨텍스트에서의 `useLogger()`, `flushLogs()`, `close()`, promise를 보관하거나 읽는 `close()`, 그리고 HTTP 애플리케이션인데 `INestApplicationContext` 타입으로 받은 값을 통한 `init()`/`close()`.
+
 `NestFactory.create(RootModule, options)`는 옵션을 하나씩 읽습니다. [`@nestjs/observe`](./packages#nestjs-observe)의 `instrument: ObserveInstrument`(`nest new`가 쓰는 형태), 위의 옵션들, M15부터 어느 값이든 받는 `bodyParser`와 `rawBody`, 그리고 Nest 기본값으로 준 Nest 옵션은 아무것도 바꾸지 않으므로 받아들입니다(`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). 그 밖의 옵션이나 값은 이유와 함께 그 옵션 위치의 진단이 됩니다. 테스트 픽스처 `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options`의 결과입니다(`4582fe2` 기준).
 
 ```txt

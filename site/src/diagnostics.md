@@ -259,6 +259,49 @@ error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files
   --> src/main.ts:1:1
 ```
 
+**Standalone application contexts** (M19, on `main`, to be released in 0.16.0). `NestFactory.createApplicationContext()` is supported with `get()`, `select()`, `resolve()`, `init()`, `close()`, `useLogger()` and `flushLogs()` ([features](./features#standalone-context)); what the binary does not reproduce is an `NU0006` at the call or the option, each with its reason. A token or a module class that no module provides is no build error on a context: Nest throws its `UnknownElementException` or `UnknownModuleException` when the call runs, and so does the binary (on the HTTP application, whose `get()` the build resolves, an unprovided class stays the located [`NU0009`](#nu0009)). A probe app (`ctx.module.ts` with `CtxModule` importing a dynamic module's `const`, `loose.module.ts` with a dynamic module nothing imports; the test `standalone_context.rs`, at `82e1cab`; help lines left out):
+
+```ts [src/main.ts]
+import { NestFactory } from '@nestjs/core';
+import { CtxModule, CtxService } from './ctx.module';
+import { LOOSE, LooseModule } from './loose.module';
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(CtxModule);
+  app.get(CtxService, { each: true });
+  app.get(CtxService, { strict: Boolean(process.env.STRICT) });
+  app.get(CtxModule);
+  app.select(CtxModule, { abortOnError: false });
+  app.select(LooseModule.register());
+  app.select(LOOSE);
+  await app.select(CtxModule).init();
+  app.enableShutdownHooks();
+  await app.close();
+}
+bootstrap();
+```
+
+```txt
+error[NU0006]: `{ each: true }` of `app.get()` is not supported yet: Nest then returns every instance of the token, as an array
+  --> src/main.ts:7:25
+error[NU0006]: `strict` of `app.get()` must be `true` or `false` written here
+  --> src/main.ts:8:33
+error[NU0006]: `app.get(CtxModule)` of a module class is not supported: Nest returns the module's own instance, which nest-ultrafast does not make
+  --> src/main.ts:9:11
+error[NU0006]: the options of `app.select(module, options)` are not supported yet: `{ abortOnError }` there exists from @nestjs/core 12.3.0 on (before, Nest ignores it) and wraps the selected context in its own `ExceptionsZone`
+  --> src/main.ts:10:25
+error[NU0006]: `app.select()` takes a module class or the `const` holding a dynamic module the modules import (`imports: [dynamicModule]`) here: Nest finds a dynamic module by the object the `imports` hold, so one made in the call is never found
+  --> src/main.ts:11:14
+error[NU0006]: `init()` of a context `app.select()` returned is not supported yet: Nest's selected context is a context of its own (its `init()` runs the hooks again, its `useLogger()` flushes nothing); call it on the context `NestFactory.createApplicationContext()` returned
+  --> src/main.ts:13:9
+error[NU0006]: `app.enableShutdownHooks()` on a standalone application context is not supported yet: the binary listens for shutdown signals while an HTTP application serves
+  --> src/main.ts:14:3
+error[NU0006]: `app.select(LOOSE)` selects a dynamic module that no module of the application imports: Nest throws its `UnknownModuleException` there, naming the dynamic module's class, which nest-ultrafast does not work out
+  --> src/main.ts:12:3
+```
+
+Also diagnosed: the HTTP options, `instrument` and `forceConsole` of `createApplicationContext()`, a second context, module metadata or a package's module as the root, options of `get()` not written in place, `{ strict: true }` where the build cannot tell which context it runs on, `get()` of a string token whose provider is a class or an alias, `useLogger()`, `flushLogs()` and `close()` on a selected context, a `close()` whose promise is kept or read, and `init()`/`close()` through a value typed `INestApplicationContext` that is the HTTP application.
+
 `NestFactory.create(RootModule, options)` reads its options one by one: `instrument: ObserveInstrument` of [`@nestjs/observe`](./packages#nestjs-observe) (as `nest new` writes it), the ones above, since M15 `bodyParser` and `rawBody` with either value, and Nest's options given with Nest's default value, which change nothing (`autoFlushLogs: true`, `forceCloseConnections: false`, `preview: false`, `return503OnClosing: false`, `snapshot: false`). Every other option or value is a diagnostic at the option, with its reason; from the test fixture `crates/nest-ultrafast-cli/tests/fixtures/unsupported-create-options` (at `4582fe2`):
 
 ```txt

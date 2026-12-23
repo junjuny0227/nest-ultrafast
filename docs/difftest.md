@@ -195,13 +195,14 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
-`schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs. M6 kept the list of engine-mode apps in
+`schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
+`sample-18-context`, `context` and `context-rethrow`, which only `startup.mjs` runs. M6 kept the list of engine-mode apps in
 `difftest/engine.json`; M7 removed it.)
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
 (below) take the same flags and match 16/16, 3/3, 6/6, 93/93, 11/11 and 9/9 in both modes
-(at `d20265c`). The wiring is checked before anything is lowered,
+(at `d20265c`; `startup.mjs` 108/108 at `82e1cab`, M19 on `main`). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -1141,7 +1142,7 @@ ignored and the mount path not stripped, and `tests/cookie_parser.rs` failing wi
 `run.mjs` starts each server and then only sends requests; what the bootstrap does
 before and right after it listens is checked by `node difftest/startup.mjs` (since
 0.3.0; `--native` for the native build, app names to run some, `--show` to print
-what each scenario wrote). Each of its **93 scenarios** starts real Nest
+what each scenario wrote). Each of its **108 scenarios** (93 before M19) starts real Nest
 (`node dist/main.js`) and the binary of a difftest app one after the other on the same
 port, with the scenario's variables, and compares:
 
@@ -1165,7 +1166,9 @@ port, with the scenario's variables, and compares:
   binary does not print ([known differences](diagnostics.md#known-differences)), are left
   out, and so are the V8 frames (`    at ` lines) that follow such an entry on stderr
   (since M11: Nest's `ExceptionHandler` entry of a start that fails while the instances
-  are created prints the error's stack; the binary has no JavaScript frames).
+  are created prints the error's stack; the binary has no JavaScript frames), since M19
+  every V8 frame on stderr (Nest's `Logger.error(reason, reason.stack)` of a shutdown
+  hook that threw prints the error with its frames and then its stack).
 
 A scenario may also name a line of the binary's own in `own`: it is not compared with
 Node, but the run fails unless the binary wrote it (the passport scenario with an empty
@@ -1213,6 +1216,22 @@ attached; a rejected `create()`: the handler runs, status 3). With the applicati
 prints is the application's output and is compared as written. **93/93 matched** in
 engine mode and with `--native` (at `a68bfa5`, macOS arm64, Node.js 26.15.0; the 22
 `zone-*` scenarios of M16's first slice and the 68 before them also under Node.js 22.24.0).
+
+Since M19 (on `main`), a scenario may say `exits`: the app is a standalone application
+context (`NestFactory.createApplicationContext()`) that listens to nothing and ends by
+itself, so the check waits for both exits and compares their status with the rest.
+`sample-18-context` 1 (the official sample, unchanged), `context` 12 (`get()` by class and
+by string token, `select()` of a module class and of a dynamic module's `const`, `{ strict:
+true }`, `resolve()`, `init()` again, the five lifecycle hooks in Nest's order, `close()`
+once and twice, a timer after it and an `unref()`'d one; `MISSING` makes an unknown token,
+class, module or strict miss throw inside the zone on the root context (status 1) or
+outside it on a selected one; `FAIL_INIT` and `FAIL_HOOK` make `onModuleInit` and each
+shutdown hook throw or reject) and `context-rethrow` 2 (`abortOnError: false` with
+`bufferLogs`: `useLogger()` flushes, Nest's errors are caught with their text; a failed
+`init()` flushes the buffer to the handler, status 3). `compareExits()` runs one such
+scenario for corpus/run.mjs (`"exits": true` cases). **108/108 matched** in engine mode
+and with `--native` at `82e1cab`; the 15 context scenarios also at `@nestjs/core` 12.0.1
+(12.0.0's JavaScript) and 12.7.6 in both modes (a scratch probe).
 
 **Negative controls** (each reverted): with the global prefix's conditional inverted,
 `bootstrap-imported` gave 1/6; with `Vary` dropped for a fixed origin, `cors-fixed` 1/16;

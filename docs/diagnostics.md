@@ -1818,6 +1818,91 @@ error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files
   --> src/main.ts:1:1
 ```
 
+### Standalone application contexts
+
+M19, on `main`, to be released in 0.16.0. `NestFactory.createApplicationContext(M,
+options)` is a create of its own kind (`handler.mjs` `bootCall`, `bootstrap.mjs`
+`createContext`; IR 33 `bootstrap.context`, LIR 28 `Bootstrap.context`): the container,
+the instances and `init()`'s hooks at the call (runtime `boot::create`, `di.rs`
+`initialize_context`), no HTTP layer, and the binary ends as Node does once the
+bootstrap has settled and no ref'd timer is left. The value it returns, and any value
+typed `INestApplicationContext`, is Nest's application for the bootstrap code
+(`isNestApplication`), and its methods are read by `contextMethod`:
+
+- `get(token)` and `get(token, { strict })` with the options written in place (`appGet`):
+  a class provider, `ConfigService`, or a string token (a string or a `const` of one) whose
+  provider is `useValue` or `useFactory`, read as a value (a class or an alias under a
+  string token is refused by the lowering). A token no module provides is no build
+  error on a context: `appGetProviders` marks it `missing` and the runtime throws Nest's
+  `UnknownElementException` text when the call runs (`boot::Provided::Missing`); on the
+  HTTP application it stays NU0009. `{ strict: true }` needs the context the call runs
+  on (`contextOf`: the value `createApplicationContext()` or `select()` returned, through
+  `const`s): on the root context Nest searches `contextModule`, the container's first
+  module, which is Nest's own `InternalCoreModule` (`scanner.scan()` registers it first
+  in every 12.x release), so an application provider is always missing there; on a
+  selected context, the selected module (`strictModule`).
+- `select(module)` (`selectOf`, `resolveContext` once the module graph is read): a module
+  class, found when that class itself is imported or is the root, or the `const` that an
+  `imports` list holds (Nest's default module ids are by reference, so a
+  `X.register()` made in the call is never found and is refused). A module class the
+  container lacks is Nest's `UnknownModuleException` when the call runs; a dynamic module
+  nobody imports is refused (its message names the class, which the build does not work
+  out). The selected context is not wrapped in Nest's exception proxy (`js::ClassRef::App
+  { selected: true }`): its throws are plain rejections, as in Nest without select
+  options.
+- `await app.resolve(Class)` as on the HTTP application; `await app.init()` returns the
+  context (Nest's `init()` returns at once when initialized); `await app.close()` or
+  `return app.close()` (`boot::close`): `onModuleDestroy`, `beforeApplicationShutdown`,
+  `onApplicationShutdown` with the signal `undefined`, again on each call (Nest's
+  `shutdownPromise` only joins concurrent calls, from 12.0.2); `useLogger()` flushes the
+  buffer (`createApplicationContext()` calls `flushLogsOnOverride()`, `log.rs`
+  `flush_logs_on_override`) and `flushLogs()`.
+
+Release differences inside 12.0.0 to 12.7.6 that a context meets, from the published
+`@nestjs/core` tarballs: a failed `init()` flushes the buffered lines from 12.1.3 (the
+existing `flushOnInitFailure` switch, R12); `select(m, { abortOnError })` exists from
+12.3.0 (refused); module metadata as the root from 12.5.1 (refused); 12.7.5 calls a
+hook once for an instance two modules share (a factory returning an imported provider),
+which the binary does not model, for the HTTP application either (an open item). The other changes (`init()`/`close()` re-entry, the exception proxy's
+`abortOnError` source, `InstanceLinksHost` re-indexing after lazy loads) do not change
+what the subset does. `difftest/startup.mjs` runs the `sample-18-context`, `context` and
+`context-rethrow` apps; the same 15 scenarios matched at `@nestjs/core` 12.0.1 (12.0.0's
+JavaScript, with common 12.0.0, platform-express 12.0.1, express 5.2.1) and 12.7.6 in
+both modes (a scratch probe at `7e0c376`).
+
+A shutdown hook that throws or rejects is now logged as Nest logs it (`di.rs`
+`hook_failed`: `Logger.error(reason, reason?.stack)` through `log::call`), for
+`app.close()` and for a signal after `enableShutdownHooks()`; an error whose text is not
+reproduced keeps the binary's line. Refused, each at the call or the option, with
+`CONTEXT_HELP`: `select(m, options)`, `get(t, { each })`, options not written in place,
+a `strict` that is not `true` or `false`, a strict `get()` whose context the build cannot
+tell, `get()` of a module class, `init()`/`close()`/`useLogger()`/`flushLogs()` on a
+selected context, `enableShutdownHooks()` on a context, a `close()` whose promise is kept
+or read, the HTTP options (`HTTP_OPTIONS`), `instrument`, `forceConsole`, a second
+context, module metadata or a package's module as the root, and `init()`/`close()`
+through an `INestApplicationContext` that is the HTTP application. Tests:
+`crates/nest-ultrafast-cli/tests/standalone_context.rs`. Its probe of eight calls (at
+`82e1cab`; help lines left out):
+
+```
+error[NU0006]: `{ each: true }` of `app.get()` is not supported yet: Nest then returns every instance of the token, as an array
+  --> src/main.ts:7:25
+error[NU0006]: `strict` of `app.get()` must be `true` or `false` written here
+  --> src/main.ts:8:33
+error[NU0006]: `app.get(CtxModule)` of a module class is not supported: Nest returns the module's own instance, which nest-ultrafast does not make
+  --> src/main.ts:9:11
+error[NU0006]: the options of `app.select(module, options)` are not supported yet: `{ abortOnError }` there exists from @nestjs/core 12.3.0 on (before, Nest ignores it) and wraps the selected context in its own `ExceptionsZone`
+  --> src/main.ts:10:25
+error[NU0006]: `app.select()` takes a module class or the `const` holding a dynamic module the modules import (`imports: [dynamicModule]`) here: Nest finds a dynamic module by the object the `imports` hold, so one made in the call is never found
+  --> src/main.ts:11:14
+error[NU0006]: `init()` of a context `app.select()` returned is not supported yet: Nest's selected context is a context of its own (its `init()` runs the hooks again, its `useLogger()` flushes nothing); call it on the context `NestFactory.createApplicationContext()` returned
+  --> src/main.ts:13:9
+error[NU0006]: `app.enableShutdownHooks()` on a standalone application context is not supported yet: the binary listens for shutdown signals while an HTTP application serves
+  --> src/main.ts:14:3
+error[NU0006]: `app.select(LOOSE)` selects a dynamic module that no module of the application imports: Nest throws its `UnknownModuleException` there, naming the dynamic module's class, which nest-ultrafast does not work out
+  --> src/main.ts:12:3
+```
+
 ### Swagger setup
 
 Since M16 the bootstrap may serve the OpenAPI document with `@nestjs/swagger`:
@@ -3566,11 +3651,18 @@ the source code does not show it:
   can pad a column differently. Output on stdout is never compared by the difftest.
 - **Shutdown: signals on Unix, hook errors on stderr.** `app.enableShutdownHooks()`
   listens for the signals with `signal(2)` on Unix; on other systems the binary does not
-  listen for them. A shutdown hook that throws is logged as `nest-ultrafast:
-  X.onModuleDestroy() threw ...` instead of Nest's `Logger.error` with a stack, and the
-  shutdown goes on, as in Nest. `NestFactory.create()`'s `forceCloseConnections` option
+  listen for them. A shutdown hook that throws or rejects is logged as Nest logs it,
+  `Logger.error` of the error and its stack (since M19, on `main`; before, the binary's
+  own line), the stack without V8's frames, and the shutdown goes on, as in Nest; an
+  error whose text the binary does not reproduce keeps `nest-ultrafast:
+  X.onModuleDestroy() threw ...`. `NestFactory.create()`'s `forceCloseConnections` option
   is not supported (NU0006), so busy connections always get to finish their response.
   `difftest/shutdown.mjs` compares the hook output and the end of the process.
+- **`app.close()` of a standalone application context runs its hooks when called** (M19,
+  on `main`). Nest's `close()` awaits its own promises first, so in Node the first hook
+  runs a few microtasks later. The build accepts only `await app.close();` and `return
+  app.close();`, where no code of the application runs in between, and refuses a
+  `close()` whose promise is kept or read.
 - **`ClassSerializerInterceptor` is reproduced, not run.** `serializer.rs` reimplements
   `classToPlain` of class-transformer 0.5 with Nest's default options for the decorators
   NU0001 lists: own enumerable properties in order, then `@Expose()` getters, `@Exclude()`
