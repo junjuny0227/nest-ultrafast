@@ -555,6 +555,25 @@ export function loadTimeBuiltinOf(program, declaration) {
  * it returns, given its receiver or first argument as [`LOAD_TIME_MUTATES`] says. Any other
  * built-in (`Object.assign(defaults, ..)`, `list.push()`, `Reflect.set()`, `map.set()`,
  * `promise.then()`, `fs.writeFileSync()`, `setTimeout()`) counts as an effect.
+ *
+ * Audited entry by entry (0.15.0, repair 3); handler.mjs `LoadTime.builtin` checks what an
+ * entry alone does not say:
+ * - a function argument: an entry of [`LOAD_TIME_CALLS`] calls it before it returns, so its
+ *   code is load-time code; any other entry with a parameter typed as a function may call it
+ *   later (`crypto.randomBytes(n, cb)`, `crypto.randomInt(max, cb)`), so passing one is an
+ *   effect, a value typed `any` or `unknown` included; `util.promisify(fn)` only keeps it;
+ * - options that write: `fs.readFileSync()` only with no options, an encoding, or the flag
+ *   `'r'`, `'rs'` or `'sr'` (`'w+'` truncates, `'a+'` creates), and not of a file
+ *   descriptor (it moves its position); `structuredClone()` without `transfer` (it detaches
+ *   the buffers; Node's types name it `worker_threads.structuredClone`, which is not listed);
+ *   the other `fs` reads (`readdirSync({ recursive })` too) and `os`, `path`, `url` only read;
+ * - arguments changed: `String.prototype.replace()`/`replaceAll()`/`match()` move the
+ *   `lastIndex` of a sticky expression they are given (a literal without `y` keeps it);
+ * - arguments iterated or converted, which may call the application's code (an iterator of
+ *   `new Map(iterable)`, `Array.from()` or `Object.fromEntries()`, `toString()`/`valueOf()`
+ *   of a conversion, a getter, `toJSON()` through `JSON.stringify()`, `[util.inspect.custom]`
+ *   through `util.inspect()`/`util.format()`, `Symbol.replace` and its relatives through the
+ *   `String` methods, a thenable through `Promise.resolve()`): Known differences, not checked.
  */
 export const LOAD_TIME_PURE = new Set([
   // Values and conversions.
@@ -602,7 +621,12 @@ export const LOAD_TIME_MUTATES = new Map([
   ...['assign', 'freeze', 'seal', 'preventExtensions', 'defineProperty', 'defineProperties', 'setPrototypeOf'].map((name) => [`Object.${name}`, 'argument']),
 ]);
 
-/** Built-ins whose result is a value they just made (a receiver [`LOAD_TIME_MUTATES`] may change). */
+/**
+ * Built-ins whose result is a value they just made (a receiver [`LOAD_TIME_MUTATES`] may
+ * change). handler.mjs `LoadTime.fresh` narrows two: `Object(x)` (and `new Object(x)`) returns
+ * `x` itself when it is an object, and `Buffer.from()` (like a typed array) of an
+ * `ArrayBuffer` shares its memory.
+ */
 export const LOAD_TIME_FRESH = new Set([
   'Array', 'Object', 'Array.from', 'Array.of', 'JSON.parse', 'structuredClone', 'Object.entries', 'Object.keys', 'Object.values', 'Object.fromEntries', 'Object.create', 'Object.getOwnPropertyNames', 'Object.groupBy', 'Map.groupBy',
   ...['concat', 'filter', 'flat', 'flatMap', 'map', 'slice', 'toReversed', 'toSorted', 'toSpliced', 'with'].map((name) => `Array.prototype.${name}`),

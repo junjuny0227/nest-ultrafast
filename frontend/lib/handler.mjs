@@ -4830,6 +4830,7 @@ const MODULE_CODE_HELP =
 const MODULE_CODE_TAIL_USING =
   'at the top level of a file is not supported yet: Node calls its value\'s `[Symbol.dispose]()` when the file has loaded, and the binary does not run the module-level statements of files other than the entry file yet';
 const PACKAGE_DECORATOR_TAIL = 'and the binary does not run that code then: of a package\'s decorators it computes only the arguments it translates, when the application starts';
+const UNKNOWN_DECORATOR_TAIL = 'and the binary cannot tell where this decorator comes from (the application or a package), so it does not run it';
 const STATIC_BLOCK_TAIL = 'Node runs it when the class is defined, and the binary does not run static blocks yet';
 const MODULE_AWAIT = '`await` in the initializer of a module-level value is not supported yet: Node waits for it while the file loads (top-level `await` of an ES module), and the binary computes module-level values without waiting';
 const CLASS_PART_TAIL = (what) => `Node computes it when the class is defined, which ${what}, and the binary does not run it`;
@@ -4906,8 +4907,11 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
         continue;
       }
       if (ts.isModuleDeclaration(statement)) {
-        // A `namespace` runs its statements where it is written.
-        if (!isAmbient(statement) && statement.body && ts.isModuleBlock(statement.body)) visitStatements(statement.body.statements);
+        // A `namespace` runs its statements where it is written; `namespace A.B { }` nests
+        // `B` as the body of `A` (any depth), and only a `declare namespace` runs nothing.
+        let body = statement.body;
+        while (body && ts.isModuleDeclaration(body)) body = body.body;
+        if (!isAmbient(statement) && body && ts.isModuleBlock(body)) visitStatements(body.statements);
         continue;
       }
       if (ts.isEnumDeclaration(statement)) {
@@ -4981,7 +4985,8 @@ export function checkModuleStatements(project, bag, { compiled = false } = {}) {
         if (!effect || (effect.fn && holds(effect.fn))) continue;
         const text = ts.isCallExpression(unwrap(decorator.expression)) ? `@${firstLineOf(unwrap(decorator.expression).expression)}()` : `@${firstLineOf(decorator.expression)}`;
         if (effect.app) report(decorator, decorator, `\`${text}\` is not supported yet: Node calls this decorator when \`${owner}\` is defined, which ${effect.what}, ${DECORATOR_TAIL}`);
-        else report(decorator, decorator, `\`${text}\` is not supported yet: Node computes and applies this decorator of a package when \`${owner}\` is defined, which ${effect.what}, ${PACKAGE_DECORATOR_TAIL}`);
+        else if (effect.ofPackage) report(decorator, decorator, `\`${text}\` is not supported yet: Node computes and applies this decorator of a package when \`${owner}\` is defined, which ${effect.what}, ${PACKAGE_DECORATOR_TAIL}`);
+        else report(decorator, decorator, `\`@${firstLineOf(decorator.expression)}\` is not supported yet: Node computes and applies this decorator when \`${owner}\` is defined, which ${effect.what}, ${UNKNOWN_DECORATOR_TAIL}`);
       }
     }
   };
@@ -5114,6 +5119,15 @@ const ELEMENT_PARAMETER = new Map([
 const UNKNOWN = (text) => `evaluates \`${text}\` (the binary cannot tell that this has no effect)`;
 const UNKNOWN_CALL = (text) => `calls \`${text}()\` (the binary cannot tell that this has no effect)`;
 
+/** Built-ins that keep a function they are given without calling it (`util.promisify(fn)`). */
+const KEEPS_FUNCTIONS = new Set(['util.promisify']);
+
+/** `String` methods that may move the `lastIndex` of the regular expression they are given. */
+const LAST_INDEX_METHODS = new Set(['String.prototype.replace', 'String.prototype.replaceAll', 'String.prototype.match']);
+
+/** The flags of `fs.readFileSync()` that only read (`'r'`, and the synchronous `'rs'`/`'sr'`). */
+const READ_FLAGS = new Set(['r', 'rs', 'sr']);
+
 /** Array methods that do not change the array (nor call anything but the callbacks they get). */
 const READ_METHODS = new Set(['at', 'concat', 'entries', 'every', 'filter', 'find', 'findIndex', 'findLast', 'findLastIndex', 'flat', 'flatMap', 'forEach', 'includes', 'indexOf', 'join', 'keys', 'lastIndexOf', 'map', 'reduce', 'reduceRight', 'slice', 'some', 'toReversed', 'toSorted', 'toSpliced', 'values', 'with']);
 
@@ -5189,6 +5203,13 @@ function isUsing(declarationList) {
  * - in followed code: the statements that only run such expressions (declarations,
  *   `if`, loops, `switch`, `try`, `return`, blocks), an assignment to the function's own
  *   variables or to a value it just made (`this` in a constructor it follows).
+ *
+ * "A value it just made" ([`LoadTime.fresh`]) is a literal, a fresh built-in's result
+ * (`Object(x)` only of nothing, a primitive or a fresh `x`), a `const` or a `let`/`var`/
+ * parameter never assigned again that holds one, or a member of a local `const` literal
+ * that holds one; a write through any other member (`o.s.a = 1` with `o = { s: shared }`)
+ * changes what that member holds. A built-in given a function it does not call before it
+ * returns, or options that write, is an effect ([`LoadTime.builtin`]).
  *
  * Effects: every assignment operator, `++`/`--` and `delete` of anything else, `await`,
  * `yield`, `using`, `throw`, `import()`, `console.*`, Nest's `Logger`, `process.*` but its
@@ -5285,27 +5306,96 @@ class LoadTime {
     if (ts.isObjectLiteralExpression(node)) return !node.properties.some((p) => ts.isSetAccessorDeclaration(p) || (p.name && !ts.isComputedPropertyName(p.name) && p.name.text === '__proto__'));
     if (ts.isArrayLiteralExpression(node) || ts.isRegularExpressionLiteral(node) || ts.isTemplateExpression(node) || ts.isStringLiteralLike(node)) return true;
     if (node.kind === ts.SyntaxKind.ThisKeyword) return this.thisIsFresh();
-    if (ts.isNewExpression(node)) {
-      const builtin = loadTimeBuiltin(this.checker, this.program, node);
-      return Boolean(builtin && isLoadTimePure(builtin.id));
-    }
-    if (ts.isCallExpression(node)) {
+    if (ts.isNewExpression(node) || ts.isCallExpression(node)) {
       const builtin = loadTimeBuiltin(this.checker, this.program, node);
       if (!builtin) return false;
-      if (LOAD_TIME_MUTATES.get(builtin.id) === 'argument') return node.arguments.length > 0 && this.fresh(node.arguments[0], depth + 1);
-      return LOAD_TIME_FRESH.has(builtin.id);
+      const args = [...(node.arguments ?? [])];
+      if (ts.isCallExpression(node) && LOAD_TIME_MUTATES.get(builtin.id) === 'argument') return args.length > 0 && this.fresh(args[0], depth + 1);
+      if (!(ts.isNewExpression(node) ? isLoadTimePure(builtin.id) : LOAD_TIME_FRESH.has(builtin.id))) return false;
+      // `Object(x)` and `new Object(x)` return `x` itself when it is an object.
+      if (builtin.id === 'Object' || builtin.id === 'new Object') return args.length === 0 || this.isPrimitive(args[0]) || this.fresh(args[0], depth + 1);
+      // A typed array or a buffer made over an `ArrayBuffer` shares its memory.
+      if (/^new (Big)?(Int|Uint|Float)(8|16|32|64)(Clamped)?Array$/.test(builtin.id) || builtin.id === 'Buffer.from') return args.length === 0 || this.copies(args[0]);
+      return true;
+    }
+    // `o.k` of a local `const o = { k: <fresh> }` (or `[<fresh>]`) whose function does not
+    // assign, hand on or change that member otherwise.
+    if (ts.isPropertyAccessExpression(node) || (ts.isElementAccessExpression(node) && (ts.isStringLiteralLike(node.argumentExpression) || ts.isNumericLiteral(node.argumentExpression)))) {
+      const object = unwrap(node.expression);
+      const declaration = ts.isIdentifier(object) ? this.declarationOf(object) : null;
+      if (!declaration || !ts.isVariableDeclaration(declaration) || !this.isLocal(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name) || !declaration.initializer) return false;
+      const literal = unwrap(declaration.initializer);
+      if (!(ts.isObjectLiteralExpression(literal) || ts.isArrayLiteralExpression(literal)) || !this.fresh(literal) || this.changesOf(declaration).other) return false;
+      const key = ts.isPropertyAccessExpression(node) ? node.name.text : node.argumentExpression.text;
+      const member = ts.isArrayLiteralExpression(literal) ? (literal.elements.slice(0, Number(key) + 1).some(ts.isSpreadElement) ? null : literal.elements[Number(key)]) : literal.properties.findLast((p) => p.name && !ts.isComputedPropertyName(p.name) && p.name.text === key);
+      if (!member || (ts.isArrayLiteralExpression(literal) && !Number.isInteger(Number(key)))) return false;
+      if (ts.isArrayLiteralExpression(literal)) return !ts.isOmittedExpression(member) && this.fresh(member, depth + 1);
+      // A later spread may replace the member.
+      if (literal.properties.slice(literal.properties.indexOf(member) + 1).some(ts.isSpreadAssignment)) return false;
+      return ts.isPropertyAssignment(member) && this.fresh(member.initializer, depth + 1);
     }
     if (ts.isIdentifier(node)) {
       const declaration = this.declarationOf(node);
       if (!this.isLocal(declaration)) return false;
-      if (ts.isVariableDeclaration(declaration)) return Boolean(declaration.initializer) && ts.isIdentifier(declaration.name) && this.fresh(declaration.initializer, depth + 1);
+      // A `let` or `var` (or a parameter) holds what it was given only if nothing assigns it again.
+      if (ts.isVariableDeclaration(declaration)) return Boolean(declaration.initializer) && ts.isIdentifier(declaration.name) && !this.reassigned(declaration) && this.fresh(declaration.initializer, depth + 1);
       if (ts.isParameter(declaration)) {
+        if (this.reassigned(declaration)) return false;
         const bound = this.bound(declaration);
         if (bound?.fresh) return true;
         return Boolean(bound && !bound.rest && !bound.each && bound.nodes.length === 1 && this.fresh(bound.nodes[0], depth + 1));
       }
     }
     return false;
+  }
+
+  /** Whether `node`'s type is only primitives (no object `Object(x)` could return as it is). */
+  isPrimitive(node) {
+    const type = this.checker.getTypeAtLocation(node);
+    const parts = type.isUnion() ? type.types : [type];
+    const primitive = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike | ts.TypeFlags.BigIntLike | ts.TypeFlags.ESSymbolLike | ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void;
+    return parts.every((part) => part.flags & primitive);
+  }
+
+  /**
+   * Whether a typed array or `Buffer.from()` made from `node` copies it: a length, a string,
+   * an array or another typed array, not an `ArrayBuffer` (whose memory it would share) nor
+   * a value whose type does not say.
+   */
+  copies(node) {
+    const type = this.checker.getTypeAtLocation(node);
+    const parts = type.isUnion() ? type.types : [type];
+    const primitive = ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike;
+    return parts.every((part) => {
+      if (part.flags & primitive) return true;
+      if (this.checker.isArrayType(part) || this.checker.isTupleType(part)) return true;
+      const name = part.getSymbol()?.name ?? '';
+      return /^(Big)?(Int|Uint|Float)(8|16|32|64)(Clamped)?Array$|^Buffer$/.test(name);
+    });
+  }
+
+  /** Whether a local `let`/`var` or a parameter is assigned anywhere besides its declaration. */
+  reassigned(declaration) {
+    if (ts.isVariableDeclaration(declaration) && declaration.parent.flags & ts.NodeFlags.Const) return false;
+    if (!ts.isIdentifier(declaration.name)) return true;
+    this.reassignedCache ??= new Map();
+    if (this.reassignedCache.has(declaration)) return this.reassignedCache.get(declaration);
+    const symbol = this.checker.getSymbolAtLocation(declaration.name);
+    let scope = declaration.parent;
+    while (scope && !ts.isFunctionLike(scope) && !ts.isSourceFile(scope) && !ts.isClassStaticBlockDeclaration(scope)) scope = scope.parent;
+    if (ts.isParameter(declaration)) scope = declaration.parent;
+    let found = !symbol || !scope;
+    const visit = (node) => {
+      if (found) return;
+      if (ts.isIdentifier(node) && node !== declaration.name && (ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? this.checker.getShorthandAssignmentValueSymbol(node.parent) : this.checker.getSymbolAtLocation(node)) === symbol && isWritten(node)) {
+        found = true;
+        return;
+      }
+      ts.forEachChild(node, visit);
+    };
+    if (scope) visit(scope);
+    this.reassignedCache.set(declaration, found);
+    return found;
   }
 
   /** Whether changing `target` (`x`, `x.y`, `x[0]`, a destructuring pattern) changes only what the computation owns. */
@@ -5319,9 +5409,10 @@ class LoadTime {
       );
     }
     if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.EqualsToken) return this.stays(target.left);
-    let base = target;
-    while (ts.isPropertyAccessExpression(base) || ts.isElementAccessExpression(base)) base = unwrap(base.expression);
-    return base !== target && (ts.isIdentifier(base) || base.kind === ts.SyntaxKind.ThisKeyword) && this.fresh(base);
+    // `o.a = ..` and `o.s.a = ..` change the object their path reads last (`o`, `o.s`): only
+    // a value the computation made stays its own (a member of it may hold a shared value).
+    if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) return this.fresh(target.expression);
+    return false;
   }
 
   /** The classes [`classesDefinedOnLoad`] finds in `file` (checked where they are). */
@@ -5700,11 +5791,26 @@ class LoadTime {
     const mutates = LOAD_TIME_MUTATES.get(id);
     const changed = mutates === 'receiver' ? (item.receiver ?? null) : mutates === 'argument' ? (args[0] ?? null) : undefined;
     if (!(changed === undefined ? isLoadTimePure(id) : changed !== null && this.fresh(changed))) return { what: created ? `creates \`${item.text}\`` : `calls \`${item.text}()\`` };
-    if (!LOAD_TIME_CALLS.has(id) || !call) return null;
+    if (!call) return null;
+    const problem = id === 'fs.readFileSync' ? this.readProblem(item, args) : id === 'structuredClone' ? this.transferProblem(item, args) : LAST_INDEX_METHODS.has(id) ? this.lastIndexProblem(item, args) : null;
+    if (problem) return problem;
+    const calls = LOAD_TIME_CALLS.has(id);
+    const takesFunction = this.functionParameters(call);
     // The functions it calls before it returns are load-time code.
-    const elements = ELEMENT_PARAMETER.has(id) && item.receiver ? this.elementsOf(item.receiver) : id === 'Array.from' && args[0] ? this.elementsOf(args[0]) : null;
-    for (const argument of args) {
+    const elements = calls && ELEMENT_PARAMETER.has(id) && item.receiver ? this.elementsOf(item.receiver) : calls && id === 'Array.from' && args[0] ? this.elementsOf(args[0]) : null;
+    for (const [index, argument] of args.entries()) {
+      // A spread may put a function where the built-in takes one: which, the binary cannot tell.
+      if (ts.isSpreadElement(argument)) {
+        if (takesFunction(index, true) && !KEEPS_FUNCTIONS.has(id)) return { at: argument, what: `passes \`${firstLineOf(argument)}\` to \`${item.text}()\` (the binary cannot tell which function it calls)` };
+        break;
+      }
+      if (!takesFunction(index) || KEEPS_FUNCTIONS.has(id)) continue;
       const fn = unwrap(argument);
+      // A built-in that calls a function it was given after it returns (`randomBytes(n, cb)`).
+      if (!calls) {
+        if (this.mayBeFunction(argument)) return { at: argument, what: `passes a function to \`${item.text}()\`, which Node may call` };
+        continue;
+      }
       if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) {
         const bindings = new Map();
         for (const index of ELEMENT_PARAMETER.get(id) ?? (id === 'Array.from' ? [0] : [])) {
@@ -5718,15 +5824,91 @@ class LoadTime {
         if (effect) return effect;
         continue;
       }
-      if (ts.isSpreadElement(argument)) continue;
-      const type = this.checker.getTypeAtLocation(argument);
-      if (!type || type.getCallSignatures().length === 0) continue;
+      // A value that may be a function (typed `any` or `unknown` too): resolved and followed.
+      if (!this.mayBeFunction(argument)) continue;
       // A function passed by its name: called now, with the elements.
       const through = ` (through \`${firstLineOf(unwrap(call.expression))}()\`)`;
       for (const value of this.values(argument)) {
         const effect = this.invoke(value, 0, [], null, firstLineOf(fn));
         if (effect) return { at: argument, what: effect.followed ? effect.what : `${effect.what}${through}` };
       }
+    }
+    return null;
+  }
+
+  /**
+   * Which arguments of a built-in's call go to a parameter its declaration types as a
+   * function (`callbackfn`, `replacer`, `callback`): `(index, spread) => boolean`, read from
+   * the declared signature (not the one TypeScript instantiated for the call, which makes a
+   * generic `T` of `includes(x)` look like a callback when `x` is a function).
+   */
+  functionParameters(call) {
+    const declaration = this.checker.getResolvedSignature(call)?.getDeclaration();
+    const parameters = declaration?.parameters ? [...declaration.parameters] : [];
+    const isFunction = (type) => {
+      if (!type) return false;
+      const parts = type.isUnion() || type.isIntersection() ? type.types : [type];
+      return parts.some((part) => part.getCallSignatures().length > 0 || ['Function', 'CallableFunction'].includes(part.getSymbol()?.name));
+    };
+    const takes = parameters.map((parameter) => {
+      let type = this.checker.getTypeAtLocation(parameter.name);
+      if (parameter.dotDotDotToken) type = this.checker.getIndexTypeOfType(type, ts.IndexKind.Number) ?? type;
+      return isFunction(type);
+    });
+    const rest = parameters.length > 0 && Boolean(parameters.at(-1).dotDotDotToken);
+    return (index, spread = false) => (spread ? takes.slice(index).some(Boolean) || (rest && takes.at(-1)) : index < takes.length ? takes[index] : rest && takes.at(-1));
+  }
+
+  /** Whether `node` may hold a function: its type is not only primitives (`any` and `unknown` may). */
+  mayBeFunction(node) {
+    return !this.isPrimitive(node) || this.checker.getTypeAtLocation(node).flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown);
+  }
+
+  /**
+   * Why `structuredClone(value, options)` may change something, or null: `{ transfer }`
+   * detaches the buffers it lists, which may be shared.
+   */
+  transferProblem(item, args) {
+    const options = args[1] && unwrap(args[1]);
+    if (!options || this.isPrimitive(options)) return null;
+    const known = ts.isObjectLiteralExpression(options) && options.properties.every((p) => (ts.isPropertyAssignment(p) || ts.isShorthandPropertyAssignment(p)) && p.name && !ts.isComputedPropertyName(p.name) && p.name.text !== 'transfer');
+    return known ? null : { at: options, what: `calls \`${item.text}()\` with options that may transfer (detach) a buffer` };
+  }
+
+  /**
+   * Why a `String` method given a regular expression may change it, or null: `replace()`,
+   * `replaceAll()` and `match()` move the `lastIndex` of a sticky expression they are
+   * given. A literal (or a `const` of one) without the `y` flag, or one the computation
+   * made, keeps it.
+   */
+  lastIndexProblem(item, args) {
+    const pattern = args[0] && unwrap(args[0]);
+    if (!pattern || this.isPrimitive(pattern) || this.fresh(pattern)) return null;
+    const literals = this.values(pattern);
+    if (literals.every((v) => v.node && ts.isRegularExpressionLiteral(v.node) && !/y/.test(v.node.text.slice(v.node.text.lastIndexOf('/') + 1)))) return null;
+    return { at: pattern, what: `calls \`${item.text}()\` with a regular expression whose \`lastIndex\` it may move` };
+  }
+
+  /**
+   * Why `fs.readFileSync(path, options)` may change something, or null: it reads a file
+   * descriptor (moving its position) or opens the file with a flag that can write
+   * (`{ flag: 'w+' }` truncates it, `'a+'` creates it); only the read flags have no effect.
+   */
+  readProblem(item, args) {
+    const [path, options] = args.map(unwrap);
+    const type = path && this.checker.getTypeAtLocation(path);
+    const parts = type ? (type.isUnion() ? type.types : [type]) : [];
+    if (parts.some((part) => part.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.Any | ts.TypeFlags.Unknown))) return { at: path, what: `calls \`${item.text}()\` with what may be a file descriptor, whose position it moves` };
+    if (!options || this.isPrimitive(options)) return null;
+    const unreadable = { at: options, what: `calls \`${item.text}()\` with options the binary cannot read (only the read flags \`'r'\`, \`'rs'\` and \`'sr'\` have no effect)` };
+    if (!ts.isObjectLiteralExpression(options)) return unreadable;
+    for (const property of options.properties) {
+      const name = property.name && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) ? property.name.text : null;
+      if (!name || !(ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property))) return unreadable;
+      if (name !== 'flag') continue;
+      const flag = ts.isPropertyAssignment(property) ? unwrap(property.initializer) : null;
+      if (!flag || !ts.isStringLiteralLike(flag)) return unreadable;
+      if (!READ_FLAGS.has(flag.text)) return { at: property, what: `calls \`${item.text}()\` with the flag \`'${flag.text}'\`, which can write the file` };
     }
     return null;
   }
@@ -6044,6 +6226,19 @@ class LoadTime {
     return effect && { at: effect.at ?? decorator, what: effect.what };
   }
 
+  /**
+   * Whether a decorator expression is a package's decorator (for its message): its callee,
+   * or the value it is, resolves to a package's function or value and nothing else.
+   */
+  packageDecorator(expression) {
+    expression = unwrap(expression);
+    const call = ts.isCallExpression(expression) ? expression : null;
+    const callee = unwrap(call ? call.expression : expression);
+    const signature = call ? this.checker.getResolvedSignature(call)?.getDeclaration() : null;
+    const items = this.values(callee);
+    return items.length > 0 && items.every((item) => this.fromPackage(item.declaration) || (signature && this.fromPackage(signature)) || this.isPackageValue(this.rootOf(item)));
+  }
+
   /** The application's function a decorator expression calls, if any (for its message). */
   appDecorator(expression) {
     expression = unwrap(expression);
@@ -6106,7 +6301,7 @@ function decoratorEffect(checker, program, decorator) {
   const effect = loadTime.decorator(decorator);
   if (!effect) return null;
   const fn = loadTime.appDecorator(decorator.expression);
-  return { what: effect.what, fn: fn && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn, app: Boolean(fn) };
+  return { what: effect.what, fn: fn && ts.isVariableDeclaration(fn.parent) ? fn.parent : fn, app: Boolean(fn), ofPackage: !fn && loadTime.packageDecorator(decorator.expression) };
 }
 
 /**

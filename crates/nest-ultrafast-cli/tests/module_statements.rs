@@ -1513,3 +1513,260 @@ fn forms_of_the_pure_grammar_check() {
     );
     assert!(ok, "{stderr}");
 }
+
+/// An NU0004 for a decorator whose origin (the application's or a package's) the binary
+/// cannot resolve, whose computation `what`.
+fn unknown_decorator<'a>(
+    text: &str,
+    class: &str,
+    what: &str,
+    at: &'a str,
+) -> (&'static str, String, &'a str) {
+    (
+        "NU0004",
+        format!(
+            "`{text}` is not supported yet: Node computes and applies this decorator when `{class}` is defined, which {what}, and the binary cannot tell where this decorator comes from (the application or a package), so it does not run it"
+        ),
+        at,
+    )
+}
+
+#[test]
+fn objects_lets_callbacks_options_and_namespaces_are_not_taken_as_pure() {
+    // The third verification of the 0.15.0 candidate: `Object(x)` returns `x` when it is an
+    // object; a write through a member of a local object changes what that member holds; a
+    // reassigned `let` holds what it was given last; a callback typed `any` is called; a
+    // built-in calls a callback it is given later; `readFileSync()` writes with a writing
+    // flag and moves a file descriptor's position; a sticky expression's `lastIndex` moves;
+    // and `namespace A.B {}` runs its statements.
+    let leaks = lines(&[
+        "import { shared } from './shared';",
+        "import { randomBytes, randomInt } from 'node:crypto';",
+        "import { readFileSync } from 'node:fs';",
+        "export const x = 1;",
+        "const list = [1, 2, 3];",
+        "const sticky = /x/y;",
+        "const r1 = Object.assign(Object(shared), { a: 5 });",
+        "const r2 = Object.assign(new Object(shared), { a: 6 });",
+        "const r3 = Object.assign(Object(process.env), { MODE: 'object' });",
+        "const r4 = [1].map(() => { const o = { s: shared }; o.s.a = 7; return 1; });",
+        "const r5 = [1].map(() => { const o = [list]; o[0][0] = 99; return 1; });",
+        "const r6 = [1].map(() => { let o: { a: number } = { a: 0 }; o = shared; o.a = 8; return 1; });",
+        "const f: any = () => console.log('x');",
+        "const r7 = [1].forEach(f);",
+        "function logIt() { console.log('y'); }",
+        "const r8 = [1].forEach(logIt as any);",
+        "const r9 = randomBytes(4, () => { console.log('rb'); });",
+        "const r10 = randomInt(10, () => undefined);",
+        "const r11 = readFileSync('victim.txt', { flag: 'w+' });",
+        "const r12 = readFileSync('victim.txt', { flag: 'a+' });",
+        "export namespace A.B { export const k = 1; console.log('dotted'); }",
+        "export namespace P.Q.R { export const v = Object.assign(shared, { a: 9 }); }",
+        "const r13 = [1].map(() => { const o = { e: process.env }; o.e.MODE = 'nested'; return 1; });",
+        "const r14 = 'x'.replace(sticky, '');",
+        "const r15 = readFileSync(3);",
+    ]);
+    let app = module(
+        &["import { shared } from './shared';", "import './leaks';"],
+        "shared",
+    );
+    let at = |line: u32, column: u32| format!("src/leaks.ts:{line}:{column}");
+    let positions: Vec<String> = [
+        (7, 12),
+        (8, 12),
+        (9, 12),
+        (10, 53),
+        (11, 46),
+        (12, 73),
+        (14, 24),
+        (16, 24),
+        (17, 27),
+        (18, 27),
+        (19, 42),
+        (20, 42),
+        (21, 44),
+        (22, 43),
+        (23, 59),
+        (24, 25),
+        (25, 26),
+    ]
+    .iter()
+    .map(|&(l, c)| at(l, c))
+    .collect();
+    let p = |i: usize| positions[i].as_str();
+    refused(
+        "module-statements-repair-3",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/shared.ts", SHARED),
+            ("src/leaks.ts", &leaks),
+        ],
+        &[
+            unread("r1", "calls `Object.assign()`", p(0)),
+            unread("r2", "calls `Object.assign()`", p(1)),
+            unread("r3", "calls `Object.assign()`", p(2)),
+            unread("r4", "assigns `o.s.a`", p(3)),
+            unread("r5", "assigns `o[0][0]`", p(4)),
+            unread("r6", "assigns `o.a`", p(5)),
+            unread(
+                "r7",
+                "calls `f()` of the application (through `[1].forEach()`)",
+                p(6),
+            ),
+            unread(
+                "r8",
+                "calls `logIt()` of the application (through `[1].forEach()`)",
+                p(7),
+            ),
+            unread(
+                "r9",
+                "passes a function to `randomBytes()`, which Node may call",
+                p(8),
+            ),
+            unread(
+                "r10",
+                "passes a function to `randomInt()`, which Node may call",
+                p(9),
+            ),
+            unread(
+                "r11",
+                "calls `readFileSync()` with the flag `'w+'`, which can write the file",
+                p(10),
+            ),
+            unread(
+                "r12",
+                "calls `readFileSync()` with the flag `'a+'`, which can write the file",
+                p(11),
+            ),
+            statement("the call `console.log()`", p(12)),
+            unread("v", "calls `Object.assign()`", p(13)),
+            unread("r13", "assigns `o.e.MODE`", p(14)),
+            unread(
+                "r14",
+                "calls `'x'.replace()` with a regular expression whose `lastIndex` it may move",
+                p(15),
+            ),
+            unread(
+                "r15",
+                "calls `readFileSync()` with what may be a file descriptor, whose position it moves",
+                p(16),
+            ),
+        ],
+    );
+}
+
+#[test]
+fn decorators_of_unknown_origin_are_not_called_a_package_s() {
+    // A decorator held by a `Map`, an array or a `require()`d file of the application is
+    // not a package's: the message says the binary cannot tell where it comes from. A
+    // package decorator's argument whose constructor writes through `this.s` and an
+    // application decorator writing through a local object's member are effects.
+    let registry = lines(&[
+        "export const registry: string[] = [];",
+        "export function Handler(n: string): ClassDecorator { return () => { registry.push(n); }; }",
+    ]);
+    let decs = lines(&[
+        "import { SetMetadata } from '@nestjs/common';",
+        "import { registry } from './registry';",
+        "import { shared } from './shared';",
+        "const reg = require('./registry');",
+        "const decs = new Map<string, ClassDecorator>([['c', () => { registry.push('m'); }]]);",
+        "const arr: ClassDecorator[] = [() => { registry.push('a'); }];",
+        "@(decs.get('c')!)",
+        "export class K1 {}",
+        "@(arr.at(0)!)",
+        "export class K2 {}",
+        "@reg.Handler('c')",
+        "export class K3 {}",
+        "class Cfg { s = shared; constructor() { this.s.a = 12; } }",
+        "@SetMetadata('k', new Cfg())",
+        "export class K4 {}",
+        "function Tag(): ClassDecorator { const o = { s: shared }; o.s.a = 11; return () => undefined; }",
+        "@Tag()",
+        "export class K5 {}",
+    ]);
+    let app = module(
+        &[
+            "import './decs';",
+            "import { registry } from './registry';",
+            "import { shared } from './shared';",
+        ],
+        "{ n: registry.length, shared }",
+    );
+    refused(
+        "module-statements-decorator-origin",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/shared.ts", SHARED),
+            ("src/registry.ts", &registry),
+            ("src/decs.ts", &decs),
+        ],
+        &[
+            unknown_decorator(
+                "@(decs.get('c')!)",
+                "K1",
+                "calls `decs.get('c')()` (the binary cannot tell that this has no effect)",
+                "src/decs.ts:7:1",
+            ),
+            unknown_decorator(
+                "@(arr.at(0)!)",
+                "K2",
+                "calls `arr.at(0)()` (the binary cannot tell that this has no effect)",
+                "src/decs.ts:9:1",
+            ),
+            unknown_decorator(
+                "@reg.Handler('c')",
+                "K3",
+                "calls `reg.Handler()` (the binary cannot tell that this has no effect)",
+                "src/decs.ts:11:1",
+            ),
+            package_decorator(
+                "@SetMetadata()",
+                "K4",
+                "assigns `this.s.a`",
+                "src/decs.ts:14:1",
+            ),
+            decorator("@Tag()", "K5", "assigns `o.s.a`", "src/decs.ts:17:1"),
+            unread(
+                "reg",
+                "calls `require()` (it loads a module and runs its code)",
+                "src/decs.ts:4:13",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn fresh_members_read_flags_and_kept_callbacks_check() {
+    // The controls of the test above: `Object()` of nothing or a primitive, a write through
+    // a member that is itself a value the computation made, a `let` assigned only once, a
+    // typed array of a length, `readFileSync()` with an encoding or the read flag,
+    // `randomBytes()` without a callback, a global expression (its `lastIndex` ends at 0),
+    // a function `util.promisify()` only keeps, and a `replace()` callback without effects.
+    let values = lines(&[
+        "import { readFileSync } from 'node:fs';",
+        "import { randomBytes } from 'node:crypto';",
+        "import { promisify } from 'node:util';",
+        "export const list = [1, 2, 3];",
+        "const PLAIN = /x/g;",
+        "const c1 = Object.assign(Object(), { a: 1 });",
+        "const c2 = Object.assign(Object('s'), { a: 1 });",
+        "const c3 = [1].map(() => { const o = { s: { a: 1 } }; o.s.a = 2; return o; });",
+        "const c4 = [1].map(() => { const o = [[1]]; o[0][0] = 2; const p = [o[0]]; p[0][0] = 3; return o; });",
+        "const c5 = [1].map((n) => { let o = { a: n }; o.a = 2; return o; });",
+        "const c6 = [1].map(() => { const v = new Uint8Array(4); v[0] = 1; return v; });",
+        "const c7 = readFileSync('package.json', 'utf8');",
+        "const c8 = readFileSync('package.json', { encoding: 'utf8', flag: 'r' });",
+        "const c9 = randomBytes(4);",
+        "const c10 = 'xx'.replace(PLAIN, '').replace(/x/g, '');",
+        "const c11 = list.map(String).filter(Boolean);",
+        "const c12 = promisify(setTimeout);",
+        "const c13 = 'a-b'.replace(/-/g, (m) => m.toUpperCase());",
+    ]);
+    let app = module(&["import { list } from './values';"], "{ list }");
+    let (ok, stderr) = check_files(
+        "module-statements-repair-3-pure",
+        &[("src/app.module.ts", &app), ("src/values.ts", &values)],
+    );
+    assert!(ok, "{stderr}");
+}
