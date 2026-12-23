@@ -4077,16 +4077,18 @@ the source code does not show it:
   `title_case_headers`, as for every response); the chunked body's sizes are written in
   upper-case hexadecimal by hyper (`1F`), lower case by Node (`1f`). Clients read both
   alike; the difftest compares names case-insensitively and sizes as numbers. Where a chunk
-  ends follows Node 26 (`sse.rs`): what Nest writes before the next tick goes out as one
-  chunk there (the first `\n` with an event written as the headers go out, an event with
-  the `error` event right after it), while Node 22, 24 and 25 send each write as a chunk
-  of its own (measured on 22.24.0, 24.8.0, 24.21.0, 24.24.0 and 25.9.0, against 26.15.0). The
-  bytes and their order are the same, so a client that parses events (`EventSource`, a
-  `fetch` reader splitting at blank lines) gets the same events; the binary runs without
-  Node, so it cannot follow the one a user compares with. The difftest compares chunk
-  boundaries only when its Node is 26 or later; under an older one it joins the chunks
-  that arrive within one time bucket and still compares the bytes and when they arrive
-  (`difftest/lib.mjs`, `SSE_CHUNKS`). From `@nestjs/core` 12.2.0 Nest drops a
+  ends follows the Node releases that coalesce chunked writes (`sse.rs`; Node's
+  [nodejs/node#64987](https://github.com/nodejs/node/pull/64987), in 26.9.0 and 24.22.0):
+  what Nest writes before the next tick goes out as one chunk there (the first `\n` with an
+  event written as the headers go out, an event with the `error` event right after it),
+  while older releases (every 22.x and 25.x, 24 before 24.22.0, 26 before 26.9.0) send each
+  write as a chunk of its own (measured on 22.24.0, 24.21.0, 25.9.0, 26.0.0 and 26.8.0,
+  against 24.22.0, 24.23.0, 24.24.0, 26.9.0 and 26.15.0). The bytes and their order are the
+  same, so a client that parses events (`EventSource`, a `fetch` reader splitting at blank
+  lines) gets the same events; the binary runs without Node, so it cannot follow the one a
+  user compares with. The difftest compares chunk boundaries only under a Node that
+  coalesces; under an older one it joins the chunks that arrive within one time bucket and
+  still compares the bytes and when they arrive (`difftest/lib.mjs`, `SSE_CHUNKS`). From `@nestjs/core` 12.2.0 Nest drops a
   client whose unread events pass `maxPendingDataLength` with a `WARN` line, from 12.5.0
   it yields every 1,024 writes and writes `: ` comments every 5 s to a socket Node has
   paused, and from 12.7.0 a pipelined response's producer waits for its socket: the
