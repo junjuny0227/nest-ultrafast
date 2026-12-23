@@ -78,6 +78,27 @@ fn app_with(name: &str, main: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
+/// A module with a class provider, an alias of it and a `useClass` of it under string tokens.
+const CTX_PROVIDERS: &str = r#"import { Injectable, Module } from '@nestjs/common';
+
+@Injectable()
+export class CtxService {
+  hello(): string {
+    return 'hello';
+  }
+}
+
+@Module({ providers: [CtxService, { provide: 'ALIAS', useExisting: CtxService }, { provide: 'CLASS', useClass: CtxService }] })
+export class CtxModule {}
+"#;
+
+/// [`app_with`] with `ctx.module.ts` replaced by `module`.
+fn app_with_module(name: &str, module: &str, main: &str) -> PathBuf {
+    let dir = app_with(name, main, &[]);
+    std::fs::write(dir.join("src/ctx.module.ts"), module).unwrap();
+    dir
+}
+
 /// `check --json`: the exit code and the document.
 fn check(app: &Path) -> (Option<i32>, serde_json::Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_nest-ultrafast"))
@@ -490,6 +511,163 @@ bootstrap();
             3,
             r#"Nest could not find Unprovided element (this provider does not exist in the current context)"#
         )]),
+        "{document}"
+    );
+}
+
+/// Options of `get()` held in a variable, and `useLogger()`/`flushLogs()` on a selected context.
+#[test]
+fn options_in_a_variable_and_logger_calls_on_a_selected_context_are_located() {
+    let app = app_with_module(
+        "context-more",
+        CTX_PROVIDERS,
+        r#"import { GetOrResolveOptions } from '@nestjs/common/interfaces/nest-application-context.interface';
+import { NestFactory } from '@nestjs/core';
+import { CtxModule, CtxService } from './ctx.module';
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(CtxModule, { logger: false });
+  const options: GetOrResolveOptions = { strict: true };
+  app.get(CtxService, options);
+  app.select(CtxModule).useLogger(false);
+  app.select(CtxModule).flushLogs();
+  console.log(app.get('CLASS'));
+  await app.close();
+}
+bootstrap();
+"#,
+    );
+    let (code, document) = check(&app);
+    assert_eq!(code, Some(1), "{document}");
+    assert_eq!(
+        located(&document),
+        expected(&[
+            (
+                "NU0006",
+                8,
+                23,
+                r#"`app.get()`'s options must be written here: `{ strict: true }` or `{ strict: false }`"#
+            ),
+            (
+                "NU0006",
+                9,
+                3,
+                r#"`useLogger()` of a context `app.select()` returned is not supported yet: Nest's selected context is a context of its own (its `init()` runs the hooks again, its `useLogger()` flushes nothing); call it on the context `NestFactory.createApplicationContext()` returned"#
+            ),
+            (
+                "NU0006",
+                10,
+                3,
+                r#"`flushLogs()` of a context `app.select()` returned is not supported yet: Nest's selected context is a context of its own (its `init()` runs the hooks again, its `useLogger()` flushes nothing); call it on the context `NestFactory.createApplicationContext()` returned"#
+            ),
+        ]),
+        "{document}"
+    );
+}
+
+/// A string token whose provider is a class (`useClass`) or an alias (`useExisting`): the bootstrap reads a string token as a value.
+#[test]
+fn a_string_token_of_a_class_or_an_alias_is_refused() {
+    let app = app_with_module(
+        "context-string-class",
+        CTX_PROVIDERS,
+        r#"import { NestFactory } from '@nestjs/core';
+import { CtxModule } from './ctx.module';
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(CtxModule, { logger: false });
+  console.log(app.get('CLASS'));
+  const alias = app.get('ALIAS');
+  console.log(alias === app.get('CLASS'), typeof alias);
+  await app.close();
+}
+bootstrap();
+"#,
+    );
+    let (code, document) = check(&app);
+    assert_eq!(code, Some(1), "{document}");
+    assert_eq!(
+        located(&document),
+        expected(&[
+            (
+                "NU0006",
+                6,
+                15,
+                r#"`app.get('CLASS')` returns an instance of a class, an alias or a controller here, which is not supported yet for a string token: the bootstrap code reads a string token's provider as a value (`useValue`, `useFactory`)"#
+            ),
+            (
+                "NU0006",
+                7,
+                17,
+                r#"`app.get('ALIAS')` returns an instance of a class, an alias or a controller here, which is not supported yet for a string token: the bootstrap code reads a string token's provider as a value (`useValue`, `useFactory`)"#
+            ),
+            (
+                "NU0006",
+                8,
+                25,
+                r#"`app.get('CLASS')` returns an instance of a class, an alias or a controller here, which is not supported yet for a string token: the bootstrap code reads a string token's provider as a value (`useValue`, `useFactory`)"#
+            ),
+        ]),
+        "{document}"
+    );
+}
+
+/// A package's module as the root.
+#[test]
+fn a_package_module_as_the_root_is_refused() {
+    let app = app_with_module(
+        "context-package-root",
+        CTX_PROVIDERS,
+        r#"import { ConfigModule } from '@nestjs/config';
+import { NestFactory } from '@nestjs/core';
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(ConfigModule);
+  await app.close();
+}
+bootstrap();
+"#,
+    );
+    let (code, document) = check(&app);
+    assert_eq!(code, Some(1), "{document}");
+    assert_eq!(
+        located(&document),
+        expected(&[(
+            "NU0006",
+            5,
+            58,
+            r#"the root module must be a class declared in this application, known when the application is built"#
+        ),]),
+        "{document}"
+    );
+}
+
+/// `forceConsole`.
+#[test]
+fn force_console_on_a_context_is_refused() {
+    let app = app_with_module(
+        "context-force-console",
+        CTX_PROVIDERS,
+        r#"import { NestFactory } from '@nestjs/core';
+import { CtxModule } from './ctx.module';
+
+async function bootstrap() {
+  const app = await NestFactory.createApplicationContext(CtxModule, { logger: false, forceConsole: true });
+  await app.close();
+}
+bootstrap();
+"#,
+    );
+    let (code, document) = check(&app);
+    assert_eq!(code, Some(1), "{document}");
+    assert_eq!(
+        located(&document),
+        expected(&[(
+            "NU0006",
+            5,
+            86,
+            r#"the `forceConsole` option of `NestFactory.createApplicationContext()` is not supported yet: the binary writes Nest's logger lines in its own form"#
+        ),]),
         "{document}"
     );
 }
