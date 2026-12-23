@@ -5791,7 +5791,7 @@ class LoadTime {
       const ofPackage = this.fromPackage(declaration) || (signature && this.fromPackage(signature)) || this.isPackageValue(root) || (this.isRequire(made) && isBareSpecifier(made.arguments[0].text));
       if (!ofPackage) return { what: UNKNOWN_CALL(written) };
       // `applyDecorators(a, b)` returns a decorator that applies `a` and `b`.
-      if (this.follow && results === 1 && packageExport(this.checker, maker, ['@nestjs/common'])?.name === 'applyDecorators') {
+      if (this.follow && results === 1 && this.applyDecoratorsOf(item)) {
         for (const argument of made.arguments) {
           // `applyDecorators(...(cond ? [A()] : []), B())`: the decorators of a spread array.
           const applied = ts.isSpreadElement(argument) ? this.elementsOf(argument.expression) : [argument];
@@ -6277,7 +6277,7 @@ class LoadTime {
       const through = Boolean(item.applied);
       if (flags & ts.FunctionFlags.Async) return { fn, what: 'a promise', applied: through };
       if (flags & ts.FunctionFlags.Generator) return { fn, what: 'a generator', applied: through };
-      const returned = returnedValues(fn).find((value) => !this.isUndefined(value));
+      const returned = returnedValues(fn).find((value) => !this.isIgnoredResult(value));
       if (returned) return { fn, what: `\`${firstLineOf(returned)}\``, applied: through };
     }
     return null;
@@ -6306,18 +6306,19 @@ class LoadTime {
     const callee = unwrap(call.expression);
     const items = ts.isArrowFunction(callee) || ts.isFunctionExpression(callee) ? [{ node: callee }] : this.values(callee);
     const found = [];
-    // `applyDecorators(a, b)` returns what `a` and `b` return (@nestjs/common 12.6.1 on).
-    if (calls === 0 && this.appliesResults(callee)) {
-      for (const argument of call.arguments) {
-        for (const applied of ts.isSpreadElement(argument) ? (this.elementsOf(argument.expression) ?? []) : [argument]) {
-          found.push(...this.results(applied, 0, depth + 1).map((item) => ({ ...item, applied: true })));
-        }
-      }
-      return found;
-    }
+    let applies = false;
     for (const item of items) {
       const node = item.node;
-      if (node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && node.body && this.fromApp(node)) found.push(...this.returnsOf(node, this.bind(node, [...call.arguments]), calls, depth + 1));
+      // `applyDecorators(a, b)` returns what `a` and `b` return (@nestjs/common 12.6.1 on).
+      if (calls === 0 && this.appliesResults(item)) {
+        if (applies) continue;
+        applies = true;
+        for (const argument of call.arguments) {
+          for (const applied of ts.isSpreadElement(argument) ? (this.elementsOf(argument.expression) ?? []) : [argument]) {
+            found.push(...this.results(applied, 0, depth + 1).map((result) => ({ ...result, applied: true })));
+          }
+        }
+      } else if (node && (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && node.body && this.fromApp(node)) found.push(...this.returnsOf(node, this.bind(node, [...call.arguments]), calls, depth + 1));
       else if (node && ts.isCallExpression(node) && node !== call) found.push(...this.callResults(node, calls + 1, depth + 1));
       else found.push({ node: call, text: firstLineOf(call) });
     }
@@ -6325,14 +6326,31 @@ class LoadTime {
   }
 
   /**
-   * Whether `callee` is `applyDecorators` of an installed @nestjs/common that returns what
-   * the decorators it applies return (from `APPLY_DECORATORS_RESULTS` on; before, it drops it).
+   * Whether the value `item` (one of [`values`]) is `applyDecorators` of an installed
+   * @nestjs/common that returns what the decorators it applies return (from
+   * `APPLY_DECORATORS_RESULTS` on; before, it drops it).
    */
-  appliesResults(callee) {
-    if (packageExport(this.checker, callee, ['@nestjs/common'])?.name !== 'applyDecorators') return false;
-    const declaration = resolveSymbol(this.checker, callee)?.declarations?.[0];
-    const dir = declaration ? packageDirOf(declaration.getSourceFile().fileName, '@nestjs/common') : null;
-    return !installedBefore(dir, APPLY_DECORATORS_RESULTS);
+  appliesResults(item) {
+    const declaration = this.applyDecoratorsOf(item);
+    if (!declaration) return false;
+    return !installedBefore(packageDirOf(declaration.getSourceFile().fileName, '@nestjs/common'), APPLY_DECORATORS_RESULTS);
+  }
+
+  /**
+   * The declaration of @nestjs/common's `applyDecorators` when the value `item` (one of
+   * [`values`]) is that function, or null. [`values`] follows the application's `const`s,
+   * destructuring and conditionals (`const compose = applyDecorators`, `const {
+   * applyDecorators: compose } = common`), and imports and re-exports resolve to the package.
+   */
+  applyDecoratorsOf(item) {
+    const declaration = item.declaration;
+    if (!declaration || !this.fromPackage(declaration)) return null;
+    // A member of a namespace's type may be the package's re-export (`export { .. } from`).
+    let symbol = declaration.name ? this.checker.getSymbolAtLocation(declaration.name) : null;
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = this.checker.getAliasedSymbol(symbol);
+    const target = symbol?.declarations?.[0];
+    if (!target || symbol.name !== 'applyDecorators') return null;
+    return target.getSourceFile().fileName.split('\\').join('/').includes('/node_modules/@nestjs/common/') ? target : null;
   }
 
   /** The values the application's function `fn` returns (its parameters bound), then called `calls` times. */
@@ -6346,20 +6364,46 @@ class LoadTime {
   }
 
   /**
-   * Whether `node` is `undefined`: the global, a `void` expression, or a call of a function a
-   * package or the platform declares (`declare function`) to return `void` or `undefined`.
+   * Whether `node`, returned by a decorator, is a value TypeScript's `__decorate` ignores:
+   * `undefined` or `null` (it hands the decorators to reflect-metadata's `Reflect.decorate`,
+   * which Nest loads and which skips both; without it, `__decorate` skips them too). That
+   * is `null`, `undefined`, a `void` expression, an expression whose type is only `undefined`
+   * and `null` (not `void`: a function typed to return `void` may return anything), a call of
+   * a function a package or the platform declares (`declare function`) to return `void` or
+   * `undefined`, or a call of the application's functions whose every `return` is such a
+   * value (or that have none).
    */
-  isUndefined(node) {
+  isIgnoredResult(node, depth = 0) {
     node = unwrap(node);
-    if (ts.isVoidExpression(node) || (ts.isIdentifier(node) && this.isGlobal(node, 'undefined'))) return true;
+    if (ts.isVoidExpression(node) || node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && this.isGlobal(node, 'undefined'))) return true;
+    const type = this.checker.getTypeAtLocation(node);
+    if ((type.isUnion() ? type.types : [type]).every((part) => part.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Null))) return true;
     if (!ts.isCallExpression(node)) return false;
     const signature = this.checker.getResolvedSignature(node);
     const declaration = signature?.getDeclaration();
     // Only a function's own declaration: a call through a function TYPE (`PropertyDecorator`)
     // or an interface's method may run the application's code.
-    if (!declaration || !ts.isFunctionDeclaration(declaration) || !declaration.getSourceFile().isDeclarationFile || !(this.fromPackage(declaration) || isBuiltinDeclaration(this.program, declaration))) return false;
-    const type = this.checker.getReturnTypeOfSignature(signature);
-    return Boolean(type.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) && !type.isUnion();
+    if (declaration && ts.isFunctionDeclaration(declaration) && declaration.getSourceFile().isDeclarationFile && (this.fromPackage(declaration) || isBuiltinDeclaration(this.program, declaration))) {
+      const returned = this.checker.getReturnTypeOfSignature(signature);
+      return Boolean(returned.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined)) && !returned.isUnion();
+    }
+    // The application's functions the call can call: followed (their parameters bound).
+    if (depth >= FOLLOW_DEPTH) return false;
+    const callee = unwrap(node.expression);
+    const items = ts.isArrowFunction(callee) || ts.isFunctionExpression(callee) ? [{ node: callee }] : this.values(callee);
+    return (
+      items.length > 0 &&
+      items.every(({ node: fn }) => {
+        if (!fn || !(ts.isFunctionDeclaration(fn) || ts.isMethodDeclaration(fn) || ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) || !fn.body || !this.fromApp(fn)) return false;
+        if (ts.getFunctionFlags(fn) & (ts.FunctionFlags.Async | ts.FunctionFlags.Generator)) return false;
+        this.frames.push({ fn, bindings: this.bind(fn, [...node.arguments]) });
+        try {
+          return returnedValues(fn).every((value) => this.isIgnoredResult(value, depth + 1));
+        } finally {
+          this.frames.pop();
+        }
+      })
+    );
   }
 
   /**

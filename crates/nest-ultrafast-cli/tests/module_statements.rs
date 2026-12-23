@@ -2008,3 +2008,194 @@ fn decorator_results_and_pattern_defaults_that_change_nothing_pass() {
     );
     assert!(ok, "{stderr}");
 }
+
+#[test]
+fn apply_decorators_held_in_the_application_s_values_is_followed() {
+    // `applyDecorators` reached through a `const`, a destructuring of the package's
+    // namespace, a conditional or an object literal's property is the package's function:
+    // the decorators it applies are checked like those of a direct call, for their effects
+    // and (@nestjs/common 12.6.1 on, installed here) for the results it hands on.
+    let decs = lines(&[
+        "import * as common from '@nestjs/common';",
+        "import { applyDecorators, SetMetadata } from '@nestjs/common';",
+        "export function Wrap(): MethodDecorator { return (t: any, k: any, d: any) => ({ ...d, value: () => 'wrapped' }); }",
+        "export function Swap<T extends new (...a: any[]) => any>(C: T) { return class extends C { static greet() { return 'swapped'; } }; }",
+        "export function Log(): MethodDecorator { return () => { console.log('decorated'); }; }",
+        "const compose = applyDecorators;",
+        "const { applyDecorators: ad } = common;",
+        "const on: boolean = true;",
+        "const pick = on ? applyDecorators : applyDecorators;",
+        "const tools = { compose: applyDecorators };",
+        "export const ByConst = () => compose(Wrap());",
+        "export const ByPattern = () => ad(SetMetadata('k', 1), Swap as ClassDecorator);",
+        "export const ByTernary = () => pick(Wrap());",
+        "export const ByMember = () => tools.compose(Wrap());",
+        "export const Logged = () => ad(Log());",
+    ]);
+    let helpers = lines(&[
+        "import { ByConst, ByMember, ByPattern, ByTernary, Logged } from './decs';",
+        "export class Util {",
+        "  @ByConst()",
+        "  static a() { return 1; }",
+        "  @ByTernary()",
+        "  static b() { return 2; }",
+        "  @ByMember()",
+        "  static c() { return 3; }",
+        "}",
+        "@ByPattern()",
+        "export class Swapped {}",
+        "export class Logs {",
+        "  @Logged()",
+        "  static d() { return 4; }",
+        "}",
+    ]);
+    let app = module(&["import './helpers';"], "1");
+    let wrapped = "`({ ...d, value: () => 'wrapped' })`, from a decorator that `applyDecorators()` applies, which returns their results from @nestjs/common 12.6.1 on";
+    refused(
+        "module-statements-apply-decorators-aliases",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/decs.ts", &decs),
+            ("src/helpers.ts", &helpers),
+        ],
+        &[
+            decorator_result(
+                "@ByConst()",
+                "the method `a` of `Util`",
+                wrapped,
+                "src/helpers.ts:3:3",
+            ),
+            decorator_result(
+                "@ByTernary()",
+                "the method `b` of `Util`",
+                wrapped,
+                "src/helpers.ts:5:3",
+            ),
+            decorator_result(
+                "@ByMember()",
+                "the method `c` of `Util`",
+                wrapped,
+                "src/helpers.ts:7:3",
+            ),
+            decorator_result(
+                "@ByPattern()",
+                "the class `Swapped`",
+                "`class extends C { static greet() { return 'swapped'; } }`, from a decorator that `applyDecorators()` applies, which returns their results from @nestjs/common 12.6.1 on",
+                "src/helpers.ts:10:1",
+            ),
+            decorator(
+                "@Logged()",
+                "Logs",
+                "calls `console.log()`",
+                "src/helpers.ts:13:3",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn decorator_results_that_may_be_a_value_stay_refused() {
+    // A call's result counts as ignored only when it cannot be a value: a function typed
+    // to return `void` may return one, and so may the application's function the binary
+    // follows; `false` is not `undefined` or `null` (reflect-metadata throws on it).
+    let decs = lines(&[
+        "const swap: (C: any) => void = (C: any) => class extends C {};",
+        "export function Lie(): ClassDecorator { return ((C: any) => swap(C)) as any; }",
+        "function same(C: any) { return C; }",
+        "export function Same(): ClassDecorator { return ((C: any) => same(C)) as any; }",
+        "function pick(C: any, on: boolean) { if (on) return null; return class extends C {}; }",
+        "export function Pick(): ClassDecorator { return ((C: any) => pick(C, false)) as any; }",
+        "export function F(): any { return (t: any, k: any, d: any) => false; }",
+    ]);
+    let helpers = lines(&[
+        "import { F, Lie, Pick, Same } from './decs';",
+        "@Lie()",
+        "export class A {}",
+        "@Same()",
+        "export class B {}",
+        "@Pick()",
+        "export class C {",
+        "  @F()",
+        "  static f() { return 1; }",
+        "}",
+    ]);
+    let app = module(&["import './helpers';"], "1");
+    refused(
+        "module-statements-decorator-results-values",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/decs.ts", &decs),
+            ("src/helpers.ts", &helpers),
+        ],
+        &[
+            decorator_result("@Lie()", "the class `A`", "`swap(C)`", "src/helpers.ts:2:1"),
+            decorator_result(
+                "@Same()",
+                "the class `B`",
+                "`same(C)`",
+                "src/helpers.ts:4:1",
+            ),
+            decorator_result(
+                "@Pick()",
+                "the class `C`",
+                "`pick(C, false)`",
+                "src/helpers.ts:6:1",
+            ),
+            decorator_result(
+                "@F()",
+                "the method `f` of `C`",
+                "`false`",
+                "src/helpers.ts:8:3",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn apply_decorators_aliases_and_ignored_decorator_results_pass() {
+    // The controls of the two tests above: aliases of `applyDecorators` that apply only
+    // metadata, and decorators whose result reflect-metadata's `Reflect.decorate` ignores
+    // (`undefined` and `null`): `null`, a value typed only `null` or `undefined`, and a call
+    // of the application's function that returns nothing or only such values.
+    let decs = lines(&[
+        "import 'reflect-metadata';",
+        "import * as common from '@nestjs/common';",
+        "import { applyDecorators, SetMetadata } from '@nestjs/common';",
+        "const compose = applyDecorators;",
+        "const { applyDecorators: ad } = common;",
+        "export function Mark(): MethodDecorator { return (t: any, k: any) => { Reflect.defineMetadata('m', 1, t, k); }; }",
+        "export function Nul(): any { return (t: any, k: any, d: any) => null; }",
+        "export function ClassNul(): any { return (C: any) => null; }",
+        "function mark(t: any): void { Reflect.defineMetadata('m', 1, t); }",
+        "export function Marked(): ClassDecorator { return (t) => mark(t); }",
+        "function nothing(t: any): object | null { if (t) Reflect.defineMetadata('n', 1, t); return null; }",
+        "export function Nothing(): ClassDecorator { return ((C: any) => nothing(C)) as any; }",
+        "export function Either(on: boolean): MethodDecorator { return (t: any, k: any, d: any) => (on ? null : undefined) as any; }",
+        "const tools = { mark(t: any, k: any): void { Reflect.defineMetadata('m', 1, t, k); } };",
+        "export function ToolMark(): MethodDecorator { return (t, k) => tools.mark(t, k); }",
+        "export const Quiet = () => compose(SetMetadata('a', 1), Mark());",
+        "export const Quiet2 = () => ad(SetMetadata('b', 1), Nul());",
+    ]);
+    let helpers = lines(&[
+        "import { ClassNul, Either, Marked, Nothing, Nul, Quiet, Quiet2, ToolMark } from './decs';",
+        "@ClassNul()",
+        "@Marked()",
+        "@Nothing()",
+        "export class Util {",
+        "  @Nul() @Either(true) @ToolMark()",
+        "  static a() { return 1; }",
+        "  @Quiet() @Quiet2()",
+        "  static b() { return 2; }",
+        "}",
+    ]);
+    let app = module(&["import './helpers';"], "1");
+    let (ok, stderr) = check_files(
+        "module-statements-ignored-decorator-results-pass",
+        &[
+            ("src/app.module.ts", &app),
+            ("src/decs.ts", &decs),
+            ("src/helpers.ts", &helpers),
+        ],
+    );
+    assert!(ok, "{stderr}");
+}
