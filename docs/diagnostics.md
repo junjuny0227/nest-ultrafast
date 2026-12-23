@@ -4070,13 +4070,23 @@ the source code does not show it:
   `tests/cron.rs` (`default_zone_is_icu_s`) compares only the names the host has a file for
   and prints how many it skipped (none on macOS).
 
-- **Event streams: header names, chunk sizes, a client that stops reading, pipelining,
+- **Event streams: header names, chunk sizes, chunk boundaries, a client that stops reading, pipelining,
   HEAD before 12.2.0, data that stalls Nest** (M20, on `main`). Node writes the headers
   set before an event stream's head under `getHeaders()`'s lower-case names
   (`x-powered-by`), hyper every name in title case (`X-Powered-By`, the binary's
   `title_case_headers`, as for every response); the chunked body's sizes are written in
   upper-case hexadecimal by hyper (`1F`), lower case by Node (`1f`). Clients read both
-  alike; the difftest compares names case-insensitively and sizes as numbers. From `@nestjs/core` 12.2.0 Nest drops a
+  alike; the difftest compares names case-insensitively and sizes as numbers. Where a chunk
+  ends follows Node 26 (`sse.rs`): what Nest writes before the next tick goes out as one
+  chunk there (the first `\n` with an event written as the headers go out, an event with
+  the `error` event right after it), while Node 22, 24 and 25 send each write as a chunk
+  of its own (measured on 22.24.0, 24.8.0, 24.21.0, 24.24.0 and 25.9.0, against 26.15.0). The
+  bytes and their order are the same, so a client that parses events (`EventSource`, a
+  `fetch` reader splitting at blank lines) gets the same events; the binary runs without
+  Node, so it cannot follow the one a user compares with. The difftest compares chunk
+  boundaries only when its Node is 26 or later; under an older one it joins the chunks
+  that arrive within one time bucket and still compares the bytes and when they arrive
+  (`difftest/lib.mjs`, `SSE_CHUNKS`). From `@nestjs/core` 12.2.0 Nest drops a
   client whose unread events pass `maxPendingDataLength` with a `WARN` line, from 12.5.0
   it yields every 1,024 writes and writes `: ` comments every 5 s to a socket Node has
   paused, and from 12.7.0 a pipelined response's producer waits for its socket: the

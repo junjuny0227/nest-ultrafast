@@ -1072,13 +1072,16 @@ and the client's close (a watcher on the body channel: when hyper drops the body
 subscription closes). The server's body type became `Body` (`server.rs`): a full body, the
 event stream's chunks as an unbounded channel, or a HEAD response's nothing.
 
-*Chunks as Node sends them.* Node corks the socket at a write and uncorks it on the next
+*Chunks as Node 26 sends them.* Node 26 corks the socket at a write and uncorks it on the next
 tick, so what Nest writes in one stretch is one chunk: the first `\n` with a synchronous
 producer's first event, an `error` event with the event before it. `sse.rs` queues the
 bytes written since the first one and sends them from a microtask queued at that first
 write, ahead of the write's own continuation, as Node's tick queue runs the uncork before
 the write callback (the transcripts in `difftest/apps/sse` agree chunk for chunk at
-12.6.3 and at six releases from 12.0.1 to 12.7.6).
+12.6.3 and at six releases from 12.0.1 to 12.7.6). Node 22 to 25 send the same bytes with
+each write as a chunk of its own (measured on 22.24.0, 24.8.0, 24.21.0, 24.24.0 and 25.9.0); the binary
+follows Node 26, the Node of the local gates, and the difftest compares boundaries only
+under Node 26 and later (a known difference, [diagnostics.md](diagnostics.md#known-differences)).
 
 *Releases.* The event stream changed in `@nestjs/core` 12.0.2, 12.1.3, 12.2.0, 12.3.0,
 12.3.3, 12.4.0, 12.5.0, 12.7.0 and 12.7.4. Over HTTP/1.1 with a client that reads, two
@@ -1098,8 +1101,10 @@ none of the ten apps reaches its `@Sse` handler today, and the sample needs none
 **writing the HTTP/1.1 response by hand** for event streams so that chunk sizes come out in
 lower-case hexadecimal like Node's: hyper writes them in upper case, which every HTTP/1.1
 client reads alike, and a second HTTP writer would be a large separate piece;
-**`sse.rs` without a microtask for the uncork** (a chunk per write): the transcripts showed
-Node's merged chunks.
+**`sse.rs` without a microtask for the uncork** (a chunk per write, as Node 22 to 25 send
+it) or a framing chosen per Node major: the transcripts under Node 26 showed merged chunks,
+the binary runs without Node and so cannot follow the one a user compares with, and a
+client that parses events cannot tell where a chunk ends.
 
 ## The language subset (M10)
 

@@ -59,7 +59,7 @@ checked by a default-deny rule
 lifecycle hooks), so the official sample `18-context` runs like Nest
 ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m19)), and M20,
 server-sent events (`@Sse()` with RxJS `interval`, `timer`, `of`, `from` and `EMPTY` through
-`map`, `filter`, `take` and `tap`, Nest's event stream byte for byte at every 12.x release), so
+`map`, `filter`, `take` and `tap`, Nest's events byte for byte at every 12.x release), so
 the official sample `28-sse` streams like Nest
 ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m20)).
 
