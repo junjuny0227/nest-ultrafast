@@ -392,6 +392,12 @@ function isNodeTypes(declaration) {
 /** The Node modules whose functions are ids of their own (`crypto.createHash`). */
 const NODE_MODULES = new Set(['crypto', 'fs', 'url']);
 
+/** Whether `declaration` is declared directly in a `declare module "name" { ... }`. */
+function isModuleMember(declaration) {
+  const block = declaration.parent;
+  return Boolean(block && ts.isModuleBlock(block) && ts.isModuleDeclaration(block.parent) && ts.isStringLiteral(block.parent.name));
+}
+
 /** Whether `block` is the body of @types/node's `namespace path { ... }`. */
 function isPathNamespace(block) {
   return Boolean(block && ts.isModuleBlock(block) && ts.isModuleDeclaration(block.parent) && ts.isIdentifier(block.parent.name) && block.parent.name.text === 'path');
@@ -431,7 +437,9 @@ function nodeIdOf(declaration) {
   // @types/node 25+ declares `node:path`'s functions in `namespace path` (`export = path`),
   // where earlier releases had the `PlatformPath` interface.
   if (ts.isFunctionDeclaration(declaration) && name && moduleName === 'path' && isPathNamespace(declaration.parent)) return { id: `path.${name}`, method: false, path: true };
-  if (ts.isFunctionDeclaration(declaration)) return name && NODE_MODULES.has(moduleName) ? { id: `${moduleName}.${name}`, method: false } : null;
+  // Only a function of the module itself: `namespace readFile { function __promisify__ }`
+  // (what a `promisify(fs.readFile)` call resolves to) is no function of `fs`.
+  if (ts.isFunctionDeclaration(declaration)) return name && NODE_MODULES.has(moduleName) && isModuleMember(declaration) ? { id: `${moduleName}.${name}`, method: false } : null;
   const owner = declaration.parent;
   if (owner && ts.isClassDeclaration(owner) && owner.name) {
     const cls = owner.name.text;
@@ -699,7 +707,12 @@ export function receiverProblem(found, receiverType, program) {
 /** The number (or string: `path.sep`) a constant such as `Math.PI` reads, or undefined. */
 export function constantOf(checker, program, node) {
   const declaration = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node)?.declarations?.[0];
-  if (isNodeTypes(declaration) && ts.isPropertySignature(declaration) && ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === 'PlatformPath') {
+  // `PlatformPath`'s properties up to @types/node 24, `namespace path`'s `const`s from 25.
+  const pathConstant =
+    isNodeTypes(declaration) &&
+    ((ts.isPropertySignature(declaration) && ts.isInterfaceDeclaration(declaration.parent) && declaration.parent.name.text === 'PlatformPath') ||
+      (ts.isVariableDeclaration(declaration) && isPathNamespace(declaration.parent.parent?.parent)));
+  if (pathConstant) {
     if (ts.isPropertyAccessExpression(node) && isWin32Path(checker, node.expression)) return undefined;
     return { sep: '/', delimiter: ':' }[declaration.name.getText()];
   }

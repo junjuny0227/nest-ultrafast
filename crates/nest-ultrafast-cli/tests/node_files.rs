@@ -15,7 +15,7 @@ use std::{
 
 const TSCONFIG: &str = include_str!("fixtures/unsupported-create-options/tsconfig.json");
 const MAIN: &str = "import { NestFactory } from '@nestjs/core';\nimport { AppModule } from './app.module';\n\nasync function bootstrap() {\n  const app = await NestFactory.create(AppModule);\n  await app.listen(3000);\n}\nvoid bootstrap();\n";
-const HEAD: &str = "import { Controller, Get, Module } from '@nestjs/common';\nimport { readFileSync } from 'fs';\nimport * as path from 'path';\nimport { join, win32 } from 'path';\nimport { fileURLToPath } from 'url';\n\n@Controller()\nexport class FilesController {";
+const HEAD: &str = "import { Controller, Get, Module } from '@nestjs/common';\nimport { readFile, readFileSync } from 'fs';\nimport { promisify } from 'util';\nimport * as path from 'path';\nimport { join, win32 } from 'path';\nimport { fileURLToPath } from 'url';\n\n@Controller()\nexport class FilesController {";
 
 /// `nest-ultrafast check` of an app whose module has one route per body (`r0`, `r1`, ...),
 /// after `prepare` ran on its directory: success and stderr.
@@ -52,7 +52,7 @@ fn check(name: &str, routes: &[&str], prepare: impl Fn(&Path)) -> (bool, String)
 
 /// The line of route `index`'s body.
 fn line_of(index: usize) -> usize {
-    11 + 5 * index
+    12 + 5 * index
 }
 
 /// Exactly the diagnostics `expected` (`(route, code, message, column)`, each message
@@ -114,12 +114,13 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 /// Routes with the forms nest-ultrafast reproduces.
-const SUPPORTED: [&str; 5] = [
+const SUPPORTED: [&str; 6] = [
     "return readFileSync(join(__dirname, 'a.txt')).toString();",
     "return readFileSync('a.txt', 'utf8') + readFileSync('a.txt', { encoding: 'base64' });",
     "return path.dirname(__filename) + path.resolve(__dirname, '..');",
     "const name: string = 'a.txt'; return readFileSync(path.join('files', name), 'latin1').length;",
     "return path.posix.join('a', 'b');",
+    "return path.sep + path.delimiter;",
 ];
 
 #[test]
@@ -199,6 +200,26 @@ fn win32_through_the_alias_of_types_node_26_is_refused() {
                 23,
             ),
         ],
+    );
+}
+
+/// A function `promisify()` made from one of `fs` (its type is @types/node's
+/// `readFile.__promisify__`) is no function of `fs`: refused as any other call.
+#[test]
+fn a_promisified_fs_function_is_no_fs_function() {
+    refused(
+        "files-promisify",
+        &["return readAsync('a.txt');"],
+        |app| {
+            let module = app.join("src/app.module.ts");
+            let text = std::fs::read_to_string(&module).unwrap();
+            let text = text.replace(
+                "\n@Controller()",
+                "const readAsync = promisify(readFile);\n@Controller()",
+            );
+            std::fs::write(module, text).unwrap();
+        },
+        &[(0, "NU0004", "this call is not supported yet", 12)],
     );
 }
 
