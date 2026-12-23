@@ -370,7 +370,7 @@ outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent diff
 found, and so is the top-level code of files other than the entry file that the binary does not
 run (`NU0004`: statements, unread values with an effect, top-level `await`, static
 initializers and blocks, the application's decorators and class definitions with an effect, by
-a default-deny check);
+a best-effort default-deny check);
 running it in Node's order is a later milestone. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation

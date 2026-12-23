@@ -1088,10 +1088,10 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   writing `process.env.MODE` giving `"decorated"` against `null`, and the lines of method and
   property decorators, `extends f()`, `[key()]` and `enum E { A = n() }` lost; the gap was
   older than 0.15.0's changes (the same at `88d94fb`);
-- <a id="default-deny"></a>since `31fb6a2`, "has an effect" in every item above is
-  default-deny (`LoadTime` in `handler.mjs`; why: [architecture.md](architecture.md#module-scope)):
-  the code passes only when every node of it is in an explicit pure grammar, and anything else
-  is an effect, named when there is a reason and otherwise `` evaluates `x` (the binary cannot
+- <a id="default-deny"></a>since `31fb6a2`, "has an effect" in every item above is a
+  best-effort default-deny over the application's own code (`LoadTime` in `handler.mjs`; why:
+  [architecture.md](architecture.md#module-scope)): the code is meant to pass only when every
+  node of it is in an explicit pure grammar, any other node being an effect, named when there is a reason and otherwise `` evaluates `x` (the binary cannot
   tell that this has no effect) `` (`` calls `x()` (...) `` for a call). The grammar: literals,
   templates of pure parts, reads of bindings and properties, operators other than assignment
   (`typeof`, `void`, unary, binary, conditional), object and array literals of pure parts,
@@ -1109,7 +1109,10 @@ statement or the call (`handler.mjs` `checkModuleStatements`, after the code is 
   a file of the application (a package's or a JSON file is left alone), a call the binary
   cannot resolve (an `any` value, a `let` holding a function). A package is `node_modules`
   (not `@types/node`), a `.d.ts` outside it (a workspace library's build) and an import of a
-  package without types. Before, the
+  package without types. The grammar is the walker's reading of the code, not a proof: where
+  it takes a form as pure that is not, the code passes and the binary leaves its effect out,
+  and the forms known to do so, with the rest of what the check does not see, are listed under
+  [known differences](#known-differences). Before, the
   verification of the candidate at `0edc5d7` measured each of these passing `check` and
   differing in both modes: `const v = (shared.a *= 2)` (Node `{"a":2}`, the binary `{"a":1}`),
   `||=`, `??=` (`(process.env.MODE ??= 'patched')`: `"patched"` against `null`), `|=` in an
@@ -1138,8 +1141,9 @@ file's top-level code into the module scope's order (the values read today are c
 that order already), through the IR, LIR, the VM and the native backend, about two to three
 days of work, and a package's call inside that code is still a package's code. That is a later
 milestone; until then the code another file runs when it loads is refused, but for the
-[known differences](#known-differences) this rule does not see (a package's code, and the
-application's code that the language calls implicitly). None of
+[known differences](#known-differences) this rule does not see (a package's code, the
+application's code that the language calls implicitly, and the forms the best-effort check
+still takes as pure). None of
 the 39 nestjs/nest samples has such code (12 still pass `check`), and none of the difftest
 apps; the real-app corpus gets 88 such refusals in 14 apps at `22a6fca`, the static
 initializers and blocks (`cd47d1d`) one more, a static block in uhq-panel-os, and the
@@ -2644,8 +2648,8 @@ Ignored.` (a 500 with the `ExceptionsHandler` line, as in Nest).
 **Decorator arguments from the environment** (M17b): `@Cron()`'s expression and `timeZone`
 may be `process.env.NAME ?? 'text'` or `process.env.NAME || 'text'` (also
 `process.env['NAME']`), in place or through module-level `const`s, read when the job is
-mounted. Exact because the application's own code cannot assign `process.env` without a
-diagnostic (translated code refuses it, and on `main`, to be released in 0.15.0, so does the
+mounted. Exact as long as nothing assigns `process.env` unseen before then: translated code
+refuses such an assignment (and on `main`, to be released in 0.15.0, so does the
 code every other file runs when it loads: top-level statements, unread values such as
 `Object.assign(process.env, ..)`, static initializers and blocks, the application's
 decorators, `extends` expressions, computed names and `enum` members,
@@ -2654,9 +2658,9 @@ decorators, `extends` expressions, computed names and `enum` members,
 decorator, was silently not run) and the binary's view of it changes only when
 `@nestjs/config` loads its files, before any application code. What can still write it
 unseen is a package's code (a package's call at load time in a value nothing reads, a
-package's decorator) and the application's code that JavaScript calls implicitly at load time
-(a setter, `toString()`, an iterator): [known differences](#known-differences); since
-`31fb6a2` the check is default-deny, so `process.env.MODE ??= ..`, a destructured
+package's decorator), the application's code that JavaScript calls implicitly at load time
+(a setter, `toString()`, an iterator) and the forms the best-effort load-time check still takes
+as pure: [known differences](#known-differences); since `31fb6a2` the check is default-deny, so `process.env.MODE ??= ..`, a destructured
 `Object.assign(process.env, ..)` and an aliased decorator writing it are refused too. Refused
 (NU0010, located): next to `@nestjs/config` (`` the expression of `@Cron()` reads
 `process.env.NU_EXPR` where the class is defined: whether @nestjs/config has loaded the env
@@ -3400,9 +3404,9 @@ the source code does not show it:
   effect, and, since `193ec39`, built-ins that change a value they did not make, the
   application's decorators, `extends` expressions, computed names and `enum` members with an
   effect](#top-level-code-of-files-other-than-the-entry-file));
-  before, it was not run and not refused. Since `31fb6a2` "an effect" is default-deny
-  ([above](#default-deny)), so what is still not run and not refused is what that grammar
-  takes as pure on purpose: a package's code, that is an unread module-level value or static
+  before, it was not run and not refused. Since `31fb6a2` "an effect" is a best-effort
+  default-deny over the application's own code ([above](#default-deny)), and its known limits
+  are these. Not run and not refused, because the grammar takes them as pure on purpose: a package's code, that is an unread module-level value or static
   field computed by a package's call or `new` and nothing else that counts as an effect
   (`const x = dayjs.extend(utc)`, `static schema = SchemaFactory.createForClass(Cat)`), a
   package's decorator applied when a class is defined, a function whose type a package declares
@@ -3412,14 +3416,26 @@ the source code does not show it:
   setter, of a class or of an object literal, `toString()`/`valueOf()`/
   `Symbol.toPrimitive` through an operator, a template or a built-in's conversion, `toJSON()`
   through `JSON.stringify()`, `Symbol.hasInstance` through `instanceof`, an iterator through a
-  spread, `for...of`, an array pattern, `Array.from()` or `new Map(iterable)`, a thenable's
-  `then()` through `Promise.resolve()`); and a `throw` that load-time code reaches and does not
+  spread, `for...of`, an array pattern, `Array.from()`, `new Map(iterable)` or a built-in that
+  iterates its argument such as `Object.fromEntries()`, a thenable's `then()` through
+  `Promise.resolve()`, `[util.inspect.custom]()` through `util.inspect()`, and
+  `[Symbol.replace]()`/`[Symbol.split]()`/`[Symbol.match]()`/`[Symbol.search]()` of an object
+  given to the `String` method of that name); and a `throw` that load-time code reaches and does not
   catch (Node fails
   the file's load and exits with status 1 before the application starts, the binary starts: an
   application Node cannot start is not one nest-ultrafast reproduces). Closed by the
   default-deny rule, both listed here before: a pure built-in calling a function it was given
-  as a value (`list.forEach(console.log)`, `forEach(set.add, set)`), and the decorators and
-  statics of a class that a function defines when load-time code calls it. Measured at
+  as a value that the binary resolves (`list.forEach(console.log)`, `forEach(set.add, set)`),
+  and the decorators and statics of a class that a function defines when load-time code calls
+  it. Not closed at `b8cee81`, found by the candidate's third verification (each passes
+  `check`, differs in both modes and can write `process.env`): `Object(x)` and `new Object(x)`
+  of an existing object taken as a new value (`Object.assign(Object(shared), { a: 5 })`); a
+  write through a property of a local object (`const o = { s: shared }; o.s.a = 7`, `this.s.a`
+  in a constructor); a `let` reassigned after its initializer (`let o = {}; o = shared; o.a =
+  8`); a callback typed `any` (`const f: any = () => console.log('x'); [1].forEach(f)`); a
+  built-in that calls a callback later (`randomBytes(4, cb)`, `randomInt(10, cb)`);
+  `readFileSync(p, { flag: 'w+' })`, which truncates the file; and the statements of a dotted
+  `namespace A.B { }`. Measured at
   `cd47d1d`, when a built-in still
   counted as a package's call, with a scratch scan in the frontend (the 21 corpus apps that
   reach their modules, twenty aside, whose frontend runs out of memory under the scan, the 77

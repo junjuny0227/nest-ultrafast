@@ -1098,7 +1098,7 @@ where a class or `enum` is defined, a function or class of the application whose
 pure by the same grammar (followed to a depth of four, its parameters bound to the
 arguments; a constructor with `this` as a value it just made). Decorators are applied: the
 value a decorator expression gives is called, through `applyDecorators()` too, and a
-package's decorator has its arguments checked. Anything else is an effect, named when there
+package's decorator has its arguments checked. Anything else is meant to be an effect, named when there
 is a reason (`` assigns `shared.a` ``, `` calls `console.log()` ``) and otherwise
 `` evaluates `x` (the binary cannot tell that this has no effect) ``. Why: the first two
 versions were deny-lists of effect shapes (three assignment operators, callees recognised by
@@ -1106,8 +1106,13 @@ their syntax, decorators by the declaration their name resolves to), and both ve
 of the 0.15.0 candidate walked new shapes through them: `*=`, `||=` and `??=`, a destructured
 `Object.assign`, a callback parameter holding `console.log`, a decorator reached through a
 `const` alias, an object's property or `applyDecorators()`. A deny-list fails open on every
-form nobody listed; an allow-list fails closed, so an unlisted form becomes a refusal with a
-true message, visible and cheap to widen with a probe, instead of a silent difference. The
+form nobody listed; an allow-list fails closed on the forms it does not list, so an unlisted
+form becomes a refusal with a true message, visible and cheap to widen with a probe, instead of
+a silent difference. It is best-effort all the same: the grammar is the walker's reading of
+the code, and a wrong entry in it (a form taken as pure that is not, a value taken as made by
+the computation that is not) lets the code pass; the candidate's third verification found seven
+such forms at `b8cee81`, listed with the check's other limits under
+[known differences](diagnostics.md#known-differences). The
 cost was measured before committing it: the frontend's output for the 77 difftest app
 directories and the 39 samples stayed byte-identical, and the real-app corpus got 34 more refusals in 3 apps (11,444 → 11,478), each a true effect of a decorator or a
 package decorator's argument.
@@ -1994,13 +1999,14 @@ visible diagnostics, and the owner chose it together with Node's timer globals (
   cron rejects fails the start as in Node). Package runtime code cannot reach
   `Program.scope` (the engine's VM and the native `static SCOPE` are not visible from
   `packages/*`), so the build passes a description of the read, not a scope slot. Exact only
-  because the application's own code cannot assign `process.env` without a diagnostic
-  (translated code refuses it, and on `main`, to be released in 0.15.0, so does the code
+  as long as the application's own code does not assign `process.env` unseen (translated code
+  refuses such an assignment, and on `main`, to be released in 0.15.0, so does the code
   every other file runs when it loads, decorators and unread built-in calls such as
   `Object.assign(process.env, ..)` included, which were not run before; since `31fb6a2` by
   default-deny, so `??=`, a destructured `assign` and an aliased decorator are refused too);
-  a package's code at load time and the application's code that JavaScript calls implicitly
-  there (a setter, a conversion) stay [known differences](diagnostics.md#known-differences). Next to
+  a package's code at load time, the application's code that JavaScript calls implicitly
+  there (a setter, a conversion) and the forms the best-effort check still takes as pure stay
+  [known differences](diagnostics.md#known-differences). Next to
   `@nestjs/config`, whose files load partway through Node's file loading, the forms are
   refused.
 
