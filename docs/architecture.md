@@ -1887,8 +1887,8 @@ Rejected:
   answers.
 - **Running file-type at build time, or a generated table** (what helmet and Swagger setup
   do): the input exists only at request time, and the detector is code, not data.
-- **file-type in an embedded JavaScript runtime** (the planned `engine-js`): its spike
-  comes after M17, and it would add about 100 MB and Rust 1.95 to the default engine for
+- **file-type in an embedded JavaScript runtime** (`engine-js`, whose spike came out
+  no-go on 2026-12-24, [design/engine-js-spike.md](design/engine-js-spike.md)): it would add about 100 MB and Rust 1.95 to the default engine for
   one function; the owner's goal is everything in Rust, so the port is the end state.
 - **Refusing the deep formats** (ZIP, PNG, TIFF, ...) with a 500 at run time: every docx,
   xlsx or PNG upload would be a known difference. The work landed in that order (one commit
@@ -1970,8 +1970,8 @@ Rejected:
 - **jiff with its default features**: the M17 scope measured +545,584 B on a hello binary;
   with `alloc` only the engine grew by 569,072 B for the whole package (below), of which
   the tz data is 206,788 B.
-- **Running cron's JavaScript** in an embedded engine (the `engine-js` spike comes after
-  M17): the long-term goal is everything in Rust, and the port is about 1,800 lines (`cron.rs`, `zone.rs`, `job.rs`, `mod.rs`).
+- **Running cron's JavaScript** in an embedded engine (the `engine-js` spike, no-go on
+  2026-12-24): the long-term goal is everything in Rust, and the port is about 1,800 lines (`cron.rs`, `zone.rs`, `job.rs`, `mod.rs`).
 - **Jobs made at run time** (`new CronJob()`, `addCronJob()`, `addInterval()`,
   `addTimeout()`, `nextDate()`'s luxon `DateTime`) in M17: they needed cron's and luxon's
   objects as application values; they came with M17b (owner decision, next section).
@@ -2043,8 +2043,8 @@ Rejected:
   luxon as supported would also hide those apps' blockers in the corpus tables.
 - **A plain `Date` instead of a `DateTime`**: it has no `toISO()`, and its ISO text is always
   UTC where luxon writes the job's offset.
-- **cron's and luxon's JavaScript in an embedded engine**: the engine-js spike comes after
-  M17b, and the goal stays everything in Rust.
+- **cron's and luxon's JavaScript in an embedded engine**: the engine-js spike came out
+  no-go (2026-12-24), and the goal stays everything in Rust.
 
 The proof: `tests/cron.rs` runs the port against the three cron copies in Node (the root's
 cron 4.4.0 and the npm aliases `cron-4.4.1` and `cron-4.4.2` in the root `package.json`, a

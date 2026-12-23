@@ -371,8 +371,9 @@ express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/thr
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
 official samples (12 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
 the timer globals, which share one mechanism, and left fire-and-forget promises (`void p`) to
-a later M17c. Next is the engine-js go/no-go spike; then M17c and the samples `18-context` and
-`28-sse` are candidates. Since 0.15.0, dotenv and its relatives
+a later M17c. The engine-js go/no-go spike (2026-12-24) came out no-go
+([docs/design/engine-js-spike.md](docs/design/engine-js-spike.md)); M17c and the samples
+`18-context` and `28-sse` are the candidates next. Since 0.15.0, dotenv and its relatives
 outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
 found, and so is the top-level code of files other than the entry file that the binary does not
 run (`NU0004`: statements, unread values with an effect, top-level `await`, static
