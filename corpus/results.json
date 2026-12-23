@@ -11,18 +11,18 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 9,
+        "build": 10,
         "match": 7,
         "statuses": {
-          "builds": 2,
+          "builds": 3,
           "matches": 7,
-          "unsupported": 30
+          "unsupported": 29
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
           "NU0001": 10,
-          "NU0006": 10,
+          "NU0006": 9,
           "NU0007": 8,
           "NU0003": 4,
           "NU0000": 3,
@@ -35,18 +35,18 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 9,
+        "build": 10,
         "match": 7,
         "statuses": {
-          "builds": 2,
+          "builds": 3,
           "matches": 7,
-          "unsupported": 30
+          "unsupported": 29
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
           "NU0001": 10,
-          "NU0006": 10,
+          "NU0006": 9,
           "NU0007": 8,
           "NU0003": 4,
           "NU0000": 3,
@@ -2477,40 +2477,24 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 1,
-          "codes": [
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 6,
-              "column": 5,
-              "message": "`forceCloseConnections: true` is not supported yet: busy connections always get to finish their response"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "f81c1ab2c66a63246b307c78f87d7510323f67b5",
+        "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 1,
-          "codes": [
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 6,
-              "column": 5,
-              "message": "`forceCloseConnections: true` is not supported yet: busy connections always get to finish their response"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "f81c1ab2c66a63246b307c78f87d7510323f67b5",
+        "node": "v26.15.0"
       }
     },
     {
