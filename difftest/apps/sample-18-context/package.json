@@ -1,0 +1,8 @@
+{
+  "name": "sample-18-context",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The official sample 18-context (nestjs/nest sample/18-context), its src unchanged: a standalone application context (`NestFactory.createApplicationContext()`) that gets a provider, selects a dynamic module held in a `const` and gets its string-token value, then closes. `node` in tsconfig `types` (the sample's own is vitest's) and its e2e spec left out.",
+  "license": "MIT"
+}

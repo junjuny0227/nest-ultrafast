@@ -19,11 +19,11 @@
 // `ExceptionHandler`), which the binary does not print (docs/diagnostics.md#known-differences),
 // are left out.
 //
-// The rest of stderr is compared line by line, with two things left out, both known
+// The rest of stderr is compared line by line, with three things left out, all known
 // differences: the binary's own `nest-ultrafast: ...` lines (where it listens, why a
-// start failed), and the report Node prints when nothing handles the rejection of
+// start failed), the report Node prints when nothing handles the rejection of
 // `bootstrap()` (the throw site, the stack, `Node.js v<version>`), which the binary
-// replaces with its own line.
+// replaces with its own line, and V8's stack frames (`    at ...` lines).
 //
 //   node difftest/startup.mjs            # engine mode
 //   node difftest/startup.mjs --native   # the apps built with `build --native`
@@ -46,7 +46,8 @@ const apps = path.join(root, 'difftest', 'apps');
  * `env` adds variables, `port` replaces the `PORT` the app gets (it then listens on
  * nothing the check can reach), `taken` occupies the port first (Node's
  * `EADDRINUSE`; a string: on that host only), `fails` says the start fails another way (the check then waits for
- * the exit).
+ * the exit), `exits` that the app listens to nothing and ends by itself (a standalone
+ * application context: the check waits for the exit and compares its status).
  */
 const SCENARIOS = [
   { name: 'passport: strategies register at startup', app: 'passport', env: { JWT_SECRET: 'startup-secret' } },
@@ -190,6 +191,24 @@ const SCENARIOS = [
   { name: 'zone, abortOnError false, no handler: a factory throws in create(): the catch rethrows, status 1', app: 'zone-rethrow-plain', env: { FAIL_CREATE: 'factory' }, fails: true },
   { name: "zone, abortOnError false, no handler: app.set('trust proxy') throws: the unhandled rejection, status 1", app: 'zone-rethrow-plain', env: { TRUSTED_PROXIES: 'loopback, 10.0.0.300' }, fails: true },
   { name: 'zone, abortOnError false, no handler: app.useBodyParser() throws: status 1', app: 'zone-rethrow-plain', env: { JSON_LIMIT: 'lots' }, fails: true },
+  // M19: standalone application contexts (`NestFactory.createApplicationContext()`), which
+  // listen to nothing: the hooks of `init()` at the call, `get()`/`select()`, `close()`'s
+  // hooks (signal `undefined`), then the process ends once its timers are done.
+  { name: 'sample 18-context: get(), select() of a dynamic module, close(), status 0', app: 'sample-18-context', exits: true },
+  { name: 'context: get, select, strict, init again, close, a timer after it, status 0', app: 'context', exits: true },
+  { name: 'context: close() twice runs the shutdown hooks twice', app: 'context', env: { CLOSE_TWICE: '1' }, exits: true },
+  { name: "context: get() of an unknown string token throws in the zone: Nest's error, status 1", app: 'context', env: { MISSING: 'token' }, exits: true },
+  { name: 'context: get() of a class no module provides throws in the zone, status 1', app: 'context', env: { MISSING: 'class' }, exits: true },
+  { name: 'context: select() of a module imported only as a dynamic module throws in the zone, status 1', app: 'context', env: { MISSING: 'select' }, exits: true },
+  { name: "context: get(X, { strict: true }) on the root context throws (its module is Nest's InternalCoreModule), status 1", app: 'context', env: { MISSING: 'strict' }, exits: true },
+  { name: "context: select(M).get(X, { strict: true }) of another module's provider throws outside the zone, status 1", app: 'context', env: { MISSING: 'strict-other' }, exits: true },
+  { name: 'context: get() on a selected context throws outside the zone: the unhandled rejection, status 1', app: 'context', env: { MISSING: 'selected' }, exits: true },
+  { name: 'context: onModuleInit throws: createApplicationContext() rejects, status 1', app: 'context', env: { FAIL_INIT: '1' }, exits: true },
+  { name: "context: onModuleDestroy throws: Nest's Logger.error, the shutdown goes on", app: 'context', env: { FAIL_HOOK: 'destroy' }, exits: true },
+  { name: "context: an async beforeApplicationShutdown rejects: Nest's Logger.error, the shutdown goes on", app: 'context', env: { FAIL_HOOK: 'before' }, exits: true },
+  { name: "context: onApplicationShutdown throws a TypeError: Nest's Logger.error, close() resolves", app: 'context', env: { FAIL_HOOK: 'shutdown' }, exits: true },
+  { name: "context, abortOnError false, bufferLogs: useLogger() flushes, Nest's errors caught with their text, close", app: 'context-rethrow', exits: true },
+  { name: 'context, abortOnError false, bufferLogs: onModuleInit throws: the buffer flushed, the handler, status 3', app: 'context-rethrow', env: { FAIL_INIT: '1' }, exits: true },
 ];
 
 const QUIET_MS = 300;
@@ -294,9 +313,10 @@ function stderrLines(text, binary) {
       entry = true;
       continue;
     }
-    // The V8 frames of an error a logger line printed belong to that line (Nest's
-    // `ExceptionHandler` entry of a failed start: the binary prints no JavaScript frames).
-    if (entry && /^ {4}at /.test(line)) continue;
+    // V8's stack frames, which the binary has none of: those of an error a logger line
+    // printed (Nest's `ExceptionHandler` entry of a failed start), and those of the stack
+    // after it (`Logger.error(reason, reason.stack)` of a shutdown hook that threw).
+    if (/^ {4}at /.test(line)) continue;
     entry = false;
     all.push(line);
   }
@@ -362,7 +382,7 @@ async function main() {
     const port = await freePort();
     const portValue = scenario.port ?? (scenario.leadingZero ? `0${port}` : String(port));
     const env = { ...(scenario.env ?? {}), PORT: portValue };
-    const watchPort = scenario.port === undefined && !scenario.taken && !scenario.fails;
+    const watchPort = scenario.port === undefined && !scenario.taken && !scenario.fails && !scenario.exits;
     const blocker = scenario.taken ? await occupy(port, typeof scenario.taken === 'string' ? scenario.taken : undefined) : null;
     let nest;
     let ours;
