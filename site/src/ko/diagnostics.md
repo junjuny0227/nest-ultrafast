@@ -176,7 +176,7 @@ error[NU0004]: `@Combo()` is not supported yet: Node calls this decorator when `
   --> src/handlers.ts:18:1
 ```
 
-**Server-sent events**(M20, `main`에 있음, 0.16.0으로 배포 예정). `@Sse()` 핸들러는 RxJS의 `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`, `EMPTY`로 만들고 `map`, `filter`, `take`, `tap`을 붙인 Observable을 반환합니다([기능](./features#sse)). 그 밖의 형태는 쓴 위치의 진단입니다. 다른 RxJS 함수나 연산자, 스케줄러나 `interval()`/`timer()`의 두 번째 인수, `Date`를 받는 `timer()`, 배열이 아닌 것의 `from()`, 펼침 인수, 변수에 담거나 핸들러의 반환값이 아닌 곳에 쓴 Observable(NU0004); `@Sse()`의 옵션(읽기를 멈춘 클라이언트에만 작동하는 `maxPendingDataLength`)과 `@Sse()` 라우트의 메서드, 컨트롤러, 애플리케이션 수준 인터셉터(NU0001); 그런 라우트의 `@Res()`(NU0003). `crates/nest-ultrafast-cli/tests/sse.rs`의 결과입니다.
+**Server-sent events**(M20, 0.16.0부터). `@Sse()` 핸들러는 RxJS의 `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`, `EMPTY`로 만들고 `map`, `filter`, `take`, `tap`을 붙인 Observable을 반환합니다([기능](./features#sse)). 그 밖의 형태는 쓴 위치의 진단입니다. 다른 RxJS 함수나 연산자, 스케줄러나 `interval()`/`timer()`의 두 번째 인수, `Date`를 받는 `timer()`, 배열이 아닌 것의 `from()`, 펼침 인수, 변수에 담거나 핸들러의 반환값이 아닌 곳에 쓴 Observable(NU0004); `@Sse()`의 옵션(읽기를 멈춘 클라이언트에만 작동하는 `maxPendingDataLength`)과 `@Sse()` 라우트의 메서드, 컨트롤러, 애플리케이션 수준 인터셉터(NU0001); 그런 라우트의 `@Res()`(NU0003). `crates/nest-ultrafast-cli/tests/sse.rs`의 결과입니다.
 각각 같은 도움말이 붙습니다(여기서는 한 번만 보입니다).
 
 ```txt
@@ -282,7 +282,7 @@ error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files
   --> src/main.ts:1:1
 ```
 
-**독립 실행형 애플리케이션 컨텍스트**(M19, `main`에 있음, 0.16.0으로 배포 예정). `NestFactory.createApplicationContext()`를 `get()`, `select()`, `resolve()`, `init()`, `close()`, `useLogger()`, `flushLogs()`와 함께 지원합니다([기능](./features#standalone-context)). 바이너리가 재현하지 않는 것은 호출이나 옵션 자리의 `NU0006`이며, 저마다 이유가 붙습니다. 어느 모듈도 제공하지 않는 토큰이나 모듈 클래스는 컨텍스트에서는 빌드 오류가 아닙니다. Nest가 호출이 실행될 때 `UnknownElementException`이나 `UnknownModuleException`을 던지듯 바이너리도 그렇게 합니다(빌드가 `get()`을 해석하는 HTTP 애플리케이션에서는, 제공되지 않는 클래스가 여전히 위치가 표시된 [`NU0009`](#nu0009)입니다). probe 앱(`ctx.module.ts`에 동적 모듈의 `const`를 가져오는 `CtxModule`, `loose.module.ts`에 아무도 가져오지 않는 동적 모듈. 테스트 `standalone_context.rs`, `82e1cab`에서. help 줄은 생략):
+**독립 실행형 애플리케이션 컨텍스트**(M19, 0.16.0부터). `NestFactory.createApplicationContext()`를 `get()`, `select()`, `resolve()`, `init()`, `close()`, `useLogger()`, `flushLogs()`와 함께 지원합니다([기능](./features#standalone-context)). 바이너리가 재현하지 않는 것은 호출이나 옵션 자리의 `NU0006`이며, 저마다 이유가 붙습니다. 어느 모듈도 제공하지 않는 토큰이나 모듈 클래스는 컨텍스트에서는 빌드 오류가 아닙니다. Nest가 호출이 실행될 때 `UnknownElementException`이나 `UnknownModuleException`을 던지듯 바이너리도 그렇게 합니다(빌드가 `get()`을 해석하는 HTTP 애플리케이션에서는, 제공되지 않는 클래스가 여전히 위치가 표시된 [`NU0009`](#nu0009)입니다). probe 앱(`ctx.module.ts`에 동적 모듈의 `const`를 가져오는 `CtxModule`, `loose.module.ts`에 아무도 가져오지 않는 동적 모듈. 테스트 `standalone_context.rs`, `82e1cab`에서. help 줄은 생략):
 
 ```ts [src/main.ts]
 import { NestFactory } from '@nestjs/core';
@@ -549,7 +549,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.15.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.16.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | 필드 | 채우는 곳 |

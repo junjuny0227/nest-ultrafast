@@ -193,7 +193,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (17/17), and M18's `params-uuid` (9/9; M18 also added cases to `params`, `exceptions`,
 `pipeline` and `providers`, and moved four from `params-custom`), and the three of M17b,
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
-M20 (on `main`), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6).
+M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
@@ -203,7 +203,7 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
 (below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 12/12 and 9/9 in both modes
-(at `f9e7e08`, M19 and M20 on `main`; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+(at `f9e7e08`, M19 and M20, 0.16.0; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -994,7 +994,7 @@ The M17b apps (since 0.14.0), also under Node.js 22.24.0 in both modes:
   directions, a half hour, daily jobs in four southern and northern zones) and a
   `CronJob.from()` job started, ticking and frozen by `stop()`.
 
-The M20 apps (on `main`, to be released in 0.16.0), each case an `sse` case (see
+The M20 apps (released in 0.16.0), each case an `sse` case (see
 [Adding cases](#adding-cases)) unless it says otherwise:
 
 - `difftest/apps/sse` (no `package.json` of its own): **21/21 matched**. `@Sse()` routes:
@@ -1277,7 +1277,7 @@ prints is the application's output and is compared as written. **93/93 matched**
 engine mode and with `--native` (at `a68bfa5`, macOS arm64, Node.js 26.15.0; the 22
 `zone-*` scenarios of M16's first slice and the 68 before them also under Node.js 22.24.0).
 
-Since M19 (on `main`), a scenario may say `exits`: the app is a standalone application
+Since 0.16.0 (M19), a scenario may say `exits`: the app is a standalone application
 context (`NestFactory.createApplicationContext()`) that listens to nothing and ends by
 itself, so the check waits for both exits and compares their status with the rest.
 `sample-18-context` 1 (the official sample, unchanged), `context` 12 (`get()` by class and

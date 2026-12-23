@@ -15,7 +15,7 @@ the packages are laid out and why: [architecture.md, Distribution](architecture.
 **Current state** (checked 2026-12-18): releases go out through `release.yml` with npm
 trusted publishing. The repository variable `NPM_TRUSTED_PUBLISHING` is `true` (set
 2026-12-14) and no `NPM_TOKEN` secret exists (`gh variable list`, `gh secret list`); every
-version from 0.1.1 to 0.15.0, the current `latest`, carries npm provenance
+version from 0.1.1 to 0.16.0, the current `latest`, carries npm provenance
 (`npm view 'nest-ultrafast@>=0.1.0' dist.attestations.provenance.predicateType`). The seven
 packages require 2FA and disallow tokens in their npm settings. 0.1.0, the first release
 (2026-12-14), went out [way B](#first-release-way-b-by-hand-from-your-machine), by hand;

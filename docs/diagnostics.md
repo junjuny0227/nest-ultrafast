@@ -936,7 +936,7 @@ fire-and-forget promises need Node's unhandled-rejection crash, a candidate for 
 
 ### Server-sent events (M20)
 
-On `main`, to be released in 0.16.0. An `@Sse(path)` handler may return, or resolve to, an
+Since 0.16.0. An `@Sse(path)` handler may return, or resolve to, an
 Observable of RxJS built from `interval(ms)`, `timer(ms)`, `of(...values)`, `from(array)`
 or `EMPTY`, through `.pipe(...)` with `map(callback)`, `filter(callback)`, `take(count)`
 and `tap(callback)` (`handler.mjs` `rxSource`/`rxOperator`; Nest's stream:
@@ -1867,7 +1867,7 @@ error[NU0006]: `import 'dotenv/config'` is not supported yet: it loads env files
 
 ### Standalone application contexts
 
-M19, on `main`, to be released in 0.16.0. `NestFactory.createApplicationContext(M,
+M19, since 0.16.0. `NestFactory.createApplicationContext(M,
 options)` is a create of its own kind (`handler.mjs` `bootCall`, `bootstrap.mjs`
 `createContext`; IR 33 `bootstrap.context`, LIR 28 `Bootstrap.context`): the container,
 the instances and `init()`'s hooks at the call (runtime `boot::create`, `di.rs`
@@ -3701,16 +3701,16 @@ the source code does not show it:
 - **Shutdown: signals on Unix, hook errors on stderr.** `app.enableShutdownHooks()`
   listens for the signals with `signal(2)` on Unix; on other systems the binary does not
   listen for them. A shutdown hook that throws or rejects is logged as Nest logs it,
-  `Logger.error` of the error and its stack (since M19, on `main`; before, the binary's
+  `Logger.error` of the error and its stack (since 0.16.0, M19; before, the binary's
   own line), the stack without V8's frames, and the shutdown goes on, as in Nest; an
   error whose text the binary does not reproduce keeps `nest-ultrafast:
   X.onModuleDestroy() threw ...`. With `NestFactory.create()`'s `forceCloseConnections:
-  true` (since M20, on `main`) every open connection is destroyed before the server
+  true` (since 0.16.0, M20) every open connection is destroyed before the server
   closes, as ExpressAdapter does; without it busy connections get to finish their
   response, as in Node.
   `difftest/shutdown.mjs` compares the hook output and the end of the process.
 - **`app.close()` of a standalone application context runs its hooks when called** (M19,
-  on `main`). Nest's `close()` awaits its own promises first, so in Node the first hook
+  since 0.16.0). Nest's `close()` awaits its own promises first, so in Node the first hook
   runs a few microtasks later. The build accepts only `await app.close();` and `return
   app.close();`, where no code of the application runs in between, and refuses a
   `close()` whose promise is kept or read.
@@ -4071,7 +4071,7 @@ the source code does not show it:
   and prints how many it skipped (none on macOS).
 
 - **Event streams: header names, chunk sizes, chunk boundaries, a client that stops reading, pipelining,
-  HEAD before 12.2.0, data that stalls Nest** (M20, on `main`). Node writes the headers
+  HEAD before 12.2.0, data that stalls Nest** (M20, since 0.16.0). Node writes the headers
   set before an event stream's head under `getHeaders()`'s lower-case names
   (`x-powered-by`), hyper every name in title case (`X-Powered-By`, the binary's
   `title_case_headers`, as for every response); the chunked body's sizes are written in
@@ -4100,7 +4100,7 @@ the source code does not show it:
   there: the binary ends the stream at that event with a `nest-ultrafast:` line
   (`difftest/apps/sse-values` is left out below 12.1.3 by the drift job's floor run).
 
-- **A file `readFileSync()` cannot read** (M20, on `main`) is Nest's 500 in both; Nest's
+- **A file `readFileSync()` cannot read** (M20, since 0.16.0) is Nest's 500 in both; Nest's
   `ExceptionsHandler` line shows Node's error (`ENOENT: no such file or directory, open
   '...'` with `errno`, `code`, `syscall` and `path`), the binary's the operating system's
   message (`Error: No such file or directory (os error 2) (reading ...)`).
