@@ -352,8 +352,8 @@ Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ul
 
 **76** apps written for it (the default `nest new` app and four official samples among
 them) run against NestJS 12.6.3 on Express 5.3.0 and match on **4924/4924** cases (the
-database apps also on every statement and the tables afterwards), **93/93** startup
-scenarios (108/108 at `82e1cab` with M19's standalone contexts, on `main`), **16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks,
+database apps also on every statement and the tables afterwards), **108/108** startup
+scenarios (93 before M19's standalone contexts, on `main`), **16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks,
 **12/12** application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
 `--native`, at `47e89fe` (M20, on `main`; macOS arm64, Node.js 26.15.0; 73 apps, 4879/4879 at `20e0c32`, M17b); `cargo test --workspace` runs
 **607** tests (at `47e89fe`; 582 at `af8ffbf`, 595 at `82e1cab`). CI runs all of it on every push, plus an npm install without Rust (Linux,

@@ -202,8 +202,8 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
-(below) take the same flags and match 16/16, 3/3, 6/6, 93/93, 11/11 and 9/9 in both modes
-(at `d20265c`; `startup.mjs` 108/108 at `82e1cab`, M19 on `main`). The wiring is checked before anything is lowered,
+(below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 12/12 and 9/9 in both modes
+(at `f9e7e08`, M19 and M20 on `main`; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).

@@ -3322,21 +3322,22 @@ package on each side, and the core never names one:
 
 ### What the engine runs today
 
-Everything the native backend runs: in difftest, all 73 apps match real Nest in engine
-mode (4879/4879 cases at `20e0c32`, the database apps with their statement logs and table
+Everything the native backend runs: in difftest, all 76 apps match real Nest in engine
+mode (4924/4924 cases at `47e89fe`, the database apps with their statement logs and table
 dumps included; [difftest.md](difftest.md#current-result) lists every app with the
 milestone that added it), and so do
-the 16 wiring errors, the 3 shutdown signals, the 6 checks of Observe's log lines, the 93
-startup scenarios, the 11 runs of the application's `Logger` lines and the 9 scheduler
+the 16 wiring errors, the 4 shutdown scenarios, the 6 checks of Observe's log lines, the 108
+startup scenarios, the 12 runs of the application's `Logger` lines and the 9 scheduler
 scenarios (`node difftest/run.mjs`, `difftest/wiring.mjs`, `difftest/shutdown.mjs`,
 `difftest/observe.mjs`, `difftest/startup.mjs`, `difftest/logs.mjs`, `difftest/schedule.mjs`,
 engine mode by default; `--native` runs the same checks on the native build). In the corpus, the
-same 8 of 39 nestjs/nest samples build and the same 6 match in both modes, and the 31
+same 10 of 39 nestjs/nest samples build and the same 7 match in both modes, and the 29
 others stop with identical located diagnostics ([corpus/README.md](../corpus/README.md));
-`check` passes for 12 at `d20265c` (M17b, as at `3f9733b`): those 8, `11-swagger` and `19-auth-jwt`
+`check` passes for 14 at `47e89fe` (M20): those 10, `11-swagger` and `19-auth-jwt`
 (since M16), whose copies match in the difftest, `29-file-upload` (since M16b,
 unchanged), and `27-scheduling` (since M17), whose copy matches in `difftest/schedule.mjs`;
-the sample corpus was not run again.
+since M16 the sample corpus ran again only for `18-context` (M19, now `matches`) and
+`28-sse` (M20, `builds`: it listens on the fixed port 3000; its copy matches in the difftest).
 None of the 42 apps of the real-app corpus gets that far yet: the 41 that install all stop
 in the frontend, 21 of them in their modules, measured at `ffb3f35` (M17b)
 ([corpus/real/README.md](../corpus/real/README.md#results)).
