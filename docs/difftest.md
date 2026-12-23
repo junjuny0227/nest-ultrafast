@@ -1041,6 +1041,11 @@ leaves, 20/21 (`... has stopped the interval`: the ticks went on). Header-name c
 not something the transcripts can catch: names are compared case-insensitively, and the
 binary's HTTP layer writes them in title case
 ([Known differences](diagnostics.md#known-differences)).
+Repeated after chunk boundaries became Node-26-only (at `c3ac41e`, engine mode, and native
+for the first control under 26.15.0 and the second under 22.24.0): the chunk per write gives
+`sse` 14/21 and `sse-values` 0/4 under Node 26.15.0 and passes under 22.24.0 and 24.24.0,
+which send a chunk per write themselves; the kept subscription gives `sse` 20/21 under all
+three.
 
 **Negative controls (M16).** With the zone's `exit(1)` replaced by a rethrow, `zone-abort`
 gave 3/7 startup scenarios (the handler ran, status 3); without the flush, `zone-abort` and
@@ -1692,7 +1697,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `stdout`  | no       | `true`: also compare what each server printed to stdout while the case ran ([above](#normalization)) |
 | `mask`    | no       | `{ "body": [[regex, replacement], ...], "headers": { name: [...] } }`, replaced in both responses before comparing; only for values that differ on every run ([above](#masks-for-random-values)) |
 | `jwt`     | no       | `{ "secret": "..." }`: the answer holds JSON Web Tokens signed with this secret, compared by the [JWT rule](#json-web-tokens) instead of byte for byte |
-| `sse`     | no       | `{ "ms": n, "closeAfterMs": m, "bucketMs": b }` (M20): read an event stream over a raw socket for n ms (closing it after m ms, as a client that goes away) and compare a transcript: the head line by line in order (names lower-cased, `Date`'s value left out), then each chunk of the chunked body with the b-ms bucket (default 100) of its arrival, and `end`. Chunk sizes are compared as numbers (hyper writes upper-case hexadecimal, Node lower case) |
+| `sse`     | no       | `{ "ms": n, "closeAfterMs": m, "bucketMs": b }` (M20): read an event stream over a raw socket for n ms (closing it after m ms, as a client that goes away) and compare a transcript: the head line by line in order (names lower-cased, `Date`'s value left out), then each chunk of the chunked body with the b-ms bucket (default 100) of its arrival, and `end`. Chunk sizes are compared as numbers (hyper writes upper-case hexadecimal, Node lower case). Chunk boundaries are compared only when the difftest's Node is 26 or later (`SSE_CHUNKS` in `lib.mjs`): Node 22 to 25 send each write as a chunk of its own, the binary cuts them as Node 26 does, so under an older Node the chunks that arrive in one bucket are joined on both sides first and the bytes, their order and their buckets are compared ([Known differences](diagnostics.md#known-differences)); the run prints which of the two it did |
 
 A case does not state the expected response. The oracle produces it on every run.
 
