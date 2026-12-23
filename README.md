@@ -386,7 +386,7 @@ Next, in the owner's order: real applications that build unchanged (0 of 42 so f
 official samples (14 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
 the timer globals, which share one mechanism, and left fire-and-forget promises (`void p`) to
 a later M17c. The engine-js go/no-go spike (2026-12-24) came out no-go
-([docs/design/engine-js-spike.md](docs/design/engine-js-spike.md)); M19 (released in 0.16.0) then made
+([docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md)); M19 (released in 0.16.0) then made
 the sample `18-context`, a standalone application context, run like Nest, and M20
 the sample `28-sse`, server-sent events; M17c is the candidate next. Since 0.15.0, dotenv and its relatives
 outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
