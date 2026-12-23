@@ -4,7 +4,8 @@
     "method": "GET",
     "path": "/events/interval",
     "sse": {
-      "ms": 900
+      "ms": 900,
+      "bucketMs": 150
     }
   },
   {
@@ -52,7 +53,8 @@
     "method": "GET",
     "path": "/events/error-after",
     "sse": {
-      "ms": 700
+      "ms": 700,
+      "bucketMs": 150
     }
   },
   {
@@ -60,7 +62,8 @@
     "method": "GET",
     "path": "/events/error-plain",
     "sse": {
-      "ms": 500
+      "ms": 500,
+      "bucketMs": 150
     }
   },
   {
@@ -68,7 +71,8 @@
     "method": "GET",
     "path": "/events/error-object",
     "sse": {
-      "ms": 500
+      "ms": 500,
+      "bucketMs": 150
     }
   },
   {
@@ -147,7 +151,8 @@
     "path": "/events/interval",
     "concurrent": 3,
     "sse": {
-      "ms": 900
+      "ms": 900,
+      "bucketMs": 150
     }
   },
   {
