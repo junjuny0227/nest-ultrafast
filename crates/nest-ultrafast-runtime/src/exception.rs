@@ -98,6 +98,11 @@ impl JsError {
         self.unprintable
     }
 
+    /// Whether `util.inspect` shows properties after its stack ([`Thrown::showing`]).
+    pub fn has_shown(&self) -> bool {
+        self.exact && !self.shown.is_empty()
+    }
+
     /// Whether the application's own `new Error(...)` made it (see the field).
     pub fn is_app_made(&self) -> bool {
         self.app_made

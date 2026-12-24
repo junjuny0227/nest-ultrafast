@@ -84,6 +84,7 @@ pub fn releases(releases: &lir::Releases) -> nest_ultrafast_runtime::releases::R
         schema_path_keys: releases.schema_path_keys,
         schema_messages_cut: releases.schema_messages_cut,
         schema_items_in_turn: releases.schema_items_in_turn,
+        render_copies: releases.render_copies,
     }
 }
 
@@ -456,6 +457,9 @@ fn routes(
             lir::ResponseMode::Owned => response::Mode::Owned,
             lir::ResponseMode::Sse => response::Mode::Sse,
         });
+        if let Some(view) = &route.render {
+            mapped = mapped.render(view);
+        }
         app = app.route(mapped);
     }
     // What package modules mount in `onModuleInit`: after the routes, in hook order.

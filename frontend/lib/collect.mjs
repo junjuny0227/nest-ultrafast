@@ -1,5 +1,7 @@
 // Modules, providers, controllers and their members, reachable from the root module.
 
+import { posix } from 'node:path';
+
 import ts from 'typescript';
 
 import { Code } from './diagnostics.mjs';
@@ -31,6 +33,7 @@ import {
 import { LoadOrder } from './loadorder.mjs';
 import { SCHEMA_HELP, readSchema } from './standard-schema.mjs';
 import { PARSE_FILE_HELP, readParseFilePipe } from './parse-file-pipe.mjs';
+import { VIEW_HELP } from './packages/hbs.mjs';
 import { isInertPackageDecorator, isPackageMethodDecorator, isPackageModuleClass, packageFactoryBinding, packageOf, packageTypeMethods, readPackageBase, readPackageDecorator, readPackageEnhancer, readPackageEnhancerFactory, readPackageFactoryModule, readPackageInjector, readPackageModule, readPackageStaticModule, readPackageToken } from './packages/index.mjs';
 import { classDeclarationOf, describeDecorator, isFromPackage, packageExport, resolveSymbol, stringLiteral } from './symbols.mjs';
 import { CLASS_SERIALIZER, FILE_TYPE_HELP, FIXED_IN, NEST_HELP, VALIDATION_PIPE, checkVersions, installedBefore, packageDirOf } from './versions.mjs';
@@ -134,6 +137,7 @@ export function collectApp(project, rootModule, bag, bootstrapGlobals = []) {
     dtos: [...reader.dtos.values()].map((dto) => dto.ir),
     // The module IR read for a module class or a dynamic module's call (`app.select()`).
     moduleOf: (key) => reader.modules.get(key) ?? null,
+    renders: reader.renders,
   };
 }
 
@@ -169,6 +173,8 @@ class AppReader {
     this.ids = new IdAllocator();
     /** The `@Sse()` decorators read (M20): their routes refuse interceptors. */
     this.sseRoutes = [];
+    /** The `@Render()` decorators read (M22): `{ node, name }` (packages/hbs.mjs `checkViews`). */
+    this.renders = [];
     /** declaration -> IR (null while being read or when it failed) */
     this.modules = new Map();
     this.controllers = new Map();
@@ -2140,6 +2146,7 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
   const routeDecorators = decorators.filter((d) => ROUTE_DECORATORS.has(d.nest?.name));
   let httpCode = null;
   let httpCodeSeen = false;
+  let render = null;
   const headers = [];
   const enhanced = { guards: [], interceptors: [], pipes: [], metadata: [] };
   for (const decorator of decorators) {
@@ -2155,6 +2162,10 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
     } else if (decorator.nest?.name === 'Header') {
       const header = readHeader(decorator, bag);
       if (header) headers.push(header);
+    } else if (decorator.nest?.name === 'Render') {
+      // The top one wins: decorators run bottom up, and each replaces the metadata.
+      const view = readRender(decorator, bag);
+      if (view) render ??= view;
     } else {
       bag.at(decorator.node, Code.DECORATOR, `\`@${decorator.text}\` is not supported yet`);
     }
@@ -2199,6 +2210,11 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
     bag.at(param.node ?? method.name, Code.HANDLER_PARAMETERS, '`@Res()` on an `@Sse()` route is not supported yet', { help: SSE_HELP });
     return null;
   }
+  if (render && (sse || response)) {
+    bag.at(render.node, Code.DECORATOR, `\`@Render()\` on a route with \`${sse ? '@Sse()' : '@Res()'}\` is not supported yet`, { help: VIEW_HELP });
+    return null;
+  }
+  if (render) reader.renders.push(render);
   const body = compileFunction(project, method, locals, bag, owner, { route: true, response, sse });
   if (!body) return null;
   return {
@@ -2214,7 +2230,24 @@ function readRoute(reader, method, controllerParams, owner, controllerPipes) {
     ...enhanced,
     ...(response ? { response } : {}),
     ...(sse ? { sse: true } : {}),
+    ...(render ? { render: render.name } : {}),
   };
+}
+
+/** `@Render('name')`: `{ node, name }`, or null after a diagnostic. */
+function readRender(decorator, bag) {
+  const args = decorator.args ?? [];
+  const name = args.length === 1 ? stringLiteral(args[0]) : null;
+  if (!name) {
+    bag.at(args[0] ?? decorator.node, Code.DECORATOR, "`@Render()` takes the name of a view here, a non-empty string literal", { help: VIEW_HELP });
+    return null;
+  }
+  const extension = posix.extname(name);
+  if (extension !== '' && extension !== '.hbs') {
+    bag.at(args[0], Code.DECORATOR, `\`@Render('${name}')\`: Express takes the extension \`${extension}\` for the name of another view engine, and only hbs is supported`, { help: VIEW_HELP });
+    return null;
+  }
+  return { node: args[0], name };
 }
 
 /** `@HttpCode(204)` or `@HttpCode(HttpStatus.NO_CONTENT)`. */

@@ -104,6 +104,10 @@ pub struct Releases {
     /// the messages of its error like the pipe's default; before, every item at once
     /// (`Promise.all`) and every message.
     pub schema_items_in_turn: bool,
+    /// W1 (M22), `@nestjs/platform-express` 12.5.0: `@Render()` gives Express a copy of
+    /// the object the handler returned; before, the object itself, on which
+    /// `res.render()` leaves `_locals`.
+    pub render_copies: bool,
 }
 
 impl Releases {
@@ -129,6 +133,7 @@ impl Releases {
         schema_path_keys: true,
         schema_messages_cut: true,
         schema_items_in_turn: true,
+        render_copies: true,
     };
 }
 

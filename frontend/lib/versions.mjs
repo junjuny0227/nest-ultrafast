@@ -217,6 +217,12 @@ export const MODELLED_IN = {
   // error's messages are cut like the pipe's default; before, every item at once
   // (`Promise.all`, so every transform runs) and every message.
   schemaItemsInTurn: { specifier: '@nestjs/common', version: '12.7.0' },
+  // W1 (M22) adapters/express-adapter.js `render()`: Express gets a copy of the object a
+  // handler with `@Render()` returned; before, the object itself, on which
+  // `res.render()` leaves `_locals` (seen when the application keeps the object).
+  // 12.7.0's own callback (an error of `res.send()` goes to `next()`) needs no switch:
+  // the headers that make `res.send()` throw are refused.
+  renderCopies: { specifier: '@nestjs/platform-express', version: '12.5.0' },
   // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
   // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
   // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
@@ -268,6 +274,7 @@ export const RELEASES = [
   'schemaPathKeys',
   'schemaMessagesCut',
   'schemaItemsInTurn',
+  'renderCopies',
 ];
 
 /**

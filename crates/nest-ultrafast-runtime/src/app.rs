@@ -54,6 +54,8 @@ pub struct Route {
     pub(crate) handler: Handler,
     /// Whether the handler has `@Res()`, and how ([`crate::response`]).
     pub(crate) response: crate::response::Mode,
+    /// `@Render(name)`: the view the handler's value is the data of ([`crate::views`]).
+    pub(crate) render: Option<String>,
 }
 
 impl Route {
@@ -73,12 +75,19 @@ impl Route {
             headers: Vec::new(),
             handler: Box::new(handler),
             response: crate::response::Mode::Nest,
+            render: None,
         }
     }
 
     /// The handler has `@Res()` (`Owned`) or `@Res({ passthrough: true })`.
     pub fn response(mut self, mode: crate::response::Mode) -> Self {
         self.response = mode;
+        self
+    }
+
+    /// `@Render(view)`
+    pub fn render(mut self, view: &str) -> Self {
+        self.render = Some(view.to_owned());
         self
     }
 

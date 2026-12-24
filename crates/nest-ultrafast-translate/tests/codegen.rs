@@ -11,7 +11,7 @@ fn native(program: &Program) -> Result<String, String> {
 }
 
 const IR: &str = r#"{
-  "irVersion": 34,
+  "irVersion": 35,
   "bootstrap": {
     "rootModule": "AppModule",
     "port": { "kind": "env", "name": "PORT", "default": 3000, "fallback": "nullish" },
@@ -250,7 +250,7 @@ impl CatsController {
 
 /// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.
 fn main() -> ExitCode {
-    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, filter_error_code: true, json_content_type: true, object_body_warning: true, sse_message_copy: true, sse_error_event: true, schema_path_keys: true, schema_messages_cut: true, schema_items_in_turn: true, });
+    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, filter_error_code: true, json_content_type: true, object_body_warning: true, sse_message_copy: true, sse_error_event: true, schema_path_keys: true, schema_messages_cut: true, schema_items_in_turn: true, render_copies: true, });
     let graph = Graph {
         classes: vec![
             /* 0 */ ClassDef::new("CatsService", vec![]),
@@ -366,14 +366,14 @@ fn reports_undefined_imports_at_the_entry() {
 
 #[test]
 fn rejects_other_ir_versions() {
-    let error = parse_ir(&IR.replace("\"irVersion\": 34", "\"irVersion\": 7")).unwrap_err();
+    let error = parse_ir(&IR.replace("\"irVersion\": 35", "\"irVersion\": 7")).unwrap_err();
     assert!(error.contains("IR version 7"), "{error}");
 }
 
 #[test]
 fn rejects_unknown_fields() {
     let error =
-        parse_ir(&IR.replace("\"irVersion\": 34", "\"irVersion\": 34, \"extra\": 0")).unwrap_err();
+        parse_ir(&IR.replace("\"irVersion\": 35", "\"irVersion\": 35, \"extra\": 0")).unwrap_err();
     assert!(error.contains("unknown field"), "{error}");
 }
 

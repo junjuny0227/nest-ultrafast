@@ -1095,6 +1095,12 @@ pub enum Call {
     Static {
         index: u32,
     },
+    /// `app.setBaseViewsDir(dirs)`
+    Views {
+        dirs: &'static [(crate::views::Base, &'static str)],
+    },
+    /// `app.setViewEngine('hbs')`
+    ViewEngine,
     /// `app.use([path, ]fn)` of a function of the application taking `params`
     /// parameters (4: error middleware).
     Use {
@@ -1148,6 +1154,8 @@ impl Call {
             | Call::Site { .. }
             | Call::Url
             | Call::Static { .. }
+            | Call::Views { .. }
+            | Call::ViewEngine
             | Call::SwaggerDocument { .. }
             | Call::Swagger { .. } => 1,
             Call::EnableCors { options } => 1 + usize::from(options),
@@ -1240,6 +1248,14 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
         Call::Static { index } => {
             next();
             zoned(static_assets(index))
+        }
+        Call::Views { dirs } => {
+            crate::views::set_dirs(dirs);
+            Ok(next())
+        }
+        Call::ViewEngine => {
+            crate::views::set_engine();
+            Ok(next())
         }
         Call::Use {
             mounts,

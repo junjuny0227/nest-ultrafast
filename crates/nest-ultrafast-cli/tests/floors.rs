@@ -237,6 +237,7 @@ const RELEASES: &[(&str, &str)] = &[
     ("schemaPathKeys", "schema_path_keys"),
     ("schemaMessagesCut", "schema_messages_cut"),
     ("schemaItemsInTurn", "schema_items_in_turn"),
+    ("renderCopies", "render_copies"),
 ];
 
 /// The installed releases reach the runtime as the `releases` record: computed by the
@@ -318,6 +319,7 @@ fn the_installed_releases_reach_the_runtime() {
                 "schemaPathKeys",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (

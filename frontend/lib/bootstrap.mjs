@@ -15,6 +15,7 @@ import { Code, DiagnosticBag } from './diagnostics.mjs';
 import { BOOT_REPORTED, Unsupported, compileBootstrapTail, compileEntry, compileExpression, compileHelpersNow, compiledHelpers, findMethod, isAsync, isExpressApplication, isNestApplication, setBoot } from './handler.mjs';
 import { isEsmFile } from './loadorder.mjs';
 import { packageTypeMethods, readPackageInstrument, readPackageToken } from './packages/index.mjs';
+import { VIEW_HELP, hbsProblem } from './packages/hbs.mjs';
 import { readStaticOptions } from './packages/serve-static.mjs';
 import { FsPathValue, Problem, followConst, fsPath, literal, objectEntries } from './packages/values.mjs';
 import { ClassRef, RequestMethodRef, SWAGGER_HELP, exportedName } from './swagger-capture.mjs';
@@ -693,9 +694,9 @@ const APP_METHODS = {
   set: 'Express settings (`app.set()`) are not reproduced yet',
   disable: 'Express settings (`app.disable()`) are not reproduced yet',
   enable: 'Express settings (`app.enable()`) are not reproduced yet',
-  engine: 'view engines are not supported',
-  setBaseViewsDir: 'view engines are not supported',
-  setViewEngine: 'view engines are not supported',
+  engine: "registering a view engine is not supported (`app.setViewEngine('hbs')` is)",
+  setBaseViewsDir: 'a views directory is supported as a statement on the application',
+  setViewEngine: 'a view engine is supported as a statement on the application',
   get: '`app.get(Token)` is supported as `const x = app.get(Token)` or `app.get(Token).method(...)` (of `ConfigService` or a class provider of the application), whose methods the bootstrap then calls',
   resolve: '`app.resolve()` of a provider in the bootstrap is not supported yet',
   select: '`app.select()` of a module in the bootstrap is not supported yet',
@@ -1854,6 +1855,9 @@ function readBootstrapCode(project, bag) {
     bodyParser: true,
     staticAssets: [],
     staticOf: new Map(),
+    // `app.setBaseViewsDir()` (the directories of each call, as the build finds them) and
+    // `app.setViewEngine()` (packages/hbs.mjs `checkViews`).
+    views: { dirs: [], engine: false },
     expressChecked: new Set(),
     appLogger: null,
     // The calls whose refusal at startup stands for a throw a `try` could catch
@@ -1969,6 +1973,7 @@ function readBootstrapCode(project, bag) {
     rawBody: state.rawBody,
     bodyParser: state.bodyParser,
     staticAssets: state.staticAssets,
+    views: state.views,
     ...(serveFiles(state) ? { serveFiles: true } : {}),
     releases: releasesOf(state.coreDir),
     ...(state.context ? { context: true, selects: state.selects } : {}),
@@ -2090,9 +2095,9 @@ const SETTING_WHY = {
   'jsonp callback name': '`res.jsonp()` is not supported',
   'subdomain offset': '`req.subdomains` is not supported',
   env: "Express's `env` changes its own error pages, which Nest's handlers replace, and nothing else the binary reproduces; it is not supported",
-  views: 'views (`res.render()`) are not supported',
-  'view engine': 'views (`res.render()`) are not supported',
-  'view cache': 'views (`res.render()`) are not supported',
+  views: 'the views directory is set with `app.setBaseViewsDir()` here',
+  'view engine': 'the view engine is set with `app.setViewEngine()` here',
+  'view cache': 'views are kept as Express keeps them by default: only under `NODE_ENV=production`',
 };
 const BODY_PARSERS = ['json', 'urlencoded', 'text', 'raw'];
 /** What the body parsers of Express 5 and the `trust proxy` setting run: ported in the runtime (body.rs, settings.rs). */
@@ -2520,6 +2525,22 @@ function bootRegistry(project, bag, state) {
     state.staticAssets.push(options);
     return state.staticAssets.length - 1;
   };
+  /** `app.setBaseViewsDir(path)`: the LIR's directories, a string as it is written. */
+  const viewsDirs = (node) => {
+    const [pathNode, ...more] = node.arguments;
+    if (!pathNode || more.length > 0) throw refuse(more[0] ?? node, '`app.setBaseViewsDir()` takes a path, or an array of them', VIEW_HELP);
+    const read = literal(project, pathNode);
+    if (read instanceof Problem) throw refuse(read.node, `the path of \`app.setBaseViewsDir()\`: ${read.message} (it must be known when the application is built)`, VIEW_HELP);
+    const roots = Array.isArray(read) ? read : [read];
+    if (roots.length === 0 || !roots.every((root) => (typeof root === 'string' && root !== '') || root instanceof FsPathValue)) {
+      throw refuse(pathNode, 'the path of `app.setBaseViewsDir()` must be a non-empty string or path, or an array of them, here', VIEW_HELP);
+    }
+    const dirs = roots.map((root) => (typeof root === 'string' ? { base: 'given', path: root } : fsPath(project, root)));
+    // Paths relative to `process.cwd()` are looked up in the application's directory,
+    // where it is started.
+    state.views.dirs.push(dirs.map((dir) => path.resolve(project.appDir, dir.path)));
+    return dirs;
+  };
   /** `app.get(X)`, `await app.get(X)` or `await app.resolve(X)`: the call. */
   const isAppGet = (node) => {
     node = unwrap(node);
@@ -2848,6 +2869,19 @@ function bootRegistry(project, bag, state) {
           return useCall(compiler, node, app(), false);
         case 'useStaticAssets':
           return boot({ kind: 'static', index: staticAssets(node) }, []);
+        case 'setBaseViewsDir':
+          return boot({ kind: 'views', dirs: viewsDirs(node) }, []);
+        case 'setViewEngine': {
+          const [engineNode, ...more] = args;
+          const engine = engineNode && more.length === 0 ? constantString(checker, engineNode) : null;
+          if (engine !== 'hbs') {
+            throw refuse(more[0] ?? engineNode ?? node, `\`app.setViewEngine()\` takes 'hbs' here${engine === null ? ' (known when the application is built)' : `: the view engine \`${engine}\` is not supported`}`, VIEW_HELP);
+          }
+          const problem = hbsProblem(project);
+          if (problem) throw new Unsupported(node, problem, VIEW_HELP, Code.PACKAGE);
+          state.views.engine = true;
+          return boot({ kind: 'viewEngine' }, []);
+        }
         default: {
           const why = LATER[method] ?? APP_METHODS[method];
           throw refuse(node, why ? `\`app.${method}()\`: ${why}` : `\`app.${method}()\` is not supported yet`);

@@ -405,6 +405,8 @@ pub(crate) fn start(
             let (request_log, path, mode) =
                 (request_log.clone(), route.path.clone(), route.response);
             let express = express.clone();
+            let view = route.render.clone();
+            let layered = !layers.is_empty();
             move |settled: Settled| {
                 let _scope = log::scope(request_log.clone());
                 let _base = crate::settings::base_scope(express.clone());
@@ -424,7 +426,15 @@ pub(crate) fn start(
                                     .to_owned(),
                             ),
                         ),
-                        Ok(value) => reply(&request, status, &headers, &value, None),
+                        Ok(value) => match &view {
+                            None => reply(&request, status, &headers, &value, None),
+                            Some(view) => match render(view, &value, layered) {
+                                Ok(html) => {
+                                    reply(&request, status, &headers, &Value::String(html), None)
+                                }
+                                Err(thrown) => reply_thrown(&request, &headers, &thrown),
+                            },
+                        },
                         Err(thrown) => reply_thrown(&request, &headers, &thrown),
                     }
                 } else {
@@ -520,6 +530,20 @@ pub(crate) fn start(
         &Thrown::builtin(404, "Not Found", &[Value::str(&message)]),
     );
     (Dispatched::Ready(reply), set_by_cors)
+}
+
+/// `res.render(view, data)`. Its errors go to `next()`, not to the route's exception
+/// filter: through what modules mounted after the routes (`layered`), of which
+/// `ServeStaticModule`'s error middleware answers a 404 for a text with `ENOENT`.
+fn render(view: &str, data: &Value, layered: bool) -> Result<js::JsString, Thrown> {
+    crate::views::render(view, data).map_err(|thrown| match &thrown {
+        Thrown::Error(error) if layered && error.text().contains("ENOENT") => {
+            Thrown::unsupported(format!(
+                "a missing layout of the view `{view}` in an application with `ServeStaticModule`"
+            ))
+        }
+        _ => thrown,
+    })
 }
 
 /// Whether Nest's not-found handler is mounted where Express looks for `path` under
@@ -659,6 +683,10 @@ pub(crate) fn log_thrown(request: &RequestHead, thrown: &Thrown) {
     match thrown {
         Thrown::Http { .. } => {}
         Thrown::Error(error) => match error.unprintable() {
+            None if error.has_shown() => log::nest_exception(
+                &js::inspect::inspect_logged(&crate::exception::caught(thrown.clone()))
+                    .to_string_lossy(),
+            ),
             None => log::nest_exception(error.text()),
             // Nest's entry would list the error's own properties, which are not
             // reproduced (TypeORM's `QueryFailedError`).

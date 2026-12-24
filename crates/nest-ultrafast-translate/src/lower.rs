@@ -1143,6 +1143,7 @@ impl<'a> Lowering<'a> {
                     Some(ResponseUse::Passthrough) => lir::ResponseMode::Passthrough,
                     Some(ResponseUse::Owned) => lir::ResponseMode::Owned,
                 },
+                render: r.render.clone(),
             });
         }
         Ok(out)

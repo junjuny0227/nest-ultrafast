@@ -1011,7 +1011,7 @@ fn entry_main(
 /// The runtime's `releases::Releases` of the installed Nest ([`lir::Releases`]).
 fn releases_code(r: &lir::Releases) -> String {
     format!(
-        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, sse_message_copy: {}, sse_error_event: {}, schema_path_keys: {}, schema_messages_cut: {}, schema_items_in_turn: {}, }}",
+        "nest_ultrafast_runtime::releases::Releases {{ prefix_not_found: {}, excluded_not_found: {}, builtin_error_code: {}, uuid_v3_variant: {}, uuid_all: {}, console_logger_1211: {}, logger_args: {}, strip_falsy_constructor: {}, express_53: {}, property_hierarchy: {}, flush_on_init_failure: {}, listen_flush: {}, filter_error_code: {}, json_content_type: {}, object_body_warning: {}, sse_message_copy: {}, sse_error_event: {}, schema_path_keys: {}, schema_messages_cut: {}, schema_items_in_turn: {}, render_copies: {}, }}",
         r.prefix_not_found,
         r.excluded_not_found,
         r.builtin_error_code,
@@ -1032,6 +1032,7 @@ fn releases_code(r: &lir::Releases) -> String {
         r.schema_path_keys,
         r.schema_messages_cut,
         r.schema_items_in_turn,
+        r.render_copies,
     )
 }
 
@@ -1973,6 +1974,9 @@ fn route_code<'a>(
         lir::ResponseMode::Sse => {
             headers.push_str(".response(nest_ultrafast_runtime::response::Mode::Sse)")
         }
+    }
+    if let Some(view) = &route.render {
+        headers.push_str(&format!(".render({view:?})"));
     }
     Ok(format!(
         "Route::pipeline(Method::{}, {:?}, {}, Handler {{ route: Arc::new(RouteInfo {{ class_name: {:?}, handler_name: {:?}, class_metadata: {}, handler_metadata: {} }}), guards: {guards}, interceptors: {interceptors}, params: vec![{}], arity: {}, call: Box::new({{ let c = Arc::clone(&{controller}); move |args: Vec<Value>| c.{ident}({}) }}) }}){headers}",

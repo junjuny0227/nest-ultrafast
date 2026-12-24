@@ -19,6 +19,8 @@
 //!   the placeholders of `nest new`: its notice and the trace id of Nest's log lines).
 //! - [`config`]: `@nestjs/config` 12.1.1 (`ConfigModule.forRoot()`'s env files,
 //!   `forFeature()`, `registerAs()` and `ConfigService`'s `get`/`getOrThrow`).
+//! - [`hbs`]: hbs 4.4.0 on handlebars 4.7.10 (`app.setViewEngine('hbs')`), for templates
+//!   of a closed subset of Handlebars; [`crate::views`] renders them.
 //! - [`jwt`]: `@nestjs/jwt` 12.0.5 on jsonwebtoken 9.0.3 (`JwtService`'s `sign`,
 //!   `signAsync`, `verify`, `verifyAsync` and `decode` with HMAC secrets).
 //! - [`file_type`]: file-type 22.3.0's `fileTypeFromBuffer()?.mime`, the detection
@@ -55,6 +57,7 @@ pub mod cookie_parser;
 pub mod event_emitter;
 #[cfg(feature = "file-type")]
 pub mod file_type;
+pub mod hbs;
 pub mod jwt;
 pub mod multer;
 pub mod observe;

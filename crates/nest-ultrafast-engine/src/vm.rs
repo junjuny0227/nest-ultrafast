@@ -1076,6 +1076,26 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
             express,
         },
         lir::BootCall::Static { index } => Call::Static { index },
+        lir::BootCall::Views { ref dirs } => {
+            use nest_ultrafast_runtime::views::Base;
+            // Bootstrap code runs a call site once or a few times: its directories live
+            // as long as the process.
+            let dirs: Vec<(Base, &'static str)> = dirs
+                .iter()
+                .map(|dir| {
+                    let base = match dir.base {
+                        lir::ViewsBase::App => Base::App,
+                        lir::ViewsBase::Cwd => Base::Cwd,
+                        lir::ViewsBase::Given => Base::Given,
+                    };
+                    (base, &*Box::leak(dir.path.clone().into_boxed_str()))
+                })
+                .collect();
+            Call::Views {
+                dirs: Box::leak(dirs.into_boxed_slice()),
+            }
+        }
+        lir::BootCall::ViewEngine => Call::ViewEngine,
         lir::BootCall::SwaggerDocument { index } => Call::SwaggerDocument { index },
         lir::BootCall::Swagger { index } => Call::Swagger { index },
         lir::BootCall::Use {

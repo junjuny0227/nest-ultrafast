@@ -202,7 +202,7 @@ fn release_switches_follow_the_installed_packages() {
         "(v) => v.RELEASES.map((name) => { const m = v.MODELLED_IN[name]; const range = (s) => s === 'express' ? v.NEST_CORE.runtime.find(([n]) => n === 'express')[1] : v.NEST_CORE.versions[0]; return [name, [m.specifier, ...(m.also ?? [])], m.version, [m.specifier, ...(m.also ?? [])].map(range)] })",
     );
     let switches = switches.as_array().unwrap();
-    assert_eq!(switches.len(), 20, "{switches:?}");
+    assert_eq!(switches.len(), 21, "{switches:?}");
     for switch in switches {
         let version = switch[2].as_str().unwrap();
         for range in switch[3].as_array().unwrap() {
@@ -268,6 +268,7 @@ fn release_switches_follow_the_installed_packages() {
                 "schemaPathKeys",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         // Each boundary: the release before it, then the fixing release.
@@ -291,6 +292,7 @@ fn release_switches_follow_the_installed_packages() {
                 "schemaPathKeys",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (
@@ -309,6 +311,7 @@ fn release_switches_follow_the_installed_packages() {
                 "sseErrorEvent",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         // pe 12.1.2: `isJsonContentType`, not yet the object-body warning.
@@ -327,6 +330,7 @@ fn release_switches_follow_the_installed_packages() {
                 "sseErrorEvent",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (
@@ -341,6 +345,7 @@ fn release_switches_follow_the_installed_packages() {
                 "sseErrorEvent",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (
@@ -350,6 +355,7 @@ fn release_switches_follow_the_installed_packages() {
                 "propertyHierarchy",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (
@@ -359,12 +365,13 @@ fn release_switches_follow_the_installed_packages() {
                 "propertyHierarchy",
                 "schemaMessagesCut",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (
             "12.4.1",
             ["12.4.1", "12.4.1", "12.4.1", "5.3.0"],
-            &["schemaMessagesCut", "schemaItemsInTurn"],
+            &["schemaMessagesCut", "schemaItemsInTurn", "renderCopies"],
         ),
         // core 12.0.1 under the newest common/pe: only core's switches, filterErrorCode
         // (core) apart from builtinErrorCode (common).
@@ -392,6 +399,7 @@ fn release_switches_follow_the_installed_packages() {
                 "objectBodyWarning",
                 "sseErrorEvent",
                 "schemaItemsInTurn",
+                "renderCopies",
             ],
         ),
         (
@@ -421,7 +429,7 @@ fn release_switches_follow_the_installed_packages() {
     ));
     for (index, (name, _, off)) in cases.iter().enumerate() {
         let record = got[index].as_object().unwrap();
-        assert_eq!(record.len(), 20, "{name}: {record:?}");
+        assert_eq!(record.len(), 21, "{name}: {record:?}");
         for (switch, fixed) in record {
             assert_eq!(
                 fixed.as_bool().unwrap(),
@@ -470,8 +478,8 @@ fn the_frontend_registries_follow_the_policy() {
     let specs = specs.as_array().unwrap();
     assert_eq!(
         specs.len(),
-        24,
-        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, cron and luxon (M17b), zod and valibot (M21), two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
+        25,
+        "ten packages, typeorm (whose `DataSource` @nestjs/typeorm provides), @prisma/client, cron and luxon (M17b), zod and valibot (M21), hbs (M22), two passport strategies, Nest core, three Nest classes and the two packages still pending (M17)"
     );
     let mut pinned = Vec::new();
     for entry in specs {

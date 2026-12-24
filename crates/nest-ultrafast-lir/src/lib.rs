@@ -23,7 +23,7 @@ pub use verify::verify;
 
 /// The version of the types below. Bump it on every change an older engine could not
 /// read (or would read differently).
-pub const LIR_VERSION: u32 = 29;
+pub const LIR_VERSION: u32 = 30;
 
 /// An index into [`Program::functions`].
 pub type FuncId = u32;
@@ -349,6 +349,10 @@ pub struct Releases {
     /// serializes an array's items one at a time and cuts its error's messages.
     #[serde(default = "fixed")]
     pub schema_items_in_turn: bool,
+    /// W1 (M22): `@nestjs/platform-express` 12.5.0: `@Render()` gives Express a copy of
+    /// what the handler returned; before, `res.render()` leaves `_locals` on it.
+    #[serde(default = "fixed")]
+    pub render_copies: bool,
 }
 
 fn fixed() -> bool {
@@ -378,6 +382,7 @@ impl Releases {
         schema_path_keys: true,
         schema_messages_cut: true,
         schema_items_in_turn: true,
+        render_copies: true,
     };
 
     /// Whether every switch is `true` (then the LIR leaves the record out).
@@ -475,6 +480,10 @@ pub enum BootCall {
     /// `app.useStaticAssets(path, options)`: [`Bootstrap::static_assets`]`[index]`; pops
     /// the application.
     Static { index: u32 },
+    /// `app.setBaseViewsDir(dirs)` (M22): pops the application.
+    Views { dirs: Vec<ViewsDir> },
+    /// `app.setViewEngine('hbs')` (M22): pops the application.
+    ViewEngine,
     /// `app.use([path, ]fn)` of a function of the application with `params` parameters
     /// (4: error middleware): pops the function value, the path (with `mounts`) and the
     /// application.
@@ -528,6 +537,27 @@ pub struct HeaderChange {
     pub value: Option<String>,
 }
 
+/// A directory of `app.setBaseViewsDir()` ([`BootCall::Views`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ViewsDir {
+    pub base: ViewsBase,
+    pub path: String,
+}
+
+/// What a [`ViewsDir`] is relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ViewsBase {
+    /// The application's directory (`join(__dirname, '..', 'views')`).
+    App,
+    /// `process.cwd()` when the call runs (`resolve('views')`).
+    Cwd,
+    /// Nothing: a string as written, which Express resolves against `process.cwd()` when
+    /// it looks a view up, and prints as it is.
+    Given,
+}
+
 /// An Express setting [`BootCall::Set`] sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -561,6 +591,8 @@ impl BootCall {
             | BootCall::Site { .. }
             | BootCall::Url
             | BootCall::Static { .. }
+            | BootCall::Views { .. }
+            | BootCall::ViewEngine
             | BootCall::SwaggerDocument { .. }
             | BootCall::Swagger { .. } => 1,
             BootCall::EnableCors { options } => 1 + usize::from(options),
@@ -911,6 +943,9 @@ pub struct Route {
     pub arity: u32,
     /// Whether the handler has `@Res()`, and how.
     pub response: ResponseMode,
+    /// `@Render(view)` (M22): the view whose data the handler returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render: Option<String>,
 }
 
 /// How a route treats Express's response object.

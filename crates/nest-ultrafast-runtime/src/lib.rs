@@ -59,6 +59,7 @@ mod signal;
 mod sse;
 pub mod standard_schema;
 pub mod validation;
+pub mod views;
 
 pub use app::{
     App, Host, Method, Outcome, Port, Route, failed_start, listen_arg, listen_port, on_failed_start,

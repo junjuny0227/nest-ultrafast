@@ -6,7 +6,7 @@
 
 use serde::Deserialize;
 
-pub const IR_VERSION: u32 = 34;
+pub const IR_VERSION: u32 = 35;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -955,6 +955,9 @@ pub struct Route {
     /// `@Res()` (`owned`) or `@Res({ passthrough: true })` (`passthrough`), if any.
     #[serde(default)]
     pub response: Option<ResponseUse>,
+    /// `@Render(view)` (M22).
+    #[serde(default)]
+    pub render: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
