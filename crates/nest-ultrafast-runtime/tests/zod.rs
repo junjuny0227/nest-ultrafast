@@ -15,7 +15,7 @@ mod schema_oracle;
 use nest_ultrafast_runtime::{
     js::{JsString, Value},
     packages::zod::{Check, Literal, Schema},
-    standard_schema::Schema as Standard,
+    standard_schema::{DATE_NAMES, Schema as Standard},
 };
 use schema_oracle::{Rng, check_all};
 
@@ -247,6 +247,23 @@ fn value_for(rng: &mut Rng, schema: &Schema, depth: u32) -> Value {
                 .map(|_| value_for(rng, el, depth + 1))
                 .collect(),
         ),
+    }
+}
+
+/// A schema reading a key of a `Date` that is none of these finds nothing.
+#[test]
+fn date_prototype_names_are_known() {
+    let output = std::process::Command::new("node")
+        .args([
+            "-p",
+            "JSON.stringify(Object.getOwnPropertyNames(Date.prototype).filter((n) => !(n in {})))",
+        ])
+        .output()
+        .expect("run node");
+    let names: Vec<String> = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(names.len() > 40, "{names:?}");
+    for name in names {
+        assert!(DATE_NAMES.contains(&name.as_str()), "`{name}`");
     }
 }
 

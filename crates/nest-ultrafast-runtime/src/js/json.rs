@@ -16,6 +16,15 @@ fn write_value(
     out: &mut JsString,
     stack: &mut Vec<usize>,
 ) -> Result<bool, TypeError> {
+    // An object further up is borrowed by `write_inner`: found here, before anything
+    // below borrows it again and waits for ever. (What `toJSON()` replaces is never on
+    // the stack.)
+    let address = value.address();
+    if address.is_some_and(|address| stack.contains(&address)) {
+        return Err(TypeError(
+            "Converting circular structure to JSON".to_owned(),
+        ));
+    }
     // `toJSON()` of a `Date`: `toISOString()`, `null` for an invalid date.
     if let Some(time) = value.date_value() {
         if time.is_finite() {
@@ -52,16 +61,11 @@ fn write_value(
             None => {}
         }
     }
-    if let Some(address) = value.address() {
-        if stack.contains(&address) {
-            return Err(TypeError(
-                "Converting circular structure to JSON".to_owned(),
-            ));
-        }
+    if let Some(address) = address {
         stack.push(address);
     }
     let written = write_inner(value, out, stack);
-    if value.address().is_some() {
+    if address.is_some() {
         stack.pop();
     }
     written
@@ -551,6 +555,34 @@ mod tests {
             items.borrow().push(cycle.clone());
         }
         assert!(stringify(&cycle).is_err());
+    }
+
+    /// The object holding itself is borrowed while its properties are written.
+    #[test]
+    fn an_object_that_contains_itself_throws() {
+        let errors = crate::realm::finishes(|| {
+            let object = |inner: Option<Value>| {
+                let value = Value::object(vec![("a", Value::Number(1.0))]);
+                let held = inner.unwrap_or_else(|| value.clone());
+                crate::js::set(&value, "b", held).unwrap();
+                value
+            };
+            let own = object(None);
+            let list = Value::array(vec![]);
+            let through = object(Some(list.clone()));
+            if let Value::Array(items) = &list {
+                items.borrow().push(through.clone());
+            }
+            [own.clone(), Value::array(vec![own]), through, list].map(|value| stringify(&value))
+        });
+        for error in errors {
+            assert_eq!(
+                error,
+                Err(TypeError(
+                    "Converting circular structure to JSON".to_owned()
+                ))
+            );
+        }
     }
 
     #[test]

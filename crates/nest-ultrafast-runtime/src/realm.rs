@@ -80,6 +80,21 @@ pub fn released<T>(f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// Runs `f` on a thread of its own, holding the realm, and gives what it returns: a test
+/// of code that must not wait for a borrow of its own ([`crate::js::Shared`]) fails after
+/// 10 seconds instead of never ending.
+#[cfg(test)]
+pub(crate) fn finishes<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _realm = enter();
+        let _ = done.send(f());
+    });
+    result
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .expect("the code returns within 10 s: it panicked, or waits for its own borrow")
+}
+
 #[cfg(test)]
 mod tests {
     use std::{sync::mpsc, thread, time::Duration};

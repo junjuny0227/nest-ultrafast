@@ -336,9 +336,9 @@ pub(crate) fn is_function(value: &Value) -> bool {
 
 /// `key in input ? input[key] : <absent>` for an object a schema reads (`typeof input`
 /// is `'object'`): own properties, an entity's getters, an array's indices and `length`.
-/// The frontend refuses keys that `Object.prototype` or `Array.prototype` define; objects
-/// whose prototypes define more (a `Map`'s `size`, a `Date`'s methods, Node's objects)
-/// are refused here.
+/// The frontend refuses keys that `Object.prototype` or `Array.prototype` define. A
+/// `Date`, `Map` or `Set` has no own properties, and a key its prototype defines is read
+/// (`size`) or refused (a method); any other built-in object is refused.
 pub(crate) fn property(input: &Value, key: &JsString) -> Result<Option<Value>, Thrown> {
     match input {
         Value::Array(items) => {
@@ -362,10 +362,22 @@ pub(crate) fn property(input: &Value, key: &JsString) -> Result<Option<Value>, T
                 match (object.class(), object.class_name()) {
                     (Some(class), _) => class.getter(&key.to_string_lossy()),
                     (None, Some(_)) => return Ok(None),
+                    (None, None) if object.collection().is_some() => {
+                        return match js::collections::property(&object, key).transpose()? {
+                            Some(Value::Undefined) | None => Ok(None),
+                            size => Ok(size),
+                        };
+                    }
+                    (None, None)
+                        if object.date_value().is_some()
+                            && !DATE_NAMES.iter().any(|name| key.eq_str(name)) =>
+                    {
+                        return Ok(None);
+                    }
                     (None, None) => {
                         return Err(Thrown::unsupported(format!(
                             "a schema reading `{key}` of {}",
-                            describe(input)
+                            describe(&object)
                         )));
                     }
                 }
@@ -404,7 +416,7 @@ pub(crate) fn constructor_name(value: &Value) -> Result<Option<String>, Thrown> 
             } else {
                 return Err(Thrown::unsupported(format!(
                     "a schema describing {}",
-                    describe(value)
+                    describe(&object)
                 )));
             }
         }
@@ -412,15 +424,65 @@ pub(crate) fn constructor_name(value: &Value) -> Result<Option<String>, Thrown> 
     })
 }
 
-fn describe(value: &Value) -> String {
-    match value {
-        Value::Object(object) => match object.borrow().builtin_tag() {
-            Some(tag) => format!("a `{tag}`"),
-            None => "an object of a built-in class".to_owned(),
-        },
-        _ => "a value".to_owned(),
+/// What an object is, for a refusal. It takes the object its callers have borrowed, not
+/// the [`Value`]: a second [`js::Shared::borrow`] of it would never return, and the
+/// realm lock with it.
+fn describe(object: &js::Object) -> String {
+    match object.builtin_tag() {
+        Some(tag) => format!("a `{tag}`"),
+        None if object.date_value().is_some() => "a `Date`".to_owned(),
+        None => "an object of a built-in class".to_owned(),
     }
 }
+
+/// What `Date.prototype` has besides `Object.prototype`'s names (Node 26;
+/// `tests/zod.rs` compares them).
+pub const DATE_NAMES: &[&str] = &[
+    "getDate",
+    "getDay",
+    "getFullYear",
+    "getHours",
+    "getMilliseconds",
+    "getMinutes",
+    "getMonth",
+    "getSeconds",
+    "getTime",
+    "getTimezoneOffset",
+    "getUTCDate",
+    "getUTCDay",
+    "getUTCFullYear",
+    "getUTCHours",
+    "getUTCMilliseconds",
+    "getUTCMinutes",
+    "getUTCMonth",
+    "getUTCSeconds",
+    "getYear",
+    "setDate",
+    "setFullYear",
+    "setHours",
+    "setMilliseconds",
+    "setMinutes",
+    "setMonth",
+    "setSeconds",
+    "setTime",
+    "setUTCDate",
+    "setUTCFullYear",
+    "setUTCHours",
+    "setUTCMilliseconds",
+    "setUTCMinutes",
+    "setUTCMonth",
+    "setUTCSeconds",
+    "setYear",
+    "toDateString",
+    "toGMTString",
+    "toISOString",
+    "toJSON",
+    "toLocaleDateString",
+    "toLocaleTimeString",
+    "toTemporalInstant",
+    "toTimeString",
+    "toUTCString",
+];
 
 /// Code points in `text`: a surrogate pair counts once, a lone surrogate as itself.
 pub(crate) fn code_point_length(text: &JsString) -> usize {
@@ -490,6 +552,82 @@ mod tests {
                 ["x.0: a", "bb", "[object Object]: c"]
             );
         });
+    }
+
+    /// What each library says of `value` under `{ <key>: number }`, with the key optional
+    /// for zod when `optional`: the messages, `ok`, or the refusal.
+    fn reads(value: Value, key: &'static str, optional: bool) -> [String; 2] {
+        crate::realm::finishes(move || {
+            let number = zod::Schema::Number(vec![]);
+            let field = if optional {
+                zod::Schema::Optional(Box::new(number))
+            } else {
+                number
+            };
+            let schemas = [
+                Schema::Zod(zod::Schema::Object(vec![(key.into(), field)])),
+                Schema::Valibot(valibot::Schema::Object(vec![(
+                    key.into(),
+                    valibot::Schema::Number,
+                )])),
+            ];
+            schemas.map(|schema| match schema.validate(&value) {
+                Ok(Validation::Valid(_)) => "ok".to_owned(),
+                Ok(Validation::Invalid(issues)) => issues
+                    .iter()
+                    .map(|issue| issue.message.to_string_lossy())
+                    .collect(),
+                Err(thrown) => thrown.report(),
+            })
+        })
+    }
+
+    /// The refusals name the object while it is borrowed.
+    #[test]
+    fn built_in_objects_are_read_or_refused() {
+        let missing = [
+            "Invalid input: expected number, received undefined",
+            "Invalid key: Expected \"a\" but received undefined",
+        ];
+        let collection = |set| Value::from_object(js::Object::new_collection(set));
+        assert_eq!(reads(Value::date(0.0), "a", false), missing);
+        assert_eq!(reads(Value::date(0.0), "a", true)[0], "ok");
+        assert_eq!(reads(collection(false), "a", false), missing);
+        assert_eq!(reads(collection(true), "a", false), missing);
+        assert_eq!(reads(collection(false), "size", false), ["ok", "ok"]);
+        for (value, key, what) in [
+            (
+                Value::date(0.0),
+                "getTime",
+                "a schema reading `getTime` of a `Date`",
+            ),
+            (
+                collection(false),
+                "get",
+                "reading `get` of a `Map` as a value (V8 answers the built-in function)",
+            ),
+            (
+                js::node::buffer(vec![1]),
+                "a",
+                "a schema reading `a` of an object of a built-in class",
+            ),
+        ] {
+            for refusal in reads(value, key, false) {
+                assert_eq!(
+                    refusal,
+                    format!("nest-ultrafast does not support {what} yet")
+                );
+            }
+        }
+        let named = crate::realm::finishes(|| {
+            constructor_name(&js::node::buffer(vec![1]))
+                .unwrap_err()
+                .report()
+        });
+        assert_eq!(
+            named,
+            "nest-ultrafast does not support a schema describing an object of a built-in class yet"
+        );
     }
 
     #[test]
