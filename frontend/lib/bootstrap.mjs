@@ -2525,7 +2525,7 @@ function bootRegistry(project, bag, state) {
     state.staticAssets.push(options);
     return state.staticAssets.length - 1;
   };
-  /** `app.setBaseViewsDir(path)`: the LIR's directories, a string as it is written. */
+  /** `app.setBaseViewsDir(path)`: the LIR's directories, a string as it is written, and whether they are a `list`. */
   const viewsDirs = (node) => {
     const [pathNode, ...more] = node.arguments;
     if (!pathNode || more.length > 0) throw refuse(more[0] ?? node, '`app.setBaseViewsDir()` takes a path, or an array of them', VIEW_HELP);
@@ -2539,7 +2539,7 @@ function bootRegistry(project, bag, state) {
     // Paths relative to `process.cwd()` are looked up in the application's directory,
     // where it is started.
     state.views.dirs.push(dirs.map((dir) => path.resolve(project.appDir, dir.path)));
-    return dirs;
+    return { dirs, list: Array.isArray(read) };
   };
   /** `app.get(X)`, `await app.get(X)` or `await app.resolve(X)`: the call. */
   const isAppGet = (node) => {
@@ -2870,7 +2870,7 @@ function bootRegistry(project, bag, state) {
         case 'useStaticAssets':
           return boot({ kind: 'static', index: staticAssets(node) }, []);
         case 'setBaseViewsDir':
-          return boot({ kind: 'views', dirs: viewsDirs(node) }, []);
+          return boot({ kind: 'views', ...viewsDirs(node) }, []);
         case 'setViewEngine': {
           const [engineNode, ...more] = args;
           const engine = engineNode && more.length === 0 ? constantString(checker, engineNode) : null;

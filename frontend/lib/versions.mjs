@@ -223,6 +223,13 @@ export const MODELLED_IN = {
   // 12.7.0's own callback (an error of `res.send()` goes to `next()`) needs no switch:
   // the headers that make `res.send()` throw are refused.
   renderCopies: { specifier: '@nestjs/platform-express', version: '12.5.0' },
+  // W2 (M22) handlebars utils.js `escapeExpression()`: `{{value}}` of an object calls its
+  // `toHTML` only when it is a function; before, any truthy `toHTML` (JSON data can have
+  // one: `string.toHTML is not a function`).
+  toHtmlChecked: { specifier: 'handlebars', version: '4.7.10' },
+  // W3 (M22) hbs lib/hbs.js: a `settings` in the view's data without a views directory is
+  // an error with a message of its own; before, the `TypeError` of using it.
+  viewSettingsChecked: { specifier: 'hbs', version: '4.4.0' },
   // M17b (D2): cron's `time.js`, the two DST changes after 4.4.0, carried per `CronTime`
   // (`cronReleaseOf`, crates/nest-ultrafast-runtime/src/packages/schedule/cron.rs
   // `CronRelease`) since an application's own cron and the one @nestjs/schedule loads
@@ -275,24 +282,30 @@ export const RELEASES = [
   'schemaMessagesCut',
   'schemaItemsInTurn',
   'renderCopies',
+  'toHtmlChecked',
+  'viewSettingsChecked',
 ];
 
 /**
  * The `releases` record (IR `program.bootstrap.releases`) of the Nest core installed in
  * `coreDir` (where `NestFactory` is declared): each switch of `RELEASES` is true when
  * every package it names is installed at its fixing release or later, `@nestjs/common`
- * and `@nestjs/platform-express` resolved from `@nestjs/core` and express from
- * `@nestjs/platform-express`, as Nest loads them. A package that is not readable counts
+ * and `@nestjs/platform-express` resolved from `@nestjs/core`, express from
+ * `@nestjs/platform-express`, hbs from express and handlebars from hbs, as Nest loads them. A package that is not readable counts
  * as fixed: the version policy reports it.
  */
 export function releasesOf(coreDir) {
   const from = (start, name) => (start ? resolvePackageDir(realDir(start), name) : null);
   const platform = from(coreDir, '@nestjs/platform-express');
+  const express = from(platform, 'express');
+  const hbs = from(express, 'hbs');
   const dirs = new Map([
     ['@nestjs/core', coreDir],
     ['@nestjs/common', from(coreDir, '@nestjs/common')],
     ['@nestjs/platform-express', platform],
-    ['express', from(platform, 'express')],
+    ['express', express],
+    ['hbs', hbs],
+    ['handlebars', from(hbs, 'handlebars')],
   ]);
   return Object.fromEntries(
     RELEASES.map((name) => {

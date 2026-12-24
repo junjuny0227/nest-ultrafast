@@ -86,6 +86,27 @@ pub(super) struct Program {
     pub(super) body: Vec<Node>,
     /// The program of an `{{else if}}`: its one statement is that block.
     chained: bool,
+    /// `useDepths`: something in it reads a `../`. Only then Handlebars keeps the contexts
+    /// above, and compares each new one with the last (which can throw).
+    pub(super) depths: bool,
+}
+
+impl Program {
+    fn mark_depths(&mut self) -> bool {
+        let up = |path: &Path| matches!(path, Path::Context { depth: 1.., .. });
+        for node in &mut self.body {
+            self.depths |= match node {
+                Node::Content(_) | Node::Comment(_) => false,
+                Node::Mustache { path, .. } => up(path),
+                Node::Block(block) => {
+                    let inside = block.program.mark_depths();
+                    let inverse = block.inverse.as_mut().is_some_and(Program::mark_depths);
+                    up(&block.param) || inside || inverse
+                }
+            };
+        }
+        self.depths
+    }
 }
 
 /// A parsed template, its whitespace control applied.
@@ -106,12 +127,12 @@ impl Template {
             return Err(refused(line, syntax()));
         }
         strip_program(&mut body, true);
-        Ok(Template {
-            program: Program {
-                body,
-                chained: false,
-            },
-        })
+        let mut program = Program {
+            body,
+            ..Program::default()
+        };
+        program.mark_depths();
+        Ok(Template { program })
     }
 }
 
@@ -622,6 +643,7 @@ impl Parser {
                     if let Some(Program {
                         body,
                         chained: true,
+                        ..
                     }) = &mut block.inverse
                         && let Some(Node::Block(first)) = body.first_mut()
                     {
@@ -685,7 +707,7 @@ impl Parser {
     fn block(&mut self, helper: Helper, param: Path, open: Strip) -> Result<Block, Refused> {
         let program = Program {
             body: self.statements()?,
-            chained: false,
+            ..Program::default()
         };
         let inverse = self.inverse()?;
         // `prepareBlock`: an `{{else if}}`'s block closes where the next `{{else}}` starts.
@@ -713,7 +735,7 @@ impl Parser {
                     strip,
                     program: Program {
                         body: self.statements()?,
-                        chained: false,
+                        ..Program::default()
                     },
                 }))
             }
@@ -735,6 +757,7 @@ impl Parser {
                     program: Program {
                         body: vec![Node::Block(Box::new(block))],
                         chained: true,
+                        ..Program::default()
                     },
                 }))
             }
@@ -885,6 +908,7 @@ fn strip_block(block: &mut Block) -> Standalone {
         Some(Program {
             body,
             chained: true,
+            ..
         }) => match body.first_mut() {
             Some(Node::Block(first)) => Some(&mut first.program.body),
             _ => None,

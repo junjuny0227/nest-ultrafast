@@ -199,10 +199,10 @@ fn installed_before_a_fixing_release_in_the_frontend() {
 #[test]
 fn release_switches_follow_the_installed_packages() {
     let switches = frontend(
-        "(v) => v.RELEASES.map((name) => { const m = v.MODELLED_IN[name]; const range = (s) => s === 'express' ? v.NEST_CORE.runtime.find(([n]) => n === 'express')[1] : v.NEST_CORE.versions[0]; return [name, [m.specifier, ...(m.also ?? [])], m.version, [m.specifier, ...(m.also ?? [])].map(range)] })",
+        "(v) => v.RELEASES.map((name) => { const m = v.MODELLED_IN[name]; const range = (s) => ({ express: v.NEST_CORE.runtime.find(([n]) => n === 'express')[1], hbs: '>=4.1.1 <5.0.0', handlebars: '>=4.7.6 <5.0.0' })[s] ?? v.NEST_CORE.versions[0]; return [name, [m.specifier, ...(m.also ?? [])], m.version, [m.specifier, ...(m.also ?? [])].map(range)] })",
     );
     let switches = switches.as_array().unwrap();
-    assert_eq!(switches.len(), 21, "{switches:?}");
+    assert_eq!(switches.len(), 23, "{switches:?}");
     for switch in switches {
         let version = switch[2].as_str().unwrap();
         for range in switch[3].as_array().unwrap() {
@@ -429,7 +429,7 @@ fn release_switches_follow_the_installed_packages() {
     ));
     for (index, (name, _, off)) in cases.iter().enumerate() {
         let record = got[index].as_object().unwrap();
-        assert_eq!(record.len(), 21, "{name}: {record:?}");
+        assert_eq!(record.len(), 23, "{name}: {record:?}");
         for (switch, fixed) in record {
             assert_eq!(
                 fixed.as_bool().unwrap(),
@@ -437,6 +437,40 @@ fn release_switches_follow_the_installed_packages() {
                 "{name}: {switch}"
             );
         }
+    }
+    // hbs from express and handlebars from hbs, each switch its own package's.
+    let views: [(&str, &str, &[&str]); 4] = [
+        ("4.1.1", "4.7.6", &["toHtmlChecked", "viewSettingsChecked"]),
+        ("4.3.1", "4.7.10", &["viewSettingsChecked"]),
+        ("4.4.0", "4.7.9", &["toHtmlChecked"]),
+        ("4.4.0", "4.7.10", &[]),
+    ];
+    for (hbs, handlebars, off) in views {
+        let core = install("views", "12.7.0", "12.7.0", "12.7.0", "5.3.0");
+        let hbs_dir = core
+            .join("node_modules/@nestjs/platform-express/node_modules/express/node_modules/hbs");
+        let handlebars_dir = hbs_dir.join("node_modules/handlebars");
+        std::fs::create_dir_all(&handlebars_dir).unwrap();
+        for (dir, name, version) in [
+            (&hbs_dir, "hbs", hbs),
+            (&handlebars_dir, "handlebars", handlebars),
+        ] {
+            std::fs::write(
+                dir.join("package.json"),
+                format!(r#"{{ "name": "{name}", "version": "{version}" }}"#),
+            )
+            .unwrap();
+        }
+        let got = frontend(&format!("(v) => v.releasesOf({core:?})"));
+        let mut old: Vec<&str> = got
+            .as_object()
+            .unwrap()
+            .iter()
+            .filter(|(_, fixed)| fixed.as_bool() == Some(false))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        old.sort_unstable();
+        assert_eq!(old, off, "hbs {hbs}, handlebars {handlebars}");
     }
     // Nothing readable installed: every switch `true` (the version policy reports it).
     let none = frontend("(v) => v.releasesOf(null)");

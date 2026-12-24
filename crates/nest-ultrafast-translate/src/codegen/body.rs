@@ -1283,7 +1283,7 @@ impl<'p> Printer<'p> {
                         "BodyParser {{ kind: nest_ultrafast_runtime::body::Kind::{parser:?}, nest: {nest}, mounts: {mounts}, options: {options}, express: {express} }}"
                     ),
                     lir::BootCall::Static { index } => format!("Static {{ index: {index} }}"),
-                    lir::BootCall::Views { ref dirs } => {
+                    lir::BootCall::Views { ref dirs, list } => {
                         let dirs: Vec<String> = dirs
                             .iter()
                             .map(|dir| {
@@ -1293,7 +1293,7 @@ impl<'p> Printer<'p> {
                                 )
                             })
                             .collect();
-                        format!("Views {{ dirs: &[{}] }}", dirs.join(", "))
+                        format!("Views {{ dirs: &[{}], list: {list} }}", dirs.join(", "))
                     }
                     lir::BootCall::ViewEngine => "ViewEngine".to_owned(),
                     lir::BootCall::SwaggerDocument { index } => {

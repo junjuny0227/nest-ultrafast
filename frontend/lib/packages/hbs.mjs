@@ -154,10 +154,17 @@ export function checkViews(project, views, renders, bag) {
   if (!views?.engine) {
     // Something else refused in the bootstrap may be the call itself.
     if (bag.hasErrors()) return;
-    for (const { node } of renders) {
-      bag.at(node, Code.DECORATOR, "`@Render()` without `app.setViewEngine('hbs')` in the bootstrap is not supported: Express has no engine to render the view with", { help: VIEW_HELP });
+    // Express loads the engine a view's own extension names (`page.hbs`), without a default.
+    const problem = hbsProblem(project);
+    for (const { node, name } of renders) {
+      if (path.extname(name) === '') {
+        bag.at(node, Code.DECORATOR, `\`@Render('${name}')\` without \`app.setViewEngine('hbs')\` in the bootstrap is not supported: the view has no extension, and Express no default engine to take one from (Node answers its route with a 500)`, { help: VIEW_HELP });
+      } else if (problem) {
+        bag.at(node, Code.PACKAGE, problem, { help: VIEW_HELP });
+      }
     }
-    return;
+    if (bag.hasErrors()) return;
+    views = views ?? { dirs: [] };
   }
   const dir = hbsDir(project);
   const handlebarsDir = dir && loadedPackageDir(dir, 'handlebars');

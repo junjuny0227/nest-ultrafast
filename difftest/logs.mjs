@@ -72,6 +72,7 @@ export const SCENARIOS = [
   { name: 'caught errors printed by Logger and console, without V8\'s stack frames', app: 'caught-errors' },
   { name: "errors of event streams once their headers are out (M20): RouterResponseController's lines, none for an HttpException", app: 'sse-values' },
   { name: "errors of `@Render()` (M22): a missing view with the `View` Express puts on the error, a missing layout, data that is no object", app: 'views' },
+  { name: "a missing view of a views directory given as an array of one, without a default engine; objects with no text of their own", app: 'views-extension' },
   { name: '@OnEvent listener errors logged by the event-emitter loader (ERROR [Event] message, then the stack)', app: 'event-emitter' },
   { name: "the application's own logger (bufferLogs): Nest's lines and every Logger line go to its methods", app: 'bootstrap-app-logger' },
   {

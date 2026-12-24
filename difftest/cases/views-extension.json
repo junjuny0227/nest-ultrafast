@@ -1,0 +1,93 @@
+[
+ {
+  "name": "the extension names the engine",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "an object",
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"a\":1}}"
+ },
+ {
+  "name": "an object with a `toString` that is no function: 500",
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"toString\":\"x\"}}"
+ },
+ {
+  "name": "a raw object with a `toString` that is no function: 500",
+  "method": "POST",
+  "path": "/raw",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"toString\":null}}"
+ },
+ {
+  "name": "the same in a list",
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":[1,{\"toString\":1}]}"
+ },
+ {
+  "name": "the same in a template literal",
+  "method": "POST",
+  "path": "/text",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"toString\":\"x\"}}"
+ },
+ {
+  "name": "a `valueOf` that is no function",
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"valueOf\":\"x\"}}"
+ },
+ {
+  "name": "a `toHTML` that is no function (a 500 before handlebars 4.7.10)",
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"toHTML\":\"<x>\"}}"
+ },
+ {
+  "name": "a raw object with a `toHTML`",
+  "method": "POST",
+  "path": "/raw",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"toHTML\":\"<x>\"}}"
+ },
+ {
+  "name": "a falsy `toHTML`",
+  "method": "POST",
+  "path": "/",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"value\":{\"toHTML\":\"\"}}"
+ },
+ {
+  "name": "a missing view: 500",
+  "method": "GET",
+  "path": "/missing"
+ }
+]

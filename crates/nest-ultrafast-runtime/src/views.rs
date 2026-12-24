@@ -36,6 +36,8 @@ pub enum Base {
 struct Views {
     /// `None`: Express's default, `path.resolve('views')`.
     dirs: Option<Vec<String>>,
+    /// `views` is an array (also of one directory).
+    list: bool,
     /// `view engine` is `hbs`.
     engine: bool,
     /// `app.cache`: the files of the views looked up, by name.
@@ -44,6 +46,7 @@ struct Views {
 
 static VIEWS: Mutex<Views> = Mutex::new(Views {
     dirs: None,
+    list: false,
     engine: false,
     cache: None,
 });
@@ -52,8 +55,8 @@ fn with<T>(f: impl FnOnce(&mut Views) -> T) -> T {
     f(&mut VIEWS.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// `app.setBaseViewsDir(dirs)`
-pub fn set_dirs(dirs: &[(Base, &str)]) {
+/// `app.setBaseViewsDir(dirs)`: a path, or an array of them (`list`).
+pub fn set_dirs(dirs: &[(Base, &str)], list: bool) {
     let dirs = dirs
         .iter()
         .map(|(base, path)| match base {
@@ -62,7 +65,10 @@ pub fn set_dirs(dirs: &[(Base, &str)]) {
             Base::Given => (*path).to_owned(),
         })
         .collect();
-    with(|views| views.dirs = Some(dirs));
+    with(|views| {
+        views.dirs = Some(dirs);
+        views.list = list;
+    });
 }
 
 /// `app.setViewEngine('hbs')`
@@ -85,17 +91,17 @@ pub(crate) fn render(name: &str, data: &Value) -> Result<JsString, Thrown> {
             enabled
         }
     };
-    let (dirs, engine, found) = with(|views| {
+    let (dirs, list, engine, found) = with(|views| {
         let found = cache
             .then(|| views.cache.as_ref()?.get(name).cloned())
             .flatten();
-        (views.dirs.clone(), views.engine, found)
+        (views.dirs.clone(), views.list, views.engine, found)
     });
     let dirs = dirs.unwrap_or_else(|| vec![FsPath::cwd("views").resolve()]);
     let file = match found {
         Some(file) => file,
         None => {
-            let file = lookup(name, &dirs, engine)?;
+            let file = lookup(name, &dirs, list, engine)?;
             if cache {
                 with(|views| {
                     views
@@ -172,7 +178,7 @@ fn options(data: &Value) -> Result<Object, Thrown> {
 }
 
 /// `new View(name, { defaultEngine, root, engines }).path`, or `app.render()`'s error.
-fn lookup(name: &str, dirs: &[String], engine: bool) -> Result<String, Thrown> {
+fn lookup(name: &str, dirs: &[String], list: bool, engine: bool) -> Result<String, Thrown> {
     let given = path::extname(name);
     let mut file = name.to_owned();
     match (given, engine) {
@@ -212,15 +218,14 @@ fn lookup(name: &str, dirs: &[String], engine: bool) -> Result<String, Thrown> {
     let error = Thrown::exact_error(format!(
         "Error: Failed to lookup view \"{name}\" in views {place}"
     ));
-    Err(error.showing("view", shown_view(name, dirs, engine)))
+    Err(error.showing("view", shown_view(name, dirs, list, engine)))
 }
 
 /// `util.inspect(view)` as Nest's logger prints the error's `view` property.
-fn shown_view(name: &str, dirs: &[String], engine: bool) -> String {
+fn shown_view(name: &str, dirs: &[String], list: bool, engine: bool) -> String {
     let quoted = |text: &str| js::inspect::inspect(&Value::str(text)).to_string_lossy();
     let root = match dirs {
-        [one] => quoted(one),
-        [] => "[]".to_owned(),
+        [one] if !list => quoted(one),
         many => {
             let items: Vec<String> = many
                 .iter()
@@ -247,7 +252,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("nest-ultrafast-views-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let root = dir.to_string_lossy().into_owned();
-        set_dirs(&[(Base::Given, &root)]);
+        set_dirs(&[(Base::Given, &root)], false);
         set_engine();
         let data = Value::object(vec![("a", Value::str("<x>"))]);
         std::fs::write(dir.join("page.hbs"), "1 {{a}}\n").unwrap();

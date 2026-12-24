@@ -21,7 +21,8 @@ use std::{
 use nest_ultrafast_runtime::{
     Thrown,
     js::{JsString, Object, Value},
-    packages::hbs::{ARRAY_NAMES, NUMBER_NAMES, STRING_NAMES, Template},
+    packages::hbs::{ARRAY_NAMES, NUMBER_NAMES, STRING_NAMES, Template, express},
+    releases::{self, Releases},
 };
 use schema_oracle::{Rng, encode};
 use serde_json::{Value as Json, json};
@@ -43,6 +44,7 @@ const options = { allowProtoMethodsByDefault: true, allowProtoPropertiesByDefaul
 const own = new Set(Object.getOwnPropertyNames(Object.prototype));
 const names = (p) => Object.getOwnPropertyNames(p).filter((n) => !own.has(n) && n !== 'length');
 process.stdout.write(JSON.stringify({
+  handlebars: handlebars.VERSION,
   names: [String, Array, Number].map((c) => names(c.prototype)),
   problems: input.map(({ template }) => templateProblem(handlebars, template)),
   cases: input.map(({ template, contexts }) => {
@@ -308,6 +310,11 @@ fn item(rng: &mut Rng) -> Value {
             entries.push((JsString::from(key), rng.value(1)));
         }
     }
+    // What JSON can have where a view looks for functions.
+    if rng.below(8) == 0 {
+        let name = rng.pick(&["toHTML", "toString", "valueOf"]);
+        entries.push((JsString::from(name), rng.value(0)));
+    }
     if rng.below(12) == 0 {
         let mut bare = Object::with_null_prototype();
         for (key, value) in entries {
@@ -354,6 +361,16 @@ fn templates_render_like_the_package() {
         }
     }
 
+    let version: Vec<u32> = answer["handlebars"]
+        .as_str()
+        .unwrap()
+        .split('.')
+        .map(|part| part.parse().expect("a release of handlebars"))
+        .collect();
+    let switches = Releases {
+        to_html_checked: version[..] >= [4, 7, 10][..],
+        ..Releases::LATEST
+    };
     let _realm = nest_ultrafast_runtime::realm::enter();
     let (mut rendered, mut threw, mut refused, mut soups) = (0, 0, 0, 0);
     let mut failures = Vec::new();
@@ -382,7 +399,7 @@ fn templates_render_like_the_package() {
         };
         soups += usize::from(!supported);
         for (context, expected) in contexts.iter().zip(expected.as_array().unwrap()) {
-            let got = parsed.render(context);
+            let got = releases::with(switches, || parsed.render(context));
             let same = match (&got, expected.get("text")) {
                 (Err(Thrown::Unsupported(_)), _) => {
                     refused += 1;
@@ -420,6 +437,50 @@ fn templates_render_like_the_package() {
     assert!(soups >= 3_000, "{soups} token strings accepted");
     assert!(threw >= 100, "{threw} threw");
     assert!(refused * 20 < rendered, "{refused} refused");
+}
+
+/// The errors of the oldest supported hbs (4.1.1) and handlebars (4.7.6), whose texts are
+/// theirs or V8's: a `toHTML` that is no function, a `settings` without `views`.
+#[test]
+fn older_releases_fail_as_they_did() {
+    let old = Releases {
+        to_html_checked: false,
+        view_settings_checked: false,
+        ..Releases::LATEST
+    };
+    let _realm = nest_ultrafast_runtime::realm::enter();
+    let template = Template::parse("{{a}}|{{{a}}}").unwrap();
+    let html = Value::object(vec![(
+        "a",
+        Value::object(vec![("toHTML", Value::str("x"))]),
+    )]);
+    assert_eq!(
+        template.render(&html).unwrap().to_string_lossy(),
+        "[object Object]|[object Object]"
+    );
+    let text = |result: Result<JsString, Thrown>| match result.unwrap_err() {
+        Thrown::Error(error) => error.text().to_owned(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        text(releases::with(old, || template.render(&html))),
+        "TypeError: string.toHTML is not a function"
+    );
+    let settings = |value: Value| {
+        let mut data = Object::new();
+        data.set(JsString::from("settings"), value);
+        text(releases::with(old, || {
+            express("/views/page.hbs", data, false, &["/views".to_owned()])
+        }))
+    };
+    assert_eq!(
+        settings(Value::str("mine")),
+        "TypeError [ERR_INVALID_ARG_TYPE]: The \"path\" argument must be of type string. Received undefined"
+    );
+    assert_eq!(
+        settings(Value::Null),
+        "TypeError: Cannot read properties of null (reading 'views')"
+    );
 }
 
 fn readable(expected: &Json) -> String {

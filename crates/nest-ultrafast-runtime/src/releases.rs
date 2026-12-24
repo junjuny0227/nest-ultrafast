@@ -108,6 +108,12 @@ pub struct Releases {
     /// the object the handler returned; before, the object itself, on which
     /// `res.render()` leaves `_locals`.
     pub render_copies: bool,
+    /// W2 (M22), handlebars 4.7.10: `{{value}}` of an object calls its `toHTML` only when
+    /// it is a function; before, any truthy one (a `TypeError` for a string).
+    pub to_html_checked: bool,
+    /// W3 (M22), hbs 4.4.0: a message of its own for a view's data with a `settings` that
+    /// has no views directory; before, the `TypeError` of using it.
+    pub view_settings_checked: bool,
 }
 
 impl Releases {
@@ -134,6 +140,8 @@ impl Releases {
         schema_messages_cut: true,
         schema_items_in_turn: true,
         render_copies: true,
+        to_html_checked: true,
+        view_settings_checked: true,
     };
 }
 

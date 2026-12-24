@@ -24,6 +24,7 @@ pub use template::{Refused, Template};
 use crate::{
     Thrown,
     js::{self, JsString, Object, Value, path},
+    releases,
 };
 
 /// The compiled templates hbs keeps, by file name.
@@ -61,6 +62,21 @@ pub fn express(
             ));
         }
         if matches!(layout, Value::Undefined) || layout.truthy() {
+            if !releases::get().view_settings_checked {
+                // `options.settings.views`, then `path.join(undefined, ...)`.
+                return Err(match settings {
+                    Value::Undefined | Value::Null => js::TypeError(format!(
+                        "Cannot read properties of {} (reading 'views')",
+                        settings.to_js_string()?
+                    ))
+                    .into(),
+                    _ => js::node::invalid_arg_type(
+                        "\"path\" argument",
+                        "of type string",
+                        &Value::Undefined,
+                    ),
+                });
+            }
             return Err(Thrown::exact_error(
                 "Error: hbs: unable to resolve the views directory for layout lookup. A \
                  \"settings\" property in the data passed to res.render overwrites the \
@@ -171,10 +187,15 @@ fn load(file: &str, source: &str, cache: bool) -> Result<Arc<Template>, Thrown> 
 }
 
 /// `template(locals, handlebarsOpts)`. The errors it can throw are V8's (a value that
-/// has no text), which are never printed as exact.
+/// has no text), which are never printed as exact, with the file before their message
+/// (`prependFilenameToError`).
 fn run(file: &str, template: &Template, locals: &Value) -> Result<JsString, Thrown> {
     template.render(locals).map_err(|thrown| match thrown {
         Thrown::Unsupported(what) => Thrown::Unsupported(format!("{what} in the view `{file}`")),
+        Thrown::Error(error) => {
+            let (class, message) = error.text().split_once(": ").unwrap_or(("Error", ""));
+            Thrown::error(format!("{class}: {file}: {message}"))
+        }
         other => other,
     })
 }
@@ -201,7 +222,7 @@ impl Template {
             root: locals,
             null_context: Value::from_object(Object::new()),
         };
-        let out = renderer.program(&self.program, std::slice::from_ref(locals), None)?;
+        let out = renderer.program(&self.program, locals, std::slice::from_ref(locals), None)?;
         // `'' + templateSpec.main(...)`
         text(&out)
     }
@@ -216,16 +237,25 @@ fn text(value: &Value) -> Result<JsString, Thrown> {
 }
 
 impl Renderer<'_> {
-    /// `depths[0]` is the context, the others those `../` reaches.
+    /// `depths` are the contexts `../` reaches from `depths[1]` on; `depths[0]` is the
+    /// context, or one it equals (`==`). They are read only where `program.depths`.
     ///
     /// The compiled program is `return a + b + ...`, so the raw values (`{{{a}}}{{{b}}}`)
     /// before the first text are added as JavaScript adds them: `1` and `2` give `3`.
     fn program(
         &self,
         program: &Program,
+        context: &Value,
         depths: &[Value],
         frame: Option<&Frame>,
     ) -> Result<Value, Thrown> {
+        let child = |inner: &Program, to: &Value, frame: Option<&Frame>| {
+            if program.depths {
+                self.child(inner, to, depths, frame)
+            } else {
+                self.program(inner, to, &[], frame)
+            }
+        };
         let mut out: Option<Value> = None;
         for node in &program.body {
             let value = match node {
@@ -233,32 +263,32 @@ impl Renderer<'_> {
                 Node::Content(content) if content.value.is_empty() => continue,
                 Node::Content(content) => Value::str(&content.value),
                 Node::Mustache { path, escaped, .. } => {
-                    let value = self.path(path, depths, frame)?;
+                    let value = self.path(path, context, depths, frame)?;
                     if value.is_nullish() {
                         Value::str("")
                     } else if *escaped {
-                        Value::String(escape(&text(&value)?))
+                        Value::String(self.escaped(&value)?)
                     } else {
                         value
                     }
                 }
                 Node::Block(block) => {
-                    let value = self.path(&block.param, depths, frame)?;
+                    let value = self.path(&block.param, context, depths, frame)?;
                     // `depth0 != null ? depth0 : container.nullContext`
-                    let this = if depths[0].is_nullish() {
+                    let this = if context.is_nullish() {
                         &self.null_context
                     } else {
-                        &depths[0]
+                        context
                     };
                     let inverse = |program: &Option<Program>| match program {
-                        Some(program) => self.child(program, this, depths, frame),
+                        Some(inner) => child(inner, this, frame),
                         None => Ok(Value::str("")),
                     };
                     let empty = !value.truthy()
                         || matches!(&value, Value::Array(items) if items.borrow().is_empty());
                     match (block.helper, empty) {
                         (Helper::If, false) | (Helper::Unless, true) => {
-                            self.child(&block.program, this, depths, frame)?
+                            child(&block.program, this, frame)?
                         }
                         (Helper::If, true) | (Helper::Unless, false) => inverse(&block.inverse)?,
                         (Helper::Each, _) => {
@@ -274,8 +304,7 @@ impl Renderer<'_> {
                                         index,
                                         last: index + 1 == count,
                                     };
-                                    let one =
-                                        self.child(&block.program, &item, depths, Some(&frame))?;
+                                    let one = child(&block.program, &item, Some(&frame))?;
                                     joined = js::add(&joined, &one)?;
                                 }
                                 joined
@@ -292,8 +321,30 @@ impl Renderer<'_> {
         Ok(out.unwrap_or_else(|| Value::str("")))
     }
 
-    /// `wrapProgram`'s `prog(context)`: a context other than the current one (`!=`) is a new
-    /// depth.
+    /// `Utils.escapeExpression(value)` of a value that is not nullish.
+    fn escaped(&self, value: &Value) -> Result<JsString, Thrown> {
+        if let Value::Object(object) = value {
+            // Node's own objects have none; the rest is read as a view reads it.
+            let node = object.borrow().node().is_some();
+            let to_html = if node {
+                Value::Undefined
+            } else {
+                js::get(value, "toHTML")?
+            };
+            if to_html.as_function().is_some() {
+                return Err(Thrown::unsupported(
+                    "a function in a view's data (Handlebars calls it)".to_owned(),
+                ));
+            }
+            if to_html.truthy() && !releases::get().to_html_checked {
+                return Err(js::TypeError("string.toHTML is not a function".to_owned()).into());
+            }
+        }
+        Ok(escape(&text(value)?))
+    }
+
+    /// `wrapProgram`'s `prog(context)` with `depths`: a context other than the last one
+    /// (`!=`) is a new depth.
     fn child(
         &self,
         program: &Program,
@@ -303,11 +354,13 @@ impl Renderer<'_> {
     ) -> Result<Value, Thrown> {
         let same = loosely_equal(context, &depths[0])?
             || (context.strict_equals(&self.null_context) && matches!(depths[0], Value::Null));
-        // The program's own context is `context` either way (`1` in a context `'1'`).
+        if same {
+            return self.program(program, context, depths, frame);
+        }
         let mut inner = Vec::with_capacity(depths.len() + 1);
         inner.push(context.clone());
-        inner.extend_from_slice(if same { &depths[1..] } else { depths });
-        self.program(program, &inner, frame)
+        inner.extend_from_slice(depths);
+        self.program(program, context, &inner, frame)
     }
 
     /// The keys and values `each` runs its block for.
@@ -350,7 +403,13 @@ impl Renderer<'_> {
         })
     }
 
-    fn path(&self, path: &Path, depths: &[Value], frame: Option<&Frame>) -> Result<Value, Thrown> {
+    fn path(
+        &self,
+        path: &Path,
+        context: &Value,
+        depths: &[Value],
+        frame: Option<&Frame>,
+    ) -> Result<Value, Thrown> {
         let value = match path {
             Path::Data(data) => match (data, frame) {
                 (_, None) => Value::Undefined,
@@ -360,7 +419,10 @@ impl Renderer<'_> {
                 (Data::Last, Some(frame)) => Value::Bool(frame.last),
             },
             Path::Context { depth, parts } => {
-                let mut value = depths.get(*depth).cloned().unwrap_or(Value::Undefined);
+                let mut value = match depth {
+                    0 => context.clone(),
+                    _ => depths.get(*depth).cloned().unwrap_or(Value::Undefined),
+                };
                 for name in parts {
                     if value.is_nullish() {
                         break;

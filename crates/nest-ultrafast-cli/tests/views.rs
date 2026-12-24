@@ -305,10 +305,40 @@ fn render_forms_outside_the_subset_are_refused() {
             ("src/app.module.ts", &module_ts(INDEX)),
         ],
         &[(
-            "NU0001 `@Render()` without `app.setViewEngine('hbs')` in the bootstrap is not supported: Express has no engine to render the view with",
+            "NU0001 `@Render('index')` without `app.setViewEngine('hbs')` in the bootstrap is not supported: the view has no extension, and Express no default engine to take one from (Node answers its route with a 500)",
             "src/app.module.ts:7:11",
         )],
     );
+    // Express loads the engine an extension names; what the view has is checked as ever.
+    let page = INDEX.replace("'index'", "'page.hbs'");
+    for (name, statements, dir) in [
+        (
+            "views-extension",
+            "app.setBaseViewsDir(['pages']);",
+            "pages",
+        ),
+        ("views-extension-default", "", "views"),
+    ] {
+        let main = main_ts(statements);
+        let module = module_ts(&page);
+        let view = format!("{dir}/page.hbs");
+        let files = |text| {
+            [
+                ("src/main.ts", main.as_str()),
+                ("src/app.module.ts", module.as_str()),
+                (view.as_str(), text),
+            ]
+        };
+        refused(name, &files("{{title}}"), &[]);
+        refused(
+            name,
+            &files("{{> nav}}"),
+            &[(
+                "NU0010 not supported in a view yet: a partial (`{{> nav}}`)",
+                &format!("{view}:1:1"),
+            )],
+        );
+    }
     let routes = "  @Get('a')\n  @Render('')\n  a() {}\n  @Get('b')\n  @Render('page.ejs')\n  b() {}\n  @Get('c')\n  @Render('index')\n  c(@Res() res: Response) {\n    res.send('x');\n  }";
     refused(
         "views-render-forms",

@@ -238,6 +238,8 @@ const RELEASES: &[(&str, &str)] = &[
     ("schemaMessagesCut", "schema_messages_cut"),
     ("schemaItemsInTurn", "schema_items_in_turn"),
     ("renderCopies", "render_copies"),
+    ("toHtmlChecked", "to_html_checked"),
+    ("viewSettingsChecked", "view_settings_checked"),
 ];
 
 /// The installed releases reach the runtime as the `releases` record: computed by the
@@ -301,7 +303,11 @@ fn the_installed_releases_reach_the_runtime() {
             "12.0.0",
             "12.0.1",
             "5.2.1",
-            &RELEASES.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+            // All but those of hbs and handlebars, which these installs do not have.
+            &RELEASES[..21]
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>(),
         ),
         // A mixed install (npm overrides): each switch follows its own package.
         (

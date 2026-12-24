@@ -667,6 +667,17 @@ impl Value {
                         "a `Timeout` converted to a number or a string (Node gives its async id, which nest-ultrafast does not reproduce)".to_owned(),
                     )));
                 }
+                // An own `toString` (a JSON body can have one) hides the prototype's, and
+                // `valueOf` gives the object itself: no primitive.
+                if let Some(own) = object.get(&JsString::from("toString")) {
+                    return Err(if own.as_function().is_some() {
+                        TypeError::refusal(&crate::exception::Thrown::unsupported(
+                            "converting an object with a `toString` function of its own to a string".to_owned(),
+                        ))
+                    } else {
+                        TypeError("Cannot convert object to primitive value".to_owned())
+                    });
+                }
                 if let Some(text) = super::node::to_string(&object) {
                     return Ok(text);
                 }

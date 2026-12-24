@@ -250,7 +250,7 @@ impl CatsController {
 
 /// `bootstrap()`: `NestFactory.create()`, then `app.listen(...)`.
 fn main() -> ExitCode {
-    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, filter_error_code: true, json_content_type: true, object_body_warning: true, sse_message_copy: true, sse_error_event: true, schema_path_keys: true, schema_messages_cut: true, schema_items_in_turn: true, render_copies: true, });
+    nest_ultrafast_runtime::releases::set(nest_ultrafast_runtime::releases::Releases { prefix_not_found: true, excluded_not_found: true, builtin_error_code: true, uuid_v3_variant: true, uuid_all: true, console_logger_1211: true, logger_args: true, strip_falsy_constructor: true, express_53: true, property_hierarchy: true, flush_on_init_failure: true, listen_flush: true, filter_error_code: true, json_content_type: true, object_body_warning: true, sse_message_copy: true, sse_error_event: true, schema_path_keys: true, schema_messages_cut: true, schema_items_in_turn: true, render_copies: true, to_html_checked: true, view_settings_checked: true, });
     let graph = Graph {
         classes: vec![
             /* 0 */ ClassDef::new("CatsService", vec![]),

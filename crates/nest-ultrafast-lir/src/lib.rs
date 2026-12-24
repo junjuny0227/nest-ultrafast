@@ -353,6 +353,14 @@ pub struct Releases {
     /// what the handler returned; before, `res.render()` leaves `_locals` on it.
     #[serde(default = "fixed")]
     pub render_copies: bool,
+    /// W2 (M22): handlebars 4.7.10: `{{value}}` of an object calls its `toHTML` only when
+    /// it is a function; before, any truthy one (a `TypeError` for a string).
+    #[serde(default = "fixed")]
+    pub to_html_checked: bool,
+    /// W3 (M22): hbs 4.4.0: a message of its own for a view's data with a `settings` that
+    /// has no views directory; before, the `TypeError` of using it.
+    #[serde(default = "fixed")]
+    pub view_settings_checked: bool,
 }
 
 fn fixed() -> bool {
@@ -383,6 +391,8 @@ impl Releases {
         schema_messages_cut: true,
         schema_items_in_turn: true,
         render_copies: true,
+        to_html_checked: true,
+        view_settings_checked: true,
     };
 
     /// Whether every switch is `true` (then the LIR leaves the record out).
@@ -481,7 +491,12 @@ pub enum BootCall {
     /// the application.
     Static { index: u32 },
     /// `app.setBaseViewsDir(dirs)` (M22): pops the application.
-    Views { dirs: Vec<ViewsDir> },
+    Views {
+        dirs: Vec<ViewsDir>,
+        /// The application gave an array, which Express keeps (and prints) as one.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        list: bool,
+    },
     /// `app.setViewEngine('hbs')` (M22): pops the application.
     ViewEngine,
     /// `app.use([path, ]fn)` of a function of the application with `params` parameters

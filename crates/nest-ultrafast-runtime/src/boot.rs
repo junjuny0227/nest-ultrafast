@@ -1098,6 +1098,8 @@ pub enum Call {
     /// `app.setBaseViewsDir(dirs)`
     Views {
         dirs: &'static [(crate::views::Base, &'static str)],
+        /// The argument is an array.
+        list: bool,
     },
     /// `app.setViewEngine('hbs')`
     ViewEngine,
@@ -1249,8 +1251,8 @@ pub fn call(call: Call, args: Vec<Value>) -> Result<Value, Thrown> {
             next();
             zoned(static_assets(index))
         }
-        Call::Views { dirs } => {
-            crate::views::set_dirs(dirs);
+        Call::Views { dirs, list } => {
+            crate::views::set_dirs(dirs, list);
             Ok(next())
         }
         Call::ViewEngine => {

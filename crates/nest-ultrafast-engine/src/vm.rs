@@ -1076,7 +1076,7 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
             express,
         },
         lir::BootCall::Static { index } => Call::Static { index },
-        lir::BootCall::Views { ref dirs } => {
+        lir::BootCall::Views { ref dirs, list } => {
             use nest_ultrafast_runtime::views::Base;
             // Bootstrap code runs a call site once or a few times: its directories live
             // as long as the process.
@@ -1093,6 +1093,7 @@ pub fn boot_of(call: &lir::BootCall) -> nest_ultrafast_runtime::boot::Call {
                 .collect();
             Call::Views {
                 dirs: Box::leak(dirs.into_boxed_slice()),
+                list,
             }
         }
         lir::BootCall::ViewEngine => Call::ViewEngine,
