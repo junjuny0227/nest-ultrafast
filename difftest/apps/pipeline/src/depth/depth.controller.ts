@@ -32,6 +32,16 @@ export class DepthController {
     return { levels: this.depthService.levels(body) };
   }
 
+  @Post('indented')
+  indented(@Body() body: unknown) {
+    return JSON.stringify(body, null, 2);
+  }
+
+  @Get('endless')
+  endless() {
+    return { levels: this.depthService.endless(1) };
+  }
+
   @Get('query')
   query(@Query() query: Record<string, string>) {
     return query;

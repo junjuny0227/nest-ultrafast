@@ -175,13 +175,15 @@ pub fn json_stringify(
         keys,
         function,
         gap,
-        indent: JsString::new(),
         stack: json::Ancestors::default(),
-        depth: 0,
+        out: JsString::new(),
     };
-    Ok(match writer.property(&JsString::new(), arg(args, 0))? {
-        Some(text) => Value::String(text),
-        None => Value::Undefined,
+    Ok(match writer.resolve(&JsString::new(), arg(args, 0))? {
+        Value::Undefined => Value::Undefined,
+        value => {
+            writer.write(&value)?;
+            Value::String(writer.out)
+        }
     })
 }
 
@@ -190,25 +192,22 @@ struct Writer<'a, 'b> {
     keys: Option<Vec<JsString>>,
     function: Option<&'a mut Callbacks<'b>>,
     gap: JsString,
-    indent: JsString,
+    /// The arrays and objects around the value being written: the indentation too.
     stack: json::Ancestors,
-    /// Nesting of `property` calls: a replacer can nest without end (`(k, v) => [v]`).
-    depth: usize,
+    out: JsString,
 }
 
-impl Writer<'_, '_> {
-    fn property(&mut self, key: &JsString, value: Value) -> Result<Option<JsString>, Thrown> {
-        if self.depth >= crate::stack::LEVELS {
-            return Err(crate::stack::overflow());
-        }
-        crate::stack::check()?;
-        self.depth += 1;
-        let written = self.serialize(key, value);
-        self.depth -= 1;
-        written
-    }
+/// How deep `JSON.stringify` with a replacer or an indentation goes: V8 recurses there,
+/// and its stack was full after 2,500 to 6,100 levels with Node 22, 24 and 26. A replacer
+/// can nest without end (`(k, v) => [v]`).
+const LEVELS: usize = 7_000;
 
-    fn serialize(&mut self, key: &JsString, value: Value) -> Result<Option<JsString>, Thrown> {
+/// V8's longest string: indentation can make a long text of a short one.
+const LONGEST: usize = (1 << 29) - 24;
+
+impl Writer<'_, '_> {
+    /// The value to write for `value`; `undefined` is left out by an object.
+    fn resolve(&mut self, key: &JsString, value: Value) -> Result<Value, Thrown> {
         // `toJSON()`: a `Date`'s is `toISOString()`, `null` for an invalid date.
         let mut value = match value.date_value() {
             Some(time) if time.is_finite() => {
@@ -229,73 +228,88 @@ impl Writer<'_, '_> {
                 value = json?;
             }
         }
-        if let Some(function) = self.function.as_mut() {
-            value = function(0, vec![Value::String(key.clone()), value])?;
+        match self.function.as_mut() {
+            Some(function) => function(0, vec![Value::String(key.clone()), value]),
+            None => Ok(value),
         }
-        let mut out = JsString::new();
-        match &value {
-            Value::Undefined => return Ok(None),
-            Value::Null => out.push_str("null"),
-            Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            Value::Number(n) if n.is_finite() => out.push_str(&number::to_string(*n)),
-            Value::Number(_) => out.push_str("null"),
-            Value::String(s) => json::quote(s, &mut out),
-            Value::Array(_) => out = self.list(&value)?,
-            Value::Object(_) | Value::Promise(_) | Value::Observable(_) => {
-                out = self.object(&value)?
-            }
-        }
-        Ok(Some(out))
     }
 
-    fn enter(&mut self, value: &Value) -> Result<JsString, Thrown> {
+    fn write(&mut self, value: &Value) -> Result<(), Thrown> {
+        match value {
+            Value::Undefined | Value::Null => self.out.push_str("null"),
+            Value::Bool(b) => self.out.push_str(if *b { "true" } else { "false" }),
+            Value::Number(n) if n.is_finite() => self.out.push_str(&number::to_string(*n)),
+            Value::Number(_) => self.out.push_str("null"),
+            Value::String(s) => json::quote(s, &mut self.out),
+            Value::Array(items) => {
+                self.enter(value, "[")?;
+                let len = items.borrow().len();
+                for k in 0..len {
+                    let item = items.borrow().get(k).cloned().unwrap_or(Value::Undefined);
+                    let item = self.resolve(&JsString::from(k.to_string().as_str()), item)?;
+                    self.separate(k == 0)?;
+                    self.write(&item)?;
+                }
+                self.leave(len == 0, "]")?;
+            }
+            Value::Object(_) | Value::Promise(_) | Value::Observable(_) => self.object(value)?,
+        }
+        if self.out.len() > LONGEST {
+            return Err(Thrown::exact_error("RangeError: Invalid string length"));
+        }
+        Ok(())
+    }
+
+    fn enter(&mut self, value: &Value, open: &str) -> Result<(), Thrown> {
         let address = value.address().expect("an object");
         if self.stack.contains(address) {
             return Err(Thrown::error(
                 "TypeError: Converting circular structure to JSON",
             ));
         }
-        self.stack.push(address);
-        let stepback = self.indent.clone();
-        self.indent.push_js(&self.gap.clone());
-        Ok(stepback)
-    }
-
-    fn leave(
-        &mut self,
-        parts: Vec<JsString>,
-        stepback: JsString,
-        open: &str,
-        close: &str,
-    ) -> JsString {
-        let mut out = JsString::from(open);
-        if !parts.is_empty() {
-            let mut separator = JsString::from(",");
-            if !self.gap.is_empty() {
-                separator.push_str("\n");
-                separator.push_js(&self.indent);
-                out.push_str("\n");
-                out.push_js(&self.indent);
-            }
-            for (i, part) in parts.iter().enumerate() {
-                if i > 0 {
-                    out.push_js(&separator);
-                }
-                out.push_js(part);
-            }
-            if !self.gap.is_empty() {
-                out.push_str("\n");
-                out.push_js(&stepback);
-            }
+        if self.stack.len() >= LEVELS {
+            return Err(crate::stack::overflow());
         }
-        out.push_str(close);
-        self.stack.pop();
-        self.indent = stepback;
-        out
+        crate::stack::check()?;
+        self.stack.push(address);
+        self.out.push_str(open);
+        Ok(())
     }
 
-    fn object(&mut self, value: &Value) -> Result<JsString, Thrown> {
-        let stepback = self.enter(value)?;
+    /// What comes before an item or a property.
+    fn separate(&mut self, first: bool) -> Result<(), Thrown> {
+        if !first {
+            self.out.push_str(",");
+        }
+        self.line()
+    }
+
+    /// A new line, indented for what is in `stack`.
+    fn line(&mut self) -> Result<(), Thrown> {
+        if self.gap.is_empty() {
+            return Ok(());
+        }
+        if self.out.len() + self.stack.len() * self.gap.len() > LONGEST {
+            return Err(Thrown::exact_error("RangeError: Invalid string length"));
+        }
+        self.out.push_str("\n");
+        for _ in 0..self.stack.len() {
+            self.out.push_js(&self.gap);
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self, empty: bool, close: &str) -> Result<(), Thrown> {
+        self.stack.pop();
+        if !empty {
+            self.line()?;
+        }
+        self.out.push_str(close);
+        Ok(())
+    }
+
+    fn object(&mut self, value: &Value) -> Result<(), Thrown> {
+        self.enter(value, "{")?;
         let keys: Vec<JsString> = match &self.keys {
             Some(keys) => keys.clone(),
             None => match value {
@@ -305,7 +319,7 @@ impl Writer<'_, '_> {
                 _ => Vec::new(),
             },
         };
-        let mut parts = Vec::new();
+        let mut empty = true;
         for key in keys {
             let item = match value {
                 Value::Object(object) => {
@@ -318,29 +332,17 @@ impl Writer<'_, '_> {
                 }
                 _ => Value::Undefined,
             };
-            if let Some(text) = self.property(&key, item)? {
-                let mut member = JsString::new();
-                json::quote(&key, &mut member);
-                member.push_str(if self.gap.is_empty() { ":" } else { ": " });
-                member.push_js(&text);
-                parts.push(member);
+            let item = self.resolve(&key, item)?;
+            if matches!(item, Value::Undefined) {
+                continue;
             }
+            self.separate(empty)?;
+            empty = false;
+            json::quote(&key, &mut self.out);
+            self.out
+                .push_str(if self.gap.is_empty() { ":" } else { ": " });
+            self.write(&item)?;
         }
-        Ok(self.leave(parts, stepback, "{", "}"))
-    }
-
-    fn list(&mut self, value: &Value) -> Result<JsString, Thrown> {
-        let stepback = self.enter(value)?;
-        let Value::Array(items) = value else {
-            unreachable!("an array")
-        };
-        let len = items.borrow().len();
-        let mut parts = Vec::new();
-        for k in 0..len {
-            let item = items.borrow().get(k).cloned().unwrap_or(Value::Undefined);
-            let text = self.property(&JsString::from(k.to_string().as_str()), item)?;
-            parts.push(text.unwrap_or_else(|| JsString::from("null")));
-        }
-        Ok(self.leave(parts, stepback, "[", "]"))
+        self.leave(empty, "}")
     }
 }

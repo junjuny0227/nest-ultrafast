@@ -6,4 +6,8 @@ export class DepthService {
   levels(value: unknown): number {
     return Array.isArray(value) ? 1 + this.levels(value[0]) : 0;
   }
+
+  endless(value: unknown): number {
+    return 1 + this.endless([value]);
+  }
 }
