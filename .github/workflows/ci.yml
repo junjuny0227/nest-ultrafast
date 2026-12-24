@@ -456,7 +456,10 @@ jobs:
         with:
           node-version: 22.24.0
 
+      # CC: as in release.yml's build.
       - name: build, stage and pack linux-x64-musl
+        env:
+          CC_x86_64_unknown_linux_musl: cc
         run: |
           cargo build --release --locked --target x86_64-unknown-linux-musl -p nest-ultrafast-cli -p nest-ultrafast-engine
           bash scripts/release/stage.sh linux-x64-musl target/x86_64-unknown-linux-musl/release

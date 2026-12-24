@@ -108,9 +108,13 @@ jobs:
         with:
           node-version: 24
 
+      # CC: psm (stacker, the runtime's stack segments) assembles one file, and cc-rs looks
+      # for <cpu>-linux-musl-gcc, which the runners lack. Assembly needs no libc: cc does.
       - name: build the CLI and the engine
         env:
           TARGET: ${{ matrix.target }}
+          CC_x86_64_unknown_linux_musl: cc
+          CC_aarch64_unknown_linux_musl: cc
         run: cargo build --release --locked --target "$TARGET" -p nest-ultrafast-cli -p nest-ultrafast-engine
 
       - name: stage and check
