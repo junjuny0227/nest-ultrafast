@@ -143,8 +143,11 @@ records 9/39 build, 7 match. The full corpus was not run again: it binds port 30
 Then `28-sse` alone (`node corpus/run.mjs --app 28-sse` at `f81c1ab`, Node.js 26.15.0, M20 on
 `main`): `builds`, 0 diagnostics, in both modes (before: `unsupported`). It has no cases
 file, since it listens on the fixed port 3000; its sources, unchanged but the port, run as
-the difftest app `sample-28-sse` (6/6 in both modes). `results.json` records 10/39 build,
-7 match.
+the difftest app `sample-28-sse` (6/6 in both modes). `results.json` recorded 10/39 build,
+7 match. In the same way `35-zod-validation` and `36-valibot-serializer` (at `949683e`, M21) and
+`15-mvc` (at `222cbb7`, M22), all on port 3000 without a cases file, `builds` in both modes; their
+copies `sample-35-zod-validation` (20/20), `sample-36-valibot-serializer` (3/3) and
+`sample-15-mvc` (9/9) match in the difftest. `results.json` records 13/39 build, 7 match.
 
 What each app's cases cover (they are the same files in both modes):
 
@@ -319,7 +322,7 @@ would have to reimplement), or are they all in the application and Nest's core?
   (`07-sequelize`), Fastify (`10-fastify`, `17-mvc-fastify`), Swagger (`11-swagger`),
   GraphQL (`12-graphql-schema-first`, `22-graphql-prisma`, `23-graphql-code-first`,
   `31-graphql-federation-code-first`, `32-graphql-federation-schema-first`,
-  `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`), `@nestjs/jwt`
+  `33-graphql-mercurius`), the `hbs` view engine (`15-mvc`; builds since M22, on `main`), `@nestjs/jwt`
   (`19-auth-jwt`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
   (`29-file-upload`), zod and valibot
   behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,

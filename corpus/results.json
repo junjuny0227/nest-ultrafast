@@ -11,19 +11,19 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 12,
+        "build": 13,
         "match": 7,
         "statuses": {
-          "builds": 5,
+          "builds": 6,
           "matches": 7,
-          "unsupported": 27
+          "unsupported": 26
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
-          "NU0001": 9,
-          "NU0006": 8,
+          "NU0001": 8,
           "NU0007": 8,
+          "NU0006": 7,
           "NU0000": 3,
           "NU0003": 3,
           "NU0008": 3
@@ -35,19 +35,19 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 12,
+        "build": 13,
         "match": 7,
         "statuses": {
-          "builds": 5,
+          "builds": 6,
           "matches": 7,
-          "unsupported": 27
+          "unsupported": 26
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
-          "NU0001": 9,
-          "NU0006": 8,
+          "NU0001": 8,
           "NU0007": 8,
+          "NU0006": 7,
           "NU0000": 3,
           "NU0003": 3,
           "NU0008": 3
@@ -1427,98 +1427,24 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 5,
-          "codes": [
-            "NU0001",
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 7,
-              "column": 1,
-              "message": "unsupported statement in the entry file"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 12,
-              "column": 3,
-              "message": "`app.useStaticAssets(join(__dirname, '..', 'public'));` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 13,
-              "column": 3,
-              "message": "`app.setBaseViewsDir(join(__dirname, '..', 'views'));` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 14,
-              "column": 3,
-              "message": "`app.setViewEngine('hbs');` is not supported yet"
-            },
-            {
-              "code": "NU0001",
-              "file": "src/app.controller.ts",
-              "line": 6,
-              "column": 3,
-              "message": "`@Render` is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "222cbb7440de08d094659ac5cba69e01e1090a24",
+        "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 5,
-          "codes": [
-            "NU0001",
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 7,
-              "column": 1,
-              "message": "unsupported statement in the entry file"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 12,
-              "column": 3,
-              "message": "`app.useStaticAssets(join(__dirname, '..', 'public'));` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 13,
-              "column": 3,
-              "message": "`app.setBaseViewsDir(join(__dirname, '..', 'views'));` is not supported yet"
-            },
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 14,
-              "column": 3,
-              "message": "`app.setViewEngine('hbs');` is not supported yet"
-            },
-            {
-              "code": "NU0001",
-              "file": "src/app.controller.ts",
-              "line": 6,
-              "column": 3,
-              "message": "`@Render` is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "222cbb7440de08d094659ac5cba69e01e1090a24",
+        "node": "v26.15.0"
       }
     },
     {
