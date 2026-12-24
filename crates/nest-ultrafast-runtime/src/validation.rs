@@ -366,8 +366,9 @@ pub(crate) fn strip_proto_keys(value: &Value) {
 }
 
 /// The levels [`plain_to_instance`] follows. class-transformer recurses until V8's stack
-/// overflows, which it does before this (at 1,100 to 2,400 levels, by the shape).
-const MAX_DEPTH: usize = 3_000;
+/// overflows, which it does well before this (Node 22, 24 and 26 answered a 500 from
+/// 2,750 to 3,750 levels on, by the shape and by what ran before).
+const MAX_DEPTH: usize = 10_000;
 
 /// class-transformer's `plainToInstance(Dto, value)`: `new Dto()` (which defines the
 /// class's fields, as `undefined`, when it defines fields) with the value's own
@@ -401,6 +402,8 @@ fn plain_to_instance(dto: Option<&Dto>, value: &Value) -> Outcome {
         }
         if let Some(child) = child {
             if open.len() == MAX_DEPTH || !ancestors.insert(child.address) {
+                // Freed from the outside in (`open` holds each level), not by recursion.
+                drop(root);
                 return Err(Thrown::exact_error(
                     "RangeError: Maximum call stack size exceeded",
                 ));
