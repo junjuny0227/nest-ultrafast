@@ -205,7 +205,7 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 
 ## M21: zod와 valibot의 Standard Schema {#m21}
 
-소유자의 결정(2026-12-24): 다음 마일스톤은 샘플 `35-zod-validation`과 `36-valibot-serializer`(이것), 그다음 `15-mvc`(M22)이며, 함께 0.17.0으로 배포합니다. 범위 보고서는 두 샘플을 Nest의 Standard Schema 지원으로 추적했습니다. 35는 `@Body({ schema })`와 zod 스키마를 쓰는 `StandardSchemaValidationPipe`, 36은 `@SerializeOptions({ schema })`와 valibot `v.pipe(..., v.transform(...))`를 쓰는 `StandardSchemaSerializerInterceptor`입니다. 공개된 `@nestjs/common` 12.0.0부터 12.7.6까지 두 클래스를 diff했고, zod와 valibot의 메시지를 Node에서 측정했습니다. `main`에 있고 0.17.0으로 배포 예정:
+소유자의 결정(2026-12-24): 다음 마일스톤은 샘플 `35-zod-validation`과 `36-valibot-serializer`(이것), 그다음 `15-mvc`(M22)이며, 함께 0.17.0으로 배포합니다. 범위 보고서는 두 샘플을 Nest의 Standard Schema 지원으로 추적했습니다. 35는 `@Body({ schema })`와 zod 스키마를 쓰는 `StandardSchemaValidationPipe`, 36은 `@SerializeOptions({ schema })`와 valibot `v.pipe(..., v.transform(...))`를 쓰는 `StandardSchemaSerializerInterceptor`입니다. 공개된 `@nestjs/common` 12.0.0부터 12.7.6까지 두 클래스를 diff했고, zod와 valibot의 메시지를 Node에서 측정했습니다. 완료했고 0.17.0으로 배포했습니다.
 
 95. **파이프와 인터셉터**(IR 34 / LIR 29): 옵션을 포함한 모든 수준의 `StandardSchemaValidationPipe`, `@Body()`, `@Query()`, `@Param()`의 `schema` 옵션, 핸들러와 클래스의 `@SerializeOptions({ schema })`를 읽는 `StandardSchemaSerializerInterceptor`, `maxErrorMessagesLength`에서 잘리는 메시지를 담은 Nest의 400 본문, 직렬화 실패의 500([기능](./features#standard-schema)).
 96. **빌드 때 읽는 zod와 valibot 스키마**: 각각의 닫힌 부분 집합(zod의 `z.object/string/number/boolean/array/enum/literal`과 `.int()`, `.min()`, `.max()`, `.optional()`, `.nullable()`; valibot의 `v.object/string/number`와 애플리케이션 코드로 컴파일하는 `v.transform()` 화살표 함수를 쓰는 `v.pipe()`)을 옵션이 가리키는 최상위 `const`에서 읽고, 패키지의 의미와 메시지를 이식한 코드로 검증합니다. 그 밖의 것은 위치가 있는 진단입니다([진단](./diagnostics#nu0010)). 12.x 릴리스 사이의 차이(common 12.1.0 전 valibot의 경로 조각, 12.5.0부터의 `maxErrorMessagesLength`, 12.7.0부터의 직렬화기 배열 항목)는 설치된 릴리스를 따릅니다.
@@ -214,7 +214,7 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 
 ## M22: 서버 사이드 뷰 {#m22}
 
-2026-12-24 소유자 결정의 두 번째 부분: M21과 함께 0.17.0으로 배포하는 샘플 `15-mvc`. `main`에 있습니다:
+2026-12-24 소유자 결정의 두 번째 부분: 샘플 `15-mvc`. 완료했고 M21과 함께 0.17.0으로 배포했습니다.
 
 99. **Express의 뷰**(IR 35 / LIR 30): `app.setBaseViewsDir()`, `app.setViewEngine('hbs')`, `@Render('name')`. Express의 뷰 찾기, 없는 뷰의 500, `NODE_ENV=production`에서의 `view cache`까지. 뷰는 애플리케이션이 실행되는 동안 읽는 파일입니다([기능](./features#views)). 12.x 릴리스 사이의 `@Render()` 차이 하나(platform-express 12.5.0 전에는 핸들러의 객체에 `_locals`가 남음)는 설치된 릴리스를 따릅니다.
 100. hbs의 레이아웃과 함께 이식한 **Handlebars의 닫힌 부분 집합**: 텍스트, 주석, 이스케이프하는 경로와 그대로 쓰는 경로, `else`를 쓰는 `if`, `unless`, `each`, 그리고 `~`. 파셜, 헬퍼 등 나머지는 템플릿 안의 위치가 있는 진단입니다([진단](./diagnostics#nu0010)).

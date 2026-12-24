@@ -194,9 +194,9 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `pipeline` and `providers`, and moved four from `params-custom`), and the three of M17b,
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
 M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and the four of
-M21 (on `main`, to be released in 0.17.0), `sample-35-zod-validation` (20/20),
+M21 (0.17.0), `sample-35-zod-validation` (20/20),
 `sample-36-valibot-serializer` (3/3), `standard-schema-zod` (54/54) and
-`standard-schema-valibot` (22/22), and the four of M22 (also 0.17.0), `sample-15-mvc`
+`standard-schema-valibot` (22/22), and the four of M22 (0.17.0), `sample-15-mvc`
 (9/9), `views` (31/31), `views-production` (7/7) and `views-extension` (11/11).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,

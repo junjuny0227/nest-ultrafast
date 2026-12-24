@@ -490,7 +490,7 @@ error[NU0004]: `t` is read by a function made while its own declaration is compu
   --> src/probe.controller.ts:28:47
 ```
 
-Nest의 Standard Schema 파이프와 직렬화기에 쓰는 zod와 valibot 스키마(M21, 0.17.0으로 배포 예정): 테스트 `crates/nest-ultrafast-cli/tests/standard_schema.rs`에서(거부 넷, `help` 줄은 생략). 스키마는 `schema` 옵션이 가리키는 최상위 `const`에서 빌드 때 읽으므로, 부분 집합 밖의 빌더나 메서드는 그 호출에서, 그런 `const`가 아닌 스키마는 옵션에서(`NU0003`) 거부합니다. `transform`, `validateCustomDecorators`, `errorHttpStatusCode`, `maxErrorMessagesLength` 외의 `StandardSchemaValidationPipe` 옵션과 `schema` 외의 `@SerializeOptions()` 옵션은 `NU0001`입니다:
+Nest의 Standard Schema 파이프와 직렬화기에 쓰는 zod와 valibot 스키마(M21, 0.17.0부터): 테스트 `crates/nest-ultrafast-cli/tests/standard_schema.rs`에서(거부 넷, `help` 줄은 생략). 스키마는 `schema` 옵션이 가리키는 최상위 `const`에서 빌드 때 읽으므로, 부분 집합 밖의 빌더나 메서드는 그 호출에서, 그런 `const`가 아닌 스키마는 옵션에서(`NU0003`) 거부합니다. `transform`, `validateCustomDecorators`, `errorHttpStatusCode`, `maxErrorMessagesLength` 외의 `StandardSchemaValidationPipe` 옵션과 `schema` 외의 `@SerializeOptions()` 옵션은 `NU0001`입니다:
 
 ```txt
 error[NU0010]: `.email()` of a zod schema is not supported yet (supported: .int(), .min(n), .max(n) of z.number(); .min(n), .max(n) of z.string() and z.array(); .optional(), .nullable())
@@ -503,7 +503,7 @@ error[NU0003]: `L` must name a top-level `const` initialized with the schema (re
   --> src/app.module.ts:14:21
 ```
 
-서버 사이드 뷰(M22, 0.17.0으로 배포 예정): 테스트 `crates/nest-ultrafast-cli/tests/views.rs`에서(거부 넷, `help` 줄은 생략). 빌드는 `@Render()` 라우트가 가리키는 뷰와 기본 레이아웃을 애플리케이션 자신의 handlebars로 파싱하고, 부분 집합 밖의 것을 템플릿 안의 위치로 보고합니다. 부트스트랩의 호출은 `NU0006`, 문자열 리터럴이 아닌 이름을 쓰거나 `@Res()`와 함께 쓰거나 뷰 엔진이 없는 `@Render()`는 `NU0001`입니다:
+서버 사이드 뷰(M22, 0.17.0부터): 테스트 `crates/nest-ultrafast-cli/tests/views.rs`에서(거부 넷, `help` 줄은 생략). 빌드는 `@Render()` 라우트가 가리키는 뷰와 기본 레이아웃을 애플리케이션 자신의 handlebars로 파싱하고, 부분 집합 밖의 것을 템플릿 안의 위치로 보고합니다. 부트스트랩의 호출은 `NU0006`, 문자열 리터럴이 아닌 이름을 쓰거나 `@Res()`와 함께 쓰거나 뷰 엔진이 없는 `@Render()`는 `NU0001`입니다:
 
 ```txt
 error[NU0010]: not supported in a view yet: a partial (`{{> header}}`)
@@ -575,7 +575,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.16.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.17.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | 필드 | 채우는 곳 |

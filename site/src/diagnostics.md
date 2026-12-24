@@ -488,7 +488,7 @@ error[NU0004]: `t` is read by a function made while its own declaration is compu
   --> src/probe.controller.ts:28:47
 ```
 
-For zod and valibot schemas of Nest's Standard Schema pipe and serializer (M21, to be released in 0.17.0): from the test `crates/nest-ultrafast-cli/tests/standard_schema.rs` (four of its refusals, `help` lines left out). A schema is read at build time from the top-level `const` the `schema` option names, so a builder or a method outside the subset is refused at the call, and a schema that is not such a `const` at the option (`NU0003`); `StandardSchemaValidationPipe` options other than `transform`, `validateCustomDecorators`, `errorHttpStatusCode` and `maxErrorMessagesLength`, and `@SerializeOptions()` options other than `schema`, are `NU0001`:
+For zod and valibot schemas of Nest's Standard Schema pipe and serializer (M21, since 0.17.0): from the test `crates/nest-ultrafast-cli/tests/standard_schema.rs` (four of its refusals, `help` lines left out). A schema is read at build time from the top-level `const` the `schema` option names, so a builder or a method outside the subset is refused at the call, and a schema that is not such a `const` at the option (`NU0003`); `StandardSchemaValidationPipe` options other than `transform`, `validateCustomDecorators`, `errorHttpStatusCode` and `maxErrorMessagesLength`, and `@SerializeOptions()` options other than `schema`, are `NU0001`:
 
 ```txt
 error[NU0010]: `.email()` of a zod schema is not supported yet (supported: .int(), .min(n), .max(n) of z.number(); .min(n), .max(n) of z.string() and z.array(); .optional(), .nullable())
@@ -501,7 +501,7 @@ error[NU0003]: `L` must name a top-level `const` initialized with the schema (re
   --> src/app.module.ts:14:21
 ```
 
-For server-side views (M22, to be released in 0.17.0): from the test `crates/nest-ultrafast-cli/tests/views.rs` (four of its refusals, `help` lines left out). The build parses the views its `@Render()` routes name, and the default layout, with the application's own handlebars, and reports what is outside the subset in the template; the bootstrap's calls are `NU0006`, and `@Render()` with a name that is no string literal, with `@Res()` or without a view engine is `NU0001`:
+For server-side views (M22, since 0.17.0): from the test `crates/nest-ultrafast-cli/tests/views.rs` (four of its refusals, `help` lines left out). The build parses the views its `@Render()` routes name, and the default layout, with the application's own handlebars, and reports what is outside the subset in the template; the bootstrap's calls are `NU0006`, and `@Render()` with a name that is no string literal, with `@Res()` or without a view engine is `NU0001`:
 
 ```txt
 error[NU0010]: not supported in a view yet: a partial (`{{> header}}`)
@@ -573,7 +573,7 @@ error[NU0010]: `ServeStaticModule.forRootAsync()` of @nestjs/serve-static is not
    = help: nest-ultrafast supports `ServeStaticModule.forRoot()` of @nestjs/serve-static
 error: could not translate /path/to/app (1 error)
 note: report what nest-ultrafast does not support yet in one click: each link opens a prefilled issue form with the diagnostic and its source line (review it before you submit)
-  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.16.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
+  NU0010 src/app.module.ts:7:5: https://github.com/junjuny0227/nest-ultrafast/issues/new?template=unsupported.yml&code=NU0010&location=src%2Fapp.module.ts%3A7%3A5&package=%40nestjs%2Fserve-static%2012.1.1&environment=nest-ultrafast%3A%200.17.0%0A%40nestjs%2Fcore%3A%2012.6.3%0ANode.js%3A%20v26.13.0%0AOS%3A%20macos%20aarch64&message=%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&title=NU0010%3A%20%60ServeStaticModule.forRootAsync%28%29%60%20of%20%40nestjs%2Fserve-static%20is%20not%20supported%20yet&snippet=ServeStaticModule.forRootAsync%28%7B%20useFactory%3A%20%28%29%20%3D%3E%20%5B%5D%20%7D%29%2C
 ```
 
 | Field | Filled in from |

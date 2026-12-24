@@ -25,9 +25,9 @@ M5부터 공식 패키지를 하나씩, 각자의 모듈로 지원합니다. 현
 | `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 정확히 4.4.0(모든 12.x 릴리스가 고정. 0.14.0(M17b)부터는 애플리케이션이 override로 강제할 수 있는 4.4.1과 4.4.2도), `luxon` `>=3.7.0 <4.0.0`(포팅), 그리고 바이너리에 넣은 오라클 Node의 ICU와 같은 IANA 시간대 데이터베이스 2026e(M17, 0.12.0부터) |
 | [`cron`](#cron), 애플리케이션이 가져오는 것 | 정확히 `4.4.0`, `4.4.1`, `4.4.2` | `luxon` `>=3.7.0 <4.0.0`, cron이 불러오는 복사본. cron이 돌려주는 `DateTime`만(M17b, 0.14.0부터) |
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | 그 밖에는 없음: 가드, 메모리 저장소, IP 정규화를 설치된 릴리스대로 재현(M17, 0.12.0부터) |
-| [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | 그 밖에는 없음: 스키마는 빌드 때 읽고 런타임의 이식으로 검증(M21, 0.17.0으로 배포 예정) |
-| [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | 그 밖에는 없음: zod와 같음(M21, 0.17.0으로 배포 예정) |
-| [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`. 그 파서가 빌드 때 뷰를 검사하고, 렌더링은 런타임의 이식이 합니다(M22, 0.17.0으로 배포 예정) |
+| [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | 그 밖에는 없음: 스키마는 빌드 때 읽고 런타임의 이식으로 검증(M21, 0.17.0부터) |
+| [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | 그 밖에는 없음: zod와 같음(M21, 0.17.0부터) |
+| [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`. 그 파서가 빌드 때 뷰를 검사하고, 렌더링은 런타임의 이식이 합니다(M22, 0.17.0부터) |
 
 그 밖의 패키지는 사용하는 곳에서 [`NU0005`](./diagnostics#nu0005)로 빌드를 실패시킵니다. Prisma 7과 다른 엔진으로 도는 Prisma 6.x와 5.x는 설치된 버전을 밝히는 [`NU0010`](./diagnostics#nu0010)으로 실패합니다.
 
@@ -405,7 +405,7 @@ export class AppModule {}
 
 ## zod와 valibot {#zod-and-valibot}
 
-0.17.0으로 배포 예정(M21). Nest의 `StandardSchemaValidationPipe`와 `StandardSchemaSerializerInterceptor`가 쓰는 스키마입니다([기능](./features#standard-schema)). 공식 샘플 `35-zod-validation`과 `36-valibot-serializer`는 이렇게 씁니다:
+0.17.0(M21)부터. Nest의 `StandardSchemaValidationPipe`와 `StandardSchemaSerializerInterceptor`가 쓰는 스키마입니다([기능](./features#standard-schema)). 공식 샘플 `35-zod-validation`과 `36-valibot-serializer`는 이렇게 씁니다:
 
 ```ts [sample/36-valibot-serializer/src/schemas/user-response.schema.ts]
 export const UserResponseSchema = v.pipe(
@@ -431,11 +431,11 @@ export const UserResponseSchema = v.pipe(
 
 **아직 아님**(쓴 위치의 [`NU0010`](./diagnostics#nu0010)): 다른 빌더(`z.coerce`와 `z.iso`의 것도), 메서드, 액션, 사용자 메시지, `z.config()`와 valibot의 전역 설정, 코드로 만들거나 `let`에 담은 스키마, `?.`, `z['string']()`, 펼친 인수, 모든 객체가 상속하는 키, async transform, 핸들러 코드가 부르는 zod나 valibot(`.parse()`, `.safeParse()`).
 
-`crates/nest-ultrafast-runtime/tests/zod.rs`와 `valibot.rs`가 생성한 값 39,600개와 36,300개로 이식을 패키지와(Nest의 메시지까지) 비교합니다. `difftest/apps/sample-35-zod-validation`(20 케이스), `sample-36-valibot-serializer`(3), `standard-schema-zod`(52), `standard-schema-valibot`(22)이 두 모드에서 @nestjs/common 12.6.3과 12.0.0, 12.4.2, 12.7.6으로 확인합니다.
+`crates/nest-ultrafast-runtime/tests/zod.rs`와 `valibot.rs`가 생성한 값 39,600개와 36,300개로 이식을 패키지와(Nest의 메시지까지) 비교합니다. `difftest/apps/sample-35-zod-validation`(20 케이스), `sample-36-valibot-serializer`(3), `standard-schema-zod`(54), `standard-schema-valibot`(22)이 두 모드에서 @nestjs/common 12.6.3과 12.0.0, 12.4.2, 12.7.6으로 확인합니다.
 
 ## hbs {#hbs}
 
-0.17.0으로 배포 예정(M22). `app.setViewEngine('hbs')`의 뷰 엔진입니다([기능](./features#views)). 공식 샘플 `15-mvc`는 이렇게 씁니다:
+0.17.0(M22)부터. `app.setViewEngine('hbs')`의 뷰 엔진입니다([기능](./features#views)). 공식 샘플 `15-mvc`는 이렇게 씁니다:
 
 ```ts [sample/15-mvc/src/main.ts]
 app.useStaticAssets(join(__dirname, '..', 'public'));

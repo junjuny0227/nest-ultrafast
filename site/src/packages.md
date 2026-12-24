@@ -25,9 +25,9 @@ Since M5, official packages are supported one by one, each by a module of its ow
 | `@nestjs/schedule` | `>=12.0.0 <13.0.0` | `cron` 4.4.0 exactly (every 12.x release pins it; since 0.14.0 (M17b), also 4.4.1 and 4.4.2, which an application can force with an override), `luxon` `>=3.7.0 <4.0.0` (ported), and the IANA time zone database of the oracle Node's ICU, 2026e, bundled in the binary (M17, since 0.12.0) |
 | [`cron`](#cron), imported by the application | `4.4.0`, `4.4.1` or `4.4.2` exactly | `luxon` `>=3.7.0 <4.0.0`, the copy cron loads; only the `DateTime`s cron returns (M17b, since 0.14.0) |
 | `@nestjs/throttler` | `>=6.6.0 <7.0.0` | nothing else: its guard, in-memory storage and IP normalization are reproduced for the installed release (M17, since 0.12.0) |
-| [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | nothing else: its schemas are read at build time and validated by the runtime's port (M21, to be released in 0.17.0) |
-| [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | nothing else: as zod (M21, to be released in 0.17.0) |
-| [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`, whose parser checks the views at build time; templates are rendered by the runtime's port (M22, to be released in 0.17.0) |
+| [`zod`](#zod-and-valibot) | `>=4.6.7 <5.0.0` | nothing else: its schemas are read at build time and validated by the runtime's port (M21, since 0.17.0) |
+| [`valibot`](#zod-and-valibot) | `>=1.5.0 <2.0.0` | nothing else: as zod (M21, since 0.17.0) |
+| [`hbs`](#hbs) | `>=4.1.1 <5.0.0` | `handlebars` `>=4.7.6 <5.0.0`, whose parser checks the views at build time; templates are rendered by the runtime's port (M22, since 0.17.0) |
 
 Every other package fails the build with [`NU0005`](./diagnostics#nu0005) where it is used. Prisma 6.x and 5.x, which run another engine than Prisma 7, fail with [`NU0010`](./diagnostics#nu0010) naming the installed version.
 
@@ -405,7 +405,7 @@ export class AppModule {}
 
 ## zod and valibot {#zod-and-valibot}
 
-To be released in 0.17.0 (M21). The schemas of Nest's `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` ([features](./features#standard-schema)), as the official samples `35-zod-validation` and `36-valibot-serializer` write them:
+Since 0.17.0 (M21). The schemas of Nest's `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` ([features](./features#standard-schema)), as the official samples `35-zod-validation` and `36-valibot-serializer` write them:
 
 ```ts [sample/36-valibot-serializer/src/schemas/user-response.schema.ts]
 export const UserResponseSchema = v.pipe(
@@ -431,11 +431,11 @@ export const UserResponseSchema = v.pipe(
 
 **Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): other builders (those of `z.coerce` and `z.iso` too), methods and actions, custom messages, `z.config()` and valibot's global settings, a schema built in code or held in a `let`, `?.`, `z['string']()` and spread arguments, keys every object inherits, an async transform, and zod or valibot called by handler code (`.parse()`, `.safeParse()`).
 
-`crates/nest-ultrafast-runtime/tests/zod.rs` and `valibot.rs` compare the ports with the packages on 39,600 and 36,300 generated values (with Nest's messages); `difftest/apps/sample-35-zod-validation` (20 cases), `sample-36-valibot-serializer` (3), `standard-schema-zod` (52) and `standard-schema-valibot` (22) check them in both modes, at @nestjs/common 12.6.3 and at 12.0.0, 12.4.2 and 12.7.6.
+`crates/nest-ultrafast-runtime/tests/zod.rs` and `valibot.rs` compare the ports with the packages on 39,600 and 36,300 generated values (with Nest's messages); `difftest/apps/sample-35-zod-validation` (20 cases), `sample-36-valibot-serializer` (3), `standard-schema-zod` (54) and `standard-schema-valibot` (22) check them in both modes, at @nestjs/common 12.6.3 and at 12.0.0, 12.4.2 and 12.7.6.
 
 ## hbs {#hbs}
 
-To be released in 0.17.0 (M22). The view engine of `app.setViewEngine('hbs')` ([features](./features#views)), as the official sample `15-mvc` uses it:
+Since 0.17.0 (M22). The view engine of `app.setViewEngine('hbs')` ([features](./features#views)), as the official sample `15-mvc` uses it:
 
 ```ts [sample/15-mvc/src/main.ts]
 app.useStaticAssets(join(__dirname, '..', 'public'));

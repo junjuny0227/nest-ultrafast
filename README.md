@@ -34,11 +34,13 @@
 `nest-ultrafast build` reads the app's TypeScript sources unchanged and writes a native
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
-`--native` compiles the app with cargo instead, from a checkout. Version **0.16.0** is on npm
-(0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. On
-`main`, to be released in 0.17.0: Nest's Standard Schema pipe and serializer with zod and
-valibot ([M21](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m21)), and server-side views with
-`app.setViewEngine('hbs')` and `@Render()` ([M22](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m22)).
+`--native` compiles the app with cargo instead, from a checkout. Version **0.17.0** is on npm
+(0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. 0.17.0
+adds Nest's Standard Schema pipe and serializer with zod 4 and valibot 1 (samples `35-zod-validation`
+and `36-valibot-serializer`, [M21](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m21)) and server-side views with
+`app.setViewEngine('hbs')` and `@Render()` (sample `15-mvc`, [M22](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m22));
+17 of the 39 official samples now pass `check`. It also fixes request bodies nested thousands of
+levels deep ending the process, as they do in 0.16.0, so upgrading is recommended.
 What each release added is in the [roadmap table](#roadmap).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
@@ -189,7 +191,7 @@ listed fails the build with a located diagnostic.
 
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-**17 pass `check`** at `222cbb7` (M22, on `main`; 16 at `949683e`, M21; 14 at `47e89fe`, M20).
+**17 pass `check`** at `222cbb7` (M22, 0.17.0; 16 at `949683e`, M21; 14 at `47e89fe`, M20).
 The sample corpus itself (`corpus/results.json`) records 13/39 build, 7 match, in both modes:
 it was last run in full before M16, and since then only for the samples that M19 to M22 added.
 The other newer ones run as difftest apps.
@@ -203,8 +205,8 @@ The other newer ones run as difftest apps.
 | `27-scheduling` (no routes) | matches by the lines its jobs write (`difftest/schedule.mjs`) | 1/1 scenario |
 | `18-context` (no HTTP server; M19, 0.16.0) | matches (corpus, the whole run compared) | 1/1 run |
 | `28-sse` (server-sent events on port 3000; M20, 0.16.0) | builds (corpus); matches as difftest app `sample-28-sse` | 6/6 |
-| `35-zod-validation`, `36-valibot-serializer` (Standard Schema on port 3000; M21, on `main`) | build (corpus); match as difftest apps `sample-*` | 20/20, 3/3 |
-| `15-mvc` (server-side views on port 3000; M22, on `main`) | builds (corpus); matches as difftest app `sample-15-mvc` | 9/9 |
+| `35-zod-validation`, `36-valibot-serializer` (Standard Schema on port 3000; M21, 0.17.0) | build (corpus); match as difftest apps `sample-*` | 20/20, 3/3 |
+| `15-mvc` (server-side views on port 3000; M22, 0.17.0) | builds (corpus); matches as difftest app `sample-15-mvc` | 9/9 |
 | the other 22 | stop at `check` with located diagnostics, none crashes | - |
 
 Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-corpus).
@@ -229,8 +231,8 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [Async code](https://junjuny0227.github.io/nest-ultrafast/features.html#async-code) | `async`/`await`, `Promise.all()`/`allSettled()`/`race()`, V8's microtask order; since 0.14.0 (M17b) [`setTimeout()`/`setInterval()`](https://junjuny0227.github.io/nest-ultrafast/features.html#timers) with closures and `Timeout` values, exit 1 when a callback's error escapes |
 | [Pipes, guards, interceptors](https://junjuny0227.github.io/nest-ultrafast/features.html#pipes-guards-interceptors) | `ValidationPipe` with class-validator DTOs, guards with `Reflector`, RxJS `map`/`tap`, `ClassSerializerInterceptor` |
 | [The bootstrap](https://junjuny0227.github.io/nest-ultrafast/features.html#bootstrap) | `main.ts` as application code: create options, CORS, global prefix, Express settings, body parsers, static files, `app.use()`, ExceptionsZone |
-| [Server-side views](https://junjuny0227.github.io/nest-ultrafast/features.html#views) | on `main` (M22): `setBaseViewsDir()`, `setViewEngine('hbs')`, `@Render()`, layouts, a closed subset of Handlebars |
-| [Standard Schema](https://junjuny0227.github.io/nest-ultrafast/features.html#standard-schema) | on `main` (M21): `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with zod 4 and valibot 1 |
+| [Server-side views](https://junjuny0227.github.io/nest-ultrafast/features.html#views) | since 0.17.0 (M22): `setBaseViewsDir()`, `setViewEngine('hbs')`, `@Render()`, layouts, a closed subset of Handlebars |
+| [Standard Schema](https://junjuny0227.github.io/nest-ultrafast/features.html#standard-schema) | since 0.17.0 (M21): `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with zod 4 and valibot 1 |
 | [Logging](https://junjuny0227.github.io/nest-ultrafast/features.html#logging) | `console.*`, Nest's `Logger` and the application's own LoggerService |
 | [Configuration](https://junjuny0227.github.io/nest-ultrafast/features.html#configuration) | `@nestjs/config` with `.env` files, `registerAs()`, `process.env.NAME` |
 | [Standard library](https://junjuny0227.github.io/nest-ultrafast/features.html#standard-library) | string, number and `Math` methods, `Date`, `Map`/`Set`, array methods, `Object.*`, `JSON`, `crypto` hashes, `Buffer`, `node:path`, `URL` |
@@ -264,8 +266,8 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 | [`@nestjs/schedule`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-schedule) | `>=12.0.0 <13.0.0` (cron 4.4.0 exactly; M17, since 0.12.0; since M17b also 4.4.1 or 4.4.2) |
 | [`cron`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cron), imported by the app | `4.4.0`, `4.4.1` or `4.4.2` exactly (the `DateTime`s it returns, not luxon itself; since 0.14.0, M17b) |
 | [`@nestjs/throttler`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-throttler) | `>=6.6.0 <7.0.0` (in-memory storage; M17, since 0.12.0) |
-| [`zod`, `valibot`](https://junjuny0227.github.io/nest-ultrafast/packages.html#zod-and-valibot) | `>=4.6.7 <5.0.0`, `>=1.5.0 <2.0.0` (M21, on `main`) |
-| [`hbs`](https://junjuny0227.github.io/nest-ultrafast/packages.html#hbs) | `>=4.1.1 <5.0.0` with handlebars `>=4.7.6 <5.0.0` (M22, on `main`) |
+| [`zod`, `valibot`](https://junjuny0227.github.io/nest-ultrafast/packages.html#zod-and-valibot) | `>=4.6.7 <5.0.0`, `>=1.5.0 <2.0.0` (M21, since 0.17.0) |
+| [`hbs`](https://junjuny0227.github.io/nest-ultrafast/packages.html#hbs) | `>=4.1.1 <5.0.0` with handlebars `>=4.7.6 <5.0.0` (M22, since 0.17.0) |
 
 Each package and Nest core (`>=12.0.0 <13.0.0`, with express `>=5.2.1 <6.0.0`) accept the
 version they were difftested against up to the next major (0.x: the next minor); mime-types,
@@ -300,7 +302,7 @@ against NestJS 12.6.3 on Express 5.3.0 and match on **5138/5138** cases (the dat
 apps also on every statement and the tables afterwards), **108/108** startup scenarios,
 **16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks, **14/14**
 application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
-`--native`, at `10da02e` (M22, on `main`; macOS arm64, Node.js 26.15.0); `cargo test
+`--native`, at `10da02e` (M22, 0.17.0; macOS arm64, Node.js 26.15.0); `cargo test
 --workspace` runs **645** tests. CI runs all of it on every push, plus an npm install
 without Rust (Linux, macOS), the Docker example, a fresh `nest new` app daily, and a daily
 drift workflow with its `floor` job at the oldest Nest core, express, swagger, schedule and throttler:
@@ -325,8 +327,8 @@ drift workflow with its `floor` job at the oldest Nest core, express, swagger, s
 | Load-time code | 0.15.0 | the code Node runs when a file loads that the binary did not run, refused with located diagnostics: dotenv and its relatives outside `ConfigModule.forRoot()` (`NU0006`), top-level statements of files other than the entry file, module values and static fields and blocks computed only for their effect, the application's decorators with an effect or whose result replaces the target (`NU0004`), by a default-deny check |
 | M19 | 0.16.0 | standalone application contexts: `NestFactory.createApplicationContext()`, `get()`, `select()`, `resolve()`, `close()`, the lifecycle hooks; sample `18-context` |
 | M20 | 0.16.0 | server-sent events: `@Sse()` with RxJS `interval`, `timer`, `of`, `from`, `EMPTY`, `map`, `filter`, `take`, `tap`, Nest's event stream at every 12.x release; `forceCloseConnections: true`, `fs.readFileSync()`, `__dirname` and `import.meta.url`; sample `28-sse` |
-| M21 | 0.17.0 (on `main`) | Standard Schema: `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with zod 4 (`z.object/string/number/boolean/array/enum/literal`, `.int()`, `.min()`, `.max()`, `.optional()`, `.nullable()`) and valibot 1 (`v.object/string/number`, `v.pipe()` with `v.transform()`), read at build time, Nest's 400 and 500 at every 12.x release; samples `35-zod-validation`, `36-valibot-serializer` |
-| M22 | 0.17.0 (on `main`) | server-side views: `app.setBaseViewsDir()`, `app.setViewEngine('hbs')`, `@Render()`, Express's view lookup, hbs's layouts and a closed subset of Handlebars (`{{path}}`, `{{{path}}}`, `{{#if}}`, `{{#unless}}`, `{{#each}}`, `{{else}}`, `~`); sample `15-mvc` |
+| M21 | 0.17.0 | Standard Schema: `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with zod 4 (`z.object/string/number/boolean/array/enum/literal`, `.int()`, `.min()`, `.max()`, `.optional()`, `.nullable()`) and valibot 1 (`v.object/string/number`, `v.pipe()` with `v.transform()`), read at build time, Nest's 400 and 500 at every 12.x release; samples `35-zod-validation`, `36-valibot-serializer` |
+| M22 | 0.17.0 | server-side views: `app.setBaseViewsDir()`, `app.setViewEngine('hbs')`, `@Render()`, Express's view lookup, hbs's layouts and a closed subset of Handlebars (`{{path}}`, `{{{path}}}`, `{{#if}}`, `{{#unless}}`, `{{#each}}`, `{{else}}`, `~`); sample `15-mvc` |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
 official samples (17 pass `check`). M17c, fire-and-forget promises (`void p`), is a candidate;
