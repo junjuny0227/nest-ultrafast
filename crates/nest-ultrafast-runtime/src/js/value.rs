@@ -669,7 +669,9 @@ impl Value {
                 }
                 // An own `toString` (a JSON body can have one) hides the prototype's, and
                 // `valueOf` gives the object itself: no primitive.
-                if let Some(own) = object.get(&JsString::from("toString")) {
+                if let Some(own) = object.get(&JsString::from("toString")).cloned() {
+                    // Released first: the object can be its own `toString`.
+                    drop(object);
                     return Err(if own.as_function().is_some() {
                         TypeError::refusal(&crate::exception::Thrown::unsupported(
                             "converting an object with a `toString` function of its own to a string".to_owned(),
@@ -849,6 +851,37 @@ mod tests {
 
     fn json_of(value: &Value) -> String {
         json::stringify(value).unwrap().unwrap().to_string_lossy()
+    }
+
+    /// What JSON can have in an object's `toString`, and the object itself.
+    #[test]
+    fn an_own_to_string_is_no_text() {
+        for error in crate::realm::finishes(|| {
+            let own = Value::object(vec![("toString", Value::str("x"))]);
+            let itself = Value::object(vec![]);
+            crate::js::set(&itself, "toString", itself.clone()).unwrap();
+            [own.to_js_string(), itself.to_js_string()]
+        }) {
+            assert_eq!(
+                error,
+                Err(TypeError(
+                    "Cannot convert object to primitive value".to_owned()
+                ))
+            );
+        }
+    }
+
+    /// The refusal names the object, which the lookup of its kind has borrowed.
+    #[test]
+    fn a_method_of_an_opaque_built_in_is_refused() {
+        let refusal = crate::realm::finishes(|| {
+            let bytes = crate::js::node::uint8_array(vec![1]);
+            crate::js::node::method("at", &bytes, &[], "bytes.at").map(|_| ())
+        });
+        assert_eq!(
+            refusal.unwrap_err().report(),
+            "nest-ultrafast does not support `at()` of a `Uint8Array` yet"
+        );
     }
 
     #[test]

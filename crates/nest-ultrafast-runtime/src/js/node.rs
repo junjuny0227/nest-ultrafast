@@ -503,7 +503,9 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
             None => Err(Thrown::unsupported(format!("`{name}()` of a `Timeout`"))),
         };
     }
-    let kind = match object.borrow().node() {
+    // Held for the whole `match`.
+    let borrowed = object.borrow();
+    let kind = match borrowed.node() {
         Some(NodeObject::Buffer(bytes)) => Kind::Buffer(bytes.clone()),
         Some(NodeObject::Hash(_)) => Kind::Hash,
         Some(NodeObject::Url(_)) => Kind::Url,
@@ -518,11 +520,12 @@ pub fn method(name: &str, this: &Value, args: &[Value], callee: &str) -> Result<
         ) => {
             return Err(Thrown::unsupported(format!(
                 "`{name}()` of a {}",
-                what(&object.borrow())
+                what(&borrowed)
             )));
         }
         None => unreachable!("called with a Node built-in object"),
     };
+    drop(borrowed);
     let ported = match kind {
         Kind::Buffer(bytes) => buffer_method(name, &bytes, args)?,
         Kind::Hash => hash_method(name, object, args)?,
