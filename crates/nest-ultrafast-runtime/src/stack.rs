@@ -5,16 +5,17 @@
 //! What only walks a value (reading JSON, writing it, freeing it) does not recurse at all.
 //! The check is for what does: application functions that call themselves, conversions of
 //! nested arrays to strings, class-transformer's walk, ... The threads that run JavaScript
-//! get [`SIZE`] bytes, far more levels than V8's stack takes, so the binary throws where
-//! Node has already thrown, never earlier.
+//! get [`SIZE`] bytes: in every recursion measured, more levels than V8's stack takes
+//! once its code is compiled, so the binary throws where Node has already thrown.
 
 use std::cell::Cell;
 
 use crate::exception::Thrown;
 
 /// The stack of the threads that run JavaScript. Memory a thread does not touch is only
-/// reserved.
-pub const SIZE: usize = 64 << 20;
+/// reserved. (The engine takes 9 KiB for a method that calls itself in a `map()`
+/// callback, which Node 26 was seen to take 13,300 levels of.)
+pub const SIZE: usize = 160 << 20;
 
 /// How deep the runtime's own recursive walks of a value go (`String()` of an array,
 /// `flat()`, class-transformer, ...): more than V8's stack took in any of them with Node

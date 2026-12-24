@@ -88,6 +88,18 @@ pub struct Shared<T: Holder>(Mutex<T>);
 pub trait Holder {
     /// Moves the arrays and objects directly in it to `into`.
     fn take_nested(&mut self, into: &mut Vec<Value>);
+
+    /// Frees the values in it.
+    fn free(&mut self);
+}
+
+/// How many levels of a value are freed by plain recursion, the faster way for what
+/// nests as values usually do.
+const FREED_BY_RECURSION: usize = 64;
+
+thread_local! {
+    /// How many [`Shared`] cells around this one the thread is freeing.
+    static FREEING: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 impl Holder for Value {
@@ -96,6 +108,10 @@ impl Holder for Value {
             into.push(std::mem::replace(self, Value::Undefined));
         }
     }
+
+    fn free(&mut self) {
+        *self = Value::Undefined;
+    }
 }
 
 impl Holder for Vec<Value> {
@@ -103,6 +119,10 @@ impl Holder for Vec<Value> {
         for item in self {
             item.take_nested(into);
         }
+    }
+
+    fn free(&mut self) {
+        self.clear();
     }
 }
 
@@ -115,10 +135,30 @@ impl Holder for Object {
             table.take_nested(into);
         }
     }
+
+    fn free(&mut self) {
+        self.properties.clear();
+        if let Some(table) = self.collection_mut() {
+            table.clear();
+        }
+    }
 }
 
 impl<T: Holder> Drop for Shared<T> {
     fn drop(&mut self) {
+        // (`try_with`: a value can be freed while the thread ends.)
+        let level = FREEING.try_with(std::cell::Cell::get);
+        if let Ok(level) = level
+            && level < FREED_BY_RECURSION
+        {
+            FREEING.set(level + 1);
+            self.0
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .free();
+            FREEING.set(level);
+            return;
+        }
         fn take<T: Holder>(cell: &mut Mutex<T>, into: &mut Vec<Value>) {
             cell.get_mut()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -322,6 +362,11 @@ impl Object {
             Some(ClassRef::Date(time)) => Some(time),
             _ => None,
         }
+    }
+
+    /// Whether it is an instance of something: a class, a `Date`, a `Map`, a `Buffer`, ...
+    pub(crate) fn has_class(&self) -> bool {
+        self.class.is_some()
     }
 
     /// Sets the time value of a `Date` (`setTime()` and the other setters).

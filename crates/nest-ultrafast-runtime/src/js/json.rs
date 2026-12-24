@@ -158,6 +158,36 @@ fn write(
             "Converting circular structure to JSON".to_owned(),
         ));
     }
+    if matches!(value, Value::Object(object) if object.borrow().has_class())
+        && let Some(written) = write_instance(value, out, open, ancestors)?
+    {
+        return Ok(written);
+    }
+    match value {
+        Value::Array(_) => out.push_str("["),
+        Value::Object(_) => out.push_str("{"),
+        // No own enumerable properties.
+        _ => {
+            out.push_str("{}");
+            return Ok(true);
+        }
+    }
+    ancestors.push(address);
+    open.push(Open {
+        value: value.clone(),
+        next: 0,
+        any: false,
+    });
+    Ok(true)
+}
+
+/// What an instance has instead of properties (`toJSON()`); `None`: write its properties.
+fn write_instance(
+    value: &Value,
+    out: &mut JsString,
+    open: &mut Vec<Open>,
+    ancestors: &mut Ancestors,
+) -> Result<Option<bool>, TypeError> {
     // `toJSON()` of a `Date`: `toISOString()`, `null` for an invalid date.
     if let Some(time) = value.date_value() {
         if time.is_finite() {
@@ -165,7 +195,7 @@ fn write(
         } else {
             out.push_str("null");
         }
-        return Ok(true);
+        return Ok(Some(true));
     }
     // `toJSON()` of a `Buffer` (`{ type, data }`) or a `URL` (its href).
     if let Value::Object(object) = value {
@@ -190,27 +220,12 @@ fn write(
         };
         match json {
             // A plain object, a string or `null`: written as it is.
-            Some(Ok(json)) => return write(&json, out, open, ancestors),
+            Some(Ok(json)) => return write(&json, out, open, ancestors).map(Some),
             Some(Err(refused)) => return Err(TypeError::refusal(&refused)),
             None => {}
         }
     }
-    match value {
-        Value::Array(_) => out.push_str("["),
-        Value::Object(_) => out.push_str("{"),
-        // No own enumerable properties.
-        _ => {
-            out.push_str("{}");
-            return Ok(true);
-        }
-    }
-    ancestors.push(address);
-    open.push(Open {
-        value: value.clone(),
-        next: 0,
-        any: false,
-    });
-    Ok(true)
+    Ok(None)
 }
 
 /// `QuoteJSONString` (well-formed `JSON.stringify`: lone surrogates are escaped).
@@ -458,41 +473,42 @@ impl Parser<'_> {
             };
             // Into the array or object around it, and out of each that ends there.
             loop {
-                let Some(parent) = open.pop() else {
+                let Some(parent) = open.last_mut() else {
                     return Ok(value);
                 };
                 self.skip_whitespace();
                 let next = self.peek();
                 match parent {
-                    Partial::Array(mut items) => {
+                    Partial::Array(items) => {
                         items.push(value);
                         if next == Some(unit(',')) {
                             self.pos += 1;
                             self.skip_whitespace();
-                            open.push(Partial::Array(items));
                             break;
                         }
                         if next != Some(unit(']')) {
                             return Err(self.error_at(Message::ExpectedCommaOrRBrack));
                         }
-                        value = Value::array(items);
                     }
-                    Partial::Object(mut object, key) => {
-                        object.set(key, value);
+                    Partial::Object(object, key) => {
+                        object.set(std::mem::take(key), value);
                         if next == Some(unit(',')) {
                             self.pos += 1;
                             self.skip_whitespace();
-                            let key = self.key(false)?;
-                            open.push(Partial::Object(object, key));
+                            *key = self.key(false)?;
                             break;
                         }
                         if next != Some(unit('}')) {
                             return Err(self.error_at(Message::ExpectedCommaOrRBrace));
                         }
-                        value = Value::from_object(object);
                     }
                 }
                 self.pos += 1; // ] or }
+                value = match open.pop() {
+                    Some(Partial::Array(items)) => Value::array(items),
+                    Some(Partial::Object(object, _)) => Value::from_object(object),
+                    None => return Ok(Value::Undefined),
+                };
             }
         }
     }
