@@ -11,21 +11,21 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 10,
+        "build": 12,
         "match": 7,
         "statuses": {
-          "builds": 3,
+          "builds": 5,
           "matches": 7,
-          "unsupported": 29
+          "unsupported": 27
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
-          "NU0001": 10,
-          "NU0006": 9,
+          "NU0001": 9,
+          "NU0006": 8,
           "NU0007": 8,
-          "NU0003": 4,
           "NU0000": 3,
+          "NU0003": 3,
           "NU0008": 3
         }
       }
@@ -35,21 +35,21 @@
       "node": "v24.21.0",
       "summary": {
         "total": 39,
-        "build": 10,
+        "build": 12,
         "match": 7,
         "statuses": {
-          "builds": 3,
+          "builds": 5,
           "matches": 7,
-          "unsupported": 29
+          "unsupported": 27
         },
         "codes": {
           "NU0005": 16,
           "NU0004": 13,
-          "NU0001": 10,
-          "NU0006": 9,
+          "NU0001": 9,
+          "NU0006": 8,
           "NU0007": 8,
-          "NU0003": 4,
           "NU0000": 3,
+          "NU0003": 3,
           "NU0008": 3
         }
       }
@@ -2875,56 +2875,24 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 2,
-          "codes": [
-            "NU0003",
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 7,
-              "column": 22,
-              "message": "`StandardSchemaValidationPipe` is not supported yet"
-            },
-            {
-              "code": "NU0003",
-              "file": "src/cats/cats.controller.ts",
-              "line": 11,
-              "column": 16,
-              "message": "this pipe is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "949683e29b5a83f15ec6423c3a510ee869827aa7",
+        "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 2,
-          "codes": [
-            "NU0003",
-            "NU0006"
-          ],
-          "items": [
-            {
-              "code": "NU0006",
-              "file": "src/main.ts",
-              "line": 7,
-              "column": 22,
-              "message": "`StandardSchemaValidationPipe` is not supported yet"
-            },
-            {
-              "code": "NU0003",
-              "file": "src/cats/cats.controller.ts",
-              "line": 11,
-              "column": 16,
-              "message": "this pipe is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "949683e29b5a83f15ec6423c3a510ee869827aa7",
+        "node": "v26.15.0"
       }
     },
     {
@@ -2937,54 +2905,24 @@
         }
       },
       "engine": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 2,
-          "codes": [
-            "NU0001"
-          ],
-          "items": [
-            {
-              "code": "NU0001",
-              "file": "src/app.controller.ts",
-              "line": 12,
-              "column": 18,
-              "message": "`StandardSchemaSerializerInterceptor` is not supported yet"
-            },
-            {
-              "code": "NU0001",
-              "file": "src/app.controller.ts",
-              "line": 15,
-              "column": 3,
-              "message": "`@SerializeOptions` is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "949683e29b5a83f15ec6423c3a510ee869827aa7",
+        "node": "v26.15.0"
       },
       "native": {
-        "status": "unsupported",
+        "status": "builds",
         "diagnostics": {
-          "count": 2,
-          "codes": [
-            "NU0001"
-          ],
-          "items": [
-            {
-              "code": "NU0001",
-              "file": "src/app.controller.ts",
-              "line": 12,
-              "column": 18,
-              "message": "`StandardSchemaSerializerInterceptor` is not supported yet"
-            },
-            {
-              "code": "NU0001",
-              "file": "src/app.controller.ts",
-              "line": 15,
-              "column": 3,
-              "message": "`@SerializeOptions` is not supported yet"
-            }
-          ]
-        }
+          "count": 0,
+          "codes": [],
+          "items": []
+        },
+        "nestUltrafast": "949683e29b5a83f15ec6423c3a510ee869827aa7",
+        "node": "v26.15.0"
       }
     },
     {

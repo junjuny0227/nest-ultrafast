@@ -323,7 +323,7 @@ would have to reimplement), or are they all in the application and Nest's core?
   (`19-auth-jwt`), Bull (`26-queues`), `@nestjs/schedule` (`27-scheduling`), multer
   (`29-file-upload`), zod and valibot
   behind Nest's standard-schema pipe and interceptor (`35-zod-validation`,
-  `36-valibot-serializer`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
+  `36-valibot-serializer`; both build since M21, on `main`), `@nestjs/drizzle` and `@nestjs/outbox` (`37-outbox`),
   `@nestjs/webhooks` with drizzle (`38-webhooks`), and `@nestjs/storage`
   (`39-file-storage`; its `@nestjs/config` use translates since M9).
 - **Application and Nest core only, 3 apps, not small:** `09-babel-example` is built with
