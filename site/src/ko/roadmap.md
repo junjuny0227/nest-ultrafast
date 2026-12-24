@@ -212,19 +212,29 @@ engine-js 스파이크가 진행하지 않음으로 끝난 뒤(2026-12-24), 다�
 97. **패키지, 실제 Nest와 비교**: `runtime/tests/zod.rs`와 `valibot.rs`가 스키마와 값을 생성해 결과와 Nest의 메시지를 Node의 zod 4.6.7, valibot 1.5.0과 비교합니다(값 39,600개와 36,300개, Node 26.15.0, 22.24.0, 24.24.0). 차등 테스트 앱 네 개(`sample-35-zod-validation` 20 케이스와 `sample-36-valibot-serializer` 3, 두 샘플은 포트만 바꾸고 그대로, `standard-schema-zod` 40, `standard-schema-valibot` 19)가 Node 26.15.0, 22.24.0, 24.24.0에서, 그리고 @nestjs/common 12.0.0(core와 platform-express 12.0.1), 12.4.2, 12.7.6에서 두 모드로 일치합니다. `cargo test --workspace`는 테스트 624개(`standard_schema.rs`: 거부마다 그 문구와 위치, 그리고 음성 대조군). 엔진은 254,000바이트 커졌습니다(`949683e`에서 14,148,880, `da78ca8`의 13,894,880 대비).
 98. **샘플 39개 중 16개가 `check`를 통과**합니다(`949683e` 기준, 전에는 14개). `node corpus/run.mjs`는 두 샘플을 두 모드에서 `builds`로 기록합니다(39개 중 12개 빌드, 7개 일치; 고정 포트 3000에서 listen하므로, 그 복사본이 차등 테스트에서 일치). 실제 앱 코퍼스를 `949683e`에서 다시 측정했습니다. 진단은 전과 같은 11,473개이고, nestjs-boilerplate에서 class-transformer 옵션을 준 `@SerializeOptions()` 11곳이 이제 이유와 함께 인수 위치에서 보고됩니다([수치](./verification#m21-standard-schema)).
 
+## M22: 서버 사이드 뷰 {#m22}
+
+2026-12-24 소유자 결정의 두 번째 부분: M21과 함께 0.17.0으로 배포하는 샘플 `15-mvc`. `main`에 있습니다:
+
+99. **Express의 뷰**(IR 35 / LIR 30): `app.setBaseViewsDir()`, `app.setViewEngine('hbs')`, `@Render('name')`. Express의 뷰 찾기, 없는 뷰의 500, `NODE_ENV=production`에서의 `view cache`까지. 뷰는 애플리케이션이 실행되는 동안 읽는 파일입니다([기능](./features#views)). 12.x 릴리스 사이의 `@Render()` 차이 하나(platform-express 12.5.0 전에는 핸들러의 객체에 `_locals`가 남음)는 설치된 릴리스를 따릅니다.
+100. hbs의 레이아웃과 함께 이식한 **Handlebars의 닫힌 부분 집합**: 텍스트, 주석, 이스케이프하는 경로와 그대로 쓰는 경로, `else`를 쓰는 `if`, `unless`, `each`, 그리고 `~`. 파셜, 헬퍼 등 나머지는 템플릿 안의 위치가 있는 진단입니다([진단](./diagnostics#nu0010)).
+101. **패키지, 실제 Nest와 비교**: `runtime/tests/hbs.rs`가 생성한 템플릿 7,000개와 템플릿 토큰 문자열 30,000개를 Node의 handlebars와 같게 렌더링하고(렌더링 38,655번, Node 26.15.0, 22.24.0, 24.24.0), 빌드가 런타임이 거부하는 것만 정확히 거부하는지 확인합니다. 차등 테스트 앱 세 개(`sample-15-mvc` 9 케이스, 샘플은 포트만 바꾸고 그대로, `views` 31, `views-production` 7)가 세 Node 릴리스에서, 그리고 platform-express 12.0.1, 12.4.2, 12.5.0, 12.7.6에서 두 모드로 일치합니다. `cargo test --workspace`는 테스트 630개. 엔진은 34,048바이트 커졌습니다(`222cbb7`에서 14,182,928, `949683e`의 14,148,880 대비).
+102. **샘플 39개 중 17개가 `check`를 통과**합니다(`222cbb7` 기준, 전에는 16개). `node corpus/run.mjs`는 `15-mvc`를 두 모드에서 `builds`로 기록합니다(39개 중 13개 빌드, 7개 일치). 실제 앱 코퍼스: 진단 11,473개에서 11,471개, 여전히 42개 중 0개 빌드([수치](./verification#m22-views)).
+
 ## 다음 {#next}
 
-소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(16개가 `check` 통과)를 향합니다.
+소유자가 정한 순서이며, M9가 연 목표인 코드 변경 없이 빌드되는 실제 앱(지금 42개 중 0개)과 공식 샘플 39개(17개가 `check` 통과)를 향합니다.
 
-- **M22, 뷰**(샘플 `15-mvc`, 뷰 엔진): 소유자가 정한 순서의 다음이며, M21과 함께 0.17.0으로 배포 예정.
 - **`engine-js` 진행 여부 스파이크 완료: 진행하지 않음**(2026-12-24). cargo 기능 뒤의 QuickJS가 zod와 uuid를 +1.2 MB로 Node와 바이트 단위까지 같게 실행했지만, 허용 목록의 순수 패키지가 없애는 실제 앱 진단은 11,478개 중 56개(0.49%)이고 샘플과 앱은 하나도 움직이지 않습니다. 앱에 남은 것이 패키지 호출이 될 때 다시 볼 만합니다: [docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md).
 - 그다음 소유자가 순서를 정할 후보: **M17c, 결과를 기다리지 않는 promise**(`void p`와 await하지 않고 둔 promise, 처리되지 않은 거부에서 Node가 무너지는 동작까지: M17b 범위 보고서에서 보이는 위치 143곳과 75곳, M17b의 타이머 위치 뒤에서 더 드러남). 샘플 `18-context`와 `28-sse`는 [M19](#m19)와 [M20](#m20)입니다.
 
 그 밖에 열려 있는 것: **M17b가 남긴 것**(`setImmediate()`, `queueMicrotask()`, 타이머 지연 시간 뒤의 인자; 애플리케이션 데이터를 거쳐 넘기거나 속성으로 부르는 함수 값; `Date`로 만드는 한 번만 실행되는 작업; luxon 자체의 함수; 4.4.0 전의 cron 릴리스; 환경 변수에서 읽는 `name`, `@Interval()`, `@Timeout()`); **M18이 남긴 것**(Nest는 유지하고 바이너리는 모든 릴리스에서 합치는, 컨트롤러나 라우트 경로 안의 `//`; common 12.1.1 아래에서 한 컨텍스트의 `Logger` 두 개를 거부하지 않아도 되도록 `new Logger()`마다의 식별; Nest 12.0~12.4의 코퍼스 앱이 설치하는 12.1.1과 12.1.2 아래의 `@nestjs/config`, `@nestjs/swagger` 하한); **M17이 남긴 것**(throttler의 Redis와 애플리케이션 저장소, 함수 옵션 `skipIf`, `getTracker`, `generateKey`, 정규식이 필요한 `ignoreUserAgents`, `ScheduleModule.forRootAsync()`, 환경에서 읽는 ever-traduora의 `@Throttle()` 값); **HTTP 계층**(Node는 받아들이고 hyper는 거부하는 요청 대상 바이트, 즉 원시 `<`, `>`, 경로의 백틱, 쿼리의 `"`는 라우팅되지 않고 빈 `400`을 받습니다: [호환성](./compatibility). 이를 받아들이려면 hyper 앞에서 요청 줄을 처리해야 합니다); **M16이 남긴 것**(애플리케이션 코드로서의 `ConfigModule.forRoot()`의 `validate`, `operationIdFactory` 같은 순수한 Swagger 옵션 함수, `@nestjs/swagger/plugin` 표기, `+`로 이은 `DocumentBuilder` 인자, tsconfig `paths`, 헬퍼가 돌려주는 문서, multer의 `fileFilter`와 스토리지 엔진), **M15가 남긴 부트스트랩 형태**(`logger` 옵션의 로거 객체와 모듈이 여럿인 `bufferLogs`의 애플리케이션 로거는 Nest의 `InstanceLoader` 순서가 필요함, `ConsoleLogger`를 상속하는 로거, **예외 필터**와 `enableVersioning()`, `process.on()`, express-rate-limit, compression, helmet 9), **Prisma 6**(6.19.3의 openclockwork와 이제 orderrestro, 그 모듈에서 버전 거부 612개. Prisma 6의 Rust 엔진 전체를 두 번째로, 더 크게 넣어야 하므로, 그때까지 그런 앱은 Prisma 7.10.1로 옮겨야 합니다), **TypeORM 잔여 항목**(M14 기준 46곳, 그중 45곳이 scrape-dojo: 설정이 고를 수 있는 sql.js·MySQL 옵션, 컬럼 `transformer`, `DataSource.getRepository()`. 호출할 때만 거부되는 것: 엔티티와 함께 읽는 관계, cascade), **정규식**과 **Node I/O**(`node:fs`, `fetch`), **값싼 인증 잔여 항목**(passport-anonymous, 여러 전략의 `AuthGuard([...])`, 애플리케이션 헬퍼에 넘기거나 저장하는 잡은 오류), **M5가 남긴 것**(세 패키지의 `forRootAsync()`/`registerAsync()`, `renderPath`, `setHeaders`, `transformIndexHtml`, `exclude`의 정규식, 캐시 스토어, 와일드카드·비동기 리스너).
 
+M22에서 남은 것: 템플릿의 파셜과 헬퍼, `@Res()` 핸들러의 `res.render()`.
+
 M20에서 남은 것: `@Sse()`를 위한 나머지 RxJS(실제 앱의 `@Sse` 위치가 쓰는 Subject, `new Observable()`, `merge`와 고차 연산자), `@Sse()` 옵션과 `@Sse()` 라우트의 인터셉터, 읽기를 멈춘 클라이언트(Nest의 `maxPendingDataLength`).
 
-그 뒤: 다른 HTTP 어댑터(Fastify), WebSocket과 마이크로서비스, 뷰 엔진, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**, 그리고 런타임이 종료 시그널을 처리하게 되면 Windows([아직 아닌 이유](./deployment#platforms)).
+그 뒤: 다른 HTTP 어댑터(Fastify), WebSocket과 마이크로서비스, hbs 외의 뷰 엔진, 빌드되고 통과하는 nestjs/nest 샘플 앱 **코퍼스** 늘리기, nestjs/nest 자체 테스트의 **호환성 원장(compat ledger)**, 그리고 런타임이 종료 시그널을 처리하게 되면 Windows([아직 아닌 이유](./deployment#platforms)).
 
 ## 호환성 원장 {#the-compatibility-ledger}
 

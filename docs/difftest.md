@@ -164,8 +164,8 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 80 apps match in both modes (5006/5006 each, at
-`949683e`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+always runs. The table is empty: all 83 apps match in both modes (5053/5053 each, at
+`222cbb7`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
 `providers` (44/44), `async` (46/46), `pipeline` (67/67), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
@@ -196,7 +196,8 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and the four of
 M21 (on `main`, to be released in 0.17.0), `sample-35-zod-validation` (20/20),
 `sample-36-valibot-serializer` (3/3), `standard-schema-zod` (40/40) and
-`standard-schema-valibot` (19/19).
+`standard-schema-valibot` (19/19), and the three of M22 (also 0.17.0), `sample-15-mvc`
+(9/9), `views` (31/31) and `views-production` (7/7).
 (`difftest/apps/bootstrap-quiet`
 has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `schedule-jobs` and `schedule-shutdown`, which only `schedule.mjs` runs, nor M19's
@@ -205,8 +206,8 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
-(below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 12/12 and 9/9 in both modes
-(at `f9e7e08`, M19 and M20, 0.16.0; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+(below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 13/13 and 9/9 in both modes
+(at `222cbb7`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -1065,8 +1066,34 @@ switches S1 (`sseMessageCopy`) and S2 (`sseErrorEvent`).
 These four also match under Node.js 22.24.0 and 24.24.0, and at `@nestjs/common` 12.0.0
 (core and platform-express 12.0.1, express 5.2.1), 12.4.2 and 12.7.6, in both modes,
 through the release switches V1 (`schemaPathKeys`), V2 (`schemaMessagesCut`) and V3
-(`schemaItemsInTurn`). The edge apps pass `maxErrorMessagesLength` `as object` so that
+(`schemaItemsInTurn`). The oracle tests `zod.rs` and `valibot.rs` follow the installed
+`@nestjs/common` too (`tests/schema_oracle/mod.rs` derives V1 and V2 from its version) and pass
+at 12.0.0, 12.4.2, 12.5.0 and 12.6.3. The edge apps pass `maxErrorMessagesLength` `as object` so that
 they compile against 12.0.0's types, where Nest ignores the option.
+
+- `difftest/apps/sample-15-mvc` (its own `package.json`, hbs 4.4.0): **9/9 matched** (M22).
+  nestjs/nest's `15-mvc` unchanged but the port: the rendered page, `HEAD`, `304`, and the
+  static files beside it.
+- `difftest/apps/views` (M22): **31/31 matched**. Two views directories, the default layout
+  and one named in the data, escaping, every kind of value, blocks and whitespace, async
+  handlers, `@HttpCode()`/`@Header()`, an interceptor's data, data that is no object, a
+  missing view and a missing layout, `settings` in the data, an object the application keeps
+  (`_locals`, switch W1), and `write` cases: a view that changes, goes away and comes back
+  as a folder's index while both servers run. `difftest/logs.mjs` compares its error lines.
+- `difftest/apps/views-production` (`cases/views-production.env.json`:
+  `NODE_ENV=production`): **7/7 matched**. Views and layouts kept as first rendered, a
+  missing view not kept, `cache: false` in the data; no `app.setBaseViewsDir()`.
+
+These three also match under Node.js 22.24.0 and 24.24.0, and at platform-express 12.0.1
+(express 5.2.1, hbs 4.1.1 with handlebars 4.7.6), 12.4.2 (hbs 4.3.1), 12.5.0 and 12.7.6,
+in both modes.
+
+**Negative controls (M22).** With `&#x27;` changed to `&#39;`, `runtime/tests/hbs.rs` failed
+and `views` gave 30/31; with `Failed to lookup view` changed, the runtime's unit test and
+`logs.mjs` failed; with W1 ignored, `views` gave 30/31 at 12.0.1 and 12.4.2; with the
+production cache off, `views-production` 3/7; with `{{#with}}` let through by the build's
+check, `hbs.rs` found 281 templates on which the build and the runtime disagree. The tree was
+restored after each.
 
 **Negative controls (M21).** With zod's `expected int` changed to `expected integer`,
 `runtime/tests/zod.rs` found 382 of 39,600 values differing and `sample-35-zod-validation`
@@ -1739,6 +1766,7 @@ Append objects to `difftest/cases/<app>.json`:
 | `stdout`  | no       | `true`: also compare what each server printed to stdout while the case ran ([above](#normalization)) |
 | `mask`    | no       | `{ "body": [[regex, replacement], ...], "headers": { name: [...] } }`, replaced in both responses before comparing; only for values that differ on every run ([above](#masks-for-random-values)) |
 | `jwt`     | no       | `{ "secret": "..." }`: the answer holds JSON Web Tokens signed with this secret, compared by the [JWT rule](#json-web-tokens) instead of byte for byte |
+| `write`   | no       | `{ "views/a.hbs": "text", "views/b.hbs": null }` (M22): files of the app written (`null`: removed) before the request, for both servers at once; put back after the last case. Not with a fixed port |
 | `sse`     | no       | `{ "ms": n, "closeAfterMs": m, "bucketMs": b }` (M20): read an event stream over a raw socket for n ms (closing it after m ms, as a client that goes away) and compare a transcript: the head line by line in order (names lower-cased, `Date`'s value left out), then each chunk of the chunked body with the b-ms bucket (default 100) of its arrival, and `end`. Chunk sizes are compared as numbers (hyper writes upper-case hexadecimal, Node lower case). Chunk boundaries are compared only when the difftest's Node coalesces chunked writes (`SSE_CHUNKS` in `lib.mjs`: nodejs/node#64987, 26.9.0 and 24.22.0 on): older releases send each write as a chunk of its own, the binary cuts them as the newer ones do, so under an older Node the chunks that arrive in one bucket are joined on both sides first and the bytes, their order and their buckets are compared ([Known differences](diagnostics.md#known-differences)); the run prints which of the two it did |
 
 A case does not state the expected response. The oracle produces it on every run.
