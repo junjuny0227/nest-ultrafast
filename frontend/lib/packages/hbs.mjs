@@ -20,7 +20,8 @@ import { Code } from '../diagnostics.mjs';
 import { checkVersions, loadedPackageDir } from '../versions.mjs';
 
 const SPECIFIER = 'hbs';
-const VERSIONS = ['>=4.2.0 <5.0.0'];
+// 4.1.0 renders without `allowProtoMethodsByDefault` and `allowProtoPropertiesByDefault`.
+const VERSIONS = ['>=4.1.1 <5.0.0'];
 
 export const VIEW_HELP =
   "nest-ultrafast renders views with `app.setBaseViewsDir(path)`, `app.setViewEngine('hbs')` and `@Render('name')`: `.hbs` templates of text, comments, `{{path}}`, `{{{path}}}`, `{{#if path}}`, `{{#unless path}}`, `{{#each path}}`, `{{else}}` and `~`, without partials, custom helpers or arguments";
@@ -187,7 +188,7 @@ const hbs = {
   specifier: SPECIFIER,
   versions: VERSIONS,
   help: VIEW_HELP,
-  runtime: [['handlebars', '>=4.7.7 <5.0.0']],
+  runtime: [['handlebars', '>=4.7.6 <5.0.0']],
 };
 
 export default hbs;

@@ -195,6 +195,15 @@ fn block(rng: &mut Rng, depth: u32, open: &str, close: &str) -> String {
 }
 
 const TOKENS: &[&str] = &[
+    // Whole forms outside the subset, which only luck would build from the rest.
+    "{{#with a}}x{{/with}}",
+    "{{#a}}x{{/a}}",
+    "{{^a}}x{{/a}}",
+    "{{lookup a b}}",
+    "{{#each list as |v|}}x{{/each}}",
+    "{{@root.a}}",
+    "{{#if a b}}x{{/if}}",
+    "{{#if (a)}}x{{/if}}",
     "{{",
     "}}",
     "{{{",
