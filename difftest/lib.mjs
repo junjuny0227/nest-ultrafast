@@ -371,9 +371,16 @@ function combine(responses) {
  * as written, else `Content-Disposition` from `name` and `filename` and `Content-Type`
  * from `type`), a blank line and its content; then `--boundary--\r\n` unless `close`
  * is false. `contentFile` is relative to difftest/.
+ *
+ * Or `nested`, a value that nests deeply: `[open, levels, leaf, close]` between `before`
+ * and `after` (strings, optional).
  */
 export function requestBody(testCase) {
   if (testCase.bodyBase64 !== undefined) return Buffer.from(testCase.bodyBase64, 'base64');
+  if (testCase.nested !== undefined) {
+    const [open, levels, leaf, close] = testCase.nested;
+    return `${testCase.before ?? ''}${open.repeat(levels)}${leaf}${close.repeat(levels)}${testCase.after ?? ''}`;
+  }
   const form = testCase.multipart;
   if (!form) return testCase.body;
   const chunks = [Buffer.from(form.preamble ?? '', 'latin1')];

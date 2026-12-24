@@ -362,5 +362,30 @@
    "content-type": "application/json"
   },
   "body": "{\"😀\":\"b\"}"
+ },
+ {
+  "name": "items: a value 3,000 arrays deep is no string",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "before": "{\"name\":",
+  "nested": [
+   "[",
+   3000,
+   "",
+   "]"
+  ],
+  "after": "}"
+ },
+ {
+  "name": "items: and the next request is answered",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"0\":\"zero\",\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null,\"extra\":1,\"tags\":[\"x\"],\"nested\":{\"id\":1,\"note\":null,\"more\":2},\"version\":2}"
  }
 ]
