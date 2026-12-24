@@ -177,7 +177,7 @@ pub fn validation_pipe(options: PipeOptions) -> Pipe {
             if custom && !options.validate_custom_decorators {
                 return Ok(value);
             }
-            crate::validation::strip_proto_keys(&value, &mut Vec::new());
+            crate::validation::strip_proto_keys(&value);
             let result = schema.validate(&value)?;
             // `await` of the result, which both libraries return synchronously here.
             js::await_value(Value::Undefined).await?;

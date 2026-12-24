@@ -7,7 +7,7 @@
 //! class-transformer 0.5 and class-validator 0.15): the same checks, the same
 //! messages and the same order of messages, so a 400 body is byte for byte Nest's.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use crate::{
     Outcome,
@@ -250,8 +250,8 @@ async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) 
         value
     };
     let is_primitive = matches!(value, Value::Bool(_) | Value::Number(_) | Value::String(_));
-    strip_proto_keys(&value, &mut Vec::new());
-    let original_entity = plain_to_instance(&dto, &value);
+    strip_proto_keys(&value);
+    let original_entity = plain_to_instance(Some(&dto), &value)?;
     let is_array = matches!(value, Value::Array(_));
     let ctor_not_equal = is_primitive || is_array;
     let entity = if is_primitive {
@@ -299,7 +299,7 @@ async fn transform(options: Options, value: Value, metadata: &ArgumentMetadata) 
         return Ok(original);
     }
     Ok(if options.transform_to_plain() {
-        class_to_plain(&entity)
+        class_to_plain(&entity)?
     } else {
         value
     })
@@ -327,26 +327,23 @@ fn transform_primitive(value: Value, metadata: &ArgumentMetadata) -> Outcome {
 }
 
 /// `stripProtoKeys`: deletes own `__proto__`, `prototype` and `constructor` keys from
-/// every object in the value. Before `@nestjs/common` 12.2.0 it deletes `constructor`
-/// only when `value.constructor` is truthy, so an own `constructor` with a falsy value
-/// (`0`, `""`, `false`, `null`) stays ([`crate::releases::Releases::strip_falsy_constructor`]).
-pub(crate) fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
-    let Some(address) = value.address() else {
-        return;
-    };
-    if visited.contains(&address) {
-        return;
-    }
-    visited.push(address);
-    match value {
-        Value::Array(items) => {
-            let items: Vec<Value> = items.borrow().clone();
-            for item in &items {
-                strip_proto_keys(item, visited);
-            }
+/// every object in the value, each visited once and none by recursion (a value can
+/// contain itself). Before `@nestjs/common` 12.2.0 it deletes `constructor` only when
+/// `value.constructor` is truthy, so an own `constructor` with a falsy value (`0`, `""`,
+/// `false`, `null`) stays ([`crate::releases::Releases::strip_falsy_constructor`]).
+pub(crate) fn strip_proto_keys(value: &Value) {
+    let mut visited = HashSet::new();
+    let mut stack = vec![value.clone()];
+    while let Some(value) = stack.pop() {
+        if value
+            .address()
+            .is_none_or(|address| !visited.insert(address))
+        {
+            continue;
         }
-        Value::Object(object) => {
-            let children: Vec<Value> = {
+        match &value {
+            Value::Array(items) => stack.extend(items.borrow().iter().cloned()),
+            Value::Object(object) => {
                 let mut object = object.borrow();
                 for key in ["__proto__", "prototype"] {
                     object.remove(&JsString::from(key));
@@ -361,67 +358,110 @@ pub(crate) fn strip_proto_keys(value: &Value, visited: &mut Vec<usize>) {
                 if !kept {
                     object.remove(&constructor);
                 }
-                object.entries().map(|(_, v)| v.clone()).collect()
-            };
-            for child in &children {
-                strip_proto_keys(child, visited);
+                stack.extend(object.entries().map(|(_, item)| item.clone()));
             }
+            _ => {}
         }
-        _ => {}
     }
 }
+
+/// The levels [`plain_to_instance`] follows. class-transformer recurses until V8's stack
+/// overflows, which it does before this (at 1,100 to 2,400 levels, by the shape).
+const MAX_DEPTH: usize = 3_000;
 
 /// class-transformer's `plainToInstance(Dto, value)`: `new Dto()` (which defines the
 /// class's fields, as `undefined`, when it defines fields) with the value's own
-/// properties assigned (nested objects and arrays copied); an array becomes an array of
-/// instances; a primitive stays as it is. Keys `__proto__` and `constructor` are never
-/// copied (left only by `stripProtoKeys` before `@nestjs/common` 12.2.0).
-fn plain_to_instance(dto: &Dto, value: &Value) -> Value {
-    match value {
-        Value::Object(object) => {
-            let mut instance = Object::instance_of(dto.name);
-            if dto.define_fields {
-                for (name, _) in &dto.properties {
-                    instance.set(JsString::from(*name), Value::Undefined);
-                }
-            }
-            for (key, item) in object.borrow().entries() {
-                if !skipped(key) {
-                    instance.set(key.clone(), copy(item));
-                }
-            }
-            Value::from_object(instance)
+/// properties assigned (nested objects and arrays copied: no `dto` there); an array or a
+/// `Set` becomes an array of instances; a primitive stays as it is. Keys `__proto__` and
+/// `constructor` are never copied (left only by `stripProtoKeys` before `@nestjs/common`
+/// 12.2.0).
+///
+/// Meeting a value again inside itself is a cycle, which class-transformer follows until
+/// the stack overflows. No value is locked while its children are copied (a child can be
+/// the value itself), and nothing recurses.
+fn plain_to_instance(dto: Option<&Dto>, value: &Value) -> Outcome {
+    let Some(first) = Copying::of(dto, value) else {
+        return Ok(value.clone());
+    };
+    let root = first.copy.clone();
+    let mut ancestors = HashSet::from([first.address]);
+    let mut open = vec![first];
+    while let Some(parent) = open.last_mut() {
+        let Some((key, item)) = parent.rest.next() else {
+            ancestors.remove(&parent.address);
+            open.pop();
+            continue;
+        };
+        let child = Copying::of(parent.dto, &item);
+        let copy = child.as_ref().map_or(item, |child| child.copy.clone());
+        match &parent.copy {
+            Value::Array(items) => items.borrow().push(copy),
+            Value::Object(object) => object.borrow().set(key, copy),
+            _ => unreachable!("a copy is an array or an object"),
         }
-        Value::Array(items) => {
-            let items: Vec<Value> = items.borrow().clone();
-            Value::array(
-                items
-                    .iter()
-                    .map(|item| plain_to_instance(dto, item))
-                    .collect(),
-            )
+        if let Some(child) = child {
+            if open.len() == MAX_DEPTH || !ancestors.insert(child.address) {
+                return Err(Thrown::exact_error(
+                    "RangeError: Maximum call stack size exceeded",
+                ));
+            }
+            open.push(child);
         }
-        other => other.clone(),
     }
+    Ok(root)
 }
 
-/// A plain deep copy of a JSON value (class-transformer's copy of a nested value).
-fn copy(value: &Value) -> Value {
-    match value {
-        Value::Object(object) => {
-            let mut out = Object::new();
-            for (key, item) in object.borrow().entries() {
-                if !skipped(key) {
-                    out.set(key.clone(), copy(item));
+/// An array or object [`plain_to_instance`] is copying.
+struct Copying<'a> {
+    address: usize,
+    copy: Value,
+    /// What is left to copy, cloned out of the value's lock (an item has no key).
+    rest: std::vec::IntoIter<(JsString, Value)>,
+    /// The class of its items (of an array of instances).
+    dto: Option<&'a Dto>,
+}
+
+impl<'a> Copying<'a> {
+    /// `None` for a value that is not copied.
+    fn of(dto: Option<&'a Dto>, value: &Value) -> Option<Self> {
+        let address = value.address()?;
+        let items = |items: Vec<Value>| -> Vec<(JsString, Value)> {
+            items.into_iter().map(|v| (JsString::new(), v)).collect()
+        };
+        let (rest, list) = match value {
+            Value::Array(array) => (items(array.borrow().clone()), true),
+            Value::Object(object) => {
+                let object = object.borrow();
+                match object.collection() {
+                    Some(set) if object.is_set() => {
+                        (items(set.entries().map(|(v, _)| v.clone()).collect()), true)
+                    }
+                    _ => {
+                        let properties = object.entries().filter(|(key, _)| !skipped(key));
+                        let properties = properties.map(|(key, v)| (key.clone(), v.clone()));
+                        (properties.collect(), false)
+                    }
+                }
+            }
+            _ => return None,
+        };
+        let copy = if list {
+            Value::array(Vec::new())
+        } else {
+            let mut out = dto.map_or_else(Object::new, |dto| Object::instance_of(dto.name));
+            if let Some(dto) = dto.filter(|dto| dto.define_fields) {
+                for (name, _) in &dto.properties {
+                    out.set(JsString::from(*name), Value::Undefined);
                 }
             }
             Value::from_object(out)
-        }
-        Value::Array(items) => {
-            let items: Vec<Value> = items.borrow().clone();
-            Value::array(items.iter().map(copy).collect())
-        }
-        other => other.clone(),
+        };
+        Some(Copying {
+            address,
+            copy,
+            rest: rest.into_iter(),
+            dto: dto.filter(|_| list),
+        })
     }
 }
 
@@ -432,8 +472,8 @@ fn skipped(key: &JsString) -> bool {
 }
 
 /// `classToPlain(entity)`
-fn class_to_plain(entity: &Value) -> Value {
-    copy(entity)
+fn class_to_plain(entity: &Value) -> Outcome {
+    plain_to_instance(None, entity)
 }
 
 /// class-validator's `ValidationExecutor.execute` for a DTO instance (or an array or a
@@ -608,6 +648,107 @@ mod tests {
             run(disabled, r#""x""#),
             r#"400 {"message":"Bad Request","statusCode":400}"#
         );
+    }
+
+    /// `run` with a value the application made: what the pipe gives, JSON or the error.
+    fn run_value(options: Options, value: Value) -> String {
+        let metadata = ArgumentMetadata {
+            param_type: ParamType::Body,
+            data: None,
+            metatype: Metatype::Class(cat()),
+            schema: None,
+        };
+        let out = (validation_pipe(options))(value, &metadata).unwrap();
+        js::run_microtasks();
+        let Value::Promise(out) = out else { panic!() };
+        match out.result().unwrap() {
+            Ok(v) => json::stringify(&v).unwrap().unwrap().to_string_lossy(),
+            Err(thrown) => thrown.report(),
+        }
+    }
+
+    /// With no option, `transform` or `whitelist`: each copies the value.
+    fn copying() -> [Options; 3] {
+        [
+            Options::default(),
+            Options {
+                transform: true,
+                ..Options::default()
+            },
+            Options {
+                whitelist: Some(true),
+                ..Options::default()
+            },
+        ]
+    }
+
+    /// class-transformer follows a cycle until V8's stack overflows. (`finishes`: a value
+    /// locked while its children are copied waits for its own lock for ever.)
+    #[test]
+    fn a_value_that_contains_itself_is_a_range_error() {
+        let outs = crate::realm::finishes(|| {
+            let object = |item: Value| Value::object(vec![("name", Value::str("x")), ("o", item)]);
+            let own = object(Value::Null);
+            js::set(&own, "o", own.clone()).unwrap();
+            let list = Value::array(vec![]);
+            let in_list = object(list.clone());
+            js::push(&list, "list.push", vec![in_list.clone()]).unwrap();
+            let nested = Value::array(vec![]);
+            js::push(
+                &nested,
+                "nested.push",
+                vec![Value::array(vec![nested.clone()])],
+            )
+            .unwrap();
+            let first = object(Value::Null);
+            let second = object(first.clone());
+            js::set(&first, "o", second.clone()).unwrap();
+            let in_set = object(Value::Null);
+            let set = js::collections::construct(true, &[Value::array(vec![in_set.clone()])]);
+            js::set(&in_set, "o", set.unwrap()).unwrap();
+            // More levels than any stack holds.
+            let ring = object(Value::Null);
+            let mut last = ring.clone();
+            for _ in 0..200_000 {
+                last = object(last);
+            }
+            js::set(&ring, "o", last).unwrap();
+            let values = [
+                own.clone(),
+                object(own),
+                in_list,
+                nested,
+                second,
+                in_set,
+                ring,
+            ];
+            values
+                .into_iter()
+                .flat_map(|value| copying().map(|options| run_value(options, value.clone())))
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(outs.len(), 21);
+        for out in outs {
+            assert_eq!(out, "RangeError: Maximum call stack size exceeded");
+        }
+    }
+
+    /// A value held twice is no cycle: each place gets a copy.
+    #[test]
+    fn a_value_held_twice_is_copied() {
+        let outs = crate::realm::finishes(|| {
+            let shared = Value::object(vec![("k", Value::array(vec![Value::Number(1.0)]))]);
+            let value = Value::object(vec![
+                ("name", Value::str("Tom")),
+                ("age", Value::Number(3.0)),
+                ("a", shared.clone()),
+                ("b", Value::array(vec![shared.clone(), shared])),
+            ]);
+            copying().map(|options| run_value(options, value.clone()))
+        });
+        let whole = r#"{"name":"Tom","age":3,"a":{"k":[1]},"b":[{"k":[1]},{"k":[1]}]}"#.to_owned();
+        let stripped = r#"{"name":"Tom","age":3}"#.to_owned();
+        assert_eq!(outs, [whole.clone(), whole, stripped]);
     }
 
     /// R9: before `@nestjs/common` 12.2.0 a falsy own `constructor` survives
