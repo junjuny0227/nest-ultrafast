@@ -469,7 +469,9 @@ impl Renderer<'_> {
                     drop(object);
                     return js::get(parent, "size");
                 }
-                refuse("an object of a built-in class")
+                Err(Thrown::unsupported(format!(
+                    "a view reading `{name}` of an object of a built-in class"
+                )))
             }
             Value::String(_) if inherited(STRING_NAMES) => refuse("a string"),
             Value::Array(_) if inherited(ARRAY_NAMES) => refuse("an array"),
