@@ -888,7 +888,8 @@ pub(crate) fn join_array(
     if JOINING.with(|joining| joining.borrow().contains(&address)) {
         return Ok(JsString::new());
     }
-    if crate::stack::full() {
+    let levels = JOINING.with(|joining| joining.borrow().len());
+    if levels >= crate::stack::LEVELS || crate::stack::full() {
         return Err(TypeError::overflow());
     }
     let snapshot: Vec<Value> = items.borrow().clone();

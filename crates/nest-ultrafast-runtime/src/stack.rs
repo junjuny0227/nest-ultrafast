@@ -16,6 +16,11 @@ use crate::exception::Thrown;
 /// reserved.
 pub const SIZE: usize = 64 << 20;
 
+/// How deep the runtime's own recursive walks of a value go (`String()` of an array,
+/// `flat()`, class-transformer, ...): more than V8's stack took in any of them with Node
+/// 22, 24 and 26 (at most 8,800 levels), so what Node answers is answered here too.
+pub const LEVELS: usize = 10_000;
+
 /// What stays free below [`check`]: for the code of the runtime and of its dependencies
 /// that runs without checking.
 const RESERVE: usize = 1 << 20;

@@ -111,7 +111,7 @@ pub fn method(
                 depth => to_integer(&depth)?.max(0.0),
             };
             let mut out = Vec::new();
-            flatten(items, depth, &mut out)?;
+            flatten(items, depth, &mut out, 0)?;
             Value::array(out)
         }
         "includes" | "indexOf" => {
@@ -328,12 +328,15 @@ pub fn method(
 }
 
 /// `FlattenIntoArray`
-fn flatten(items: &Items, depth: f64, out: &mut Vec<Value>) -> Result<(), Thrown> {
+fn flatten(items: &Items, depth: f64, out: &mut Vec<Value>, level: usize) -> Result<(), Thrown> {
+    if level >= crate::stack::LEVELS {
+        return Err(crate::stack::overflow());
+    }
     crate::stack::check()?;
     let snapshot: Vec<Value> = items.borrow().clone();
     for item in snapshot {
         match &item {
-            Value::Array(inner) if depth > 0.0 => flatten(inner, depth - 1.0, out)?,
+            Value::Array(inner) if depth > 0.0 => flatten(inner, depth - 1.0, out, level + 1)?,
             _ => out.push(item),
         }
     }

@@ -196,14 +196,9 @@ struct Writer<'a, 'b> {
     depth: usize,
 }
 
-/// How deep `JSON.stringify` with a replacer or an indentation nests: V8 recurses there,
-/// and its stack is full before this (at 2,500 to 6,900 levels). Each level copies the
-/// text of the ones in it, so the stack of the thread is not what should end it.
-const DEPTH: usize = 10_000;
-
 impl Writer<'_, '_> {
     fn property(&mut self, key: &JsString, value: Value) -> Result<Option<JsString>, Thrown> {
-        if self.depth > DEPTH {
+        if self.depth >= crate::stack::LEVELS {
             return Err(crate::stack::overflow());
         }
         crate::stack::check()?;

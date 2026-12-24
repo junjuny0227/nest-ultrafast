@@ -50,6 +50,10 @@ impl Ancestors {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.path.len()
+    }
+
     pub(crate) fn push(&mut self, address: usize) {
         self.path.push(address);
         if self.path.len() == Self::FEW + 1 {

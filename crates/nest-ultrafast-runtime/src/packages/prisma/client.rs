@@ -1037,12 +1037,10 @@ fn argument(value: &Value) -> Result<J, Thrown> {
     argument_at(value, 0)
 }
 
-/// How deep an argument nests at most: more than V8's stack takes, where Prisma's client
-/// recurses too, and few enough for what walks the serialized query after this.
-const ARGUMENT_DEPTH: usize = 10_000;
-
+/// (Prisma's client recurses too. What walks the serialized query after this recurses
+/// without a check, so the levels are counted.)
 fn argument_at(value: &Value, depth: usize) -> Result<J, Thrown> {
-    if depth > ARGUMENT_DEPTH {
+    if depth >= crate::stack::LEVELS {
         return Err(crate::stack::overflow());
     }
     match value {

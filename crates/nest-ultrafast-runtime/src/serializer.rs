@@ -85,7 +85,7 @@ pub fn instance_to_plain(value: &Value) -> Result<Value, Thrown> {
 fn transform(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Thrown> {
     let address = value.address();
     if let Some(address) = address {
-        if ancestors.contains(address) {
+        if ancestors.len() >= stack::LEVELS || ancestors.contains(address) {
             return Err(stack::overflow());
         }
         stack::check()?;
