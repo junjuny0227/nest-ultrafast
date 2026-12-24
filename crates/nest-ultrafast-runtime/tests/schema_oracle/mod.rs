@@ -2,6 +2,9 @@
 //! tagged JSON values cross to Node.js in, and the comparison of
 //! `schema['~standard'].validate(value)` (the value, or the messages of
 //! `StandardSchemaValidationPipe.formatIssueMessages()`) with the real packages.
+//!
+//! The messages are those of the installed `@nestjs/common`, so the port runs with that
+//! release's switches ([`releases`]): the drift workflow's `floor` job installs 12.0.0.
 
 #![allow(dead_code)]
 
@@ -12,6 +15,7 @@ use std::{
 
 use nest_ultrafast_runtime::{
     js::{JsString, Object, Value, number},
+    releases::{self, Releases},
     standard_schema::{self, Schema, Validation},
 };
 use serde_json::{Value as Json, json};
@@ -153,23 +157,47 @@ fn units(json: &Json) -> Vec<u16> {
         .collect()
 }
 
+/// `maxErrorMessagesLength` of the second comparison: short enough to cut the messages
+/// of many generated values, which the default (1,000,000 characters) never does.
+const SHORT: u32 = 120;
+
+/// The switches of the installed `@nestjs/common` that the messages depend on
+/// (frontend/lib/versions.mjs `FIXED_IN`). `schemaItemsInTurn` (12.7.0) is the
+/// serializer's, which these tests do not run.
+fn releases(common: &str) -> Releases {
+    let version: Vec<u32> = common
+        .split(['.', '-'])
+        .take(3)
+        .map(|part| part.parse().expect("a version of @nestjs/common"))
+        .collect();
+    let from = |fixed: [u32; 3]| version[..] >= fixed[..];
+    Releases {
+        schema_path_keys: from([12, 1, 0]),
+        schema_messages_cut: from([12, 5, 0]),
+        ..Releases::LATEST
+    }
+}
+
 fn outcome(schema: &Schema, value: &Value) -> Json {
     match schema.validate(value).unwrap() {
         Validation::Valid(value) => json!({ "value": encode(&value) }),
-        Validation::Invalid(issues) => json!({
-            "messages": standard_schema::format_issue_messages(&issues, 1e6)
-                .iter()
-                .map(|m| m.units().to_vec())
-                .collect::<Vec<_>>()
-        }),
+        Validation::Invalid(issues) => {
+            let messages = |max: f64| -> Vec<Vec<u16>> {
+                standard_schema::format_issue_messages(&issues, max)
+                    .iter()
+                    .map(|m| m.units().to_vec())
+                    .collect()
+            };
+            json!({ "messages": messages(1e6), "short": messages(SHORT.into()) })
+        }
     }
 }
 
 const SCRIPT: &str = r#"
 import 'reflect-metadata';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { StandardSchemaValidationPipe } from '@nestjs/common';
 const repo = resolve(process.cwd(), '../..');
 const input = JSON.parse(readFileSync(0, 'utf8'));
@@ -186,6 +214,12 @@ const enc = (v) => v === undefined ? { u: 1 } : v === null ? null : typeof v ===
   : Array.isArray(v) ? { a: v.map(enc) }
   : { o: Object.keys(v).map((k) => [units(k), enc(v[k])]), null: Object.getPrototypeOf(v) === null };
 const pipe = new StandardSchemaValidationPipe();
+const short = new StandardSchemaValidationPipe({ maxErrorMessagesLength: input.short });
+let dir = dirname(createRequire(process.cwd() + '/')
+  .resolve('@nestjs/common'));
+while (!existsSync(dir + '/package.json')
+  || JSON.parse(readFileSync(dir + '/package.json', 'utf8')).name !== '@nestjs/common') dir = dirname(dir);
+const common = JSON.parse(readFileSync(dir + '/package.json', 'utf8')).version;
 const wrap = (x) => ({ wrapped: x, n: typeof x });
 const out = input.cases.map(({ src, values }) => {
   const schema = new Function(input.lib === 'zod' ? 'z' : 'v', 'wrap', 'return ' + src)(lib, wrap);
@@ -193,11 +227,11 @@ const out = input.cases.map(({ src, values }) => {
     const result = schema['~standard'].validate(dec(v));
     if (result instanceof Promise) return { async: true };
     return result.issues
-      ? { messages: pipe.formatIssueMessages(result.issues).map(units) }
+      ? { messages: pipe.formatIssueMessages(result.issues).map(units), short: short.formatIssueMessages(result.issues).map(units) }
       : { value: enc(result.value) };
   });
 });
-process.stdout.write(JSON.stringify(out));
+process.stdout.write(JSON.stringify({ common, out }));
 "#;
 
 fn node(input: &Json) -> Json {
@@ -227,18 +261,22 @@ fn node(input: &Json) -> Json {
 pub fn check_all(lib: &str, cases: &[(String, Schema, Vec<Value>)]) -> usize {
     let input = json!({
         "lib": lib,
+        "short": SHORT,
         "cases": cases.iter().map(|(src, _, values)| json!({
             "src": src,
             "values": values.iter().map(encode).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
     });
-    let expected = node(&input);
+    let answer = node(&input);
+    let common = answer["common"].as_str().unwrap();
+    let expected = &answer["out"];
+    let switches = releases(common);
     let _realm = nest_ultrafast_runtime::realm::enter();
     let mut checked = 0;
     let mut failures = Vec::new();
     for ((src, schema, values), expected) in cases.iter().zip(expected.as_array().unwrap()) {
         for (value, expected) in values.iter().zip(expected.as_array().unwrap()) {
-            let got = outcome(schema, value);
+            let got = releases::with(switches, || outcome(schema, value));
             checked += 1;
             if &got != expected {
                 failures.push(format!(
@@ -252,7 +290,7 @@ pub fn check_all(lib: &str, cases: &[(String, Schema, Vec<Value>)]) -> usize {
     }
     assert!(
         failures.is_empty(),
-        "{} of {checked} differ:\n{}",
+        "{} of {checked} differ (@nestjs/common {common}):\n{}",
         failures.len(),
         failures
             .iter()
@@ -261,19 +299,23 @@ pub fn check_all(lib: &str, cases: &[(String, Schema, Vec<Value>)]) -> usize {
             .collect::<Vec<_>>()
             .join("\n")
     );
+    println!("{lib}: {checked} values, @nestjs/common {common}");
     checked
 }
 
 /// The messages as text, for failure reports.
 fn readable(outcome: &Json) -> String {
-    match outcome.get("messages") {
-        Some(messages) => messages
+    let text = |messages: &Json| {
+        let messages: Vec<String> = messages
             .as_array()
             .unwrap()
             .iter()
             .map(|m| String::from_utf16_lossy(&units(m)))
-            .collect::<Vec<_>>()
-            .join(" | "),
+            .collect();
+        messages.join(" | ")
+    };
+    match outcome.get("messages") {
+        Some(messages) => format!("{}\n    short: {}", text(messages), text(&outcome["short"])),
         None => outcome.to_string(),
     }
 }
