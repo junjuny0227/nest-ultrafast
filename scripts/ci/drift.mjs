@@ -26,10 +26,11 @@
 //      NU0010 allowed; apps without a package.json of their own included), per mode difftest/run.mjs, wiring.mjs, shutdown.mjs,
 //      observe.mjs, startup.mjs, logs.mjs and schedule.mjs, then `cargo test -p
 //      nest-ultrafast-runtime --test serve_static --test config --test jwt --test file_type
-//      --test file_type_inflate --test cron` (the runtime's ports of send, mime-types,
-//      dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
-//      strtok3/token-types/@tokenizer/inflate, and cron with luxon's zone arithmetic against
-//      the installed packages).
+//      --test file_type_inflate --test cron --test zod --test valibot` (the runtime's ports
+//      of send, mime-types, dotenv, es-toolkit, jsonwebtoken, ms, file-type with its
+//      strtok3/token-types/@tokenizer/inflate, cron with luxon's zone arithmetic, and zod's
+//      and valibot's schemas with Nest's StandardSchemaValidationPipe messages against the
+//      installed packages).
 //   5. Below a fixing release (versions.mjs `FIXED_IN`, e.g. `--pin`s at the floors), an
 //      app that the check refuses only with that fix's diagnostics, which name the
 //      installed release, is refused as the policy promises: its cases and the scripts
@@ -559,7 +560,7 @@ async function main() {
     const detection = FIXED_IN.fileTypeDetection;
     const olderDetection = installedBefore(installedDir(resolved, detection.specifier), detection.version);
     const fileType = olderDetection ? [] : ['--test', 'file_type', '--test', 'file_type_inflate'];
-    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, '--test', 'cron'];
+    const test = ['test', '--locked', '-p', 'nest-ultrafast-runtime', '--test', 'serve_static', '--test', 'config', '--test', 'jwt', ...fileType, '--test', 'cron', '--test', 'zod', '--test', 'valibot'];
     const testsLeftOut = olderDetection ? ` (file_type and file_type_inflate left out: ${detection.specifier} ${olderDetection}, before ${detection.version})` : '';
     steps.push({ label: `cargo ${test.join(' ')}${testsLeftOut}`, ok: sh('cargo', test, work).status === 0 });
   } catch (error) {

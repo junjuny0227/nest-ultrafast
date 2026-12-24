@@ -18,18 +18,20 @@ export class PlainController {
   }
 
   // Parameter-level pipes: messages cut after 30 characters, the status 409.
+  // (`as object`: `maxErrorMessagesLength` is typed only since @nestjs/common 12.5.0, and
+  // the app also builds at the floor, 12.0.0, where Nest ignores it.)
   @Post('cut')
-  cut(@Body({ schema: Many, pipes: [new StandardSchemaValidationPipe({ maxErrorMessagesLength: 30, errorHttpStatusCode: HttpStatus.CONFLICT })] }) list: unknown) {
+  cut(@Body({ schema: Many, pipes: [new StandardSchemaValidationPipe({ maxErrorMessagesLength: 30, errorHttpStatusCode: HttpStatus.CONFLICT } as object)] }) list: unknown) {
     return list;
   }
 
   @Post('zero')
-  zero(@Body({ schema: Item, pipes: [new StandardSchemaValidationPipe({ maxErrorMessagesLength: 0 })] }) item: unknown) {
+  zero(@Body({ schema: Item, pipes: [new StandardSchemaValidationPipe({ maxErrorMessagesLength: 0 } as object)] }) item: unknown) {
     return item;
   }
 
   @Post('all')
-  all(@Body({ schema: Many, pipes: [new StandardSchemaValidationPipe({ maxErrorMessagesLength: Infinity })] }) list: unknown) {
+  all(@Body({ schema: Many, pipes: [new StandardSchemaValidationPipe({ maxErrorMessagesLength: Infinity } as object)] }) list: unknown) {
     return list;
   }
 
