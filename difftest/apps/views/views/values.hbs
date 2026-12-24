@@ -1,0 +1,18 @@
+{{zero}},{{minus}},{{not}},{{big}},{{yes}},{{no}},{{nothing}},{{missing}},{{empty}}.
+{{list}} {{list.length}} {{list.[2]}} {{none}} {{object}} {{object.nested.deep}} {{object/a}} {{object.[odd name]}} {{object.x.y}}
+{{{one}}}{{{two}}} \{{escaped}} \\{{one}}
+{{#if zero}}
+  zero
+{{else if none}}
+  none
+{{else}}
+  neither
+{{/if}}
+  {{!-- a comment on its own line --}}
+{{#unless nothing}}no value{{~/unless}}  !
+{{#each list}}
+  {{@index}}/{{@key}}: {{this}}{{#if @last}} (last){{/if}}{{#if @first}} (first){{/if}}
+{{/each}}
+{{#each object}}{{@key}}={{this}} of {{../two}};{{/each}}
+{{#each none}}x{{else}}no items{{/each}}
+{{~#each list~}} [{{.}}] {{~/each}}

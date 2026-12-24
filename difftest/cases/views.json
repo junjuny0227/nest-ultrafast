@@ -1,0 +1,173 @@
+[
+ {
+  "name": "escapes in text and attributes, raw values",
+  "method": "GET",
+  "path": "/escape?q=%3Ca%20b%3D%22c%22%3E%26%27%60%3D"
+ },
+ {
+  "name": "a missing value",
+  "method": "GET",
+  "path": "/escape"
+ },
+ {
+  "name": "a value beyond ASCII",
+  "method": "GET",
+  "path": "/escape?q=%F0%9F%98%80%C3%A9"
+ },
+ {
+  "name": "every kind of value, blocks and whitespace",
+  "method": "GET",
+  "path": "/values"
+ },
+ {
+  "name": "a POST route answers 201",
+  "method": "POST",
+  "path": "/created",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"q\":\"<x>\"}"
+ },
+ {
+  "name": "an async handler with the default layout",
+  "method": "GET",
+  "path": "/items/7"
+ },
+ {
+  "name": "a pipe refuses the parameter: no page",
+  "method": "GET",
+  "path": "/items/x"
+ },
+ {
+  "name": "an object the application keeps",
+  "method": "GET",
+  "path": "/kept"
+ },
+ {
+  "name": "and again",
+  "method": "GET",
+  "path": "/kept"
+ },
+ {
+  "name": "the kept object as JSON (`_locals` below platform-express 12.5.0)",
+  "method": "GET",
+  "path": "/kept/json"
+ },
+ {
+  "name": "a handler that returns nothing",
+  "method": "GET",
+  "path": "/undefined"
+ },
+ {
+  "name": "a falsy value is no data",
+  "method": "GET",
+  "path": "/zero"
+ },
+ {
+  "name": "a string is no view data: 500",
+  "method": "GET",
+  "path": "/text"
+ },
+ {
+  "name": "a number is no view data: 500",
+  "method": "GET",
+  "path": "/number"
+ },
+ {
+  "name": "@HttpCode() and @Header()",
+  "method": "GET",
+  "path": "/teapot"
+ },
+ {
+  "name": "an interceptor's data",
+  "method": "GET",
+  "path": "/intercepted"
+ },
+ {
+  "name": "a missing view: 500 with the route's headers",
+  "method": "GET",
+  "path": "/missing"
+ },
+ {
+  "name": "HEAD of a missing view",
+  "method": "HEAD",
+  "path": "/missing"
+ },
+ {
+  "name": "the handler throws an HttpException",
+  "method": "GET",
+  "path": "/bad-request"
+ },
+ {
+  "name": "the handler rejects",
+  "method": "GET",
+  "path": "/error"
+ },
+ {
+  "name": "a view and a layout of the second directory",
+  "method": "GET",
+  "path": "/shared"
+ },
+ {
+  "name": "a folder's index.hbs, an empty layout name",
+  "method": "GET",
+  "path": "/folder"
+ },
+ {
+  "name": "a nested view, a layout with its extension",
+  "method": "GET",
+  "path": "/nested"
+ },
+ {
+  "name": "a layout that is not there: 500",
+  "method": "GET",
+  "path": "/no-layout"
+ },
+ {
+  "name": "`settings` in the data: 500",
+  "method": "GET",
+  "path": "/settings"
+ },
+ {
+  "name": "HEAD",
+  "method": "HEAD",
+  "path": "/items/7"
+ },
+ {
+  "name": "not modified",
+  "method": "GET",
+  "path": "/folder",
+  "headers": {
+   "if-none-match": "*"
+  }
+ },
+ {
+  "name": "a view as it is",
+  "method": "GET",
+  "path": "/changing"
+ },
+ {
+  "name": "the view changed since",
+  "method": "GET",
+  "path": "/changing",
+  "write": {
+   "views/changing.hbs": "second {{#if q}}({{q}}){{/if}}\n"
+  }
+ },
+ {
+  "name": "the view is gone",
+  "method": "GET",
+  "path": "/changing",
+  "write": {
+   "views/changing.hbs": null
+  }
+ },
+ {
+  "name": "the view is a folder's index now",
+  "method": "GET",
+  "path": "/changing",
+  "write": {
+   "views/changing/index.hbs": "third\n"
+  }
+ }
+]

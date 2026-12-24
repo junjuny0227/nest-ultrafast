@@ -22,6 +22,10 @@
 // byte for byte; an `etag` header is checked to be Express's weak ETag of its own body
 // and left out (it hashes the token). See `compareJwt`.
 //
+// A case with `"write": { "views/a.hbs": "text", "views/b.hbs": null }` changes files of the
+// app before its request (null: removes the file), for both servers at once: views are read
+// while the application runs. They are put back after the last case.
+//
 // A case with `"sse": { "ms": n, "closeAfterMs": m, "bucketMs": b }` reads an event stream
 // (M20) over a raw socket for `ms` milliseconds (closing it after `closeAfterMs`, if set,
 // as a client that goes away). Its body is compared as a transcript: the response head
@@ -137,6 +141,8 @@ export function generatePrisma(appDir) {
 export async function runCases(appDir, cases, { entry = 'dist/main.js', port, log = console.log, env = {}, sides = {}, after } = {}) {
   const startOracle = (p) => start('nest (node)', process.execPath, [entry], appDir, p, { ...env, ...sides.oracle });
   const startCandidate = (p) => start('nest-ultrafast', path.join(appDir, 'dist', 'app'), [], appDir, p, { ...env, ...sides.candidate });
+  if (port !== undefined && cases.some((testCase) => testCase.write)) throw new Error('a case with `write` needs both servers at once (no fixed port)');
+  const files = appFiles(appDir);
   let expected;
   let actual;
   if (port === undefined) {
@@ -148,6 +154,7 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
       log(`   ready: nest ${oracle.readyMs} ms, nest-ultrafast ${candidate.readyMs} ms (spawn to first TCP accept)`);
       [expected, actual] = [[], []];
       for (const testCase of cases) {
+        files.write(testCase.write);
         const pair = await Promise.all([request(oracle, oraclePort, testCase), request(candidate, candidatePort, testCase)]);
         expected.push(pair[0]);
         actual.push(pair[1]);
@@ -155,6 +162,7 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
     } finally {
       await stop(oracle.child);
       if (candidate) await stop(candidate.child);
+      files.restore();
     }
   } else {
     const oracle = await startOracle(port);
@@ -194,6 +202,34 @@ export async function runCases(appDir, cases, { entry = 'dist/main.js', port, lo
   const total = cases.length + checks.length;
   log(`   ${total - mismatches}/${total} matched`);
   return mismatches;
+}
+
+/** The files of `write` cases: `write()` changes them, `restore()` puts them back. */
+function appFiles(appDir) {
+  const before = new Map();
+  const put = (file, text) => {
+    if (text === null) return fs.rmSync(file, { force: true });
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+  };
+  return {
+    write(changes = {}) {
+      for (const [name, text] of Object.entries(changes)) {
+        const file = path.join(appDir, name);
+        if (!before.has(file)) before.set(file, fs.existsSync(file) ? fs.readFileSync(file) : null);
+        put(file, text);
+      }
+    },
+    restore() {
+      for (const [file, content] of before) {
+        put(file, content);
+        // A directory only a case made.
+        const dir = path.dirname(file);
+        if (content === null && dir !== appDir && fs.existsSync(dir) && fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+      }
+      before.clear();
+    },
+  };
 }
 
 async function requestAll(server, port, cases) {

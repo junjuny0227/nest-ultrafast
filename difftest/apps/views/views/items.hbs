@@ -1,0 +1,7 @@
+<h1>{{id}}</h1>
+<ul>
+  {{#each items}}
+  <li>{{name}}: {{price}}{{#unless price}} (free){{/unless}} {{../id}}</li>
+  {{/each}}
+</ul>
+{{owner.name}}

@@ -1,0 +1,53 @@
+[
+ {
+  "name": "the rendered page",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "HEAD of the page",
+  "method": "HEAD",
+  "path": "/"
+ },
+ {
+  "name": "a query string changes nothing",
+  "method": "GET",
+  "path": "/?message=x"
+ },
+ {
+  "name": "not modified: the page's ETag",
+  "method": "GET",
+  "path": "/",
+  "headers": {
+   "if-none-match": "*"
+  }
+ },
+ {
+  "name": "a stale ETag",
+  "method": "GET",
+  "path": "/",
+  "headers": {
+   "if-none-match": "\"old\""
+  }
+ },
+ {
+  "name": "no route takes POST",
+  "method": "POST",
+  "path": "/"
+ },
+ {
+  "name": "static assets: a dotfile is ignored",
+  "method": "GET",
+  "path": "/.gitkeep"
+ },
+ {
+  "name": "static assets: no such file",
+  "method": "GET",
+  "path": "/app.css"
+ },
+ {
+  "name": "the template is not served",
+  "method": "GET",
+  "path": "/index.hbs"
+ }
+]

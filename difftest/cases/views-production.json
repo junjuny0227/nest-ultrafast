@@ -1,0 +1,47 @@
+[
+ {
+  "name": "a view that is not there yet",
+  "method": "GET",
+  "path": "/late"
+ },
+ {
+  "name": "a missing view is not kept",
+  "method": "GET",
+  "path": "/late",
+  "write": {
+   "views/late.hbs": "late {{title}}\n"
+  }
+ },
+ {
+  "name": "the first render",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "the view changed: still the first one",
+  "method": "GET",
+  "path": "/",
+  "write": {
+   "views/page.hbs": "changed {{title}}\n",
+   "views/layout.hbs": "[{{{body}}}]"
+  }
+ },
+ {
+  "name": "`cache: false` in the data still finds the kept template",
+  "method": "GET",
+  "path": "/uncached"
+ },
+ {
+  "name": "the view is gone: still the first one",
+  "method": "GET",
+  "path": "/",
+  "write": {
+   "views/page.hbs": null
+  }
+ },
+ {
+  "name": "`cache: false` looks the view up again",
+  "method": "GET",
+  "path": "/uncached"
+ }
+]
