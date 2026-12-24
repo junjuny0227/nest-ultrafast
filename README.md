@@ -35,45 +35,18 @@
 executable to `dist/app`. It is a devDependency of the app: npm installs a prebuilt engine for
 the machine, the build attaches the app's program to it, and no Rust toolchain is involved;
 `--native` compiles the app with cargo instead, from a checkout. Version **0.16.0** is on npm
-(0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. In
-0.11.0, M16b ports file-type 22.3.0 so that `FileTypeValidator` detects an
-upload's type from its bytes as Nest does ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html)); 0.11.1
-adds a prefilled issue link to each unsupported diagnostic ([reporting](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html#reporting-a-diagnostic)). 0.12.0
-adds M17, `@nestjs/schedule` and `@nestjs/throttler` ([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17)).
-0.13.0 adds M18: Nest core accepted from 12.0.0, each release's differences reproduced like
-the installed release or refused naming both releases, file uploads below 12.5.0 refused
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m18)). 0.14.0 adds
-M17b: `@nestjs/schedule`'s jobs made at run time (`new CronJob()`, `CronJob.from()`,
-`SchedulerRegistry`'s adds, gets and deletes, `nextDate()`) with the app's own `cron` 4.4.0,
-4.4.1 or 4.4.2, and Node's timer globals (`setTimeout()`/`setInterval()` and their `clear`
-functions), exactly like Nest on Node or refused
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m17b)). 0.15.0 refuses, with located diagnostics, the code
-Node runs when a file loads that the binary did not run: dotenv and its relatives outside
-`ConfigModule.forRoot()` (`NU0006`), top-level statements of files other than the entry file,
-module values and static fields and blocks computed only for their effect, and the
-application's decorators with an effect or whose result replaces the target (`NU0004`),
-checked by a default-deny rule
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#load-time-code)). 0.16.0
-adds M19, standalone application contexts
-(`NestFactory.createApplicationContext()` with `get()`, `select()`, `close()` and the
-lifecycle hooks), so the official sample `18-context` runs like Nest
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m19)), and M20,
-server-sent events (`@Sse()` with a closed subset of RxJS: `interval`, `timer`, `of`, `from` and `EMPTY` through
-`map`, `filter`, `take` and `tap`, Nest's events byte for byte at every 12.x release), so
-the official sample `28-sse` streams like Nest
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m20)). On `main`, to be released in
-0.17.0: M21, Nest's `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with
-a closed subset of zod 4 and valibot 1 read at build time, so the official samples
-`35-zod-validation` and `36-valibot-serializer` run like Nest
-([roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m21)); 16 of the 39 official
-samples now pass `check`.
+(0.1.0, the first, was published 2026-12-14), with prebuilt packages for macOS and Linux. On
+`main`, to be released in 0.17.0: Nest's Standard Schema pipe and serializer with zod and
+valibot ([M21](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m21)), and server-side views with
+`app.setViewEngine('hbs')` and `@Render()` ([M22](https://junjuny0227.github.io/nest-ultrafast/roadmap.html#m22)).
+What each release added is in the [roadmap table](#roadmap).
 
 If the app uses something nest-ultrafast cannot translate yet, the build fails. Each problem
 is an `NUxxxx` diagnostic with its `file:line:column` ([diagnostics](https://junjuny0227.github.io/nest-ultrafast/diagnostics.html));
 there is never a fallback to a partial or approximate binary. The idea comes from
 [rlaope/spring-ultrafast](https://github.com/rlaope/spring-ultrafast), which does the same for Spring Boot.
 
-**Status: pre-alpha; not for production use.** 16 of the 39 nestjs/nest sample apps pass
+**Status: pre-alpha; not for production use.** 17 of the 39 nestjs/nest sample apps pass
 `check`, and 0 of 42 real applications from GitHub build yet (Compatibility, below).
 
 ## What is this?
@@ -156,12 +129,10 @@ Hello World!
 ```
 
 (`Date` left out.) No cargo runs: the build takes about as long as the TypeScript frontend
-(0.72 s for `npm run build` above; 0.51 to 0.57 s for the four apps of the 2026-12-13
-benchmark, 0.64 to 0.75 s for the three database apps of the current one), and the
-2,860,192-byte `dist/app` needs neither Node.js nor `node_modules`. Prebuilt packages cover
-six platforms: macOS arm64 and x64, and Linux arm64 and x64 with glibc 2.35 or newer or
-static musl. Windows is not supported yet (the runtime does not handle its shutdown
-signals); use WSL2 or Docker. More: [your own app, build options, `--native`](https://junjuny0227.github.io/nest-ultrafast/getting-started.html#your-own-application),
+(0.72 s above), and the 2,860,192-byte `dist/app` needs neither Node.js nor `node_modules`.
+Prebuilt packages cover macOS arm64 and x64, and Linux arm64 and x64 with glibc 2.35 or newer or
+static musl. Windows is not supported yet; use WSL2 or Docker. More:
+[your own app, build options, `--native`](https://junjuny0227.github.io/nest-ultrafast/getting-started.html#your-own-application),
 [platforms, `check`, `--target`, Docker](https://junjuny0227.github.io/nest-ultrafast/deployment.html), [from source](https://junjuny0227.github.io/nest-ultrafast/getting-started.html#from-source).
 
 ## Benchmark
@@ -202,20 +173,11 @@ at `374c06a` on an Apple M5 (10 cores, 32 GiB), Node.js v26.13.0; ranges across 
 <img src="https://raw.githubusercontent.com/junjuny0227/nest-ultrafast/main/bench/results/2026-12-17-374c06a-db-throughput.svg" alt="Requests per second: orm-prisma-relations GET /workspaces/o1/members node 10,489, engine 12,983, native 13,250; orm-prisma-relations GET /boards/1 node 5,438, engine 8,377, native 8,313; orm-typeorm-qb GET /qb/articles/by-category/1 node 16,022, engine 13,681, native 13,905; orm-typeorm-qb GET /qb/blogs/paged node 8,208, engine 8,345, native 8,261; orm-typeorm-write GET /notes node 17,275, engine 19,651, native 19,356; orm-typeorm-write PUT /notes/1/vote node 5,830, engine 6,990, native 6,824; orm-typeorm-write POST /notes node 12,032, engine 14,873, native 14,271" width="640">
 <img src="https://raw.githubusercontent.com/junjuny0227/nest-ultrafast/main/bench/results/2026-12-17-374c06a-db-latency.svg" alt="p50 / p99 latency in ms: orm-prisma-relations GET /workspaces/o1/members node 3.3/10.3, engine 3.7/6.8, native 3.7/6.7; orm-prisma-relations GET /boards/1 node 6.7/18.7, engine 5.8/10.4, native 5.8/10.4; orm-typeorm-qb GET /qb/articles/by-category/1 node 2.1/6.3, engine 3.3/6.2, native 3.2/6.1; orm-typeorm-qb GET /qb/blogs/paged node 3.9/10.9, engine 6.1/8.2, native 6.2/8.6; orm-typeorm-write GET /notes node 2.1/6.2, engine 2.4/4.9, native 2.4/5.1; orm-typeorm-write PUT /notes/1/vote node 6.0/18.5, engine 7.1/10.8, native 7.3/11.0; orm-typeorm-write POST /notes node 3.0/9.0, engine 3.3/4.7, native 3.4/4.8" width="640">
 
-- **The default build's output** is one 12.3 MiB file, ready 18 to 19 ms after `spawn`
-  (including the first database query) against Node's 233 to 247 ms, idling at 23 to 28 MiB
-  against 107 to 133 MiB, and peaking at 32 to 37 MiB under load against 277 to 290 MiB.
-- **Throughput is bounded by the database**: 0.85 to 1.54 times Node's, ahead on 5 of 7 routes.
-- **Engine vs native**: within 4.2% under load; native starts 1.5 to 3 ms sooner, uses 15 to
-  18 MiB less memory and is 3.1 MiB (TypeORM) or 9.6 MiB (Prisma) instead of 12.3 MiB, for a
-  cargo build of 15 s (TypeORM) or 51 s (Prisma) the first time.
-
-What this does not show: one machine shared by client, server and database, a non-durable
-database with small tables, one pool size, Node with default settings in one process, and
-runs of 5 s that do not resolve differences of a few percent. The 2026-12-13 run on four
-apps without a database: ready in 6 to 9 ms against 160 to 194 ms, 3 to 7 MiB idle against
-99 to 107 MiB, 0.84 to 1.55 times Node's throughput. Method, every table and the limits:
-[Benchmarks](https://junjuny0227.github.io/nest-ultrafast/benchmarks.html),
+Throughput is bounded by the database (0.85 to 1.54 times Node's, ahead on 5 of 7 routes), and
+the engine is within 4.2% of native under load. What this does not show: one machine shared by
+client, server and database, a non-durable database with small tables, one pool size, and runs
+of 5 s that do not resolve differences of a few percent. Method, every table, the limits and an
+earlier run without a database: [Benchmarks](https://junjuny0227.github.io/nest-ultrafast/benchmarks.html),
 [bench/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md).
 
 ## Compatibility
@@ -227,12 +189,10 @@ listed fails the build with a located diagnostic.
 
 Of the **39** sample apps in nestjs/nest, built unchanged at the pinned commit
 [`41d2d06`](https://github.com/nestjs/nest/tree/41d2d064e13c48999ef71f60cbefd6e549b88012/sample),
-**16 pass `check`** at `949683e` (M21, on `main`; 14 at `47e89fe`, M20; 13 at `82e1cab`, M19): 8 since M5, `11-swagger` and
-`19-auth-jwt` since M16 (0.10.0), `29-file-upload` since M16b (0.11.0), `27-scheduling`
-since M17 (0.12.0), `18-context` since M19, `28-sse` since M20, and `35-zod-validation` and
-`36-valibot-serializer` since M21. The sample corpus itself (`corpus/results.json`) was not run again
-for M16 to M21 but for `18-context`, `28-sse`, `35-zod-validation` and `36-valibot-serializer`, so it
-records 12/39 build, 7 match, in both modes; the other newer ones run as difftest apps.
+**17 pass `check`** at `222cbb7` (M22, on `main`; 16 at `949683e`, M21; 14 at `47e89fe`, M20).
+The sample corpus itself (`corpus/results.json`) records 13/39 build, 7 match, in both modes:
+it was last run in full before M16, and since then only for the samples that M19 to M22 added.
+The other newer ones run as difftest apps.
 
 | Sample | Status (engine and native) | Cases |
 | --- | --- | ---: |
@@ -244,7 +204,8 @@ records 12/39 build, 7 match, in both modes; the other newer ones run as difftes
 | `18-context` (no HTTP server; M19, 0.16.0) | matches (corpus, the whole run compared) | 1/1 run |
 | `28-sse` (server-sent events on port 3000; M20, 0.16.0) | builds (corpus); matches as difftest app `sample-28-sse` | 6/6 |
 | `35-zod-validation`, `36-valibot-serializer` (Standard Schema on port 3000; M21, on `main`) | build (corpus); match as difftest apps `sample-*` | 20/20, 3/3 |
-| the other 23 | stop at `check` with located diagnostics, none crashes | - |
+| `15-mvc` (server-side views on port 3000; M22, on `main`) | builds (corpus); matches as difftest app `sample-15-mvc` | 9/9 |
+| the other 22 | stop at `check` with located diagnostics, none crashes | - |
 
 Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-corpus).
 
@@ -252,24 +213,9 @@ Per app and what blocks the rest: [Verification](https://junjuny0227.github.io/n
 
 **0 of 42 build.** The real-app corpus pins 42 NestJS applications from GitHub by commit; 39
 were measured at the latest run (ghostfolio and hoppscotch no longer install since `@nestjs/*`
-12.7.x), all stop at `check` with located diagnostics, and 21 reach their modules. M17,
-re-measured at `8edcd0e`, took the 42 apps from 11,405 to 11,285 diagnostics (138 of 155
-schedule and throttler sites cleared, the rest precise refusals); M18, measured at `3f9733b`,
-took them to 11,282: the four `@nestjs/core` version refusals of apps on Nest 12.0 to 12.4 are
-gone, and those apps stop for other reasons (report-daily at its Fastify adapter,
-currencyinfo at its lockfile's body-parser 2.3.0); M17b, measured at `ffb3f35`, took them to
-11,237: all 98 timer-global sites of 11 apps cleared or refused precisely, often uncovering a
-promise left unawaited behind them (M17c's candidate); on `main`, at `cd85c83`, refusing dotenv
-outside `ConfigModule.forRoot()` added 12 located refusals in 7 apps (11,233, with the two apps
-that no longer install out), and at `22a6fca` refusing the top-level code of files other than
-the entry file, which the binary silently skipped, added 88 in 14 apps (11,339, with 18 that a
-fixed misreport uncovered), and at `cd47d1d` refusing the static initializers and `static { }`
-blocks it did not run added 1 (11,340), and at `193ec39` refusing built-in calls that change a
-value they did not make and the application's decorators and class definitions with an effect
-added 104 in 3 apps (11,444), and at `31fb6a2` making that check default-deny added 34 in 3 apps
-(11,478; closing the leaks its third, fourth and fifth verifications found, at `51807df`, `61d7f90` and `af8ffbf`, changed none). Packages dominate: a median
-of **17** per app that nest-ultrafast does not reproduce (`@nestjs/websockets` in 13 apps,
-`@nestjs/terminus` in 10). Release by
+12.7.x), all stop at `check` with located diagnostics (11,471 in all), and 21 reach their
+modules. Packages dominate: a median of **17** per app that nest-ultrafast does not reproduce
+(`@nestjs/websockets` in 13 apps, `@nestjs/terminus` in 10). How the count moved, release by
 release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html#the-real-app-corpus); every table:
 [corpus/real/README.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md).
 
@@ -283,6 +229,8 @@ release: [Verification](https://junjuny0227.github.io/nest-ultrafast/verificatio
 | [Async code](https://junjuny0227.github.io/nest-ultrafast/features.html#async-code) | `async`/`await`, `Promise.all()`/`allSettled()`/`race()`, V8's microtask order; since 0.14.0 (M17b) [`setTimeout()`/`setInterval()`](https://junjuny0227.github.io/nest-ultrafast/features.html#timers) with closures and `Timeout` values, exit 1 when a callback's error escapes |
 | [Pipes, guards, interceptors](https://junjuny0227.github.io/nest-ultrafast/features.html#pipes-guards-interceptors) | `ValidationPipe` with class-validator DTOs, guards with `Reflector`, RxJS `map`/`tap`, `ClassSerializerInterceptor` |
 | [The bootstrap](https://junjuny0227.github.io/nest-ultrafast/features.html#bootstrap) | `main.ts` as application code: create options, CORS, global prefix, Express settings, body parsers, static files, `app.use()`, ExceptionsZone |
+| [Server-side views](https://junjuny0227.github.io/nest-ultrafast/features.html#views) | on `main` (M22): `setBaseViewsDir()`, `setViewEngine('hbs')`, `@Render()`, layouts, a closed subset of Handlebars |
+| [Standard Schema](https://junjuny0227.github.io/nest-ultrafast/features.html#standard-schema) | on `main` (M21): `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with zod 4 and valibot 1 |
 | [Logging](https://junjuny0227.github.io/nest-ultrafast/features.html#logging) | `console.*`, Nest's `Logger` and the application's own LoggerService |
 | [Configuration](https://junjuny0227.github.io/nest-ultrafast/features.html#configuration) | `@nestjs/config` with `.env` files, `registerAs()`, `process.env.NAME` |
 | [Standard library](https://junjuny0227.github.io/nest-ultrafast/features.html#standard-library) | string, number and `Math` methods, `Date`, `Map`/`Set`, array methods, `Object.*`, `JSON`, `crypto` hashes, `Buffer`, `node:path`, `URL` |
@@ -316,22 +264,22 @@ Every feature with its limits: [Supported features](https://junjuny0227.github.i
 | [`@nestjs/schedule`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-schedule) | `>=12.0.0 <13.0.0` (cron 4.4.0 exactly; M17, since 0.12.0; since M17b also 4.4.1 or 4.4.2) |
 | [`cron`](https://junjuny0227.github.io/nest-ultrafast/packages.html#cron), imported by the app | `4.4.0`, `4.4.1` or `4.4.2` exactly (the `DateTime`s it returns, not luxon itself; since 0.14.0, M17b) |
 | [`@nestjs/throttler`](https://junjuny0227.github.io/nest-ultrafast/packages.html#nestjs-throttler) | `>=6.6.0 <7.0.0` (in-memory storage; M17, since 0.12.0) |
+| [`zod`, `valibot`](https://junjuny0227.github.io/nest-ultrafast/packages.html#zod-and-valibot) | `>=4.6.7 <5.0.0`, `>=1.5.0 <2.0.0` (M21, on `main`) |
+| [`hbs`](https://junjuny0227.github.io/nest-ultrafast/packages.html#hbs) | `>=4.1.1 <5.0.0` with handlebars `>=4.7.6 <5.0.0` (M22, on `main`) |
 
-Each package, each package it runs and Nest core accept the version they were difftested
-against up to the next major (0.x: the next minor); mime-types, mime-db, file-type, cron and
-Prisma stay exact. Nest core is `>=12.5.0 <13.0.0` in 0.10.0 to 0.12.0 and, since
-0.13.0 (M18), `>=12.0.0 <13.0.0` with express `>=5.2.1 <6.0.0`. A daily
-drift workflow difftests the newest version in every range, its `floor` job the oldest; a
-release inside a range that answers differently is reproduced or refused naming both
-versions ([every release before a fix](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/diagnostics.md#releases-before-a-fix)). Every other package fails the build (`NU0005`, or
-`NU0010` for an unsupported version or option): [Packages](https://junjuny0227.github.io/nest-ultrafast/packages.html),
+Each package and Nest core (`>=12.0.0 <13.0.0`, with express `>=5.2.1 <6.0.0`) accept the
+version they were difftested against up to the next major (0.x: the next minor); mime-types,
+mime-db, file-type, cron and Prisma stay exact. A daily drift workflow difftests the newest and
+the oldest version of every range. Every other package fails the build (`NU0005`, or `NU0010` for
+an unsupported version or option): [Packages](https://junjuny0227.github.io/nest-ultrafast/packages.html),
 [version policy](https://junjuny0227.github.io/nest-ultrafast/packages.html#version-policy).
 
 ### Known differences
 
 - Some requests the build cannot see need parsing that is not implemented yet (urlencoded
-  bracket keys, compressed request bodies, UTF-16/32 JSON): the binary answers them with a
-  logged 500 instead of guessing, so the difference is never silent.
+  bracket keys, compressed request bodies, UTF-16/32 JSON), and a view can change after the
+  build to a template outside the subset: the binary answers with a logged 500 instead of
+  guessing, so the difference is never silent.
 - Interleaving of pipelined requests and provider creation order inside a module are not
   reproduced; `ValidationPipe`, `ClassSerializerInterceptor` and serve-static are
   reimplementations, not the packages themselves.
@@ -339,34 +287,24 @@ versions ([every release before a fix](https://github.com/junjuny0227/nest-ultra
   written, and printed errors have no V8 stack frames.
 - `Date` local time is reproduced only when the zone Node would use is UTC.
 - A database that cannot be reached at startup ends the start at once, without retries.
-- Scheduled jobs: a job's error whose text V8 writes is logged with the binary's own line,
-  and cron's missed-deadline warnings depend on each machine's load. Since 0.14.0 (M17b):
-  cron's `[Cron] error in callback` lines of a job made at run time have no V8 frames; an
-  error escaping a timer callback exits 1 as in Node, without Node's source line, caret and
-  frames; an `@Cron()` value from the environment that cron rejects exits 1 with the binary's
-  own line; with `TZ` set to a legacy name (`CET`, `ROK`, ...) on a host without its zoneinfo
-  file, Node falls back to UTC and the binary does not.
 - Request-target bytes Node accepts and hyper refuses (a raw `<`, `>`, a backtick in the
-  path, a `"` in the query) get an empty `400` instead of being routed.
-- `//` inside a controller or route path is collapsed, which Nest keeps, at every release.
-- Since 0.13.0 (M18), below Nest's fixes: bodies nested deeper than V8's stack (about
-  10,000 levels) before `@nestjs/common` 12.3.3 get the newer answer, not Nest's 500, and a
-  caught error's `e.stack` as a `Logger` line's context before 12.2.0 is refused at run time.
+  path, a `"` in the query) get an empty `400`, and `//` inside a route path is collapsed.
+- The error lines and missed-deadline warnings of scheduled jobs and timers differ in form.
 
 Every one, by release: [Known differences](https://junjuny0227.github.io/nest-ultrafast/compatibility.html).
 
 ### Differential test
 
-**80** apps written for it (the default `nest new` app and official samples among
-them) run against NestJS 12.6.3 on Express 5.3.0 and match on **5006/5006** cases (the
-database apps also on every statement and the tables afterwards), **108/108** startup
-scenarios (93 before M19's standalone contexts, released in 0.16.0), **16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks,
-**12/12** application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
-`--native`, at `949683e` (M21, on `main`; macOS arm64, Node.js 26.15.0; 76 apps, 4924/4924 at `47e89fe`, M20); `cargo test --workspace` runs
-**624** tests (at `949683e`; 595 at `82e1cab`, 607 at `47e89fe`). CI runs all of it on every push, plus an npm install without Rust (Linux,
-macOS), the Docker example, a fresh `nest new` app daily, and a daily drift workflow with
-its `floor` job (since M18 Nest core 12.0.1, which runs 12.0.0's JavaScript, common 12.0.0,
-express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/throttler` 6.6.0): [Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
+**83** apps written for it (the default `nest new` app and official samples among them) run
+against NestJS 12.6.3 on Express 5.3.0 and match on **5053/5053** cases (the database
+apps also on every statement and the tables afterwards), **108/108** startup scenarios,
+**16/16** wiring errors, **4/4** shutdown scenarios, **6/6** Observe log checks, **13/13**
+application `Logger` runs and **9/9** scheduler and timer scenarios, in engine mode and with
+`--native`, at `222cbb7` (M22, on `main`; macOS arm64, Node.js 26.15.0); `cargo test
+--workspace` runs **630** tests. CI runs all of it on every push, plus an npm install
+without Rust (Linux, macOS), the Docker example, a fresh `nest new` app daily, and a daily
+drift workflow with its `floor` job at the oldest accepted versions:
+[Verification](https://junjuny0227.github.io/nest-ultrafast/verification.html).
 
 ## Roadmap
 
@@ -388,20 +326,13 @@ express 5.2.1, `@nestjs/swagger` 12.1.2, `@nestjs/schedule` 12.0.0, `@nestjs/thr
 | M19 | 0.16.0 | standalone application contexts: `NestFactory.createApplicationContext()`, `get()`, `select()`, `resolve()`, `close()`, the lifecycle hooks; sample `18-context` |
 | M20 | 0.16.0 | server-sent events: `@Sse()` with RxJS `interval`, `timer`, `of`, `from`, `EMPTY`, `map`, `filter`, `take`, `tap`, Nest's event stream at every 12.x release; `forceCloseConnections: true`, `fs.readFileSync()`, `__dirname` and `import.meta.url`; sample `28-sse` |
 | M21 | 0.17.0 (on `main`) | Standard Schema: `StandardSchemaValidationPipe` and `StandardSchemaSerializerInterceptor` with zod 4 (`z.object/string/number/boolean/array/enum/literal`, `.int()`, `.min()`, `.max()`, `.optional()`, `.nullable()`) and valibot 1 (`v.object/string/number`, `v.pipe()` with `v.transform()`), read at build time, Nest's 400 and 500 at every 12.x release; samples `35-zod-validation`, `36-valibot-serializer` |
+| M22 | 0.17.0 (on `main`) | server-side views: `app.setBaseViewsDir()`, `app.setViewEngine('hbs')`, `@Render()`, Express's view lookup, hbs's layouts and a closed subset of Handlebars (`{{path}}`, `{{{path}}}`, `{{#if}}`, `{{#unless}}`, `{{#each}}`, `{{else}}`, `~`); sample `15-mvc` |
 
 Next, in the owner's order: real applications that build unchanged (0 of 42 so far) and the 39
-official samples (16 pass `check`). On 2026-12-22 the owner scoped M17b to run-time jobs and
-the timer globals, which share one mechanism, and left fire-and-forget promises (`void p`) to
-a later M17c. The engine-js go/no-go spike (2026-12-24) came out no-go
-([docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md)); M19 (released in 0.16.0) then made
-the sample `18-context`, a standalone application context, run like Nest, and M20
-the sample `28-sse`, server-sent events; M17c is the candidate next. Since 0.15.0, dotenv and its relatives
-outside `ConfigModule.forRoot()` are refused (`NU0006`), closing the silent difference M17b
-found, and so is the top-level code of files other than the entry file that the binary does not
-run (`NU0004`: statements, unread values with an effect, top-level `await`, static
-initializers and blocks, the application's decorators and class definitions with an effect, by
-a best-effort default-deny check);
-running it in Node's order is a later milestone. What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
+official samples (17 pass `check`). M17c, fire-and-forget promises (`void p`), is a candidate;
+the engine-js spike came out no-go
+([docs/design/engine-js-spike.md](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/engine-js-spike.md)).
+What is open and why: [Roadmap](https://junjuny0227.github.io/nest-ultrafast/roadmap.html).
 
 ## Documentation
 
@@ -416,24 +347,17 @@ running it in Node's order is a later milestone. What is open and why: [Roadmap]
   [difftest](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/difftest.md), [releasing](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/releasing.md), [benchmarks](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/benchmarks.md),
   [JS-interop spike](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md), and
   [history](https://github.com/junjuny0227/nest-ultrafast/tree/main/docs/history) (milestone narratives, superseded measurements)
-- **READMEs**: [sample corpus](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md),
-  [real-app corpus](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md) (42 GitHub apps pinned by commit),
-  [benchmark](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md), [Docker example](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md),
-  [compat plan](https://github.com/junjuny0227/nest-ultrafast/blob/main/compat/README.md)
+- **READMEs**: [sample corpus](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/README.md), [real-app corpus](https://github.com/junjuny0227/nest-ultrafast/blob/main/corpus/real/README.md),
+  [benchmark](https://github.com/junjuny0227/nest-ultrafast/blob/main/bench/README.md), [Docker example](https://github.com/junjuny0227/nest-ultrafast/blob/main/examples/docker/README.md), [compat plan](https://github.com/junjuny0227/nest-ultrafast/blob/main/compat/README.md)
 
 ## FAQ
 
 **Can I run my existing `dist/main.js` with it?** No. It is not a JavaScript engine: it lowers
 the TypeScript it understands to a program of its own ([JS-interop spike](https://github.com/junjuny0227/nest-ultrafast/blob/main/docs/design/js-interop-spike.md)).
 
-**What happens to code it does not understand?** The build fails with a located `NUxxxx`
-diagnostic. It never emits a binary that silently differs.
-
-**Which versions?** Tested against NestJS 12.6.3 (and 12.6.2, since M16 12.5.0, and since
-M18 every release from 12.0.0 that changed what the subset does) with `@nestjs/platform-express`
-on Express 5.3.0 (5.2.1 below 12.2.0), TypeScript 6.0.3, class-validator 0.15.1 and
-class-transformer 0.5.1; NestJS `>=12.0.0 <13.0.0` is accepted since 0.13.0 (M18),
-`>=12.5.0 <13.0.0` in 0.10.0 to 0.12.0. CI runs on Node.js 22.24.0.
+**Which versions?** NestJS `>=12.0.0 <13.0.0` on Express 5, TypeScript 6.0.3; tested against
+NestJS 12.6.3 and every 12.x release that changed what the subset does
+([what it is compared against](https://junjuny0227.github.io/nest-ultrafast/compatibility.html#what-the-behavior-is-compared-against)). CI runs on Node.js 22.24.0.
 
 **Do I need Rust?** No. Only `--native` builds need cargo, and a checkout.
 
@@ -443,8 +367,6 @@ WSL2, where the Linux packages work, or Docker.
 **Is it faster?** On the benchmark above, the default build is ready about 13 times sooner
 and uses about 4.7 times less memory idle than Nest on Node; throughput, bounded by the
 database, is 0.85 to 1.54 times Node's.
-
-**Is this affiliated with NestJS?** No. It is an independent project (Trademarks, below).
 
 **What is the license?** Apache License 2.0. Full answers to all of these:
 [FAQ](https://junjuny0227.github.io/nest-ultrafast/index.html#faq).
