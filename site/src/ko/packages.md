@@ -429,9 +429,9 @@ export const UserResponseSchema = v.pipe(
 - **zod**(클래식 API, `import { z } from 'zod'`): `z.object()`, `z.string()`, `z.number()`, `z.boolean()`, `z.array()`, `z.enum([...])`, `z.literal()`, `.int()`, `.min(n)`, `.max(n)`, `.optional()`, `.nullable()`. zod의 영어 메시지, 코드 포인트 단위 길이, 모르는 키 제거.
 - **valibot**: `v.object()`, `v.string()`, `v.number()`, `v.pipe(schema, v.transform(arrow))`. valibot의 메시지와 받은 값을 찍는 방식, 배열을 객체로 받음.
 
-**아직 아님**(쓴 위치의 [`NU0010`](./diagnostics#nu0010)): 다른 빌더, 메서드, 액션, 사용자 메시지, `z.config()`와 valibot의 전역 설정, 코드로 만들거나 `let`에 담은 스키마, 모든 객체가 상속하는 키, async transform, 핸들러 코드가 부르는 zod나 valibot(`.parse()`, `.safeParse()`).
+**아직 아님**(쓴 위치의 [`NU0010`](./diagnostics#nu0010)): 다른 빌더(`z.coerce`와 `z.iso`의 것도), 메서드, 액션, 사용자 메시지, `z.config()`와 valibot의 전역 설정, 코드로 만들거나 `let`에 담은 스키마, `?.`, `z['string']()`, 펼친 인수, 모든 객체가 상속하는 키, async transform, 핸들러 코드가 부르는 zod나 valibot(`.parse()`, `.safeParse()`).
 
-`crates/nest-ultrafast-runtime/tests/zod.rs`와 `valibot.rs`가 생성한 값 39,600개와 36,300개로 이식을 패키지와(Nest의 메시지까지) 비교합니다. `difftest/apps/sample-35-zod-validation`(20 케이스), `sample-36-valibot-serializer`(3), `standard-schema-zod`(40), `standard-schema-valibot`(19)이 두 모드에서 @nestjs/common 12.6.3과 12.0.0, 12.4.2, 12.7.6으로 확인합니다.
+`crates/nest-ultrafast-runtime/tests/zod.rs`와 `valibot.rs`가 생성한 값 39,600개와 36,300개로 이식을 패키지와(Nest의 메시지까지) 비교합니다. `difftest/apps/sample-35-zod-validation`(20 케이스), `sample-36-valibot-serializer`(3), `standard-schema-zod`(52), `standard-schema-valibot`(22)이 두 모드에서 @nestjs/common 12.6.3과 12.0.0, 12.4.2, 12.7.6으로 확인합니다.
 
 ## hbs {#hbs}
 
@@ -448,7 +448,7 @@ app.setViewEngine('hbs');
 
 **아직 아님**(템플릿 안의 [`NU0010`](./diagnostics#nu0010)): 파셜, 애플리케이션의 헬퍼, 헬퍼 인자, <code v-pre>{{#with}}</code>, <code v-pre>{{lookup}}</code>, <code v-pre>{{log}}</code>, 블록 파라미터, `@root`, 리터럴과 하위 식, 데코레이터, raw 블록. hbs 자체의 호출(`registerPartials()`, `registerHelper()`)은 쓴 위치에서, 다른 뷰 엔진도 거부합니다([`NU0006`](./diagnostics#nu0006)).
 
-`crates/nest-ultrafast-runtime/tests/hbs.rs`가 생성한 템플릿 7,000개(각각 컨텍스트 여섯 개)와 무작위 템플릿 토큰 문자열 30,000개로 이식을 패키지와 비교하고(렌더링 38,655번), 빌드의 검사를 이식 자신의 거부와 비교합니다. `difftest/apps/sample-15-mvc`(9 케이스), `views`(31), `views-production`(7)이 두 모드에서 hbs 4.4.0과 4.1.1, 4.3.1로 확인합니다.
+`crates/nest-ultrafast-runtime/tests/hbs.rs`가 생성한 템플릿 7,000개(각각 컨텍스트 여섯 개)와 무작위 템플릿 토큰 문자열 30,000개로 이식을 패키지와 비교하고(렌더링 38,490번), 빌드의 검사를 이식 자신의 거부와 비교합니다. `difftest/apps/sample-15-mvc`(9 케이스), `views`(31), `views-production`(7), `views-extension`(11)이 두 모드에서 hbs 4.4.0과 4.1.1, 4.3.1로 확인합니다.
 
 ## 계층마다 패키지 모듈 하나 {#one-module-per-package-in-each-half}
 

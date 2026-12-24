@@ -429,9 +429,9 @@ export const UserResponseSchema = v.pipe(
 - **zod** (classic API, `import { z } from 'zod'`): `z.object()`, `z.string()`, `z.number()`, `z.boolean()`, `z.array()`, `z.enum([...])`, `z.literal()`, `.int()`, `.min(n)`, `.max(n)`, `.optional()`, `.nullable()`; zod's English messages, lengths in code points, unknown keys stripped.
 - **valibot**: `v.object()`, `v.string()`, `v.number()`, `v.pipe(schema, v.transform(arrow))`; valibot's messages and its printing of the received value; an array taken as an object.
 
-**Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): other builders, methods and actions, custom messages, `z.config()` and valibot's global settings, a schema built in code or held in a `let`, keys every object inherits, an async transform, and zod or valibot called by handler code (`.parse()`, `.safeParse()`).
+**Not yet** ([`NU0010`](./diagnostics#nu0010) where it is written): other builders (those of `z.coerce` and `z.iso` too), methods and actions, custom messages, `z.config()` and valibot's global settings, a schema built in code or held in a `let`, `?.`, `z['string']()` and spread arguments, keys every object inherits, an async transform, and zod or valibot called by handler code (`.parse()`, `.safeParse()`).
 
-`crates/nest-ultrafast-runtime/tests/zod.rs` and `valibot.rs` compare the ports with the packages on 39,600 and 36,300 generated values (with Nest's messages); `difftest/apps/sample-35-zod-validation` (20 cases), `sample-36-valibot-serializer` (3), `standard-schema-zod` (40) and `standard-schema-valibot` (19) check them in both modes, at @nestjs/common 12.6.3 and at 12.0.0, 12.4.2 and 12.7.6.
+`crates/nest-ultrafast-runtime/tests/zod.rs` and `valibot.rs` compare the ports with the packages on 39,600 and 36,300 generated values (with Nest's messages); `difftest/apps/sample-35-zod-validation` (20 cases), `sample-36-valibot-serializer` (3), `standard-schema-zod` (52) and `standard-schema-valibot` (22) check them in both modes, at @nestjs/common 12.6.3 and at 12.0.0, 12.4.2 and 12.7.6.
 
 ## hbs {#hbs}
 
@@ -448,7 +448,7 @@ app.setViewEngine('hbs');
 
 **Not yet** ([`NU0010`](./diagnostics#nu0010) in the template): partials, helpers of the application, helper arguments, <code v-pre>{{#with}}</code>, <code v-pre>{{lookup}}</code>, <code v-pre>{{log}}</code>, block parameters, `@root`, literals and subexpressions, decorators and raw blocks. Calls of hbs itself (`registerPartials()`, `registerHelper()`) are refused where they are written, and so are other view engines ([`NU0006`](./diagnostics#nu0006)).
 
-`crates/nest-ultrafast-runtime/tests/hbs.rs` compares the port with the package on 7,000 generated templates with six contexts each and 30,000 strings of random template tokens (38,655 renderings), and the build's check with the port's own refusals; `difftest/apps/sample-15-mvc` (9 cases), `views` (31) and `views-production` (7) check it in both modes, with hbs 4.4.0 and with 4.1.1 and 4.3.1.
+`crates/nest-ultrafast-runtime/tests/hbs.rs` compares the port with the package on 7,000 generated templates with six contexts each and 30,000 strings of random template tokens (38,490 renderings), and the build's check with the port's own refusals; `difftest/apps/sample-15-mvc` (9 cases), `views` (31), `views-production` (7) and `views-extension` (11) check it in both modes, with hbs 4.4.0 and with 4.1.1 and 4.3.1.
 
 ## One module per package, in each half
 
