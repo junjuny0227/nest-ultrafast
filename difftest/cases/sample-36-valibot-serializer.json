@@ -1,0 +1,17 @@
+[
+ {
+  "name": "the user, serialized: password dropped, fullName and role name",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "again",
+  "method": "GET",
+  "path": "/"
+ },
+ {
+  "name": "an unknown route",
+  "method": "GET",
+  "path": "/nope"
+ }
+]

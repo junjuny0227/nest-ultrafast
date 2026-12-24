@@ -1,0 +1,298 @@
+[
+ {
+  "name": "items: a valid item, unknown keys stripped",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"0\":\"zero\",\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null,\"extra\":1,\"tags\":[\"x\"],\"nested\":{\"id\":1,\"note\":null,\"more\":2},\"version\":2}"
+ },
+ {
+  "name": "items: every issue, 422 (controller pipe)",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"a\",\"price\":-1,\"kind\":\"c\",\"flag\":\"no\",\"tags\":[],\"version\":3,\"nested\":{\"id\":0.5,\"note\":\"long\"}}"
+ },
+ {
+  "name": "items: too long strings and arrays, numbers over max",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"abcdef\",\"price\":100.5,\"kind\":\"b\",\"flag\":true,\"tags\":[\"a\",\"\",\"c\"]}"
+ },
+ {
+  "name": "items: astral characters count once",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"😀😀😀😀😀\",\"price\":10,\"kind\":\"a\",\"flag\":null}"
+ },
+ {
+  "name": "items: astral characters, six of them",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"😀😀😀😀😀😀\",\"price\":10,\"kind\":\"a\",\"flag\":null}"
+ },
+ {
+  "name": "items: an empty body",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "items: an array body",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[{\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null}]"
+ },
+ {
+  "name": "items: nested not an object",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null,\"nested\":[1]}"
+ },
+ {
+  "name": "items: NaN-like and huge numbers",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"ab\",\"price\":1e400,\"kind\":\"a\",\"flag\":false}"
+ },
+ {
+  "name": "items: null instead of objects",
+  "method": "POST",
+  "path": "/items",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null,\"nested\":null,\"tags\":null}"
+ },
+ {
+  "name": "many: the list key",
+  "method": "POST",
+  "path": "/items/many",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"list\":[{\"n\":1},{\"n\":\"2\"},{},{\"n\":3},{\"n\":4}]}"
+ },
+ {
+  "name": "many: valid",
+  "method": "POST",
+  "path": "/items/many",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"list\":[{\"n\":1,\"x\":2}]}"
+ },
+ {
+  "name": "many: no list",
+  "method": "POST",
+  "path": "/items/many",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "one: param and query valid",
+  "method": "GET",
+  "path": "/items/abcd?q=x&page=1&other=3"
+ },
+ {
+  "name": "one: param too short, query missing q",
+  "method": "GET",
+  "path": "/items/ab"
+ },
+ {
+  "name": "one: query page too long",
+  "method": "GET",
+  "path": "/items/abcd?q=&page=123"
+ },
+ {
+  "name": "one: param too short, valid query",
+  "method": "GET",
+  "path": "/items/ab?q=x"
+ },
+ {
+  "name": "one: param too long",
+  "method": "GET",
+  "path": "/items/abcdefg?q=x"
+ },
+ {
+  "name": "one: repeated query keys make arrays",
+  "method": "GET",
+  "path": "/items/abcd?q=a&q=b"
+ },
+ {
+  "name": "plain: class pipe, valid",
+  "method": "POST",
+  "path": "/plain",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null,\"z\":1}"
+ },
+ {
+  "name": "plain: class pipe, 400 with every issue",
+  "method": "POST",
+  "path": "/plain",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":5}"
+ },
+ {
+  "name": "plain raw: transform false keeps unknown keys",
+  "method": "POST",
+  "path": "/plain/raw",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"abc\",\"price\":10,\"kind\":\"a\",\"flag\":null,\"z\":1,\"nested\":{\"id\":3,\"note\":\"a\",\"q\":1}}"
+ },
+ {
+  "name": "plain raw: invalid still 400",
+  "method": "POST",
+  "path": "/plain/raw",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"abc\",\"price\":\"x\",\"kind\":\"a\",\"flag\":null}"
+ },
+ {
+  "name": "cut: messages cut after 30 characters, 409",
+  "method": "POST",
+  "path": "/plain/cut",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[{},{},{},{},{}]"
+ },
+ {
+  "name": "cut: one message",
+  "method": "POST",
+  "path": "/plain/cut",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[{\"n\":\"a\"}]"
+ },
+ {
+  "name": "cut: three issues, cut after the first",
+  "method": "POST",
+  "path": "/plain/cut",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[{},{\"n\":\"x\"},{}]"
+ },
+ {
+  "name": "all: every issue",
+  "method": "POST",
+  "path": "/plain/all",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[{},{\"n\":\"x\"},{}]"
+ },
+ {
+  "name": "zero: maxErrorMessagesLength 0",
+  "method": "POST",
+  "path": "/plain/zero",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "all: Infinity",
+  "method": "POST",
+  "path": "/plain/all",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[{},{},{},{},{}]"
+ },
+ {
+  "name": "none: no pipe, the body as it came",
+  "method": "POST",
+  "path": "/plain/none",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"anything\":[1,2]}"
+ },
+ {
+  "name": "out: one row, secret dropped",
+  "method": "GET",
+  "path": "/out/one"
+ },
+ {
+  "name": "out: a list item by item",
+  "method": "GET",
+  "path": "/out/list"
+ },
+ {
+  "name": "out: the handler schema wins",
+  "method": "GET",
+  "path": "/out/short"
+ },
+ {
+  "name": "out: a failed serialization is a 500",
+  "method": "GET",
+  "path": "/out/bad"
+ },
+ {
+  "name": "out: a failing item fails the list",
+  "method": "GET",
+  "path": "/out/bad-item"
+ },
+ {
+  "name": "out: a string passes",
+  "method": "GET",
+  "path": "/out/text"
+ },
+ {
+  "name": "out: null passes",
+  "method": "GET",
+  "path": "/out/null"
+ },
+ {
+  "name": "out: an empty list",
+  "method": "GET",
+  "path": "/out/empty-list"
+ },
+ {
+  "name": "out: null and 0 items pass",
+  "method": "GET",
+  "path": "/out/nulls"
+ },
+ {
+  "name": "out: an async handler",
+  "method": "GET",
+  "path": "/out/async/7"
+ }
+]

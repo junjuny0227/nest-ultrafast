@@ -1,0 +1,26 @@
+{
+  "name": "sample-36-valibot-serializer-app",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The official nestjs/nest sample 36-valibot-serializer (sample/36-valibot-serializer at Nest 12.6.2: ESM, `@UseInterceptors(StandardSchemaSerializerInterceptor)` on the controller and `@SerializeOptions({ schema: UserResponseSchema })` on its handler, a `v.pipe(v.object(...), v.transform(input => ...))` schema). src/ and tsconfig.build.json are the sample's; the changes are `app.listen(process.env.PORT ?? 3000)` for the harness's port and `node` in tsconfig.json's `types`. @types/node is the workspace's 24.x; vitest is here because tsconfig.json names its types.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "nest build",
+    "start:prod": "node dist/main"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.1",
+    "valibot": "1.5.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "typescript": "6.0.3",
+    "vitest": "4.1.12"
+  }
+}

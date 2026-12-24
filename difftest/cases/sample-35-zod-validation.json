@@ -1,0 +1,166 @@
+[
+ {
+  "name": "no cats yet",
+  "method": "GET",
+  "path": "/cats"
+ },
+ {
+  "name": "a valid cat: 201 with an empty body",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"Tom\",\"age\":3,\"breed\":\"tabby\"}"
+ },
+ {
+  "name": "the cat was stored",
+  "method": "GET",
+  "path": "/cats"
+ },
+ {
+  "name": "extra keys are stripped before the service sees them",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"Kit\",\"age\":1,\"breed\":\"x\",\"color\":\"red\",\"__proto__x\":1}"
+ },
+ {
+  "name": "only the schema keys were stored",
+  "method": "GET",
+  "path": "/cats"
+ },
+ {
+  "name": "an empty object: every key reported",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{}"
+ },
+ {
+  "name": "wrong types: received number, string, boolean",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":1,\"age\":\"3\",\"breed\":true}"
+ },
+ {
+  "name": "age not an int",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"a\",\"age\":1.5,\"breed\":\"b\"}"
+ },
+ {
+  "name": "age beyond the safe integers",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"a\",\"age\":1152921504606847000,\"breed\":\"b\"}"
+ },
+ {
+  "name": "null values",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":null,\"age\":null,\"breed\":null}"
+ },
+ {
+  "name": "an array body: expected object, received array",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "[1,2]"
+ },
+ {
+  "name": "a string body",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "\"cat\""
+ },
+ {
+  "name": "a number body",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "42"
+ },
+ {
+  "name": "null body",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "null"
+ },
+ {
+  "name": "no body at all",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": ""
+ },
+ {
+  "name": "a urlencoded body: strings",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/x-www-form-urlencoded"
+  },
+  "body": "name=Tom&age=3&breed=x"
+ },
+ {
+  "name": "nested __proto__ key stripped before validating",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"a\",\"age\":2,\"breed\":\"b\",\"__proto__\":{\"x\":1}}"
+ },
+ {
+  "name": "a constructor key",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"a\",\"age\":2,\"breed\":\"b\",\"constructor\":{\"prototype\":1}}"
+ },
+ {
+  "name": "astral and quote characters in strings",
+  "method": "POST",
+  "path": "/cats",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"name\":\"😀\\\"\\\\\",\"age\":0,\"breed\":\"\"}"
+ },
+ {
+  "name": "all stored cats",
+  "method": "GET",
+  "path": "/cats"
+ }
+]
