@@ -1179,7 +1179,7 @@ mod tests {
     fn each_release_switch_reaches_the_runtime() {
         let latest = serde_json::to_value(lir::Releases::LATEST).unwrap();
         let names: Vec<&String> = latest.as_object().unwrap().keys().collect();
-        assert_eq!(names.len(), 20, "{names:?}");
+        assert_eq!(names.len(), 21, "{names:?}");
         assert_eq!(
             releases(&lir::Releases::LATEST),
             nest_ultrafast_runtime::releases::Releases::LATEST
@@ -1203,7 +1203,7 @@ mod tests {
         }
         seen.sort();
         seen.dedup();
-        assert_eq!(seen.len(), 20);
+        assert_eq!(seen.len(), 21);
     }
 
     fn source() -> lir::Source {
