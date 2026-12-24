@@ -294,5 +294,73 @@
   "name": "out: an async handler",
   "method": "GET",
   "path": "/out/async/7"
+ },
+ {
+  "name": "out: a Date has none of the keys: 500",
+  "method": "GET",
+  "path": "/out/date"
+ },
+ {
+  "name": "out: and the next request is answered",
+  "method": "GET",
+  "path": "/out/one"
+ },
+ {
+  "name": "out: a Set in a list",
+  "method": "GET",
+  "path": "/out/set"
+ },
+ {
+  "name": "out: a URL where the schema wants a number: 500",
+  "method": "GET",
+  "path": "/out/url"
+ },
+ {
+  "name": "out: a Buffer: 500",
+  "method": "GET",
+  "path": "/out/buffer"
+ },
+ {
+  "name": "out: a Date and a Map under an object schema",
+  "method": "GET",
+  "path": "/out/sized"
+ },
+ {
+  "name": "out: the size of a Map, but no `at`",
+  "method": "GET",
+  "path": "/out/map"
+ },
+ {
+  "name": "cycle: an object that contains itself: 500",
+  "method": "GET",
+  "path": "/plain/cycle"
+ },
+ {
+  "name": "cycle: through a list: 500",
+  "method": "GET",
+  "path": "/plain/cycle/deep"
+ },
+ {
+  "name": "cycle: and the next request is answered",
+  "method": "GET",
+  "path": "/out/list"
+ },
+ {
+  "name": "ranked: an astral key, the values of the enum in order, once",
+  "method": "POST",
+  "path": "/plain/ranked",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"😀\":\"x\"}"
+ },
+ {
+  "name": "ranked: valid",
+  "method": "POST",
+  "path": "/plain/ranked",
+  "headers": {
+   "content-type": "application/json"
+  },
+  "body": "{\"😀\":\"b\"}"
  }
 ]

@@ -145,5 +145,20 @@
   "name": "query: missing",
   "method": "GET",
   "path": "/users/query"
+ },
+ {
+  "name": "dates: a Date has none of the keys: 500",
+  "method": "GET",
+  "path": "/users/dates"
+ },
+ {
+  "name": "role-map: a Map under an object schema: 500",
+  "method": "GET",
+  "path": "/users/role-map"
+ },
+ {
+  "name": "and the next request is answered",
+  "method": "GET",
+  "path": "/users"
  }
 ]

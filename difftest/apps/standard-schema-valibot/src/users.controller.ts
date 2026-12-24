@@ -31,6 +31,18 @@ export class UsersController {
     return { ok: 'no' };
   }
 
+  @Get('dates')
+  @SerializeOptions({ schema: User })
+  dates() {
+    return [new Date(0)];
+  }
+
+  @Get('role-map')
+  @SerializeOptions({ schema: User })
+  roleMap() {
+    return { ...users[0], role: new Map([['id', 1]]) };
+  }
+
   @Post()
   @SerializeOptions({ schema: UserOut })
   create(@Body({ schema: User }) user: unknown) {

@@ -23,4 +23,10 @@ export const Many = z.array(z.object({ n: z.number() })).max(3);
 
 export const Out = z.object({ id: z.number(), name: z.string() });
 
+// zod keeps an enum's values as an object's keys: `1|2|b|a`, once each.
+export const Ranked = z.object({ '\u{1F600}': z.enum(['2', 'b', '1', 'a', 'b']) });
+
+// Values of built-in classes: `size` is a Map's, `name` is no Date's.
+export const Sized = z.object({ size: z.number(), at: z.object({ name: z.string().optional() }) });
+
 export const Short = z.object({ id: z.number() });

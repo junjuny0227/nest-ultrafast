@@ -1,5 +1,5 @@
-import { Body, Controller, HttpStatus, Post, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
-import { Item, Many } from './schemas.js';
+import { Body, Controller, Get, HttpStatus, Post, StandardSchemaValidationPipe, UsePipes } from '@nestjs/common';
+import { Item, Many, Ranked } from './schemas.js';
 
 @Controller('plain')
 export class PlainController {
@@ -39,5 +39,26 @@ export class PlainController {
   @Post('none')
   none(@Body({ schema: Item }) item: unknown) {
     return item;
+  }
+
+  @Post('ranked')
+  @UsePipes(StandardSchemaValidationPipe)
+  ranked(@Body({ schema: Ranked }) item: unknown) {
+    return item;
+  }
+
+  // JSON of an object that contains itself: a 500, and the next request is answered.
+  @Get('cycle')
+  cycle() {
+    const node: { id: number; children: unknown[]; self?: unknown } = { id: 1, children: [] };
+    node.self = node;
+    return node;
+  }
+
+  @Get('cycle/deep')
+  deepCycle() {
+    const node: { id: number; children: unknown[] } = { id: 1, children: [] };
+    node.children.push({ parent: node });
+    return [node];
   }
 }

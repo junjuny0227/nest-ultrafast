@@ -413,6 +413,8 @@ function requestOne(port, testCase) {
       res.on('end', () => resolve({ status: res.statusCode, headers: normalizeHeaders(res.rawHeaders), body: Buffer.concat(chunks), window: [sentAt, Date.now()] }));
     });
     req.on('error', reject);
+    // A server that hangs is a failure, not a run that never ends.
+    req.setTimeout(60_000, () => req.destroy(new Error(`no answer to ${method ?? 'GET'} ${target} in 60 s`)));
     req.end(body);
   });
 }

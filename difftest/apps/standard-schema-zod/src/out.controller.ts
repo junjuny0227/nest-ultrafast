@@ -1,6 +1,6 @@
 import { Controller, Get, Param, SerializeOptions, UseInterceptors } from '@nestjs/common';
 import { StandardSchemaSerializerInterceptor } from '@nestjs/common';
-import { Out, Short } from './schemas.js';
+import { Out, Short, Sized } from './schemas.js';
 
 const rows = [
   { id: 1, name: 'one', secret: 'x' },
@@ -56,6 +56,39 @@ export class OutController {
   @Get('nulls')
   nulls() {
     return [null, rows[1], 0];
+  }
+
+  // Objects of built-in classes, which have none of the schema's keys.
+  @Get('date')
+  date() {
+    return new Date(0);
+  }
+
+  @Get('set')
+  set() {
+    return [new Set([1])];
+  }
+
+  @Get('url')
+  url() {
+    return { id: new URL('http://localhost/x'), name: 'a URL' };
+  }
+
+  @Get('buffer')
+  buffer() {
+    return Buffer.from('abc');
+  }
+
+  @Get('sized')
+  @SerializeOptions({ schema: Sized })
+  sized() {
+    return [{ size: 1, at: new Date(0) }, { size: 2, at: new Map([['name', 'x']]) }];
+  }
+
+  @Get('map')
+  @SerializeOptions({ schema: Sized })
+  map() {
+    return new Map([['a', 1]]);
   }
 
   @Get('async/:id')
