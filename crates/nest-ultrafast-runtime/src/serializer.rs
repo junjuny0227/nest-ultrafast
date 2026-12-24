@@ -91,7 +91,7 @@ fn transform(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Thrown> 
         stack::check()?;
         ancestors.push(address);
     }
-    let result = transform_value(value, ancestors);
+    let result = stack::room(|| transform_value(value, ancestors));
     if address.is_some() {
         ancestors.pop();
     }

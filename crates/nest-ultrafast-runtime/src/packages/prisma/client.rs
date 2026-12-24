@@ -1059,7 +1059,7 @@ fn argument_at(value: &Value, depth: usize) -> Result<J, Thrown> {
                     Value::Undefined => Err(refuse(
                         "`undefined` in a list in Prisma query arguments (Prisma's validation error text is not reproduced)",
                     )),
-                    item => argument_at(item, depth + 1),
+                    item => crate::stack::room(|| argument_at(item, depth + 1)),
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .map(J::Array)
@@ -1093,7 +1093,10 @@ fn argument_at(value: &Value, depth: usize) -> Result<J, Thrown> {
             let mut out = Map::new();
             for (key, value) in &entries {
                 if !matches!(value, Value::Undefined) {
-                    out.insert(key.clone(), argument_at(value, depth + 1)?);
+                    out.insert(
+                        key.clone(),
+                        crate::stack::room(|| argument_at(value, depth + 1))?,
+                    );
                 }
             }
             Ok(J::Object(out))

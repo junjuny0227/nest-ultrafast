@@ -389,7 +389,7 @@ pub fn async_fn(body: impl Future<Output = Settled> + Send + 'static) -> Value {
         body: Mutex::new(Some(Box::pin(body))),
         promise: Arc::clone(&promise),
     });
-    task.step();
+    crate::stack::room(|| task.step());
     Value::Promise(promise)
 }
 

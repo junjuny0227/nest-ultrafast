@@ -3,19 +3,23 @@
 //! Rust would end the process.
 //!
 //! What only walks a value (reading JSON, writing it, freeing it) does not recurse at all.
-//! The check is for what does: application functions that call themselves, conversions of
-//! nested arrays to strings, class-transformer's walk, ... The threads that run JavaScript
-//! get [`SIZE`] bytes: in every recursion measured, more levels than V8's stack takes
-//! once its code is compiled, so the binary throws where Node has already thrown.
+//! This is for what does: application functions that call themselves, conversions of
+//! nested arrays to strings, class-transformer's walk, ... Near the end of the thread's
+//! stack [`room`] continues on a segment of [`SEGMENT`] bytes: with it, every recursion
+//! measured has more levels than V8's stack takes once its code is compiled, so the
+//! binary throws where Node has already thrown. The segment is given back afterwards;
+//! as a part of every thread's stack, its memory would stay in use on each.
 
 use std::cell::Cell;
 
 use crate::exception::Thrown;
 
-/// The stack of the threads that run JavaScript. Memory a thread does not touch is only
-/// reserved. (The engine takes 9 KiB for a method that calls itself in a `map()`
-/// callback, which Node 26 was seen to take 13,300 levels of.)
-pub const SIZE: usize = 160 << 20;
+/// The stack of the threads that run JavaScript.
+pub const SIZE: usize = 8 << 20;
+
+/// What a deep recursion continues on. (The engine takes 9 KiB for a method that calls
+/// itself in a `map()` callback, which Node 26 was seen to take 13,300 levels of.)
+const SEGMENT: usize = 128 << 20;
 
 /// How deep the runtime's own recursive walks of a value go (`String()` of an array,
 /// `flat()`, class-transformer, ...): more than V8's stack took in any of them with Node
@@ -26,9 +30,14 @@ pub const LEVELS: usize = 10_000;
 /// that runs without checking.
 const RESERVE: usize = 1 << 20;
 
+/// How much more than [`RESERVE`] is free where [`room`] goes on to a segment.
+const MARGIN: usize = 512 << 10;
+
 thread_local! {
     /// The lowest address code may recurse to; 0 until the thread asks.
     static LIMIT: Cell<usize> = const { Cell::new(0) };
+    /// Whether the thread runs on a segment.
+    static ON_SEGMENT: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Roughly the stack pointer. Stacks grow down on every supported platform.
@@ -58,17 +67,43 @@ pub fn overflow() -> Thrown {
     Thrown::exact_error("RangeError: Maximum call stack size exceeded")
 }
 
-/// Whether the thread's stack has no room for another level.
-pub fn full() -> bool {
+fn limit() -> usize {
     LIMIT.with(|limit| {
         if limit.get() == 0 {
             limit.set(unsized_limit());
         }
-        here() < limit.get()
+        limit.get()
     })
 }
 
-/// To be called at each level of a recursion whose depth the input decides.
+/// Whether the thread's stack has no room for another level.
+pub fn full() -> bool {
+    here() < limit()
+}
+
+/// Runs `f`, a level of a recursion that looks at the stack itself ([`check`]), on a
+/// segment when the thread's own stack ends soon.
+pub fn room<T>(f: impl FnOnce() -> T) -> T {
+    if here() >= limit() + MARGIN || ON_SEGMENT.get() {
+        return f();
+    }
+    /// Puts the thread's own limit back, after a panic too.
+    struct Back(usize);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            LIMIT.set(self.0);
+            ON_SEGMENT.set(false);
+        }
+    }
+    let _back = Back(limit());
+    ON_SEGMENT.set(true);
+    stacker::grow(SEGMENT, || {
+        LIMIT.set(here().saturating_sub(SEGMENT - RESERVE));
+        f()
+    })
+}
+
+/// To be called at each level of a recursion whose depth the input decides, in [`room`].
 pub fn check() -> Result<(), Thrown> {
     if full() { Err(overflow()) } else { Ok(()) }
 }

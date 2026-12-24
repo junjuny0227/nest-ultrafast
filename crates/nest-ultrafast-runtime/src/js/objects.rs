@@ -248,7 +248,7 @@ impl Writer<'_, '_> {
                     let item = items.borrow().get(k).cloned().unwrap_or(Value::Undefined);
                     let item = self.resolve(&JsString::from(k.to_string().as_str()), item)?;
                     self.separate(k == 0)?;
-                    self.write(&item)?;
+                    crate::stack::room(|| self.write(&item))?;
                 }
                 self.leave(len == 0, "]")?;
             }
@@ -341,7 +341,7 @@ impl Writer<'_, '_> {
             json::quote(&key, &mut self.out);
             self.out
                 .push_str(if self.gap.is_empty() { ":" } else { ": " });
-            self.write(&item)?;
+            crate::stack::room(|| self.write(&item))?;
         }
         self.leave(empty, "}")
     }

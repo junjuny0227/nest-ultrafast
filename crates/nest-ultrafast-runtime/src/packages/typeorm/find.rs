@@ -365,7 +365,7 @@ impl Where<'_> {
             let items = items.borrow().clone();
             let mut parts = Vec::new();
             for item in items {
-                let condition = self.build(&item)?;
+                let condition = crate::stack::room(|| self.build(&item))?;
                 if !condition.is_empty() {
                     parts.push(format!("({condition})"));
                 }

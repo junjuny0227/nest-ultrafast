@@ -252,15 +252,21 @@ impl Functions<'_> {
     /// call itself, as deep as a request's value nests: it looks at the stack first.
     fn body(&self, id: lir::FuncId, indent: usize) -> Result<Vec<String>, String> {
         let pad = " ".repeat(indent);
-        let check = self
-            .calls(id)
-            .then(|| "nest_ultrafast_runtime::stack::check()?;".to_owned());
+        let calls = self.calls(id);
+        // (`js::async_fn` finds the room for an async one.)
+        let grows = calls && !self.function(id).is_async;
+        let open =
+            grows.then(|| "return nest_ultrafast_runtime::stack::room(|| -> Outcome {".to_owned());
+        let check = calls.then(|| "nest_ultrafast_runtime::stack::check()?;".to_owned());
+        let close = grows.then(|| "});".to_owned());
         let body = Printer::new(&self.cx, self.function(id))
             .body()
             .map_err(|error| format!("`{}`: {error}", self.function(id).name))?;
-        Ok(check
+        Ok(open
             .into_iter()
+            .chain(check)
             .chain(body)
+            .chain(close)
             .map(|l| format!("{pad}{l}"))
             .collect())
     }

@@ -336,7 +336,9 @@ fn flatten(items: &Items, depth: f64, out: &mut Vec<Value>, level: usize) -> Res
     let snapshot: Vec<Value> = items.borrow().clone();
     for item in snapshot {
         match &item {
-            Value::Array(inner) if depth > 0.0 => flatten(inner, depth - 1.0, out, level + 1)?,
+            Value::Array(inner) if depth > 0.0 => {
+                crate::stack::room(|| flatten(inner, depth - 1.0, out, level + 1))?;
+            }
             _ => out.push(item),
         }
     }

@@ -213,9 +213,11 @@ impl AppController {
     /// `AppController.onModuleInit()` (src/app.controller.ts:6)
     fn on_module_init(self: &Arc<Self>) -> Outcome {
         let this = self;
+        return nest_ultrafast_runtime::stack::room(|| -> Outcome {
         nest_ultrafast_runtime::stack::check()?;
         let _ = this.d0.create(Value::object(vec![("name", Value::str("Tom"))]))?;
         Ok(Value::Undefined)
+        });
     }
 }
 

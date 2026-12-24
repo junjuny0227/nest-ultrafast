@@ -437,7 +437,7 @@ fn array_string(value: &Value) -> Result<String, Thrown> {
         if item.is_nullish() {
             out.push_str("NULL");
         } else if matches!(item, Value::Array(_)) {
-            out.push_str(&array_string(item)?);
+            out.push_str(&crate::stack::room(|| array_string(item))?);
         } else if let Some(bytes) = node::bytes_of(item) {
             out.push_str("\\\\x");
             for b in bytes {

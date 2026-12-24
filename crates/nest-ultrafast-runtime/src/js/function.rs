@@ -37,8 +37,10 @@ impl Function {
 
     /// Calls it with `args` (`this` is `undefined`: an arrow function has its own).
     pub fn call(&self, args: Vec<Value>) -> Outcome {
-        crate::stack::check()?;
-        (self.0)(args)
+        crate::stack::room(|| {
+            crate::stack::check()?;
+            (self.0)(args)
+        })
     }
 }
 

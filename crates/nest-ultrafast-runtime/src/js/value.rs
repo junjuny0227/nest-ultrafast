@@ -939,7 +939,7 @@ pub(crate) fn join_array(
     }
     let snapshot: Vec<Value> = items.borrow().clone();
     JOINING.with(|joining| joining.borrow_mut().push(address));
-    let joined = join(&snapshot, separator);
+    let joined = crate::stack::room(|| join(&snapshot, separator));
     JOINING.with(|joining| joining.borrow_mut().pop());
     joined
 }
