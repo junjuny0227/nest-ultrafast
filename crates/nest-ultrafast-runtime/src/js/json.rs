@@ -1,26 +1,155 @@
 //! `JSON.stringify` and `JSON.parse` with V8's exact output and error messages.
 
+use std::collections::HashSet;
+
 use super::{JsString, Object, TypeError, Value, number};
 
 /// `JSON.stringify(value)`; `Ok(None)` is `undefined` (nothing to serialize). A value
 /// that contains itself is V8's `TypeError` (only its first line: the rest names the
 /// path, which only ever reaches a log).
+///
+/// Nothing recurses, as in V8's own fast path (Node 26): a request decides how deep a
+/// value nests, and an answer that echoes it must not end the process.
 pub fn stringify(value: &Value) -> Result<Option<JsString>, TypeError> {
     let mut out = JsString::new();
-    let mut stack = Vec::new();
-    Ok(write_value(value, &mut out, &mut stack)?.then_some(out))
+    let mut open = Vec::new();
+    let mut ancestors = Ancestors::default();
+    if !write(value, &mut out, &mut open, &mut ancestors)? {
+        return Ok(None);
+    }
+    while let Some(parent) = open.last_mut() {
+        let Some(child) = parent.write_leaves(&mut out) else {
+            ancestors.pop();
+            open.pop();
+            continue;
+        };
+        let in_array = matches!(parent.value, Value::Array(_));
+        if !write(&child, &mut out, &mut open, &mut ancestors)? && in_array {
+            out.push_str("null");
+        }
+    }
+    Ok(Some(out))
 }
 
-fn write_value(
+/// The arrays and objects around the one being written, by address.
+#[derive(Default)]
+pub(crate) struct Ancestors {
+    path: Vec<usize>,
+    /// The same, once there are more than a look through `path` is quick for.
+    set: HashSet<usize>,
+}
+
+impl Ancestors {
+    const FEW: usize = 32;
+
+    pub(crate) fn contains(&self, address: usize) -> bool {
+        if self.path.len() <= Self::FEW {
+            self.path.contains(&address)
+        } else {
+            self.set.contains(&address)
+        }
+    }
+
+    pub(crate) fn push(&mut self, address: usize) {
+        self.path.push(address);
+        if self.path.len() == Self::FEW + 1 {
+            self.set = self.path.iter().copied().collect();
+        } else if self.path.len() > Self::FEW {
+            self.set.insert(address);
+        }
+    }
+
+    pub(crate) fn pop(&mut self) {
+        if let Some(address) = self.path.pop()
+            && self.path.len() > Self::FEW
+        {
+            self.set.remove(&address);
+        }
+    }
+}
+
+/// An array or object whose `[` or `{` is written.
+struct Open {
+    value: Value,
+    /// Its next item or property.
+    next: usize,
+    /// Whether a property is written (an object leaves out the `undefined` ones).
+    any: bool,
+}
+
+impl Open {
+    /// Writes on up to the next array or object in it, which is returned; `None` when it
+    /// is written whole, its bracket too.
+    fn write_leaves(&mut self, out: &mut JsString) -> Option<Value> {
+        match &self.value {
+            Value::Array(items) => {
+                let items = items.borrow();
+                while let Some(item) = items.get(self.next) {
+                    if self.next > 0 {
+                        out.push_str(",");
+                    }
+                    self.next += 1;
+                    if item.is_object() {
+                        return Some(item.clone());
+                    }
+                    if !write_leaf(item, out) {
+                        out.push_str("null");
+                    }
+                }
+                out.push_str("]");
+            }
+            Value::Object(object) => {
+                let object = object.borrow();
+                for (key, item) in object.entries_from(self.next) {
+                    self.next += 1;
+                    if matches!(item, Value::Undefined) {
+                        continue;
+                    }
+                    if self.any {
+                        out.push_str(",");
+                    }
+                    self.any = true;
+                    quote(key, out);
+                    out.push_str(":");
+                    if item.is_object() {
+                        return Some(item.clone());
+                    }
+                    write_leaf(item, out);
+                }
+                out.push_str("}");
+            }
+            _ => {}
+        }
+        None
+    }
+}
+
+/// Writes a primitive value; false for `undefined`, which is nothing in JSON.
+fn write_leaf(value: &Value, out: &mut JsString) -> bool {
+    match value {
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) if n.is_finite() => out.push_str(&number::to_string(*n)),
+        Value::Number(_) => out.push_str("null"),
+        Value::String(s) => quote(s, out),
+        _ => return false,
+    }
+    true
+}
+
+/// Writes `value`, of an array or object only the opening bracket: it is then the last of
+/// `open`. False for `undefined`.
+fn write(
     value: &Value,
     out: &mut JsString,
-    stack: &mut Vec<usize>,
+    open: &mut Vec<Open>,
+    ancestors: &mut Ancestors,
 ) -> Result<bool, TypeError> {
-    // An object further up is borrowed by `write_inner`: found here, before anything
-    // below borrows it again and waits for ever. (What `toJSON()` replaces is never on
-    // the stack.)
-    let address = value.address();
-    if address.is_some_and(|address| stack.contains(&address)) {
+    let Some(address) = value.address() else {
+        return Ok(write_leaf(value, out));
+    };
+    // (What `toJSON()` replaces is never an ancestor.)
+    if ancestors.contains(address) {
         return Err(TypeError(
             "Converting circular structure to JSON".to_owned(),
         ));
@@ -56,65 +185,27 @@ fn write_value(
             }
         };
         match json {
-            Some(Ok(json)) => return write_value(&json, out, stack),
+            // A plain object, a string or `null`: written as it is.
+            Some(Ok(json)) => return write(&json, out, open, ancestors),
             Some(Err(refused)) => return Err(TypeError::refusal(&refused)),
             None => {}
         }
     }
-    if let Some(address) = address {
-        stack.push(address);
-    }
-    let written = write_inner(value, out, stack);
-    if address.is_some() {
-        stack.pop();
-    }
-    written
-}
-
-fn write_inner(
-    value: &Value,
-    out: &mut JsString,
-    stack: &mut Vec<usize>,
-) -> Result<bool, TypeError> {
     match value {
-        Value::Undefined => return Ok(false),
-        Value::Null => out.push_str("null"),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Number(n) if n.is_finite() => out.push_str(&number::to_string(*n)),
-        Value::Number(_) => out.push_str("null"),
-        Value::String(s) => quote(s, out),
-        Value::Array(items) => {
-            out.push_str("[");
-            for (i, item) in items.borrow().iter().enumerate() {
-                if i > 0 {
-                    out.push_str(",");
-                }
-                if !write_value(item, out, stack)? {
-                    out.push_str("null");
-                }
-            }
-            out.push_str("]");
-        }
-        Value::Object(object) => {
-            out.push_str("{");
-            let mut first = true;
-            for (key, item) in object.borrow().entries() {
-                if matches!(item, Value::Undefined) {
-                    continue;
-                }
-                if !first {
-                    out.push_str(",");
-                }
-                first = false;
-                quote(key, out);
-                out.push_str(":");
-                write_value(item, out, stack)?;
-            }
-            out.push_str("}");
-        }
+        Value::Array(_) => out.push_str("["),
+        Value::Object(_) => out.push_str("{"),
         // No own enumerable properties.
-        Value::Promise(_) | Value::Observable(_) => out.push_str("{}"),
+        _ => {
+            out.push_str("{}");
+            return Ok(true);
+        }
     }
+    ancestors.push(address);
+    open.push(Open {
+        value: value.clone(),
+        next: 0,
+        any: false,
+    });
     Ok(true)
 }
 
@@ -160,6 +251,12 @@ pub fn parse(text: &JsString) -> Result<Value, JsString> {
         return Err(parser.error_at(Message::NonWhitespaceAfterJson));
     }
     Ok(value)
+}
+
+/// An array or object read in part, an object with the key its next value is for.
+enum Partial {
+    Array(Vec<Value>),
+    Object(Object, JsString),
 }
 
 struct Parser<'a> {
@@ -316,20 +413,103 @@ impl Parser<'_> {
         out
     }
 
+    /// One value, without recursion: a request decides how deep it nests, and V8 reads any
+    /// depth.
     fn value(&mut self) -> Result<Value, JsString> {
-        let Some(c) = self.peek() else {
-            return Err(self.unexpected());
-        };
-        match c {
-            0x7B => self.object(),
-            0x5B => self.array(),
-            0x22 => self.string().map(Value::String),
-            0x2D | 0x30..=0x39 => self.number(),
-            0x74 => self.literal("true", Value::Bool(true)),
-            0x66 => self.literal("false", Value::Bool(false)),
-            0x6E => self.literal("null", Value::Null),
-            _ => Err(self.unexpected()),
+        let mut open: Vec<Partial> = Vec::new();
+        loop {
+            let Some(c) = self.peek() else {
+                return Err(self.unexpected());
+            };
+            let mut value = match c {
+                0x7B => {
+                    self.pos += 1; // {
+                    self.skip_whitespace();
+                    if self.peek() == Some(unit('}')) {
+                        self.pos += 1;
+                        Value::from_object(Object::new())
+                    } else {
+                        let key = self.key(true)?;
+                        open.push(Partial::Object(Object::new(), key));
+                        continue;
+                    }
+                }
+                0x5B => {
+                    self.pos += 1; // [
+                    self.skip_whitespace();
+                    if self.peek() == Some(unit(']')) {
+                        self.pos += 1;
+                        Value::array(Vec::new())
+                    } else {
+                        open.push(Partial::Array(Vec::new()));
+                        continue;
+                    }
+                }
+                0x22 => Value::String(self.string()?),
+                0x2D | 0x30..=0x39 => self.number()?,
+                0x74 => self.literal("true", Value::Bool(true))?,
+                0x66 => self.literal("false", Value::Bool(false))?,
+                0x6E => self.literal("null", Value::Null)?,
+                _ => return Err(self.unexpected()),
+            };
+            // Into the array or object around it, and out of each that ends there.
+            loop {
+                let Some(parent) = open.pop() else {
+                    return Ok(value);
+                };
+                self.skip_whitespace();
+                let next = self.peek();
+                match parent {
+                    Partial::Array(mut items) => {
+                        items.push(value);
+                        if next == Some(unit(',')) {
+                            self.pos += 1;
+                            self.skip_whitespace();
+                            open.push(Partial::Array(items));
+                            break;
+                        }
+                        if next != Some(unit(']')) {
+                            return Err(self.error_at(Message::ExpectedCommaOrRBrack));
+                        }
+                        value = Value::array(items);
+                    }
+                    Partial::Object(mut object, key) => {
+                        object.set(key, value);
+                        if next == Some(unit(',')) {
+                            self.pos += 1;
+                            self.skip_whitespace();
+                            let key = self.key(false)?;
+                            open.push(Partial::Object(object, key));
+                            break;
+                        }
+                        if next != Some(unit('}')) {
+                            return Err(self.error_at(Message::ExpectedCommaOrRBrace));
+                        }
+                        value = Value::from_object(object);
+                    }
+                }
+                self.pos += 1; // ] or }
+            }
         }
+    }
+
+    /// `"key":` and the whitespace after it.
+    fn key(&mut self, first: bool) -> Result<JsString, JsString> {
+        if self.peek() != Some(unit('"')) {
+            return Err(self.error_at(if first {
+                Message::ExpectedPropNameOrRBrace
+            } else {
+                Message::ExpectedDoubleQuotedPropertyName
+            }));
+        }
+        let key = self.string()?;
+        self.skip_whitespace();
+        if self.peek() != Some(unit(':')) {
+            return Err(self.error_at(Message::ExpectedColonAfterPropertyName));
+        }
+        self.pos += 1;
+        self.skip_whitespace();
+        Ok(key)
     }
 
     fn literal(&mut self, word: &str, value: Value) -> Result<Value, JsString> {
@@ -340,73 +520,6 @@ impl Parser<'_> {
             self.pos += 1;
         }
         Ok(value)
-    }
-
-    fn object(&mut self) -> Result<Value, JsString> {
-        self.pos += 1; // {
-        let mut object = Object::new();
-        self.skip_whitespace();
-        if self.peek() == Some(unit('}')) {
-            self.pos += 1;
-            return Ok(Value::from_object(object));
-        }
-        let mut first = true;
-        loop {
-            if self.peek() != Some(unit('"')) {
-                return Err(self.error_at(if first {
-                    Message::ExpectedPropNameOrRBrace
-                } else {
-                    Message::ExpectedDoubleQuotedPropertyName
-                }));
-            }
-            first = false;
-            let key = self.string()?;
-            self.skip_whitespace();
-            if self.peek() != Some(unit(':')) {
-                return Err(self.error_at(Message::ExpectedColonAfterPropertyName));
-            }
-            self.pos += 1;
-            self.skip_whitespace();
-            let value = self.value()?;
-            object.set(key, value);
-            self.skip_whitespace();
-            match self.peek() {
-                Some(c) if c == unit(',') => {
-                    self.pos += 1;
-                    self.skip_whitespace();
-                }
-                Some(c) if c == unit('}') => {
-                    self.pos += 1;
-                    return Ok(Value::from_object(object));
-                }
-                _ => return Err(self.error_at(Message::ExpectedCommaOrRBrace)),
-            }
-        }
-    }
-
-    fn array(&mut self) -> Result<Value, JsString> {
-        self.pos += 1; // [
-        let mut items = Vec::new();
-        self.skip_whitespace();
-        if self.peek() == Some(unit(']')) {
-            self.pos += 1;
-            return Ok(Value::array(items));
-        }
-        loop {
-            items.push(self.value()?);
-            self.skip_whitespace();
-            match self.peek() {
-                Some(c) if c == unit(',') => {
-                    self.pos += 1;
-                    self.skip_whitespace();
-                }
-                Some(c) if c == unit(']') => {
-                    self.pos += 1;
-                    return Ok(Value::array(items));
-                }
-                _ => return Err(self.error_at(Message::ExpectedCommaOrRBrack)),
-            }
-        }
     }
 
     fn string(&mut self) -> Result<JsString, JsString> {
@@ -521,6 +634,67 @@ mod tests {
 
     fn parse_error(text: &str) -> String {
         parse(&JsString::from(text)).unwrap_err().to_string_lossy()
+    }
+
+    /// Reading, writing and freeing a value takes no stack, however deep it nests: on
+    /// a thread of 128 KiB, where a recursion of 1,000 levels already ends the process.
+    #[test]
+    fn depth_takes_no_stack() {
+        std::thread::Builder::new()
+            .stack_size(128 << 10)
+            .spawn(|| {
+                for levels in [50_000, 1_000_000] {
+                    for (open, leaf, close) in [
+                        ("[", "", "]"),
+                        ("{\"a\":", "1", "}"),
+                        ("[{\"a\":", "[]", "}]"),
+                    ] {
+                        let text = open.repeat(levels) + leaf + &close.repeat(levels);
+                        let text = JsString::from(text.as_str());
+                        let value = parse(&text).unwrap();
+                        assert!(stringify(&value).unwrap().unwrap() == text);
+                        // Of two owners the first frees nothing.
+                        drop(value.clone());
+                        drop(value);
+                        // What is read before an error is freed too.
+                        assert!(parse(&JsString::from(open.repeat(levels).as_str())).is_err());
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    /// The path of ancestors is kept in another way once it is long.
+    #[test]
+    fn a_circle_is_found_at_any_depth() {
+        for levels in [1, 31, 32, 33, 34, 5_000] {
+            let error = crate::realm::finishes(move || {
+                let root = Value::array(Vec::new());
+                let shared = Value::array(Vec::new());
+                let mut inner = root.clone();
+                for _ in 0..levels {
+                    inner = Value::array(vec![shared.clone(), inner, shared.clone()]);
+                }
+                let fine = stringify(&inner).is_ok();
+                if let Value::Array(items) = &root {
+                    items.borrow().push(inner.clone());
+                }
+                let error = stringify(&inner).map(|_| ()).unwrap_err().to_string();
+                if let Value::Array(items) = &root {
+                    items.borrow().clear();
+                }
+                (fine, error)
+            });
+            assert_eq!(
+                error,
+                (
+                    true,
+                    "TypeError: Converting circular structure to JSON".to_owned()
+                )
+            );
+        }
     }
 
     #[test]

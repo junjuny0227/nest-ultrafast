@@ -933,48 +933,51 @@ pub fn inspect_buffer(object: &Object) -> Option<String> {
 /// `Hash` anywhere in it (their `util.inspect` forms are not ported), or a caught error
 /// below the top level.
 pub fn unprintable(value: &Value) -> Option<String> {
-    fn walk(value: &Value, depth: usize, seen: &mut Vec<usize>) -> Option<String> {
-        let address = value.address()?;
-        if seen.contains(&address) {
-            return None;
+    let mut seen = std::collections::HashSet::new();
+    // The values still to look at, the next one last; no recursion (a request decides how
+    // deep a value it logs nests).
+    let mut rest = vec![(value.clone(), true)];
+    while let Some((value, top)) = rest.pop() {
+        let Some(address) = value.address() else {
+            continue;
+        };
+        if !seen.insert(address) {
+            continue;
         }
-        seen.push(address);
-        match value {
+        let from = rest.len();
+        match &value {
             Value::Array(items) => {
-                let items: Vec<Value> = items.borrow().clone();
-                items.iter().find_map(|item| walk(item, depth + 1, seen))
+                rest.extend(items.borrow().iter().map(|item| (item.clone(), false)));
             }
             Value::Object(object) => {
-                let entries: Vec<Value> = {
-                    let object = object.borrow();
-                    if object.thrown().is_some() && depth > 0 {
-                        return Some("printing a caught error inside another value".to_owned());
-                    }
-                    if object.injected_instance().is_some() {
-                        return Some("printing an object nest-ultrafast holds by reference (an injected instance, a TypeORM query builder): its fields are not reproduced".to_owned());
-                    }
-                    // An object a package keeps for the application (a TypeORM find
-                    // operator, an entity class where `entities` lists it): Node prints
-                    // fields of it (Symbol values, the class itself) it does not have.
-                    if object
-                        .class_name()
-                        .is_some_and(|name| name.starts_with('\u{0}'))
-                    {
-                        return Some("printing a value a package holds for the application (TypeORM's find operators and entity classes): its Symbol-valued and function fields are not reproduced".to_owned());
-                    }
-                    if let Some(node) = object.node()
-                        && !matches!(node, NodeObject::Buffer(_))
-                    {
-                        return Some(format!("printing a {}", what(&object)));
-                    }
-                    object.entries().map(|(_, v)| v.clone()).collect()
-                };
-                entries.iter().find_map(|item| walk(item, depth + 1, seen))
+                let object = object.borrow();
+                if object.thrown().is_some() && !top {
+                    return Some("printing a caught error inside another value".to_owned());
+                }
+                if object.injected_instance().is_some() {
+                    return Some("printing an object nest-ultrafast holds by reference (an injected instance, a TypeORM query builder): its fields are not reproduced".to_owned());
+                }
+                // An object a package keeps for the application (a TypeORM find
+                // operator, an entity class where `entities` lists it): Node prints
+                // fields of it (Symbol values, the class itself) it does not have.
+                if object
+                    .class_name()
+                    .is_some_and(|name| name.starts_with('\u{0}'))
+                {
+                    return Some("printing a value a package holds for the application (TypeORM's find operators and entity classes): its Symbol-valued and function fields are not reproduced".to_owned());
+                }
+                if let Some(node) = object.node()
+                    && !matches!(node, NodeObject::Buffer(_))
+                {
+                    return Some(format!("printing a {}", what(&object)));
+                }
+                rest.extend(object.entries().map(|(_, item)| (item.clone(), false)));
             }
-            _ => None,
+            _ => {}
         }
+        rest[from..].reverse();
     }
-    walk(value, 0, &mut Vec::new())
+    None
 }
 
 // --- Buffer -------------------------------------------------------------------------

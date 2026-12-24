@@ -302,6 +302,7 @@ impl Vm {
 
     /// [`Vm::call`] with everything a [`Call`] can give.
     pub fn invoke(&'static self, function: lir::FuncId, call: Call, args: Vec<Value>) -> Outcome {
+        nest_ultrafast_runtime::stack::check()?;
         let f = &self.program.functions[function as usize];
         let mut slots = vec![Value::Undefined; f.locals as usize];
         for (slot, arg) in slots.iter_mut().zip(args).take(f.params as usize) {

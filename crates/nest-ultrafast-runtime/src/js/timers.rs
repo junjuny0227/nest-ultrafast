@@ -487,7 +487,11 @@ fn start_driver() {
     DRIVER.get_or_init(|| {
         std::thread::Builder::new()
             .name("nest-ultrafast-timers".to_owned())
-            .spawn(drive)
+            .stack_size(crate::stack::SIZE)
+            .spawn(|| {
+                crate::stack::sized();
+                drive();
+            })
             .expect("the timer thread starts");
     });
 }

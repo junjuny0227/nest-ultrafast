@@ -213,6 +213,7 @@ impl AppController {
     /// `AppController.onModuleInit()` (src/app.controller.ts:6)
     fn on_module_init(self: &Arc<Self>) -> Outcome {
         let this = self;
+        nest_ultrafast_runtime::stack::check()?;
         let _ = this.d0.create(Value::object(vec![("name", Value::str("Tom"))]))?;
         Ok(Value::Undefined)
     }
@@ -237,6 +238,7 @@ impl CatsController {
         let this = Arc::clone(self);
         Ok(js::async_fn(async move {
             let this = &this;
+            nest_ultrafast_runtime::stack::check()?;
             return Ok({ let a0 = s0.clone(); let _ = s1.clone(); this.d0.find_one(a0)? });
         }))
     }

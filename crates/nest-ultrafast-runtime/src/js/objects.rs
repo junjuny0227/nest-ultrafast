@@ -176,7 +176,7 @@ pub fn json_stringify(
         function,
         gap,
         indent: JsString::new(),
-        stack: Vec::new(),
+        stack: json::Ancestors::default(),
         depth: 0,
     };
     Ok(match writer.property(&JsString::new(), arg(args, 0))? {
@@ -191,22 +191,22 @@ struct Writer<'a, 'b> {
     function: Option<&'a mut Callbacks<'b>>,
     gap: JsString,
     indent: JsString,
-    stack: Vec<usize>,
-    /// Nesting of `property` calls: a replacer can nest without end (`(k, v) => [v]`),
-    /// where V8 throws its stack-overflow `RangeError` at a depth of its stack.
+    stack: json::Ancestors,
+    /// Nesting of `property` calls: a replacer can nest without end (`(k, v) => [v]`).
     depth: usize,
 }
 
-/// How deep `JSON.stringify` may nest before the runtime gives up.
-const DEPTH: usize = 1_000;
+/// How deep `JSON.stringify` with a replacer or an indentation nests: V8 recurses there,
+/// and its stack is full before this (at 2,500 to 6,900 levels). Each level copies the
+/// text of the ones in it, so the stack of the thread is not what should end it.
+const DEPTH: usize = 10_000;
 
 impl Writer<'_, '_> {
     fn property(&mut self, key: &JsString, value: Value) -> Result<Option<JsString>, Thrown> {
         if self.depth > DEPTH {
-            return Err(Thrown::unsupported(format!(
-                "`JSON.stringify()` of values nested more than {DEPTH} deep (V8 throws a stack overflow somewhere deeper)"
-            )));
+            return Err(crate::stack::overflow());
         }
+        crate::stack::check()?;
         self.depth += 1;
         let written = self.serialize(key, value);
         self.depth -= 1;
@@ -255,7 +255,7 @@ impl Writer<'_, '_> {
 
     fn enter(&mut self, value: &Value) -> Result<JsString, Thrown> {
         let address = value.address().expect("an object");
-        if self.stack.contains(&address) {
+        if self.stack.contains(address) {
             return Err(Thrown::error(
                 "TypeError: Converting circular structure to JSON",
             ));

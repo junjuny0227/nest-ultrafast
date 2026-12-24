@@ -359,6 +359,7 @@ impl Where<'_> {
     }
 
     fn build(&mut self, where_: &Value) -> Result<String, Thrown> {
+        crate::stack::check()?;
         let alias = self.entity.name.clone();
         let condition = if let Value::Array(items) = where_ {
             let items = items.borrow().clone();

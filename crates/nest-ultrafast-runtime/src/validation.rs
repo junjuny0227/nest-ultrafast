@@ -402,11 +402,7 @@ fn plain_to_instance(dto: Option<&Dto>, value: &Value) -> Outcome {
         }
         if let Some(child) = child {
             if open.len() == MAX_DEPTH || !ancestors.insert(child.address) {
-                // Freed from the outside in (`open` holds each level), not by recursion.
-                drop(root);
-                return Err(Thrown::exact_error(
-                    "RangeError: Maximum call stack size exceeded",
-                ));
+                return Err(crate::stack::overflow());
             }
             open.push(child);
         }

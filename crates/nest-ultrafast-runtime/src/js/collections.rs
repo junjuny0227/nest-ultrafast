@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use super::{JsString, Object, Shared, Value};
+use super::{JsString, Object, Shared, Value, value::Holder};
 use crate::exception::Thrown;
 
 /// A key as SameValueZero compares it.
@@ -135,6 +135,14 @@ impl Table {
             if let Some((key, _)) = entry {
                 self.index.insert(key_of(key), at);
             }
+        }
+    }
+
+    /// Moves the arrays and objects in it to `into` (the table is being freed).
+    pub(super) fn take_nested(&mut self, into: &mut Vec<Value>) {
+        for (key, value) in self.entries.iter_mut().flatten() {
+            key.take_nested(into);
+            value.take_nested(into);
         }
     }
 

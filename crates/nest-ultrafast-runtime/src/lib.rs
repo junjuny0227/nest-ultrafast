@@ -57,6 +57,7 @@ mod server;
 pub mod settings;
 mod signal;
 mod sse;
+pub mod stack;
 pub mod standard_schema;
 pub mod validation;
 pub mod views;

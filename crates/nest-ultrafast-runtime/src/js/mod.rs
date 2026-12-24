@@ -112,7 +112,10 @@ pub fn get(object: &Value, key: &str) -> Result<Value, Thrown> {
             }
         };
         return match getter {
-            Some(getter) => getter(object),
+            Some(getter) => {
+                crate::stack::check()?;
+                getter(object)
+            }
             None => Ok(Value::Undefined),
         };
     }

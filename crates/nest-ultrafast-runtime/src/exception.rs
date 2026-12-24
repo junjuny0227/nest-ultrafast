@@ -40,6 +40,9 @@ pub enum Thrown {
 
 impl From<TypeError> for Thrown {
     fn from(error: TypeError) -> Self {
+        if error.is_overflow() {
+            return crate::stack::overflow();
+        }
         match error.refused() {
             Some(what) => Thrown::Unsupported(what.to_owned()),
             None => Thrown::error(error.to_string()),

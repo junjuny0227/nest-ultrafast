@@ -17,6 +17,10 @@ pub struct TypeError(pub String);
 /// `Date`'s local-time `toString()`, can need a refusal instead.
 const REFUSAL: &str = "\u{0}refusal:";
 
+/// Marks a [`TypeError`] that stands for V8's stack overflow, a `RangeError`: a nested
+/// array is converted to a string by recursion.
+const OVERFLOW: &str = "\u{0}overflow";
+
 impl TypeError {
     /// A refusal carried through a conversion; `Thrown::from` turns it back.
     pub fn refusal(thrown: &crate::exception::Thrown) -> TypeError {
@@ -24,6 +28,15 @@ impl TypeError {
             crate::exception::Thrown::Unsupported(what) => TypeError(format!("{REFUSAL}{what}")),
             other => TypeError(format!("{REFUSAL}{other:?}")),
         }
+    }
+
+    /// V8's stack overflow carried through a conversion; `Thrown::from` turns it back.
+    pub fn overflow() -> TypeError {
+        TypeError(OVERFLOW.to_owned())
+    }
+
+    pub fn is_overflow(&self) -> bool {
+        self.0 == OVERFLOW
     }
 
     /// What a refusal carried by [`TypeError::refusal`] does not support.
@@ -34,6 +47,9 @@ impl TypeError {
 
 impl fmt::Display for TypeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_overflow() {
+            return f.write_str("RangeError: Maximum call stack size exceeded");
+        }
         write!(f, "TypeError: {}", self.0)
     }
 }
@@ -63,9 +79,73 @@ pub enum Value {
 /// Node, so this lock is never contended. It is what lets several requests share one
 /// mutable value soundly. Never hold a borrow while running other JavaScript code (a
 /// callback), and check for cycles before borrowing a nested value.
-pub struct Shared<T>(Mutex<T>);
+///
+/// A value nests as deep as a request says, so freeing one never recurses: the last
+/// owner takes the arrays and objects out of it and frees them one after another.
+pub struct Shared<T: Holder>(Mutex<T>);
 
-impl<T> Shared<T> {
+/// What a [`Shared`] cell holds: something with values in it.
+pub trait Holder {
+    /// Moves the arrays and objects directly in it to `into`.
+    fn take_nested(&mut self, into: &mut Vec<Value>);
+}
+
+impl Holder for Value {
+    fn take_nested(&mut self, into: &mut Vec<Value>) {
+        if matches!(self, Value::Array(_) | Value::Object(_)) {
+            into.push(std::mem::replace(self, Value::Undefined));
+        }
+    }
+}
+
+impl Holder for Vec<Value> {
+    fn take_nested(&mut self, into: &mut Vec<Value>) {
+        for item in self {
+            item.take_nested(into);
+        }
+    }
+}
+
+impl Holder for Object {
+    fn take_nested(&mut self, into: &mut Vec<Value>) {
+        for (_, value) in &mut self.properties {
+            value.take_nested(into);
+        }
+        if let Some(table) = self.collection_mut() {
+            table.take_nested(into);
+        }
+    }
+}
+
+impl<T: Holder> Drop for Shared<T> {
+    fn drop(&mut self) {
+        fn take<T: Holder>(cell: &mut Mutex<T>, into: &mut Vec<Value>) {
+            cell.get_mut()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take_nested(into);
+        }
+        let mut nested = Vec::new();
+        take(&mut self.0, &mut nested);
+        while let Some(value) = nested.pop() {
+            // Of a value something else still holds, only this reference goes.
+            match value {
+                Value::Array(items) => {
+                    if let Some(mut items) = Arc::into_inner(items) {
+                        take(&mut items.0, &mut nested);
+                    }
+                }
+                Value::Object(object) => {
+                    if let Some(mut object) = Arc::into_inner(object) {
+                        take(&mut object.0, &mut nested);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl<T: Holder> Shared<T> {
     pub fn new(value: T) -> Self {
         Shared(Mutex::new(value))
     }
@@ -75,8 +155,11 @@ impl<T> Shared<T> {
     }
 }
 
-impl<T: fmt::Debug> fmt::Debug for Shared<T> {
+impl<T: Holder + fmt::Debug> fmt::Debug for Shared<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if crate::stack::full() {
+            return f.write_str("<nested>");
+        }
         match self.0.try_lock() {
             Ok(value) => value.fmt(f),
             // Borrowed further up: a cycle.
@@ -508,6 +591,11 @@ impl Object {
         self.properties.iter().map(|(k, v)| (k, v))
     }
 
+    /// [`Object::entries`] without the first `start`.
+    pub fn entries_from(&self, start: usize) -> impl Iterator<Item = (&JsString, &Value)> {
+        self.properties[start..].iter().map(|(k, v)| (k, v))
+    }
+
     pub fn len(&self) -> usize {
         self.properties.len()
     }
@@ -800,6 +888,9 @@ pub(crate) fn join_array(
     if JOINING.with(|joining| joining.borrow().contains(&address)) {
         return Ok(JsString::new());
     }
+    if crate::stack::full() {
+        return Err(TypeError::overflow());
+    }
     let snapshot: Vec<Value> = items.borrow().clone();
     JOINING.with(|joining| joining.borrow_mut().push(address));
     let joined = join(&snapshot, separator);
@@ -851,6 +942,31 @@ mod tests {
 
     fn json_of(value: &Value) -> String {
         json::stringify(value).unwrap().unwrap().to_string_lossy()
+    }
+
+    /// `String()` of a nested array recurses, as in V8: a full stack is its `RangeError`.
+    /// A chain of `Map`s is freed without recursion.
+    #[test]
+    fn a_full_stack_is_a_range_error() {
+        let error = crate::realm::finishes(|| {
+            let mut value = Value::array(Vec::new());
+            let mut table = Value::Null;
+            for _ in 0..1_000_000 {
+                value = Value::array(vec![value]);
+                let mut map = Object::new_collection(false);
+                map.collection_mut().unwrap().set(Value::Null, table);
+                table = Value::from_object(map);
+            }
+            drop(table);
+            let error = value.to_js_string().unwrap_err();
+            (
+                error.to_string(),
+                format!("{:?}", crate::Thrown::from(error).report()),
+            )
+        });
+        let text = "RangeError: Maximum call stack size exceeded";
+        assert_eq!(error.0, text);
+        assert!(error.1.contains(text), "{}", error.1);
     }
 
     /// What JSON can have in an object's `toString`, and the object itself.

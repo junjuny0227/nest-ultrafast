@@ -1034,6 +1034,17 @@ fn put_argument(object: &mut Map<String, J>, key: &str, value: &Value) -> Result
 
 /// `serializeArgumentsValue()` of the values translated code can make.
 fn argument(value: &Value) -> Result<J, Thrown> {
+    argument_at(value, 0)
+}
+
+/// How deep an argument nests at most: more than V8's stack takes, where Prisma's client
+/// recurses too, and few enough for what walks the serialized query after this.
+const ARGUMENT_DEPTH: usize = 10_000;
+
+fn argument_at(value: &Value, depth: usize) -> Result<J, Thrown> {
+    if depth > ARGUMENT_DEPTH {
+        return Err(crate::stack::overflow());
+    }
     match value {
         Value::Null => Ok(J::Null),
         Value::Bool(b) => Ok(J::Bool(*b)),
@@ -1050,7 +1061,7 @@ fn argument(value: &Value) -> Result<J, Thrown> {
                     Value::Undefined => Err(refuse(
                         "`undefined` in a list in Prisma query arguments (Prisma's validation error text is not reproduced)",
                     )),
-                    item => argument(item),
+                    item => argument_at(item, depth + 1),
                 })
                 .collect::<Result<Vec<_>, _>>()
                 .map(J::Array)
@@ -1083,7 +1094,9 @@ fn argument(value: &Value) -> Result<J, Thrown> {
             }
             let mut out = Map::new();
             for (key, value) in &entries {
-                put_argument(&mut out, key, value)?;
+                if !matches!(value, Value::Undefined) {
+                    out.insert(key.clone(), argument_at(value, depth + 1)?);
+                }
             }
             Ok(J::Object(out))
         }

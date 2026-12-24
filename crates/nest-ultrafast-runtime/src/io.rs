@@ -39,6 +39,8 @@ pub fn runtime() -> &'static tokio::runtime::Runtime {
     RUNTIME.get_or_init(|| {
         tokio::runtime::Builder::new_multi_thread()
             .enable_all()
+            .thread_stack_size(crate::stack::SIZE)
+            .on_thread_start(crate::stack::sized)
             .build()
             .expect("the tokio runtime starts")
     })

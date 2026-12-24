@@ -18,8 +18,9 @@
 
 use crate::{
     exception::Thrown,
-    js::{self, JsString, Object, Value, rx},
+    js::{self, JsString, Object, Value, json::Ancestors, rx},
     pipeline::{self, Interceptor},
+    stack,
 };
 
 /// `ClassSerializerInterceptor` with its default options (`new
@@ -75,20 +76,19 @@ fn transform_to_plain(value: &Value) -> Result<Value, Thrown> {
 
 /// class-transformer's `instanceToPlain(value)`.
 pub fn instance_to_plain(value: &Value) -> Result<Value, Thrown> {
-    transform(value, &mut Vec::new())
+    transform(value, &mut Ancestors::default())
 }
 
 /// `TransformOperationExecutor.transform` for `CLASS_TO_PLAIN`. `ancestors` are the
 /// arrays and objects being transformed around this value: meeting one again is a
 /// cycle, which class-transformer follows until V8's stack overflows.
-fn transform(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, Thrown> {
+fn transform(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Thrown> {
     let address = value.address();
     if let Some(address) = address {
-        if ancestors.contains(&address) {
-            return Err(Thrown::error(
-                "RangeError: Maximum call stack size exceeded".to_owned(),
-            ));
+        if ancestors.contains(address) {
+            return Err(stack::overflow());
         }
+        stack::check()?;
         ancestors.push(address);
     }
     let result = transform_value(value, ancestors);
@@ -98,7 +98,7 @@ fn transform(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, Thrown>
     result
 }
 
-fn transform_value(value: &Value, ancestors: &mut Vec<usize>) -> Result<Value, Thrown> {
+fn transform_value(value: &Value, ancestors: &mut Ancestors) -> Result<Value, Thrown> {
     match value {
         Value::Array(items) => {
             let items: Vec<Value> = items.borrow().clone();

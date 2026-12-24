@@ -111,7 +111,7 @@ pub fn method(
                 depth => to_integer(&depth)?.max(0.0),
             };
             let mut out = Vec::new();
-            flatten(items, depth, &mut out, 0)?;
+            flatten(items, depth, &mut out)?;
             Value::array(out)
         }
         "includes" | "indexOf" => {
@@ -327,21 +327,13 @@ pub fn method(
     }))
 }
 
-/// How deep `flat(Infinity)` may recurse before the runtime gives up: V8 throws its
-/// stack-overflow `RangeError` at a depth that depends on its stack.
-const FLAT_DEPTH: usize = 1_000;
-
 /// `FlattenIntoArray`
-fn flatten(items: &Items, depth: f64, out: &mut Vec<Value>, level: usize) -> Result<(), Thrown> {
-    if level > FLAT_DEPTH {
-        return Err(Thrown::unsupported(format!(
-            "`flat()` of arrays nested more than {FLAT_DEPTH} deep (V8 throws a stack overflow somewhere deeper)"
-        )));
-    }
+fn flatten(items: &Items, depth: f64, out: &mut Vec<Value>) -> Result<(), Thrown> {
+    crate::stack::check()?;
     let snapshot: Vec<Value> = items.borrow().clone();
     for item in snapshot {
         match &item {
-            Value::Array(inner) if depth > 0.0 => flatten(inner, depth - 1.0, out, level + 1)?,
+            Value::Array(inner) if depth > 0.0 => flatten(inner, depth - 1.0, out)?,
             _ => out.push(item),
         }
     }

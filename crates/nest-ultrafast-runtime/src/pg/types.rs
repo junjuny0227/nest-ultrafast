@@ -427,6 +427,7 @@ fn array_string(value: &Value) -> Result<String, Thrown> {
     let Value::Array(items) = value else {
         unreachable!("an array");
     };
+    crate::stack::check()?;
     let items = items.borrow().clone();
     let mut out = String::from("{");
     for (i, item) in items.iter().enumerate() {

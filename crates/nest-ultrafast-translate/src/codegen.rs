@@ -248,15 +248,43 @@ impl Functions<'_> {
         &self.program.functions[id as usize]
     }
 
-    /// The statements of function `id`, indented by `indent`.
+    /// The statements of function `id`, indented by `indent`. One that calls something can
+    /// call itself, as deep as a request's value nests: it looks at the stack first.
     fn body(&self, id: lir::FuncId, indent: usize) -> Result<Vec<String>, String> {
         let pad = " ".repeat(indent);
-        Ok(Printer::new(&self.cx, self.function(id))
+        let check = self
+            .calls(id)
+            .then(|| "nest_ultrafast_runtime::stack::check()?;".to_owned());
+        let body = Printer::new(&self.cx, self.function(id))
             .body()
-            .map_err(|error| format!("`{}`: {error}", self.function(id).name))?
+            .map_err(|error| format!("`{}`: {error}", self.function(id).name))?;
+        Ok(check
             .into_iter()
+            .chain(body)
             .map(|l| format!("{pad}{l}"))
             .collect())
+    }
+
+    /// Whether function `id` calls code of the application.
+    fn calls(&self, id: lir::FuncId) -> bool {
+        let function = self.function(id);
+        let mut calls = false;
+        let mut each = |op: &lir::Op| {
+            calls |= matches!(
+                op,
+                lir::Op::Call { .. }
+                    | lir::Op::CallFunction { .. }
+                    | lir::Op::CallByName { .. }
+                    | lir::Op::CallValue { .. }
+                    | lir::Op::CallProvider { .. }
+                    | lir::Op::New { .. }
+            );
+        };
+        visit(&function.code, &mut each);
+        for closure in &function.closures {
+            visit(&closure.code, &mut each);
+        }
+        calls
     }
 
     /// A zero-parameter function as an expression of type `Result<Value, Thrown>`.
