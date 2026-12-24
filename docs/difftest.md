@@ -164,9 +164,9 @@ Without app names, a run covers every app with a cases file, except those listed
 that mode in the `excluded` table at the top of `difftest/run.mjs`
 (`{ engine: { app: reason }, native: { ... } }`); a full run prints
 `skipped in <mode> mode: <app> (<reason>)` for each, and an app named on the command line
-always runs. The table is empty: all 84 apps match in both modes (5101/5101 each, at
-`9beb14e`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
-`providers` (44/44), `async` (46/46), `pipeline` (89/89), `bootstrap` (56/56),
+always runs. The table is empty: all 84 apps match in both modes (5138/5138 each, at
+`10da02e`), the ten of M7, `hello-world` (29/29), `params` (122/122), `di` (45/45),
+`providers` (44/44), `async` (46/46), `pipeline` (117/117), `bootstrap` (56/56),
 `serve-static` (60/60), `cache-manager` (60/60) and `event-emitter` (42/42), the five of
 M9's first part, `nest-new` (18/18), `observe` (15/15), `config` (76/76),
 `config-override` (10/10) and `config-ignore` (6/6), and the eight `main.ts` apps of
@@ -181,7 +181,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 (909/909, 14 of them since M20), and the six of M13 (since 0.7.0), `orm-typeorm-basic` (27/27), `orm-typeorm-root`
 (7/7), `orm-typeorm-read` (49/49), `orm-typeorm-write` (39/39), `orm-typeorm-migrate`
 (6/6) and `orm-typeorm-qb` (50/50), and the four of M14 (since 0.8.0), `orm-prisma-read`
-(36/36), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
+(43/43), `orm-prisma-relations` (62/62), `orm-prisma-write` (56/56) and `orm-prisma-tx`
 (27/27), each count with its statement log and table dump, and the six of M15 (since 0.9.0),
 `bootstrap-code` (14/14), `express-settings` (67/67), `express-defaults` (16/16),
 `bootstrap-app-logger` (4/4), `bootstrap-app-logger-routes` (5/5) and `middleware`
@@ -195,7 +195,7 @@ M11 (since 0.5.0), `jwt` (65/65), `passport` (121/121) and `caught-errors`
 `timers` (9/9), `schedule-dynamic` (18/18) and `schedule-cron-442` (3/3), and the three of
 M20 (0.16.0), `sse` (21/21), `sse-values` (4/4) and `sample-28-sse` (6/6), and the four of
 M21 (on `main`, to be released in 0.17.0), `sample-35-zod-validation` (20/20),
-`sample-36-valibot-serializer` (3/3), `standard-schema-zod` (52/52) and
+`sample-36-valibot-serializer` (3/3), `standard-schema-zod` (54/54) and
 `standard-schema-valibot` (22/22), and the four of M22 (also 0.17.0), `sample-15-mvc`
 (9/9), `views` (31/31), `views-production` (7/7) and `views-extension` (11/11).
 (`difftest/apps/bootstrap-quiet`
@@ -207,7 +207,7 @@ has no cases file: only `startup.mjs` runs it; nor have `sample-27-scheduling`,
 `node difftest/wiring.mjs`, `node difftest/shutdown.mjs`, `node difftest/observe.mjs`,
 `node difftest/startup.mjs`, `node difftest/logs.mjs` and `node difftest/schedule.mjs`
 (below) take the same flags and match 16/16, 4/4, 6/6, 108/108, 14/14 and 9/9 in both modes
-(at `9beb14e`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
+(at `10da02e`, M22; macOS arm64, Node.js 26.15.0). The wiring is checked before anything is lowered,
 in both backends, so engine mode shows that an engine build stops with the same
 `NU0009` instead of attaching a program; the engine's container itself reports a wiring
 error with Nest's words too (a unit test of `crates/nest-ultrafast-engine/src/app.rs`).
@@ -374,11 +374,13 @@ Against NestJS 12.6.3 / `@nestjs/platform-express` on Express 5.3.0 / Node 26:
   run of the `log` and `create` cases gave byte-identical `console.log` lines (Nest's
   own logger lines aside), and `tests/js_semantics.rs` compares the formatting with Node
   on generated values.
-- `difftest/apps/pipeline` (M3b): **89/89 matched** (since M18 with 8 cases of a falsy
+- `difftest/apps/pipeline` (M3b): **117/117 matched** (since M18 with 8 cases of a falsy
   `constructor` key, top-level and nested, which `@nestjs/common` before 12.2.0 lets
   through; appended after the trace case so its answer is unchanged; since the repairs before
   0.17.0 with 22 of a value that contains itself under `ValidationPipe`, made by a pipe, a
-  guard or a parameter decorator, and the requests after it). Guards, interceptors and pipes at
+  guard or a parameter decorator, and the requests after it, and 28 of bodies up to 50,000
+  levels deep: read, sent back, validated, converted to text, walked by a method that calls
+  itself, each followed by an ordinary request). Guards, interceptors and pipes at
   every level: a global `ValidationPipe`, a global guard instance and interceptor
   instance (`useGlobal*`), an async `APP_GUARD` reading `@Public()` metadata and an
   `APP_INTERCEPTOR` from a `CoreModule`, a controller `RolesGuard` with
@@ -787,7 +789,8 @@ starts a level's child queries at once, and with several connections which state
 lands on which connection depends on timing in Node itself (two oracle runs of one build
 differed), so the ordered per-connection log would flake.
 
-- `difftest/apps/orm-prisma-read`: **36/36 matched** (34 cases). The client with
+- `difftest/apps/orm-prisma-read`: **43/43 matched** (41 cases, 7 of them of query
+  arguments that nest deeply). The client with
   `ConfigService`'s URL and `max: 4`, `$connect()` in `onModuleInit` and `$disconnect()`
   in `onModuleDestroy`, a query inside the service itself; `findUnique`, `findFirst` (and
   `OrThrow`), `findMany`, `count` with scalar filters, `select`, `orderBy`, `take`/`skip`;
@@ -1052,7 +1055,7 @@ switches S1 (`sseMessageCopy`) and S2 (`sseErrorEvent`).
 - `difftest/apps/sample-36-valibot-serializer` (its own `package.json`, valibot 1.5.0):
   **3/3 matched**. nestjs/nest's `36-valibot-serializer` unchanged but the port and `node`
   in tsconfig.json's `types`: the serialized users through `v.transform()`.
-- `difftest/apps/standard-schema-zod` (zod 4.6.7): **52/52 matched**. The pipe at
+- `difftest/apps/standard-schema-zod` (zod 4.6.7): **54/54 matched**. The pipe at
   controller, handler and parameter level (`@Body('key', { schema, pipes })`), `@Query()`
   and `@Param()` schemas (a repeated query key as an array), `transform: false`,
   `errorHttpStatusCode: 422`, `maxErrorMessagesLength` cutting after the first of three

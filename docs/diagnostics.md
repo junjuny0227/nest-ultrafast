@@ -4014,12 +4014,21 @@ the source code does not show it:
   | `String()` of an array | 2,600 to 4,400 levels | 10,000 levels |
   | `flat(Infinity)` | 6,100 to 8,800 levels | 10,000 levels |
   | `JSON.stringify` with a replacer or an indentation | 2,500 to 6,100 levels | 7,000 levels |
+  | the arguments of a Prisma query | 1,000 to 4,900 levels | 10,000 levels |
+  | the parameters and values of a TypeORM query | 1,000 to 6,000 levels | the end of its own stack, 49,000 levels and more |
   | a method that calls itself | a few thousand levels, up to 15,000 once compiled | the end of its own stack, deeper than Node in what was measured |
 
   Between the two the binary answers where Node answers a 500 (decision D3 of M18: refusing
   `ValidationPipe` would refuse most applications for a body no client sends). A value that
   contains itself, which application code can make (JSON cannot), is answered as in Nest: a
-  500, with the `RangeError` in the log.
+  500, with the `RangeError` in the log. The memory of a deep body is given back or used
+  again: 2,000 requests of 50,000 levels, 16 at a time, stay under 180 MB in a Linux
+  container limited to 256 MiB (10 CPUs, a `--native` build).
+- **A `json` column nested more than 64 levels in TypeORM's `save()` of a loaded row.**
+  TypeORM compares the value with the stored one level by level; the binary compares 64
+  levels and answers a 500 below that
+  (``... does not support a json value nested too deeply for `save()` yet``). Inserting,
+  reading and `update()` have no such limit.
 - **A `Date` or a `Map` that application code puts into a body before `ValidationPipe`.**
   With `transform: true`, class-transformer keeps a `Date` a `Date` and a `Map` a `Map`; the
   binary's copy of it is an empty object (`{}`). JSON has neither, so a body as it was sent
